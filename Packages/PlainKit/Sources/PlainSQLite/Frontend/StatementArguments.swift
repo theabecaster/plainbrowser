@@ -23,8 +23,8 @@ import SQLite3
 import Synchronization
 
 /// The values bound to a statement's parameters: positional values, consumed front to back, and
-/// named values, keyed without their `:`, `@` or `$` prefix. A named parameter takes its named value
-/// first, then the next positional value; `?` takes the next positional value.
+/// named values, keyed without their `:`, `@` or `$` prefix. A named parameter takes its named
+/// value first, then the next positional value; `?` takes the next positional value.
 package struct StatementArguments: Hashable, Sendable {
     package var values: [DatabaseValue]
     package var namedValues: [String: DatabaseValue]
@@ -74,9 +74,10 @@ package struct StatementArguments: Hashable, Sendable {
         }
     }
 
-    /// Returns one value per parameter index and removes from `values` only the positional values it used.
-    /// `names[i]` is parameter `i + 1` without its first character, or nil for `?`. Throws `SQLITE_MISUSE`
-    /// when an argument is missing, or left over with `allowingRemainingValues: false`.
+    /// Returns one value per parameter index and removes from `values` only the positional values
+    /// it used. `names[i]` is parameter `i + 1` without its first character, or nil for `?`. Throws
+    /// `SQLITE_MISUSE` when an argument is missing, or left over with `allowingRemainingValues:
+    /// false`.
     package mutating func extractBindings(
         forParameterNames names: [String?], sql: String, allowingRemainingValues: Bool
     ) throws -> [DatabaseValue] {
@@ -157,8 +158,8 @@ extension StatementArguments: CustomStringConvertible {
 package struct BindingRecord: Sendable, Equatable {
     package var sql: String
     package var values: [DatabaseValue]
-    /// The `sqlite3_stmt` about to run with these values, as a bit pattern (0 when unknown), to join
-    /// the record to SQLite's trace of the same execution. `==` ignores it.
+    /// The `sqlite3_stmt` about to run with these values, as a bit pattern (0 when unknown), to
+    /// join the record to SQLite's trace of the same execution. `==` ignores it.
     package var statementID: UInt
 
     package init(sql: String, values: [DatabaseValue], statementID: UInt = 0) {
@@ -173,8 +174,8 @@ package struct BindingRecord: Sendable, Equatable {
 }
 
 /// A lossless record of every binding, for tests. Every backend calls `record` once per statement
-/// execution, before it binds, with the output of `extractBindings` and that statement's own SQL. With
-/// no listener (production) it costs one relaxed atomic load.
+/// execution, before it binds, with the output of `extractBindings` and that statement's own SQL.
+/// With no listener (production) it costs one relaxed atomic load.
 package enum BindingTap {
     /// Names one listener, for `removeListener(_:)`.
     package struct ListenerToken: Hashable, Sendable {

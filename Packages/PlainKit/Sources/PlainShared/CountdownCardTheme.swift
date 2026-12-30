@@ -1,12 +1,12 @@
 import BrowserCore
 import Foundation
 
-// The countdown card in the chosen app icon's colors: one gradient per icon, taken from the icon's own art
-// (Brand/tools/gen_icon.py, FeatureUI's `SplashTheme`), each in a day form for the paper card and a night form for the Deep
-// Lagoon card and the island's black.
+// The countdown card in the chosen app icon's colors: one gradient per icon, taken from the icon's
+// own art (Brand/tools/gen_icon.py, FeatureUI's `SplashTheme`), each in a day form for the paper
+// card and a night form for the Deep Lagoon card and the island's black.
 
-/// The app icon a countdown card wears: FeatureUI's `AppIconChoice` by its raw value. A missing or unknown value is Dawn,
-/// the app icon itself.
+/// The app icon a countdown card wears: FeatureUI's `AppIconChoice` by its raw value. A missing or
+/// unknown value is Dawn, the app icon itself.
 public enum CountdownCardIcon: String, CaseIterable, Sendable {
     case dawn = "Dawn"
     case night = "Night"
@@ -19,8 +19,8 @@ public enum CountdownCardIcon: String, CaseIterable, Sendable {
     }
 }
 
-/// Which ground a color sits on: the paper card by day, the Deep Lagoon card by night, or the Dynamic Island's black (always
-/// the night form).
+/// Which ground a color sits on: the paper card by day, the Deep Lagoon card by night, or the
+/// Dynamic Island's black (always the night form).
 public enum CountdownCardGround: Sendable, CaseIterable {
     case day, night, island
 
@@ -35,16 +35,18 @@ public enum CountdownCardGround: Sendable, CaseIterable {
     var isDay: Bool { self == .day }
 }
 
-/// One icon's colors on one ground, as 24-bit sRGB hex. Gradients run left to right (the outline, the answer) or clockwise
-/// from the top (the ring).
+/// One icon's colors on one ground, as 24-bit sRGB hex. Gradients run left to right (the outline,
+/// the answer) or clockwise from the top (the ring).
 public struct CountdownCardColors: Equatable, Sendable {
-    /// The card's outline. Decorative (it carries nothing), so it may sit under 3:1 on the paper card.
+    /// The card's outline. Decorative (it carries nothing), so it may sit under 3:1 on the paper
+    /// card.
     public var outline: [UInt32]
-    /// The ring's filled part, and the compact island's ring and time: every stop at least 3:1 on its ground, because it carries
-    /// the time left.
+    /// The ring's filled part, and the compact island's ring and time: every stop at least 3:1 on
+    /// its ground, because it carries the time left.
     public var ring: [UInt32]
-    /// "Now" and the ring at zero: the icon's fold, never just another running color: coral for Dawn, Night and Paper, blue for
-    /// Coral. At least 3:1 on its ground for the Lock Screen's large "Now", 4.5:1 on the island's black.
+    /// "Now" and the ring at zero: the icon's fold, never just another running color: coral for
+    /// Dawn, Night and Paper, blue for Coral. At least 3:1 on its ground for the Lock Screen's
+    /// large "Now", 4.5:1 on the island's black.
     public var now: UInt32
     /// The chosen answer's fill, and its words on it (at least 4.5:1 on every stop).
     public var chosen: [UInt32]
@@ -56,8 +58,8 @@ extension CountdownCardStyle {
 }
 
 public enum CountdownCardTheme {
-    /// The island's keyline: one color of the icon's gradient, because the island's edge belongs to the system and a gradient
-    /// there would fight it.
+    /// The island's keyline: one color of the icon's gradient, because the island's edge belongs to
+    /// the system and a gradient there would fight it.
     public static func keyline(_ icon: CountdownCardIcon) -> UInt32 {
         switch icon {
         // Dawn: the light Lagoon, the rim's end on dark ground.
@@ -73,12 +75,14 @@ public enum CountdownCardTheme {
         let day = ground.isDay
         switch icon {
         case .dawn:
-            // The app icon's field and the focus rim: Shallows Mint to Lagoon Blue, identical to `Palette.focusRim`.
+            // The app icon's field and the focus rim: Shallows Mint to Lagoon Blue, identical to
+            // `Palette.focusRim`.
             return CountdownCardColors(
                 outline: [0x33DBC7, 0x2973FF],
                 // By day the mint is too pale on paper (1.6:1): a deeper teal of the same field.
                 ring: day ? [0x0E9A8A, 0x2973FF] : [0x33DBC7, 0x8DB6FF],
-                // Now is the fold: its free edge by day (Curl Coral is only 2.6:1 on paper), Curl Coral by night.
+                // Now is the fold: its free edge by day (Curl Coral is only 2.6:1 on paper), Curl
+                // Coral by night.
                 now: day ? 0xEC4A57 : 0xFF6E5E,
                 chosen: day ? [0x117A70, 0x2366F0] : [0x33DBC7, 0x8DB6FF],
                 chosenText: day ? CountdownCardStyle.paper : CountdownCardStyle.inkDay
@@ -92,8 +96,9 @@ public enum CountdownCardTheme {
                 chosenText: day ? CountdownCardStyle.paper : CountdownCardStyle.inkDay
             )
         case .coral:
-            // Coral's field, peach through coral to its plum corner; Now is its fold, Lagoon blue (`SplashTheme.coral`'s curl,
-            // 0xA9C8FF to 0x1F4FD8): the step that reads at AA on each ground.
+            // Coral's field, peach through coral to its plum corner; Now is its fold, Lagoon blue
+            // (`SplashTheme.coral`'s curl, 0xA9C8FF to 0x1F4FD8): the step that reads at AA on each
+            // ground.
             return CountdownCardColors(
                 outline: [0xFF9E80, 0xFF6E5E, 0xAC4AAB],
                 // By day peach cannot reach 3:1 on paper: the coral's deep end into plum.
@@ -103,8 +108,8 @@ public enum CountdownCardTheme {
                 chosenText: day ? CountdownCardStyle.paper : CountdownCardStyle.inkDay
             )
         case .paper:
-            // Paper's ink ring on cream; Now is the coral of its fold. By night the ink would vanish on Deep Lagoon: the cream
-            // and warm paper instead.
+            // Paper's ink ring on cream; Now is the coral of its fold. By night the ink would
+            // vanish on Deep Lagoon: the cream and warm paper instead.
             return CountdownCardColors(
                 outline: day ? [0x1E3050, 0x4A3C7A, 0xFF6E5E] : [0xF7EAD8, 0xE8B9A4, 0xFF6E5E],
                 ring: day ? [0x1E3050, 0x4A3C7A] : [0xF7EAD8, 0xE8B9A4],
@@ -115,18 +120,20 @@ public enum CountdownCardTheme {
         }
     }
 
-    /// The muted form of a graphic (the outline, the ring) on a stale or always-on dimmed card: each stop drawn `mutedMix` of the
-    /// way toward its ground, so it keeps the icon's hue but steps back. Never for text, which keeps its AA ratio in every state.
+    /// The muted form of a graphic (the outline, the ring) on a stale or always-on dimmed card:
+    /// each stop drawn `mutedMix` of the way toward its ground, so it keeps the icon's hue but
+    /// steps back. Never for text, which keeps its AA ratio in every state.
     public static let mutedMix = 0.45
-    /// The outline steps back less (a 2 pt line): at 0.45 Paper's ink fades into the cream and the outline looks open.
+    /// The outline steps back less (a 2 pt line): at 0.45 Paper's ink fades into the cream and the
+    /// outline looks open.
     public static let mutedOutlineMix = 0.25
 
     public static func muted(_ hex: UInt32, on ground: CountdownCardGround, mix amount: Double = mutedMix) -> UInt32 {
         mix(hex, ground.color, amount)
     }
 
-    /// A muted ring stop: `mutedMix` toward the ground, but never below 3:1 on it (the ring carries the time, alone on the minimal
-    /// island).
+    /// A muted ring stop: `mutedMix` toward the ground, but never below 3:1 on it (the ring carries
+    /// the time, alone on the minimal island).
     public static func mutedGraphic(_ hex: UInt32, on ground: CountdownCardGround) -> UInt32 {
         var amount = mutedMix
         while amount > 0 {
@@ -143,8 +150,9 @@ public enum CountdownCardTheme {
         return m(16) | m(8) | m(0)
     }
 
-    /// The widest form of the time a timer text shows for `seconds` left, so the island's gradient spans the digits: "0:00" below
-    /// ten minutes, "00:00", "0:00:00" from an hour; minutes only, "000:00" at most, when `showsHours` is false.
+    /// The widest form of the time a timer text shows for `seconds` left, so the island's gradient
+    /// spans the digits: "0:00" below ten minutes, "00:00", "0:00:00" from an hour; minutes only,
+    /// "000:00" at most, when `showsHours` is false.
     public static func timeTemplate(seconds: Double, showsHours: Bool) -> String {
         let s = max(0, Int(seconds.rounded(.up)))
         if showsHours, s >= 3600 { return s >= 36_000 ? "00:00:00" : "0:00:00" }
@@ -166,8 +174,8 @@ public enum CountdownCardTheme {
     }
 }
 
-/// The chosen icon in the App Group: one word ("Coral"), written by the app at launch and when the person picks another icon,
-/// read by the card at every draw.
+/// The chosen icon in the App Group: one word ("Coral"), written by the app at launch and when the
+/// person picks another icon, read by the card at every draw.
 public enum CountdownCardIconFile {
     public static let name = "card-icon"
 
@@ -196,9 +204,10 @@ public enum CountdownCardIconFile {
     }
 }
 
-/// The accounts that have had the countdown's one-time moment, in the App Group: one account tag a line (`CountdownAccountTag`,
-/// never an account id). A card of an account not in it says who started the countdown in words ("Ana started a countdown")
-/// while it can be answered. Missing or unreadable: not had, so everybody gets it once.
+/// The accounts that have had the countdown's one-time moment, in the App Group: one account tag a
+/// line (`CountdownAccountTag`, never an account id). A card of an account not in it says who
+/// started the countdown in words ("Ana started a countdown") while it can be answered. Missing or
+/// unreadable: not had, so everybody gets it once.
 public enum CountdownIntroFile {
     public static let name = "countdown-taught"
 

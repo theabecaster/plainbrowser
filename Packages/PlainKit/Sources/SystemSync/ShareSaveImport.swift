@@ -3,16 +3,18 @@ import Foundation
 import PlainShared
 import Storage
 
-/// Puts the Share extension's saves (`ShareSaveInbox`) in the real stores: Read Later in the reading list, Add to
-/// Favorites in the favorites. Runs off the main thread.
+/// Puts the Share extension's saves (`ShareSaveInbox`) in the real stores: Read Later in the
+/// reading list, Add to Favorites in the favorites. Runs off the main thread.
 ///
-/// Each record is deleted only once the database has it on disk for good (`AppDatabase.makeDurable`): ordinary
-/// commits can be lost to a power cut. Until then the file stays, and this process's later passes only retry the
-/// delete, never the store, so a page removed meanwhile does not come back. A crash before the delete imports it
-/// again at the next launch, which changes nothing (`AppDatabase.keepShared`); a favorite that exists stays as it is.
+/// Each record is deleted only once the database has it on disk for good
+/// (`AppDatabase.makeDurable`): ordinary commits can be lost to a power cut. Until then the file
+/// stays, and this process's later passes only retry the delete, never the store, so a page removed
+/// meanwhile does not come back. A crash before the delete imports it again at the next launch,
+/// which changes nothing (`AppDatabase.keepShared`); a favorite that exists stays as it is.
 ///
-/// One import at a time, always into the same database (the default profile's): a call while one runs makes it look
-/// again when it ends, so a record written meanwhile is never left until the next launch.
+/// One import at a time, always into the same database (the default profile's): a call while one
+/// runs makes it look again when it ends, so a record written meanwhile is never left until the
+/// next launch.
 public actor ShareSaveImport {
     public let inbox: ShareSaveInbox
     private var running = false
@@ -32,8 +34,8 @@ public actor ShareSaveImport {
 
     public static var live: ShareSaveImport? { ShareSaveInbox.shared.map { ShareSaveImport(inbox: $0) } }
 
-    /// Imports every save waiting into `database`. Returns how many it stored (0 when another import was already under
-    /// way).
+    /// Imports every save waiting into `database`. Returns how many it stored (0 when another
+    /// import was already under way).
     @discardableResult
     public func run(into database: AppDatabase, now: @Sendable () -> Date = { Date() }) async -> Int {
         guard !running else {
@@ -60,8 +62,8 @@ public actor ShareSaveImport {
         return stored
     }
 
-    /// The saves in the order they were made, one batch each; a page's reading list saves are one batch, at its last, so
-    /// its notes go in together and in time order.
+    /// The saves in the order they were made, one batch each; a page's reading list saves are one
+    /// batch, at its last, so its notes go in together and in time order.
     static func batches(_ pending: [ShareSaveInbox.Pending]) -> [[ShareSaveInbox.Pending]] {
         var batches: [[ShareSaveInbox.Pending]] = []
         var page: [URL: Int] = [:]

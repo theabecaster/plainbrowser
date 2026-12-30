@@ -169,8 +169,8 @@ public final class KeychainAutoFillStore: AutoFillStoring {
         self.asks = asks
     }
 
-    /// The store the app uses: the Keychain, except in an isolated test run, which gets `isolated()`
-    /// and never calls `SecItem*`.
+    /// The store the app uses: the Keychain, except in an isolated test run, which gets
+    /// `isolated()` and never calls `SecItem*`.
     public static func make(isolated: Bool = TestIsolation.isActive, arguments: [String] = ProcessInfo.processInfo.arguments) -> any AutoFillStoring {
         isolated ? InMemoryAutoFillStore.isolated(arguments: arguments) : KeychainAutoFillStore()
     }
@@ -326,9 +326,9 @@ public final class KeychainAutoFillStore: AutoFillStoring {
 
     #if DEBUG
     /// Checks the real Keychain on a phone (the simulator's skips access control), for
-    /// `AutoFillDeviceTests`: saves a test card and a test address, shows that the card is listed but
-    /// not readable with nobody answering the ask, and removes both. One line per step. Nothing of the
-    /// user's is read or changed.
+    /// `AutoFillDeviceTests`: saves a test card and a test address, shows that the card is listed
+    /// but not readable with nobody answering the ask, and removes both. One line per step. Nothing
+    /// of the user's is read or changed.
     public static func probe() async -> String {
         let store = KeychainAutoFillStore(asks: false)
         var lines: [String] = []

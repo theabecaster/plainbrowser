@@ -1,9 +1,9 @@
 import Foundation
 import Network
 
-// The parts of Network.framework People Nearby's Wi-Fi transport uses, behind small protocols so the
-// transport's rules run in tests against scripted parts. `BonjourStack.network` is the real one; every
-// callback arrives on the queue the part was started on.
+// The parts of Network.framework People Nearby's Wi-Fi transport uses, behind small protocols so
+// the transport's rules run in tests against scripted parts. `BonjourStack.network` is the real
+// one; every callback arrives on the queue the part was started on.
 
 enum BonjourPartState: Equatable, Sendable {
     case ready
@@ -44,8 +44,8 @@ protocol BonjourProbing: AnyObject {
     func cancel()
 }
 
-/// The local network the phone is on right now (Wi-Fi or wired, not a phone's hotspot): its subnet, as
-/// "192.168.1.0/24" or an IPv6 /64; nil when there is none.
+/// The local network the phone is on right now (Wi-Fi or wired, not a phone's hotspot): its subnet,
+/// as "192.168.1.0/24" or an IPv6 /64; nil when there is none.
 protocol BonjourPathWatching: AnyObject {
     var onChange: ((String?) -> Void)? { get set }
     func start(queue: DispatchQueue)

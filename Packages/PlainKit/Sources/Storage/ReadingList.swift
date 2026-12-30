@@ -2,8 +2,9 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 
-/// A page saved to read later, unread until it is opened from the reading list. Its reader copy, when the
-/// page had an article, is stored apart (`AppDatabase.savedCopy(for:)`), so lists never read it.
+/// A page saved to read later, unread until it is opened from the reading list. Its reader copy,
+/// when the page had an article, is stored apart (`AppDatabase.savedCopy(for:)`), so lists never
+/// read it.
 public struct ReadingListItem: Hashable, Sendable, Codable, Identifiable {
     public var id: Int64?
     public var url: URL
@@ -49,8 +50,9 @@ public struct SavedPage: Sendable {
 }
 
 extension AppDatabase {
-    /// Saves `page` for later, or saves it again: it moves to the top as unread, and a new copy replaces the old
-    /// one (without a new copy, the old one stays). The copy is compressed off the database's queue.
+    /// Saves `page` for later, or saves it again: it moves to the top as unread, and a new copy
+    /// replaces the old one (without a new copy, the old one stays). The copy is compressed off the
+    /// database's queue.
     @discardableResult
     public func saveForLater(_ page: SavedPage, at date: Date = Date()) async throws -> ReadingListItem {
         let compressed = try await Self.compress(page.copy)
@@ -78,13 +80,14 @@ extension AppDatabase {
         }
     }
 
-    /// Saves a page kept from another app's share sheet (`ShareSaveImport`) at `date`, in one transaction, so
-    /// nothing lands between the check and the save. `notes` are the shares' notes for this page, oldest first.
+    /// Saves a page kept from another app's share sheet (`ShareSaveImport`) at `date`, in one
+    /// transaction, so nothing lands between the check and the save. `notes` are the shares' notes
+    /// for this page, oldest first.
     ///
-    /// An item added at or after `date` is that save, replayed, or a later one: it stays as it is, read or not,
-    /// and the notes it lacks go before its excerpt. An older item, or none, is saved as `saveForLater` saves it,
-    /// the notes it lacks after its excerpt. Notes are merged, never overwritten, and a note already there (a
-    /// whole paragraph of the excerpt) is not added again.
+    /// An item added at or after `date` is that save, replayed, or a later one: it stays as it is,
+    /// read or not, and the notes it lacks go before its excerpt. An older item, or none, is saved
+    /// as `saveForLater` saves it, the notes it lacks after its excerpt. Notes are merged, never
+    /// overwritten, and a note already there (a whole paragraph of the excerpt) is not added again.
     @discardableResult
     public func keepShared(url: URL, title: String?, notes: [String] = [], at date: Date) async throws -> ReadingListItem {
         try await writer.write { db in
@@ -112,17 +115,17 @@ extension AppDatabase {
     }
 
     /// Puts every commit so far on disk for good (`wal_checkpoint(FULL)`). The database runs
-    /// `synchronous=NORMAL`, so an ordinary commit can still be lost to a power cut; a caller that deletes its
-    /// only other copy of the data waits for this first. Throws SQLITE_BUSY while a reader holds an old snapshot:
-    /// try again later.
+    /// `synchronous=NORMAL`, so an ordinary commit can still be lost to a power cut; a caller that
+    /// deletes its only other copy of the data waits for this first. Throws SQLITE_BUSY while a
+    /// reader holds an old snapshot: try again later.
     public func makeDurable() async throws {
         try await writer.writeWithoutTransaction { db in
             try db.checkpoint(.full)
         }
     }
 
-    /// The `notes` (oldest first) that `excerpt` does not hold yet, joined to it as paragraphs: after it when
-    /// `newer`, else before it.
+    /// The `notes` (oldest first) that `excerpt` does not hold yet, joined to it as paragraphs:
+    /// after it when `newer`, else before it.
     static func merged(_ excerpt: String?, _ notes: [String], newer: Bool) -> String? {
         var added: [String] = []
         for note in notes where !note.isEmpty && !holds(excerpt, note) && !added.contains(note) {
@@ -163,9 +166,9 @@ extension AppDatabase {
         }
     }
 
-    /// Unread pages first, newest saved first; then read pages, most recently read first. An empty `query` lists
-    /// everything; otherwise only pages whose title or address match, with the address bar's word rules
-    /// (`HistoryQuery`).
+    /// Unread pages first, newest saved first; then read pages, most recently read first. An empty
+    /// `query` lists everything; otherwise only pages whose title or address match, with the
+    /// address bar's word rules (`HistoryQuery`).
     public func readingList(matching query: String = "", limit: Int = 1_000) async throws -> [ReadingListItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -267,8 +270,8 @@ extension AppDatabase {
     }
 
     /// Saved pages whose title or address match, for the address bar: unread ones are marked
-    /// (`PageCandidate.isSaved`) and rank after favorites; read ones match as plain pages, with the page's history
-    /// frecency when it has one.
+    /// (`PageCandidate.isSaved`) and rank after favorites; read ones match as plain pages, with the
+    /// page's history frecency when it has one.
     static func readingListMatches(_ query: HistoryQuery, limit: Int, in db: Database) throws -> [PageCandidate] {
         guard let pattern = query.pattern, limit > 0 else { return [] }
         let statement = try db.cachedStatement(sql: """

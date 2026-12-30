@@ -172,8 +172,9 @@ extension StoredRecord {
         checkProjection(of: statement)
         try statement.start(arguments: arguments)
         defer { statement.reset() }
-        // A growable raw buffer, not `[Self].append`: this generic is not specialized in caller modules
-        // (`package`), and unspecialized `append` instantiates `Array<Self>` metadata on every row.
+        // A growable raw buffer, not `[Self].append`: this generic is not specialized in caller
+        // modules (`package`), and unspecialized `append` instantiates `Array<Self>` metadata on
+        // every row.
         var capacity = 16
         var count = 0
         var buffer = UnsafeMutablePointer<Self>.allocate(capacity: capacity)

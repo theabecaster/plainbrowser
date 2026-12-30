@@ -2,7 +2,8 @@
 import Foundation
 import MessagesCore
 
-/// A scripted radio for People Nearby (Debug builds and tests), used by `-PlainPassport nearby-<scene>`.
+/// A scripted radio for People Nearby (Debug builds and tests), used by `-PlainPassport
+/// nearby-<scene>`.
 public final class ScriptedNearbyTransport: NearbyTransport, @unchecked Sendable {
     public enum Call: Equatable, Sendable { case start, advertise(String?), stop }
 
@@ -11,8 +12,8 @@ public final class ScriptedNearbyTransport: NearbyTransport, @unchecked Sendable
     private var _calls: [Call] = []
     private var events: (@MainActor @Sendable (NearbyTransportEvent) -> Void)?
     public var radioOnStart: NearbyRadio?
-    /// Broadcasts heard every second, when the script runs by itself. Read at each beat, so it can be filled
-    /// after `start`.
+    /// Broadcasts heard every second, when the script runs by itself. Read at each beat, so it can
+    /// be filled after `start`.
     public var around: [String] {
         get { lock.withLock { _around } }
         set { lock.withLock { _around = newValue } }

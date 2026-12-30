@@ -18,17 +18,17 @@ public enum NearbyRadio: Equatable, Sendable {
 
 public enum NearbyTransportEvent: Equatable, Sendable {
     case radio(NearbyRadio)
-    /// A phone on the nearby view answered just now: its broadcast (a token's 22 characters, unchecked). It comes
-    /// again every few seconds while the phone stays in reach.
+    /// A phone on the nearby view answered just now: its broadcast (a token's 22 characters,
+    /// unchecked). It comes again every few seconds while the phone stays in reach.
     case heard(broadcast: String)
-    /// The local network the phone is on (Wi-Fi or wired, never cellular or a hotspot), as a key that names its
-    /// subnet and nothing else; nil when it is on none. With the public address the server sees, it lets the
-    /// server match phones on one network.
+    /// The local network the phone is on (Wi-Fi or wired, never cellular or a hotspot), as a key
+    /// that names its subnet and nothing else; nil when it is on none. With the public address the
+    /// server sees, it lets the server match phones on one network.
     case localNetwork(String?)
 }
 
-/// The radio under People Nearby. Every call may come from any thread; events arrive on the main actor, in
-/// order.
+/// The radio under People Nearby. Every call may come from any thread; events arrive on the main
+/// actor, in order.
 public protocol NearbyTransport: AnyObject, Sendable {
     var authorization: NearbyAuthorization { get }
     /// Turns the radio on and starts looking. iOS asks for Local Network here the first time.

@@ -8,10 +8,10 @@ import Synchronization
 /// "Frecency-ordered history index").
 ///
 /// FTS5 returns matches in rowid order and can stop at a `LIMIT`. This index (`historyRanked`) uses
-/// `historyPlace.searchOrder`, an integer that grows as frecency falls, as its rowid, so a walk gives
-/// the best matches first and a keystroke reads about as many rows as it shows. The first index
-/// (`historySearch`) used the page's id and had to read every match; it stays only until its pages
-/// are moved.
+/// `historyPlace.searchOrder`, an integer that grows as frecency falls, as its rowid, so a walk
+/// gives the best matches first and a keystroke reads about as many rows as it shows. The first
+/// index (`historySearch`) used the page's id and had to read every match; it stays only until its
+/// pages are moved.
 ///
 /// `searchOrder` is the stored frecency key (`Frecency`), quantized to 2^-26 (about 0.06 s of visit
 /// time) and shifted left 24 bits; the low bits tell apart pages in the same quantum, in the order
@@ -28,9 +28,9 @@ enum HistorySearchIndex {
         "(-(CAST(max(-\(keyLimit), min(\(keyLimit), \(frecency))) * \(quantumScale) AS INTEGER) * \(slots)))"
     }
 
-    /// A free `searchOrder` for a page with `frecency` (an SQL expression): after the pages already in
-    /// its quantum. One range seek on the unique index. A full quantum sends the page after every page,
-    /// which is always free, rather than into the next quantum's first place.
+    /// A free `searchOrder` for a page with `frecency` (an SQL expression): after the pages already
+    /// in its quantum. One range seek on the unique index. A full quantum sends the page after
+    /// every page, which is always free, rather than into the next quantum's first place.
     static func order(_ frecency: String) -> String {
         let base = base(frecency)
         return """
@@ -53,12 +53,12 @@ enum HistorySearchIndex {
     /// What ends an address's lead: the same ASCII punctuation, so a lead is one word.
     static let leadEnds = Set(leadTrimmed.unicodeScalars)
 
-    /// An address's lead (an SQL expression over `address`): its first word, the text before the first
-    /// ASCII punctuation once leading punctuation is skipped ("github" for "github.com/apple"), or the
-    /// whole address when that word has no ASCII letter or digit (so its first token is never lost).
-    /// Leads have an index of their own (`historyLead`), so walks for addresses that start with the text
-    /// never read the postings of words in titles and paths: FTS5 keeps one doclist per term for all of a
-    /// table's columns.
+    /// An address's lead (an SQL expression over `address`): its first word, the text before the
+    /// first ASCII punctuation once leading punctuation is skipped ("github" for
+    /// "github.com/apple"), or the whole address when that word has no ASCII letter or digit (so
+    /// its first token is never lost). Leads have an index of their own (`historyLead`), so walks
+    /// for addresses that start with the text never read the postings of words in titles and paths:
+    /// FTS5 keeps one doclist per term for all of a table's columns.
     static func lead(_ address: String) -> String {
         let quoted = { (text: String) in "'" + text.replacingOccurrences(of: "'", with: "''") + "'" }
         let ends = leadEnds.sorted().map {
@@ -72,7 +72,8 @@ enum HistorySearchIndex {
     }
 
     /// `lead` for typed text, scalar by scalar as SQLite reads it, and whether it is the whole text
-    /// (nothing past the first label). A label without an ASCII letter or digit stands for the whole text.
+    /// (nothing past the first label). A label without an ASCII letter or digit stands for the
+    /// whole text.
     static func lead(ofText text: String) -> (lead: String, isWhole: Bool) {
         let scalars = text.unicodeScalars.drop { leadEnds.contains($0) }
         let label = scalars.prefix { !leadEnds.contains($0) }
@@ -88,22 +89,23 @@ enum HistorySearchIndex {
         let content = Schema.historyRankedContent
         try db.execute(sql: #"ALTER TABLE "\#(place)" ADD COLUMN "searchOrder" INTEGER"#)
         try db.execute(sql: "CREATE UNIQUE INDEX historyPlace_on_searchOrder ON \(place)(searchOrder)")
-        // Addresses folded as `LIKE` folds them, for the rare text whose lead walk reads many leads and
-        // keeps few (`AppDatabase.addressRows`).
+        // Addresses folded as `LIKE` folds them, for the rare text whose lead walk reads many leads
+        // and keeps few (`AppDatabase.addressRows`).
         try db.execute(sql: "CREATE INDEX historyPlace_on_address ON \(place)(address COLLATE NOCASE)")
         try db.execute(sql: """
             CREATE VIEW \(content) AS
             SELECT searchOrder, title, address, \(lead("address")) AS lead FROM \(place)
             """)
-        // Diacritics removed, title and address. Prefix indexes for one to four letters make the prefix of
-        // a word being typed one lazy, ordered read; longer words read their own terms' doclists.
+        // Diacritics removed, title and address. Prefix indexes for one to four letters make the
+        // prefix of a word being typed one lazy, ordered read; longer words read their own terms'
+        // doclists.
         try db.execute(sql: """
             CREATE VIRTUAL TABLE \(ranked) USING fts5(
                 title, address, content='\(content)', content_rowid='searchOrder',
                 tokenize='unicode61 remove_diacritics 2', prefix='1 2 3 4')
             """)
-        // One or two short tokens a page, so prefix indexes up to eight letters cost little and keep a typed
-        // host lazy and ordered.
+        // One or two short tokens a page, so prefix indexes up to eight letters cost little and
+        // keep a typed host lazy and ordered.
         try db.execute(sql: """
             CREATE VIRTUAL TABLE \(leads) USING fts5(
                 lead, content='\(content)', content_rowid='searchOrder',
@@ -143,9 +145,9 @@ enum HistorySearchIndex {
                 \(add("new.id"))
             END;
             """)
-        // The first index's synchronization trigger (`__historySearch_au`) covers all columns, so every
-        // visit would rewrite its entry. Until that index goes, it follows only the columns it indexes; its
-        // rowid, the page's id, never changes.
+        // The first index's synchronization trigger (`__historySearch_au`) covers all columns, so
+        // every visit would rewrite its entry. Until that index goes, it follows only the columns
+        // it indexes; its rowid, the page's id, never changes.
         let legacy = Schema.historySearch
         try db.execute(sql: """
             DROP TRIGGER IF EXISTS "__\(legacy)_au";
@@ -156,16 +158,16 @@ enum HistorySearchIndex {
             """)
     }
 
-    /// Gives up to `limit` pages without a `searchOrder` theirs, and indexes them. Returns how many it
-    /// moved. Each call is one step: the next one carries on with the pages still left.
+    /// Gives up to `limit` pages without a `searchOrder` theirs, and indexes them. Returns how many
+    /// it moved. Each call is one step: the next one carries on with the pages still left.
     static func assignOrder(limit: Int, in db: Database) throws -> Int {
         let place = Schema.historyPlace, ranked = Schema.historyRanked, leads = Schema.historyLead
         let pages = try Row.fetchAll(
             db, sql: "SELECT id, frecency FROM \(place) WHERE searchOrder IS NULL LIMIT ?", arguments: [limit])
         guard !pages.isEmpty else { return 0 }
-        // No trigger of the new indexes watches `searchOrder` alone, so the entries are added here. The
-        // frecency is an argument: inside `order`'s subquery a bare column would name the subquery's own
-        // rows.
+        // No trigger of the new indexes watches `searchOrder` alone, so the entries are added here.
+        // The frecency is an argument: inside `order`'s subquery a bare column would name the
+        // subquery's own rows.
         let assign = try db.makeStatement(sql: "UPDATE \(place) SET searchOrder = \(order(":frecency")) WHERE id = :id")
         let index = try db.makeStatement(sql: """
             INSERT INTO \(ranked)(rowid, title, address) SELECT searchOrder, title, address FROM \(place) WHERE id = ?
@@ -226,9 +228,9 @@ final class HistoryIndexState: Sendable {
 
     func readOrderedIndex() { forced.store(2, ordering: .releasing) }
 
-    /// Whether a read in `db` has to use the first index: whether it exists in the read's own snapshot.
-    /// Never the in-memory flag, which can run ahead of a snapshot taken just before the last batch
-    /// committed. The schema is cached per connection, so the check is a lookup.
+    /// Whether a read in `db` has to use the first index: whether it exists in the read's own
+    /// snapshot. Never the in-memory flag, which can run ahead of a snapshot taken just before the
+    /// last batch committed. The schema is cached per connection, so the check is a lookup.
     func readsFirstIndex(_ db: Database) throws -> Bool {
         switch forced.load(ordering: .acquiring) {
         case 2: false
@@ -238,9 +240,10 @@ final class HistoryIndexState: Sendable {
 }
 
 extension AppDatabase {
-    /// Moves pages recorded before the frecency-ordered index into it, `FixedChoices.searchIndexBatch` at
-    /// a time, each batch its own short write so visits never wait long behind it. Resumes where an
-    /// earlier run stopped. The address bar switches indexes at the last batch.
+    /// Moves pages recorded before the frecency-ordered index into it,
+    /// `FixedChoices.searchIndexBatch` at a time, each batch its own short write so visits never
+    /// wait long behind it. Resumes where an earlier run stopped. The address bar switches indexes
+    /// at the last batch.
     func moveHistoryIntoOrderedIndex(batch: Int = FixedChoices.searchIndexBatch) async throws {
         guard historyIndex.isMoving else { return }
         while true {

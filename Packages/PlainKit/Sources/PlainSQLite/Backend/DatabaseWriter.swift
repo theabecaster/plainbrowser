@@ -28,8 +28,9 @@ package protocol DatabaseWriter: AnyObject, Sendable {
     /// Table-level observation: yields `fetch`'s value at start, then again after every committed
     /// transaction that changed one of `tables` (compared case-insensitively; trigger writes,
     /// `DELETE` without `WHERE` and `INSERT OR REPLACE` count). Changes may coalesce, and buffering
-    /// keeps the newest value. With `removeDuplicates`, a value equal to the previous one is skipped.
-    /// An error from `fetch` ends the iteration. See `DatabaseObservation` for its lifetime.
+    /// keeps the newest value. With `removeDuplicates`, a value equal to the previous one is
+    /// skipped. An error from `fetch` ends the iteration. See `DatabaseObservation` for its
+    /// lifetime.
     func observe<Value: Sendable & Equatable>(
         tracking tables: Set<String>,
         removeDuplicates: Bool,

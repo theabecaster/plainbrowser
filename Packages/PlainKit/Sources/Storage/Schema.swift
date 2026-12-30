@@ -42,8 +42,8 @@ enum Schema {
 }
 
 extension AppDatabase {
-    /// Every migration, in the order they shipped. Applied ones are recorded in `grdb_migrations`, so
-    /// a database any earlier build migrated opens as is.
+    /// Every migration, in the order they shipped. Applied ones are recorded in `grdb_migrations`,
+    /// so a database any earlier build migrated opens as is.
     static let migrator: Migrator = {
         var migrator = Migrator()
         Schema.register(in: &migrator)
@@ -95,15 +95,15 @@ extension Schema {
             try db.execute(sql: #"CREATE TABLE "setting" ("key" TEXT PRIMARY KEY NOT NULL, "value" TEXT NOT NULL)"#)
         }
 
-        // How each visit was reached (`VisitKind`). Earlier visits stay links (0, `VisitKind.link`),
-        // so stored frecency is unchanged.
+        // How each visit was reached (`VisitKind`). Earlier visits stay links (0,
+        // `VisitKind.link`), so stored frecency is unchanged.
         migrator.registerMigration("v3.visitKind") { db in
             try db.execute(sql: #"ALTER TABLE "historyVisit" ADD COLUMN "kind" INTEGER NOT NULL DEFAULT 0"#)
         }
 
-        // Adaptive history (`InputHistory`): the page picked from the address bar for a typed input,
-        // with its use count. `input` is normalized as `HistoryQuery` shapes typed text: lowercased,
-        // no scheme or `www.`.
+        // Adaptive history (`InputHistory`): the page picked from the address bar for a typed
+        // input, with its use count. `input` is normalized as `HistoryQuery` shapes typed text:
+        // lowercased, no scheme or `www.`.
         migrator.registerMigration("v3.inputHistory") { db in
             try db.execute(sql: #"CREATE TABLE "inputHistory" ("input" TEXT NOT NULL, "url" TEXT NOT NULL, "useCount" DOUBLE NOT NULL, "lastUsedAt" DATETIME NOT NULL, PRIMARY KEY ("input", "url")); CREATE INDEX "inputHistory_on_url" ON "inputHistory"("url")"#)
         }
@@ -119,8 +119,9 @@ extension Schema {
 
         // The tab model (`TabStore`). `tabWindow.panes`: the tab id each pane shows, comma
         // separated; an empty item is the start page. `closedTab`: batches are only appended and
-        // removed whole, so `rowID` order is stack order; `tabPosition` is the tab's position in its
-        // batch; `pane` the pane it was shown in, if any, and `wasFocused` whether that pane had focus.
+        // removed whole, so `rowID` order is stack order; `tabPosition` is the tab's position in
+        // its batch; `pane` the pane it was shown in, if any, and `wasFocused` whether that pane
+        // had focus.
         migrator.registerMigration("v4.tabSession") { db in
             try db.execute(sql: #"ALTER TABLE "tab" ADD COLUMN "windowID" TEXT; ALTER TABLE "tab" ADD COLUMN "openerID" TEXT; ALTER TABLE "tab" ADD COLUMN "isPinned" BOOLEAN NOT NULL DEFAULT 0; ALTER TABLE "tab" ADD COLUMN "createdAt" DATETIME; ALTER TABLE "tab" ADD COLUMN "thumbnailFile" TEXT; ALTER TABLE "tab" ADD COLUMN "thumbnailRevision" INTEGER"#)
             try db.execute(sql: #"CREATE INDEX "tab_on_isArchived_archivedAt" ON "tab"("isArchived", "archivedAt")"#)
@@ -160,9 +161,9 @@ extension Schema {
         }
 
         // The reading list, each page's reader copy in a table of its own, so the list and the
-        // address bar never read the copies. `address` is as `historyPlace.address`; `copyLength` is
-        // the saved copy's text length, nil without a copy; `readingListCopy.data` is the article as
-        // JSON, LZFSE-compressed.
+        // address bar never read the copies. `address` is as `historyPlace.address`; `copyLength`
+        // is the saved copy's text length, nil without a copy; `readingListCopy.data` is the
+        // article as JSON, LZFSE-compressed.
         migrator.registerMigration("v10.readingList") { db in
             try db.execute(sql: #"CREATE TABLE "readingListItem" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "url" TEXT NOT NULL UNIQUE, "address" TEXT NOT NULL, "title" TEXT, "siteName" TEXT, "excerpt" TEXT, "addedAt" DATETIME NOT NULL, "readAt" DATETIME, "copyLength" INTEGER)"#)
             try db.execute(sql: #"CREATE INDEX "readingListItem_on_readAt_addedAt" ON "readingListItem"("readAt", "addedAt")"#)
@@ -205,9 +206,9 @@ extension Schema {
             try db.execute(sql: #"CREATE TABLE "downloadEntry" ("id" TEXT PRIMARY KEY NOT NULL, "fileName" TEXT NOT NULL, "sourceURL" TEXT, "bytes" INTEGER NOT NULL, "finishedAt" DATETIME NOT NULL); CREATE INDEX "downloadEntry_on_finishedAt" ON "downloadEntry"("finishedAt")"#)
         }
 
-        // A closed split's own focused half (docs/decisions.md, "A reopened split keeps its focus"):
-        // a parked split has no pane focus to go by. Earlier rows read false, and their split falls
-        // back to the window's focus.
+        // A closed split's own focused half (docs/decisions.md, "A reopened split keeps its
+        // focus"): a parked split has no pane focus to go by. Earlier rows read false, and their
+        // split falls back to the window's focus.
         migrator.registerMigration("v15.closedSplitFocus") { db in
             try db.execute(sql: #"ALTER TABLE "closedTab" ADD COLUMN "splitFocused" BOOLEAN NOT NULL DEFAULT 0"#)
         }
@@ -271,22 +272,21 @@ extension Schema {
             try SyncSchema.requeuePackages(in: db)
         }
 
-        // RUNS ONCE: never copy, rename or renumber this step. Doing so would throw away what people
-        // chose since.
-        // Every saved Archive Tabs choice becomes One Week; whatever is chosen afterwards stays
-        // (docs/decisions.md, "Archive after a week, for everyone"). Both rows are written even
-        // where nothing was saved, for a 1.0 put back on this database: it then reads One Week, not
-        // its own default of a day, and `archiveDayApplied`, the mark of its one-time change from
-        // One Week to One Day, keeps it from making that.
+        // RUNS ONCE: never copy, rename or renumber this step. Doing so would throw away what
+        // people chose since. Every saved Archive Tabs choice becomes One Week; whatever is chosen
+        // afterwards stays (docs/decisions.md, "Archive after a week, for everyone"). Both rows are
+        // written even where nothing was saved, for a 1.0 put back on this database: it then reads
+        // One Week, not its own default of a day, and `archiveDayApplied`, the mark of its one-time
+        // change from One Week to One Day, keeps it from making that.
         migrator.registerMigration("v21.archiveOneWeek") { db in
             try db.execute(sql: "INSERT OR REPLACE INTO \(setting) (key, value) VALUES ('archiveAfter', 'oneWeek')")
             try db.execute(sql: "INSERT OR IGNORE INTO \(setting) (key, value) VALUES ('archiveDayApplied', '1')")
         }
     }
 
-    /// An external-content FTS5 table over `content`, kept in step by triggers, then filled from it,
-    /// with the tokenizer every Plain index uses (unicode61, diacritics removed). `rowID`: the content
-    /// table's integer primary key; nil when it has none, so the index follows its rowid.
+    /// An external-content FTS5 table over `content`, kept in step by triggers, then filled from
+    /// it, with the tokenizer every Plain index uses (unicode61, diacritics removed). `rowID`: the
+    /// content table's integer primary key; nil when it has none, so the index follows its rowid.
     static func createSynchronizedFTS5(
         _ name: String, content: String, rowID: String?, columns: [String], prefix: String, in db: Database
     ) throws {

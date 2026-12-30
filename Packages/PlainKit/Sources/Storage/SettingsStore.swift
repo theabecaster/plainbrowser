@@ -30,8 +30,8 @@ extension AppDatabase {
         try await writer.read { db in try Self.readSettings(db) }
     }
 
-    /// Changes stored settings in one transaction: `change` is applied over what is stored now, which
-    /// another window may have saved a moment ago. Returns what is stored after it.
+    /// Changes stored settings in one transaction: `change` is applied over what is stored now,
+    /// which another window may have saved a moment ago. Returns what is stored after it.
     public func updateSettings(_ change: @escaping @Sendable (inout BrowserSettings) -> Void) async throws -> BrowserSettings {
         try await writer.write { db in
             var settings = try Self.readSettings(db)

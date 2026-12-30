@@ -15,12 +15,12 @@ public struct MaintenanceReport: Hashable, Sendable {
 
 /// Keeps the database small and fast, off the main thread:
 ///
-/// - **After Clear History (all time) or clearing icons:** `VACUUM`, then `wal_checkpoint(TRUNCATE)`,
-///   so deleted rows are gone from the file and the WAL, not just unlinked. Requests made together
-///   compact once.
-/// - **Daily** (`runDailyMaintenanceIfDue`): expire old visits, cap history, decay adaptive history, drop
-///   stale icons, FTS `optimize`, `PRAGMA optimize`. History pruning runs in `HistoryRecorder`'s write
-///   chain, so it is ordered with buffered visits and deletes.
+/// - **After Clear History (all time) or clearing icons:** `VACUUM`, then
+///   `wal_checkpoint(TRUNCATE)`, so deleted rows are gone from the file and the WAL, not just
+///   unlinked. Requests made together compact once.
+/// - **Daily** (`runDailyMaintenanceIfDue`): expire old visits, cap history, decay adaptive
+///   history, drop stale icons, FTS `optimize`, `PRAGMA optimize`. History pruning runs in
+///   `HistoryRecorder`'s write chain, so it is ordered with buffered visits and deletes.
 actor DatabaseMaintenance {
     private let writer: any DatabaseWriter
     private let compactionDelay: Duration
@@ -72,8 +72,8 @@ actor DatabaseMaintenance {
 extension AppDatabase {
     static let lastMaintenanceKey = "maintenance.lastRun"
 
-    /// Rewrites the database file without free pages and empties the WAL. Runs on the writer's queue. The
-    /// clears schedule it on their own; call it directly only in tests.
+    /// Rewrites the database file without free pages and empties the WAL. Runs on the writer's
+    /// queue. The clears schedule it on their own; call it directly only in tests.
     public func compact() async throws {
         let writer = writer
         try await maintenance.run { try await Self.compact(writer) }
@@ -83,8 +83,9 @@ extension AppDatabase {
         let signpost = Signposts.signposter.beginInterval("storage.compact")
         defer { Signposts.signposter.endInterval("storage.compact", signpost) }
         try await writer.writeWithoutTransaction { db in
-            // VACUUM writes the new file through the WAL; the checkpoint moves it into the database and
-            // truncates the WAL. A reader still open can keep the checkpoint from truncating; the next one will.
+            // VACUUM writes the new file through the WAL; the checkpoint moves it into the database
+            // and truncates the WAL. A reader still open can keep the checkpoint from truncating;
+            // the next one will.
             try db.execute(sql: "VACUUM")
             try? db.checkpoint(.truncate)
         }
@@ -95,7 +96,8 @@ extension AppDatabase {
     }
 
     /// Runs daily maintenance in the background, if due, once launch has settled
-    /// (`FixedChoices.maintenanceLaunchDelay`). Call once after opening the database. Returns at once.
+    /// (`FixedChoices.maintenanceLaunchDelay`). Call once after opening the database. Returns at
+    /// once.
     public func scheduleDailyMaintenance() {
         Task(priority: .background) {
             try? await Task.sleep(for: FixedChoices.maintenanceLaunchDelay)
@@ -104,16 +106,16 @@ extension AppDatabase {
         }
     }
 
-    /// Runs `runMaintenance` if the last run was `FixedChoices.maintenanceInterval` or more ago (or never, or
-    /// in the future because the clock moved). Returns nil when it was not due. The check runs inside the
-    /// serialized maintenance task, so two callers never both run it.
+    /// Runs `runMaintenance` if the last run was `FixedChoices.maintenanceInterval` or more ago (or
+    /// never, or in the future because the clock moved). Returns nil when it was not due. The check
+    /// runs inside the serialized maintenance task, so two callers never both run it.
     @discardableResult
     public func runDailyMaintenanceIfDue() async throws -> MaintenanceReport? {
         try await runDailyMaintenanceIfDue(clock: { Date() })
     }
 
-    /// `clock` is read inside the serialized task, so a caller that queued earlier never sees a later
-    /// caller's run as a clock moved back.
+    /// `clock` is read inside the serialized task, so a caller that queued earlier never sees a
+    /// later caller's run as a clock moved back.
     func runDailyMaintenanceIfDue(clock: @escaping @Sendable () -> Date) async throws -> MaintenanceReport? {
         try await maintenance.run {
             let now = clock()

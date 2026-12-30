@@ -5,43 +5,46 @@ import Synchronization
 import ActivityKit
 #endif
 
-// A countdown's Live Activity: its attributes, what a push may carry (never words), and the record the app writes
-// to the App Group, which the view reads for the label, clock offset and buttons.
+// A countdown's Live Activity: its attributes, what a push may carry (never words), and the record
+// the app writes to the App Group, which the view reads for the label, clock offset and buttons.
 
-/// `c` is the countdown's key (`CountdownBody.key`), `a` the per-install `accountTag` of the account the card
-/// belongs to, and `o` its origin (`"p"` for a server push-to-start, `"l.<id>"` for a locally started card, with
-/// `<id>` the start intent Plain recorded before the request). Neither the server nor Apple's push service ever
-/// sees words or names.
+/// `c` is the countdown's key (`CountdownBody.key`), `a` the per-install `accountTag` of the
+/// account the card belongs to, and `o` its origin (`"p"` for a server push-to-start, `"l.<id>"`
+/// for a locally started card, with `<id>` the start intent Plain recorded before the request).
+/// Neither the server nor Apple's push service ever sees words or names.
 public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
     public static let originPushed = "p"
     public static let originLocalPrefix = "l."
 
     public struct ContentState: Codable, Hashable, Sendable {
-        /// The end, Unix seconds in **server time** for every card. `wallEnd(for:)` converts it to this phone's
-        /// clock with `CountdownActivityRecord.offset`.
+        /// The end, Unix seconds in **server time** for every card. `wallEnd(for:)` converts it to
+        /// this phone's clock with `CountdownActivityRecord.offset`.
         public var e: Double
-        /// `0` while running, `1` once zero passed ("Now"). Plain always writes it; optional so older cards still
-        /// decode.
+        /// `0` while running, `1` once zero passed ("Now"). Plain always writes it; optional so
+        /// older cards still decode.
         public var z: Int?
-        /// Content stamp in whole Unix seconds (pushed: the publisher's monotonic stamp, equal to `aps.timestamp`;
-        /// local: verification stamp `w` or initial `w - 1`). Optional so older cards still decode. The view reads it
-        /// only for `ringStart`.
+        /// Content stamp in whole Unix seconds (pushed: the publisher's monotonic stamp, equal to
+        /// `aps.timestamp`; local: verification stamp `w` or initial `w - 1`). Optional so older
+        /// cards still decode. The view reads it only for `ringStart`.
         public var w: Int64?
-        /// The countdown this card shows now when it is not `attributes.c`: a sender's new countdown replaced the one
-        /// the card started for, and the same card changed in place to it. Read only through `key(for:)`.
+        /// The countdown this card shows now when it is not `attributes.c`: a sender's new
+        /// countdown replaced the one the card started for, and the same card changed in place to
+        /// it. Read only through `key(for:)`.
         public var k: String?
-        /// The revision of the App Group record Plain drew the card with (`CountdownActivityRecord.rev`), set only by
-        /// Plain's own update. The view never reads it: iOS may keep drawing a card whose update carries the very same
-        /// state, so a changed record must change the state too.
+        /// The revision of the App Group record Plain drew the card with
+        /// (`CountdownActivityRecord.rev`), set only by Plain's own update. The view never reads
+        /// it: iOS may keep drawing a card whose update carries the very same state, so a changed
+        /// record must change the state too.
         public var d: Int?
-        /// An answer tapped on the card that Plain is taking now ("in", "late", "out"), set only by Plain's own update
-        /// the moment the tap reaches it, and gone with the next update that draws the record. The card draws that
-        /// answer waiting and the others calm.
+        /// An answer tapped on the card that Plain is taking now ("in", "late", "out"), set only by
+        /// Plain's own update the moment the tap reaches it, and gone with the next update that
+        /// draws the record. The card draws that answer waiting and the others calm.
         public var p: String?
-        /// When `p` was tapped, Unix seconds on this phone's clock: the waiting answer's bar fills from here by itself.
+        /// When `p` was tapped, Unix seconds on this phone's clock: the waiting answer's bar fills
+        /// from here by itself.
         public var t: Double?
-        /// An answer Plain could not take ("in", "late", "out"): drawn with the failed mark for a moment, then cleared
-        /// by Plain's next update.
+        /// An answer Plain could not take ("in", "late", "out"): drawn with the failed mark for a
+        /// moment, then cleared by Plain's next update.
         public var f: String?
 
         public init(e: Double, z: Int? = nil, w: Int64? = nil, k: String? = nil, d: Int? = nil) {
@@ -61,8 +64,8 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
             e = try container.decode(Double.self, forKey: .e)
             z = try container.decodeIfPresent(Int.self, forKey: .z)
             w = try container.decodeIfPresent(Int64.self, forKey: .w)
-            // A pointer of the wrong shape is ignored, never a failed decode: the card then shows the countdown it
-            // started for.
+            // A pointer of the wrong shape is ignored, never a failed decode: the card then shows
+            // the countdown it started for.
             k = (try? container.decodeIfPresent(String.self, forKey: .k)).flatMap { $0.isEmpty ? nil : $0 }
             d = (try? container.decodeIfPresent(Int.self, forKey: .d)) ?? nil
             p = CountdownCardPending.validAnswer((try? container.decodeIfPresent(String.self, forKey: .p)) ?? nil)
@@ -70,13 +73,14 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
             f = CountdownCardPending.validAnswer((try? container.decodeIfPresent(String.self, forKey: .f)) ?? nil)
         }
 
-        /// The key of the countdown this card shows: the pointer when there is one, else the card's own `c`.
+        /// The key of the countdown this card shows: the pointer when there is one, else the card's
+        /// own `c`.
         public func key(for attributes: CountdownActivityAttributes) -> String {
             k ?? attributes.c
         }
 
-        /// Converts server-time `e` (Unix seconds) to this phone's wall clock. `offset` is server minus wall, in
-        /// seconds; nil is 0.
+        /// Converts server-time `e` (Unix seconds) to this phone's wall clock. `offset` is server
+        /// minus wall, in seconds; nil is 0.
         public static func wallEndSeconds(serverEndSeconds e: Double, offsetSeconds offset: Double?) -> Double {
             e - (offset ?? 0)
         }
@@ -89,9 +93,10 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
             wallEnd(offsetSeconds: record?.offset)
         }
 
-        /// Where the ring starts: the record's start; with no record yet, the card's stamp `w` when it lies before both
-        /// the end and now (a card the server started: its first stamp is the moment it started), else ten minutes
-        /// before the end. A card Plain started itself has its record first, and its stamp lies ahead of now on purpose.
+        /// Where the ring starts: the record's start; with no record yet, the card's stamp `w` when
+        /// it lies before both the end and now (a card the server started: its first stamp is the
+        /// moment it started), else ten minutes before the end. A card Plain started itself has its
+        /// record first, and its stamp lies ahead of now on purpose.
         public func ringStart(for record: CountdownActivityRecord?, now: Date = Date()) -> Date {
             if let record { return Date(timeIntervalSince1970: record.start) }
             let end = wallEnd(for: nil)
@@ -141,9 +146,9 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
 extension CountdownActivityAttributes: ActivityAttributes {}
 #endif
 
-/// What the app tells the Live Activity's view about one countdown (the App Group's `countdowns.json`), after the
-/// same redaction rule as the Lock Screen's: with previews not Always, or for a hidden message, `label` and
-/// `sender` are nil.
+/// What the app tells the Live Activity's view about one countdown (the App Group's
+/// `countdowns.json`), after the same redaction rule as the Lock Screen's: with previews not
+/// Always, or for a hidden message, `label` and `sender` are nil.
 public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     public var key: String
     public var conversationID: String
@@ -163,18 +168,18 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     /// Names of people currently marked In; empty when redacted.
     public var goingNames: [String]
     public var isMine: Bool
-    /// The card's words when `label` is too long (the on-device model's short text, or `label` cut at a word); nil
-    /// when `label` fits or is redacted. Written by the app, never the widget.
+    /// The card's words when `label` is too long (the on-device model's short text, or `label` cut
+    /// at a word); nil when `label` fits or is redacted. Written by the app, never the widget.
     public var shortLabel: String?
     /// Who the card is from, drawn in its ring: only with the words, nil without them.
     public var face: CountdownCardFace?
-    /// Only on the record of a replaced countdown whose card waits for its server to move it to `key`: `key`'s end,
-    /// Unix seconds on the server's clock. The card draws it instead of its own content's `e`, which is still the
-    /// replaced countdown's.
+    /// Only on the record of a replaced countdown whose card waits for its server to move it to
+    /// `key`: `key`'s end, Unix seconds on the server's clock. The card draws it instead of its own
+    /// content's `e`, which is still the replaced countdown's.
     public var end: Double?
-    /// When the countdown is over, Unix seconds on the server's clock (its card's own end: zero, then the 15 minutes
-    /// of "Now"); past it the record is deleted at the next run of Plain or the notification extension. Nil on older
-    /// records.
+    /// When the countdown is over, Unix seconds on the server's clock (its card's own end: zero,
+    /// then the 15 minutes of "Now"); past it the record is deleted at the next run of Plain or the
+    /// notification extension. Nil on older records.
     public var over: Double?
     /// The sender's account ID: a newer countdown of theirs in the chat replaces this one.
     public var senderID: String?
@@ -228,7 +233,8 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         goingNames = try c.decodeIfPresent([String].self, forKey: .goingNames) ?? []
         isMine = try c.decodeIfPresent(Bool.self, forKey: .isMine) ?? false
         shortLabel = try c.decodeIfPresent(String.self, forKey: .shortLabel)
-        // A face of the wrong shape is dropped, never a failed decode: the card then shows the ring alone.
+        // A face of the wrong shape is dropped, never a failed decode: the card then shows the ring
+        // alone.
         face = (try? c.decodeIfPresent(CountdownCardFace.self, forKey: .face)) ?? nil
         end = try? c.decodeIfPresent(Double.self, forKey: .end)
         over = try? c.decodeIfPresent(Double.self, forKey: .over)
@@ -237,8 +243,9 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         fromExtension = try? c.decodeIfPresent(Bool.self, forKey: .fromExtension)
     }
 
-    /// Past its card's own end (the end it draws, then the 15 minutes of "Now"), on the server's clock: the card draws
-    /// no words, name or picture from it any more, and the record waits only for its deletion.
+    /// Past its card's own end (the end it draws, then the 15 minutes of "Now"), on the server's
+    /// clock: the card draws no words, name or picture from it any more, and the record waits only
+    /// for its deletion.
     public func isOver(
         _ state: CountdownActivityAttributes.ContentState, attributes: CountdownActivityAttributes, now: Date = Date()
     ) -> Bool {
@@ -246,8 +253,9 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
         return now.timeIntervalSince1970 + offset >= end
     }
 
-    /// The content state a card draws with this record: its own, except on a card that still shows a replaced countdown
-    /// (`key` is another countdown) while it waits to be moved, which draws `key`'s end and running.
+    /// The content state a card draws with this record: its own, except on a card that still shows
+    /// a replaced countdown (`key` is another countdown) while it waits to be moved, which draws
+    /// `key`'s end and running.
     public func drawnState(
         _ state: CountdownActivityAttributes.ContentState, attributes: CountdownActivityAttributes
     ) -> CountdownActivityAttributes.ContentState {
@@ -260,8 +268,9 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
 
     public var cardLabel: String? { shortLabel ?? label }
 
-    /// True only when both tags are non-empty and equal. The widget's record lookup and the card's button intent both use
-    /// it, so two accounts in the same group never render or answer each other's cards.
+    /// True only when both tags are non-empty and equal. The widget's record lookup and the card's
+    /// button intent both use it, so two accounts in the same group never render or answer each
+    /// other's cards.
     public static func matchesAccountTag(_ accountTag: String?, cardAccountTag: String?) -> Bool {
         guard let accountTag, !accountTag.isEmpty, let cardAccountTag, !cardAccountTag.isEmpty else {
             return false
@@ -275,17 +284,17 @@ public struct CountdownActivityRecord: Codable, Hashable, Sendable {
     }
 }
 
-/// Who a countdown is from, as its card draws it. Written only with the words: hidden chats, Show Previews Never, and
-/// no record carry none.
+/// Who a countdown is from, as its card draws it. Written only with the words: hidden chats, Show
+/// Previews Never, and no record carry none.
 public struct CountdownCardFace: Codable, Hashable, Sendable {
-    /// The photo's thumbnail in `CountdownCardPhotos` (the source photo's SHA-256, hex); nil: the initial on the person's
-    /// wash.
+    /// The photo's thumbnail in `CountdownCardPhotos` (the source photo's SHA-256, hex); nil: the
+    /// initial on the person's wash.
     public var photo: String?
     public var initial: String
     public var wash: Int
     public var group: String?
-    /// Show Previews is When Unlocked: the words and the face are marked private, so the system shows them only while the
-    /// phone is unlocked.
+    /// Show Previews is When Unlocked: the words and the face are marked private, so the system
+    /// shows them only while the phone is unlocked.
     public var sensitive: Bool
 
     public init(photo: String?, initial: String, wash: Int, group: String?, sensitive: Bool) {
@@ -300,18 +309,19 @@ public struct CountdownCardFace: Codable, Hashable, Sendable {
         name.first.map { String($0).uppercased() } ?? "?"
     }
 
-    /// The chat's wash for an account id (`MessagesDesign.avatarTint`), so a person has the same colour on the card as in
-    /// the chat. 0 for an id that is not a UUID.
+    /// The chat's wash for an account id (`MessagesDesign.avatarTint`), so a person has the same
+    /// colour on the card as in the chat. 0 for an id that is not a UUID.
     public static func wash(forAccount id: String) -> Int {
         guard let u = UUID(uuidString: id)?.uuid else { return 0 }
         return (Int(u.15) &+ Int(u.14) &+ Int(u.7)) % CountdownCardStyle.washes.count
     }
 }
 
-/// The card photos in the App Group: one folder per account tag, each photo a small square JPEG named by its source
-/// photo's id (`<appGroup>/countdowns/photos/<accountTag>/<id>.jpg`). Only the photos the records name are kept: a photo
-/// leaves with its record, at Sign Out and at account deletion. The widget reads only the folder of the card's own
-/// account tag, so a photo is never drawn for another account.
+/// The card photos in the App Group: one folder per account tag, each photo a small square JPEG
+/// named by its source photo's id (`<appGroup>/countdowns/photos/<accountTag>/<id>.jpg`). Only the
+/// photos the records name are kept: a photo leaves with its record, at Sign Out and at account
+/// deletion. The widget reads only the folder of the card's own account tag, so a photo is never
+/// drawn for another account.
 public enum CountdownCardPhotos {
     public static var directoryURL: URL? {
         AppGroup.containerURL?.appending(path: "countdowns", directoryHint: .isDirectory).appending(path: "photos", directoryHint: .isDirectory)
@@ -323,8 +333,8 @@ public enum CountdownCardPhotos {
             .appending(path: "photos", directoryHint: .isDirectory)
     }
 
-    /// True for a name made only of the characters an account tag (base64url) or a photo id (hex) has, so no record can
-    /// point outside its folder.
+    /// True for a name made only of the characters an account tag (base64url) or a photo id (hex)
+    /// has, so no record can point outside its folder.
     public static func isSafeName(_ name: String) -> Bool {
         !name.isEmpty && name.count <= 128
             && name.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" || $0 == "_" }
@@ -339,8 +349,9 @@ public enum CountdownCardPhotos {
         url(in: directoryURL, accountTag: accountTag, photo: photo)
     }
 
-    /// Removes every photo in `directory` that `keep` does not name, and every account folder left empty; the whole folder
-    /// when nothing is kept. False when a photo that should go is still there: the caller tries again later.
+    /// Removes every photo in `directory` that `keep` does not name, and every account folder left
+    /// empty; the whole folder when nothing is kept. False when a photo that should go is still
+    /// there: the caller tries again later.
     @discardableResult
     public static func prune(in directory: URL?, keeping keep: Set<CountdownCardPhotoName>) -> Bool {
         guard let directory else { return true }
@@ -350,7 +361,8 @@ public enum CountdownCardPhotos {
             try? fm.removeItem(at: directory)
             return !fm.fileExists(atPath: directory.path)
         }
-        // A folder that cannot be listed is never taken for empty: a photo a record still uses must never go.
+        // A folder that cannot be listed is never taken for empty: a photo a record still uses must
+        // never go.
         guard let tags = try? fm.contentsOfDirectory(atPath: directory.path) else { return false }
         var clean = true
         for tag in tags where !tag.hasPrefix(".") {
@@ -398,8 +410,8 @@ public enum CountdownActivityRecords {
     public static var fileURL: URL? { AppGroup.containerURL?.appending(path: "countdowns.json") }
     static var url: URL? { fileURL }
 
-    /// The records, decoded once per version of the file: the Live Activity reads them on every render. A `stat` tells a
-    /// new file from the cached one.
+    /// The records, decoded once per version of the file: the Live Activity reads them on every
+    /// render. A `stat` tells a new file from the cached one.
     public static func read() -> [String: CountdownActivityRecord] {
         guard let url else { return [:] }
         return read(at: url)
@@ -411,14 +423,14 @@ public enum CountdownActivityRecords {
         guard let data = try? Data(contentsOf: url) else { return [:] }
         let records = (try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data)) ?? [:]
         decodes.add(1, ordering: .relaxed)
-        // Cached under the version read before the bytes: a write in between gives a newer version, so the next read
-        // decodes again.
+        // Cached under the version read before the bytes: a write in between gives a newer version,
+        // so the next read decodes again.
         cache.withLock { $0 = (url, version, records) }
         return records
     }
 
-    /// The file's identity and change stamp: an atomic write gives a new inode, and an edit in place changes the size or
-    /// modification time.
+    /// The file's identity and change stamp: an atomic write gives a new inode, and an edit in
+    /// place changes the size or modification time.
     struct FileVersion: Equatable {
         var inode: UInt64
         var size: Int64
@@ -440,8 +452,8 @@ public enum CountdownActivityRecords {
 
     public static func record(_ key: String) -> CountdownActivityRecord? { read()[key] }
 
-    /// The record for `key`, only when its `accountTag` matches the card's (`attributes.a`); otherwise nil, so the card
-    /// renders with no label, sender or buttons.
+    /// The record for `key`, only when its `accountTag` matches the card's (`attributes.a`);
+    /// otherwise nil, so the card renders with no label, sender or buttons.
     public static func record(_ key: String, accountTag cardAccountTag: String?) -> CountdownActivityRecord? {
         guard let record = read()[key], record.matches(cardAccountTag: cardAccountTag) else { return nil }
         return record
@@ -457,8 +469,8 @@ public enum CountdownActivityRecords {
         return record
     }
 
-    /// The soonest moment, on this phone's clock, when one of `records` that is not over yet will be: Plain asks iOS to
-    /// wake it then (a help, never a promise), to delete it.
+    /// The soonest moment, on this phone's clock, when one of `records` that is not over yet will
+    /// be: Plain asks iOS to wake it then (a help, never a promise), to delete it.
     public static func nextOver(in records: [String: CountdownActivityRecord], now: Date = Date()) -> Date? {
         records.values.compactMap { r -> Date? in
             // Without a stored end: its card's longest life.
@@ -468,7 +480,8 @@ public enum CountdownActivityRecords {
         }.min()
     }
 
-    /// Replaces the whole set: the app writes exactly the countdowns it shows, so a record goes with its card.
+    /// Replaces the whole set: the app writes exactly the countdowns it shows, so a record goes
+    /// with its card.
     public static func write(_ records: [String: CountdownActivityRecord]) {
         guard let url else { return }
         CountdownCardPhotos.prune(in: CountdownCardPhotos.directoryURL, keeping: CountdownCardPhotos.names(in: records.values))
@@ -481,17 +494,18 @@ public enum CountdownActivityRecords {
     }
 }
 
-/// The card's buttons run in the app's process (`LiveActivityIntent`); the app sets these at launch, before any intent
-/// can run.
+/// The card's buttons run in the app's process (`LiveActivityIntent`); the app sets these at
+/// launch, before any intent can run.
 public enum CountdownActivityActions {
     @MainActor public static var answer: (@MainActor (_ key: String, _ answer: String, _ accountTag: String?) async -> Void)?
-    /// A tap on a card drawn with an answer waiting: it does nothing, but the tapped toggle drew itself on, so the app
-    /// draws the card again.
+    /// A tap on a card drawn with an answer waiting: it does nothing, but the tapped toggle drew
+    /// itself on, so the app draws the card again.
     @MainActor public static var tappedDuringWait: (@MainActor (_ key: String, _ accountTag: String?) async -> Void)?
 }
 
-/// The countdown card's look, for the widget extension: Paper & Lagoon (Brand/identity.md), mirrored from DesignSystem's
-/// `Palette` so the extension needs no UIKit module. Each value names its Palette source.
+/// The countdown card's look, for the widget extension: Paper & Lagoon (Brand/identity.md),
+/// mirrored from DesignSystem's `Palette` so the extension needs no UIKit module. Each value names
+/// its Palette source.
 public enum CountdownCardStyle {
     /// `Palette.Mark.paper` by day, `Palette.background`'s night: Deep Lagoon.
     public static let paper: UInt32 = 0xFFF6E6
@@ -499,22 +513,23 @@ public enum CountdownCardStyle {
     /// `Palette.ink`
     public static let inkDay: UInt32 = 0x0A2133
     public static let inkNight: UInt32 = 0xFFF6E6
-    /// `Palette.accent` by day, `Palette.accentOnGlass` by night and on the island's black, each above 3:1 for the ring.
+    /// `Palette.accent` by day, `Palette.accentOnGlass` by night and on the island's black, each
+    /// above 3:1 for the ring.
     public static let lagoonDay: UInt32 = 0x2973FF
     public static let lagoonNight: UInt32 = 0x8DB6FF
     /// `Palette.coral`
     public static let coral: UInt32 = 0xFF6E5E
     /// `Palette.mint`
     public static let mint: UInt32 = 0x33DBC7
-    /// `Palette.avatarWashes` (day, night): the wash behind a person's initial when they have no photo
-    /// (`CountdownCardFace.wash(forAccount:)`).
+    /// `Palette.avatarWashes` (day, night): the wash behind a person's initial when they have no
+    /// photo (`CountdownCardFace.wash(forAccount:)`).
     public static let washes: [(day: UInt32, night: UInt32)] = [
         (0xCFE0FF, 0x254A85), (0xC5F2EA, 0x1C5A5A), (0xFFD9D2, 0x6E3A3C), (0xFFE3C7, 0x6A4A32), (0xE2DBFF, 0x443C86),
     ]
     public static var pressScale: Double { FixedChoices.messagesCountdownCardPressScale }
     public static var pressSeconds: Double { FixedChoices.messagesCountdownCardPressSeconds }
-    /// The answers that step back while another waits: the whole capsule at this opacity (the chat's
-    /// `Motion.answerWaitCalm`).
+    /// The answers that step back while another waits: the whole capsule at this opacity (the
+    /// chat's `Motion.answerWaitCalm`).
     public static let calmOpacity = 0.45
     /// A held answer (tapped, waiting): its fill's opacity, under a full-strength edge.
     public static let heldWash = 0.38

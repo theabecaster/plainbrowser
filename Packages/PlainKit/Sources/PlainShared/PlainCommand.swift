@@ -1,20 +1,21 @@
 import Foundation
 
-/// Something the system asks Plain to do: from an App Intent, a widget tap or a Handoff. The app turns each into one browser
-/// action (`BrowserViewController.perform`).
+/// Something the system asks Plain to do: from an App Intent, a widget tap or a Handoff. The app
+/// turns each into one browser action (`BrowserViewController.perform`).
 public enum PlainCommand: Hashable, Sendable {
     /// The search field, focused, in a new tab (the widget, the "Search in Plain" control).
     case focusSearch
     /// Search for the text with the engine chosen in Settings, in a new tab.
     case search(String)
-    /// Open a web page in a new tab. A link another app handed Plain is offered to the app that claims it first; one the user asked
-    /// Plain for (`.system`) never is.
+    /// Open a web page in a new tab. A link another app handed Plain is offered to the app that
+    /// claims it first; one the user asked Plain for (`.system`) never is.
     case open(URL, from: LinkOrigin = .system)
     case newTab
     case newPrivateTab
     case showTabs
-    /// Messages on a conversation, scrolled to `messageID` when given (a countdown card's tap). `accountTag`, from a countdown card:
-    /// the chat opens only under that account (two accounts can share a chat); the list otherwise.
+    /// Messages on a conversation, scrolled to `messageID` when given (a countdown card's tap).
+    /// `accountTag`, from a countdown card: the chat opens only under that account (two accounts
+    /// can share a chat); the list otherwise.
     case openChat(conversationID: String, messageID: String?, accountTag: String? = nil)
     case openMessages
 }
@@ -26,14 +27,14 @@ public enum LinkOrigin: Hashable, Sendable {
     case system
 }
 
-/// The `plainbrowser:` links widgets use to reach the app, and the reverse: a link the app receives turned back into a command. A
-/// plain `http` or `https` link is an open.
+/// The `plainbrowser:` links widgets use to reach the app, and the reverse: a link the app receives
+/// turned back into a command. A plain `http` or `https` link is an open.
 ///
-/// Any app can use these links, so each one does only what a tap in Plain does (open a page, a tab, the search field, Messages or
-/// a chat).
+/// Any app can use these links, so each one does only what a tap in Plain does (open a page, a tab,
+/// the search field, Messages or a chat).
 public enum PlainLink {
-    /// `plainbrowser`, or `plainbrowser.dev` in Plain Dev (the `PlainLinkScheme` key both Info.plists carry), so a Plain Dev widget
-    /// never opens the App Store app, or the reverse.
+    /// `plainbrowser`, or `plainbrowser.dev` in Plain Dev (the `PlainLinkScheme` key both
+    /// Info.plists carry), so a Plain Dev widget never opens the App Store app, or the reverse.
     public static let scheme: String = {
         let value = (Bundle.main.object(forInfoDictionaryKey: "PlainLinkScheme") as? String)?.lowercased()
         guard let value, value.hasPrefix(defaultScheme) else { return defaultScheme }
@@ -69,8 +70,8 @@ public enum PlainLink {
     /// The command `url` stands for, or nil when it is neither a Plain link nor a web page.
     public static func command(from url: URL) -> PlainCommand? {
         guard let scheme = url.scheme?.lowercased() else { return nil }
-        // A plain web link comes from another app (Plain is the default browser). One with no host (`https:///x`) is no page: it
-        // would skip the intro for a tab that never loads.
+        // A plain web link comes from another app (Plain is the default browser). One with no host
+        // (`https:///x`) is no page: it would skip the intro for a tab that never loads.
         if scheme == "http" || scheme == "https" { return hasHost(url) ? .open(url, from: .otherApp) : nil }
         guard scheme == Self.scheme, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return nil
@@ -89,7 +90,8 @@ public enum PlainLink {
                   hasHost(page)
             else { return nil }
             #if DEBUG
-            // UI tests reach the other-app path this way: the simulator's default browser is Safari.
+            // UI tests reach the other-app path this way: the simulator's default browser is
+            // Safari.
             if value("from") == "app" { return .open(page, from: .otherApp) }
             #endif
             return .open(page)
@@ -98,7 +100,8 @@ public enum PlainLink {
         case "tabs": return .showTabs
         case "chat":
             guard let conversationID = value("c"), UUID(uuidString: conversationID) != nil else { return nil }
-            // A tag of any other shape is no tag, so the chat never opens on an account it was not checked against.
+            // A tag of any other shape is no tag, so the chat never opens on an account it was not
+            // checked against.
             let tag = value("a").flatMap { $0.isEmpty || $0.count > 64 || !$0.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) ? nil : $0 }
             if value("a") != nil, tag == nil { return .openMessages }
             if let messageItem = components.queryItems?.first(where: { $0.name == "m" }) {

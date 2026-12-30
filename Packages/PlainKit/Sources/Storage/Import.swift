@@ -2,8 +2,8 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 
-// Importing from another browser: the writes. BrowserImport reads the files into these plain values;
-// the writes merge them into a profile's database, never doubling what is already there.
+// Importing from another browser: the writes. BrowserImport reads the files into these plain
+// values; the writes merge them into a profile's database, never doubling what is already there.
 
 public struct ImportedFavorite: Hashable, Sendable {
     public var url: URL
@@ -35,8 +35,8 @@ public struct ImportedPage: Hashable, Sendable {
     public var title: String?
     /// The visit's date; for a page with a `count`, its latest visit.
     public var date: Date
-    /// How many visits the other browser counted (Safari's export): the page becomes one row that stands
-    /// for them. Nil for one real visit (Chrome's Takeout lists each visit).
+    /// How many visits the other browser counted (Safari's export): the page becomes one row that
+    /// stands for them. Nil for one real visit (Chrome's Takeout lists each visit).
     public var count: Int?
 
     public init(url: URL, title: String?, date: Date, count: Int? = nil) {
@@ -65,14 +65,15 @@ public struct ImportWrite: Sendable, Equatable {
 }
 
 extension AppDatabase {
-    /// The history writer's generation now: pass it to `importHistory` from when the whole import began,
-    /// so a clear at any point of it stops its history.
+    /// The history writer's generation now: pass it to `importHistory` from when the whole import
+    /// began, so a clear at any point of it stops its history.
     public func importGeneration() async -> Int {
         await historyRecorder.generation
     }
 
-    /// Adds the favorites not already there, after the existing ones in the given order, at most `limit`.
-    /// Returns how many were added and how many new ones were over the limit. One transaction.
+    /// Adds the favorites not already there, after the existing ones in the given order, at most
+    /// `limit`. Returns how many were added and how many new ones were over the limit. One
+    /// transaction.
     public func importFavorites(
         _ favorites: [ImportedFavorite], limit: Int = FixedChoices.importMaxFavorites
     ) async throws -> (added: Int, overLimit: Int) {
@@ -104,8 +105,8 @@ extension AppDatabase {
         return components.string ?? address
     }
 
-    /// Adds the pages not already in the reading list; a page already saved keeps its state and copy.
-    /// Cancelling stops between batches.
+    /// Adds the pages not already in the reading list; a page already saved keeps its state and
+    /// copy. Cancelling stops between batches.
     public func importReadingList(_ items: [ImportedReadingItem]) async throws -> ImportWrite {
         var result = ImportWrite()
         for start in stride(from: 0, to: items.count, by: FixedChoices.importBatchSize) {
@@ -141,12 +142,13 @@ extension AppDatabase {
         }
     }
 
-    /// Merges `pages` into history, in batches through `historyRecorder` so page visits never wait long. Returns
-    /// how many pages were added or updated.
+    /// Merges `pages` into history, in batches through `historyRecorder` so page visits never wait
+    /// long. Returns how many pages were added or updated.
     ///
-    /// Never doubles: a page with a `count` keeps one imported row per address, replaced only by a newer one; a
-    /// single visit at the same address and moment as a stored one is skipped. A delete or clear of history since
-    /// `generation` (`importGeneration()`, now when nil) stops it, and nothing after is written.
+    /// Never doubles: a page with a `count` keeps one imported row per address, replaced only by a
+    /// newer one; a single visit at the same address and moment as a stored one is skipped. A
+    /// delete or clear of history since `generation` (`importGeneration()`, now when nil) stops it,
+    /// and nothing after is written.
     public func importHistory(
         _ pages: [ImportedPage], generation: Int? = nil, progress: @Sendable (Int) -> Void = { _ in }
     ) async throws -> ImportWrite {
@@ -212,8 +214,8 @@ extension AppDatabase {
         return changed
     }
 
-    /// The imported row for `url`, read strictly (`Row.strictValue`). The statement is reset before this
-    /// returns, so the caller can write the row.
+    /// The imported row for `url`, read strictly (`Row.strictValue`). The statement is reset before
+    /// this returns, so the caller can write the row.
     private static func importedVisit(_ findImported: Statement, url: String) throws -> (id: Int64, visitedAt: Date)? {
         let cursor = try Row.fetchCursor(findImported, arguments: [url])
         guard let row = try cursor.next() else { return nil }

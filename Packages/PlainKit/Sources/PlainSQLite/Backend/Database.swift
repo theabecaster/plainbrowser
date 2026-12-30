@@ -15,8 +15,8 @@ package final class Database {
     }
 
     /// Runs every statement in `sql`, in order. Each statement takes the positional values it uses;
-    /// values left after the last one throw "wrong number of statement arguments". A comment-only tail
-    /// is skipped.
+    /// values left after the last one throw "wrong number of statement arguments". A comment-only
+    /// tail is skipped.
     package func execute(sql: String, arguments: StatementArguments = []) throws {
         try native.execute(sql: sql, arguments: arguments, tapping: true)
     }
@@ -27,8 +27,8 @@ package final class Database {
         try native.makeStatement(sql, persistent: false)
     }
 
-    /// A statement from the connection's cache, keyed by exact SQL text. SQLite re-prepares it after
-    /// a schema change.
+    /// A statement from the connection's cache, keyed by exact SQL text. SQLite re-prepares it
+    /// after a schema change.
     package func cachedStatement(sql: String) throws -> Statement {
         try native.cachedStatement(sql)
     }
@@ -63,7 +63,8 @@ package final class Database {
 
     /// Runs `onCommit` after the next transaction commits, or `onRollback` after it rolls back, on
     /// the connection that ran it. An empty explicit `COMMIT` counts as a commit. The callbacks run
-    /// with cancellation suppressed, and must use the `Database` they receive, never a captured one.
+    /// with cancellation suppressed, and must use the `Database` they receive, never a captured
+    /// one.
     package func afterNextTransaction(
         onCommit: @escaping @Sendable (Database) -> Void,
         onRollback: @escaping @Sendable (Database) -> Void = { _ in }
@@ -80,8 +81,8 @@ package final class Database {
     }
 
     /// The connection's `sqlite3 *` handle, valid only inside the closure that received this
-    /// `Database`. For tests only: never close the handle, and remove a trace installed on it before
-    /// the operation ends.
+    /// `Database`. For tests only: never close the handle, and remove a trace installed on it
+    /// before the operation ends.
     package var sqliteConnection: OpaquePointer {
         native.handle
     }

@@ -4,21 +4,23 @@ import Foundation
 import CoreSpotlight
 #endif
 
-/// Plain puts nothing in Spotlight (`FixedChoices.spotlightGetsNoPages`). This only empties what older builds put there
-/// (favorites), and what iOS kept of Plain's activities.
+/// Plain puts nothing in Spotlight (`FixedChoices.spotlightGetsNoPages`). This only empties what
+/// older builds put there (favorites), and what iOS kept of Plain's activities.
 public protocol SpotlightClearing: Sendable {
     func deleteAll() async throws
 }
 
-/// An isolated test run's Spotlight: does nothing, so a test on a real phone never clears its Spotlight.
+/// An isolated test run's Spotlight: does nothing, so a test on a real phone never clears its
+/// Spotlight.
 public struct IsolatedSpotlightIndex: SpotlightClearing {
     public init() {}
     public func deleteAll() async throws {}
 }
 
 #if canImport(CoreSpotlight)
-/// Core Spotlight's default index, on device only. An isolated test run (`TestIsolation`) never touches it: the app
-/// gives such a run `IsolatedSpotlightIndex`, and the guard here is the second line.
+/// Core Spotlight's default index, on device only. An isolated test run (`TestIsolation`) never
+/// touches it: the app gives such a run `IsolatedSpotlightIndex`, and the guard here is the second
+/// line.
 public struct CoreSpotlightIndex: SpotlightClearing {
     public init() {}
 
@@ -37,11 +39,12 @@ public struct CoreSpotlightIndex: SpotlightClearing {
 }
 #endif
 
-/// Empties Spotlight once per installed build, because older builds indexed each favorite's name and address. Done when
-/// the marker file next to the shared favorites file names this build and no older build's record (`spotlight.json`) is
-/// there. An older build installed in between indexes again; the next update, or its record alone, brings the clear
-/// back. A failed clear, or a record that could not be deleted, writes no marker, so the next launch tries again.
-/// Without a folder (no App Group) it runs on every launch: one cheap call that finds nothing.
+/// Empties Spotlight once per installed build, because older builds indexed each favorite's name
+/// and address. Done when the marker file next to the shared favorites file names this build and no
+/// older build's record (`spotlight.json`) is there. An older build installed in between indexes
+/// again; the next update, or its record alone, brings the clear back. A failed clear, or a record
+/// that could not be deleted, writes no marker, so the next launch tries again. Without a folder
+/// (no App Group) it runs on every launch: one cheap call that finds nothing.
 struct OldSpotlightCleanup: Sendable {
     let index: any SpotlightClearing
     let folder: URL?

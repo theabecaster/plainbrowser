@@ -2,8 +2,8 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 
-/// A package the user saved: browser data, per profile like the reading list, synced through iCloud. Where
-/// it was mentioned in Messages is never stored here.
+/// A package the user saved: browser data, per profile like the reading list, synced through
+/// iCloud. Where it was mentioned in Messages is never stored here.
 public struct SavedPackage: Hashable, Sendable, Identifiable {
     public var id: Int64
     /// Uppercase, no spaces or dashes (`PackageCodes.key`): one package wherever it is written.

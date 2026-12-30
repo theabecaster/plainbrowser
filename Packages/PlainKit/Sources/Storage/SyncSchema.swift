@@ -4,13 +4,14 @@ import PlainSQLite
 import Synchronization
 
 
-/// The in-memory sync state of one database: its two change-tracking switches (read by triggers through
-/// SQL functions registered on every connection), whether `otherDevices` is held until the signed-in
-/// account is confirmed, and a provider of this phone's kept install id.
+/// The in-memory sync state of one database: its two change-tracking switches (read by triggers
+/// through SQL functions registered on every connection), whether `otherDevices` is held until the
+/// signed-in account is confirmed, and a provider of this phone's kept install id.
 ///
-/// `tracking`: this database syncs (persisted in `syncState`, read at open). `applying`: the write under
-/// way is sync applying another device's change, which must not be sent back. Writes are serialized on the
-/// one writer connection, so a flag set for the length of a transaction holds for exactly that write.
+/// `tracking`: this database syncs (persisted in `syncState`, read at open). `applying`: the write
+/// under way is sync applying another device's change, which must not be sent back. Writes are
+/// serialized on the one writer connection, so a flag set for the length of a transaction holds for
+/// exactly that write.
 final class SyncFlags: Sendable {
     private struct InstallIDProvider: Sendable {
         var read: @Sendable () -> String? = { nil }
@@ -55,51 +56,55 @@ final class SyncFlags: Sendable {
 enum SyncSchema {
     static let trackingKey = "tracking"
     static let deviceIDKey = "deviceID"
-    /// Set once `deviceIDKey` is written to this phone's Keychain, so a database restored onto another phone
-    /// (empty Keychain) takes a new id without deleting the original phone's record.
+    /// Set once `deviceIDKey` is written to this phone's Keychain, so a database restored onto
+    /// another phone (empty Keychain) takes a new id without deleting the original phone's record.
     static let deviceIDBoundKey = "deviceIDBound"
-    /// The server time of this device's last saved Device record, kept so a phone whose clock runs fast never
-    /// hides or prunes other devices early.
+    /// The server time of this device's last saved Device record, kept so a phone whose clock runs
+    /// fast never hides or prunes other devices early.
     static let serverTimeKey = "serverTime"
     /// With an account other than the last: history visits and tabs from before this date stay.
     static let eligibleSinceKey = "eligibleSince"
-    /// The newest visit at that switch, and what was here but dated after it (`AppDatabase.DatedAhead`): stays too.
+    /// The newest visit at that switch, and what was here but dated after it
+    /// (`AppDatabase.DatedAhead`): stays too.
     static let datedAheadKey = "datedAhead"
     /// Which visits came while which account synced (`AppDatabase.VisitSpan`, JSON).
     static let visitSpansKey = "visitSpans"
     /// The favorites' order last fetched or sent, kept to place favorites that arrive after it.
     static let favoritesOrderKey = "favoritesOrder"
-    /// Every iCloud account this device synced with (main database), so a database that starts syncing late
-    /// knows whether its data predates the current account.
+    /// Every iCloud account this device synced with (main database), so a database that starts
+    /// syncing late knows whether its data predates the current account.
     static let accountsSeenKey = "accountsSeen"
     static let retiredDeviceIDsKey = "retiredDeviceIDs"
-    /// Set when the user deleted Plain's iCloud data; the daily refresh sends nothing until a tab change sends
-    /// this device's record again.
+    /// Set when the user deleted Plain's iCloud data; the daily refresh sends nothing until a tab
+    /// change sends this device's record again.
     static let devicePurgedKey = "devicePurged"
-    /// History deletes made here and not yet sent when sync stopped, by the account they were made for (JSON),
-    /// so they go when that account comes back and iCloud's copy of the cleared visits never returns.
+    /// History deletes made here and not yet sent when sync stopped, by the account they were made
+    /// for (JSON), so they go when that account comes back and iCloud's copy of the cleared visits
+    /// never returns.
     static let heldHistoryClearsKey = "heldHistoryClears"
     /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.
     static let keptKeys = [
         deviceIDKey, deviceIDBoundKey, accountKey, eligibleSinceKey, datedAheadKey, visitSpansKey, accountsSeenKey, heldHistoryClearsKey,
     ]
-    /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different account never
-    /// receives this device's existing data.
+    /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different
+    /// account never receives this device's existing data.
     static let accountKey = "account"
 
     static func create(in db: Database) throws {
         // The exact text is pinned (`Goldens/migrations`).
         // `syncOutbox`: AUTOINCREMENT, so a replaced row gets a new, never reused revision.
         try db.execute(sql: #"CREATE TABLE "syncOutbox" ("revision" INTEGER PRIMARY KEY AUTOINCREMENT, "kind" TEXT NOT NULL, "key" TEXT NOT NULL, "changedAt" DATETIME NOT NULL, UNIQUE ("kind", "key") ON CONFLICT REPLACE)"#)
-        // `syncRecord.systemFields`: the server's last copy of the record's system fields (change tag),
-        // archived. `lastHash`: the fingerprint of the value last sent or applied. `modifiedAt`: when the
-        // value it holds was written (here or on another device): last writer wins.
+        // `syncRecord.systemFields`: the server's last copy of the record's system fields (change
+        // tag), archived. `lastHash`: the fingerprint of the value last sent or applied.
+        // `modifiedAt`: when the value it holds was written (here or on another device): last
+        // writer wins.
         try db.execute(sql: #"CREATE TABLE "syncRecord" ("kind" TEXT NOT NULL, "key" TEXT NOT NULL, "recordName" TEXT NOT NULL UNIQUE, "systemFields" BLOB, "lastHash" TEXT, "modifiedAt" DATETIME, PRIMARY KEY ("kind", "key"))"#)
-        // A record merged into another (the same URL under two names): deleted in iCloud once the record it
-        // merged into is saved, so its data is never lost on the way.
+        // A record merged into another (the same URL under two names): deleted in iCloud once the
+        // record it merged into is saved, so its data is never lost on the way.
         try db.execute(sql: #"CREATE TABLE "syncLoser" ("recordName" TEXT PRIMARY KEY NOT NULL, "winnerName" TEXT NOT NULL); CREATE INDEX "syncLoser_on_winnerName" ON "syncLoser"("winnerName")"#)
         try db.execute(sql: #"CREATE TABLE "syncHistoryClear" ("id" TEXT PRIMARY KEY NOT NULL, "url" TEXT, "fromDate" DATETIME, "toDate" DATETIME NOT NULL)"#)
-        // Things this device had before a switch to the current iCloud account: they never go to it.
+        // Things this device had before a switch to the current iCloud account: they never go to
+        // it.
         try db.execute(sql: #"CREATE TABLE "syncExcluded" ("kind" TEXT NOT NULL, "key" TEXT NOT NULL, PRIMARY KEY ("kind", "key"))"#)
         try db.execute(sql: #"CREATE TABLE "syncDevice" ("id" TEXT PRIMARY KEY NOT NULL, "name" TEXT NOT NULL, "kind" TEXT NOT NULL, "updatedAt" DATETIME NOT NULL, "tabs" BLOB NOT NULL)"#)
         try db.execute(sql: #"CREATE TABLE "syncState" ("key" TEXT PRIMARY KEY NOT NULL, "value" BLOB NOT NULL)"#)
@@ -155,9 +160,9 @@ enum SyncSchema {
 }
 
 extension SyncSchema {
-    /// A favorite, reading list page or saved package deleted here stops being excluded from the current account
-    /// (migration "v18.syncExcludedRelease"): added again later, it is a new thing and syncs. Whether or not this
-    /// database syncs at the time of the delete.
+    /// A favorite, reading list page or saved package deleted here stops being excluded from the
+    /// current account (migration "v18.syncExcludedRelease"): added again later, it is a new thing
+    /// and syncs. Whether or not this database syncs at the time of the delete.
     static func createExcludedRelease(in db: Database) throws {
         for (name, table, kind, column) in [
             ("sync_excluded_favorite_ad", Schema.favorite, SyncKind.favorite, "url"),
@@ -173,13 +178,15 @@ extension SyncSchema {
 }
 
 extension SyncSchema {
-    /// Marks every saved package iCloud never acknowledged (migration "v20.requeuePackages"): before Production's
-    /// schema had the `Package` type, iCloud refused each one for good and its outbox entry went.
+    /// Marks every saved package iCloud never acknowledged (migration "v20.requeuePackages"):
+    /// before Production's schema had the `Package` type, iCloud refused each one for good and its
+    /// outbox entry went.
     ///
-    /// Only those without the server's system fields: a mark on a package iCloud has would send it back when
-    /// another device had deleted it. Stamped with its own latest date (saved or received), so a newer version from
-    /// another device wins, and of two refused copies the later one does. A change already waiting keeps its date.
-    /// Nothing while this database does not sync: signing in marks everything.
+    /// Only those without the server's system fields: a mark on a package iCloud has would send it
+    /// back when another device had deleted it. Stamped with its own latest date (saved or
+    /// received), so a newer version from another device wins, and of two refused copies the later
+    /// one does. A change already waiting keeps its date. Nothing while this database does not
+    /// sync: signing in marks everything.
     static func requeuePackages(in db: Database) throws {
         let kind = SyncKind.package.rawValue
         try db.execute(

@@ -1,7 +1,8 @@
 import Foundation
 import PlainShared
 
-/// The command behind an activity the system hands the app: a web page continued from another device (Handoff).
+/// The command behind an activity the system hands the app: a web page continued from another
+/// device (Handoff).
 public enum SystemActivity {
     public static func command(from activity: NSUserActivity) -> PlainCommand? {
         if activity.activityType == NSUserActivityTypeBrowsingWeb, let url = activity.webpageURL {

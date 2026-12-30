@@ -5,7 +5,8 @@ import PlainSQLite
 import os
 
 /// One tab row: an open tab (`isArchived` false, in a window) or an archived one. The web view's
-/// `interactionState` is a file in `TabStateStore`; the thumbnail is a file the engine owns, named here.
+/// `interactionState` is a file in `TabStateStore`; the thumbnail is a file the engine owns, named
+/// here.
 public struct TabRecord: Hashable, Sendable, Codable, Identifiable {
     public var id: UUID
     public var url: URL?
@@ -108,8 +109,8 @@ struct TabWindowRecord: Hashable, Codable {
             ? "" : (try? JSONEncoder().encode(window.splits)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     }
 
-    /// Text that does not decode is no splits: the tabs and the window still load. `TabStore` checks every split it
-    /// is given.
+    /// Text that does not decode is no splits: the tabs and the window still load. `TabStore`
+    /// checks every split it is given.
     var tabSplits: [TabSplit] {
         guard !splits.isEmpty, let data = splits.data(using: .utf8) else { return [] }
         return (try? JSONDecoder().decode([TabSplit].self, from: data)) ?? []
@@ -182,8 +183,8 @@ struct ClosedTabRecord: Hashable, Codable {
 }
 
 extension AppDatabase {
-    /// The open session for `TabStore(session:)`: windows, their regular tabs and selection, and the recently closed
-    /// stack. The archive loads when its screen opens.
+    /// The open session for `TabStore(session:)`: windows, their regular tabs and selection, and
+    /// the recently closed stack. The archive loads when its screen opens.
     public func loadTabSession() async throws -> TabSession {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSessionLoad, id: signposter.makeSignpostID())
@@ -239,8 +240,8 @@ extension AppDatabase {
         }
     }
 
-    /// Archived tabs whose title or address has words starting with each typed word, most recently archived first.
-    /// Empty text lists the archive.
+    /// Archived tabs whose title or address has words starting with each typed word, most recently
+    /// archived first. Empty text lists the archive.
     public func searchArchivedTabs(
         _ text: String, profile: ProfileID? = nil, limit: Int = FixedChoices.archiveSearchLimit
     ) async throws -> [ArchivedTab] {
@@ -282,17 +283,18 @@ extension AppDatabase {
         return try await writer.read { db in try Self.referencedTabIDs(db) }
     }
 
-    /// Deletes state files that no tab row refers to (left behind by a crash between the two writes). Run once at
-    /// launch, off the critical path.
+    /// Deletes state files that no tab row refers to (left behind by a crash between the two
+    /// writes). Run once at launch, off the critical path.
     ///
-    /// Safe alongside tab saves as long as callers save a tab's row before its first state file: files written after
-    /// cleanup started are skipped, and a file written before that belongs to a row the id snapshot holds. File work
-    /// runs off the database's queues.
+    /// Safe alongside tab saves as long as callers save a tab's row before its first state file:
+    /// files written after cleanup started are skipped, and a file written before that belongs to a
+    /// row the id snapshot holds. File work runs off the database's queues.
     ///
     /// - Parameters:
-    ///   - extra: ids to keep besides the rows' (the caller's open tabs whose rows may not be written yet).
-    ///   - cutoff: only files written before it may go; take it before anything the caller flushes, so a tab made
-    ///     meanwhile keeps its file. Defaults to now.
+    ///   - extra: ids to keep besides the rows' (the caller's open tabs whose rows may not be
+    ///     written yet).
+    ///   - cutoff: only files written before it may go; take it before anything the caller flushes,
+    ///     so a tab made meanwhile keeps its file. Defaults to now.
     public func removeOrphanedTabStates(alsoKeeping extra: Set<TabID> = [], writtenBefore cutoff: Date? = nil) async throws {
         let started = cutoff ?? Date()
         let ids = try await writer.read { db in try Self.referencedTabIDs(db) }
@@ -307,8 +309,8 @@ extension AppDatabase {
         ArchivedTab(entry: record.entry, archivedAt: record.archivedAt ?? record.lastActiveAt)
     }
 
-    /// Each typed word as a quoted prefix phrase (`"recipes.ex"*`), which FTS5 always parses and which matches the
-    /// word's tokens in order. Nil when there is nothing to search for.
+    /// Each typed word as a quoted prefix phrase (`"recipes.ex"*`), which FTS5 always parses and
+    /// which matches the word's tokens in order. Nil when there is nothing to search for.
     static func archivePattern(_ text: String) -> String? {
         let words = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
             .filter { $0.contains { $0.isLetter || $0.isNumber } }
@@ -322,8 +324,8 @@ extension AppDatabase {
     }
 }
 
-/// `WKWebView.interactionState` blobs, one file per tab, in a folder this type owns. All file work runs off the
-/// caller's actor (`@concurrent`).
+/// `WKWebView.interactionState` blobs, one file per tab, in a folder this type owns. All file work
+/// runs off the caller's actor (`@concurrent`).
 public struct TabStateStore: Sendable {
     public let directory: URL
 

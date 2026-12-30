@@ -4,7 +4,8 @@
 import SQLite3
 
 /// Applies registered migrations in order and records them in `grdb_migrations`, so a database GRDB
-/// migrated is read as is. Foreign keys are off while a migration runs, and checked before it commits.
+/// migrated is read as is. Foreign keys are off while a migration runs, and checked before it
+/// commits.
 package struct Migrator: Sendable {
     private var migrations: [(identifier: String, body: @Sendable (Database) throws -> Void)] = []
 

@@ -10,9 +10,9 @@ import PlainSQLite
 /// transaction when it reaches `batchSize` or `interval` after the first buffered change. Call
 /// `flush()` when the app moves to the background.
 ///
-/// Deletes drop matching changes still in the buffer and run after every write already started, so a
-/// cleared history never comes back from a late batch. Each `AppDatabase` has exactly one recorder:
-/// two on one database could reorder a delete and a buffered visit.
+/// Deletes drop matching changes still in the buffer and run after every write already started, so
+/// a cleared history never comes back from a late batch. Each `AppDatabase` has exactly one
+/// recorder: two on one database could reorder a delete and a buffered visit.
 public actor HistoryRecorder {
     private let writer: any DatabaseWriter
     private let interval: Duration
@@ -57,8 +57,8 @@ public actor HistoryRecorder {
         enqueue(.title(title, url: url, visitedAt: visitedAt))
     }
 
-    /// Queues trackers blocked on `site` (the Privacy Report). Dropped when a clear made since covers
-    /// `date`.
+    /// Queues trackers blocked on `site` (the Privacy Report). Dropped when a clear made since
+    /// covers `date`.
     public func recordTrackers(_ trackers: [String], site: String, at date: Date = Date()) {
         guard !trackers.isEmpty, !clears.contains(where: { $0.covers(date) }),
               deletedSites[site].map({ date > $0 }) ?? true
@@ -75,12 +75,12 @@ public actor HistoryRecorder {
     private var clears: [Clear] = []
     /// When each site's history was last deleted (a page of it), for the same reason.
     private var deletedSites: [String: Date] = [:]
-    /// A batch that failed to write (it rolled back whole). The next batch write takes it, so it lands
-    /// before every change that came after it.
+    /// A batch that failed to write (it rolled back whole). The next batch write takes it, so it
+    /// lands before every change that came after it.
     private var carry: [HistoryChange] = []
     /// What each delete or clear removes, by the generation it made, so a batch that was on its way
-    /// during one and failed keeps only what that delete left. Let go once no batch taken before it is
-    /// on its way (`inFlight`).
+    /// during one and failed keeps only what that delete left. Let go once no batch taken before it
+    /// is on its way (`inFlight`).
     private var removals: [(generation: Int, removes: (HistoryChange) -> Bool)] = []
     private var inFlight: [Int: Int] = [:]
     private var batches = 0
@@ -132,8 +132,8 @@ public actor HistoryRecorder {
         try await afterPendingWrites { try await AppDatabase.clearHistory(since: start, in: $0) }
     }
 
-    /// Applies a delete to the buffer, to a failed batch waiting to go again, and to a batch on its way
-    /// should it fail (`removals`).
+    /// Applies a delete to the buffer, to a failed batch waiting to go again, and to a batch on its
+    /// way should it fail (`removals`).
     private func remove(_ removes: @escaping (HistoryChange) -> Bool) {
         pending.removeAll(where: removes)
         carry.removeAll(where: removes)
@@ -162,8 +162,8 @@ public actor HistoryRecorder {
         pending = []
         let previous = lastWrite
         let writer = writer
-        // The buffer was filtered by every delete up to now; a failed batch in `carry`, by every delete
-        // up to when it is taken.
+        // The buffer was filtered by every delete up to now; a failed batch in `carry`, by every
+        // delete up to when it is taken.
         let started = generation
         batches += 1
         let number = batches
@@ -200,9 +200,9 @@ public actor HistoryRecorder {
         if !carry.isEmpty { startBatchWrite() }
     }
 
-    /// Keeps a batch that did not commit, so a visit is not lost to a full disk or a lock held too long.
-    /// It goes with the next batch write or `flush()`, without what a delete made since it was taken
-    /// removes.
+    /// Keeps a batch that did not commit, so a visit is not lost to a full disk or a lock held too
+    /// long. It goes with the next batch write or `flush()`, without what a delete made since it
+    /// was taken removes.
     private func keepFailed(_ batch: [HistoryChange], from started: Int) {
         var kept = batch
         for removal in removals where removal.generation > started { kept.removeAll(where: removal.removes) }
@@ -216,9 +216,10 @@ public actor HistoryRecorder {
         removals.removeAll { removal in oldest.map { removal.generation <= $0 } ?? true }
     }
 
-    /// Writes the buffer, then runs `operation` after it and every write already started, in the same
-    /// chain. Maintenance prunes through this, so a buffered visit is never pruned around. `clearing`:
-    /// `operation` deletes history (another device's delete), so an import under way stops.
+    /// Writes the buffer, then runs `operation` after it and every write already started, in the
+    /// same chain. Maintenance prunes through this, so a buffered visit is never pruned around.
+    /// `clearing`: `operation` deletes history (another device's delete), so an import under way
+    /// stops.
     func afterBufferedWrites(
         clearing: Bool = false, _ operation: @escaping @Sendable (any DatabaseWriter) async throws -> Void
     ) async throws {
@@ -227,10 +228,10 @@ public actor HistoryRecorder {
         try await afterPendingWrites(operation)
     }
 
-    /// One batch of an import (`AppDatabase.importHistory`), written after the visits buffered now and
-    /// every write already started. Throws `HistoryImportStopped` when history was deleted or cleared
-    /// since the import began (`generation`). Checked on the actor, so a clear that comes after this
-    /// call runs after the batch and clears it too.
+    /// One batch of an import (`AppDatabase.importHistory`), written after the visits buffered now
+    /// and every write already started. Throws `HistoryImportStopped` when history was deleted or
+    /// cleared since the import began (`generation`). Checked on the actor, so a clear that comes
+    /// after this call runs after the batch and clears it too.
     func importBatch(
         generation expected: Int, _ operation: @escaping @Sendable (any DatabaseWriter) async throws -> Int
     ) async throws -> Int {

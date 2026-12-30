@@ -119,8 +119,8 @@ extension AppDatabase {
         }
     }
 
-    /// An icon already stored (by a page visit, perhaps meanwhile) always wins. Returns the metadata of each
-    /// icon inserted.
+    /// An icon already stored (by a page visit, perhaps meanwhile) always wins. Returns the
+    /// metadata of each icon inserted.
     public func insertMissingFavicons(_ favicons: [Favicon]) async throws -> [String: FaviconMetadata] {
         guard !favicons.isEmpty else { return [:] }
         return try await writer.write { db in
@@ -159,8 +159,8 @@ extension AppDatabase {
         }
     }
 
-    /// Removes every icon, then compacts the database soon after (once, together with a history clear
-    /// made at the same time).
+    /// Removes every icon, then compacts the database soon after (once, together with a history
+    /// clear made at the same time).
     public func clearFavicons() async throws {
         try await writer.write { db in
             try db.execute(sql: "DELETE FROM \"\(Schema.favicon)\"")

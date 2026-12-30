@@ -2,14 +2,14 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 
-/// Adaptive history, like Firefox's `moz_inputhistory`: which page the user picked from the address bar
-/// after typing what. Typing text that starts the same way makes that page the top hit
+/// Adaptive history, like Firefox's `moz_inputhistory`: which page the user picked from the address
+/// bar after typing what. Typing text that starts the same way makes that page the top hit
 /// (`PageCandidate.adaptiveUse`).
 ///
-/// Each pick sets `useCount = useCount * FixedChoices.inputHistoryPickRetention + 1`. Daily maintenance
-/// decays every count by `FixedChoices.inputHistoryDailyDecay` and forgets those under
-/// `FixedChoices.inputHistoryMinimumUse`. Writes go through `HistoryRecorder` (`.pick`), so they are
-/// ordered with history deletes.
+/// Each pick sets `useCount = useCount * FixedChoices.inputHistoryPickRetention + 1`. Daily
+/// maintenance decays every count by `FixedChoices.inputHistoryDailyDecay` and forgets those under
+/// `FixedChoices.inputHistoryMinimumUse`. Writes go through `HistoryRecorder` (`.pick`), so they
+/// are ordered with history deletes.
 enum InputHistory {
     static func recordPick(input: String, url: URL, at date: Date, in db: Database) throws {
         let key = HistoryQuery(input).inputKey
@@ -66,8 +66,8 @@ enum InputHistory {
 }
 
 extension AppDatabase {
-    /// Remembers that the user typed `input` in the address bar and picked the page suggestion for `url`.
-    /// Not for searches.
+    /// Remembers that the user typed `input` in the address bar and picked the page suggestion for
+    /// `url`. Not for searches.
     public func recordPickedSuggestion(input: String, url: URL, at date: Date = Date()) async {
         await historyRecorder.recordPick(input: input, url: url, at: date)
     }

@@ -33,8 +33,8 @@ final class ReaderPool: @unchecked Sendable {
 
     private let state = Mutex(State())
     /// Every handle the pool may still hold outside `idle` and `inUse`: a reader opening, or one
-    /// detached to be closed. Entered under the lock when the handle leaves the sets (or the open is
-    /// reserved), left once its open or close finished. Every `close()` waits for it, so none
+    /// detached to be closed. Entered under the lock when the handle leaves the sets (or the open
+    /// is reserved), left once its open or close finished. Every `close()` waits for it, so none
     /// returns while a handle is open.
     private let retiring = DispatchGroup()
     private let beforeRetiredClose: (@Sendable () -> Void)?

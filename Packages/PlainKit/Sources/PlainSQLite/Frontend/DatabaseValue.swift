@@ -17,9 +17,9 @@ package enum DatabaseValue: Hashable, Sendable {
 }
 
 extension DatabaseValue {
-    /// Reads column `index` of a statement positioned on a row, with no conversion: SQLite's storage
-    /// class decides the case. TEXT is read by byte count, so NULs survive; an empty BLOB (SQLite
-    /// returns a NULL pointer) reads as empty `Data`.
+    /// Reads column `index` of a statement positioned on a row, with no conversion: SQLite's
+    /// storage class decides the case. TEXT is read by byte count, so NULs survive; an empty BLOB
+    /// (SQLite returns a NULL pointer) reads as empty `Data`.
     package init(sqliteStatement: OpaquePointer, index: Int32) {
         switch sqlite3_column_type(sqliteStatement, index) {
         case SQLITE_INTEGER:

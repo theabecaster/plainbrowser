@@ -5,8 +5,8 @@ import os
 
 /// A store's read, at launch, of what the person keeps in Storage (per-site choices, settings, the
 /// Downloads list). A read that fails never stands for "nothing there": the store stays unloaded,
-/// answers from what this launch did and keeps that for when the read works. The read goes again after
-/// `FixedChoices.storeReadRetryDelay`, at the store's next load, or at `finished()`.
+/// answers from what this launch did and keeps that for when the read works. The read goes again
+/// after `FixedChoices.storeReadRetryDelay`, at the store's next load, or at `finished()`.
 @MainActor
 public final class LaunchRead {
     static let log = Logger(subsystem: Signposts.subsystem, category: "readFailure")
@@ -24,8 +24,8 @@ public final class LaunchRead {
         self.retryDelay = retryDelay
     }
 
-    /// Runs `body`, the store's read. `body` throws when the read failed (it must then leave the store
-    /// unloaded) and returns when the store is loaded or has nothing to read.
+    /// Runs `body`, the store's read. `body` throws when the read failed (it must then leave the
+    /// store unloaded) and returns when the store is loaded or has nothing to read.
     public func run(_ body: @escaping () async throws -> Void) async {
         self.body = body
         await attempt()
@@ -41,8 +41,8 @@ public final class LaunchRead {
     private func attempt() async {
         if let reading { return await reading.value }
         guard let body else { return }
-        // The task clears this itself as it ends, so a retry it schedules never finds it set. It starts
-        // only after this method's next suspension, so the assignment comes first.
+        // The task clears this itself as it ends, so a retry it schedules never finds it set. It
+        // starts only after this method's next suspension, so the assignment comes first.
         let task = Task {
             do {
                 try await body()

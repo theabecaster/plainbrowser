@@ -1,11 +1,12 @@
 import BrowserCore
 import Foundation
 
-/// A page the Share extension saved for the app: Read Later or Add to Favorites (docs/decisions.md, "Share sheet: Read Later and Add to
-/// Favorites").
+/// A page the Share extension saved for the app: Read Later or Add to Favorites (docs/decisions.md,
+/// "Share sheet: Read Later and Add to Favorites").
 ///
-/// The extension never opens the app's database: a second writer from a process iOS may suspend at any moment risks the 0xdead10cc kill
-/// and a torn write. It leaves one small file per save in the App Group; the app puts each in the real store and deletes the file.
+/// The extension never opens the app's database: a second writer from a process iOS may suspend at
+/// any moment risks the 0xdead10cc kill and a torn write. It leaves one small file per save in the
+/// App Group; the app puts each in the real store and deletes the file.
 public struct ShareSave: Equatable, Sendable {
     /// Where the page goes. Raw values are stored: never rename one.
     public enum Place: String, Equatable, Sendable, CaseIterable {
@@ -17,7 +18,8 @@ public struct ShareSave: Equatable, Sendable {
     public var url: URL
     public var title: String?
     public var savedAt: Date
-    /// Words that came with the link: only an older build's Save for Later note, kept as the reading list item's excerpt.
+    /// Words that came with the link: only an older build's Save for Later note, kept as the
+    /// reading list item's excerpt.
     public var note: String?
 
     public init(place: Place, url: URL, title: String?, savedAt: Date, note: String? = nil) {
@@ -64,10 +66,12 @@ public struct ShareSave: Equatable, Sendable {
 
 /// The App Group folder the Share extension leaves its saves in, and the app's reading of it.
 ///
-/// Each save is one file, `<ms>-<uuid>.json`, written whole under a `.tmp-` name, made durable and then renamed (one atomic step), so the
-/// app never reads half a record. Only the app deletes records, and only once the store has them.
+/// Each save is one file, `<ms>-<uuid>.json`, written whole under a `.tmp-` name, made durable and
+/// then renamed (one atomic step), so the app never reads half a record. Only the app deletes
+/// records, and only once the store has them.
 ///
-/// It also reads the records older builds left: `Messages/Handoff/saved-<uuid>/record.json` (Save for Later, signed out of Messages).
+/// It also reads the records older builds left: `Messages/Handoff/saved-<uuid>/record.json` (Save
+/// for Later, signed out of Messages).
 public struct ShareSaveInbox: Sendable {
     public let directory: URL
     /// `Messages/Handoff/` in the same App Group (`MessagesSharedFiles.handoff`).
@@ -93,9 +97,11 @@ public struct ShareSaveInbox: Sendable {
     /// Messages' `HandoffStore.savedPrefix` and `recordName`.
     static let legacyPrefix = "saved-"
     static let legacyRecord = "record.json"
-    /// A record is a few hundred bytes. The extension never writes one this large (`canHold`), so the app may treat a larger file as damaged.
+    /// A record is a few hundred bytes. The extension never writes one this large (`canHold`), so
+    /// the app may treat a larger file as damaged.
     static let maxBytes = 256 * 1024
-    /// The longest address the extension offers to keep: far past any real page's, well inside `maxBytes` with a title beside it.
+    /// The longest address the extension offers to keep: far past any real page's, well inside
+    /// `maxBytes` with a title beside it.
     public static let maxURLBytes = 64 * 1024
 
     public static func canHold(_ url: URL) -> Bool {
@@ -109,8 +115,8 @@ public struct ShareSaveInbox: Sendable {
 
     // MARK: Writing (the Share extension)
 
-    /// Writes one save, durably; the writer then tells a running app to look (`notifyApp`). Throws when it could not be written whole (the
-    /// phone is full, most often): nothing of it is left.
+    /// Writes one save, durably; the writer then tells a running app to look (`notifyApp`). Throws
+    /// when it could not be written whole (the phone is full, most often): nothing of it is left.
     public func write(_ save: ShareSave) throws {
         let json = save.json
         guard Self.canHold(save.url), json.count <= Self.maxBytes else { throw CocoaError(.fileWriteUnsupportedScheme) }
@@ -132,16 +138,18 @@ public struct ShareSaveInbox: Sendable {
         public var file: URL
     }
 
-    /// Every save waiting, oldest first, so favorites keep the order they were shared in. Removes what can never be read: a record that does
-    /// not parse, and a `.tmp-` file a killed extension left (after `FixedChoices.shareSaveTempLife`).
+    /// Every save waiting, oldest first, so favorites keep the order they were shared in. Removes
+    /// what can never be read: a record that does not parse, and a `.tmp-` file a killed extension
+    /// left (after `FixedChoices.shareSaveTempLife`).
     public func pending(now: Date = Date()) -> [Pending] {
         let fm = FileManager.default
         var found: [Pending] = []
         for name in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] {
             let file = directory.appending(path: name)
             if name.hasPrefix(Self.tmpPrefix) {
-                // `.tmp-<ms>-<uuid>`: its age from its name. Reading file timestamps would need a declared reason in the widget extension,
-                // which links this module. A name that says no time is no writer's: it goes too.
+                // `.tmp-<ms>-<uuid>`: its age from its name. Reading file timestamps would need a
+                // declared reason in the widget extension, which links this module. A name that
+                // says no time is no writer's: it goes too.
                 let made = name.dropFirst(Self.tmpPrefix.count).split(separator: "-").first.flatMap { UInt64($0) }
                 let age = made.map { now.timeIntervalSince1970 - Double($0) / 1000 } ?? .infinity
                 if age > FixedChoices.shareSaveTempLife { try? fm.removeItem(at: file) }
@@ -166,9 +174,10 @@ public struct ShareSaveInbox: Sendable {
         return found.sorted { ($0.save.savedAt, $0.file.lastPathComponent) < ($1.save.savedAt, $1.file.lastPathComponent) }
     }
 
-    /// The Save for Later records older builds wrote, as Reading List saves, whatever their age. A record with a link is the link; a note with
-    /// a link in it is that link, the whole note as the item's excerpt. Left untouched: a note with no link (Plain has no place for it, and
-    /// never deletes it here) and a record that cannot be read now or does not parse.
+    /// The Save for Later records older builds wrote, as Reading List saves, whatever their age. A
+    /// record with a link is the link; a note with a link in it is that link, the whole note as the
+    /// item's excerpt. Left untouched: a note with no link (Plain has no place for it, and never
+    /// deletes it here) and a record that cannot be read now or does not parse.
     func legacy() -> [Pending] {
         guard let legacyDirectory else { return [] }
         let fm = FileManager.default
@@ -230,8 +239,8 @@ public struct ShareSaveInbox: Sendable {
 
     // MARK: Telling the app
 
-    /// The Darwin notification the extension posts after a write, so a running app imports at once. Named after the App Group, so Plain Dev's
-    /// extension never wakes the App Store app.
+    /// The Darwin notification the extension posts after a write, so a running app imports at once.
+    /// Named after the App Group, so Plain Dev's extension never wakes the App Store app.
     public static var notificationName: String? { AppGroup.identifier.map { $0 + ".share-saves" } }
 
     public static func notifyApp(_ name: String? = notificationName) {
@@ -240,8 +249,8 @@ public struct ShareSaveInbox: Sendable {
     }
 }
 
-/// Durable rename: write under a `.tmp-` name, `fsync` the file, rename, `fsync` the folder. The same steps as Messages' `DurableFile`,
-/// which this module cannot import.
+/// Durable rename: write under a `.tmp-` name, `fsync` the file, rename, `fsync` the folder. The
+/// same steps as Messages' `DurableFile`, which this module cannot import.
 enum DurableWrite {
     static func publish(_ data: Data, at url: URL) throws {
         let dir = url.deletingLastPathComponent()
@@ -254,8 +263,8 @@ enum DurableWrite {
             unlink(tmp.path)
             throw error
         }
-        // Past the rename the record is in place and whole: reporting a failed folder sync as "not saved" would invite a second save of the
-        // same page.
+        // Past the rename the record is in place and whole: reporting a failed folder sync as "not
+        // saved" would invite a second save of the same page.
         let fd = open(dir.path, O_RDONLY)
         if fd >= 0 {
             fsync(fd)
@@ -263,7 +272,8 @@ enum DurableWrite {
         }
     }
 
-    /// Out of space only when the system says so (the sheet then asks to free some); any other failure is just "not saved".
+    /// Out of space only when the system says so (the sheet then asks to free some); any other
+    /// failure is just "not saved".
     private static func failure(_ code: Int32 = errno) -> CocoaError {
         CocoaError(code == ENOSPC || code == EDQUOT ? .fileWriteOutOfSpace : .fileWriteUnknown)
     }

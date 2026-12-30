@@ -40,9 +40,10 @@ extension AppDatabase {
         try await setSitePermissions(allowed, [permission], forSite: site)
     }
 
-    /// Remembers one answer for `permissions` on `site`, in one transaction. `ifNotClearedSince`: the
-    /// `sitePermissionClears` count read as the prompt went up. Checked inside the write, so an answer
-    /// given before Clear History and Data is dropped even when its write lands after the delete.
+    /// Remembers one answer for `permissions` on `site`, in one transaction. `ifNotClearedSince`:
+    /// the `sitePermissionClears` count read as the prompt went up. Checked inside the write, so an
+    /// answer given before Clear History and Data is dropped even when its write lands after the
+    /// delete.
     public func setSitePermissions(
         _ allowed: Bool, _ permissions: [String], forSite site: String, ifNotClearedSince clears: Int? = nil
     ) async throws {
@@ -58,14 +59,14 @@ extension AppDatabase {
         }
     }
 
-    /// How many times the stored permission answers were cleared since the database opened. Read as a
-    /// permission prompt goes up, for `setSitePermissions(_:_:forSite:ifNotClearedSince:)`.
+    /// How many times the stored permission answers were cleared since the database opened. Read as
+    /// a permission prompt goes up, for `setSitePermissions(_:_:forSite:ifNotClearedSince:)`.
     public var sitePermissionClears: Int { permissionClears.withLock { $0 } }
 
     // MARK: Desktop or mobile site
 
-    /// Every remembered choice, site to mode. Read once at launch: the engine asks on every navigation
-    /// start, so the shell answers from memory.
+    /// Every remembered choice, site to mode. Read once at launch: the engine asks on every
+    /// navigation start, so the shell answers from memory.
     public func siteContentModes() async throws -> [String: String] {
         try await writer.read { db in
             var modes: [String: String] = [:]
@@ -95,8 +96,8 @@ extension AppDatabase {
 
     // MARK: Page zoom
 
-    /// Every remembered page zoom, site to zoom (1 is 100%). Read once at launch: the engine applies it
-    /// at every page commit.
+    /// Every remembered page zoom, site to zoom (1 is 100%). Read once at launch: the engine
+    /// applies it at every page commit.
     public func sitePageZooms() async throws -> [String: Double] {
         try await writer.read { db in
             var zooms: [String: Double] = [:]
@@ -144,7 +145,8 @@ extension AppDatabase {
 
     // MARK: Pages opened anyway
 
-    /// The sites where the user chose Open Anyway on a page Plain's lists blocked, read once at launch.
+    /// The sites where the user chose Open Anyway on a page Plain's lists blocked, read once at
+    /// launch.
     public func openedBlockedPages() async throws -> Set<String> {
         try await writer.read { db in
             let raw = try String.fetchOne(
@@ -167,7 +169,8 @@ extension AppDatabase {
 
     // MARK: Pop-ups allowed per site
 
-    /// The sites the user let open pop-ups by themselves (Site Settings' Pop-ups), read once at launch.
+    /// The sites the user let open pop-ups by themselves (Site Settings' Pop-ups), read once at
+    /// launch.
     public func popupsAllowedSites() async throws -> Set<String> {
         try await writer.read { db in
             let raw = try String.fetchOne(
@@ -190,8 +193,8 @@ extension AppDatabase {
 
     // MARK: Page appearance per site
 
-    /// Each site's own page appearance. Read once at launch: the engine builds each page's script from
-    /// them.
+    /// Each site's own page appearance. Read once at launch: the engine builds each page's script
+    /// from them.
     public func sitePageAppearances() async throws -> [String: PageAppearance] {
         try await writer.read { db in
             var sites: [String: PageAppearance] = [:]
@@ -221,8 +224,8 @@ extension AppDatabase {
 
     // MARK: Cookie banners off per site
 
-    /// The sites where the user turned cookie banner handling off. Read once at launch: every page's
-    /// first message is answered from memory.
+    /// The sites where the user turned cookie banner handling off. Read once at launch: every
+    /// page's first message is answered from memory.
     public func cookieBannersOffSites() async throws -> Set<String> {
         try await writer.read { db in
             try Set(String.fetchAll(db, sql: "SELECT site FROM \(Schema.cookieBannersOff)"))
@@ -278,7 +281,8 @@ extension AppDatabase {
 
     // MARK: Clearing
 
-    /// Forgets every choice of `kinds` for every site. The default page appearance is a setting and stays.
+    /// Forgets every choice of `kinds` for every site. The default page appearance is a setting and
+    /// stays.
     public func clearSiteSettings(_ kinds: [SiteSetting] = SiteSetting.allCases) async throws {
         try await writer.write { [self] db in
             for kind in kinds {

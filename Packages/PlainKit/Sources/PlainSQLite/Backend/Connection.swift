@@ -44,10 +44,10 @@ extension DatabaseError {
 
 let readerBusyTimeoutMilliseconds: Int32 = 10_000
 
-/// How long the writer waits for SQLite's WAL write lock before `SQLITE_BUSY`. Plain has one writer,
-/// but a READONLY reader takes that lock for a moment when it reads the WAL index header while the
-/// writer rewrites it (SQLite's `walIndexReadHdr`). The wait blocks the writer's queue, never the
-/// main thread, and applies only when a write starts its transaction.
+/// How long the writer waits for SQLite's WAL write lock before `SQLITE_BUSY`. Plain has one
+/// writer, but a READONLY reader takes that lock for a moment when it reads the WAL index header
+/// while the writer rewrites it (SQLite's `walIndexReadHdr`). The wait blocks the writer's queue,
+/// never the main thread, and applies only when a write starts its transaction.
 let writerBusyTimeoutMilliseconds: Int32 = 5_000
 
 /// One connection. Not thread-safe: `SerialConnection` owns it and touches it only on its queue.
@@ -294,8 +294,8 @@ final class NativeConnection {
         return try result.get()
     }
 
-    /// On `CancellationError`, `SQLITE_INTERRUPT` or `SQLITE_ABORT`, resets the prepared statements,
-    /// then retries once with interrupts suppressed.
+    /// On `CancellationError`, `SQLITE_INTERRUPT` or `SQLITE_ABORT`, resets the prepared
+    /// statements, then retries once with interrupts suppressed.
     func ignoringInterruption<T>(_ body: () throws -> T) throws -> T {
         do {
             return try body()
@@ -413,7 +413,8 @@ final class NativeConnection {
     }
 
     /// Backend SQL (setup pragmas, transaction control): never reported to the binding tap, and
-    /// prepared per use, because keeping it cached on every connection costs memory for no real gain.
+    /// prepared per use, because keeping it cached on every connection costs memory for no real
+    /// gain.
     func executeUncached(_ sql: String) throws {
         let statement = try makeStatement(sql, persistent: false)
         defer { statement.reset() }
@@ -587,8 +588,8 @@ final class NativeConnection {
 
     // MARK: - Schema cache
 
-    /// The schemas with temp first (it shadows the others), then each schema's objects, read lazily up to
-    /// the first schema that has the table.
+    /// The schemas with temp first (it shadows the others), then each schema's objects, read lazily
+    /// up to the first schema that has the table.
     func tableExists(_ name: String) throws -> Bool {
         let lowercased = name.lowercased()
         for schemaTable in try schemaTableNames() where try tables(in: schemaTable).contains(lowercased) {
@@ -653,9 +654,9 @@ final class NativeConnection {
         internalCache.removeAll()
     }
 
-    /// A statement whose step failed is not reused from a cache: `sqlite3_reset` may not restore it,
-    /// and a flag pragma may have changed the connection since it was compiled. Callers that hold it
-    /// may still run it.
+    /// A statement whose step failed is not reused from a cache: `sqlite3_reset` may not restore
+    /// it, and a flag pragma may have changed the connection since it was compiled. Callers that
+    /// hold it may still run it.
     private func evictFromCaches(_ statement: Statement) {
         // Keys are the caller's SQL; `Statement.sql` is trimmed, so a miss falls back to a scan.
         func evict(_ cache: inout [String: Statement]) -> Bool {
@@ -672,7 +673,8 @@ final class NativeConnection {
 
     // MARK: - Memory
 
-    /// A no-op once closed. Runs on the connection's queue, as `close()` does, so the two never overlap.
+    /// A no-op once closed. Runs on the connection's queue, as `close()` does, so the two never
+    /// overlap.
     func releaseMemory() {
         guard !isClosed else { return }
         clearStatementCaches()
@@ -773,8 +775,9 @@ final class NativeConnection {
              SQLITE_CREATE_TRIGGER, SQLITE_CREATE_VIEW, SQLITE_CREATE_VTABLE:
             preparing?.invalidatesSchemaCache = true
         case SQLITE_DELETE:
-            // Disable the truncate optimization for observed tables only, so the update hook sees each
-            // deleted row. Deletions from sqlite_* tables and a DROP's own delete stay allowed.
+            // Disable the truncate optimization for observed tables only, so the update hook sees
+            // each deleted row. Deletions from sqlite_* tables and a DROP's own delete stay
+            // allowed.
             guard !authorizingDrop, let first, let registry, !registry.tables.isEmpty,
                   strncmp(first, "sqlite_", 7) != 0, registry.index(of: first) != nil
             else { return SQLITE_OK }

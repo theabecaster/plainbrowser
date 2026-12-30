@@ -42,8 +42,8 @@ public final class AppDatabase: Sendable {
         )
         let flags = SyncFlags()
         let pool = try DatabasePool(path: url.path, label: "Plain.AppDatabase") { db in
-            // WAL plus NORMAL sync is durable across app crashes and skips an fsync per transaction.
-            // Only a power loss can drop the last transaction.
+            // WAL plus NORMAL sync is durable across app crashes and skips an fsync per
+            // transaction. Only a power loss can drop the last transaction.
             try db.execute(sql: "PRAGMA synchronous = NORMAL")
             flags.register(in: db)
         }

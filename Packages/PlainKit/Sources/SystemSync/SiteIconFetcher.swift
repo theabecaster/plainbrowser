@@ -11,10 +11,10 @@ public protocol SiteIconFetching: Sendable {
     func icon(for page: URL) async -> Data?
 }
 
-/// Asks a site directly for the icons every site may serve at fixed addresses, `/apple-touch-icon.png` then
-/// `/favicon.ico`, for a favorite never visited (`FaviconService` asks a page once it loads). No cookies, no cache, no
-/// credentials, a size limit, and no redirect to plain HTTP from HTTPS or to another host on this device or the local
-/// network.
+/// Asks a site directly for the icons every site may serve at fixed addresses,
+/// `/apple-touch-icon.png` then `/favicon.ico`, for a favorite never visited (`FaviconService` asks
+/// a page once it loads). No cookies, no cache, no credentials, a size limit, and no redirect to
+/// plain HTTP from HTTPS or to another host on this device or the local network.
 public struct LiveSiteIconFetcher: SiteIconFetching {
     private let session: URLSession
 
@@ -72,8 +72,8 @@ public struct LiveSiteIconFetcher: SiteIconFetching {
         return URLSession(configuration: configuration)
     }()
 
-    /// The largest image in `data` (an .ico holds several), scaled down to the stored size, as PNG; nil for anything that
-    /// is not an image or is too small to be an icon.
+    /// The largest image in `data` (an .ico holds several), scaled down to the stored size, as PNG;
+    /// nil for anything that is not an image or is too small to be an icon.
     static func normalized(_ data: Data) -> Data? {
         #if canImport(ImageIO)
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -129,8 +129,9 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         return true
     }
 
-    /// Names and literal addresses of this device or the local network: localhost, `.local` and `.internal` names,
-    /// single-label names, and every IP literal (a favorite's icon never needs one on another host).
+    /// Names and literal addresses of this device or the local network: localhost, `.local` and
+    /// `.internal` names, single-label names, and every IP literal (a favorite's icon never needs
+    /// one on another host).
     static func looksLocal(_ host: String) -> Bool {
         let name = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
         if name == "localhost" || name.hasSuffix(".localhost") || name.hasSuffix(".local") || name.hasSuffix(".internal") {
@@ -141,8 +142,8 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
-/// Downloads a 2xx icon response up to `limit` bytes, under `RedirectGuard`, cancelling as soon as the status, declared
-/// length, received bytes or task cancellation rejects it.
+/// Downloads a 2xx icon response up to `limit` bytes, under `RedirectGuard`, cancelling as soon as
+/// the status, declared length, received bytes or task cancellation rejects it.
 private final class BoundedIconDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let page: URL
     private let limit: Int

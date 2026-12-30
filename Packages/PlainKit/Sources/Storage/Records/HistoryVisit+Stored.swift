@@ -2,8 +2,8 @@ import BrowserCore
 import Foundation
 import PlainSQLite
 
-// The columns follow the stored properties' declaration order, which existing files depend on. The goldens
-// (Tests/StorageTests/Goldens/) pin what it writes.
+// The columns follow the stored properties' declaration order, which existing files depend on. The
+// goldens (Tests/StorageTests/Goldens/) pin what it writes.
 
 extension HistoryVisit: RowIDRecord {
     package static let table = RecordTable(

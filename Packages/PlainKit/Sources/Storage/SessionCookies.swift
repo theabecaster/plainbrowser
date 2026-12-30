@@ -136,7 +136,8 @@ public actor SessionCookieVault {
     }
 
     /// Deletes the file (Clear History and Data, or the store's profile deleted) and drops any save
-    /// already on its way. A file that can't be deleted is emptied instead; false when neither worked.
+    /// already on its way. A file that can't be deleted is emptied instead; false when neither
+    /// worked.
     @discardableResult
     public func remove() -> Bool {
         epoch += 1

@@ -43,9 +43,9 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         var attempt = 0
     }
 
-    /// The phones to check now, in order: first those that answered lately (so people on the list never
-    /// go for want of a slot), then new ones, then those that keep missing, checked only every
-    /// `nearbyProbeBackoff`; the oldest check first within each.
+    /// The phones to check now, in order: first those that answered lately (so people on the list
+    /// never go for want of a slot), then new ones, then those that keep missing, checked only
+    /// every `nearbyProbeBackoff`; the oldest check first within each.
     static func due(_ standings: [String: Standing], now t: TimeInterval) -> [String] {
         func rank(_ s: Standing) -> Int {
             if t - s.lastAnswer <= FixedChoices.nearbyForget { 0 } else if s.misses < FixedChoices.nearbyProbeMisses { 1 } else { 2 }
@@ -107,8 +107,8 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         self.timeScale = timeScale
     }
 
-    /// iOS has no call that says whether Local Network is allowed (TN3179): the explanation shows until
-    /// the person has continued once, and a refusal shows up as `.radio(.unauthorized)`.
+    /// iOS has no call that says whether Local Network is allowed (TN3179): the explanation shows
+    /// until the person has continued once, and a refusal shows up as `.radio(.unauthorized)`.
     public var authorization: NearbyAuthorization {
         defaults.bool(forKey: Self.askedKey) ? .allowed : .notDetermined
     }
@@ -224,9 +224,9 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
             // Local Network is allowed now: advertising can't be refused any more.
             applyAdvertising()
         case .waiting(denied: true), .failed(denied: true):
-            // Local Network is off, or iOS's alert is still up and the system refused before the person
-            // answered (TN3179). Asked again every few seconds with a fresh browser, so an Allow takes effect
-            // without closing the view; nothing is advertised meanwhile.
+            // Local Network is off, or iOS's alert is still up and the system refused before the
+            // person answered (TN3179). Asked again every few seconds with a fresh browser, so an
+            // Allow takes effect without closing the view; nothing is advertised meanwhile.
             report(.unauthorized)
             restartBrowser(after: FixedChoices.nearbyDeniedRetry)
         case .waiting(denied: false):
@@ -257,7 +257,8 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         }
         if listener != nil {
             guard listenerName != broadcast else { return }
-            // A rotated token gets a fresh listener, so a fresh port that doesn't tie the two names.
+            // A rotated token gets a fresh listener, so a fresh port that doesn't tie the two
+            // names.
             stopListener()
         }
         guard let listener = stack.listener(broadcast) else { return report(.unsupported) }
@@ -292,8 +293,8 @@ public final class BonjourNearbyTransport: NearbyTransport, @unchecked Sendable 
         later(delay) { [weak self] in self?.applyAdvertising() }
     }
 
-    /// Reads the browser's list now, or a second after the last read: a list that changes all the time is
-    /// read at most once a second.
+    /// Reads the browser's list now, or a second after the last read: a list that changes all the
+    /// time is read at most once a second.
     private func ingestSoon() {
         guard !ingestScheduled else { return }
         ingestScheduled = true

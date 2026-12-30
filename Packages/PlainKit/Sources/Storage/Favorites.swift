@@ -76,9 +76,9 @@ extension AppDatabase {
         }
     }
 
-    /// Favorites in display order now and after every change, from any writer, for the system copies
-    /// that follow the list (the widgets' file). The reads run off the main thread; a burst of writes
-    /// can arrive as one value. Ends when the consuming task is cancelled.
+    /// Favorites in display order now and after every change, from any writer, for the system
+    /// copies that follow the list (the widgets' file). The reads run off the main thread; a burst
+    /// of writes can arrive as one value. Ends when the consuming task is cancelled.
     public func favoritesChanges() -> AsyncStream<[Favorite]> {
         let observation = writer.observe(tracking: [Schema.favorite], removeDuplicates: true) { db in
             try Self.favoritesInOrder(db)
@@ -109,13 +109,14 @@ extension AppDatabase {
         }
     }
 
-    /// Favorites whose title or address contains every typed word, in favorites order, with the page's
-    /// history frecency when it has one. Input shorter than `FixedChoices.minTitleSearchLength` matches
-    /// only addresses that start with it, as in history.
+    /// Favorites whose title or address contains every typed word, in favorites order, with the
+    /// page's history frecency when it has one. Input shorter than
+    /// `FixedChoices.minTitleSearchLength` matches only addresses that start with it, as in
+    /// history.
     ///
     /// At most `limit` pages, one per page as the address bar merges them, in the order it ranks
-    /// favorites (by frecency, then the favorites' order), so a short input that matches thousands of
-    /// imported favorites stops early.
+    /// favorites (by frecency, then the favorites' order), so a short input that matches thousands
+    /// of imported favorites stops early.
     static func favoriteMatches(
         _ text: String, limit: Int = FixedChoices.favoriteMatchLimit, in db: Database
     ) throws -> [PageCandidate] {
@@ -124,8 +125,8 @@ extension AppDatabase {
         let addressOnly = text.count < FixedChoices.minTitleSearchLength
         // An import can bring thousands of favorites, so SQLite narrows them on `favorite` before
         // joining `historyPlace`: a typed ASCII word must appear in the address or title, ignoring
-        // ASCII case (`LIKE`). Rows it can't judge pass through to the exact check below: any with a
-        // character past ASCII (folding could make it match) or a percent escape in the address
+        // ASCII case (`LIKE`). Rows it can't judge pass through to the exact check below: any with
+        // a character past ASCII (folding could make it match) or a percent escape in the address
         // (decoded before matching). Words past ASCII skip the narrowing.
         func escaped(_ word: String) -> String {
             word.replacingOccurrences(of: "\\", with: "\\\\")
@@ -155,9 +156,9 @@ extension AppDatabase {
         } else {
             let asciiWords = words.filter { $0.allSatisfy(\.isASCII) }
             if !asciiWords.isEmpty {
-                // Split on `f.title IS NULL` so SQLite evaluates the `f`-only conjunct before probing
-                // `historyPlace` (almost all favorites have a title); rows without one fall through to
-                // check `p.title` after the LEFT JOIN.
+                // Split on `f.title IS NULL` so SQLite evaluates the `f`-only conjunct before
+                // probing `historyPlace` (almost all favorites have a title); rows without one fall
+                // through to check `p.title` after the LEFT JOIN.
                 let favFilters = asciiWords.map { _ in "(f.url || ' ' || f.title) LIKE ? ESCAPE '\\'" }.joined(separator: " AND ")
                 let joinFilters = asciiWords.map { _ in "(f.url || ' ' || COALESCE(p.title, '')) LIKE ? ESCAPE '\\'" }.joined(separator: " AND ")
                 narrowing = """
@@ -201,8 +202,9 @@ extension AppDatabase {
             return (candidate, position, AddressBarSuggestions.addressKey(url))
         }
         var matches: [(candidate: PageCandidate, position: Int)] = []
-        // Variants of one page (fragments, `www.`, a trailing slash) count once, as in the address bar's
-        // merge (`AddressBarSuggestions.addressKey`), so they never crowd a different favorite out.
+        // Variants of one page (fragments, `www.`, a trailing slash) count once, as in the address
+        // bar's merge (`AddressBarSuggestions.addressKey`), so they never crowd a different
+        // favorite out.
         var pages: [String: Int] = [:]
         func keep(_ found: (candidate: PageCandidate, position: Int, key: String)) {
             if let index = pages[found.key] {
@@ -214,8 +216,8 @@ extension AppDatabase {
             pages[found.key] = matches.count
             matches.append((found.candidate, found.position))
         }
-        // The address bar's top hit (`AddressBarSuggestions.topHit`): the best ranked page whose address
-        // starts with the text, and, while the text is still a host, that host's own page.
+        // The address bar's top hit (`AddressBarSuggestions.topHit`): the best ranked page whose
+        // address starts with the text, and, while the text is still a host, that host's own page.
         let prefix = AddressBarSuggestions.normalizedPrefix(text.trimmingCharacters(in: .whitespacesAndNewlines))
         var lead: String?
         var cut = false
@@ -231,8 +233,8 @@ extension AppDatabase {
                 keep(found)
             }
         }
-        // Past the cut, that top hit is kept whatever ranks above it: read only when the pages kept have
-        // none.
+        // Past the cut, that top hit is kept whatever ranks above it: read only when the pages kept
+        // have none.
         if cut, let prefix {
             if lead == nil {
                 var condition = narrowing
@@ -249,9 +251,9 @@ extension AppDatabase {
                     break
                 }
             }
-            // Still a host, and the top hit is a deeper page: look for the host's own page. SQLite keeps
-            // the favorites whose address holds the host anywhere (any spelling the key reduces to it);
-            // the key decides.
+            // Still a host, and the top hit is a deeper page: look for the host's own page. SQLite
+            // keeps the favorites whose address holds the host anywhere (any spelling the key
+            // reduces to it); the key decides.
             if let lead, !prefix.contains("/"), !prefix.contains("?") {
                 let host = AddressBarSuggestions.siteKey(lead)
                 if host.hasPrefix(prefix), lead != host, pages[host] == nil {

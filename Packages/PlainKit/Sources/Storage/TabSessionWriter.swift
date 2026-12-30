@@ -5,15 +5,16 @@ import PlainSQLite
 import os
 import Synchronization
 
-/// The one writer of tabs: `TabStore` hands it every change (`TabPersistence`), and it writes them in order, off
-/// the main thread.
+/// The one writer of tabs: `TabStore` hands it every change (`TabPersistence`), and it writes them
+/// in order, off the main thread.
 ///
-/// `enqueue` only appends to a buffer under a lock, so it returns at once. The buffer is written `delay` after the
-/// first change in it, in one transaction; a newer session replaces an older one still waiting. Each write touches
-/// only the rows that differ from the last session written. Call `flush()` when the app moves to the background.
+/// `enqueue` only appends to a buffer under a lock, so it returns at once. The buffer is written
+/// `delay` after the first change in it, in one transaction; a newer session replaces an older one
+/// still waiting. Each write touches only the rows that differ from the last session written. Call
+/// `flush()` when the app moves to the background.
 ///
-/// After a write, state files of tabs no row names any more are deleted. Each `AppDatabase` has exactly one,
-/// `AppDatabase.tabSession`.
+/// After a write, state files of tabs no row names any more are deleted. Each `AppDatabase` has
+/// exactly one, `AppDatabase.tabSession`.
 public final class TabSessionWriter: TabPersistence {
     private let writer: any DatabaseWriter
     private let tabStates: TabStateStore
@@ -24,12 +25,12 @@ public final class TabSessionWriter: TabPersistence {
         var pending: [TabChange] = []
         var scheduled: Task<Void, Never>?
         var lastWrite: Task<Void, Never>?
-        /// The session as the database holds it, for diffing. Nil means unknown: the next write compares with the rows
-        /// instead.
+        /// The session as the database holds it, for diffing. Nil means unknown: the next write
+        /// compares with the rows instead.
         var written: TabSession?
         var lastError: (any Error)?
-        /// A batch every try of which rolled back. The next write takes it, so its changes land before every change that
-        /// came after them.
+        /// A batch every try of which rolled back. The next write takes it, so its changes land
+        /// before every change that came after them.
         var carry: [TabChange] = []
     }
 
@@ -75,8 +76,8 @@ public final class TabSessionWriter: TabPersistence {
         await last?.value
     }
 
-    /// Reads the session in the write chain and keeps it as the diff baseline, so a write can never land between the
-    /// read and the baseline.
+    /// Reads the session in the write chain and keeps it as the diff baseline, so a write can never
+    /// land between the read and the baseline.
     func load() async throws -> TabSession {
         let read: Task<Result<TabSession, any Error>, Never> = state.withLock { state in
             let previous = state.lastWrite
@@ -122,8 +123,8 @@ public final class TabSessionWriter: TabPersistence {
         defer { signposter.endInterval(Signposts.tabSave, interval) }
         let written = state.withLock { $0.written }
         let archiveLimit = archiveLimit
-        // A failed transaction rolls back, so the rows are as before. Try again in place: later batches wait
-        // behind this one in the chain, so nothing newer can land first.
+        // A failed transaction rolls back, so the rows are as before. Try again in place: later
+        // batches wait behind this one in the chain, so nothing newer can land first.
         for attempt in 1 ... FixedChoices.tabWriteAttempts {
             do {
                 let result = try await writer.write { db in
@@ -143,8 +144,8 @@ public final class TabSessionWriter: TabPersistence {
                 }
             }
         }
-        // Every try rolled back: the batch is kept and goes first in the next write, so an archive or a session is
-        // not lost to a full disk, and nothing newer is undone by it.
+        // Every try rolled back: the batch is kept and goes first in the next write, so an archive
+        // or a session is not lost to a full disk, and nothing newer is undone by it.
         state.withLock { state in
             state.carry = batch + state.carry
             schedule(&state, after: FixedChoices.storeWriteRetryDelay)
@@ -218,8 +219,8 @@ public final class TabSessionWriter: TabPersistence {
         return WriteResult(written: written, unreferenced: candidates.subtracting(referenced))
     }
 
-    /// Writes the rows that differ between `session` and `old` (or the rows on disk when `old` is nil). Returns ids
-    /// that left the open tabs or the recently closed stack.
+    /// Writes the rows that differ between `session` and `old` (or the rows on disk when `old` is
+    /// nil). Returns ids that left the open tabs or the recently closed stack.
     static func writeSession(_ session: TabSession, over old: TabSession?, in db: Database) throws -> Set<TabID> {
         let new = openRecords(session)
         var gone = Set<TabID>()
@@ -237,8 +238,8 @@ public final class TabSessionWriter: TabPersistence {
         try deleteRows(gone.map(\.uuidString), archived: false, in: db)
 
         if old?.profiles != session.profiles {
-            // Row by row, touching only what changed: iCloud sync's triggers then see a rename as that profile's change
-            // alone, never every profile rewritten.
+            // Row by row, touching only what changed: iCloud sync's triggers then see a rename as
+            // that profile's change alone, never every profile rewritten.
             let ids = session.profiles.map(\.id.uuidString)
             let (others, arguments) = BuilderSQL.contains("id", ids, negated: true)
             try db.execute(sql: "DELETE FROM \"\(Schema.profile)\" WHERE \(others)", arguments: arguments)
@@ -282,8 +283,8 @@ public final class TabSessionWriter: TabPersistence {
         return gone
     }
 
-    /// True when `new` is `old` with batches removed and new ones only added after the kept ones, so stack order (row
-    /// order) stays right without rewriting kept rows.
+    /// True when `new` is `old` with batches removed and new ones only added after the kept ones,
+    /// so stack order (row order) stays right without rewriting kept rows.
     private static func isAppendOnly(from old: [ClosedTabBatch], to new: [ClosedTabBatch]) -> Bool {
         let oldIDs = Set(old.map(\.id))
         let kept = new.prefix { oldIDs.contains($0.id) }

@@ -12,8 +12,8 @@ public protocol WidgetReloading: Sendable {
 }
 
 #if canImport(WidgetKit)
-/// WidgetKit's reload. Never in an isolated test run (`TestIsolation`), which never writes the App Group the widgets
-/// read.
+/// WidgetKit's reload. Never in an isolated test run (`TestIsolation`), which never writes the App
+/// Group the widgets read.
 public struct WidgetCenterReloader: WidgetReloading {
     public init() {}
     public func reloadWidgets() {
@@ -28,14 +28,15 @@ public struct IsolatedWidgetReloader: WidgetReloading {
     public func reloadWidgets() {}
 }
 
-/// Keeps the system's copies of the favorites in step with the database: the App Group file the widgets and App Intents
-/// read, and the widgets' timelines. It follows the favorites table, so no writer has to remember to call it.
+/// Keeps the system's copies of the favorites in step with the database: the App Group file the
+/// widgets and App Intents read, and the widgets' timelines. It follows the favorites table, so no
+/// writer has to remember to call it.
 ///
-/// Nothing goes to Spotlight (`OldSpotlightCleanup`), and private tabs never reach any of this. Everything runs off the
-/// main thread, at background priority, after launch.
+/// Nothing goes to Spotlight (`OldSpotlightCleanup`), and private tabs never reach any of this.
+/// Everything runs off the main thread, at background priority, after launch.
 ///
-/// Operations run one at a time, in order, each to its end (an actor alone would interleave them at every `await`), so a
-/// clear can never put back a favorite a later change removed.
+/// Operations run one at a time, in order, each to its end (an actor alone would interleave them at
+/// every `await`), so a clear can never put back a favorite a later change removed.
 public actor SystemSync {
     private let makeFile: @Sendable () -> SharedFavoritesFile?
     /// Found on first use, on the actor: looking up the App Group folder asks the system.
@@ -82,8 +83,8 @@ public actor SystemSync {
     private var idleIconWorkers: [(id: UUID, continuation: CheckedContinuation<IconWork, Never>)] = []
     private var bufferedIconSaves: [(AppDatabase, Favicon)] = []
     private var iconFetchTask: Task<Void, Never>?
-    /// A cancelled prior generation still unwinding; any replacement awaits it first so global concurrency never exceeds
-    /// `FixedChoices.favoriteIconFetchConcurrency`.
+    /// A cancelled prior generation still unwinding; any replacement awaits it first so global
+    /// concurrency never exceeds `FixedChoices.favoriteIconFetchConcurrency`.
     private var drainingIconFetchTask: Task<Void, Never>?
     private var drainingIconFetchGeneration: Int?
     private var knownIconDatabase: AppDatabase?
@@ -107,8 +108,9 @@ public actor SystemSync {
         iconFetcher = icons
     }
 
-    /// The app's sync: the App Group file and WidgetKit, or in an isolated test run (`TestIsolation`) the run's own folder
-    /// (`AppGroup.containerURL`) with a Spotlight and widgets that do nothing.
+    /// The app's sync: the App Group file and WidgetKit, or in an isolated test run
+    /// (`TestIsolation`) the run's own folder (`AppGroup.containerURL`) with a Spotlight and
+    /// widgets that do nothing.
     public static func live() -> SystemSync {
         let isolated = TestIsolation.isActive
         #if canImport(CoreSpotlight) && canImport(WidgetKit)
@@ -125,9 +127,9 @@ public actor SystemSync {
         )
     }
 
-    /// Follows the favorites until the calling task is cancelled. Their site icons come from `database`; a favorite whose
-    /// site has none yet (never visited) has it fetched once and stored there. The first follow of a launch first empties
-    /// what older builds put in Spotlight.
+    /// Follows the favorites until the calling task is cancelled. Their site icons come from
+    /// `database`; a favorite whose site has none yet (never visited) has it fetched once and
+    /// stored there. The first follow of a launch first empties what older builds put in Spotlight.
     public func follow(_ database: AppDatabase) async {
         await clearOldSpotlightOnce()
         for await favorites in database.favoritesChanges() {
@@ -135,8 +137,9 @@ public actor SystemSync {
         }
     }
 
-    /// Writes `favorites` wherever they differ from what is there, with their icons from `database`. On launch the file from
-    /// last time is the reference, so an unchanged list costs one small read and one icon lookup per favorite.
+    /// Writes `favorites` wherever they differ from what is there, with their icons from
+    /// `database`. On launch the file from last time is the reference, so an unchanged list costs
+    /// one small read and one icon lookup per favorite.
     func apply(_ favorites: [SharedFavorite], database: AppDatabase? = nil) async {
         await serially {
             await self.applySerially(favorites, database: database)
@@ -171,8 +174,8 @@ public actor SystemSync {
         }
     }
 
-    /// Clear History and Data: anything iOS kept of Plain's (Spotlight, saved activities) goes. Favorites stay; their icons,
-    /// which went with the stored ones, are fetched again.
+    /// Clear History and Data: anything iOS kept of Plain's (Spotlight, saved activities) goes.
+    /// Favorites stay; their icons, which went with the stored ones, are fetched again.
     public func browsingDataCleared() async {
         await serially {
             await self.clearIndex()
@@ -190,8 +193,8 @@ public actor SystemSync {
     /// The list and database last applied: what an icon that arrives later is written into.
     private var latest: (favorites: [SharedFavorite], database: AppDatabase?) = ([], nil)
 
-    /// Returns once every operation queued so far has ended, the list's icons and any active background icon fetches
-    /// included. For tests.
+    /// Returns once every operation queued so far has ended, the list's icons and any active
+    /// background icon fetches included. For tests.
     func settled() async {
         while true {
             let pendingLast = last
@@ -242,7 +245,8 @@ public actor SystemSync {
             file?.removeIcons(except: kept)
         } catch {
             log.error("Shared favorites write failed: \(error.localizedDescription, privacy: .public)")
-            // Not written: the file holds what it held, so the next change (or the same list again) writes it.
+            // Not written: the file holds what it held, so the next change (or the same list again)
+            // writes it.
             shared = nil
             return
         }
@@ -251,9 +255,10 @@ public actor SystemSync {
         widgets.reloadWidgets()
     }
 
-    /// `favorites` with the icon each site has in `database`, written next to the shared file. Reads metadata first and loads
-    /// missing or changed PNG blobs in bounded chunks (`FixedChoices.favoriteIconSaveBatchSize`), so peak memory stays small
-    /// even for thousands of favorites.
+    /// `favorites` with the icon each site has in `database`, written next to the shared file.
+    /// Reads metadata first and loads missing or changed PNG blobs in bounded chunks
+    /// (`FixedChoices.favoriteIconSaveBatchSize`), so peak memory stays small even for thousands of
+    /// favorites.
     private func withIcons(_ favorites: [SharedFavorite], from database: AppDatabase?) async -> [SharedFavorite] {
         guard let database, let file else { return favorites }
         if knownIconDatabase !== database {
@@ -322,7 +327,8 @@ public actor SystemSync {
         let generation = iconGeneration
         let previous = drainingIconFetchTask
         iconFetchTask = Task(priority: .background) { [weak self] in
-            // Wait for a cancelled previous generation to unwind first, so concurrency stays bounded across clears.
+            // Wait for a cancelled previous generation to unwind first, so concurrency stays
+            // bounded across clears.
             await previous?.value
             guard let self else { return }
             await self.runIconFetchLoop(generation: generation, iconFetcher: iconFetcher)
@@ -681,8 +687,8 @@ public actor SystemSync {
         }
     }
 
-    /// After a clear: the stored icons are gone, so the list loses them, and fetches from before the clear are cancelled and
-    /// store nothing.
+    /// After a clear: the stored icons are gone, so the list loses them, and fetches from before
+    /// the clear are cancelled and store nothing.
     private func dropIcons() async {
         let previousGeneration = iconGeneration
         iconGeneration += 1

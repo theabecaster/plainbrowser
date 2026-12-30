@@ -4,9 +4,10 @@ import MessagesCore
 import Observation
 import PerfSignposts
 
-/// People Nearby while the Passport's drop-down is open: this phone publishes a fresh token and advertises
-/// it, hears the tokens of phones around it that have the view open too, asks the server who they are, and
-/// opens their cards. Nothing runs outside `open()` and `close()`: no browsing, no advertisement, no request.
+/// People Nearby while the Passport's drop-down is open: this phone publishes a fresh token and
+/// advertises it, hears the tokens of phones around it that have the view open too, asks the server
+/// who they are, and opens their cards. Nothing runs outside `open()` and `close()`: no browsing,
+/// no advertisement, no request.
 @MainActor
 @Observable
 public final class NearbySession {
@@ -33,23 +34,25 @@ public final class NearbySession {
         public init(rawValue: Int) { self.rawValue = rawValue }
         /// Their phone answered over Wi-Fi (Bonjour): their own card, with their name.
         public static let radio = Via(rawValue: 1)
-        /// The server saw them on the view behind this phone's network address: the handle only (their card opens
-        /// only with the token their phone broadcasts).
+        /// The server saw them on the view behind this phone's network address: the handle only
+        /// (their card opens only with the token their phone broadcasts).
         public static let network = Via(rawValue: 2)
     }
 
-    /// Someone on the view near this phone: named by the server, with their own card's name when their phone was
-    /// heard.
+    /// Someone on the view near this phone: named by the server, with their own card's name when
+    /// their phone was heard.
     public struct Person: Identifiable, Equatable, Sendable {
         public var id: String { accountID }
         public var accountID: String
         public var handle: String
-        /// Their profile's name, from their card; empty when they have none or were matched by network only.
+        /// Their profile's name, from their card; empty when they have none or were matched by
+        /// network only.
         public var name: String
         /// Their key's fingerprint, from their own phone: an Add checks the server's key against it.
         public var k: String?
         public var via: Via
-        /// What an Add on them carries (`met`'s `n`), so their phone shows the add live (`NearbyCard.meetCode`).
+        /// What an Add on them carries (`met`'s `n`), so their phone shows the add live
+        /// (`NearbyCard.meetCode`).
         public var meetCode: String
         public var firstHeard: TimeInterval
         /// Last heard over Wi-Fi, or last named by network.
@@ -86,8 +89,8 @@ public final class NearbySession {
     public private(set) var people: [Person] = []
     /// Looking for `nearbyQuietAfter` with nobody found: say so, with what to try.
     public private(set) var isQuiet = false
-    /// This phone is on a local network (Wi-Fi or wired): the server also matches people behind the same address,
-    /// which needs no Local Network permission.
+    /// This phone is on a local network (Wi-Fi or wired): the server also matches people behind the
+    /// same address, which needs no Local Network permission.
     public private(set) var onLocalNetwork = false
     /// The local network's key (`NearbyCard.lanKey`), for the server's match.
     @ObservationIgnored private var lan: String?
@@ -105,8 +108,9 @@ public final class NearbySession {
     @ObservationIgnored private var lastFailure: NearbyFailure?
     @ObservationIgnored private var publishing = false
     @ObservationIgnored private var radio: NearbyRadio?
-    /// Heard tokens: when, the person they named and when the server said so (nil: not asked yet, or nobody). A
-    /// naming is trusted only for `nearbyNamingLife`: a token replayed from a recording is asked about again.
+    /// Heard tokens: when, the person they named and when the server said so (nil: not asked yet,
+    /// or nobody). A naming is trusted only for `nearbyNamingLife`: a token replayed from a
+    /// recording is asked about again.
     @ObservationIgnored private var heard: [Data: (at: TimeInterval, account: String?, namedAt: TimeInterval)] = [:]
     @ObservationIgnored private var asked: [Data: TimeInterval] = [:]
     @ObservationIgnored private var resolving = false
@@ -218,7 +222,8 @@ public final class NearbySession {
         rotateSoon()
     }
 
-    /// Ends one published id at the server, off the main actor. An earlier session's end never ends a newer one.
+    /// Ends one published id at the server, off the main actor. An earlier session's end never ends
+    /// a newer one.
     private func end(_ id: Data) {
         let directory = directory
         Task.detached { await directory.end(id: id) }
@@ -232,8 +237,8 @@ public final class NearbySession {
         Task { await rotate(generation: mine) }
     }
 
-    /// A fresh token: sealed and published first, advertised only once the server holds its id, so nobody can
-    /// take the id after hearing it.
+    /// A fresh token: sealed and published first, advertised only once the server holds its id, so
+    /// nobody can take the id after hearing it.
     func rotate(generation mine: Int) async {
         guard generation == mine, !publishing else { return }
         guard let me = me() else {
@@ -280,8 +285,8 @@ public final class NearbySession {
             Task.detached { await directory.allowMeetCode(code) }
             if phase == .starting || isFailed { phase = phaseForRadio }
         case .failure(let failure):
-            // A phone already looking keeps its list and its token until the token's hard end (`tick`); the publish
-            // is tried again after `nearbyRetryInterval`.
+            // A phone already looking keeps its list and its token until the token's hard end
+            // (`tick`); the publish is tried again after `nearbyRetryInterval`.
             lastFailure = failure
             if token == nil { phase = .failed(Self.failure(failure)) }
             if case .rateLimited(let seconds) = failure { holdUntil = now() + TimeInterval(seconds) }
@@ -386,8 +391,8 @@ public final class NearbySession {
         noteCount()
         heard = heard.filter { t - $0.value.at <= FixedChoices.nearbyForget }
         asked = asked.filter { t - $0.value < FixedChoices.nearbyUnknownRetry }
-        // A token is never advertised past its hard end, even when no fresh one could be published: an offline
-        // phone stops broadcasting instead of becoming trackable.
+        // A token is never advertised past its hard end, even when no fresh one could be published:
+        // an offline phone stops broadcasting instead of becoming trackable.
         if let current = token, t - tokenSince >= FixedChoices.nearbyAdvertiseMax {
             transport.advertise(nil)
             end(NearbyCard.id(current))
@@ -396,7 +401,8 @@ public final class NearbySession {
             noteCount()
             phase = .failed(Self.failure(lastFailure ?? .offline))
         }
-        // Rotate when due; after a failure that can pass (offline, busy), try again once the server's wait is over.
+        // Rotate when due; after a failure that can pass (offline, busy), try again once the
+        // server's wait is over.
         if !publishing, t >= holdUntil, t - lastPublish >= FixedChoices.nearbyRetryInterval {
             if token != nil, t - tokenSince >= FixedChoices.nearbyTokenRotation {
                 rotateSoon()
@@ -489,8 +495,8 @@ public final class NearbySession {
 
     // MARK: Matched by network
 
-    /// On a local network, asks the server who else is on the view behind this phone's address: quickly while the
-    /// view is new, then slower.
+    /// On a local network, asks the server who else is on the view behind this phone's address:
+    /// quickly while the view is new, then slower.
     private func aroundSoon() {
         guard let lan, aroundSupported, !aroundInFlight, let token, now() >= holdUntil else { return }
         let t = now()

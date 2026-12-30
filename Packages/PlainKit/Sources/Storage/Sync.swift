@@ -24,8 +24,8 @@ public enum SyncKind: String, Sendable, Hashable, CaseIterable {
     case profile
     /// This device's open tabs (main database only, key "").
     case device
-    /// A saved package, keyed by its code (`SavedPackage.key`). Where it was mentioned in Messages never
-    /// syncs.
+    /// A saved package, keyed by its code (`SavedPackage.key`). Where it was mentioned in Messages
+    /// never syncs.
     case package
 }
 
@@ -159,8 +159,8 @@ public struct OtherDevice: Hashable, Sendable, Identifiable {
     public var updatedAt: Date
     /// Most recently active first.
     public var tabs: [DeviceTab]
-    /// Sent by a build whose installs did not keep their record across reinstalls: nothing refreshes it,
-    /// and it may be a deleted install's (`FixedChoices.legacyOtherDeviceLifetime`).
+    /// Sent by a build whose installs did not keep their record across reinstalls: nothing
+    /// refreshes it, and it may be a deleted install's (`FixedChoices.legacyOtherDeviceLifetime`).
     public var isLegacy: Bool
 
     public init(id: String, name: String, kind: Kind, updatedAt: Date, tabs: [DeviceTab], isLegacy: Bool = false) {
@@ -172,16 +172,16 @@ public struct OtherDevice: Hashable, Sendable, Identifiable {
         self.isLegacy = isLegacy
     }
 
-    /// Whether a Device record name came from a build whose installs did not keep their record across
-    /// reinstalls. Those builds made device ids with `UUID().uuidString` (uppercase); new installs make
-    /// lowercase UUIDs. The case is the marker because a new field would need a CloudKit Production
-    /// schema deployment.
+    /// Whether a Device record name came from a build whose installs did not keep their record
+    /// across reinstalls. Those builds made device ids with `UUID().uuidString` (uppercase); new
+    /// installs make lowercase UUIDs. The case is the marker because a new field would need a
+    /// CloudKit Production schema deployment.
     public static func isPreFixDeviceRecordName(_ name: String) -> Bool {
         !(UUID(uuidString: name) != nil && name == name.lowercased())
     }
 
-    /// How long after its last send the device still counts: past this, it is a device out of use or a
-    /// deleted install.
+    /// How long after its last send the device still counts: past this, it is a device out of use
+    /// or a deleted install.
     public var lifetime: TimeInterval {
         isLegacy ? FixedChoices.legacyOtherDeviceLifetime : FixedChoices.otherDeviceLifetime
     }
@@ -215,8 +215,8 @@ public struct SyncSnapshot: Sendable {
     }
 }
 
-/// What a synced thing holds now, read when its record is sent. Nil from `syncPayload` means it is gone
-/// here: its record is deleted.
+/// What a synced thing holds now, read when its record is sent. Nil from `syncPayload` means it is
+/// gone here: its record is deleted.
 public enum SyncPayload: Hashable, Sendable {
     case favorite(url: URL, title: String?)
     case favoritesOrder([URL])
@@ -313,10 +313,11 @@ public struct SyncDeletedRecord: Sendable {
 }
 
 extension SyncSchema {
-    /// Records a history delete for every device, in the delete's own transaction, before the visits go. Only
-    /// while this database syncs. One that names a page the current account cannot hold (only visits from
-    /// before the switch to it) stays here, excluded, until the account proves to hold the page
-    /// (`AppDatabase.releaseHistoryClears`); a range names none and always goes.
+    /// Records a history delete for every device, in the delete's own transaction, before the
+    /// visits go. Only while this database syncs. One that names a page the current account cannot
+    /// hold (only visits from before the switch to it) stays here, excluded, until the account
+    /// proves to hold the page (`AppDatabase.releaseHistoryClears`); a range names none and always
+    /// goes.
     static func recordHistoryClear(url: String?, from: Date?, to: Date, in db: Database) throws {
         guard try Bool.fetchOne(db, sql: "SELECT plain_sync_tracking()") == true else { return }
         let id = UUID().uuidString
@@ -337,27 +338,29 @@ extension SyncSchema {
 }
 
 extension AppDatabase {
-    /// The `syncState` key of the fingerprint of the iCloud account this database last started syncing with.
-    /// Each database has its own.
+    /// The `syncState` key of the fingerprint of the iCloud account this database last started
+    /// syncing with. Each database has its own.
     public static let syncAccountKey = SyncSchema.accountKey
     /// The `syncState` key of every account this device synced with (main database, JSON list).
     public static let syncAccountsSeenKey = SyncSchema.accountsSeenKey
-    /// The `syncState` key set when the user deleted Plain's iCloud data (`SyncSchema.devicePurgedKey`).
+    /// The `syncState` key set when the user deleted Plain's iCloud data
+    /// (`SyncSchema.devicePurgedKey`).
     public static let syncDevicePurgedKey = SyncSchema.devicePurgedKey
 
-    /// The switch to the current account: history from before it is another account's, kept here, and never
-    /// sent to or cleared by this one. Nil when there was no switch.
+    /// The switch to the current account: history from before it is another account's, kept here,
+    /// and never sent to or cleared by this one. Nil when there was no switch.
     static func eligibleSince(in db: Database) throws -> Date? {
         try Data.fetchOne(
             db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.eligibleSinceKey]
         ).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
     }
 
-    /// The visits and open tabs that were here at a switch of account with a date after it (some clock was
-    /// wrong). `eligibleSince` alone would take them for new.
+    /// The visits and open tabs that were here at a switch of account with a date after it (some
+    /// clock was wrong). `eligibleSince` alone would take them for new.
     struct DatedAhead: Codable {
-        /// The newest visit row at the switch (row ids are never reused: a later one came after), and the latest
-        /// visit date, as stored, when it is after the switch: a row up to both was here then.
+        /// The newest visit row at the switch (row ids are never reused: a later one came after),
+        /// and the latest visit date, as stored, when it is after the switch: a row up to both was
+        /// here then.
         var visitID: Int64
         var visitedAt: String?
         /// Each such open tab's `lastActiveAt`: it stays until it is used again.
@@ -378,8 +381,8 @@ extension AppDatabase {
         ).map { try JSONDecoder().decode(DatedAhead.self, from: $0) }
     }
 
-    /// The visits an account synced with: rows after `after`, up to `upTo`. Kept across switches, so back on
-    /// that account a delete of a page it held still reaches it.
+    /// The visits an account synced with: rows after `after`, up to `upTo`. Kept across switches,
+    /// so back on that account a delete of a page it held still reaches it.
     struct VisitSpan: Codable {
         var account: String
         var after: Int64
@@ -392,8 +395,8 @@ extension AppDatabase {
         ).map { try JSONDecoder().decode([VisitSpan].self, from: $0) } ?? []
     }
 
-    /// Sync stops for the current account: notes the visits it synced with, or, after a purge (`emptied`),
-    /// that it holds none.
+    /// Sync stops for the current account: notes the visits it synced with, or, after a purge
+    /// (`emptied`), that it holds none.
     private static func closeVisitSpan(emptied: Bool, in db: Database) throws {
         guard let account = try storedAccount(in: db) else { return }
         var spans = try visitSpans(in: db)
@@ -410,8 +413,8 @@ extension AppDatabase {
                 arguments: [try JSONEncoder().encode(spans), SyncSchema.visitSpansKey])
             return
         }
-        // Already stopped: visits made since are no account's. Without `datedAhead` there is no row to
-        // start from.
+        // Already stopped: visits made since are no account's. Without `datedAhead` there is no row
+        // to start from.
         guard try readSyncTracking(db) else { return }
         let ahead = try datedAhead(in: db)
         let switched = try eligibleSince(in: db) != nil
@@ -426,8 +429,9 @@ extension AppDatabase {
             arguments: [SyncSchema.visitSpansKey, try JSONEncoder().encode(spans)])
     }
 
-    /// Whether the current account can hold the page at `url`: there was no switch, it has a record for it, or
-    /// a visit here came after the switch (whatever its date) or while this account synced before.
+    /// Whether the current account can hold the page at `url`: there was no switch, it has a record
+    /// for it, or a visit here came after the switch (whatever its date) or while this account
+    /// synced before.
     static func accountCanHold(page url: String, in db: Database) throws -> Bool {
         guard let since = try eligibleSince(in: db) else { return true }
         if try Bool.fetchOne(
@@ -495,15 +499,15 @@ extension AppDatabase {
 
     // MARK: Starting and stopping
 
-    /// Starts tracking changes and marks every synced thing this database holds, so the first send uploads
-    /// them all (history only within `FixedChoices.historySyncWindow`). Returns how many were marked. With
-    /// `markingExisting` false (another iCloud account than the one this device synced with before), only
-    /// changes from now on are sent.
+    /// Starts tracking changes and marks every synced thing this database holds, so the first send
+    /// uploads them all (history only within `FixedChoices.historySyncWindow`). Returns how many
+    /// were marked. With `markingExisting` false (another iCloud account than the one this device
+    /// synced with before), only changes from now on are sent.
     @discardableResult
-    /// `account` is recorded in the same transaction, so the database counts as started for that account only
-    /// once its exclusions (or marks) are in. With `resetting` (the database last started for another
-    /// account), everything it kept for that account goes first, in the same transaction, so none of it reaches
-    /// the new one.
+    /// `account` is recorded in the same transaction, so the database counts as started for that
+    /// account only once its exclusions (or marks) are in. With `resetting` (the database last
+    /// started for another account), everything it kept for that account goes first, in the same
+    /// transaction, so none of it reaches the new one.
     public func startSyncTracking(
         account: String? = nil, markingExisting: Bool = true, resetting: Bool = false, now: Date = Date()
     ) async throws -> Int {
@@ -541,10 +545,11 @@ extension AppDatabase {
         }
     }
 
-    /// Marks every synced thing again (iCloud lost the data: a zone deleted, encryption keys reset). Record
-    /// names are forgotten, so each is saved as a new record. `kinds`: only the things kept in the zone iCloud
-    /// lost (nil: all). The other zone's record names stay, so a delete waiting there still goes, and this
-    /// device's own record name always stays: `.unknownItem` renews it.
+    /// Marks every synced thing again (iCloud lost the data: a zone deleted, encryption keys
+    /// reset). Record names are forgotten, so each is saved as a new record. `kinds`: only the
+    /// things kept in the zone iCloud lost (nil: all). The other zone's record names stay, so a
+    /// delete waiting there still goes, and this device's own record name always stays:
+    /// `.unknownItem` renews it.
     @discardableResult
     public func markEverythingForSync(now: Date = Date(), kinds: Set<SyncKind>? = nil) async throws -> Int {
         try await writer.write { db in
@@ -613,9 +618,10 @@ extension AppDatabase {
         return count
     }
 
-    /// Stops tracking and forgets everything sync kept (the iCloud account signed out or changed). The data
-    /// itself (favorites, history, reading list) and this device's id stay. History deletes not sent yet are
-    /// held for the account (`holdingClears`); after a purge (false) they, and any held before, are dropped.
+    /// Stops tracking and forgets everything sync kept (the iCloud account signed out or changed).
+    /// The data itself (favorites, history, reading list) and this device's id stay. History
+    /// deletes not sent yet are held for the account (`holdingClears`); after a purge (false) they,
+    /// and any held before, are dropped.
     public func stopSyncTracking(holdingClears: Bool = true) async throws {
         let flags = syncFlags
         try await writer.write { db in
@@ -623,8 +629,9 @@ extension AppDatabase {
         }
     }
 
-    /// Stops tracking and forgets everything sync kept after the user deleted Plain's iCloud data, recording
-    /// the purge marker in the same transaction so nothing is sent before the next tab change.
+    /// Stops tracking and forgets everything sync kept after the user deleted Plain's iCloud data,
+    /// recording the purge marker in the same transaction so nothing is sent before the next tab
+    /// change.
     public func stopSyncTrackingAfterPurge() async throws {
         let flags = syncFlags
         try await writer.write { db in
@@ -632,8 +639,9 @@ extension AppDatabase {
         }
     }
 
-    /// Records the purge marker and deletes any pending device outbox entry in one write, so neither that entry
-    /// nor the daily refresh sends this device's record until a later tab change.
+    /// Records the purge marker and deletes any pending device outbox entry in one write, so
+    /// neither that entry nor the daily refresh sends this device's record until a later tab
+    /// change.
     public func recordDevicePurge() async throws {
         let device = SyncEntity(.device, "")
         try await writer.write { db in
@@ -664,9 +672,9 @@ extension AppDatabase {
         flags.setTracking(false)
     }
 
-    /// Forgets what sync kept for one account. Never the data, this device's id or which accounts it synced
-    /// with. History deletes not sent yet are held for that account (`holdingClears`): forgotten, iCloud's copy
-    /// of the visits they removed would come back with the next fetch.
+    /// Forgets what sync kept for one account. Never the data, this device's id or which accounts
+    /// it synced with. History deletes not sent yet are held for that account (`holdingClears`):
+    /// forgotten, iCloud's copy of the visits they removed would come back with the next fetch.
     private static func forgetAccountState(holdingClears: Bool = true, in db: Database) throws {
         if holdingClears { try holdUnsentHistoryClears(in: db) } else { try dropHeldHistoryClears(in: db) }
         try closeVisitSpan(emptied: !holdingClears, in: db)
@@ -745,8 +753,8 @@ extension AppDatabase {
         try storeHeldHistoryClears(held, in: db)
     }
 
-    /// Puts the history deletes held for `account` back into the outbox, and into the deletes every fetched
-    /// visit is checked against, before anything is fetched for it.
+    /// Puts the history deletes held for `account` back into the outbox, and into the deletes every
+    /// fetched visit is checked against, before anything is fetched for it.
     private static func replayHeldHistoryClears(for account: String, in db: Database) throws {
         var held = try heldHistoryClears(in: db)
         guard let clears = held.removeValue(forKey: account) else { return }
@@ -785,17 +793,19 @@ extension AppDatabase {
         try await syncDeviceID(kept: nil).id
     }
 
-    /// This install's device id. `kept`: the id this phone keeps outside the app (the Keychain, which outlives a
-    /// deletion of Plain), so a reinstall takes over its earlier record instead of adding a device. Only lowercase
-    /// UUIDs are kept; an uppercase id (`OtherDevice.isPreFixDeviceRecordName`) is replaced once, and its old
-    /// record (`replaced`) is forgotten here and deleted from iCloud.
+    /// This install's device id. `kept`: the id this phone keeps outside the app (the Keychain,
+    /// which outlives a deletion of Plain), so a reinstall takes over its earlier record instead of
+    /// adding a device. Only lowercase UUIDs are kept; an uppercase id
+    /// (`OtherDevice.isPreFixDeviceRecordName`) is replaced once, and its old record (`replaced`)
+    /// is forgotten here and deleted from iCloud.
     ///
-    /// When `keychainAvailable` is true and the stored id carries the bound marker (`SyncSchema.deviceIDBoundKey`),
-    /// an empty Keychain (`kept == nil`) or a different id in it means the database was restored onto another phone
-    /// (or the Keychain was wiped): the phone uses its own kept id or makes a new one, and forgets the local device
-    /// record row without returning the old name as `replaced`, because the original phone still owns that record in
-    /// iCloud. Neither branch queues a device outbox entry while the purge marker (`SyncSchema.devicePurgedKey`) is
-    /// set.
+    /// When `keychainAvailable` is true and the stored id carries the bound marker
+    /// (`SyncSchema.deviceIDBoundKey`), an empty Keychain (`kept == nil`) or a different id in it
+    /// means the database was restored onto another phone (or the Keychain was wiped): the phone
+    /// uses its own kept id or makes a new one, and forgets the local device record row without
+    /// returning the old name as `replaced`, because the original phone still owns that record in
+    /// iCloud. Neither branch queues a device outbox entry while the purge marker
+    /// (`SyncSchema.devicePurgedKey`) is set.
     public func syncDeviceID(kept: String?, keychainAvailable: Bool = false) async throws -> (id: String, replaced: String?) {
         try await writer.write { db in
             let stored = try Data.fetchOne(
@@ -826,8 +836,8 @@ extension AppDatabase {
                     sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
                     arguments: [SyncSchema.deviceIDBoundKey, Data([1])])
             } else if restored || validStored == nil {
-                // Not confirmed in the Keychain yet: `markSyncDeviceIDBound` sets the marker once the
-                // Keychain write lands.
+                // Not confirmed in the Keychain yet: `markSyncDeviceIDBound` sets the marker once
+                // the Keychain write lands.
                 try db.execute(
                     sql: "DELETE FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDBoundKey])
             }
@@ -837,8 +847,8 @@ extension AppDatabase {
             let device = SyncEntity(.device, "")
             let replaced: String?
             if restored {
-                // Another phone still owns the restored database's device record: forget it here and send a
-                // fresh record under `id`, never deleting the old one from iCloud.
+                // Another phone still owns the restored database's device record: forget it here
+                // and send a fresh record under `id`, never deleting the old one from iCloud.
                 try db.execute(
                     sql: "DELETE FROM \(Schema.syncRecord) WHERE kind = ? AND key = ?",
                     arguments: [device.kind.rawValue, device.key])
@@ -1002,8 +1012,8 @@ extension AppDatabase {
         )
     }
 
-    /// `entity`'s change of `revision` was sent: its outbox entry goes, unless it changed again since (a newer
-    /// revision). Nil drops it whatever it holds (refused for good).
+    /// `entity`'s change of `revision` was sent: its outbox entry goes, unless it changed again
+    /// since (a newer revision). Nil drops it whatever it holds (refused for good).
     public func markSyncSent(_ entity: SyncEntity, revision: Int64?) async throws {
         try await writer.write { db in
             if let revision {
@@ -1088,8 +1098,8 @@ extension AppDatabase {
                         change: change, recordName: recordName, value: value,
                         systemFields: systemFields, lastHash: lastHash))
                 } catch {
-                    // A read that failed is not a deletion: skip only this item, so one undecodable row never stalls
-                    // the others.
+                    // A read that failed is not a deletion: skip only this item, so one undecodable
+                    // row never stalls the others.
                     continue
                 }
             }
@@ -1224,8 +1234,8 @@ extension AppDatabase {
         }
     }
 
-    /// Forgets a batch of deleted (or already-missing) records in one transaction. Returns whether a deleted
-    /// thing changed again meanwhile (added back: it needs another push).
+    /// Forgets a batch of deleted (or already-missing) records in one transaction. Returns whether
+    /// a deleted thing changed again meanwhile (added back: it needs another push).
     @discardableResult
     public func forgetSyncDeleted(_ deletions: [SyncDeletedRecord]) async throws -> Bool {
         guard !deletions.isEmpty else { return false }
@@ -1288,8 +1298,8 @@ extension AppDatabase {
         }
     }
 
-    /// The server saved the record: keeps its system fields and the fingerprint of the value sent (nil keeps the
-    /// one there). Returns the records merged into it, now safe to delete in iCloud.
+    /// The server saved the record: keeps its system fields and the fingerprint of the value sent
+    /// (nil keeps the one there). Returns the records merged into it, now safe to delete in iCloud.
     @discardableResult
     public func saveSyncSystemFields(
         _ data: Data, recordName: String, hash: String? = nil, modifiedAt: Date? = nil
@@ -1313,7 +1323,8 @@ extension AppDatabase {
         }
     }
 
-    /// Records merged into `winner`, now safe to delete in iCloud (the winner is there with the merged value).
+    /// Records merged into `winner`, now safe to delete in iCloud (the winner is there with the
+    /// merged value).
     public func takeSyncLosers(winner: String) async throws -> [String] {
         try await writer.write { db in
             let losers = try String.fetchAll(
@@ -1337,8 +1348,8 @@ extension AppDatabase {
         }
     }
 
-    /// Forgets this device's deleted record and queues a resend, unless the purge marker is set. Returns whether a
-    /// resend was queued.
+    /// Forgets this device's deleted record and queues a resend, unless the purge marker is set.
+    /// Returns whether a resend was queued.
     @discardableResult
     public func resendOwnDevice(recordName: String, at date: Date = Date()) async throws -> Bool {
         try await writer.write { db in
@@ -1359,9 +1370,10 @@ extension AppDatabase {
         return true
     }
 
-    /// Forgets history deletes older than `FixedChoices.historyMaxAge` (no device still keeps a visit they cover)
-    /// and returns their record names, to delete in iCloud. Pages whose record outlived the sync window are
-    /// marked, so their record is deleted in iCloud too (never the visits on another device).
+    /// Forgets history deletes older than `FixedChoices.historyMaxAge` (no device still keeps a
+    /// visit they cover) and returns their record names, to delete in iCloud. Pages whose record
+    /// outlived the sync window are marked, so their record is deleted in iCloud too (never the
+    /// visits on another device).
     public func expireSyncHistory(now: Date = Date()) async throws -> [String] {
         let cutoff = now.addingTimeInterval(-FixedChoices.historySyncWindow)
         let clearCutoff = now.addingTimeInterval(-FixedChoices.historyMaxAge)
@@ -1397,8 +1409,8 @@ extension AppDatabase {
 
     // MARK: Payloads
 
-    /// What `entity` holds now, or nil when it is gone here (its record is deleted). A history page holds its
-    /// visits in the sync window; with none it is gone.
+    /// What `entity` holds now, or nil when it is gone here (its record is deleted). A history page
+    /// holds its visits in the sync window; with none it is gone.
     public func syncPayload(for entity: SyncEntity, now: Date = Date()) async throws -> SyncPayload? {
         try await writer.read { db in try Self.payload(for: entity, now: now, in: db) }
     }
@@ -1429,8 +1441,8 @@ extension AppDatabase {
         }
     }
 
-    /// What a send reads for a thing with nothing to send: gone, or a page whose visits here are kept ones
-    /// (`DatedAhead`), left alone in iCloud.
+    /// What a send reads for a thing with nothing to send: gone, or a page whose visits here are
+    /// kept ones (`DatedAhead`), left alone in iCloud.
     private static func absent(_ entity: SyncEntity, in db: Database) throws -> SyncSnapshot.Value {
         guard entity.kind == .historyPage, let ahead = try datedAhead(in: db), let visitedAt = ahead.visitedAt,
               let since = try eligibleSince(in: db)
@@ -1454,8 +1466,8 @@ extension AppDatabase {
     static func payload(
         for entity: SyncEntity, now: Date, checkExcluded: Bool = true, eligibleSince cachedSince: Date?? = nil, in db: Database
     ) throws -> SyncPayload? {
-        // What this device had before another account is never sent to it. Only `favoritesOrder` needs the
-        // full set of excluded favorites; every other kind checks its own key.
+        // What this device had before another account is never sent to it. Only `favoritesOrder`
+        // needs the full set of excluded favorites; every other kind checks its own key.
         if checkExcluded, entity.kind != .favoritesOrder {
             let excluded = try Bool.fetchOne(
                 db, sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?)",
@@ -1513,8 +1525,8 @@ extension AppDatabase {
             )
             guard !rows.isEmpty else { return nil }
             let visits = rows.map { SyncedVisit(date: $0["visitedAt"], kind: VisitKind(rawValue: $0["kind"]) ?? .link) }.reversed()
-            // The title of a visit that syncs, never the page's aggregate, which may hold a title seen only
-            // before a switch to this account.
+            // The title of a visit that syncs, never the page's aggregate, which may hold a title
+            // seen only before a switch to this account.
             let title = try String.fetchOne(
                 db,
                 sql: """
@@ -1569,8 +1581,9 @@ extension AppDatabase {
         try await writer.read { db in try Self.localWins(entity, over: payload, modifiedAt: modifiedAt, now: now, in: db) }
     }
 
-    /// Applies a record fetched from iCloud. A thing changed here after the record was written keeps the local
-    /// version, which is sent next. See `adopt` for a thing known here under another record name.
+    /// Applies a record fetched from iCloud. A thing changed here after the record was written
+    /// keeps the local version, which is sent next. See `adopt` for a thing known here under
+    /// another record name.
     public func applySyncRecord(
         recordName: String, payload: SyncPayload, modifiedAt: Date, systemFields: Data?, now: Date = Date()
     ) async throws {
@@ -1586,8 +1599,8 @@ extension AppDatabase {
         }
         switch payload {
         case .historyPage, .historyClear:
-            // In the history writer's chain, after the visits it holds, so a cleared range is never refilled by a
-            // late batch.
+            // In the history writer's chain, after the visits it holds, so a cleared range is never
+            // refilled by a late batch.
             let clearing = if case .historyClear = payload { true } else { false }
             try await historyRecorder.afterBufferedWrites(clearing: clearing, apply)
         default:
@@ -1595,8 +1608,8 @@ extension AppDatabase {
         }
     }
 
-    /// Applies a batch of non-history records in one transaction, with `orderFavorites` run at most once, at the
-    /// end. Returns any remote profiles that won over local state.
+    /// Applies a batch of non-history records in one transaction, with `orderFavorites` run at most
+    /// once, at the end. Returns any remote profiles that won over local state.
     @discardableResult
     public func applySyncRecords(
         _ records: [SyncIncomingRecord], now: Date = Date()
@@ -1627,8 +1640,8 @@ extension AppDatabase {
         return try await run(writer)
     }
 
-    /// Applies a batch of history records (`.historyPage`, `.historyClear`) in one transaction, after
-    /// `historyRecorder`'s buffered local writes.
+    /// Applies a batch of history records (`.historyPage`, `.historyClear`) in one transaction,
+    /// after `historyRecorder`'s buffered local writes.
     public func applySyncHistoryRecords(_ records: [SyncIncomingRecord], now: Date = Date()) async throws {
         guard !records.isEmpty else { return }
         let flags = syncFlags
@@ -1641,8 +1654,8 @@ extension AppDatabase {
         }
     }
 
-    /// Whether a fetched batch holds a history delete: an import under way stops, as for one made here
-    /// (`HistoryRecorder.generation`).
+    /// Whether a fetched batch holds a history delete: an import under way stops, as for one made
+    /// here (`HistoryRecorder.generation`).
     private static func holdsHistoryClear(_ records: [SyncIncomingRecord]) -> Bool {
         records.contains { if case .historyClear = $0.payload { true } else { false } }
     }
@@ -1675,8 +1688,8 @@ extension AppDatabase {
             }
         }
         for record in records {
-            // Write any deferred order before `localWins` judges another `.favoritesOrder`: a tie is decided by
-            // a fingerprint of the exact positions.
+            // Write any deferred order before `localWins` judges another `.favoritesOrder`: a tie
+            // is decided by a fingerprint of the exact positions.
             if case .favoritesOrder = record.payload, appliedFavoritesOrder != nil || needsReorderFromStored {
                 try flushPendingFavoritesOrder()
             }
@@ -1706,9 +1719,9 @@ extension AppDatabase {
         }
     }
 
-    /// Maps `recordName` to `entity`. When this database knows the entity under another name, the smaller name
-    /// wins on every device: the other is queued for deletion once the winner is saved (`syncLoser`), and the
-    /// entity is marked so the winner is sent with the merged value.
+    /// Maps `recordName` to `entity`. When this database knows the entity under another name, the
+    /// smaller name wins on every device: the other is queued for deletion once the winner is saved
+    /// (`syncLoser`), and the entity is marked so the winner is sent with the merged value.
     private static func adopt(
         _ recordName: String, for entity: SyncEntity, systemFields: Data?, hash: String, modifiedAt: Date, in db: Database
     ) throws {
@@ -1747,8 +1760,8 @@ extension AppDatabase {
         )
     }
 
-    /// Whether this database's value of `entity` is newer than `incoming`, written at `modifiedAt`. A tie is
-    /// decided by fingerprint, so every device picks the same one.
+    /// Whether this database's value of `entity` is newer than `incoming`, written at `modifiedAt`.
+    /// A tie is decided by fingerprint, so every device picks the same one.
     static func localWins(_ entity: SyncEntity, over incoming: SyncPayload, modifiedAt: Date, now: Date, in db: Database) throws -> Bool {
         let pending = try pendingChange(entity, in: db)
         let stored = try Date.fetchOne(
@@ -1785,8 +1798,9 @@ extension AppDatabase {
         deferFavoritesOrder: Bool = false, in db: Database
     ) throws -> ApplyOutcome {
         let entity = Self.entity(of: payload)
-        // Changed here after the other device wrote it: ours wins and goes next. History merges instead (union
-        // of visits), so it always applies. Compared before the record's bookkeeping changes.
+        // Changed here after the other device wrote it: ours wins and goes next. History merges
+        // instead (union of visits), so it always applies. Compared before the record's bookkeeping
+        // changes.
         let localIsNewer = try localWins(entity, over: payload, modifiedAt: modifiedAt, now: now, in: db)
         try adopt(recordName, for: entity, systemFields: systemFields, hash: payload.fingerprint, modifiedAt: modifiedAt, in: db)
         if !localIsNewer {
@@ -1833,7 +1847,8 @@ extension AppDatabase {
             if var item = try Self.readingListItem(url: synced.url, in: db) {
                 item.title = synced.title ?? item.title
                 item.siteName = synced.siteName ?? item.siteName
-                // Excerpts go cut to `SyncLimits.excerpt`: a cut copy never replaces the longer one kept here.
+                // Excerpts go cut to `SyncLimits.excerpt`: a cut copy never replaces the longer one
+                // kept here.
                 if let incoming = synced.excerpt, let local = item.excerpt, incoming.count == SyncLimits.excerpt,
                    local.count > incoming.count, local.hasPrefix(incoming) {
                     // The local excerpt stays.
@@ -1861,8 +1876,8 @@ extension AppDatabase {
                     """,
                     arguments: [
                         synced.code, synced.carrier.rawValue, synced.name, synced.savedAt, synced.receivedAt,
-                        // The winning record's source as it is, none included: a source never outlives the change
-                        // that removed it, nor crosses accounts.
+                        // The winning record's source as it is, none included: a source never
+                        // outlives the change that removed it, nor crosses accounts.
                         synced.sourceURL?.absoluteString, synced.sourceTitle, package.id,
                     ])
             } else {
@@ -1889,8 +1904,8 @@ extension AppDatabase {
             )
             try removeVisits(clear, in: db)
         case .profile:
-            // The profile list belongs to `TabStore`: the shell applies it there. Only the record's name and
-            // fields are kept here.
+            // The profile list belongs to `TabStore`: the shell applies it there. Only the record's
+            // name and fields are kept here.
             break
         case .device:
             break
@@ -1899,9 +1914,9 @@ extension AppDatabase {
         return outcome
     }
 
-    /// The current account holds `entity` as it is here now, so it stops being excluded and later edits sync.
-    /// While this device still holds more or other than the fetched `payload`, that part was here before the
-    /// switch, so the thing stays excluded.
+    /// The current account holds `entity` as it is here now, so it stops being excluded and later
+    /// edits sync. While this device still holds more or other than the fetched `payload`, that
+    /// part was here before the switch, so the thing stays excluded.
     private static func releaseExcluded(
         _ entity: SyncEntity, holding payload: SyncPayload, localIsNewer: Bool, now: Date, in db: Database
     ) throws {
@@ -1916,8 +1931,9 @@ extension AppDatabase {
             sql: "DELETE FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?", arguments: [entity.kind.rawValue, entity.key])
     }
 
-    /// Adds the visits this database does not have (dates within `HistoryChange.visitDateTolerance` are one
-    /// visit), skipping any a history delete covers. The page's title follows the newest visit.
+    /// Adds the visits this database does not have (dates within `HistoryChange.visitDateTolerance`
+    /// are one visit), skipping any a history delete covers. The page's title follows the newest
+    /// visit.
     private static func mergeVisits(url: URL, title: String?, visits: [SyncedVisit], in db: Database) throws {
         let key = url.absoluteString
         let clears = try historyClears(in: db).filter { $0.url == nil || $0.url == url }
@@ -1931,8 +1947,8 @@ extension AppDatabase {
         // The record's title is its newest visit's: only that visit, kept here, takes it.
         let newestIncoming = visits.map(\.date).max()
         guard let newest = fresh.last else {
-            // No new visit, but the page's title came later (it loaded after the visit was sent). Only for a visit
-            // kept here that is the page's newest.
+            // No new visit, but the page's title came later (it loaded after the visit was sent).
+            // Only for a visit kept here that is the page's newest.
             if let cleanTitle = title.flatMap({ $0.isEmpty ? nil : $0 }), let incoming = visits.map(\.date).max(),
                let newestLocal, abs(incoming.timeIntervalSince(newestLocal)) <= tolerance {
                 try db.execute(
@@ -1964,8 +1980,8 @@ extension AppDatabase {
 
     /// Removes the visits `clear` covers, rebuilding each touched page as `clearHistory` does.
     private static func removeVisits(_ clear: SyncedHistoryClear, in db: Database) throws {
-        // History from before a switch to this account is the other account's: the current one's deletes never
-        // reach it, nor the address bar picks of that time.
+        // History from before a switch to this account is the other account's: the current one's
+        // deletes never reach it, nor the address bar picks of that time.
         let since = try eligibleSince(in: db)
         var conditions = ["visitedAt <= ?"]
         var arguments: StatementArguments = [clear.to]
@@ -1997,10 +2013,10 @@ extension AppDatabase {
         try rebuildPlaces(urls, in: db)
     }
 
-    /// Applies a record deletion fetched from iCloud. A favorite, reading list page or saved package goes here
-    /// too, unless it changed here since (then it is saved again, as a new record). A history page record's
-    /// deletion only means it aged out of the window or its visits went by a history delete, which arrives on
-    /// its own: local visits stay.
+    /// Applies a record deletion fetched from iCloud. A favorite, reading list page or saved
+    /// package goes here too, unless it changed here since (then it is saved again, as a new
+    /// record). A history page record's deletion only means it aged out of the window or its visits
+    /// went by a history delete, which arrives on its own: local visits stay.
     public func applySyncDeletion(recordName: String) async throws {
         try await applySyncDeletions(recordNames: [recordName])
     }
@@ -2052,8 +2068,8 @@ extension AppDatabase {
 
     // MARK: Other devices
 
-    /// Hides cached `otherDevices` rows until sync confirms the signed-in iCloud account, so another account's
-    /// devices never show.
+    /// Hides cached `otherDevices` rows until sync confirms the signed-in iCloud account, so
+    /// another account's devices never show.
     public func holdOtherDevices() {
         syncFlags.setOtherDevicesHeld(true)
     }
@@ -2063,8 +2079,8 @@ extension AppDatabase {
         syncFlags.setOtherDevicesHeld(false)
     }
 
-    /// Supplies this phone's kept install id, so `otherDevices` skips this phone's own entry even before sync
-    /// starts. Called off the main thread.
+    /// Supplies this phone's kept install id, so `otherDevices` skips this phone's own entry even
+    /// before sync starts. Called off the main thread.
     public func setInstallIDProvider(_ provider: @escaping @Sendable () -> String?) {
         syncFlags.setInstallIDProvider(provider)
     }
@@ -2084,8 +2100,8 @@ extension AppDatabase {
         try await saveOtherDevices([device])
     }
 
-    /// Stores a batch of other devices' tabs in one transaction. `account`: the account they were fetched for;
-    /// nothing is stored once this database holds another.
+    /// Stores a batch of other devices' tabs in one transaction. `account`: the account they were
+    /// fetched for; nothing is stored once this database holds another.
     public func saveOtherDevices(_ devices: [OtherDevice], account: String? = nil) async throws {
         guard !devices.isEmpty else { return }
         let encoder = JSONEncoder()
@@ -2123,8 +2139,8 @@ extension AppDatabase {
         }
     }
 
-    /// Applies a fetched Device record deletion. This device's own is queued for a resend unless the purge marker
-    /// is set; returns whether one was queued.
+    /// Applies a fetched Device record deletion. This device's own is queued for a resend unless
+    /// the purge marker is set; returns whether one was queued.
     public func removeFetchedDevice(id: String, at date: Date = Date()) async throws -> Bool {
         try await writer.write { db in
             if try Self.storedDeviceID(in: db) == id {
@@ -2141,9 +2157,10 @@ extension AppDatabase {
         ).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
     }
 
-    /// The reference time used to hide other devices: now, capped `FixedChoices.otherDeviceClockMargin` past the
-    /// stored server time (or, before one is recorded, past the newest cached row), so a phone whose clock runs fast
-    /// never hides what it cannot prove old. `.distantPast` when neither exists.
+    /// The reference time used to hide other devices: now, capped
+    /// `FixedChoices.otherDeviceClockMargin` past the stored server time (or, before one is
+    /// recorded, past the newest cached row), so a phone whose clock runs fast never hides what it
+    /// cannot prove old. `.distantPast` when neither exists.
     private static func otherDevicesReference(now: Date, in db: Database) throws -> Date {
         let margin = FixedChoices.otherDeviceClockMargin
         if let serverTime = try storedServerTime(in: db) {
@@ -2156,10 +2173,11 @@ extension AppDatabase {
         return .distantPast
     }
 
-    /// Deletes local `syncDevice` rows older than `FixedChoices.otherDeviceLifetime` before the last confirmed
-    /// server time, or dated more than `FixedChoices.otherDeviceClockMargin` past the later of that server time and
-    /// this phone's clock: such a date is a sender's own clock, never a server time. A live device sends again
-    /// within a day (`FixedChoices.otherDeviceRefreshInterval`) and returns with a server date. Never touches
+    /// Deletes local `syncDevice` rows older than `FixedChoices.otherDeviceLifetime` before the
+    /// last confirmed server time, or dated more than `FixedChoices.otherDeviceClockMargin` past
+    /// the later of that server time and this phone's clock: such a date is a sender's own clock,
+    /// never a server time. A live device sends again within a day
+    /// (`FixedChoices.otherDeviceRefreshInterval`) and returns with a server date. Never touches
     /// iCloud, and prunes nothing before a server time is recorded.
     @discardableResult
     public func pruneOtherDevices(now: Date = Date()) async throws -> Int {
@@ -2175,9 +2193,9 @@ extension AppDatabase {
         }
     }
 
-    /// Other devices within their lifetime (`OtherDevice.lifetime`), most recently updated first, each with its tabs
-    /// of `profile` (all profiles when nil) that has any. Empty while held pending account confirmation. Leaves out
-    /// this phone's own id and its retired ids.
+    /// Other devices within their lifetime (`OtherDevice.lifetime`), most recently updated first,
+    /// each with its tabs of `profile` (all profiles when nil) that has any. Empty while held
+    /// pending account confirmation. Leaves out this phone's own id and its retired ids.
     public func otherDevices(profile: ProfileID? = nil, now: Date = Date()) async throws -> [OtherDevice] {
         let flags = syncFlags
         guard !flags.isOtherDevicesHeld else { return [] }
@@ -2213,8 +2231,8 @@ extension AppDatabase {
 
 }
 
-/// Size bounds that keep every record far under CloudKit's 1 MB: 100 tabs at the longest URL and title are about
-/// 230 KB.
+/// Size bounds that keep every record far under CloudKit's 1 MB: 100 tabs at the longest URL and
+/// title are about 230 KB.
 enum SyncLimits {
     /// Longer addresses (data and tracking blobs) stay on the device.
     static let url = 2_048
@@ -2226,8 +2244,8 @@ enum SyncLimits {
 }
 
 extension SyncPayload {
-    /// A fingerprint of the value (FNV-1a over a canonical form), equal across launches and devices, so an unchanged
-    /// value is never sent again.
+    /// A fingerprint of the value (FNV-1a over a canonical form), equal across launches and
+    /// devices, so an unchanged value is never sent again.
     public var fingerprint: String {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in canonical.utf8 {

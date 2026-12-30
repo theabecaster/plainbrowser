@@ -67,8 +67,8 @@ package struct Row {
     let storage: Storage
     /// A borrowed row keeps its cursor alive (or its statement, when it has no cursor), so the
     /// optimizer releasing a cursor after its last use cannot reset or free the statement under the
-    /// row. Nil for owned rows. Every borrowed access runs inside `withExtendedLifetime(owner)`: the
-    /// unmanaged statement and raw handle alone do not keep it alive.
+    /// row. Nil for owned rows. Every borrowed access runs inside `withExtendedLifetime(owner)`:
+    /// the unmanaged statement and raw handle alone do not keep it alive.
     let owner: AnyObject?
 
     init(borrowing statement: Statement, cursor: RowCursor? = nil, columnCount: Int32? = nil) {

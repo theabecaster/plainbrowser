@@ -4,23 +4,18 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-// The main actions in the iPad's menu bar (iPadOS 26 and later; the Command-key overlay elsewhere).
-// The keyboard's shortcuts are the browser's own table (BrowserCore `KeyShortcut`, `+KeyCommands`):
-// each menu item is that shortcut's command, with the same action (`performShortcut(_:)`), key and
-// property list, so a key has one definition and one rule (`allowsShortcut`, from ControlRules).
-// The menu adds only what has no key there yet: New Window and Settings. docs/decisions.md,
-// "iPad: the Duo's inner screen".
+// The main actions in the iPad's menu bar (the Command-key overlay elsewhere). Each menu item is a command of the browser's
+// own shortcut table (BrowserCore `KeyShortcut`, `+KeyCommands`), with the same action, key and property list, so a key has
+// one definition and one rule. The menu adds only what has no key there: New Window and Settings (docs/decisions.md, "iPad:
+// the Duo's inner screen").
 
 /// The browser's commands for the app's main menu (`UIApplicationDelegate.buildMenu(with:)`).
 public enum BrowserCommands {
-    /// Adds Plain's commands to the system's menus: File (tabs, windows, the address), Edit (Find),
-    /// View (the page, the reader, all tabs, zoom), History, Bookmarks and Window (the tabs in
-    /// turn), and Settings in the app menu.
+    /// Adds Plain's commands to the system's menus.
     public static func build(_ builder: any UIMenuBuilder) {
         guard builder.system == .main else { return }
-        // The system's own New, text size and Settings items take keys Plain's items use (⌘N,
-        // ⌘+ ⌘−, ⌘,): Plain's replace them, so a key means one thing. New Window here asks for
-        // Plain's window activity; Zoom is the page's text size.
+        // The system's own New, text size and Settings items take keys Plain's items use (⌘N, ⌘+ ⌘−, ⌘,): Plain's replace
+        // them, so a key means one thing.
         builder.remove(menu: .newItem)
         builder.remove(menu: .textSize)
         builder.remove(menu: .preferences)
@@ -30,7 +25,7 @@ public enum BrowserCommands {
             own(String(localized: "New Window"), "n", .command, #selector(BrowserWindow.commandNewWindow)),
             command(.openLocation),
         ]), atStartOfMenu: .file)
-        // Close Tab takes ⌘W, as in Safari. The system's Close Window had it: it moves to ⇧⌘W.
+        // Close Tab takes ⌘W, as in Safari; Close Window moves to ⇧⌘W.
         let tabCommands: [UIMenuElement] = [command(.closeTab), command(.closeOtherTabs), command(.reopenClosedTab)]
         var placed = false
         builder.replaceChildren(ofMenu: .close) { children in
@@ -64,7 +59,7 @@ public enum BrowserCommands {
         builder.insertChild(UIMenu(options: .displayInline, children: [
             command(.reload), command(.stop), command(.reader), command(.showAllTabs),
         ]), atStartOfMenu: .view)
-        // The side pane's own keys (`sidePaneKeyCommands`), the same actions.
+        // The side pane's own keys (`sidePaneKeyCommands`).
         builder.insertChild(UIMenu(options: .displayInline, children: [
             own(String(localized: "Show Side Pane"), "s", [.control, .command], #selector(BrowserViewController.sidePaneKeyToggle)),
             own(String(localized: "Wider Side Pane"), "]", [.control, .command], #selector(BrowserViewController.sidePaneKeyWider)),
@@ -91,8 +86,7 @@ public enum BrowserCommands {
         ]), atEndOfMenu: .application)
     }
 
-    /// The browser's shortcut as a menu item: its first key, the action and property list of its
-    /// key command (`ShortcutCommands`).
+    /// The browser's shortcut as a menu item (`ShortcutCommands`).
     private static func command(_ shortcut: KeyShortcut) -> UIKeyCommand {
         let key = shortcut.keys[0]
         let command = UIKeyCommand(
@@ -119,10 +113,10 @@ public enum BrowserCommands {
 }
 
 extension BrowserViewController {
-    /// Show Side Pane reads Hide Side Pane while the pane is open, as its key command does.
+    /// Show Side Pane reads Hide Side Pane while the pane is open.
     override public func validate(_ command: UICommand) {
         super.validate(command)
-        // The menu bar's Find reads Search Tabs over the switcher, as its key does there.
+        // Find reads Search Tabs over the switcher.
         if command.action == #selector(performShortcut(_:)), let key = command as? UIKeyCommand,
            key.propertyList as? String == KeyShortcut.find.identifier {
             command.title = KeyShortcut.find.title(overSwitcher: isShowingGallery)
@@ -133,17 +127,15 @@ extension BrowserViewController {
     }
 }
 
-/// The browser's window. The menu's own items (New Window, Settings) land here, at the end of the
-/// window's responder chain, and act on this window's browser. A shortcut sent while nothing in
-/// the window is first responder starts here too, past the browser: the window hands it to its
-/// own browser, so it acts in the window it was sent to.
+/// The browser's window. The menu's own items (New Window, Settings) land here, at the end of the responder chain, and act
+/// on this window's browser. So does a shortcut sent while nothing in the window is first responder: it acts in the window
+/// it was sent to.
 public final class BrowserWindow: UIWindow {
     private var browser: BrowserViewController? { BrowserCommands.browser(in: self) }
     private var noticeCheckScheduled = false
 
-    /// Every modal presentation in this window (sheets, alerts, popovers, system pickers, the
-    /// Passport) removes its transition view from the window when dismissal finishes, interactive
-    /// swipes included. O(1) when no notice toast retry is owed.
+    /// Every modal presentation in this window (sheets, alerts, popovers, system pickers) removes its transition view when
+    /// dismissal finishes, interactive swipes included. O(1) when no notice toast retry is owed.
     override public func willRemoveSubview(_ subview: UIView) {
         super.willRemoveSubview(subview)
         guard let browser, browser.isNoticeRetryOwed, !noticeCheckScheduled else { return }
@@ -156,15 +148,12 @@ public final class BrowserWindow: UIWindow {
     }
 
     #if DEBUG
-    /// Isolated Debug test runs only (set by the app's test marker): called for each key event that
-    /// reaches a browser window, so a UI test can tell a key the simulator never delivered from a
-    /// key Plain got and ignored (docs/decisions.md, "⌘-key UI tests on the Duo simulator").
+    /// Isolated Debug test runs only: called for each key event that reaches a browser window, so a UI test can tell a key the
+    /// simulator never delivered from one Plain ignored (docs/decisions.md, "⌘-key UI tests on the Duo simulator").
     public static var keyEventReached: (@MainActor () -> Void)?
-    /// Isolated Debug test runs only (set by the app's test marker): called when a tab switch
-    /// (a swipe, or Next Tab / Previous Tab and the presses queued behind it) starts or ends.
+    /// Isolated Debug test runs only: called when a tab switch starts or ends.
     public static var tabSwitchChanged: (@MainActor (Bool) -> Void)?
-    /// Isolated Debug test runs only: called when a Next Tab / Previous Tab press waits its turn
-    /// behind a running switch.
+    /// Isolated Debug test runs only: called when a Next Tab / Previous Tab press waits behind a running switch.
     public static var tabSwitchQueued: (@MainActor () -> Void)?
     #endif
 
@@ -174,19 +163,16 @@ public final class BrowserWindow: UIWindow {
     public var watchesLaunchInput = false {
         didSet { if !watchesLaunchInput { liftWaiters = [] } }
     }
-    /// A touch reached this window. The launch splash keeps the touch that ends it, so that one
-    /// never sets this.
+    /// A touch reached this window. The launch splash keeps the touch that ends it.
     public private(set) var hasBeenTouched = false
-    /// A hardware key reached this window: the person is at work (a key command, or typing).
+    /// A hardware key reached this window.
     public private(set) var hasBeenPressed = false
-    /// A finger is on this window now.
     public private(set) var isTouching = false
     private var liftWaiters: [() -> Void] = []
     /// Counts the person's keys in this window (`PersonActivityWatcher.watch`).
     weak var activityWatcher: PersonActivityWatcher?
 
-    /// A finger is on this window now, at any time (`isTouching` is the launch's own, kept only
-    /// while `watchesLaunchInput`).
+    /// A finger is on this window now, at any time (`isTouching` is the launch's own, kept only while `watchesLaunchInput`).
     public private(set) var fingersDown = false
     /// The touches on this window now, by kind (`StaleTouches`).
     private var knownTouches = WindowTouches()

@@ -4,11 +4,9 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// The AutoFill suggestions: a glass capsule over the keyboard's top edge while a recognized
-/// field of the page is focused (docs/ui-reference.md, "AutoFill"). One suggestion per saved
-/// address or card, each a glyph and a few words; a tap fills the form. It floats over the page
-/// and never replaces the keyboard's own bar (Previous, Next, Done, the system's password
-/// AutoFill). It arrives and leaves as the toast does.
+/// The AutoFill suggestions: a glass capsule over the keyboard's top edge while a recognized field of the page is
+/// focused (docs/ui-reference.md, "AutoFill"). One suggestion per saved address or card; a tap fills the form. It
+/// floats over the page and never replaces the keyboard's own bar.
 final class AutoFillBar: UIView {
     /// One thing to tap.
     struct Suggestion: Equatable {
@@ -29,8 +27,7 @@ final class AutoFillBar: UIView {
     }
 
     var onPick: (Suggestion.Action) -> Void = { _ in }
-    /// Runs once a hide finishes without a newer show interrupting it (so the host releases the
-    /// keyboard-guide ties only after the fade completes).
+    /// Runs once a hide finishes without a newer show interrupting it (the host then releases the keyboard-guide ties).
     var didHide: (() -> Void)?
     private let glass = Glass.makeView(shape: .capsule, interactive: true)
     private let scroll = UIScrollView()
@@ -87,7 +84,7 @@ final class AutoFillBar: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The glass tint: Paper, or the private tint over a private tab (as the toast's).
+    /// The glass tint: Paper, or the private tint over a private tab.
     func setPrivate(_ isPrivate: Bool) {
         let effect = UIGlassEffect(style: .regular)
         effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
@@ -130,16 +127,15 @@ final class AutoFillBar: UIView {
         button.accessibilityLabel = suggestion.accessibilityLabel
         button.accessibilityIdentifier = "autoFill.suggestion.\(index)"
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
-        // Each suggestion keeps its own width, so a card always shows its last four digits;
-        // more than fit are reached by scrolling the row.
+        // Each suggestion keeps its own width, so a card always shows its last four digits.
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.addAction(UIAction { [weak self] _ in self?.onPick(suggestion.action) }, for: .primaryActionTriggered)
         Pointer.highlight(button, .capsule)
         return button
     }
 
-    /// One line in place of the suggestions: a fill that could not happen, said where the user
-    /// tapped. Nothing to tap; the shell puts the bar away after a toast's time.
+    /// One line in place of the suggestions: a fill that could not happen. The shell puts the bar away after a
+    /// toast's time.
     func say(_ message: String) {
         isBusy = false
         suggestions = []
@@ -160,9 +156,8 @@ final class AutoFillBar: UIView {
         UIAccessibility.post(notification: .announcement, argument: message)
     }
 
-    /// Arrives as the toast does, rising into place. `alongside` runs in the same animation (the
-    /// page moving up clear of the bar): the bar then rises by as much as the page moves, out
-    /// from behind the keyboard, so it never passes over what the page moved clear of it.
+    /// Arrives as the toast does, rising into place. `alongside` (the page moving up clear of the bar) runs in the same
+    /// animation: the bar rises by as much as the page moves, so it never passes over what the page moved clear of it.
     func show(rising lift: CGFloat = 0, alongside: (() -> Void)? = nil) {
         guard !isShowing else { return }
         hideToken &+= 1
@@ -194,7 +189,7 @@ final class AutoFillBar: UIView {
             alpha = 0
             return finish()
         }
-        // Leaves as the toast does: a fade with a short drop toward the keyboard.
+        // As the toast does: a fade with a short drop toward the keyboard.
         Motion.animate(Motion.quick, changes: {
             self.alpha = 0
             if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }

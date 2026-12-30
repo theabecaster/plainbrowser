@@ -3,9 +3,7 @@ import DesignSystem
 import UIKit
 
 /// What covers the page when a typed address can't be found but a site it likely meant can
-/// (`HostCorrection.Outcome.suggest`): one quiet line about the address, a New York "Did you mean"
-/// and the sites as large rows, then a search for what was typed and Reload
-/// (docs/decisions.md, "An address that can't be found: correct, suggest or search").
+/// (`HostCorrection.Outcome.suggest`; docs/decisions.md, "An address that can't be found: correct, suggest or search").
 final class DidYouMeanView: UIView {
     struct Content: Equatable {
         /// The host that can't be found, as typed (`developer.apple.co`).
@@ -82,8 +80,7 @@ final class DidYouMeanView: UIView {
         addSubview(scroll)
         scroll.addSubview(stack)
         let content = scroll.contentLayoutGuide, frame = scroll.frameLayoutGuide
-        // Centered a little above the middle where it fits; it scrolls where it doesn't (an
-        // accessibility text size on a phone on its side).
+        // Centered a little above the middle where it fits; it scrolls where it doesn't.
         let lift = stack.centerYAnchor.constraint(equalTo: frame.centerYAnchor, constant: -Spacing.xl * 3)
         lift.priority = .defaultLow
         let width = stack.widthAnchor.constraint(equalToConstant: Self.maximumWidth)
@@ -114,12 +111,10 @@ final class DidYouMeanView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The column's width at most: rows a thumb's sweep wide, never a banner across the inner
-    /// screen.
+    /// The column's width at most, so its rows are never a banner across the inner screen.
     static let maximumWidth: CGFloat = 440
 
-    /// Shows `content`, or hides the view for nil. New content crossfades in: the place stays,
-    /// what is in it changes (docs/ui-motion.md §4.2).
+    /// Shows `content`, or hides the view for nil. New content crossfades in (docs/ui-motion.md §4.2).
     func show(_ content: Content?, animated: Bool) {
         guard let content else {
             self.content = nil
@@ -132,7 +127,6 @@ final class DidYouMeanView: UIView {
         if content != self.content { apply(content) }
         isHidden = false
         guard arriving, animated else { return }
-        // Over the page the load left: a crossfade, the same under Reduce Motion (nothing moves).
         alpha = 0
         UIView.animate(
             withDuration: Motion.crossfadeDuration, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]
@@ -176,7 +170,7 @@ final class DidYouMeanView: UIView {
         return UIFont(descriptor: weighted, size: 0)
     }
 
-    /// A paper card, as the page sheet's: a hair lighter than the ground, with an ink hairline.
+    /// A paper card: a hair lighter than the ground, with an ink hairline.
     private static func card() -> UIView {
         let card = UIView()
         card.backgroundColor = Palette.paperCard
@@ -217,8 +211,7 @@ final class DidYouMeanView: UIView {
     }
 }
 
-/// One row of the "Did you mean" page: a site (its host, with what Plain changed in the accent,
-/// and a disclosure chevron), or an action (its glyph and title in the accent).
+/// One row of the "Did you mean" page: a site, or an action (search, Reload).
 final class DidYouMeanRow: UIControl {
     private let glyph = UIImageView()
     private let title = UILabel()
@@ -232,8 +225,7 @@ final class DidYouMeanRow: UIControl {
         title.lineBreakMode = .byCharWrapping
         glyph.preferredSymbolConfiguration = GlyphSize.row.configuration
         glyph.tintColor = Palette.accentOnPaper
-        // One width for every action's glyph, so their titles line up (`magnifyingglass` is wider
-        // than `arrow.clockwise`).
+        // One width for every action's glyph, so their titles line up.
         glyph.contentMode = .center
         glyph.widthAnchor.constraint(equalToConstant: UIFontMetrics(forTextStyle: .body).scaledValue(for: 26)).isActive = true
         glyph.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -260,8 +252,7 @@ final class DidYouMeanRow: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// A site row: the host in the ink, semibold, with the characters Plain changed from what
-    /// was typed in the accent, so the fix reads at a glance.
+    /// A site row: the host in the ink, with the characters Plain changed from what was typed in the accent.
     func configure(host: String, tried: String) {
         glyph.isHidden = true
         chevron.isHidden = false
@@ -275,8 +266,8 @@ final class DidYouMeanRow: UIControl {
         accessibilityLabel = host
     }
 
-    /// An action row: its glyph in the accent, its title in the ink (a sheet's row), so the
-    /// site offered above stays the first thing the eye lands on.
+    /// An action row: its glyph in the accent, its title in the ink, so the site offered above stays the first thing the eye
+    /// lands on.
     func configure(glyph symbol: Glyph, title text: String, isAction: Bool) {
         glyph.image = UIImage(glyph: symbol)
         glyph.isHidden = false

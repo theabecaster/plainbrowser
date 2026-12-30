@@ -5,22 +5,15 @@ import os
 import PerfSignposts
 import UIKit
 
-/// The pull-to-refresh indicator: an arrow that turns as the page is pulled and runs through the
-/// brand's colors on the way (Shallows Mint, Lagoon, the icon's violet, Curl Coral; Coal's
-/// ink and greys in a private tab), faster the nearer the pull is to reloading. Once the pull is far
-/// enough it fills with Lagoon (the threshold haptic, from the shell; a tick if pulled back);
-/// after release it spins in that one color until the page's load ends. Reduce Motion: one color, no spin.
+/// The pull-to-refresh indicator: an arrow that turns as the page is pulled and runs through the brand's colors on the
+/// way, faster the nearer the pull is to reloading. Once the pull is far enough it fills with Lagoon; after release it
+/// spins in that one color until the page's load ends. Reduce Motion: one color, no spin.
 ///
-/// The arrow is drawn, not an SF Symbol: `arrow.clockwise`'s image box is not centered on its
-/// circle (the open arc and the arrowhead sit off-center), so a symbol turned about its view's
-/// center wobbles, and the system's Rotate effect runs on a clock, not with a finger
-/// (docs/research/gestures.md, "The refresh arrow"). Here the arc is a true circle about the view's
-/// center: it grows with the pull (`strokeEnd`), its head rides the arc's end, and the spin turns
-/// the layer about that same center, so it stays concentric.
+/// The arrow is drawn, not an SF Symbol: `arrow.clockwise`'s image box is not centered on its circle, so a symbol turned
+/// about its view's center wobbles, and the system's Rotate effect runs on a clock, not with a finger.
 ///
-/// Cost per scroll callback: a table lookup, one layer color, the arc's `strokeEnd` and the head's
-/// rotation, all layer properties with implicit animations off. No color math, no path built, no
-/// image drawn, no allocation.
+/// Each scroll callback only looks up a table and sets layer properties with implicit animations off: no color math, no
+/// path built, no allocation.
 final class PullIndicator: UIView {
     static let size: CGFloat = 36
     /// The arrow's box, its circle's radius and stroke, and the gap the open arc leaves (radians).
@@ -31,8 +24,7 @@ final class PullIndicator: UIView {
     /// How much of the arc shows at the start of a pull; it closes to its full sweep at the threshold.
     private static let arcStart: CGFloat = 0.12
 
-    /// A private tab's pull runs through the private palette, on a disc of lifted Coal in either
-    /// appearance.
+    /// A private tab's pull runs through the private palette, on a disc of lifted Coal in either appearance.
     var isPrivate = false {
         didSet { if isPrivate != oldValue { setPrivateLook(isPrivate) } }
     }
@@ -92,7 +84,7 @@ final class PullIndicator: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The drawn arrow is rasterized at the screen's scale, known once in a window.
+    /// The drawn arrow is rasterized at the screen's scale.
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil, traitCollection.displayScale > 0 else { return }
@@ -105,8 +97,7 @@ final class PullIndicator: UIView {
     func follow(pull distance: CGFloat, threshold: CGFloat) {
         guard !isRefreshing else { return }
         let fraction = min(max(distance / threshold, 0), 1)
-        // Fully there by 40% of the pull, so the growing arrow reads from early on (on paper and
-        // on the dark disc alike) instead of fading in all the way to the threshold.
+        // Fully there by 40% of the pull, so the growing arrow reads from early on.
         alpha = min(1, fraction / 0.4)
         // Halfway down the pulled gap, never above its resting spot. The disc itself never turns.
         let drop = max(0, distance / 2 - Self.size / 2)
@@ -127,9 +118,8 @@ final class PullIndicator: UIView {
         CATransaction.commit()
     }
 
-    /// The open arc clockwise from just after twelve o'clock to just before it (the gap at the
-    /// top), and a filled arrowhead at its end pointing on along the circle. Both centered on the
-    /// box, so any rotation about the center keeps them on the same circle.
+    /// The open arc clockwise from just after twelve o'clock to just before it, and a filled arrowhead at its end. Both are
+    /// centered on the box, so any rotation about the center keeps them on the same circle.
     private static func paths(in box: CGRect) -> (CGPath, CGPath) {
         let center = CGPoint(x: box.midX, y: box.midY)
         let start = -CGFloat.pi / 2 + gap / 2
@@ -179,8 +169,7 @@ final class PullIndicator: UIView {
         isPrivate ? PullTint.privateRest : Palette.accentOnGlass
     }
 
-    /// Builds this palette's color table ahead of a pull (a page finished loading), so the
-    /// pull's first scroll callback only indexes it.
+    /// Builds this palette's color table ahead of a pull, so the pull's first scroll callback only indexes it.
     func prepareColors() {
         guard !Motion.prefersCrossfade else { return }
         _ = PullTint.table(isPrivate: isPrivate, dark: traitCollection.userInterfaceStyle == .dark)
@@ -190,8 +179,8 @@ final class PullIndicator: UIView {
         guard !isRefreshing, armed != isArmed else { return }
         isArmed = armed
         let fill = isPrivate ? PullTint.privateFill : Palette.accent
-        // The disc fills and the arrow turns white in the same frame, with the threshold haptic:
-        // a crossfade left a frame of white on white, or a half-cycled arrow on the fill.
+        // The disc fills and the arrow turns white in the same frame, with the threshold haptic: a crossfade leaves a frame
+        // of white on white.
         UIView.performWithoutAnimation {
             if armed { arrow.backgroundColor = .white }
             backgroundColor = armed ? fill : Palette.surface
@@ -200,8 +189,8 @@ final class PullIndicator: UIView {
         accessibilityValue = armed ? "armed" : nil
     }
 
-    /// Released armed: the arrow moves to its resting spot and spins in the one color until
-    /// `endRefreshing` (the load ended) or `FixedChoices.pullSpinnerLongest` has passed.
+    /// Released armed: the arrow spins at its resting spot until `endRefreshing` (the load ended) or
+    /// `FixedChoices.pullSpinnerLongest` has passed.
     func beginRefreshing() {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -266,17 +255,14 @@ enum PullTint {
     private static let dayBand = 0.0...0.62
     private static let nightBand = 0.74...1.0
 
-    /// Built on first use, one palette and appearance at a time (96 samples), never all four
-    /// loops at once; `PullIndicator.prepareColors` builds the one in use when a page finishes
-    /// loading, so a pull's scroll callbacks only index it.
+    /// Built on first use, one palette and appearance at a time (96 samples), never all four loops at once.
     private static var cycles: [Int: ColorCycle] = [:]
     private static var tables: [Int: [CGColor]] = [:]
 
     static func cycle(isPrivate: Bool, dark: Bool) -> ColorCycle {
         let slot = key(isPrivate, dark)
         if let cycle = cycles[slot] { return cycle }
-        // There and back (mint, Lagoon, violet, coral, violet, Lagoon): coral never blends
-        // straight into mint, its opposite, which passes through grey.
+        // There and back: coral never blends straight into mint, its opposite, which passes through grey.
         let stops = pingPong(isPrivate ? privateStops : PullTint.stops).map(srgb)
         let cycle = ColorCycle(stops: stops, lightness: dark ? nightBand : dayBand)
         cycles[slot] = cycle

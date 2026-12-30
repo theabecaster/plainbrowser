@@ -3,14 +3,11 @@ import BrowserCore
 import UIKit
 import WebKit
 
-/// The one door every change to the bars' items goes through (b86 and b88 full sets, iPhone Duo:
-/// a long press on Tabs began 0.13 s after a page showed; its menu's lift started and dissolved).
-/// A bar item set again while a finger (or a pointer's click) is on a bar, or while one of its
-/// menus shows, can take the press or the menu away: the system's bar rebuilds the item's view.
-/// So while a press is on a bar or a menu shows, changes are held, the last one of each kind kept,
-/// and applied once it ends (lifted finger, cancelled touch, closed menu, the app leaving the
-/// front), on the next turn of the main queue, after the pressed control has had its touch-up.
-/// Never lost, applied once, against the state at that moment (a change and its undo while held
+/// The one door every change to the bars' items goes through. A bar item set again while a press is on a bar, or
+/// while one of its menus shows, can take the press or the menu away: the system's bar rebuilds the item's view. So
+/// changes are held meanwhile, the last one of each kind kept, and applied once it ends, on the next turn of the
+/// main queue, after the pressed control has had its touch-up. Never lost, applied once, against the state at that
+/// moment. Off the hold a change runs at once.
 /// leave nothing to do). Off the hold a change runs at once: one Bool read (`isHeld`) decides.
 @MainActor
 final class BarItemGate {
@@ -36,14 +33,12 @@ final class BarItemGate {
     private(set) var menuIsVisibleUnset = true
     /// Runs after held changes were applied: layout that depends on them is worked out again.
     var onRelease: () -> Void = {}
-    /// The watchers forget their touches (the app left the front: every touch is over).
+    /// The watchers forget their touches (the app left the front).
     var resetWatchers: () -> Void = {}
-    /// The longest a hold lasts (`FixedChoices.barChangeHoldLimit`) and how often an open menu is
-    /// looked at; tests shorten them to wait for the event, not the clock.
+    /// The longest a hold lasts and how often an open menu is looked at; tests shorten them.
     var holdLimitSeconds: TimeInterval = FixedChoices.barChangeHoldLimit
     var menuCheckInterval: TimeInterval = 0.3
-    /// How long a cancelled press keeps the hold before the first look for a menu
-    /// (`FixedChoices.barMenuLiftGrace`).
+    /// How long a cancelled press keeps the hold before the first look for a menu.
     var menuLiftGraceSeconds: TimeInterval = FixedChoices.barMenuLiftGrace
     /// Unit tests only: takes the grace's end instead of the clock, for the test to run it.
     var liftGraceForTests: ((@escaping @Sendable () -> Void) -> Void)?
@@ -54,8 +49,8 @@ final class BarItemGate {
         if pending.updateValue(change, forKey: key) == nil { order.append(key) }
     }
 
-    /// Sets a value only when it differs from `current`, read when the change is applied (a held
-    /// change and its undo leave nothing to set; never a stale value over a newer one).
+    /// Sets a value only when it differs from `current`, read when the change is applied, so a held change and its undo
+    /// leave nothing to set.
     func update<V: Equatable>(_ key: Key, current: @escaping () -> V, to desired: V, _ write: @escaping (V) -> Void) {
         if isHeld {
             apply(key) { if current() != desired { write(desired) } }
@@ -67,8 +62,8 @@ final class BarItemGate {
     /// The changes waiting now (tests).
     var pendingCount: Int { pending.count }
 
-    /// Whether `view` is a page's (in a web view): a touch there never holds the bars' changes.
-    /// One walk up its ancestors (a public type check each), once per touch's start.
+    /// Whether `view` is a page's (in a web view): a touch there never holds the bars' changes. Walks up its ancestors,
+    /// once per touch's start.
     nonisolated static func isOnPage(_ view: UIView) -> Bool {
         var current: UIView? = view
         while let v = current {
@@ -86,9 +81,8 @@ final class BarItemGate {
         let first = !isHeld
         isHeld = true
         menuCheck?.invalidate(); menuCheck = nil
-        // Never held for good: a press or a menu whose end the gate misses lets go
-        // `FixedChoices.barChangeHoldLimit` after the hold began, however many touches came
-        // since, and the bar is as it would have been anyway.
+        // Never held for good: a press or a menu whose end the gate misses lets go `FixedChoices.barChangeHoldLimit`
+        // after the hold began, however many touches came since.
         if first {
             hold &+= 1
             holdLimit(for: hold)
@@ -108,11 +102,9 @@ final class BarItemGate {
         }
     }
 
-    /// A finger left the bar (lifted or cancelled). The release waits for the next turn of the
-    /// main queue, so the pressed control gets its touch-up (and a menu its start) first; it lasts
-    /// while a menu shows, looked at every 0.3 s, and only then. A press the system `cancelled`
-    /// may be a menu starting to lift, which the menu check cannot see yet: the first look waits
-    /// `menuLiftGraceSeconds`.
+    /// A finger left the bar. The release waits for the next turn of the main queue, so the pressed control gets its
+    /// touch-up (and a menu its start) first, and lasts while a menu shows. A press the system `cancelled` may be a menu
+    /// starting to lift, which the menu check cannot see yet: the first look waits `menuLiftGraceSeconds`.
     func touchEnded(cancelled: Bool = false) {
         touches = max(0, touches - 1)
         guard touches == 0 else { return }
@@ -142,7 +134,7 @@ final class BarItemGate {
 
     private func releaseWhenNoMenu() {
         menuCheck?.invalidate(); menuCheck = nil
-        // Nothing held: no menu to look for (the window walk costs only when a change waits).
+        // Nothing waits: no menu to look for (the look walks the window).
         guard !order.isEmpty, menuIsVisible() else { return release() }
         let scheduled = generation
         menuCheck = Timer.scheduledTimer(withTimeInterval: menuCheckInterval, repeats: true) { [weak self] timer in
@@ -161,8 +153,7 @@ final class BarItemGate {
         release()
     }
 
-    /// Applies the held changes one key at a time, still held: a change that brings newer ones
-    /// (an update a write sets off) queues them behind, never under an older one.
+    /// Applies the held changes one key at a time, still held: a change that brings newer ones queues them behind.
     private func release() {
         menuCheck?.invalidate(); menuCheck = nil
         guard isHeld else { return }
@@ -176,8 +167,8 @@ final class BarItemGate {
     }
 }
 
-/// Watches touches on a bar without taking part: it never recognizes, never cancels or delays a
-/// touch, and lets every other gesture run with it. Fingers and a pointer's clicks alike.
+/// Watches touches on a bar, a finger's or a pointer's: it never recognizes, never cancels or delays a touch, and
+/// lets every other gesture run with it.
 final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
     private let began: () -> Void
     /// The touches ended: `true` when the system cancelled them (a menu's lift starts so).

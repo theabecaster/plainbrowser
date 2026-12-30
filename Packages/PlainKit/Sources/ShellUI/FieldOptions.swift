@@ -2,11 +2,10 @@
 import DesignSystem
 import UIKit
 
-/// The search field's trailing end: Copy, the microphone, Browse for Me and the clear button, each
-/// always the same button in the same place (docs/state-rules.md, "The field's options"). It is
-/// the field's one right view for good, so a change is only a change of what shows in it, and it
-/// moves in order: what leaves fades and shrinks a little, what stays slides to its place, what is
-/// new arrives (docs/ui-motion.md, "The field's options changing").
+/// The search field's trailing end: Copy, the microphone, Browse for Me and the clear button, each always the same button
+/// in the same place (docs/state-rules.md, "The field's options"). It is the field's one right view for good, so a change
+/// moves in order: what leaves fades, what stays slides to its place, what is new arrives (docs/ui-motion.md, "The
+/// field's options changing").
 final class FieldOptions: UIView {
     /// From the trailing end inward.
     enum Option: Int, CaseIterable { case copy, clear, browse, mic }
@@ -26,8 +25,8 @@ final class FieldOptions: UIView {
     var clearText: FieldOptionButton { button(.clear) }
     var browse: FieldOptionButton { button(.browse) }
     var mic: FieldOptionButton { button(.mic) }
-    /// Each is made the first time it is asked for: one that the launch's first frame doesn't show
-    /// would only hold that frame up. `makeTheRest` has them all there before anyone can tap.
+    /// Each is made the first time it is asked for: one that the launch's first frame doesn't show would only hold that frame
+    /// up.
     private var made: [Option: FieldOptionButton] = [:]
     /// Gives a new button its name and what it does (`AddressPill`).
     private let setUp: (Option, FieldOptionButton) -> Void
@@ -55,7 +54,7 @@ final class FieldOptions: UIView {
         made[option] ?? make(option)
     }
 
-    /// The button if it is there already: one that was never made has nothing to turn off.
+    /// The button if it is there already.
     func madeButton(_ option: Option) -> FieldOptionButton? { made[option] }
 
     private func make(_ option: Option) -> FieldOptionButton {
@@ -86,8 +85,7 @@ final class FieldOptions: UIView {
         DispatchQueue.main.async { [weak self] in self?.makeTheRest() }
     }
 
-    /// Only a button that is seen takes a touch, where it is seen: during a change one that is
-    /// still to arrive stands at its place already. The rest of the view is the field's text.
+    /// Only a button that is seen takes a touch: during a change one that is still to arrive stands at its place already.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         seen(at: point) != nil
     }
@@ -123,9 +121,8 @@ final class FieldOptions: UIView {
         button.transform = shown || Motion.prefersCrossfade ? .identity : CGAffineTransform(scaleX: Motion.closeScale, y: Motion.closeScale)
     }
 
-    /// Shows `next`, from the trailing end inward. Every part starts from what is on screen, so a
-    /// change in the middle of another turns it around.
-    /// `delay`: what leaves waits this long, for a button that turns off first.
+    /// Shows `next`, from the trailing end inward. Every part starts from what is on screen, so a change in the middle of
+    /// another turns it around. `delay`: what leaves waits this long, for a button that turns off first.
     func show(_ next: [Option], animated: Bool, after delay: TimeInterval = 0) {
         guard next != shown else { return }
         let leaving = shown.filter { !next.contains($0) }
@@ -190,9 +187,7 @@ final class FieldOptions: UIView {
     }
 }
 
-/// One option: a glyph, and the disc behind it while it is on (`OnCircle`). Both come from one
-/// rule (`side(for:)`), so Browse for Me armed and the microphone listening are a pair, and the
-/// widest glyph (the binoculars) sits inside the disc with clear room at every side.
+/// One option: a glyph, and the disc behind it while it is on (`OnCircle`). One rule (`side(for:)`) sizes both.
 final class FieldOptionButton: UIButton {
     /// The glyph's two looks, dimmed together under a finger.
     private let art = OnCircle()
@@ -208,15 +203,15 @@ final class FieldOptionButton: UIButton {
         didSet { if fieldHeight != oldValue { fit() } }
     }
 
-    /// The disc's side: by the user's text size, never closer to the field's edge than `edgeRoom`,
-    /// and with a gap to the disc in the next 44 pt target.
+    /// The disc's side: by the user's text size, never closer to the field's edge than `edgeRoom`, and with a gap to the next
+    /// disc.
     static func side(for traits: UITraitCollection, fieldHeight: CGFloat) -> CGFloat {
         let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: OnCircle.side, compatibleWith: traits)
         return min(max(scaled.rounded(), 34), OnCircle.side, max(fieldHeight - 2 * edgeRoom, 28))
     }
 
-    /// The glyphs' point size in a disc of `side`: the binoculars, one and a half times as wide as
-    /// the type they are set in, then fill under two thirds of it.
+    /// The glyphs' point size in a disc of `side`: the binoculars, one and a half times as wide as their type, then fill under
+    /// two thirds of it.
     static func pointSize(inDisc side: CGFloat) -> CGFloat { side * 0.41 }
 
     init(face: FieldOptions.Face, turnsOn: Bool = false) {
@@ -292,8 +287,8 @@ final class FieldOptionButton: UIButton {
 
     override var isHighlighted: Bool {
         didSet {
-            // One that turns on and off answers with its circle: a dimmed glyph before it would
-            // read as one button leaving and another coming.
+            // One that turns on and off answers with its circle: a dimmed glyph before it would read as one button leaving
+            // and another coming.
             guard isHighlighted != oldValue, !turnsOn else { return }
             UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
                 self.art.alpha = self.isHighlighted ? 0.5 : 1

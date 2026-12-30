@@ -4,27 +4,20 @@ import Foundation
 import Messages
 import Observation
 
-/// What a live Site Comments sheet learns from Messages and from the tab it was opened over
-/// (comment mentions, docs/research/comment-mentions-design.md §1, §2.1 to §2.3, §2.2 step 5):
+/// What a live Site Comments sheet learns from Messages and from the tab it was opened over:
 ///
-/// - the friends the field may name, this account, the daily counts and the comments whose Delete
-///   Messages is still repeating, read from `MessagesService` when the sheet asks;
-/// - the page capsule's address: the tab's (the article's with Reader open), set when the sheet
-///   opens and again each time the tab commits a new address. `SiteCommentsModel.pageChanged`
-///   cleans and checks it (https only, the comment's host, never a private tab);
-/// - a change to the friends, the blocks or a DM: the field's people follow and the counts are
-///   read again;
-/// - a pending Delete that Messages confirmed or refused in the end: confirmations and refusals
-///   re-read the sheet's loaded window (window re-read, lead decision), and refusals show
-///   "Couldn't delete.".
-///   Each sheet reads confirmations and refusals through its own readers, so every open sheet
-///   learns each outcome regardless of snapshot coalescing (Codex round 49, items 1 and 2).
+/// - the friends the field may name, this account, the daily counts and the comments whose Delete Messages is still
+///   repeating, read from `MessagesService` when the sheet asks;
+/// - the page capsule's address: the tab's (the article's with Reader open), set again each time the tab commits a
+///   new one. `SiteCommentsModel.pageChanged` cleans and checks it;
+/// - a change to the friends, the blocks or a DM: the field's people follow and the counts are read again;
+/// - a pending Delete confirmed or refused in the end: the sheet re-reads its loaded window, and a refusal shows
+///   "Couldn't delete.". Each sheet reads these through its own readers, so every open sheet learns each outcome.
 ///
-/// One per open sheet; `stop()` when it closes. Observation only: nothing is read or sent until
+/// One per open sheet; `stop()` when it closes. Nothing is read or sent until something changes.
 /// something changes.
 @MainActor final class SiteCommentsMentionWiring {
-    /// The tab's address and whether it is private, read inside observation: reading a tab's
-    /// `url` here follows it.
+    /// The tab's address and whether it is private, read inside observation, which then follows the tab's `url`.
     typealias PageSource = @MainActor () -> (url: URL?, isPrivate: Bool)
 
     private weak var model: SiteCommentsModel?
@@ -42,8 +35,7 @@ import Observation
     /// This sheet's place in Messages' completed Remove My Name events; nil once it stopped.
     private var nameRemovalReader: UUID?
 
-    /// The friends, the blocks and each DM's last activity: when one changes, the field's people
-    /// and the daily counts follow.
+    /// When one of these changes, the field's people and the daily counts follow.
     private struct People: Equatable {
         var friends: [Friend]
         var blocked: Set<String>
@@ -108,7 +100,6 @@ import Observation
         endNameRemovals()
     }
 
-    /// Messages keeps nothing more for this sheet to read.
     private func endRefusals() {
         guard let refusalReader else { return }
         self.refusalReader = nil
@@ -159,9 +150,8 @@ import Observation
         let now = withObservationTracking { messages.commentsDeleting } onChange: { [weak self] in
             Task { @MainActor in self?.followDeleting() }
         }
-        // Only hides rows while a Delete is pending; outcomes arrive on the confirmation and
-        // refusal streams instead of being inferred when this set empties (Codex round 49, items 1
-        // and 2).
+        // Only hides rows while a Delete is pending; outcomes arrive on the confirmation and refusal streams, never
+        // inferred when this set empties.
         model.deletingChanged(now)
     }
 
@@ -171,8 +161,8 @@ import Observation
         _ = withObservationTracking { messages.commentDeleteRefusalCount } onChange: { [weak self] in
             Task { @MainActor in self?.followRefusals() }
         }
-        // Each sheet that hid the comment puts it back; one that never hid it still records the
-        // refusal for in-flight reads. Reading takes nothing from another sheet.
+        // A sheet that never hid the comment still records the refusal for in-flight reads. Reading takes nothing from
+        // another sheet.
         for id in messages.readCommentDeleteRefusals(reader) { model.deleteRefused(id) }
     }
 
@@ -182,9 +172,8 @@ import Observation
         _ = withObservationTracking { messages.commentDeleteConfirmCount } onChange: { [weak self] in
             Task { @MainActor in self?.followConfirmations() }
         }
-        // Each open sheet drops the comment provisionally and re-reads its loaded window, even if
-        // it missed the pending-delete set publication (Codex round 49, item 2; window re-read,
-        // lead decision).
+        // Each open sheet drops the comment provisionally and re-reads its loaded window, even if it missed the
+        // pending-delete set.
         for id in messages.readCommentDeleteConfirmations(reader) { model.deleteConfirmed(id) }
     }
 
@@ -194,7 +183,7 @@ import Observation
         _ = withObservationTracking { messages.commentDeleteCancelCount } onChange: { [weak self] in
             Task { @MainActor in self?.followCancellations() }
         }
-        // Clear History discarded pending Deletes: release local hiding and re-read (Codex round 53, item 3).
+        // Clear History discarded pending Deletes: release local hiding and re-read.
         let cancelled = messages.readCommentDeleteCancellations(reader)
         if !cancelled.isEmpty { model.deletesCancelled(cancelled) }
     }
@@ -205,8 +194,7 @@ import Observation
         _ = withObservationTracking { messages.commentNameRemovalCount } onChange: { [weak self] in
             Task { @MainActor in self?.followNameRemovals() }
         }
-        // A Remove My Name from Passport or Messages updates open comment sheets right away
-        // (independent round 45, item 2).
+        // A Remove My Name from Passport or Messages updates open comment sheets right away.
         for removed in messages.readCommentNameRemovals(reader) {
             model.nameRemoved(from: removed.commentID, account: removed.accountID)
         }

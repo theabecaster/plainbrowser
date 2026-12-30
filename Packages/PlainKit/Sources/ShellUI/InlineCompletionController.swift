@@ -11,11 +11,10 @@ protocol InlineCompletionField: AnyObject {
     var hasMarkedText: Bool { get }
     /// The caret is at the end of the text with nothing selected.
     var isCaretAtEnd: Bool { get }
-    /// The text starts at the field's leading edge, reads left to right and leaves room after it,
-    /// so a completion drawn after it is seen where it belongs.
+    /// The text starts at the field's leading edge, reads left to right and leaves room after it.
     var canDrawCompletion: Bool { get }
-    /// Draws `suffix` after the text, selected, without the caret; nil draws nothing. The field's
-    /// text is never changed by it, so the keyboard's input never goes out of step.
+    /// Draws `suffix` after the text, selected, without the caret; nil draws nothing. It never changes the field's
+    /// text, so the keyboard's input never goes out of step.
     func drawCompletion(_ suffix: String?)
     /// Puts the caret at the end of the text.
     func moveCaretToEnd()
@@ -44,12 +43,10 @@ enum InlineCompletionKey: Equatable {
 
 /// When the address field shows an inline completion (docs/decisions.md, "Inline completion").
 ///
-/// Only right after the user typed one character at the text's end (a key, or typing over a
-/// selection that ran to the end): never after a paste, a drop, dictation, a deletion, an edit in the
-/// middle or a change Plain made itself, and never while an input method composes. One Backspace
-/// takes the completion away and nothing comes back for that text until the next character is
-/// typed. A character that runs along the completion narrows it at once, before the keystroke's
-/// rows arrive, so the drawn text never blinks; the rows then confirm or replace it.
+/// Only right after the user typed one character at the text's end: never after a paste, a drop, dictation, a
+/// deletion, an edit in the middle or a change Plain made itself, and never while an input method composes. One
+/// Backspace takes the completion away until the next character is typed. A character that runs along the
+/// completion narrows it at once, before the keystroke's rows arrive, so the drawn text never blinks.
 @MainActor
 final class InlineCompletionController {
     private weak var field: InlineCompletionField?
@@ -57,8 +54,8 @@ final class InlineCompletionController {
     private let announce: (String) -> Void
     /// The completion on screen, if any.
     private(set) var shown: InlineCompletion?
-    /// The field's text after the user's last change, while that change typed at the end: the
-    /// only text a completion may be drawn for. Nil once anything else changed it.
+    /// The field's text after the user's last change, while that change typed at the end: the only text a completion
+    /// may be drawn for.
     private var typedText: String?
     /// The change on its way through the field is the user typing at the end.
     private var changeIsTyping = false
@@ -107,9 +104,8 @@ final class InlineCompletionController {
         return shown
     }
 
-    /// The rows for `typed` arrived, with `candidate` as their completion. Shows it when the field
-    /// still holds that text as the user typed it; otherwise leaves the field alone. Returns the
-    /// completion now shown, so the rows can put its row nearest the field.
+    /// The rows for `typed` arrived, with `candidate` as their completion. Shows it when the field still holds that
+    /// text as the user typed it. Returns the completion now shown, so the rows can put its row nearest the field.
     @discardableResult
     func offer(_ candidate: InlineCompletion?, for typed: String) -> InlineCompletion? {
         guard let field, field.text ?? "" == typed else { return shown }
@@ -151,8 +147,7 @@ final class InlineCompletionController {
         return true
     }
 
-    /// The completion Return goes to: the one drawn, while the field still holds what it completes
-    /// and it can still be seen there.
+    /// The completion Return goes to: the one drawn, while it can still be seen in the field.
     var current: InlineCompletion? {
         guard let shown, let field, field.text ?? "" == shown.typed, !field.hasMarkedText, field.isCaretAtEnd,
               field.canDrawCompletion
@@ -175,9 +170,8 @@ final class InlineCompletionController {
         hide()
     }
 
-    /// The selection moved: a caret put elsewhere, a selection made or an input method starting
-    /// leave the typed text as it is, without the completion, and rows still on their way for it
-    /// bring none back (typing at the end again does).
+    /// The selection moved: the typed text stays, without the completion, and rows still on their way bring none back
+    /// (typing at the end again does).
     func selectionDidChange() {
         guard let field, !field.isCaretAtEnd || field.hasMarkedText else { return }
         typedText = nil

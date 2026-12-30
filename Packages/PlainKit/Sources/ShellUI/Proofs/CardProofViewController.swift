@@ -11,8 +11,8 @@ nonisolated struct CardProofResult: Codable, Sendable {
     var platform: String
     var round: Int
     var build: CardBuild
-    /// §14: ready under 1.5 s. Ready is the card with its text (platform, author, caption); the
-    /// picture's time is reported beside it (`build.pictureMs`) and is no part of the pass.
+    /// Ready under 1.5 s. Ready is the card with its text; the picture's time is reported beside it
+    /// (`build.pictureMs`) and is no part of the pass.
     var passed: Bool
     var context: ProofContext
 }
@@ -23,18 +23,14 @@ nonisolated struct CardProofRun: Codable, Sendable {
     var facebook: FacebookCheck?
 }
 
-/// The card build proof (docs/research/messages-proofs.md): builds the corpus' Instagram,
-/// YouTube and X cards one after another, off the main thread, and shows each card as a
-/// conversation draws it with its time: the card shows when its text is read, and its picture
-/// fades in when it lands. §14 passes when each card's text is ready under 1.5 s on the Duo over
-/// LTE; the picture's time is reported apart. Also asks Facebook's oEmbed without a token.
+/// The card build proof: builds the corpus' Instagram, YouTube and X cards one after another, off the main
+/// thread, and shows each with its time, as a conversation draws it. Also asks Facebook's oEmbed without a token.
 final class CardProofViewController: UITableViewController {
     private let proofs: ProofsController
     private let builder = CardBuilder()
     private let links = ProofCorpus.cards
     private var results: [CardProofResult] = []
     private var images: [Int: UIImage] = [:]
-    /// Each build's row, by the build's id.
     private var rows: [UUID: Int] = [:]
     private var facebook: FacebookCheck?
     private var running: Task<Void, Never>?
@@ -103,14 +99,13 @@ final class CardProofViewController: UITableViewController {
         }
     }
 
-    /// One build's row: made when the card's text is ready, then given its picture and final
-    /// times. A text card that comes after its own finished build (the hop back to the main
-    /// thread lost the race) is dropped.
+    /// One build's row: made when the card's text is ready, then given its picture and final times. A text card that
+    /// comes after its own finished build (the hop to the main thread lost the race) is dropped.
     private func show(_ build: CardBuild, of link: ProofLink, id: UUID, round: Int, context: ProofContext, image: UIImage?) {
         let final = build.totalMs > 0
         let result = CardProofResult(
             url: link.url.absoluteString, platform: link.platform.rawValue, round: round, build: build,
-            // Text that says something: an answer with nothing to read is no card.
+            // An answer with nothing to read is no card.
             passed: build.failure == nil && build.source != "none"
                 && (build.card.authorName ?? build.card.caption ?? build.card.title) != nil
                 && (build.textMs ?? .infinity) < Self.budgetMs,

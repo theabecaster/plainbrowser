@@ -7,14 +7,12 @@ import Translation
 import UIKit
 import WebEngine
 
-/// Translate Page's engine: Apple's Translation framework, on the device
-/// (`FixedChoices.translationOnDevice`; docs/research/translate.md). The web engine finds the
-/// text and puts translations back; this only answers which language to use and translates.
+/// Translate Page's engine: Apple's Translation framework, on the device (`FixedChoices.translationOnDevice`). The
+/// web engine finds the text and puts translations back.
 ///
-/// Sessions are made without a view (`TranslationSession(installedSource:target:)`, iOS 26), so
-/// translating needs no SwiftUI. Only a language that isn't downloaded yet needs the system's
-/// download sheet, which the framework shows only from a SwiftUI `translationTask`: a 1-point
-/// invisible host is added to the browser for that one question and removed after it.
+/// Sessions are made without a view (`TranslationSession(installedSource:target:)`). Only a language that isn't
+/// downloaded yet needs the system's download sheet, which the framework shows only from a SwiftUI
+/// `translationTask`: a 1-point invisible host is added to the browser for that one question.
 ///
 /// The framework doesn't run in the simulator; UI tests use `TestPageTranslator`.
 final class AppleTranslator: PageTranslator {
@@ -25,8 +23,7 @@ final class AppleTranslator: PageTranslator {
     private var targets: [String: Locale.Language?] = [:]
     /// One session per pair, reused for every batch.
     private var sessions: [String: SessionBox] = [:]
-    /// The last batch asked of each session: batches run one after another, never two at once on
-    /// one session (the framework's session is not `Sendable`).
+    /// The last batch asked of each session: batches run one after another, never two at once on one session.
     private var lastBatch: [String: Task<Void, Never>] = [:]
 
     func target(for language: Locale.Language) async -> Locale.Language? {
@@ -61,9 +58,8 @@ final class AppleTranslator: PageTranslator {
         try await run(from: source, to: target, retry: true) { try await $0.translate(texts) }
     }
 
-    /// A block's runs go as one `AttributedString`, each run marked, so the sentence is
-    /// translated with its context and each part comes back to its node. A unit whose marks
-    /// don't all come back (the framework merged or dropped one) is translated run by run.
+    /// A block's runs go as one `AttributedString`, each run marked, so the sentence is translated with its context and
+    /// each part comes back to its node. A unit whose marks don't all come back is translated run by run.
     func translate(units: [[String]], from source: Locale.Language, to target: Locale.Language) async throws -> [[String]] {
         let answers = try await run(from: source, to: target, retry: true) { try await $0.translate(units: units) }
         let lost = answers.indices.filter { answers[$0] == nil }
@@ -103,7 +99,7 @@ final class AppleTranslator: PageTranslator {
         }
     }
 
-    /// The system's download sheet for the pair. True once both languages are on the device.
+    /// Shows the system's download sheet for the pair. True once both languages are on the device.
     private func askToDownload(_ source: Locale.Language, _ target: Locale.Language) async -> Bool {
         guard let presenter, presenter.view.window != nil else { return false }
         return await withCheckedContinuation { continuation in
@@ -127,7 +123,7 @@ final class AppleTranslator: PageTranslator {
         }
     }
 
-    /// Asks the framework to make the pair ready; the sheet is the system's.
+    /// Asks the framework to make the pair ready.
     private struct DownloadPrompt: View {
         let configuration: TranslationSession.Configuration
         let done: @MainActor (Bool) -> Void
@@ -186,9 +182,8 @@ private nonisolated final class SessionBox: @unchecked Sendable {
 }
 
 #if DEBUG
-/// A stand-in for UI tests and screenshots in the simulator, where Apple's framework doesn't run
-/// (`-PlainTestTranslator`): French reads as English from a small phrase book, anything else is
-/// marked, so a translated page is easy to recognize.
+/// A stand-in for UI tests and screenshots in the simulator (`-PlainTestTranslator`): French reads as English from
+/// a small phrase book, anything else is marked.
 final class TestPageTranslator: PageTranslator {
     static let phrases: [String: String] = [
         "Le marché du samedi": "The Saturday market",

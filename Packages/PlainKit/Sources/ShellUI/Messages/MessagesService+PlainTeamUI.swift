@@ -7,12 +7,11 @@ import MessagesCore
 import Observation
 import UIKit
 
-// Plain Team's chat as the Messages interface reads it (docs/research/team-friend-design.md §2,
-// §6.2, §18): which conversation it is, its help chat, and the marks on Plain Team's own messages,
-// honoured only while its key is the shipped one.
+// Plain Team's chat as the Messages interface reads it: which conversation it is, its help chat, and the marks on
+// Plain Team's own messages, honoured only while its key is the shipped one.
 extension MessagesServiceModel {
     func team(in conversation: UUID) -> TeamChat? {
-        // Signed out, or another account now: every chat of the one before ends (design §10.1).
+        // Signed out, or another account now: every chat of the one before ends.
         guard let account = service.account.account?.id.lowercased(), service.account.isReady else {
             closeTeamChats()
             return nil
@@ -36,8 +35,8 @@ extension MessagesServiceModel {
             conversation: conversation, transport: transport, facts: facts, logURL: teamLogURL(account: account), logStore: service.teamLog,
             logAfter: service.teamLogQueued, cloudHealth: teamCloudHealth, helpData: { TeamHelpResource.data() }
         )
-        // Its welcome came once: a chat started again after a delete waits for none (the welcome is
-        // remembered per account, since a deleted chat may leave nothing of itself behind).
+        // The welcome is remembered per account, since a deleted chat may leave nothing of itself behind: a chat
+        // started again after a delete waits for none.
         if row.previewTeamKind == .welcome { noteTeamWelcomed(account: account) }
         // One empty past the wait already (its row shows, `emptyTeamChatShows`) promises none either.
         let late = row.preview == nil && teamEmptyRowNow().timeIntervalSince(row.lastActivity) >= FixedChoices.teamWelcomeWait
@@ -50,8 +49,7 @@ extension MessagesServiceModel {
         return chat
     }
 
-    /// Keeps `teamAsked` in step with what a held help chat holds, for as long as it is held:
-    /// its log read at the open, a question asked, its close.
+    /// Keeps `teamAsked` in step with what a held help chat holds, for as long as it is held.
     private func watchTeamEntries(_ chat: TeamChat, in conversation: UUID) {
         guard teamChats[conversation]?.chat === chat else { return }
         withObservationTracking {
@@ -62,8 +60,8 @@ extension MessagesServiceModel {
                 self.watchTeamEntries(chat, in: conversation)
             }
         }
-        // Never inside the caller's read (the list's, a chat screen's): the list hears of it next.
-        // What the chat holds when this runs, never a value read before it (they may run late).
+        // Never inside the caller's read (the list's, a chat screen's). What the chat holds when this runs, never a
+        // value read before it.
         Task { @MainActor [weak self, weak chat] in
             guard let self, let chat, self.teamChats[conversation]?.chat === chat else { return }
             self.noteTeamAsked(!chat.isClosed && !chat.entries.isEmpty, in: conversation)
@@ -93,9 +91,8 @@ extension MessagesServiceModel {
         }
     }
 
-    /// Whether an empty Plain Team chat made at `date` has its row: once its hello would have come
-    /// (`teamWelcomeWait`). A new account's row so comes with its hello, never empty first; a hello
-    /// later than that fills the same row. Until then one wait redraws the list.
+    /// Whether an empty Plain Team chat made at `date` has its row: once its hello would have come (`teamWelcomeWait`), so
+    /// a new account's row is never empty first. Until then one wait redraws the list.
     func emptyTeamChatShows(_ conversation: UUID, since date: Date) -> Bool {
         _ = teamEmptyRowTick
         let wait = FixedChoices.teamWelcomeWait
@@ -113,8 +110,8 @@ extension MessagesServiceModel {
         return false
     }
 
-    /// Reads the newest words of a help chat not opened in this run from its log, off the main
-    /// thread, once it brought them; opening the chat takes over from there.
+    /// Reads the newest words of a help chat not opened in this run from its log, off the main thread; opening the chat
+    /// takes over from there.
     func readTeamLatest(_ conversation: UUID) {
         guard teamChats[conversation] == nil, teamLatestReads[conversation] == nil, service.account.isReady,
               let account = service.account.account?.id.lowercased(), let url = teamLogURL(account: account)
@@ -134,9 +131,9 @@ extension MessagesServiceModel {
         }
     }
 
-    /// Plain Team's chat started again after a delete, with no message yet: its help log, which
-    /// may hold questions asked before a relaunch, is read by starting its chat, as an open would,
-    /// so the row lists with them. Never inside the list's read; once per chat and run.
+    /// Plain Team's chat started again after a delete, with no message yet: its help log, which may hold questions asked
+    /// before a relaunch, is read by starting its chat, so the row lists with them. Never inside the list's read; once per
+    /// chat and run.
     func startTeamChatForList(_ conversation: UUID) {
         guard teamChats[conversation] == nil, service.account.isReady, teamStartedForList.insert(conversation).inserted else { return }
         Task { @MainActor [weak self] in
@@ -146,8 +143,7 @@ extension MessagesServiceModel {
         }
     }
 
-    /// Whether this account has seen Plain Team's welcome on this phone (a message it marked
-    /// `welcome`): a chat started again after a delete then waits for none.
+    /// Whether this account has seen Plain Team's welcome on this phone (a message it marked `welcome`).
     func teamWelcomed(account: String) -> Bool { defaults.bool(forKey: Self.teamWelcomedKey(account)) }
 
     func noteTeamWelcomed(account: String) {
@@ -169,18 +165,16 @@ extension MessagesServiceModel {
             // Ended (a delete, a sign-out): the list may start it again when it lists empty.
             teamStartedForList.remove(conversation)
         }
-        // What the list read of a log goes with it, also for a chat still opening: only the words a
-        // chat left open holds stay.
+        // What the list read of a log goes with it, also for a chat still opening.
         teamLatestReads = [:]
         let left = teamChats.compactMapValues(\.chat.latest)
         if teamLatest != left { teamLatest = left }
     }
 
-    /// Plain Team's own messages with their marks: nothing under anything Abe wrote, "Automatic"
-    /// or "AI" under the rest, whatever the trust (lead, 2026-12-16: the label never depends on
-    /// it). Cards, places and actions only while its key is the shipped one (§6.2). Not trusted:
-    /// nothing reads as Abe's: the chat ends with the app's changed-key notice for it
-    /// (`untrustedNotice`). A "fixed" line waits until this build has the fix.
+    /// Plain Team's own messages with their marks: nothing under anything Abe wrote, "Automatic" or "AI" under the rest,
+    /// whatever the trust. Cards, places and actions only while its key is the shipped one. Not trusted, nothing reads as
+    /// Abe's, and the chat ends with the app's changed-key notice (`untrustedNotice`). A "fixed" line waits until this
+    /// build has the fix.
     func plainTeamMessages(_ messages: [ChatMessage], items: [MessageItem]) -> [ChatMessage] {
         // A change in the chat reads the key again (at most every 2 s): a key that changed while
         // the chat is open takes its cards away.
@@ -200,7 +194,7 @@ extension MessagesServiceModel {
             }
             if mark.kind == .fixed, let fixedIn = mark.fixedIn, build < fixedIn { return nil }
             var message = message
-            // The welcome in the app's language, from this build's help (owner, 2026-12-16).
+            // The welcome in the app's language, from this build's help.
             if mark.kind == .welcome, let account = service.account.account?.id.lowercased() { noteTeamWelcomed(account: account) }
             if mark.kind == .welcome, message.kind == .message {
                 message.text = Self.shownWelcome(
@@ -209,8 +203,7 @@ extension MessagesServiceModel {
             }
             // The byline and the notice come from the bot's mark only (TeamChat+Log.swift).
             var shown = ChatTeamMark(team: mark)
-            // Cards, places and actions only while the key is the shipped one, as this phone
-            // stored it; the label always.
+            // Cards, places and actions only while the key is the shipped one; the label always.
             if service.plainTeamTrust != true {
                 // Not trusted: a message that would carry no label (Abe's) says it is not verified.
                 shown = ChatTeamMark(byline: shown.byline ?? (untrusted ? .notVerified : nil), isLocal: false)
@@ -220,10 +213,9 @@ extension MessagesServiceModel {
         }
     }
 
-    /// Not trusted (Plain Team's key is not the one the app ships): the chat ends with the app's
-    /// own changed-key notice, quiet, "Plain Team's key changed." and the existing line that says
-    /// it can't be reached safely, so nothing in it reads as Abe's (lead, 2026-12-16). No Check
-    /// Code: no code settles a key the app does not ship. Nil while trusted or not known.
+    /// Not trusted (Plain Team's key is not the one the app ships): the chat ends with the app's own changed-key notice and
+    /// the line that says it can't be reached safely. No Check Code: no code settles a key the app does not ship. Nil while
+    /// trusted or not known.
     func untrustedNotice(in messages: [ChatMessage], plainTeam: ChatPerson) -> ChatMessage? {
         guard service.plainTeamTrust == false else { return nil }
         var notice = ChatMessage(
@@ -254,8 +246,7 @@ final class ServiceTeamTransport: TeamChatTransport {
     func isTrusted() async -> Bool { await service.plainTeamTrusted() }
     func assistOffer() async -> TeamAssistOffer? { await service.teamAssist() }
     func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String {
-        // Blocked: nothing goes to Plain Team, whatever asks (a question, its log, a consent word,
-        // a device card, a report): one gate for every body (Codex, 2026-12-16).
+        // Blocked: nothing goes to Plain Team, whatever asks: one gate for every body.
         guard !isBlocked() else { throw MessagesError.notAllowed }
         return try await service.sendTeamBody(body, conversationID: conversationID, clientID: clientID, stillWanted: stillWanted)
     }

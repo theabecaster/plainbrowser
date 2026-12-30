@@ -3,10 +3,8 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// The post viewer (docs/research/post-viewing.md; owner, 2026-12-07): a card's post over the
-/// chat. Plain's header (Close, where the page is, "Open as Tab", a small menu) over the page's
-/// place, which the pool fills with the viewer's web view or its post frame. The view owns no
-/// web view: `pageContainer` is only where the pool puts one.
+/// The post viewer: a card's post over the chat. Plain's header (Close, where the page is, "Open as Tab", a small menu)
+/// over the page's place. The view owns no web view: `pageContainer` is only where the pool puts one.
 final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     /// Where the pool puts the page (`WebViewPool.attach(_:to:)`).
     let pageContainer = UIView()
@@ -39,9 +37,8 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     /// Where the page starts, in the viewer's own coordinates.
     var contentTop: CGFloat { headerTop + Self.headerHeight }
 
-    /// Beside the pane the viewer lies under the top bar, as a page does: its header's controls
-    /// start below the whole bar (this far from its top edge), and its paper fills the space
-    /// above them, under the bar's glass, however far the bar has collapsed. Nil: the safe area.
+    /// Beside the pane the viewer lies under the top bar: its header's controls start this far from its top edge, and its
+    /// paper fills the space above them, under the bar's glass. Nil: the safe area.
     var topReserve: CGFloat? {
         didSet { if oldValue != topReserve { setNeedsLayout() } }
     }
@@ -131,8 +128,8 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The header's words: the page's title over its host. A framed post's own header names who
-    /// posted it, so the viewer's says only where it is from.
+    /// The header's words: the page's title over its host. A framed post's own header names who posted it, so the viewer's
+    /// says only where it is from.
     func setTitle(_ title: String?, url: URL?) {
         var host = url?.host() ?? ""
         if host.hasPrefix("www.") { host.removeFirst(4) }
@@ -151,8 +148,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         setNeedsLayout()
     }
 
-    /// The load's progress along the header's lower edge (the pill's own bar); gone once the
-    /// page is in.
+    /// The load's progress along the header's lower edge; gone once the page is in.
     func setProgress(_ value: Double, isLoading: Bool) {
         if isLoading {
             if !self.isLoading { progressBar.begin() }
@@ -187,8 +183,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         Motion.animate(Motion.quick, crossfading: pageContainer, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
     }
 
-    /// A picture of the viewer as it opens, for the zoom from the card: the header and the
-    /// cover, never live.
+    /// A picture of the viewer as it opens, for the zoom from the card: the header and the cover, never live.
     static func standIn(url: URL?, cover: PostFrameView, size: CGSize, safeTop: CGFloat) -> UIView {
         let view = PostViewerView(frame: CGRect(origin: .zero, size: size))
         view.standInSafeTop = safeTop
@@ -222,9 +217,8 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         let buttonY = top + (height - target) / 2
         closeButton.frame = placed(CGRect(x: left, y: buttonY, width: target, height: target))
         moreButton.frame = placed(CGRect(x: right - target, y: buttonY, width: target, height: target))
-        // The words keep a third of the row at least. Where "Open as Tab" would leave them less
-        // (a narrow phone with Back showing, large text), it shows as its symbol alone; its
-        // spoken label stays. Measured before mirroring, so it is the same right to left.
+        // The words keep a third of the row at least. Where "Open as Tab" would leave them less, it shows as its symbol
+        // alone; its spoken label stays. Measured before mirroring, so it is the same right to left.
         backButton.frame = placed(CGRect(x: left + target, y: buttonY, width: target, height: target))
         let textLeft = left + target * (backButton.isHidden ? 1 : 2) + Spacing.xs
         let room = right - target - textLeft
@@ -248,8 +242,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         progressBar.frame = CGRect(x: 0, y: header.bounds.height - 2.5, width: bounds.width, height: 2.5)
     }
 
-    /// Over the chat it takes the touches beside it too (the closed Duo's column): the chat under it
-    /// is out of reach there, for a swipe back from the edge as well.
+    /// Over the chat it takes the touches beside it too (the closed Duo's column): the chat under it is out of reach.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if accessibilityViewIsModal, let superview { return superview.bounds.contains(convert(point, to: superview)) }
         return super.point(inside: point, with: event)

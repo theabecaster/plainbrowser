@@ -6,15 +6,13 @@ import Storage
 import UIKit
 import WebEngine
 
-/// Keeps the private tabs for the next launch (docs/decisions.md, "Private tabs come back,
-/// locked"): each private tab with a page, its title and its back/forward history, in
-/// `PrivateTabsStore`'s file (complete file protection). Nothing of the sites' data is kept: the
-/// private website data store stays in memory, so pages come back signed out. No thumbnail is
-/// kept either. The app's launch is still regular; the tabs come back behind the lock.
+/// Keeps the private tabs for the next launch (docs/decisions.md, "Private tabs come back, locked"): each
+/// private tab with a page, its title and its back/forward history, in `PrivateTabsStore`'s file (complete
+/// file protection). Nothing of the sites' data is kept, so pages come back signed out, and no thumbnail.
 ///
-/// The file is read once, after the regular session is in (off its critical path), and is never
-/// written before it was read, so a launch while the device is locked (the file unreadable) never
-/// writes over it: it is read again once protected data is available.
+/// The file is read once, after the regular session is in, and is never written before it was read, so a
+/// launch while the device is locked (the file unreadable) never writes over it: it is read again once
+/// protected data is available.
 final class PrivateTabsKeeper {
     private enum ReadState { case unread, reading, read, waitingForUnlock }
 
@@ -24,8 +22,8 @@ final class PrivateTabsKeeper {
     private var changedBeforeRead = false
     /// The save `scheduleSave` holds back a moment (AppTabsLoadTests wait on it).
     private(set) var pendingSave: Task<Void, Never>?
-    /// The last write handed to the store: each write waits for the one before, so an older
-    /// snapshot never lands after a newer one.
+    /// The last write handed to the store: each waits for the one before, so an older snapshot never lands after
+    /// a newer one.
     private(set) var lastWrite: Task<Void, Never>?
     /// Saved state of restored tabs that have no engine tab yet: taken when one is made.
     private var restorations: [TabID: TabRestorationState] = [:]
@@ -107,8 +105,7 @@ final class PrivateTabsKeeper {
         restorations.removeValue(forKey: id)
     }
 
-    /// A private tab changed (opened, closed, moved, or its page): written a moment later, so a
-    /// burst of changes writes once.
+    /// A private tab changed: written a moment later, so a burst of changes writes once.
     func scheduleSave() {
         guard readState == .read else {
             changedBeforeRead = true
@@ -126,8 +123,7 @@ final class PrivateTabsKeeper {
     private var readWaiters: [WaitOnce] = []
     /// A save is waiting for the file's first read (`saveNow`; AppTabsLoadTests).
     var isSaveWaitingForRead: Bool { !readWaiters.isEmpty }
-    /// Called each time `isSaveWaitingForRead` may have changed: AppTabsLoadTests wait on it,
-    /// never on a time.
+    /// Called each time `isSaveWaitingForRead` may have changed (AppTabsLoadTests).
     var onReadWaitersChange: () -> Void = {}
 
     /// A read is going (`load`); a newer one started by an unlock counts as the same.
@@ -142,14 +138,12 @@ final class PrivateTabsKeeper {
         onReadWaitersChange()
     }
 
-    /// Writes now (the app is going to the background, or the delay passed). While the file's
-    /// first read is still going (the app left during launch), waits for it, then writes, so a
-    /// private tab opened meanwhile is in the file before the app is suspended. A caller whose
-    /// task is cancelled (its background time ran out) stops waiting, for the read or the write;
-    /// after a read the read schedules the write itself.
+    /// Writes now (the app is going to the background, or the delay passed). While the file's first read is still
+    /// going, waits for it, then writes, so a private tab opened meanwhile is in the file before the app is
+    /// suspended. A caller whose task is cancelled (its background time ran out) stops waiting; after a read the
+    /// read schedules the write itself.
     func saveNow() async {
-        // A read that found the file locked starts another once protected data is available: the
-        // save waits for that one too.
+        // A read that found the file locked starts another once protected data is available: that one too.
         while readState == .reading, isReadInFlight, !Task.isCancelled {
             let waiter = WaitOnce()
             readWaiters.append(waiter)
@@ -174,8 +168,8 @@ final class PrivateTabsKeeper {
         let write = Task { [database] in
             await previous?.value
             guard let store = await database()?.privateTabs else { return }
-            // A write that fails (the device locked meanwhile) is tried again with the next
-            // change or the next time the app leaves.
+            // A write that fails (the device locked meanwhile) is tried again with the next change or the next
+            // time the app leaves.
             await store.write(windows)
         }
         lastWrite = write

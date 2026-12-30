@@ -4,8 +4,8 @@ import MessagesCore
 import SwiftUI
 import UIKit
 
-/// The link being shared, as a compact header: its symbol on a small plate, then its title (or
-/// the text) and its site. No card around it: the people under it are what the sheet is for.
+/// The link being shared, as a compact header: its symbol on a small plate, then its title (or the
+/// text) and its site.
 final class LinkPreviewView: UIView {
     private let plate = UIView()
     private let symbol = UIImageView()
@@ -74,9 +74,8 @@ final class LinkPreviewView: UIView {
     }
 }
 
-/// Send: the accent plate with the arrow inside the note's field, as Plain's own composer draws
-/// it; the wait (the system's indicator) and the check in the same place. Its face is a 34 pt
-/// circle at the default size, its touch area at least 44 pt.
+/// Send: the accent plate with the arrow inside the note's field; the wait and the check show in the
+/// same place. A 34 pt circle at the default size, with a touch area of at least 44 pt.
 final class PlateButton: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         let grow = { (side: CGFloat) in min(0, (side - Metrics.tapTarget) / 2) }
@@ -104,7 +103,7 @@ final class FaceView: UIView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    /// A photo when there is one; else the initial, or the group glyph with no initial.
+    /// The photo when there is one; else the initial, or the group glyph with no initial.
     func show(image: UIImage?, initial: String?, wash: UIColor) {
         backgroundColor = wash
         imageView.image = image
@@ -124,9 +123,8 @@ final class FaceView: UIView {
     }
 }
 
-/// A conversation's picture in the grid, as Send in Plain draws it: the photo, or the person's
-/// initial on their wash; a group with no photo of its own as two of its people overlapping.
-/// Picked: the accent ring around it and a check on its edge.
+/// A conversation's picture in the grid: the photo, or the person's initial on their wash; a group
+/// with no photo as two of its people overlapping. Picked: the accent ring and a check on its edge.
 final class ShareAvatarView: UIView {
     private let back = FaceView()
     private let front = FaceView()
@@ -190,8 +188,8 @@ final class ShareAvatarView: UIView {
         UUID(uuidString: id.uuidString).map(ShareGrid.wash(for:)) ?? Palette.iconLetterFill
     }
 
-    /// A selection mark (docs/ui-motion.md): the ring and the check fade in on `Motion.quick`,
-    /// nothing slides or scales, and no bounce on a tap; the crossfade under Reduce Motion.
+    /// A selection mark (docs/ui-motion.md): the ring and the check fade in, nothing slides, scales or
+    /// bounces.
     func setPicked(_ picked: Bool, animated: Bool) {
         let change = {
             self.ring.alpha = picked ? 1 : 0
@@ -226,7 +224,7 @@ final class ShareAvatarView: UIView {
         check.transform = .identity
         check.sizeToFit()
         let c = check.bounds.size
-        // Its trailing and bottom edges just inside the ring's outer edge, as in Send in Plain.
+        // Its trailing and bottom edges just inside the ring's outer edge.
         check.center = CGPoint(x: picture.maxX + outset - 2 - c.width / 2, y: picture.maxY + outset - 2 - c.height / 2)
         check.transform = checkTransform
         checkGround.frame = CGRect(x: check.center.x - c.width / 2 - 2, y: check.center.y - c.height / 2 - 2, width: c.width + 4, height: c.height + 4)
@@ -234,8 +232,8 @@ final class ShareAvatarView: UIView {
     }
 }
 
-/// The grid's first item: the sheet's one stack of the notice, the link and the search field,
-/// moved into whichever cell the grid hands out for it.
+/// The grid's first item: the stack of the notice, the link and the search field, moved into
+/// whichever cell the grid hands out for it.
 final class TopCell: UICollectionViewCell {
     func hold(_ content: UIView) {
         guard content.superview !== contentView else { return }
@@ -251,8 +249,8 @@ final class TopCell: UICollectionViewCell {
     }
 }
 
-/// One conversation in the grid: its picture and its name under it. VoiceOver reads the name,
-/// the username or size, and "Selected" when picked.
+/// One conversation in the grid. VoiceOver reads the name, the username or size, and "Selected"
+/// when picked.
 final class TargetCell: UICollectionViewCell {
     let avatar = ShareAvatarView()
     let name = UILabel()
@@ -299,8 +297,8 @@ final class TargetCell: UICollectionViewCell {
         traits()
     }
 
-    /// While a send is in flight or waits for a choice the picks are fixed: VoiceOver says the
-    /// face is dimmed, and still says who it is and whether it was picked.
+    /// While a send is in flight or waits for a choice the picks are fixed: VoiceOver says the face is
+    /// dimmed, and still who it is and whether it was picked.
     func setLocked(_ locked: Bool) {
         self.locked = locked
         traits()
@@ -316,7 +314,6 @@ final class TargetCell: UICollectionViewCell {
         accessibilityTraits = traits
     }
 
-    /// A press gives `Motion.pressScale` on `quick` and comes back on it (docs/ui-motion.md).
     override var isHighlighted: Bool {
         didSet {
             guard isHighlighted != oldValue else { return }
@@ -328,10 +325,9 @@ final class TargetCell: UICollectionViewCell {
     }
 }
 
-/// One line with its symbol. What the last Send or save could not do, above the link: the
-/// symbol in the failure's color and the sentence, while the picker stays for the picks that can
-/// be tried again. `quiet`: why there is nobody to send to, in the people's place: the symbol and
-/// the line in the secondary ink.
+/// One line with its symbol: what the last Send or save could not do, above the link, in the
+/// failure's color. `quiet`: why there is nobody to send to, in the people's place, in the
+/// secondary ink.
 final class NoticeView: UIView {
     private let symbol = UIImageView(image: UIImage(glyph: .notSent))
     let label = UILabel()
@@ -347,8 +343,8 @@ final class NoticeView: UIView {
         label.adjustsFontForContentSizeCategory = true
         if !quiet { label.textColor = Palette.textPrimary }
         label.numberOfLines = 0
-        // The label alone gives the height: a baseline-aligned stack came out one line short
-        // when the sentence took more than one line (the last line was cut).
+        // The label alone gives the height: a baseline-aligned stack comes out one line short when
+        // the sentence wraps, and cuts the last line.
         symbol.translatesAutoresizingMaskIntoConstraints = false
         label.translatesAutoresizingMaskIntoConstraints = false
         label.setContentCompressionResistancePriority(.required, for: .vertical)

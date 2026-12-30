@@ -2615,7 +2615,11 @@ extension MessagesFixtureModel {
                         changed = true
                     }
                 }
-                if changed { self.history[conversation] = messages }
+                if changed {
+                    self.history[conversation] = messages
+                    // An open gallery reads its files.
+                    self.galleryRevisions[conversation, default: 0] += 1
+                }
             }
         }
     }

@@ -10,8 +10,7 @@ import WebKit
 // MARK: - Hide Distracting Items
 
 /// One window's Hide Distracting Items: the session on the page, the loop that waits for its
-/// taps, and the bar that stands in for the chrome meanwhile. One stored property on
-/// `BrowserViewController`.
+/// taps, and the bar that stands in for the chrome meanwhile.
 final class HiddenItemsUIState: Observable {
     private let observation = ObservationRegistrar()
     var session: HiddenItemsSession?
@@ -42,7 +41,7 @@ final class HiddenItemsUIState: Observable {
 
 extension BrowserViewController {
     /// The page sheet's item: Hide Distracting Items, or, once the site has hidden items, a menu
-    /// with Hide More Items and Show Hidden Items (state rules §4).
+    /// with Hide More Items and Show Hidden Items.
     func hiddenItemsMenuItems(for tab: Tab, rules: ControlRules) -> [UIMenuElement] {
         guard rules.hideItems else { return [] }
         let hide = UIAction(
@@ -116,8 +115,8 @@ extension BrowserViewController {
         }
     }
 
-    /// Each tap on the page, until the session ends: a hidden item goes with a soft haptic (it
-    /// went away) and the bar counts it; a tap on something Plain won't hide is refused.
+    /// Each tap on the page, until the session ends: a hidden item goes with a soft haptic and the
+    /// bar counts it; a tap on something Plain won't hide is refused.
     private func takeTaps(_ picking: HiddenItemsSession) async {
         while let pick = await session.pool.nextHiddenItem(in: picking) {
             guard hiddenItemsUI.session === picking else { return }
@@ -174,9 +173,9 @@ extension BrowserViewController {
         updateButtons()
     }
 
-    /// Picking ends as Done when its page is no longer the one on screen: another tab, another
-    /// page, the switcher, the reader, a sheet, the private lock. What was hidden already went in
-    /// front of the user, so it stays. Called from `updateButtons`.
+    /// Picking ends as Done when its page is not the one on screen: another tab, another page, the
+    /// switcher, the reader, a sheet, the private lock. What was hidden already went in front of the
+    /// user, so it stays.
     func endHidingItemsIfLeft() {
         guard isHidingItems, let id = hiddenItemsUI.tabID else { return }
         let site = hiddenItemsUI.session?.site
@@ -227,8 +226,8 @@ extension BrowserViewController {
     }
 }
 
-/// The pick bar: a glass capsule at the bottom of the window (where the find bar comes), Cancel,
-/// what to do (then how many went), Done. It arrives as the toast does.
+/// The pick bar: a glass capsule at the bottom of the window (where the find bar comes): Cancel,
+/// what to do (then how many went), Done.
 final class HideItemsBar: UIView {
     var onCancel: () -> Void = {}
     var onDone: () -> Void = {}
@@ -331,7 +330,6 @@ final class HideItemsBar: UIView {
         }
     }
 
-    /// What the bar says: what to do, then how many items went.
     func setCount(_ count: Int) {
         self.count = count
         // A new count replaces a refusal's note.
@@ -355,9 +353,8 @@ final class HideItemsBar: UIView {
         setPrivateLook(isPrivate)
     }
 
-    /// Arrives as the arriving bar of a hand-over does (`galleryChromeArrive`: after the sheet
-    /// has mostly cleared, so the two never cross), rising 12 pt as the toast does (a crossfade
-    /// under Reduce Motion).
+    /// Arrives after the sheet has mostly cleared, so the two never cross, rising 12 pt as the toast
+    /// does (a crossfade under Reduce Motion).
     func show() {
         guard !isShowing else { return }
         hideToken &+= 1
@@ -395,10 +392,10 @@ final class HideItemsBar: UIView {
 
 // MARK: - Full Page screenshots
 
-/// The screenshot editor's Full Page for one window (`UIScreenshotService`), as Safari offers it:
-/// the page on screen (the focused pane in a split), or the reader's article, as one PDF, opened
-/// where the user was. Nothing for the start screen, a page still loading or failed, the
-/// switcher, a sheet over the page, or the private lock (`ControlRules.fullPage`).
+/// The screenshot editor's Full Page for one window (`UIScreenshotService`): the page on screen
+/// (the focused pane in a split), or the reader's article, as one PDF, opened where the user was.
+/// Nothing for the start screen, a page still loading or failed, the switcher, a sheet over the
+/// page, or the private lock (`ControlRules.fullPage`).
 final class FullPageScreenshots: NSObject, UIScreenshotServiceDelegate {
     weak var browser: BrowserViewController?
 

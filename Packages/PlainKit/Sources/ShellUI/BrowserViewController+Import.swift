@@ -1,7 +1,7 @@
 import BrowserCore
 import Foundation
 
-/// Import from Another Browser's system side (docs/research/import.md).
+/// Import from Another Browser's system side.
 enum BrowserDataImport {
     /// The system's import sheet (BrowserKit) works only for an app with the browser entitlement:
     /// the TestFlight app, not Plain Dev (`WebBrowserEntitlement`). Elsewhere the screen offers
@@ -40,7 +40,6 @@ final class ImportUI: NSObject, UIDocumentPickerDelegate {
         model?.read(urls)
     }
 
-    // Cancelling the picker is silent: the screen stays as it was.
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {}
 }
 

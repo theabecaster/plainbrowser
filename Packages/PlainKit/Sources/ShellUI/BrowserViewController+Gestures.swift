@@ -9,8 +9,8 @@ import WebEngine
 // MARK: - Safari's other gestures: history lists, pinch to summarize, Close All, VoiceOver
 
 /// The page's history from a long press on Back or Forward, the tabs button's Close All Tabs, the
-/// pinch in that summarizes the page (Arc Search's), and the bar's gestures as VoiceOver actions
-/// (docs/research/gestures.md). Each follows the rule of the control it stands for.
+/// pinch in that summarizes the page, and the bar's gestures as VoiceOver actions. Each follows
+/// the rule of the control it stands for.
 extension BrowserViewController {
     /// Called once from `viewDidLoad`, after the buttons are built.
     func installGestures() {
@@ -18,7 +18,7 @@ extension BrowserViewController {
         let pinch = UIPinchGestureRecognizer(target: delegate, action: #selector(PinchToSummarize.pinched(_:)))
         pinch.name = "pinch to summarize"
         pinch.delegate = delegate
-        // It only watches: WebKit's own pinch zoom gets every touch, as before.
+        // It only watches: WebKit's own pinch zoom gets every touch.
         pinch.cancelsTouchesInView = false
         pinch.delaysTouchesEnded = false
         panes.view.addGestureRecognizer(pinch)
@@ -27,7 +27,7 @@ extension BrowserViewController {
     }
 
     /// Applies what changed with the rules: the history menus and the bar's VoiceOver actions.
-    /// From `updateButtons`; each assignment happens only on a change.
+    /// Each assignment happens only on a change.
     func updateGestureMenus() {
         updateHistoryMenus()
         updatePillAccessibilityActions()
@@ -35,8 +35,8 @@ extension BrowserViewController {
 
     // MARK: Back and Forward: the history list
 
-    /// A long press on Back or Forward lists the pages it can reach, as in Safari. Only while the
-    /// page has history that way: Back to an opener or out of the reader has no list.
+    /// A long press on Back or Forward lists the pages it can reach. Only while the page has history
+    /// that way: Back to an opener or out of the reader has no list.
     private func updateHistoryMenus() {
         let tab = currentTab
         let forward = tab?.canGoForward == true && rules.forward.isEnabled
@@ -92,7 +92,7 @@ extension BrowserViewController {
             // Jumping in history under the user's action drops any running tab slide and its queue.
             tabsUI.swipe.cancel()
             Signposts.signposter.emitEvent(Signposts.historyJump, "\(step.offset)")
-            // Over a chat filling the window the page comes forward first (design lead, 2026-12-18).
+            // Over a chat filling the window the page comes forward first.
             bringPageForwardForItsBar()
             if isShowingReader { closeReader(animated: false) }
             dropLaunchCover(animated: true)
@@ -105,9 +105,9 @@ extension BrowserViewController {
     // MARK: Close All Tabs from the tabs button
 
     /// The tabs menu's Close All, in both modes: "Close All 5 Tabs" on a regular tab, "Close All 3
-    /// Private Tabs" on a private one. It acts on the mode and the profile on screen only (owner,
-    /// 2026-11-30; private has no profile: every private tab of the window, D10) and asks first,
-    /// the same question as the switcher's (owner D8 = A; docs/ui-reference.md, "Confirmations").
+    /// Private Tabs" on a private one. It acts on the mode and the profile on screen only (private
+    /// has no profile: every private tab of the window) and asks first, the same question as the
+    /// switcher's (docs/ui-reference.md, "Confirmations").
     func closeAllTabsAction(_ rules: ControlRules) -> UIAction? {
         let isPrivate = rules.state.isPrivate
         guard isPrivate ? rules.menuCloseAllPrivateTabs : rules.menuCloseAllTabs else { return nil }
@@ -135,7 +135,7 @@ extension BrowserViewController {
     }
 
     /// Close Other Tabs on the tab on screen, from the tabs menu or ⌥⌘W: asks first with more than
-    /// one to close, from the tabs button.
+    /// one to close.
     func confirmCloseOtherTabs(_ tab: Tab, targets: [TabID], source: String) {
         CloseOthersPrompt.confirm(count: targets.count, isPrivate: tab.isPrivate, from: self, source: nil, sourceItem: tabsSlotSourceItem) {
             [weak self, weak tab] in
@@ -145,8 +145,7 @@ extension BrowserViewController {
     }
 
     /// Where the tabs menu's confirmations point from: the tabs slot as it shows, the Duo's
-    /// vertical bar item, More where the phone bar's grabber stands for Tabs (its hold is the tabs
-    /// menu; lead, 2026-12-11), or the bar's Tabs button.
+    /// vertical bar item, More where the phone bar's grabber stands for Tabs, or the Tabs button.
     var tabsSlotSourceItem: any UIPopoverPresentationControllerSourceItem {
         if usesVerticalBar, let item = barItems[.tabs] { return item }
         if rules.tabsSlotIsGrabber, usesSingleRow { return buttonBar.button(.more) }
@@ -169,15 +168,14 @@ extension BrowserViewController {
     }
 
     /// Closes the on-screen tab's list (pinned tabs stay), then shows what is left: a pinned tab,
-    /// else the list's fallback at rest, with no tabs, in the same mode (`galleryCloseAll`).
-    /// Reopen and the system's undo bring a regular batch back; private tabs never come back.
+    /// else the list's fallback at rest, in the same mode. Reopen and the system's undo bring a
+    /// regular batch back; private tabs never come back.
     private func closeAllTabs(private isPrivate: Bool) {
-        // Once for the batch, on the destructive choice (haptics plan, §4: Close All).
+        // Once for the batch, on the destructive choice.
         Haptic.close.play(in: view)
         let before = session.tabs.lastClosedBatchID
         galleryCloseAll(private: isPrivate, profile: session.tabs.activeProfile)
-        // Nothing left of the list but its fallback: its start screen with no tabs, at rest, as
-        // after the last tab (owner, 2026-12-07).
+        // Nothing left of the list but its fallback: its start screen with no tabs, at rest.
         if let batch = session.tabs.lastClosedBatchID, batch != before {
             offerReopen(batch, message: String(localized: "Tabs closed"))
         } else {
@@ -189,10 +187,9 @@ extension BrowserViewController {
 
     // MARK: Pinch in: summarize the page
 
-    /// The page a pinch in would summarize, or nil: on every screen (owner, 2026-12-02), wherever
-    /// Summarize Page is in the menu, with the page on screen at its smallest zoom so WebKit's own
-    /// zoom keeps every other pinch, and nothing over it. In a split, only the focused pane's
-    /// page: `touches` (in this view) must all be on it.
+    /// The page a pinch in would summarize, or nil: wherever Summarize Page is in the menu, with the
+    /// page on screen at its smallest zoom so WebKit's own zoom keeps every other pinch, and nothing
+    /// over it. In a split, only the focused pane's page: `touches` (in this view) must all be on it.
     func pinchSummaryTarget(touches: [CGPoint]) -> TabID? {
         guard !isEditingAddress, !isShowingGallery, presentedViewController == nil, let tab = currentTab,
               let scroll = pageScrollView, scroll.window != nil,
@@ -212,8 +209,7 @@ extension BrowserViewController {
 
     // MARK: VoiceOver and Switch Control
 
-    /// The bar's gestures as actions on the pill (swipe for Previous and Next Tab, up for the
-    /// overview, past the last tab for New Tab), with the same rules as the gestures.
+    /// The bar's gestures as actions on the pill, with the same rules as the gestures.
     private func updatePillAccessibilityActions() {
         let rules = self.rules
         var actions: [PillAction] = []
@@ -258,11 +254,10 @@ extension BrowserViewController {
 }
 
 /// Watches two fingers on the page for the pinch in that summarizes it. It never takes touches
-/// from WebKit: it recognizes alongside every other gesture, and WebKit's own bounce below the
-/// smallest zoom is the page shrinking under the fingers. It ticks when the pinch closes past
-/// the line (armed) and again, lighter, if it opens back (disarmed), and decides when the
-/// fingers lift. Per frame it compares one number; it begins only at the smallest zoom, so a
-/// pinch that starts zoomed in stays WebKit's zoom all the way through.
+/// from WebKit, whose own bounce below the smallest zoom is the page shrinking under the fingers.
+/// It ticks when the pinch closes past the line (armed) and again, lighter, if it opens back
+/// (disarmed), and decides when the fingers lift. It begins only at the smallest zoom, so a pinch
+/// that starts zoomed in stays WebKit's zoom all the way through.
 final class PinchToSummarize: NSObject, UIGestureRecognizerDelegate {
     private weak var browser: BrowserViewController?
     /// The page the pinch began on: it summarizes only that one.

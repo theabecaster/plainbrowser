@@ -8,8 +8,8 @@ import UIKit.UIGestureRecognizerSubclass
 import WebEngine
 import os
 
-/// Frameless mode (docs/research/frameless-plan.md): the page alone on screen. The one owner of its
-/// state in this window. From the way in until the return has settled, only frameless moves
+/// Frameless mode: the page alone on screen (docs/state-rules.md, "Frameless"). The one owner of
+/// its state in this window. From the way in until the return has settled, only frameless moves
 /// the chrome: the page's scroll, a load and a snap leave it alone.
 final class FramelessUIState {
     enum Phase { case off, entering, on, leaving }
@@ -31,7 +31,7 @@ final class FramelessUIState {
     fileprivate var bar: (from: CGFloat, target: CGFloat, since: CGFloat)?
     /// A top bar on that progress, where a push had moved it before the paper began: from `from` at `since`.
     fileprivate var band: (from: CGFloat, since: CGFloat)?
-    /// A finger pushes the address off its edge: the window's size, the tab, the site and the bar it began with.
+    /// A finger pushes the address off its edge: what it began with.
     fileprivate var push: (size: CGSize, tab: TabID, origin: FramelessOrigin, onTop: Bool, rest: ChromeRest, path: FramelessPush)?
     /// The bar and the strip are the finger's.
     var isPushed: Bool { push != nil }
@@ -90,9 +90,9 @@ final class FramelessUIState {
     fileprivate var safeTopSize = CGSize.zero
     /// The kind of bar held away: a fold, or a window resized across it, brings another one.
     fileprivate var barKind: FramelessBarKind?
-    /// The window's size where the system's vertical bar was on at the way in. Off, the system no
-    /// longer says that this screen has one, so Plain remembers it for this screen, either way up,
-    /// until the bar is back.
+    /// The window's size where the system's vertical bar was on at the way in. While it is off the
+    /// system does not say that this screen has one, so Plain remembers it, either way up, until the
+    /// bar is back.
     fileprivate(set) var verticalBarSize: CGSize?
     /// Folded to a screen that may have the system's vertical bar: nobody knows before the bar is let on again.
     fileprivate var mayGainColumn = false
@@ -157,8 +157,8 @@ extension BrowserViewController {
             ui.progressLine.heightAnchor.constraint(equalToConstant: 2.5),
         ])
         ui.progressLine.isHidden = true
-        // On the root view, outside every web view, so no page can hold it back; and a recognizer
-        // rather than a view over the page, so everything but a tap stays the page's.
+        // On the root view, outside every web view, so no page can hold it back. A recognizer and
+        // not a view over the page, so everything but a tap stays the page's.
         ui.edgeTap.onTap = { [weak self] in self?.endFrameless(.edge) }
         ui.edgeTap.onPress = { [weak self] isDown in self?.framelessEdgePressed(isDown) }
         // The find bar rests on the strip.
@@ -270,8 +270,8 @@ extension BrowserViewController {
         noteFramelessPageDrawn()
     }
 
-    /// Another tab shows: what was going on was the last one's, but for frameless itself, which goes on here. The
-    /// rules look at the tab next (`chromeRulesChanged`).
+    /// Another tab shows: what was going on was the last one's, but for frameless itself, which goes on
+    /// here. The rules look at the tab next (`chromeRulesChanged`).
     func framelessTabChanged() {
         let ui = framelessUI
         cancelFramelessPush()
@@ -332,8 +332,8 @@ extension BrowserViewController {
         ui.fold.pressBegan()
     }
 
-    /// `returning`: by itself, after a pause: the bars alone go, with no paper, nothing felt and the hint not
-    /// shown again once it was read.
+    /// `returning`: by itself, after a pause: the bars alone go, with no paper, nothing felt and the hint
+    /// not shown again once it was read.
     private func enterFrameless(returning: Bool = false) {
         let ui = framelessUI
         dropFramelessPause()
@@ -370,13 +370,13 @@ extension BrowserViewController {
         moveFrameless(entering: true, withPaper: !returning, felt: !returning)
     }
 
-    /// The page is at its top or not a band's height below it: nothing of the page would take the band's place, so
-    /// it goes up with the band. Left behind it would jump once the bars' room goes.
+    /// The page is at its top or not a band's height below it: nothing of the page would take the band's
+    /// place, so it goes up with the band. Left behind it would jump once the bars' room goes.
     private var isPageTopUnderTheBand: Bool { pageScrollView.map { $0.contentOffset.y < 0 } == true }
 
     // MARK: The push
 
-    /// The bar rests, whole or as reading leaves it, and it may go: a finger may push it off its edge. Not while the
+    /// The bar rests, whole or as reading leaves it, so a finger may push it off its edge. Not while the
     /// page or a snap moves the bar, or the window changes.
     var mayPushBar: Bool {
         guard mayHideControls, isBarFree, !isUnderPresentation, !duo.isResizing, !isChromeSnapping, framelessUI.push == nil,
@@ -450,8 +450,8 @@ extension BrowserViewController {
         enterFrameless()
     }
 
-    /// Turned back, cancelled by the system, the window changed or the page no longer allows it: the bar goes
-    /// back to where the finger took it, by one way for all of them.
+    /// Turned back, cancelled by the system, the window changed or the page does not allow it: the bar
+    /// goes back from where the finger took it.
     private func endFramelessPush(returnsBar: Bool = true) {
         let ui = framelessUI
         guard let push = ui.push else { return }
@@ -475,8 +475,8 @@ extension BrowserViewController {
         })
     }
 
-    /// The tab strip stands still while a push has the bar and until it is back at its edge, or gone, whatever
-    /// the page does meanwhile: a coast to its top would grow the band under the finger.
+    /// The tab strip stands still while a push has the bar and until it is back at its edge, or gone: a
+    /// page coasting to its top would grow the band under the finger.
     var holdsStripForPush: Bool {
         framelessUI.push != nil || duo.top.away > 0 && (framelessUI.phase == .off || framelessUI.phase == .entering)
     }
@@ -547,8 +547,8 @@ extension BrowserViewController {
         return Double(page.contentOffset.y)
     }
 
-    /// A finger came down in this window. On the bars, or the sidebar: the person uses them, and they stay. What they
-    /// are told about them goes with a touch anywhere but on the page.
+    /// A finger came down in this window. On the bars, or the sidebar, the person uses them, and they
+    /// stay. A touch anywhere but on the page also ends what they are told about the bars.
     func framelessWindowTouched(_ touch: UITouch) {
         interruptFramelessTip()
         guard !isUnderPresentation, let touched = touch.view else { return }
@@ -561,14 +561,14 @@ extension BrowserViewController {
         if isOnColumn || isOfTheBars(touched) { framelessControlsUsed(at: touch.timestamp) }
     }
 
-    /// The bar and its buttons, the slim band, the tab strip, the sidebar and what dims the page under it: not a toast,
-    /// a card or anything else of Plain's that lies over the page.
+    /// The bar and its buttons, the slim band, the tab strip, the sidebar and what dims the page under it:
+    /// not a toast, a card or anything else of Plain's that lies over the page.
     func isOfTheBars(_ touched: UIView) -> Bool {
         [chromeGlass, duo.top.band, duo.strip?.view, duo.sidebar?.view, duo.sidebarScrim].contains { $0.map(touched.isDescendant) == true }
     }
 
-    /// A focus that comes now is this finger's. One that shows no keyboard may go without a word, as an element that is
-    /// taken out of its page never says it: the page is asked once the finger has done what it came for.
+    /// A focus that comes now is this finger's. One that shows no keyboard may go without a word (an
+    /// element taken out of its page never says it), so the page is asked once the finger is done.
     private func framelessPageTouched(at time: TimeInterval) {
         let ui = framelessUI
         guard time != ui.pageTouch else { return }
@@ -581,9 +581,10 @@ extension BrowserViewController {
         }
     }
 
-    /// The person uses the bars over a page that could be alone, or while a field has them here: they stay. In the
-    /// reader its way out is there, so it tells once the reader has gone (`readerClosedByHand`). In Plain's own
-    /// screens, beside another pane and where no page shows, the bars are the only way on, and using them says nothing.
+    /// The person uses the bars over a page that could be alone, or while a field has them here: they
+    /// stay. In the reader its way out is there, so it tells once the reader has gone
+    /// (`readerClosedByHand`). In Plain's own screens, beside another pane and where no page shows, the
+    /// bars are the only way on, and using them says nothing.
     func framelessControlsUsed(at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard framelessUI.isPaused else { return }
         switch FramelessRules.outcome(framelessState) {
@@ -598,10 +599,10 @@ extension BrowserViewController {
 
     func readerClosedByHand() { framelessUI.paused?.use.forgiveNewest() }
 
-    /// A sheet is gone, or the window has another size. What happened to the page's field meanwhile may never
-    /// have been told (a fold takes the keyboard away, and not the field), so the page is asked. Of one that does
-    /// not say, what it told last holds, and it is asked again, ever less often: it may have been busy, and a field
-    /// taken out of it is never told. `again`: how long until then, in seconds.
+    /// Asks the page whether its field still has the keys, after a sheet or a change of size: it may never
+    /// have been told (a fold takes the keyboard away, and not the field). If it does not say, what it told
+    /// last holds and it is asked again, ever less often: it may have been busy.
+    /// `again`: how long until then, in seconds.
     func askPageForFramelessField(again: Double = FixedChoices.framelessReturnSlowLook) {
         let ui = framelessUI
         guard ui.isPaused, let tab = currentTab else { return checkFrameless() }
@@ -626,8 +627,8 @@ extension BrowserViewController {
 
     // MARK: A question
 
-    /// Makes the window ready for a question that needs the address, before it shows and with no motion: the
-    /// bars are whole and in their place, whatever had them away. False: it is not to be asked here.
+    /// Makes the window ready for a question that needs the address, before it shows and with no motion:
+    /// the bars are whole and in their place. False: it is not to be asked here.
     func showAddressForQuestion(of tab: Tab, on origin: FramelessOrigin?, needing needs: PromptNeeds) -> Bool {
         let ui = framelessUI, barsAreAway = ui.isOn || ui.isPaused
         let isUnderSheet = topPresenter !== navigationController ?? self
@@ -702,7 +703,7 @@ extension BrowserViewController {
         framelessMayHaveSettled()
     }
 
-    /// The bars are back now, whatever of the way back is still to run: another page or a question is about to show.
+    /// Ends the way back now, whatever is still to run: another page or a question is about to show.
     func completeFramelessReturn() {
         let ui = framelessUI
         guard ui.phase == .leaving else { return }
@@ -716,7 +717,7 @@ extension BrowserViewController {
 
     /// The window has settled in its new size.
     func framelessWindowResized() {
-        // The page still finds its place, which is no scroll of the reader's: the hint has its time again.
+        // The page still finds its place, which is no scroll of the reader's: the hint's time restarts.
         if framelessUI.hintUntil != nil { framelessUI.hintUntil = .now + .seconds(FixedChoices.framelessHintMinimum) }
         if framelessUI.isPaused { askPageForFramelessField() }
         keepFramelessPaper()
@@ -794,8 +795,8 @@ extension BrowserViewController {
         }
     }
 
-    /// Another page is about to replace the one on screen, or has (`committed`), of whatever site: frameless stays, and
-    /// what is told of the last page goes.
+    /// Another page is about to replace the one on screen, or has (`committed`), of whatever site:
+    /// frameless stays, and what is told of the last page goes.
     func framelessPageArriving(committed: Bool) {
         cancelFramelessPush()
         let ui = framelessUI
@@ -879,8 +880,8 @@ extension BrowserViewController {
         guard isUp || framelessUI.isKeyboardUp else { return }
         framelessUI.isKeyboardUp = isUp
         if isUp { framelessUI.isFieldByHand = framelessUI.isPageFieldFocused }
-        // A field that was taken out of its page never says that it lost the keys. With a keyboard of
-        // its own the device still has them there.
+        // A field taken out of its page never says that it lost the keys. With a hardware keyboard
+        // the device still has them there.
         if !isUp, leftField, !Self.hardwareKeyboardAttached() {
             // A fold takes the keyboard away late, and not the field: the page knows.
             if framelessUI.isPaused, framelessUI.isPageFieldFocused { return askPageForFramelessField() }
@@ -911,8 +912,8 @@ extension BrowserViewController {
         readFramelessHint()
     }
 
-    /// The hint can be seen from now: its reading time starts, from the beginning, whenever it comes back
-    /// from under a sheet, another message or another app. What covers it stops the time.
+    /// The hint can be seen from now: its reading time starts over whenever it comes back from under a
+    /// sheet, another message or another app.
     func readFramelessHint() {
         guard framelessUI.isOn, !framelessUI.hintWasRead, tabsUI.toast.message == Self.framelessHint, isInFront else { return }
         framelessUI.hintReading?.cancel()
@@ -938,8 +939,8 @@ extension BrowserViewController {
         removeToast(Self.framelessHintID)
     }
 
-    /// The page scrolls while frameless: a hint that had its time goes, but not with a page laid out again for
-    /// a new size, and an inset that waited for a bounce is applied.
+    /// The page scrolls while frameless: a hint that had its time goes (but not when the page is laid out
+    /// again for a new size), and an inset that waited for a bounce is applied.
     func framelessPageScrolledUnderIt() {
         if let until = framelessUI.hintUntil, until <= .now, !duo.isResizing { hideFramelessHint() }
         insetFramelessEdgeIfSettled()
@@ -1180,8 +1181,8 @@ extension BrowserViewController {
 }
 
 /// The way back's tap: one finger, put down on the strip and lifted soon, nearly where it came down.
-/// Anything else there (a scroll, a swipe home or between apps, a long press, a selection's handle) is
-/// the page's or the system's, and nothing waits for this one but the page's own taps.
+/// Anything else there (a scroll, a swipe home, a long press, a selection's handle) is the page's or
+/// the system's.
 ///
 /// It acts as the finger lifts, whatever else has a say in the touch: a page that takes every touch
 /// (`preventDefault`) holds back every recognizer around its web view, this one's own recognition too.

@@ -1422,7 +1422,7 @@ extension MessagesEngine {
         return raw == emoji
     }
 
-    /// Unsend: the text leaves the file (S10.4, `secure_delete`), the row stays as "Message unsent".
+    /// The text leaves the file (S10.4, `secure_delete`), the row stays as "Message unsent".
     nonisolated static func eraseMessage(_ id: Int64, in db: Database) throws {
         try db.execute(
             sql: """

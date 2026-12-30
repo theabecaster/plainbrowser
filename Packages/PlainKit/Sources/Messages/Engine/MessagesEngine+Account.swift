@@ -1897,7 +1897,7 @@ extension MessagesEngine {
             let fresh = try makePrekeys(account: own.account, device: own.device, listVersion: version, key: deviceKey, existing: existing)
             let upload = Array((pending + fresh).prefix(MessagesRules.maxPrekeyUpload))
             guard !upload.isEmpty else { return }
-            // These keys belong to a device that is gone.
+            // A sign-in or erase meanwhile: these keys belong to a device that is gone.
             guard s.live, s.token == token, s.stored != nil, let prekeyStore = s.store, startStore.sameLease(prekeyStore) else {
                 for p in fresh {
                     s.prekeyCache.removeValue(forKey: p.prekey.prekeyID)
@@ -1972,7 +1972,8 @@ extension MessagesEngine {
     /// The `(activity_token, activity_tag)` pair for `PUT /v1/devices/me/push`: nil sends neither
     /// field (the server's values stay), `.clear` clears both, `.set` sends the token with
     /// `CountdownAccountTag` (made when `ensureSecret`). If its secret cannot be read, neither
-    /// field goes: never `.clear`.
+    /// field goes: never `.clear`. Card starts and reminder ids take the tag from the same helpers
+    /// and fail closed the same way.
     func resolvedActivityRegistration(ensureSecret: Bool) -> (
         token: Wire.PushRegistration.ActivityToken?,
         tag: Wire.PushRegistration.ActivityToken?,
@@ -2176,13 +2177,15 @@ extension MessagesEngine {
         return false
     }
 
-    /// Never waits on the network, but for a flush of at most `messagesSignOutFlushWait`: the session
-    /// token is kept as a pending sign-out, then this device's Messages data goes. The server is told
-    /// after, in order: this device out of the account's list (when it holds the account key and is
-    /// not the last one), the push token off, the session ended. Until the server confirms, the same
-    /// steps run again at each start. A token kept as pending with its session still on the phone
-    /// finishes the erase at the next start. While leftovers wait, the device stays in the list:
-    /// its removal would end the session that sends them.
+    /// Never waits on the network, but for a flush of at most `messagesSignOutFlushWait`: the
+    /// session token is kept as a pending sign-out, then this device's Messages data goes. The
+    /// server is told after, in order: this device out of the account's list (when it holds the
+    /// account key and is not the last one), the push token off, the session ended. Until the
+    /// server confirms, the same steps run again at each start. A token kept as pending with its
+    /// session still on the phone finishes the erase at the next start.
+    ///
+    /// While leftovers wait, the device stays in the list: its removal would end the session that
+    /// sends them.
     func signOut() async throws {
         let wasBooted = booted
         await boot()
@@ -5646,8 +5649,8 @@ extension MessagesEngine {
         case stale
     }
 
-    /// True only when `seq` is still the latest revocation obligation on the live session `s` and
-    /// nothing newer cleared it.
+    /// True only when `seq` is still the latest revocation obligation on the live session `s`,
+    /// nothing newer cleared it, and the session is still active.
     func canConfirmActive(session s: AccountSession, token: String, seq: UInt64) -> Bool {
         s.live
             && s.token == token

@@ -161,11 +161,12 @@ final class SearchSheetTests: XCTestCase {
         _ = focus(app)
         XCTAssertFalse(page.exists)
         leaveAppAndReturn(app)
-        // Whether the sheet is still there or went with the app, the page follows it.
-        let card = app.otherElements["searchCard"]
-        XCTAssertTrue(waitUntil(timeout: 5) { page.exists != card.exists }, "back from the background")
-        if card.exists { app.buttons[app.buttons["search.close"].exists ? "search.close" : "search.cancel"].tap() }
-        XCTAssertTrue(waitUntil(timeout: 5) { page.exists }, "in reach again after the background")
+        // A tap during the system's own return animation is lost.
+        pause(2)
+        XCTAssertTrue(app.otherElements["searchCard"].exists, "the sheet is still open")
+        XCTAssertFalse(page.exists, "and the page still behind it")
+        app.buttons[app.buttons["search.close"].exists ? "search.close" : "search.cancel"].tap()
+        waitForClosed(app)
 
         _ = focus(app)
         XCTAssertFalse(page.exists)

@@ -59,7 +59,10 @@ extension PaneGateTests {
         Self.drag(browser, letGo: .cancelled)
         browser.sheetUI.driver.complete()
         #expect(browser.isEditingAddress && Self.pagesAreHidden(browser))
-        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        // A package test's window has no scene to leave: these are the steps of `sidePaneSceneDidEnterBackground`.
+        browser.dropStaleTouches()
+        browser.settleSidePane()
+        browser.settleMessagesSurface()
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
         #expect(Self.pagesAreHidden(browser) == browser.isEditingAddress)

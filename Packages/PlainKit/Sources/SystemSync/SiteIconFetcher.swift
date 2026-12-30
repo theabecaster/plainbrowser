@@ -5,17 +5,16 @@ import ImageIO
 import UniformTypeIdentifiers
 #endif
 
-/// Fetches the icon of a favorite's site that Plain has none for (the seam tests replace).
+/// Fetches the icon of a favorite's site that Plain has none for.
 public protocol SiteIconFetching: Sendable {
     /// The site's icon as a PNG no larger than `FixedChoices.faviconStoredPixelSize`, or nil.
     func icon(for page: URL) async -> Data?
 }
 
-/// A favorite saved but never visited has no icon from its pages (`FaviconService` asks a page
-/// once it loads). This asks the site directly for the icons every site may serve at fixed
-/// addresses, `/apple-touch-icon.png` then `/favicon.ico`, as `FaviconService` does for its last
-/// resort: no cookies, no cache, no credentials, a size limit, and no redirect to plain HTTP from
-/// HTTPS or to another host on this device or the local network.
+/// Asks a site directly for the icons every site may serve at fixed addresses, `/apple-touch-icon.png` then
+/// `/favicon.ico`, for a favorite never visited (`FaviconService` asks a page once it loads). No cookies, no cache, no
+/// credentials, a size limit, and no redirect to plain HTTP from HTTPS or to another host on this device or the local
+/// network.
 public struct LiveSiteIconFetcher: SiteIconFetching {
     private let session: URLSession
 
@@ -23,7 +22,6 @@ public struct LiveSiteIconFetcher: SiteIconFetching {
         self.init(session: Self.liveSession)
     }
 
-    /// Tests: a session whose requests a stub answers.
     init(session: URLSession) {
         self.session = session
     }
@@ -74,8 +72,8 @@ public struct LiveSiteIconFetcher: SiteIconFetching {
         return URLSession(configuration: configuration)
     }()
 
-    /// The largest image in `data` (an .ico holds several), scaled down to the stored size, as
-    /// PNG; nil for anything that is not an image or is too small to be an icon.
+    /// The largest image in `data` (an .ico holds several), scaled down to the stored size, as PNG; nil for anything that
+    /// is not an image or is too small to be an icon.
     static func normalized(_ data: Data) -> Data? {
         #if canImport(ImageIO)
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
@@ -106,8 +104,7 @@ public struct LiveSiteIconFetcher: SiteIconFetching {
     }
 }
 
-/// Redirects keep to the favorite's own reach: no HTTPS to HTTP, no credentials, and no other
-/// host that names this device or the local network.
+/// No HTTPS to HTTP, no credentials, and no other host on this device or the local network.
 final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
     let page: URL
 
@@ -123,7 +120,6 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         return request
     }
 
-    /// Whether a redirect of `page`'s icon request may go to `url`.
     static func allows(_ url: URL, from page: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
               let host = url.host()?.lowercased(), !host.isEmpty, url.user() == nil, url.password() == nil
@@ -133,9 +129,8 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         return true
     }
 
-    /// Names and literal addresses of this device or the local network: localhost, `.local` and
-    /// `.internal` names, single-label names, and IP literals (a favorite's icon never needs one
-    /// on another host).
+    /// Names and literal addresses of this device or the local network: localhost, `.local` and `.internal` names,
+    /// single-label names, and every IP literal (a favorite's icon never needs one on another host).
     static func looksLocal(_ host: String) -> Bool {
         let name = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
         if name == "localhost" || name.hasSuffix(".localhost") || name.hasSuffix(".local") || name.hasSuffix(".internal") {
@@ -146,8 +141,8 @@ final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
-/// Downloads a 2xx icon response in chunks up to `limit` bytes, enforcing `RedirectGuard` and
-/// cancelling as soon as status, declared length, received bytes, or task cancellation rejects it.
+/// Downloads a 2xx icon response up to `limit` bytes, under `RedirectGuard`, cancelling as soon as the status, declared
+/// length, received bytes or task cancellation rejects it.
 private final class BoundedIconDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let page: URL
     private let limit: Int

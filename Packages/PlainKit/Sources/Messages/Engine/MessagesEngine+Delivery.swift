@@ -3,27 +3,24 @@ import Foundation
 import MessagesCore
 import PlainSQLite
 
-// What a new connection repairs (docs/messages-api.md §6, §7; storage S6.11, S6.12): messages that
-// gave up for want of an answer, the push token, the read positions this device could not send,
-// and the account's read state from the unread summary.
+// What a new connection repairs (wire §6, §7; storage S6.11, S6.12).
 extension MessagesEngine {
-    /// The stream is up: everything that waited for the network goes now. `reconnect`: not the
-    /// run's first connect, whose account data `resume` already started.
+    /// Everything that waited for the network goes now. `reconnect`: not the run's first connect,
+    /// whose account data `resume` already started.
     func didConnect(reconnect: Bool = true) async {
         if reconnect { syncAccountData() }
-        // A code another device showed before the stream was up (a first connect too) or while it
-        // was down: its `join` event is gone (never stored, api §6).
+        // A code another device showed before the stream was up: its `join` event is gone (never
+        // stored, wire §6).
         Task { await self.refreshLiveJoins() }
-        // A block list sync that could not finish (offline, a failed read or write) goes again,
-        // off the connect's path.
+        // One that could not finish goes again, off the connect's path.
         if blocksSyncOwed, let token { Task { await self.syncBlocks(token: token) } }
-        // The last batch's acknowledgement, if its answer was lost: no new row would repeat it.
+        // If the last batch's answer was lost, no new row would repeat it.
         await ackCommitted()
         await requeueUnanswered()
         // A notice owed to Plain Team for a deleted chat, whatever its age.
         await flushTeamForget()
-        // Copies owed to people left out of a message whose key was taken since: off the
-        // connect's path, which waits for none of it.
+        // Copies owed to people left out of a message whose key was taken since: the connect waits
+        // for none of it.
         connectWorks += 1
         Task {
             await self.resendOwedExclusions()
@@ -34,24 +31,20 @@ extension MessagesEngine {
         }
         await resendReadPositions()
         await refreshUnread()
-        // Reports that waited for the network go now (review package 4).
         await flushReports()
-        // Notification replies that waited for their conversation become its draft (review N3).
+        // Notification replies that waited for their conversation become its draft.
         await adoptWaitingReplies()
-        // Writes the disk refused, a new name's announcement from an earlier run among them.
         retryOwedWritesIfAny()
         // Profile photos owed or about to expire go again; friends' photos still to fetch come.
         await checkProfilePhotos()
         // Card pictures a passing failure left waiting go once more (the network or Plain is back).
         await retryWaitingCardImages()
-        // Comment mentions waiting for a lost answer, and Deletes waiting for a definite one:
-        // off the connect's path.
+        // Off the connect's path.
         Task { await self.commentMentionsUpkeep() }
     }
 
-    /// The account's data, read again and written where a write failed: the settings record (a
-    /// change made offline, a write that failed, a `settings` event missed while away), the
-    /// friends list, the profile (a rename on another phone, N9), and the history log's uploads.
+    /// The account's data, read again, and written where a write failed or an event was missed
+    /// while away.
     func syncAccountData() {
         guard let s = scope else { return }
         let key = s.key
@@ -59,8 +52,8 @@ extension MessagesEngine {
         _ = Self.$bound.withValue(key) {
             Task {
                 await self.syncSettings()
-                // The account's friends (api §8 "Friends"): a friend whose chat was deleted, here
-                // or on another phone, is still one.
+                // A friend whose chat was deleted, here or on another phone, is still one (wire §8
+                // "Friends").
                 await self.syncFriends()
                 await self.syncProfile()
                 await self.flushHistory()
@@ -71,9 +64,8 @@ extension MessagesEngine {
 
     private func endAccountDataSync() { accountDataSyncs -= 1 }
 
-    /// What `pushSentKey` holds for a token: the account, device, token, environment, activity
-    /// token, and account tag. Read-only (never creates `.countdownTagKey`); fails closed if the
-    /// tag secret is missing or unreadable so `didConnect` retries once it is available.
+    /// What `pushSentKey` holds for a token. Read-only (never creates `.countdownTagKey`); nil if
+    /// the tag secret is missing or unreadable, so `didConnect` retries once it is available.
     func pushKey(_ token: Data, sandbox: Bool) -> String? {
         let activity = resolvedActivityRegistration(ensureSecret: false)
         return pushKey(token, sandbox: sandbox, activityToken: activity.token, activityTag: activity.tag)
@@ -98,7 +90,7 @@ extension MessagesEngine {
         return "\(own.account.uuidString):\(own.device.uuidString):\(Hex.encode(token)):\(sandbox):\(activity):\(tag)"
     }
 
-    /// Read positions the server has not confirmed (a read while offline, a failed send) go again.
+    /// Read positions the server has not confirmed go again.
     func resendReadPositions() async {
         guard let store else { return }
         let pending = (try? await store.read { db in
@@ -109,12 +101,10 @@ extension MessagesEngine {
         for id in pending.compactMap(ID16.init(uuidString:)) { await sendReadPosition(id) }
     }
 
-    /// Reads `GET /v1/unread` and moves this device's read positions up to the account's
-    /// (storage S6.12): the listed conversations' `read_seq`, and the account's read position in
-    /// every conversation (`reads`), so what another device read while this one was away is read
-    /// here too. Positions only grow, so an older summary never brings back what was read.
-    /// Conversations the history log filled (`history.recount`) are counted here, once the
-    /// positions are known (docs/messages-account-data.md §4.4 step 6).
+    /// Moves this device's read positions up to the account's (storage S6.12), from `GET
+    /// /v1/unread`. Positions only grow, so an older summary never brings back what was read.
+    /// Conversations the history log filled are counted here, once the positions are known
+    /// (docs/messages-account-data.md §4.4 step 6).
     func refreshUnread() async {
         guard let s = scope, let startStore = s.store, let token = s.token else { return }
         let summary: Wire.UnreadSummary
@@ -152,7 +142,7 @@ extension MessagesEngine {
         return ids.compactMap(ID16.init(uuidString:))
     }
 
-    /// Recounts a conversation's unread messages; true when the count changed.
+    /// True when the count changed.
     private nonisolated static func recountIfMoved(_ id: Int64, in db: Database) throws -> Bool {
         let old = try db.int("SELECT unread_count FROM conversation WHERE id = ?", [id])
         try recountUnread(id, in: db)

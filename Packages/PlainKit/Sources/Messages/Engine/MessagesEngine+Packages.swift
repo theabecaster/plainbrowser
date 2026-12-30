@@ -4,15 +4,13 @@ import MessagesCore
 import PerfSignposts
 import PlainSQLite
 
-// Where a package was mentioned (docs/research/tracking-codes.md §8.2): every message of every
-// chat that holds a tracking code, by the code's key. A local index on this device, never synced:
-// each device finds it in its own messages. Read like the gallery's addresses: messages wait in
-// `package_mention_todo` (a trigger notes them as they are written or edited), and a pass reads
-// them a batch at a time, while Plain is in front and before a package's mentions are listed.
+// Where a package was mentioned: every message that holds a tracking code, by the code's key. A
+// local index, never synced. Messages wait in `package_mention_todo` (a trigger notes them as they
+// are written or edited), and a pass reads them a batch at a time while Plain is in front and
+// before a package's mentions are listed.
 
-/// A message that mentions a package.
 public struct PackageMention: Hashable, Sendable {
-    /// The chat (its server id) and the message (its client id).
+    /// Its server id, and the message's client id.
     public var conversationID: String
     public var messageID: String
     public var sentAt: Date
@@ -29,13 +27,13 @@ public struct PackageMention: Hashable, Sendable {
 }
 
 extension MessagesEngine {
-    /// Messages the mention finder reads in one transaction.
+    /// In one transaction.
     nonisolated static let packageMentionBatch = 200
-    /// Mentions a package lists at most (newest first).
+    /// Newest first.
     nonisolated static let packageMentionsShown = 50
 
     /// `m27.package-mentions`. A message is noted only when its words hold six digits, spaced or
-    /// not as codes are written (every code Plain knows has them), so most messages never wait.
+    /// not (every code Plain knows has them), so most never wait.
     nonisolated static let packageMentionSchema = """
         CREATE TABLE package_mention (
           key TEXT NOT NULL,
@@ -63,7 +61,7 @@ extension MessagesEngine {
           SELECT id FROM message WHERE state != 4 AND body GLOB '*[0-9]*[0-9]*[0-9]*[0-9]*[0-9]*[0-9]*';
         """
 
-    /// Reads up to `limit` waiting messages; returns how many it read.
+    /// Returns how many it read.
     @discardableResult
     nonisolated static func findPackageMentions(limit: Int = packageMentionBatch, in db: Database) throws -> Int {
         let rows = try Row.fetchAll(
@@ -90,10 +88,9 @@ extension MessagesEngine {
         return rows.count
     }
 
-    /// The messages that mention `key`, newest first, only where Messages itself shows them: an
-    /// accepted chat (no request, none waiting), an author not blocked, no hidden message, and no
-    /// media in a chat that hides media (the list would say where each is). `waits` is the
-    /// engine's request test (`waitsSQL`).
+    /// Newest first, only where Messages itself shows them: an accepted chat, an author not
+    /// blocked, no hidden message, and no media in a chat that hides media (the list would say
+    /// where each is). `waits`: `waitsSQL()`.
     nonisolated static func packageMentions(key: String, me: String, waits: String, in db: Database) throws -> [PackageMention] {
         let rows = try Row.fetchAll(
             db,
@@ -128,7 +125,7 @@ extension MessagesEngine {
         return Array(visible.prefix(packageMentionsShown))
     }
 
-    /// Every waiting message read, then the mentions of `key`. Off the main thread, in batches.
+    /// Every waiting message is read first. Off the main thread, in batches.
     func packageMentions(key: String) async -> [PackageMention] {
         guard let store, let own else { return [] }
         let interval = Signposts.signposter.beginInterval(Signposts.packageMentions)
@@ -139,7 +136,7 @@ extension MessagesEngine {
         return await store.attempt("messages.packageMentionsRead") { db in try Self.packageMentions(key: key, me: me, waits: waits, in: db) } ?? []
     }
 
-    /// The waiting messages, a batch at a time with a pause between, while Plain is in front.
+    /// A batch at a time with a pause between, while Plain is in front.
     func findPackageMentionsInBackground() async {
         guard !packageMentionsRunning else { return }
         packageMentionsRunning = true

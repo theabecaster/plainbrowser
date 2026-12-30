@@ -3,9 +3,9 @@ import Foundation
 import MessagesCore
 import PlainSQLite
 
-// The account's own profile (docs/messages-protocol.md §9A, docs/messages-api.md §4A): the name
-// and photo belong to the account. The server keeps them sealed under a key the account key
-// derives; this device keeps a copy beside its session, and the two are settled by revision.
+// The account's own profile (docs/messages-protocol.md §9A, wire §4A). The server keeps it sealed
+// under a key the account key derives; this device keeps a copy beside its session, and the two are
+// settled by revision.
 extension MessagesEngine {
     enum ProfileWire {
         struct Read: Decodable, Sendable {
@@ -31,8 +31,8 @@ extension MessagesEngine {
         case unreadable
     }
 
-    /// Reads `profile-photo.jpg`, distinguishing verified absence from a read failure so a
-    /// transient failure never caches `nil` or overwrites the server profile with no photo.
+    /// Tells verified absence from a read failure, so a transient failure never caches `nil` or
+    /// overwrites the server profile with no photo.
     func readOwnPhoto() -> OwnPhotoRead {
         guard let s = scope, s.stored != nil else { return .absent }
         if s.profilePhotoLoaded {
@@ -61,8 +61,8 @@ extension MessagesEngine {
         }
     }
 
-    /// The photo, read from its file the first time it is asked for (only for a live session
-    /// with stored ownership, never an ownerless file while signed out, C4/A4).
+    /// Read from its file the first time. Only for a live session with stored ownership, never an
+    /// ownerless file while signed out.
     func ownPhoto() -> Data? {
         switch readOwnPhoto() {
         case .loaded(let data): data
@@ -72,7 +72,7 @@ extension MessagesEngine {
 
     func storePhoto(_ data: Data?) {
         guard let s = scope, s.stored != nil else { return }
-        // One kept from before friends got photos may be larger than they take: made to fit.
+        // One kept from before the limit is made to fit.
         let data = data.map { Self.fitPhoto($0) ?? $0 }
         s.profilePhoto = data
         s.profilePhotoLoaded = true
@@ -88,9 +88,8 @@ extension MessagesEngine {
         #endif
     }
 
-    /// Removes `profile-photo.jpg` only when `current.key == expected` (erase path, design §5, A5).
-    /// Attempts removal directly (only a missing-file error counts as already removed) and
-    /// verifies absence through `FileRead.stat` (round 12). Returns true when absent afterwards.
+    /// Only when `current.key == expected` (the erase path). Attempts removal directly, and is true
+    /// only once the file is verified absent.
     @discardableResult
     func removeProfilePhotoFile(expected: SessionKey) -> Bool {
         guard current.key == expected else { return false }
@@ -131,8 +130,8 @@ extension MessagesEngine {
 
     // MARK: Seam
 
-    /// The person's save: kept here at once, written to the account now when the device is
-    /// enrolled, else once it is (the handle step saves before the keys exist).
+    /// Kept here at once, written to the account now when the device is enrolled, else once it is
+    /// (the handle step saves before the keys exist).
     func setProfile(_ profile: MessagesProfile) async throws {
         await boot()
         try await withSession {
@@ -148,15 +147,15 @@ extension MessagesEngine {
             saveSession()
             if rephotographed { storePhoto(profile.photoJPEG) }
             emitProfile()
-            // The device where the person saved tells every conversation; the account's other
-            // devices only show it (one upload per conversation, not one per device).
+            // Only the device where the person saved tells the conversations: one upload per
+            // conversation, not one per device.
             if renamed || rephotographed { await announceProfile(removed: rephotographed && profile.photoJPEG == nil) }
             if rephotographed { await publishAll() }
             if session?.enrolled == true, store != nil { await syncProfile() }
         }
     }
 
-    /// Not Now on the name step: nothing is asked again on this device.
+    /// Nothing is asked again on this device.
     func declineProfileName() async {
         await boot()
         await withSession(orElse: ()) {
@@ -167,9 +166,8 @@ extension MessagesEngine {
         }
     }
 
-    /// Every accepted conversation hears the new name and photo (they never reach the server in
-    /// the clear, protocol §9 `profile`).
-    /// A write that fails leaves it owed (`profileAnnounceOwed`), and it goes on later.
+    /// Every accepted conversation hears the new name and photo. A write that fails leaves it owed
+    /// (`profileAnnounceOwed`).
     func announceProfile(removed: Bool = false) async {
         guard let s = scope, let store = s.store else { return }
         s.profileAnnouncing += 1
@@ -184,14 +182,14 @@ extension MessagesEngine {
         guard marked != nil else { return oweProfileAnnounce(removed: removed, marked: false) }
         // Not for a newer announcement whose own marks failed meanwhile.
         if s.stored?.profileAnnounceOwed != nil, s.profileDebts == debts {
-            // Saved before any goes: the next run does not mark, and send, them all again.
+            // Saved before any goes, so the next run does not mark, and send, them all again.
             s.stored?.profileAnnounceOwed?.marked = true
             saveSession()
         }
         await queueProfileAnnounce(removed: removed)
     }
 
-    /// What an announcement still owes goes on where it stopped (`retryOwedWrites`).
+    /// Goes on where it stopped (`retryOwedWrites`).
     func resumeProfileAnnounce() async {
         guard let s = scope, let owed = s.stored?.profileAnnounceOwed, s.profileAnnouncing == 0 else { return }
         guard owed.marked else { return await announceProfile(removed: owed.removed) }
@@ -200,7 +198,7 @@ extension MessagesEngine {
         await queueProfileAnnounce(removed: owed.removed)
     }
 
-    /// The profile goes to every conversation marked as owing it (one that has it is skipped).
+    /// One that has it already is skipped.
     private func queueProfileAnnounce(removed: Bool) async {
         guard let s = scope, let store = s.store else { return }
         let debts = s.profileDebts
@@ -209,16 +207,15 @@ extension MessagesEngine {
         for c in (conversations ?? []).compactMap(ID16.init(uuidString:)) where await !sendProfileIfNeeded(c, removed: removed) { queued = false }
         guard s.live else { return }
         guard queued else { return oweProfileAnnounce(removed: removed, marked: true) }
-        // One that failed meanwhile (a photo's upload, a newer announcement) still owes. Photos
-        // still going up are not queued yet: the next pass looks again.
+        // One that failed meanwhile still owes. Photos still going up are not queued yet: the next
+        // pass looks again.
         if s.stored?.profileAnnounceOwed != nil, s.profileDebts == debts, !s.photoUploading, s.photoUploadQueue.isEmpty {
             s.stored?.profileAnnounceOwed = nil
             saveSession()
         }
     }
 
-    /// Notes what is left of an announcement, beside the session, and asks for a retry. An older
-    /// debt's removal and its missing marks stay owed with it.
+    /// Kept beside the session. An older debt's removal and its missing marks stay owed with it.
     func oweProfileAnnounce(removed: Bool, marked: Bool) {
         guard let s = scope, s.stored != nil else { return }
         let before = s.stored?.profileAnnounceOwed
@@ -230,20 +227,17 @@ extension MessagesEngine {
 
     // MARK: With the server (§9A "Writing")
 
-    /// The account key that opens and seals the profile: this device's, and only while it is the
-    /// key of the account's list as this device pinned it.
+    /// Only while this device's key is the key of the account's list as this device pinned it.
     func profileKey(_ account: ID16) -> AccountKey? {
         guard let key = ownAccountKey(account) else { return nil }
         if let pinned = trust[account]?.head.list.accountKey, pinned != key.publicKey { return nil }
         return key
     }
 
-    /// Reads the account's profile and settles it with this device's: a readable one is the
-    /// profile unless the person saved here; none (or one under a replaced key) takes this
-    /// device's, or asks for the name. A failure changes nothing; the next connect tries again.
-    /// Every connect reads it (an activation, a reconnect: a rename on another phone reaches this
-    /// one, review N9), at most every `messagesProfileRecheck`; `force`: the account's other
-    /// phone wrote it (a `profile` event, its own `profile` body), read now.
+    /// Settles the account's profile with this device's: a readable one wins unless the person
+    /// saved here; none (or one under a replaced key) takes this device's, or asks for the name. A
+    /// failure changes nothing. At most every `messagesProfileRecheck`; `force`: the account's
+    /// other phone wrote it, read now.
     func syncProfile(force: Bool = false) async {
         guard let s = scope else { return }
         guard !s.profileSyncing else {
@@ -264,7 +258,7 @@ extension MessagesEngine {
 
     private func syncProfileOnce() async {
         guard let s = scope else { return }
-        // A conflict, or a save made while a request was out, goes round again; three at most.
+        // A conflict, or a save made while a request was out, goes round again.
         for _ in 0..<3 {
             guard s.live, let session = s.stored, let token = s.token, let account = ID16(uuidString: session.accountID),
                   let key = profileKey(account)
@@ -352,8 +346,7 @@ extension MessagesEngine {
         }
     }
 
-    /// This account's name as its friends' phones show it (`ShownName`): what a mention of it
-    /// covers (docs/research/group-mentions-design.md §4.3).
+    /// As its friends' phones show it (`ShownName`): what a mention of it covers.
     var ownShownName: String? {
         guard let handle = own?.handle ?? session?.handle else { return ShownName.given(session?.profileName) }
         return ShownName.of(name: session?.profileName, handle: handle)
@@ -370,8 +363,8 @@ extension MessagesEngine {
         let rephotographed = stored.photo != ownPhoto()
         if rephotographed { storePhoto(stored.photo) }
         emitProfile()
-        // A new name restored is sent on (§9A "Writing"); a new photo was sent by the device
-        // that saved it, so this one only shows it.
+        // A new name restored is sent on (§9A "Writing"); a new photo was sent by the device that
+        // saved it.
         if renamed { await announceProfile() }
         if rephotographed { await publishAll() }
     }

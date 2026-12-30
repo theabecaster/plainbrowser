@@ -2,13 +2,9 @@ import Foundation
 import MessagesCore
 import PlainSQLite
 
-// Group mentions on this device (docs/research/group-mentions-design.md): what a received
-// message's ranges are worth here, stored with the text they count; and how a stored message's
-// mentions read today.
 
-/// What a received body says about mentions, read once outside the transaction.
+/// Read once outside the transaction.
 struct ReceivedMentions: Sendable {
-    /// The body's own `mention_ranges`, validated against its text.
     var supplied: [MentionRange]
     /// A `text` body's `mentions`: accounts an older sender pinged by `@handle`.
     var listed: [ID16]
@@ -28,10 +24,9 @@ struct ReceivedMentions: Sendable {
 }
 
 extension MessagesEngine {
-    /// The `mentions` column for a received text in a conversation: the one accepted set
-    /// (supplied ranges, then the old `@handle`s), each marked named when its words were the
-    /// person's name or `@username` as this phone knows them now. Nil in a DM, with no ranges, or
-    /// when the sender names itself only.
+    /// The `mentions` column for a received text: the one accepted set, each range marked named
+    /// when its words were the person's name or `@username` as this phone knows them now. Nil in a
+    /// DM, with no ranges, or when the sender names itself only.
     nonisolated static func storedMentions(
         _ received: ReceivedMentions, words: String?, sender: ID16, conversationRow: Int64, version: UInt64? = nil, in db: Database
     ) throws -> String? {
@@ -58,10 +53,9 @@ extension MessagesEngine {
         }, to: words, version: version)
     }
 
-    /// A stored message's mentions as they read now (design §3.4, §4.4 step 3): accounts that
-    /// were members when it was sent (at its `membership_version`) and still are, never its
-    /// author. A named range reads as the person's current name; another keeps its sent words,
-    /// styled and tappable as that person. Anyone else's range is left out: plain text.
+    /// A stored message's mentions as they read now: accounts that were members when it was sent
+    /// and still are, never its author. A named range reads as the person's current name; another
+    /// keeps its sent words, tappable. Anyone else's range is plain text.
     nonisolated static func mentionSpans(
         stored: String?, text: String?, author: Int64, conversationRow: Int64, version: Int64, in db: Database
     ) throws -> [MessageItem.Mention] {
@@ -69,8 +63,8 @@ extension MessagesEngine {
         guard !mentions.isEmpty,
               try db.int("SELECT 1 FROM conversation WHERE id = ? AND kind = 1", [conversationRow]) != nil
         else { return [] }
-        // An edit's ranges were checked at the edit's version: someone added since the message
-        // may be mentioned in its new words.
+        // An edit's ranges were checked at the edit's version: someone added since the message may
+        // be mentioned in its new words.
         let checkedAt = StoredMentions.version(stored).flatMap { Int64(exactly: $0) } ?? version
         var out = [MessageItem.Mention]()
         for m in mentions {
@@ -85,7 +79,7 @@ extension MessagesEngine {
                     """,
                 arguments: [conversationRow, checkedAt, checkedAt, conversationRow, m.range.account.uuidString]
             ), (r["id"] as Int64) != author, (r["was_member"] as Int64) == 1 || checkedAt == 0,
-            // Someone who left reads as the sent words, plain, with no tap (design §3.4).
+            // Someone who left reads as the sent words, plain, with no tap.
             (r["is_member"] as Int64) == 1
             else { continue }
             let current = m.named ? MentionDisplay.mentionName(r["shown"]) : nil

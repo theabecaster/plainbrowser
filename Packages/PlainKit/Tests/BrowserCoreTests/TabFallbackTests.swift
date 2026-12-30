@@ -2,8 +2,7 @@
 import Foundation
 import Testing
 
-/// The fallback tab (docs/state-rules.md, principle 1): the empty tab Plain makes where a list's
-/// last tab closed, which Reopen and arriving content may fill, until it is the user's.
+/// docs/state-rules.md, principle 1.
 @MainActor
 @Suite struct TabFallbackTests {
     let persistence = RecordingPersistence()
@@ -24,7 +23,6 @@ import Testing
         #expect(store.selectedTabID(in: window) == fallback)
         #expect(store.isFallback(fallback))
         #expect(store.tabs[fallback]?.url == nil)
-        // It is a tab like any other: written down, a card.
         #expect(persistence.lastSession?.windows[0].tabIDs == [fallback])
     }
 
@@ -68,8 +66,7 @@ import Testing
         #expect(store.fallbackTabIDs.isEmpty)
     }
 
-    /// Closing the last private tab leaves the private list with no tabs (owner, 2026-12-07): its
-    /// fallback is all it holds, so it counts none, while the regular list keeps its own.
+    /// Its fallback is all it holds, so the list counts none.
     @Test func theLastPrivateCloseLeavesNoPrivateTabs() {
         let store = makeStore()
         let window = store.windows[0].id
@@ -84,7 +81,6 @@ import Testing
         #expect(store.userTabCount(in: window, private: false) == 1)
     }
 
-    /// The same for the regular list beside private tabs: closing its last tab leaves no tabs.
     @Test func theLastRegularCloseLeavesNoTabsBesidePrivateOnes() {
         let store = makeStore()
         let window = store.windows[0].id
@@ -97,12 +93,11 @@ import Testing
         #expect(store.userTabCount(in: window, private: true) == 1)
     }
 
-    /// A fallback stops standing for "no tabs" once its list has another tab, or once it loads.
     @Test func aFallbackWithCompanyOrAPageIsATab() {
         let store = makeStore()
         let window = store.windows[0].id
         let fallback = store.openFallback(in: window, private: true)
-        // Behind it: a tab of its list that shows instead takes its place (PhantomTabTests).
+        // A tab of its list that shows instead takes its place (`PhantomTabTests`).
         let other = store.open(nil, inBackground: true, isPrivate: true)
         #expect(store.loneFallback(in: window, private: true) == nil)
         #expect(store.userTabCount(in: window, private: true) == 2)

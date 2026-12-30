@@ -37,7 +37,6 @@ import Testing
         let leftAt = now.addingTimeInterval(-5 * 3600)
         #expect(LaunchRules.onReturn(awayFrom: leftAt, now: now, showsPage: true, isOccupied: false) == .searchOverLastTab)
         #expect(LaunchRules.onReturn(awayFrom: leftAt, now: now, showsPage: false, isOccupied: false) == .search)
-        // The gallery, a sheet, the open field or a busy page: left alone.
         #expect(LaunchRules.onReturn(awayFrom: leftAt, now: now, showsPage: true, isOccupied: true) == nil)
     }
 }

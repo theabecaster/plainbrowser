@@ -2,11 +2,10 @@ import Foundation
 import Testing
 @testable import BrowserCore
 
-/// Post View's new sites (Reddit, Facebook, Threads, Spotify; 2026-12-08) and the builds already
-/// out: nothing an older build reads may stop decoding because of them.
+/// Nothing an older build reads may stop decoding because of the newer sites.
 @Suite struct PostViewCompatTests {
-    /// The tab frames store as the builds before 2026-12-08 read it: the four first platforms
-    /// only, decoded as one list.
+    /// The tab frames store as the oldest builds read it: the four first platforms only, decoded as
+    /// one list.
     private struct FirstBuildLink: Decodable {
         enum Platform: String, Decodable { case instagram, tiktok, youtube, x }
         enum Shape: String, Decodable { case post, reel, short }
@@ -47,14 +46,12 @@ import Testing
         // The whole list is what a first build could not read: one new platform fails it all.
         let all = try JSONEncoder().encode(entries)
         #expect(throws: DecodingError.self) { try JSONDecoder().decode([FirstBuildEntry].self, from: all) }
-        // Their key gets only what they know, and reads whole.
         let first = try JSONEncoder().encode(entries.filter(\.frame.isReadableByFirstBuilds))
         let read = try JSONDecoder().decode([FirstBuildEntry].self, from: first)
         #expect(read.map(\.frame.post.link.platform) == [.instagram, .x])
     }
 
-    /// This build reads a list element by element: a platform it does not know (a later build's)
-    /// drops that frame only; a frame saved before `scope` existed decodes.
+    /// A platform it does not know (a later build's) drops that frame only.
     @Test func aLaterPlatformCostsOnlyItsFrame() throws {
         let known = try entry("https://www.threads.com/@mosseri/post/C0j585AvsJq")
         var json = try #require(String(data: JSONEncoder().encode([known, known]), encoding: .utf8))
@@ -72,7 +69,7 @@ import Testing
     }
 
     /// A card on the wire is its address and words: every build reads the platform from the
-    /// address. A build that does not know a site's posts shows the site's card, as before.
+    /// address, and shows the site's card for a site whose posts it does not know.
     @Test func cardsOfNewSitesStayTheirSitesOnOlderReaders() throws {
         for address in [
             "https://www.reddit.com/r/space/comments/1bq1s8a/x/", "https://www.facebook.com/reel/1234567890123456",
@@ -80,9 +77,8 @@ import Testing
         ] {
             let url = try #require(URL(string: address))
             let link = try #require(SocialLink(url), "\(address)")
-            // A first build recognized none of these as posts: its card is the site's, by host.
+            // Its card is the site's, by host.
             #expect(!SavedPostFrame.firstPlatforms.contains(link.platform) && CardSite(url) != nil, "\(address)")
-            // This build: the post, in Post View, under the same site's mark.
             let newer = PostCard(url: url, platform: link.platform)
             #expect(FramedPost(newer) != nil && newer.site == CardSite(url), "\(address)")
         }

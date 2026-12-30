@@ -3,7 +3,6 @@
 import Foundation
 import Testing
 
-/// The Messages phase 0 proofs' pure parts (docs/research/messages-proofs.md).
 @Suite struct MessagesProofTests {
     @Test(arguments: [
         ("https://www.instagram.com/p/CUyGAcRJBLx/?igsh=abc", "instagram", "post", "CUyGAcRJBLx", "https://www.instagram.com/p/CUyGAcRJBLx/"),
@@ -66,7 +65,7 @@ import Testing
         #expect(EmbedMessage.parse(["kind": "tiktok", "type": "onStateChange", "value": 1, "ms": 5])
             == .player(platform: .tiktok, event: .stateChange, value: 1, ms: 5))
         #expect(EmbedMessage.parse(["kind": "youtube", "type": "navigate", "ms": 5]) == nil)
-        // TikTok's mute, volume, clock and error code; never from another platform, never a wild number.
+        // Never from another platform, never a wild number.
         #expect(EmbedMessage.parse(["kind": "tiktok", "type": "onMute", "value": 1, "ms": 5])
             == .player(platform: .tiktok, event: .mute, value: 1, ms: 5))
         #expect(EmbedMessage.parse(["kind": "tiktok", "type": "onCurrentTime", "value": 1500, "ms": 5])

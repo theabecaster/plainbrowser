@@ -1,14 +1,12 @@
-// Real page titles as the sites write them (checked against each site's title format, 2026-12),
-// with the short title a person would write for a narrow row: the page's own words, no site name
-// (the row's icon shows the site). `rules` is what `TitleShortener` gives today; a change to the
-// rules that moves a row must update it on purpose. docs/research/notes.md, "Short tab titles".
+// Real page titles as the sites write them, with the short title a person would write for a narrow
+// row (no site name: the row's icon shows the site). `rules` is what `TitleShortener` gives; a
+// change that moves a row must update it on purpose.
 enum TitleShortenerCorpus {
     struct Entry {
         let title: String
         let host: String
         /// What a person would write.
         let ideal: String
-        /// What the rules give (locked by `TitleShortenerTests`).
         let rules: String
         /// The page is the site's front page.
         var root = false

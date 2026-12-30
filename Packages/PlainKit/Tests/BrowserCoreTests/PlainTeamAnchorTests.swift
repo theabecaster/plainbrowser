@@ -2,16 +2,13 @@ import Foundation
 import Testing
 @testable import BrowserCore
 
-/// Production's Plain Team anchor (lead, 2026-12-16: Plain Team launches with production's
-/// `@plain.team`): set, and well-formed, so a build never ships Plain Team half made (an empty or
-/// mistyped value would make no account Plain Team, or the wrong one fail closed).
+/// An empty or mistyped value would make no account Plain Team, or the wrong one fail closed.
 struct PlainTeamAnchorTests {
     @Test func productionsAnchorIsSetAndWellFormed() throws {
         let anchor = try #require(FixedChoices.plainTeam(for: .prod), "production's account id and public key are set")
         #expect(FixedChoices.isWellFormed(anchor), "a lowercase UUID and a 43-character base64url Ed25519 key: \(anchor)")
     }
 
-    /// The check itself: the dev account's public values pass; anything else fails.
     @Test func theWellFormedCheck() {
         let good = FixedChoices.PlainTeamAnchor(accountID: "04690d1f-e400-47e4-a59d-0fbe29efcd14", accountKey: "yo9W4n0q0z4kdBOlSx0eZwzQRgOltCnEpRzoqhEJPLU")
         #expect(FixedChoices.isWellFormed(good))

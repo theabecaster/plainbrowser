@@ -21,16 +21,15 @@ import Testing
     }
 
     @Test func countSaysWhatIsHidden() {
-        // One plural key: without the catalog (package tests) 1 reads "1 tabs hidden"; the
-        // catalog words the one form ("1 tab hidden").
+        // Without the catalog (package tests) 1 reads "1 tabs hidden"; the catalog words the one
+        // form.
         let one = 1
         #expect(PrivateLockRules.hiddenTabs(one) == String(localized: "\(one) tabs hidden"))
         #expect(PrivateLockRules.hiddenTabs(3) == "3 tabs hidden")
     }
 
-    /// Private tabs from the last launch come back off screen, at the end of their window's
-    /// private list (the first window when theirs is gone), never into the regular list, and a
-    /// tab already open stays as it is.
+    /// At the end of their window's private list (the first window when theirs is gone), never into
+    /// the regular list.
     @MainActor @Test func restoredPrivateTabsJoinTheirWindowOffScreen() {
         let store = TabStore(session: .empty, now: { Date(timeIntervalSince1970: 0) })
         let window = store.windows[0].id

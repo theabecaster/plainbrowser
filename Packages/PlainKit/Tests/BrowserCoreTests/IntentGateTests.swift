@@ -75,7 +75,6 @@ import Testing
         #expect(currentStale == 0)
         #expect(currentWork.phase == .finished)
 
-        // A second finish on the same LateWork is a no-op (never double-opens).
         let duplicate = currentWork.finish(
             gate: gate,
             content: { currentContent += 1 },
@@ -131,7 +130,6 @@ import Testing
         #expect(paneChanges == 0)
         #expect(staleDrops == 1)
 
-        // Calling finish after timeout must not open content a second time.
         let spuriousFinish = work.finish(
             gate: gate,
             content: { contentOpens += 1 },
@@ -144,7 +142,6 @@ import Testing
         #expect(paneChanges == 0)
         #expect(staleDrops == 1)
 
-        // Late second answer resolves the held item in place without touching the pane.
         let resolved = work.finishLateAnswer { lateResolutions += 1 }
         #expect(resolved)
         #expect(work.phase == .finished)
@@ -179,19 +176,10 @@ import Testing
 
     // MARK: Property test driving production LateWork directly (M1)
 
-    /// Generates random interleavings of user pane requests (open Messages, close, pick section,
-    /// change width / Full Width) and deferred work (`LateWork`: links, posts, arrivals, drops,
-    /// queued commands, notifications, Passport) finishing out of order with normal answers, app
-    /// hand-offs, timeouts followed by late second answers, and duplicate spurious answers.
-    ///
-    /// Expected content opens, late resolutions, stale drops, and pane states are derived purely
-    /// from the generated input event stream (never from the callbacks). Production `IntentGate`
-    /// and `LateWork` are then driven with recording callbacks and checked against the oracle:
-    /// - Suppressing `content()` on stale tickets inside `LateWork` fails `openedCounts == expectedOpenedCounts`.
-    /// - Ignoring `generation` in `IntentGate.isCurrent` fails `shownPane == expectedPane` and
-    ///   `staleDrops == expectedStaleDrops`.
-    /// - Allowing a timeout + late second answer (or duplicate answer) to double-open fails
-    ///   `openedCounts == expectedOpenedCounts` and `lateResolvedCounts == expectedLateResolvedCounts`.
+    /// Random interleavings of user pane requests and deferred work (`LateWork`) that finishes out
+    /// of order, times out, answers late or answers twice. The expected result is computed from the
+    /// events alone, never from the callbacks, and compared with what `IntentGate` and `LateWork`
+    /// did.
     @Test func randomInterleavingsDriveLateWorkPreservePaneAndOpenAllContent() {
         var totalStaleDrops = 0
         var totalCurrentPaneChanges = 0
@@ -280,7 +268,6 @@ import Testing
                         }
                     case .timedOut:
                         totalTimeoutsWithLateAnswer += 1
-                        // Attempting finish() on a timed-out LateWork must be a no-op (no double-open).
                         let ignoredFinish = entry.work.finish(
                             gate: gate,
                             content: { openedCounts[id, default: 0] += 1 },
@@ -294,7 +281,6 @@ import Testing
                         }
                         #expect(resolved)
                     case .finished:
-                        // Spurious duplicate answer after completion must neither double-open nor resolve again.
                         totalDuplicateAnswers += 1
                         let ignoredFinish = entry.work.finish(
                             gate: gate,
@@ -437,7 +423,6 @@ import Testing
             }
         }
 
-        // Drain all remaining pending and timed-out items so every non-app work resolves.
         while !pendingIDs.isEmpty {
             let idx = Int.random(in: 0..<pendingIDs.count, using: &rng)
             let id = pendingIDs.remove(at: idx)
@@ -451,8 +436,6 @@ import Testing
         return events
     }
 
-    /// Independent reference model computed solely from the generated `events` (no `IntentGate` or
-    /// `LateWork` calls).
     private static func computeOracle(for events: [Event]) -> OracleResult {
         enum Lifecycle { case pending, timedOut, finished }
         var pane = PaneState(open: false, section: .reader, width: .narrow, fullWidth: false)
@@ -527,10 +510,8 @@ import Testing
     private static func paneEffect(of kind: WorkKind, on pane: PaneState) -> PaneState {
         switch kind {
         case .link, .arrival, .drop, .command:
-            // Gives the page its room: hides Messages surface / leaves Full Width.
             PaneState(open: false, section: pane.section, width: pane.width, fullWidth: false)
         case .post:
-            // Gives the post's page its room: leaves Full Width and narrows Messages pane.
             pane.open && pane.section == .messages
                 ? PaneState(open: true, section: .messages, width: .narrow, fullWidth: false)
                 : pane
@@ -540,7 +521,7 @@ import Testing
         }
     }
 
-    /// Deterministic 64-bit PRNG so property test runs are reproducible across platforms.
+    /// Deterministic, so a failing run can be repeated.
     private struct SplitMix64: RandomNumberGenerator {
         private var state: UInt64
 

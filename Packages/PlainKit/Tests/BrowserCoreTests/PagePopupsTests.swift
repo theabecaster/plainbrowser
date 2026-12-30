@@ -1,8 +1,7 @@
 import BrowserCore
 import Testing
 
-/// Pop-ups a page opens without a tap (docs/state-rules.md, "Toasts"): what happens to each, and
-/// when the notice says so.
+/// docs/state-rules.md, "Toasts".
 @Suite struct PagePopupsTests {
     private let now = ContinuousClock.now
 
@@ -74,7 +73,6 @@ import Testing
     }
 
     @Test func theCapsStaySmall() {
-        // A sign-in or a payment needs one; no allow buys a stream of tabs.
         #expect((1...5).contains(FixedChoices.popupsOpenedPerPage))
         #expect(FixedChoices.popupsNeedATap)
     }

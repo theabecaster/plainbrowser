@@ -2,9 +2,7 @@
 import Foundation
 import Testing
 
-/// Close Other Tabs (docs/state-rules.md, "Closing a tab"; tab model F16): the rest of the tab's
-/// own list goes as one batch, its split partner and pinned tabs stay, and nothing of the other
-/// mode, another profile or another window is touched.
+/// docs/state-rules.md, "Closing a tab".
 @MainActor
 @Suite struct CloseOtherTabsTests {
     let clock = TestClock()
@@ -27,7 +25,6 @@ import Testing
         #expect(store.tabs(in: window).map(\.id) == [ids[1]])
         #expect(store.recentlyClosed.count == batches + 1, "one batch")
         #expect(store.recentlyClosed.last?.tabs.count == 3)
-        // d was on screen: the kept tab takes the window.
         #expect(store.windows[0].panes == [ids[1]])
         #expect(Set(store.reopenLastClosed()) == [ids[0], ids[2], ids[3]])
         #expect(store.tabs(in: window).map(\.id) == ids, "back in their places")
@@ -39,7 +36,6 @@ import Testing
         store.select(ids[2])
         store.closeOtherTabs(keeping: ids[2])
         #expect(store.windows[0].panes == [ids[2]])
-        // Off screen: from a card while c shows, the shown tab closes and the kept one shows.
         let d = store.open(url("d"))
         store.closeOtherTabs(keeping: ids[2])
         #expect(store.tabs[d] == nil)
@@ -60,7 +56,7 @@ import Testing
         #expect(store.otherTabs(closedByCloseOthersOn: a) == [b])
         store.closeOtherTabs(keeping: a)
         #expect(store.tabs[w] != nil && store.tabs[p1] != nil && store.tabs[p2] != nil)
-        // Private: only private tabs, and it leaves no batch (private never comes back).
+        // Private never comes back, so it leaves no batch.
         let batches = store.recentlyClosed.count
         #expect(store.otherTabs(closedByCloseOthersOn: p2) == [p1])
         store.closeOtherTabs(keeping: p2)
@@ -118,7 +114,6 @@ import Testing
         let store = makeStore()
         let ids = ["a", "b", "c"].map { store.open(url($0)) }
         let named = store.otherTabs(closedByCloseOthersOn: ids[0])
-        // A tab opened while the question was up is not one the user agreed to close.
         let late = store.open(url("late"))
         store.closeOtherTabs(keeping: ids[0], confirmed: named)
         #expect(store.tabs[ids[1]] == nil && store.tabs[ids[2]] == nil)

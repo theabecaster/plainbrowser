@@ -2,10 +2,9 @@ import Foundation
 import Testing
 @testable import BrowserCore
 
-/// Facebook's and Threads' refusals look like a post to the embed's own signs; their documents
-/// do not (`EmbedDocumentCheck`). The pieces below are cut from the real documents of
-/// 2026-12-08 (a public video, a video Facebook would not show, a public thread, a thread that
-/// is gone), in English and in Spanish.
+/// Facebook's and Threads' refusals look like a post to the embed's own signs; their documents do
+/// not. The pieces below are cut from real documents (a public video, a refused one, a public
+/// thread, a deleted one), in English and in Spanish.
 @Suite struct EmbedDocumentCheckTests {
     private func link(_ address: String) throws -> SocialLink {
         try #require(SocialLink(URL(string: address)!))
@@ -56,8 +55,8 @@ import Testing
         #expect(!follows("https://www.reddit.com/x", .reddit))
     }
 
-    /// A document of another shape (the platform changed it, a consent page) shows the post:
-    /// the embed's own signs decide, never a wall for a playable post.
+    /// An unknown document (a changed page, a consent page) shows the post: never a wall for a
+    /// playable post.
     @Test func anUnknownDocumentShowsThePost() {
         for document in ["", "<html><body>Something else</body></html>"] {
             #expect(EmbedDocumentCheck.showsPost(document, on: .facebook))
@@ -83,15 +82,12 @@ import Testing
         var gone = try page("https://www.threads.com/@mosseri/post/C8QWTWWxKQH")
         gone.note(.frameLoad(ms: 300))
         gone.note(.measure(height: 240, ms: 400))
-        // The measure wait ends while the document is still read: not a fallback by itself.
         gone.noteMeasureWaitEnded()
         #expect(gone.phase == .loading)
         gone.noteDocument(showsPost: false)
         #expect(gone.phase == .unavailable)
     }
 
-    /// Facebook's landscape video keeps 16:9 at full width on Plain's ground; a reel fills the
-    /// frame as a player does.
     @Test func aFacebookVideoKeepsItsShape() throws {
         let video = EmbedHostPage(try link("https://www.facebook.com/watch/?v=10153231379946729"))
         #expect(!video.fillsFrame)

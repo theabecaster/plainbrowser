@@ -2,8 +2,8 @@ import BrowserCore
 import Foundation
 import Testing
 
-/// Reporting a summary: the query rule, the URL rule and the body, against the fixture the
-/// server's Go tests read too (docs/messages-fixtures/ai-reports.json).
+/// The query rule, the URL rule and the body, against the fixture the server's Go tests read too
+/// (docs/messages-fixtures/ai-reports.json).
 @Suite struct AIReportTests {
     private static let repo = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -40,8 +40,7 @@ import Testing
         }
     }
 
-    /// Every cut ends on a character: dropping the "…" leaves a prefix of the trimmed query's
-    /// characters, never a split scalar or cluster.
+    /// Never a split scalar or cluster.
     @Test func cutNeverSplitsACharacter() {
         let pieces = ["a", "é", "中", "😀", "🇫🇷", "👨‍👩‍👧", "e\u{301}", "🏳️‍🌈", "ﷺ"]
         for length in 500...530 {
@@ -106,7 +105,6 @@ import Testing
             return
         }
         #expect(copy == String(repeating: "a", count: 509) + "…")
-        // Citation order, the URL rule, at most five; the skipped one was never cited.
         #expect(sent == ["https://s7.example/p", "https://s6.example/p", "https://s5.example/p", "https://s4.example/p", "https://s3.example/p"])
     }
 

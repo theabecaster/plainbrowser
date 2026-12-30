@@ -2,8 +2,7 @@ import BrowserCore
 import Foundation
 import Testing
 
-/// What each platform's saved page gives a card (docs/research/post-previews.md). The pages are
-/// the heads Plain's card fetch got on 2026-12-07, cut to their meta tags, signed picture links
+/// The pages are the heads Plain's card fetch got, cut to their meta tags, signed picture links
 /// shortened. No request leaves here.
 @Suite struct PostPreviewTests {
     static func fixture(_ name: String) throws -> String {
@@ -37,8 +36,7 @@ import Testing
         #expect(!card.isFallback)
     }
 
-    /// Instagram's share links (`/share/reel/…`) answer with the post's page: the card is the
-    /// post's, by the page's own `og:url` on the same site.
+    /// The card is the post's, by the page's own `og:url` on the same site.
     @Test func instagramShareLinkIsThePostItLeadsTo() throws {
         let (card, _) = try Self.card("https://www.instagram.com/share/reel/BAJfQmVdTz", page: "instagram-reel.html")
         #expect(card.platform == .instagram)
@@ -51,7 +49,6 @@ import Testing
         #expect(SocialLink(URL(string: "https://www.instagram.com/nasa/reel/DDmBy_zRria/")!)?.id == "DDmBy_zRria")
     }
 
-    /// A page of another site that says its address is an Instagram post gets no Instagram mark.
     @Test func aPageCannotClaimAnotherSitesPost() throws {
         let (card, _) = try Self.card("https://example.com/share/reel/x", page: "instagram-reel.html")
         #expect(card.platform == nil && card.site == nil)
@@ -71,8 +68,7 @@ import Testing
         let story = try Self.card("https://www.instagram.com/stories/natgeo/", page: "instagram-story.html").card
         #expect(story.site?.key == .instagram && story.title?.hasPrefix("Watch this story by National Geographic") == true)
 
-        // Private, removed or asking for a login: the page is Instagram's shell, and the card
-        // says only what the address does.
+        // Private, removed or asking for a login: the page is Instagram's shell.
         let gone = try Self.card("https://www.instagram.com/p/CPrivate000/", page: "instagram-unavailable.html").card
         #expect(gone.isFallback && gone.platform == .instagram && gone.fallbackTitle == "Instagram post")
         let reel = PostCard(url: URL(string: "https://www.instagram.com/reel/DDmBy_zRria/")!, platform: .instagram)
@@ -84,7 +80,6 @@ import Testing
         #expect(card.platform == .tiktok && card.handle == "nba" && card.isVideo)
         // "TikTok - Make Your Day" is the site's slogan, not the video's title.
         #expect(card.title == nil && card.caption == nil && card.isFallback)
-        // A short link is the video it leads to.
         let short = try Self.card(
             "https://vm.tiktok.com/ZMabc123/", page: "tiktok-video.html", final: "https://www.tiktok.com/@nba/video/7255379108241198378?_r=1"
         ).card
@@ -131,7 +126,6 @@ import Testing
     @Test func facebookAndThreads() throws {
         let page = try Self.card("https://www.facebook.com/NASA/", page: "facebook-page.html").card
         #expect(page.site?.key == .facebook && page.title == "NASA - National Aeronautics and Space Administration")
-        // A video's address answers with the login page: none of it goes on the card.
         let login = try Self.card(
             "https://www.facebook.com/NASA/videos/10155497958441772/", page: "facebook-login.html",
             final: "https://m.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2FNASA%2Fvideos%2F10155497958441772%2F"
@@ -190,8 +184,6 @@ import Testing
         #expect(CardRead.isWall(original: article, final: article, tags: ["og:url": "https://blog.example.com/login"]))
     }
 
-    /// A known site's link that ends on another site keeps its mark and address, and takes
-    /// nothing from that page.
     @Test func anotherSitesPageIsNotReadUnderAKnownSitesMark() throws {
         let out = try Self.card("https://l.facebook.com/l.php?u=https%3A%2F%2Farstechnica.com%2F", page: "article.html", final: "https://arstechnica.com/").card
         #expect(out.site?.key == .facebook && out.isFallback && out.authorName == nil)

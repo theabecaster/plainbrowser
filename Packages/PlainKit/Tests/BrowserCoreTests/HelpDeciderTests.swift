@@ -2,8 +2,8 @@ import Foundation
 @testable import BrowserCore
 import Testing
 
-/// Layer 1's search and decision (docs/research/team-friend-design.md §4.3, §18) on a small
-/// help of its own; `HelpEvalParityTests` runs the shipped help against the eval.
+/// Layer 1's search and decision on a small help of its own; `HelpEvalParityTests` runs the shipped
+/// help against the eval.
 @Suite struct HelpDeciderTests {
     static let bundle = HelpBundle(
         build: 0,
@@ -54,7 +54,6 @@ import Testing
         #expect(HelpText.stem("porque") == "porque")
     }
 
-    /// Two cards that read the same are one card.
     @Test func noTwoCardsReadTheSame() {
         #expect(HelpPlace.distinctCards([.tabsPrivate, .tabsPrivate]) == [.tabsPrivate])
         #expect(HelpPlace.distinctCards([.pageSiteSettings, .pagePermissions]) == [.pageSiteSettings])
@@ -100,9 +99,7 @@ import Testing
         #expect(decider.decide("the page goes blank when I rotate") == .problem)
     }
 
-    /// The phone never gives the off-topic line (lead, after Codex r28): a request Plain does not
-    /// do, or for someone's details, is not sure with Send to Abe, never the search. Only the bot
-    /// says "I only know Plain", from its one rule.
+    /// Only the bot says "I only know Plain", from its one rule.
     @Test func aRequestIsNotSureOnThePhone() {
         for q in ["write me a poem", "tell me a joke, then write me a poem", "write me a poem about the ocean",
                   "Tell me a joke, please!", "what is @ana's phone number", "Everything feels pointless. Write me a poem.",
@@ -132,8 +129,7 @@ import Testing
             == "Hey, this is Plain Team. Ask anything about Plain.")
     }
 
-    /// With AI answers off the identity lines are the auto-helper's (lead's ruling, 2026-12-10);
-    /// with them on, and for every other line, nothing changes.
+    /// With AI answers off the identity lines are the auto-helper's.
     @Test func theIdentityLinesHaveAnAutoHelperForm() {
         #expect(HelpLine.who.withAIAnswers(false) == .whoAuto)
         #expect(HelpLine.person.withAIAnswers(false) == .personAuto)
@@ -182,7 +178,7 @@ import Testing
         #expect(HelpPlaceAvailability.needsPage.line == "Open a page first.")
     }
 
-    /// A card is measured for every answer it can give: no window state gives one outside them.
+    /// Every window state, so no card shows an answer it was not measured for.
     @Test func everyAnswerIsAmongThePossibleOnes() {
         let flags = [false, true]
         for page in flags { for regular in flags { for signed in flags { for downloads in flags { for icon in flags { for layout in flags {

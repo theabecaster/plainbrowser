@@ -1,7 +1,6 @@
 @testable import BrowserCore
 import Testing
 
-/// The size and bitrate a long video is sent at (media-send-feel, part B).
 struct VideoFitTests {
     @Test func whateverIsPlannedFitsTheLimit() throws {
         for seconds in stride(from: 5.0, through: 815, by: 10) {
@@ -23,7 +22,6 @@ struct VideoFitTests {
     }
 
     @Test func onlyAVideoNoSizeFitsIsRefused() {
-        // Where it ends: a little over 13 and a half minutes.
         #expect(VideoFit.plan(seconds: 815) != nil)
         #expect(VideoFit.plan(seconds: 816) == nil)
         let hour = 3600.0
@@ -32,7 +30,6 @@ struct VideoFitTests {
         #expect(VideoFit.canSend(seconds: 600, bytes: 2_000_000_000))
         // Small enough already: never refused for its length.
         #expect(VideoFit.canSend(seconds: hour, bytes: 60_000_000))
-        // A length nobody could read is not a reason either.
         #expect(VideoFit.canSend(seconds: nil, bytes: 2_000_000_000))
     }
 }

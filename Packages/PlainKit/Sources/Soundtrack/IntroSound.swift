@@ -1,24 +1,21 @@
 import BrowserCore
 import Foundation
 
-/// The music button's choice, for the music and the haptic music together: one for onboarding, every
-/// update intro and Passport, held for the app's session only and never saved.
+/// The music button's choice, for the music and the haptic music together: held for the app's session
+/// only and never saved.
 public enum SoundtrackMusic: String, Sendable, Equatable {
     /// Heard, also over audio another app is reported to play.
     case on
-    /// Neither heard nor felt.
     case off
 }
 
-/// What an intro sounds, feels and shows right now. `decide` is the only place that says so: the music,
-/// the haptic music, the opening's taps and the music button read its answer and keep no state of their
-/// own about it.
+/// What an intro sounds, feels and shows right now. `decide` is the only place that says so: the
+/// music, the haptic music, the opening's taps and the music button keep no state of their own about
+/// it.
 public struct IntroSound: Sendable, Equatable {
     public enum Sound: Sendable, Equatable {
-        /// The music does not run.
         case none
-        /// It runs on at no level and comes back where it is (Off, or an alert over Plain). Never started for
-        /// Off.
+        /// It runs on at no level and comes back where it is. Never started for Off.
         case faded
         case playing
     }
@@ -29,14 +26,12 @@ public struct IntroSound: Sendable, Equatable {
         case volumeOff
     }
 
-    /// Why the haptic music is not felt, and unless it is `volume` or `resting`, why the music is
-    /// not heard.
+    /// Why the haptic music is not felt, and unless it is `volume` or `resting`, why the music is not
+    /// heard.
     public enum Reason: String, Sendable {
         /// A page, a chat's video, Listen to Page or dictation has the sound.
         case pageAudio
-        /// A call, Siri, an alarm.
         case interrupted
-        /// The audio engine or a file failed.
         case failed
         /// iOS reports that another app plays.
         case otherAudio
@@ -67,7 +62,7 @@ public struct IntroSound: Sendable, Equatable {
         }
     }
 
-    /// Everything the answer is made from, each as it was last read. None outlives its cause.
+    /// None outlives its cause.
     struct Readings: Sendable, Equatable {
         enum OtherAudio: Sendable, Equatable {
             case none
@@ -86,7 +81,7 @@ public struct IntroSound: Sendable, Equatable {
         var call = false
         var failed = false
         var otherAudio = OtherAudio.none
-        /// The user's choice in this session; nil until the button is tapped.
+        /// Nil until the button is tapped.
         var choice: SoundtrackMusic?
         /// Headphones were pulled: Off until the button is tapped, so nothing jumps to the speaker.
         var unplugged = false

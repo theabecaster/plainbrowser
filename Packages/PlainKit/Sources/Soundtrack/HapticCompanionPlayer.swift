@@ -14,8 +14,7 @@ enum HapticOutputReport: Sendable, Equatable {
     case stopped(Int)
 }
 
-/// What plays the patterns: the Taptic Engine, or a recorder (tests, the simulator). Made and
-/// used only on the player's queue.
+/// The Taptic Engine, or a recorder (tests, the simulator). Made and used only on the player's queue.
 protocol HapticOutput: AnyObject {
     func startEngine(generation: Int, report: @escaping @Sendable (HapticOutputReport) -> Void)
     /// Starts the pattern at its time and stops the one before it at the same instant.
@@ -28,13 +27,11 @@ protocol HapticOutput: AnyObject {
     func stopEngine()
 }
 
-/// Where the companion plays.
 struct HapticBackend: Sendable {
     /// Asked once, on the player's queue.
     var supportsHaptics: @Sendable () -> Bool
     var make: @Sendable () -> any HapticOutput
 
-    /// The Taptic Engine. `log`: every call.
     static func engine(log: (@Sendable (String) -> Void)? = nil) -> HapticBackend {
         #if os(iOS)
         HapticBackend(
@@ -46,7 +43,6 @@ struct HapticBackend: Sendable {
         #endif
     }
 
-    /// No engine: every command is kept (tests, UI tests in the simulator).
     static func recording(_ recording: HapticRecording) -> HapticBackend {
         HapticBackend(supportsHaptics: { true }, make: { RecordingHapticOutput(recording: recording) })
     }
@@ -136,8 +132,7 @@ enum HapticClock {
     /// One reading of the engine's clock between two of the host clock, all in seconds.
     typealias Sample = (before: Double, engine: Double, after: Double)
 
-    /// Engine time minus host time, from the sample whose two host readings are closest (the
-    /// one least disturbed), taking the engine's reading as the middle of them.
+    /// Engine time minus host time, from the sample whose two host readings are closest.
     static func offset(_ samples: [Sample]) -> Double? {
         guard let best = samples.min(by: { $0.after - $0.before < $1.after - $1.before }) else { return nil }
         return best.engine - (best.before + best.after) / 2
@@ -145,8 +140,8 @@ enum HapticClock {
 }
 
 #if os(iOS)
-/// The Taptic Engine: one `CHHapticEngine`, haptics only, and one pattern player at a time. Nothing
-/// here leaves the player's queue; the engine's handlers only send a report.
+/// One `CHHapticEngine`, haptics only, and one pattern player at a time. Nothing here leaves the
+/// player's queue; the engine's handlers only send a report.
 final class CoreHapticsOutput: HapticOutput {
     private let log: (@Sendable (String) -> Void)?
     private var engine: CHHapticEngine?
@@ -196,7 +191,6 @@ final class CoreHapticsOutput: HapticOutput {
         }
     }
 
-    /// Engine time minus host time, read now: three samples, the tightest kept.
     private func clockOffset(_ engine: CHHapticEngine) -> Double {
         var samples: [HapticClock.Sample] = []
         for _ in 0..<3 {
@@ -215,12 +209,12 @@ final class CoreHapticsOutput: HapticOutput {
             // A late swap a moment ago still keeps its room.
             var pattern = HapticPattern(touches: segment.pattern.touches.filter { start + $0.time >= clearUntil }, level: segment.pattern.level)
             var new = try pattern.touches.isEmpty ? nil : engine.makeAdvancedPlayer(with: pattern.coreHapticsPattern())
-            // Read just before it is submitted. If its moment has passed (this queue was held up), what
-            // is late is dropped and the rest keeps its time.
+            // Read just before it is submitted. If its moment has passed, what is late is dropped and the rest
+            // keeps its time.
             let late = engine.currentTime - start
             if late > 0 {
-                // The old pattern played on past the planned swap, and its last touches are not in the
-                // rules' history: new touches keep a pluck's length clear of now.
+                // The old pattern played on past the planned swap, and its last touches are not in the rules'
+                // history.
                 clearUntil = start + late + FixedChoices.introHapticsMaxContinuous
                 pattern = HapticPattern(touches: pattern.touches.filter { start + $0.time >= clearUntil }, level: pattern.level).dropping(before: late)
                 start += late
@@ -313,10 +307,9 @@ final class CoreHapticsOutput: HapticOutput {
 #endif
 
 /// Owns the haptic engine and the companion's rules, on its own serial queue: no Core Haptics call
-/// ever runs on the main thread. It handles messages in the order sent.
+/// ever runs on the main thread.
 actor HapticCompanionPlayer {
     enum Message: Sendable {
-        /// Find out whether this device can play (the hardware, the score), ahead of a run.
         case prepare
         case event(HapticCompanionRules.Event)
         case report(HapticOutputReport)
@@ -344,7 +337,6 @@ actor HapticCompanionPlayer {
         self.inbox = inbox
     }
 
-    /// Handles messages until the stream ends, then lets the engine go.
     func run(_ messages: AsyncStream<Message>) async {
         defer { output?.stopEngine() }
         for await message in messages {
@@ -366,7 +358,6 @@ actor HapticCompanionPlayer {
         }
     }
 
-    /// Once: is there a Taptic Engine, and can the notes be read. With neither, nothing else is made.
     private func check() {
         guard !checked else { return }
         checked = true

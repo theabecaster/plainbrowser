@@ -1,12 +1,11 @@
 import Darwin
 import Foundation
 
-/// The music's clock, for anything that follows it. Beat 0 is the first downbeat. Times are **render
-/// times**: when a beat's samples leave the app. They are heard `outputLatency` later; a follower that
-/// wants to land with the sound heard adds it.
+/// The music's clock. Beat 0 is the first downbeat. Times are **render times**: a beat is heard
+/// `outputLatency` later; a follower that wants to land with the sound heard adds it.
 public struct SoundtrackTimeline: Sendable, Equatable {
-    /// Grows with every start of the transport. A restart (back from the background, a new route) is a new
-    /// timeline from bar 1, never a continuation.
+    /// Grows with every start of the transport. A restart is a new timeline from bar 1, never a
+    /// continuation.
     public var generation: Int
     /// The host time (`mach_absolute_time` ticks) of beat 0.
     public var beatZeroHostTime: UInt64
@@ -73,8 +72,8 @@ enum SoundtrackMath {
         return x * x * (3 - 2 * x)
     }
 
-    /// An equal-power fade from `from` to `to` at progress `t` (0 to 1): a rise follows a sine, so it is
-    /// heard early; a fall follows a cosine, so it leaves gently and is gone at the end. Never a step.
+    /// An equal-power fade at progress `t` (0 to 1): a rise follows a sine, so it is heard early; a fall
+    /// follows a cosine, so it leaves gently.
     static func equalPower(from: Double, to: Double, _ t: Double) -> Double {
         let x = min(1, max(0, t))
         if to >= from { return from + (to - from) * sin(x * .pi / 2) }
@@ -82,7 +81,6 @@ enum SoundtrackMath {
     }
 }
 
-/// A level moving from one value to another over a stretch of the music clock.
 struct SoundtrackRamp: Sendable, Equatable {
     /// A scene's mix moves on a smoothstep; a fade (in, out, a mute, a return) on an equal-power curve.
     enum Curve: Sendable, Equatable { case smooth, equalPower }

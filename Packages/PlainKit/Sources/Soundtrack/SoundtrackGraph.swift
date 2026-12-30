@@ -1,12 +1,10 @@
 import AVFAudio
 import Foundation
 
-/// The audio: one engine, a player per stem and four one-shot voices, all started on the same sample so
-/// their player times are one clock (the music clock: 48 kHz frames, frame 0 = beat 0).
-/// `SoundtrackPlayer` drives it in real time and the tests drive it offline. Not thread-safe: one owner,
+/// The audio: one engine, a player per stem and four one-shot voices, all started on the same sample
+/// so their player times are one clock (48 kHz frames, frame 0 = beat 0). Not thread-safe: one owner,
 /// one queue.
 final class SoundtrackGraph {
-    /// What a stem plays, over and over.
     enum Source {
         /// The loop inside a file: streamed from disk, never whole in memory.
         case file(AVAudioFile, start: AVAudioFramePosition, frames: AVAudioFrameCount)
@@ -50,7 +48,6 @@ final class SoundtrackGraph {
     private var accentLevel = SoundtrackRamp(1)
     private var duck = SoundtrackRamp(1)
     private var cut = SoundtrackRamp(1)
-    /// The music glyph: off fades the sound out, the players running on.
     private var mute = SoundtrackRamp(1)
     /// VoiceOver: the music sits under speech (`FixedChoices.soundtrackVoiceOverLevel`).
     private var speech = SoundtrackRamp(1)
@@ -116,9 +113,8 @@ final class SoundtrackGraph {
         #endif
     }
 
-    /// Starts the engine and every player on one sample: `lead` seconds after the engine is running and the
-    /// loops are queued, or (offline, nil) at the first rendered frame. Returns that moment's host time:
-    /// beat 0. Two passes of each loop are queued; each one taken queues one more.
+    /// Starts the engine and every player on one sample, `lead` seconds after the loops are queued, or
+    /// (offline, nil) at the first rendered frame. Returns that moment's host time: beat 0.
     @discardableResult
     func start(lead: Double?) throws -> UInt64 {
         applyLevels(at: 0)
@@ -170,9 +166,9 @@ final class SoundtrackGraph {
         voiceStarts[voice.rawValue] = frame
     }
 
-    /// Silences the stingers for good (an ending): a ringing one fades over `frames`; one that has not
-    /// started is taken off its player, because a player that starts to sound after its volume changed plays
-    /// its first few milliseconds at the old volume.
+    /// A ringing stinger fades over `frames`; one that has not started is taken off its player, because a
+    /// player that starts to sound after its volume changed plays its first few milliseconds at the old
+    /// volume.
     func clearStingers(at frame: Int64, over frames: Int64) {
         stingerLevel.move(to: 0, at: frame, over: frames)
         for voice in [Voice.stingerA, .stingerB] where voiceStarts[voice.rawValue] > frame {
@@ -245,7 +241,6 @@ final class SoundtrackGraph {
 
     // MARK: Loading
 
-    /// Opens each stem's file (nothing is decoded yet).
     static func sources(for score: SoundtrackScore, in directory: URL) throws -> [Source] {
         try score.stems.map { stem in
             let file = try AVAudioFile(forReading: directory.appending(path: stem.file))
@@ -255,7 +250,6 @@ final class SoundtrackGraph {
         }
     }
 
-    /// Decodes the one-shots (about 1 MB in all).
     static func clips(for score: SoundtrackScore, in directory: URL) throws -> [String: AVAudioPCMBuffer] {
         var clips: [String: AVAudioPCMBuffer] = [:]
         for clip in score.oneShots {

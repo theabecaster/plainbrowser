@@ -1,10 +1,8 @@
 import BrowserCore
 import Foundation
 
-/// What the music plays for a screen. A cue names a scene: a mix of the five stems, which always play in
-/// sync.
+/// A cue names a scene: a mix of the five stems, which always play in sync.
 public enum SoundtrackCue: Sendable, Hashable {
-    /// The first-run intro's steps: the band grows as the sun climbs.
     case splash, promise, inside, icon, blocking, browseForMe, defaultBrowser
     /// Messages: its step and Passport's offer, typing a handle, the print.
     case messages, passportHandle, passportPrint
@@ -28,9 +26,8 @@ public enum SoundtrackCue: Sendable, Hashable {
         }
     }
 
-    /// The rung (1 to 5) of an update intro's slide: the first slide is always the lowest and the last the
-    /// highest, the ones between spread evenly; past five slides neighbors share a rung. One slide alone
-    /// plays rung 4.
+    /// The rung (1 to 5) of an update intro's slide: the first is always the lowest and the last the
+    /// highest; past five slides neighbors share a rung. One slide alone plays rung 4.
     public static func updateRung(slide: Int, of count: Int) -> Int {
         guard count > 1 else { return 4 }
         let position = Double(min(max(slide, 0), count - 1)) / Double(count - 1)
@@ -38,8 +35,8 @@ public enum SoundtrackCue: Sendable, Hashable {
     }
 }
 
-/// The manifest the render script writes beside the clips (scripts/soundtrack.swift): the grid, the files
-/// and each scene's stem volumes. The same file holds every note, which only the haptics read.
+/// The manifest scripts/soundtrack.swift writes beside the clips: the grid, the files, each scene's
+/// stem volumes, and every note, which only the haptics read.
 struct SoundtrackScore: Decodable, Sendable {
     struct Stem: Decodable, Sendable {
         var name: String
@@ -72,7 +69,6 @@ struct SoundtrackScore: Decodable, Sendable {
 
     static func load(from directory: URL) throws -> SoundtrackScore {
         let score = try JSONDecoder().decode(SoundtrackScore.self, from: Data(contentsOf: directory.appending(path: "score.json")))
-        // The engine's math needs these; a manifest without them is unusable.
         guard score.version == 1, score.beatFrames > 0, score.beatFrames % 2 == 0, score.loopFrames == score.loopBeats * score.beatFrames,
               !score.stems.isEmpty, score.scenes.values.allSatisfy({ $0.count == score.stems.count }),
               score.stingers.allSatisfy({ name in score.oneShots.contains { $0.name == name } })

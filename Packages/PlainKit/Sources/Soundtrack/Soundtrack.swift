@@ -6,11 +6,9 @@ import PerfSignposts
 import UIKit
 #endif
 
-/// The intro's background music: a quiet bossa loop played by five stems in sync. A screen begins a run,
-/// moves it to a cue on each slide and ends it; the UI never waits for the music. This is only the main
-/// actor's face of it; everything audible happens off the main thread (`SoundtrackPlayer`).
-///
-/// Nothing here runs unless a screen with music shows: `shared` is made on first use.
+/// The intro's background music. A screen begins a run, moves it to a cue on each slide and ends it;
+/// the UI never waits for the music. This is only the main actor's face of it; everything audible
+/// happens off the main thread (`SoundtrackPlayer`).
 @MainActor
 @Observable
 public final class Soundtrack {
@@ -19,8 +17,7 @@ public final class Soundtrack {
     /// Off, running with no sound (UI tests), or on.
     public enum Mode: Sendable { case off, silent, on }
 
-    /// What an intro sounds, feels and shows now. The ringer does not matter: the session is `.playback`,
-    /// mixed with others.
+    /// The ringer does not matter: the session is `.playback`, mixed with others.
     public private(set) var sound = IntroSound() {
         didSet { if sound != oldValue { onSoundChange?(sound) } }
     }
@@ -48,9 +45,8 @@ public final class Soundtrack {
     @ObservationIgnored private var nextRun = 0
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
 
-    /// - Parameter mode: nil reads it from the launch: off when `FixedChoices.soundtrackEnabled` is false and
-    ///   in isolated test runs, unless `-PlainSoundtrack silent` asks for the whole engine with its output at
-    ///   zero.
+    /// - Parameter mode: nil reads it from the launch: off in isolated test runs, unless
+    ///   `-PlainSoundtrack silent` asks for the whole engine with its output at zero.
     public init(mode: Mode? = nil, volume: SystemVolume = .shared, defaults: UserDefaults = TestIsolation.defaults) {
         self.mode = mode ?? Self.launchMode(arguments: ProcessInfo.processInfo.arguments)
         self.volume = volume
@@ -66,8 +62,7 @@ public final class Soundtrack {
 
     // MARK: The button
 
-    /// The music button's tap: Off to On, and any other face to Off. A run on screen fades its sound and the
-    /// haptic music out or in (or starts from bar 1 where it had no sound).
+    /// Off to On, and any other face to Off.
     public func toggleMusic() {
         let choice: SoundtrackMusic = IntroSound.decide(readings).button == .off || readings.isOff ? .on : .off
         readings.choice = choice
@@ -103,8 +98,8 @@ public final class Soundtrack {
         return .off
     }
 
-    /// Opens the music's files off the main thread, so the first note needs no disk. Call it once the first
-    /// frame is on screen; `begin` does it if it was not called.
+    /// Opens the music's files off the main thread, so the first note needs no disk. Call it once the
+    /// first frame is on screen; `begin` does it if it was not called.
     public func prepare() {
         send(.prepare)
     }
@@ -142,7 +137,6 @@ public final class Soundtrack {
         continuation().yield(message)
     }
 
-    /// The player and its message stream, made on first use.
     private func continuation() -> AsyncStream<SoundtrackPlayer.Message>.Continuation {
         if let messages { return messages }
         let (stream, continuation) = AsyncStream.makeStream(of: SoundtrackPlayer.Message.self)
@@ -186,12 +180,11 @@ public final class Soundtrack {
     }
 }
 
-/// One presentation's music (the intro, an update intro, one Passport sign-up).
+/// One presentation's music.
 ///
-/// End it once: `.resolve` or `.fade` for the user's own exits, `.cut` for a link arriving or the scene
-/// going away. After a resolve or a fade the ring-out belongs to the soundtrack, so the screen may go
-/// away at once; only a `.cut` (or a new run) silences it early. A run released without being ended is
-/// cut.
+/// End it once: `.resolve` or `.fade` for the user's own exits, `.cut` for a link arriving or the
+/// scene going away. After a resolve or a fade the ring-out belongs to the soundtrack, so the screen
+/// may go away at once. A run released without being ended is cut.
 @MainActor
 public final class SoundtrackRun {
     let id: Int

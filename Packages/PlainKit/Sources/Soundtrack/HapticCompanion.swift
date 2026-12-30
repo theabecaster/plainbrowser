@@ -7,16 +7,13 @@ import UIKit
 import CoreHaptics
 #endif
 
-/// The intro's music, felt: a haptic companion made from the soundtrack's own notes. The bass is felt
-/// as short plucks, the cross-stick as light taps, each slide change's figure as four rising taps. It
-/// follows the soundtrack's clock and its answer (`IntroSound`), so the music button turns both off and
-/// on together, and it steps aside for Plain's UI haptics.
+/// The intro's music, felt: haptics made from the soundtrack's own notes. It follows the soundtrack's
+/// clock and its answer (`IntroSound`), so the music button turns both off and on together, and it
+/// steps aside for Plain's UI haptics.
 ///
 /// This is only the main actor's face of it; everything felt happens off the main thread
 /// (`HapticCompanionPlayer`). A screen calls `begin` beside `Soundtrack.begin` and `end` beside
 /// `SoundtrackRun.end`.
-///
-/// Nothing here runs unless a screen with music shows: `shared` is made on first use.
 @MainActor
 public final class HapticCompanion {
     public static let shared = HapticCompanion(mode: launchMode(arguments: ProcessInfo.processInfo.arguments), soundtrack: .shared, backend: nil)
@@ -34,7 +31,6 @@ public final class HapticCompanion {
     private var messages: AsyncStream<HapticCompanionPlayer.Message>.Continuation?
     private var forwarder: Task<Void, Never>?
     private var observers: [any NSObjectProtocol] = []
-    /// A run of music is on screen (between `begin` and `end`).
     private var isLive = false
     /// The run now: calls that name an older one do nothing.
     private var run = 0
@@ -42,7 +38,7 @@ public final class HapticCompanion {
     private var keyboard = false
 
     /// - Parameters:
-    ///   - soundtrack: the music to follow. nil: the caller feeds `receive` (tests).
+    ///   - soundtrack: nil: the caller feeds `receive` (tests).
     ///   - backend: nil: the recorder for `fake`, the Taptic Engine otherwise.
     init(mode: Mode, soundtrack: Soundtrack?, backend: HapticBackend?) {
         self.mode = mode
@@ -57,9 +53,8 @@ public final class HapticCompanion {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
-    /// Off when `FixedChoices.introHapticsEnabled` is false and in isolated test runs, unless
-    /// `-PlainIntroHaptics fake` asks for a recorder in place of the engine, or `-PlainIntroHaptics
-    /// live-log` for the real engine with a log.
+    /// Off in isolated test runs, unless `-PlainIntroHaptics fake` asks for a recorder in place of the
+    /// engine, or `-PlainIntroHaptics live-log` for the real engine with a log.
     public nonisolated static func launchMode(arguments: [String]) -> Mode {
         guard FixedChoices.introHapticsEnabled else { return .off }
         guard TestIsolation.mode(for: arguments) != .off else { return .live }
@@ -73,8 +68,8 @@ public final class HapticCompanion {
 
     // MARK: A run of music
 
-    /// Finds out, off the main thread, whether this device can play, ahead of `begin`. Call it once the
-    /// first frame is on screen.
+    /// Finds out, off the main thread, whether this device can play. Call it once the first frame is on
+    /// screen.
     public func prepare() {
         send(.prepare)
     }
@@ -91,10 +86,10 @@ public final class HapticCompanion {
         return run
     }
 
-    /// The run ended: call it beside `SoundtrackRun.end`, with the same ending. What plays stops at once;
-    /// after a resolve one pluck lands on the ending's chord, which `.cut` retires too.
+    /// Call it beside `SoundtrackRun.end`, with the same ending. What plays stops at once; after a
+    /// resolve one pluck lands on the ending's chord, which `.cut` retires too.
     /// - Parameter run: the token `begin` gave. An older run's end does nothing. nil: whatever run there
-    ///   is (a link arrived, the scene went away).
+    ///   is.
     public func end(_ ending: SoundtrackEnding, run token: Int? = nil) {
         if let token, token != run { return }
         messages?.yield(.event(.end(ending)))
@@ -105,13 +100,13 @@ public final class HapticCompanion {
         observers = []
     }
 
-    /// A UI haptic played: the music is quiet for a moment, so the UI haptic is felt alone. The UI haptic
-    /// is never delayed for it.
+    /// The music is quiet for a moment, so the UI haptic is felt alone. The UI haptic is never delayed
+    /// for it.
     public func uiHapticPlayed() {
         messages?.yield(.event(.uiHaptic(at: HostClock.seconds(forTicks: HostClock.now))))
     }
 
-    /// A sheet went up over the step, or came down: quiet while it is up.
+    /// Quiet while a sheet is up over the step.
     /// - Parameter run: the token `begin` gave; an older run's sheet does nothing.
     public func setSheetUp(_ up: Bool, run token: Int? = nil) {
         if let token, token != run { return }
@@ -122,7 +117,6 @@ public final class HapticCompanion {
 
     // MARK: The player
 
-    /// An event of the soundtrack's (the forwarder's, and the tests').
     func receive(_ event: SoundtrackEvent) {
         send(.event(.soundtrack(event)))
     }
@@ -141,7 +135,6 @@ public final class HapticCompanion {
         continuation().yield(message)
     }
 
-    /// The player, its message stream and the soundtrack's events, made on first use.
     private func continuation() -> AsyncStream<HapticCompanionPlayer.Message>.Continuation {
         if let messages { return messages }
         let (stream, continuation) = AsyncStream.makeStream(of: HapticCompanionPlayer.Message.self)

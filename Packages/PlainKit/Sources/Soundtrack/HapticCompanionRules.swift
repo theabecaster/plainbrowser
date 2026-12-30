@@ -1,7 +1,6 @@
 import BrowserCore
 import Foundation
 
-/// One pattern handed to the haptic engine.
 struct HapticSegment: Sendable, Equatable {
     enum Kind: String, Sendable { case scene, ending }
 
@@ -18,17 +17,14 @@ struct HapticSegment: Sendable, Equatable {
 /// The haptic companion's decisions, with no engine and no clock in it: events and the time in,
 /// commands out.
 ///
-/// While a run is live and every condition allows, the engine runs and one pattern plays at a time.
-/// Every decision replaces it with a new one that starts `introHapticsLead` from now, so nothing is
-/// moved once handed over.
+/// One pattern plays at a time. Every decision replaces it with a new one that starts
+/// `introHapticsLead` from now, so nothing is moved once handed over.
 struct HapticCompanionRules: Sendable {
     enum Phase: Sendable, Equatable {
-        /// No run yet.
         case idle
         case live
         /// After a resolve: only the ending's pluck may still play.
         case resolving
-        /// The run is over: nothing plays, the engine is released.
         case ended
     }
 
@@ -55,12 +51,10 @@ struct HapticCompanionRules: Sendable {
         case refresh(Int)
         /// A fade-out of the music is over: the engine goes (the token says which fade).
         case fadedOut(Int)
-        /// The glyph's fade-out is over: the pattern stops.
         case glyphFadedOut(Int)
     }
 
     enum Event: Sendable, Equatable {
-        /// A new run of music begins.
         case begin
         /// Whether the device has a Taptic Engine and the score could be read.
         case capable(Bool)
@@ -69,12 +63,9 @@ struct HapticCompanionRules: Sendable {
         case soundtrack(SoundtrackEvent)
         /// The presenter ended the run (called beside `SoundtrackRun.end`).
         case end(SoundtrackEnding)
-        /// A UI haptic played at this host time.
         case uiHaptic(at: Double)
         case engineStarted(generation: Int)
-        /// The engine could not start, or a pattern could not be played.
         case engineFailed(generation: Int)
-        /// The engine stopped by itself, or was reset by the system.
         case engineStopped(generation: Int)
         case wake(Wake)
     }
@@ -83,13 +74,11 @@ struct HapticCompanionRules: Sendable {
         case startEngine(generation: Int)
         /// Start this pattern at its time and stop the one before it at the same instant.
         case play(HapticSegment)
-        /// The only on-off level: applied to the playing pattern and to every later one before it starts.
+        /// Applied to the playing pattern and to every later one before it starts.
         case mute(Bool)
         /// The music's fade, on the sound's curve, for what plays now (new patterns carry their own).
         case level(HapticEnvelope)
-        /// Mute and stop what plays, now.
         case stopPlayer
-        /// Stop and release the engine.
         case stopEngine
         case wake(Wake, after: Double)
     }
@@ -97,8 +86,7 @@ struct HapticCompanionRules: Sendable {
     private(set) var phase = Phase.idle
     private(set) var engine = Engine.off
     private var covered = false
-    /// Why the music that runs is not felt (`IntroSound`). nil: it is, or it does not run, which the
-    /// transport's own events say.
+    /// Why the music that runs is not felt (`IntroSound`).
     private(set) var quiet: IntroSound.Reason?
     private(set) var capable = false
     /// Off for the rest of the run: the engine failed and its one recovery is used.
@@ -113,25 +101,21 @@ struct HapticCompanionRules: Sendable {
     private var engineGeneration = 0
     private var restarts = 0
     private var inactive = false
-    /// The music's fades: the feel follows the sound's envelopes.
     private(set) var envelope = HapticEnvelope.full
-    /// The fade-out before the engine stops; any stop or newer one makes an older wake do nothing.
+    /// Any stop or newer fade makes an older wake do nothing.
     private var fadeToken = 0
-    /// The glyph's fade-out before the pattern stops: its own token, so it and a lifecycle fade never
-    /// cancel each other.
+    /// Its own token, so the glyph's fade and a lifecycle fade never cancel each other.
     private var glyphToken = 0
     private var duckUntil = -Double.infinity
     private var rebuildPending = false
     /// The touches handed to the engine in the last `introHapticsDutyWindow`: when each is felt (host
     /// seconds, so a change of the route's latency cannot move them) and how long a pluck sounds (0: a
-    /// tap). Those still ahead are replaced by the next pattern.
+    /// tap).
     private var handedOver: [(host: Double, length: Double)] = []
-    /// A pattern is with the engine (playing or about to).
     private var hasPlayer = false
     private var endingToken = 0
     private var endingClip: Int?
 
-    /// It can play in this run (hardware, the score, the engine).
     private var isAvailable: Bool { capable && !failed && score != nil }
 
     private var allowed: Bool { isAvailable && quiet == nil }
@@ -145,13 +129,12 @@ struct HapticCompanionRules: Sendable {
         audioSeconds(ofBeat: beat, in: timeline) + HapticTiming.touchOffset
     }
 
-    /// When the sound of `beat` leaves the speaker: beat 0's render host time, the beat's place on the
-    /// tempo grid, and the route's latency. Never a sum of intervals, so nothing drifts.
+    /// When the sound of `beat` leaves the speaker, from beat 0's render host time. Never a sum of
+    /// intervals, so nothing drifts.
     static func audioSeconds(ofBeat beat: Double, in timeline: SoundtrackTimeline) -> Double {
         HostClock.seconds(forTicks: timeline.beatZeroHostTime) + beat * 60 / timeline.bpm + timeline.outputLatency
     }
 
-    /// The beat heard at a host-clock second.
     static func beat(heardAt seconds: Double, in timeline: SoundtrackTimeline) -> Double {
         (seconds - HapticTiming.touchOffset - timeline.outputLatency - HostClock.seconds(forTicks: timeline.beatZeroHostTime)) * timeline.bpm / 60
     }
@@ -161,11 +144,9 @@ struct HapticCompanionRules: Sendable {
     /// - Parameter now: the host clock, in seconds.
     mutating func handle(_ event: Event, now: Double) -> [Command] {
         var commands = decide(event, now: now)
-        // The level first, so a pattern made by this event starts under it. Plain not active is a
-        // fade (the envelope), not a mute.
+        // The level first, so a pattern made by this event starts under it.
         var wantsMute = covered || now < duckUntil
-        // Never back in the middle of a pluck, which would be felt off the note: the level comes back
-        // when the pluck under way has died.
+        // Never back in the middle of a pluck, which would be felt off the note.
         if !wantsMute, muted, let sounding = handedOver.first(where: { $0.length > 0 && $0.host <= now && now < $0.host + $0.length }) {
             wantsMute = true
             commands.append(.wake(.duck, after: sounding.host + sounding.length - now + 0.001))
@@ -249,7 +230,6 @@ struct HapticCompanionRules: Sendable {
                 handedOver.removeAll { $0.host > now }
                 return [.stopPlayer]
             case let .refresh(token):
-                // A newer pattern has its own refresh.
                 guard token == revision else { return [] }
                 return rebuild(now: now)
             }
@@ -272,8 +252,6 @@ struct HapticCompanionRules: Sendable {
         return commands
     }
 
-    /// The intro's one answer: felt again, or why not. Where the sound itself stops, its own events bring
-    /// the feel along with its fade.
     private mutating func heard(_ reason: IntroSound.Reason?, now: Double) -> [Command] {
         let was = quiet
         switch reason {
@@ -329,13 +307,12 @@ struct HapticCompanionRules: Sendable {
         case let .scene(generation, scene, atBeat):
             guard phase == .live, let timeline, timeline.generation == generation else { return [] }
             let nowBeat = Self.beat(heardAt: now, in: timeline)
-            // A scene that has begun to sound goes out as the new one comes in; one that never
-            // began is just replaced.
+            // A scene that has begun to sound goes out as the new one comes in; one that never began is just
+            // replaced.
             if let current = arrangement.current, current.startBeat <= nowBeat || arrangement.outgoing == nil {
                 arrangement.outgoing = current
             }
             arrangement.current = HapticSpan(scene: scene, startBeat: atBeat)
-            // Figures that have rung out are forgotten.
             arrangement.stingers.removeAll { $0.atBeat + 2 < nowBeat }
             return askRebuild()
 
@@ -368,7 +345,6 @@ struct HapticCompanionRules: Sendable {
         case let .ducked(generation, value):
             guard let timeline, timeline.generation == generation else { return [] }
             inactive = value
-            // Out with the sound when Plain resigns, back on the fade-in; off stays off.
             let target: Double = value || quiet != nil ? 0 : 1
             envelope = envelope.moving(to: target, at: now, over: value ? FixedChoices.soundtrackDuckFade : FixedChoices.soundtrackReturnFade)
             return hasPlayer ? [.level(envelope)] : []
@@ -393,11 +369,9 @@ struct HapticCompanionRules: Sendable {
             self.timeline = nil
             arrangement = HapticArrangement()
             inactive = false
-            // Any other stop may be followed by a new `started` (back from the background, a call
-            // over).
+            // Any other stop may be followed by a new `started`.
             let ends = reason == .ended || phase == .resolving
-            // Where the sound fades, the feel fades with it, then the engine goes; where the sound is
-            // cut (a call, headphones), so is the feel.
+            // Where the sound fades, the feel fades with it; where the sound is cut, so is the feel.
             if phase == .live, hasPlayer, isReady, let fade = Self.fadeOut(for: reason) {
                 if ends { phase = .ended }
                 rebuildPending = false
@@ -495,8 +469,7 @@ struct HapticCompanionRules: Sendable {
         return [.stopPlayer, .stopEngine]
     }
 
-    /// Starts the engine when a live run may play, stops it when it may not. Turning the glyph off only
-    /// stops the pattern: ten taps on the glyph never start ten engines.
+    /// Turning the glyph off only stops the pattern: ten taps on the glyph never start ten engines.
     private mutating func reconcile() -> [Command] {
         guard phase == .live else { return [] }
         if allowed, timeline != nil {
@@ -516,20 +489,17 @@ struct HapticCompanionRules: Sendable {
         return [.wake(.rebuild, after: 0)]
     }
 
-    /// One pattern from `now + lead`: what is left of the outgoing scene, the scene now, the figures. It
-    /// replaces the pattern before it at its own start.
+    /// One pattern from `now + lead`. It replaces the pattern before it at its own start.
     private mutating func rebuild(now: Double) -> [Command] {
         guard phase == .live, allowed, case let .ready(generation) = engine, let score, let timeline, arrangement.current != nil else { return [] }
         let start = now + FixedChoices.introHapticsLead
         let from = Self.beat(heardAt: start, in: timeline)
         // The outgoing scene is over once the new one has begun.
         if let current = arrangement.current, current.startBeat <= from { arrangement.outgoing = nil }
-        // What is felt before this pattern starts stays as handed over; everything after is replaced.
-        // Kept in host time and read through the timeline as it is now, so the spacing and the duty
-        // hold across the swap.
+        // What is felt before this pattern starts stays as handed over. Kept in host time and read through
+        // the timeline as it is now, so the spacing and the duty hold across the swap.
         let history = handedOver.filter { $0.host < start && $0.host > start - FixedChoices.introHapticsDutyWindow }
         let notes = score.touches(arrangement, from: from, history: history.map { (Self.beat(heardAt: $0.host, in: timeline), $0.length) })
-        // Nothing left to feel (a rest, a quiet scene) and nothing playing: nothing to do.
         guard !notes.isEmpty || hasPlayer else { return [] }
         revision += 1
         hasPlayer = !notes.isEmpty
@@ -550,7 +520,7 @@ struct HapticCompanionRules: Sendable {
     }
 
     /// Seconds until a fresh pattern is made: a lead before the next loop boundary, so every loop starts
-    /// from the clock, at most `introHapticsRefresh`.
+    /// from the clock.
     static func refreshDelay(now: Double, timeline: SoundtrackTimeline) -> Double {
         let loop = Double(timeline.loopBeats)
         var boundary = (beat(heardAt: now, in: timeline) / loop).rounded(.down) * loop + loop

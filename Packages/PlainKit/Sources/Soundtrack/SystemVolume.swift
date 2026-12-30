@@ -5,12 +5,10 @@ import Observation
 import AVFAudio
 #endif
 
-/// The device's output volume, for the screens with music: at zero the haptic music stops and the music
-/// button shows Off (`FixedChoices.introHapticsSilentVolume`). Plain never sets the volume: the glyph
-/// opens the system's own slider.
+/// The device's output volume, for the screens with music: at zero the haptic music stops and the
+/// music button shows Off (`FixedChoices.introHapticsSilentVolume`). Plain never sets the volume.
 ///
-/// The session is read off the main thread; only the level arrives here. Nothing is observed until a
-/// screen with music calls `start`.
+/// The session is read off the main thread; only the level arrives here.
 @MainActor
 @Observable
 public final class SystemVolume {
@@ -31,8 +29,7 @@ public final class SystemVolume {
     @ObservationIgnored var onChange: ((SystemVolume) -> Void)?
     /// The device's volume is at zero. False until known, so the glyph never flashes Off at a run's start.
     public var isSilent: Bool { level.map { $0 <= FixedChoices.introHapticsSilentVolume } ?? false }
-    /// The level is a stand-in (`-PlainSystemVolume`): the glyph shows its own slider, since a simulator cannot
-    /// draw the system's.
+    /// The glyph shows its own slider, since a simulator cannot draw the system's.
     public var isFake: Bool { source.isFake }
 
     @ObservationIgnored private let source: Source
@@ -49,7 +46,6 @@ public final class SystemVolume {
         self.level = level
     }
 
-    /// Starts following the volume, once per launch.
     public func start() {
         guard !started else { return }
         started = true

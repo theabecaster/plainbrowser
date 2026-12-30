@@ -2,9 +2,8 @@
 import CallKit
 import Foundation
 
-/// Says whether a call is going on (it rings, is dialled, talks or is held), in the phone, FaceTime or
-/// another app that tells iOS about its calls. Never who, and it needs no permission. An interruption's
-/// own notices can't say it: Plain can be in front again with the call still going, and the end of an
+/// Says whether a call is going on, never who, and needs no permission. An interruption's own notices
+/// can't say it: Plain can be in front again with the call still going, and the end of an
 /// interruption is not always reported.
 final class CallWatch: NSObject, CXCallObserverDelegate, @unchecked Sendable {
     /// The first look can wait for iOS, so never on the main thread or the soundtrack's own queue.

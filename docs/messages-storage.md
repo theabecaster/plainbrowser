@@ -848,10 +848,7 @@ Accepted limits:
   - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
     and `seq`; no replay record yet. It is re-checked from step 5, at its own queue number and
     `seq`, when the list arrives or the user accepts, and then ends as one of the other outcomes;
-    a row is deleted only when that check fails, when the commits it names are refused for good
-    (`messages-api.md` §6), or when the server's complete answer lacks the version it names. The last
-    two never end one with reason 2: it may wait for the Accept of a commit's actor. The
-    only age limit is the time check of the re-check itself (`messages-protocol.md` §8);
+    a row is deleted only when that check fails;
   - **applied**: the replay record, then the message, edit, reaction, unsend, receipt, `sync` or
     other effect (S6.6). A message kind whose `seq` is at or below `cleared_seq` writes the
     replay record only (R4's gate);

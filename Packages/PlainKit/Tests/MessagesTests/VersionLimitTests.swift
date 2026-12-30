@@ -327,94 +327,62 @@ import Testing
         await g.pair.stop()
     }
 
-    @Test func aHeldVersionTheServerDoesNotHaveGoes() async throws {
+    /// Its commits are refused, or the server has nothing for its version: it stays, whatever it
+    /// waits for, and the rows behind it come.
+    @Test(arguments: [0, 1, 2], [400, 403, 404, 200])
+    func aHeldEnvelopeStaysWithoutItsCommits(_ reason: Int64, _ status: Int) async throws {
         let g = try await group()
-        try await hold(try await made(g, version: 2), g, reason: 1)
-        await refuseCommits(g, status: 503, code: "unavailable")
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 1, "an answer that may pass keeps it")
-        await refuseCommits(g, status: 503, code: "unavailable", times: 0)
+        try await hold(try await made(g, version: 2), g, reason: reason)
+        let codes = [400: "malformed", 403: "forbidden", 404: "not_found"]
+        if let code = codes[status] { await refuseCommits(g, status: status, code: code) }
         let asked = await g.asked()
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 0)
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.asked() == asked + 1)
-        #expect(await g.ben.texts(in: g.text).last == "before")
-        await g.pair.stop()
-    }
-
-    @Test func aRefusalOfAHeldEnvelopesCommitsEndsIt() async throws {
-        let g = try await group()
-        try await hold(try await made(g, version: 2), g, reason: 1)
-        // A place in a queue that was reset since: the queue's own place stays.
-        try await g.ben.engine.store?.write { db in try db.execute(sql: "UPDATE held_envelope SET queue_number = 1 << 40") }
-        await refuseCommits(g, status: 400, code: "malformed")
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 0)
-        #expect(await g.failures() == [0])
-        #expect(await g.ben.texts(in: g.text).suffix(2) == ["before", "<unreadable>"])
-        #expect(await g.int("SELECT queue_committed FROM account") < 1 << 40)
-        await g.pair.stop()
-    }
-
-    /// One held for a commit's actor may wait on that person's identity change.
-    @Test func oneThatWaitsForACommitsActorStays() async throws {
-        let g = try await group()
-        try await hold(try await made(g, version: 2), g, reason: 2)
-        await refuseCommits(g, status: 404, code: "not_found", times: 1)
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 1)
-        await g.ben.engine.resumeHeld(from: nil)
-        #expect(await g.held() == 1, "nor does an answer without its commits end it")
-        await g.pair.stop()
-    }
-
-    /// Its sender's identity change arrives while its commits are asked for: it stays.
-    @Test(arguments: [true, false])
-    func anIdentityChangeDuringTheRequestKeepsIt(_ isRefused: Bool) async throws {
-        let g = try await group()
-        let ana = try #require(await g.pair.ana.engine.own).account
-        let old = try await made(g, version: 2)
-        await g.ben.engine.matchCode(of: ana, key: try #require(await g.ben.engine.pin(of: ana)).pinnedKey)
-        try await g.ben.engine.closeForTest()
-        await g.pair.ana.engine.setActive(false)
-        let ana2 = try await Pair.replaceKey(of: "ana", on: g.pair.server)
-        try await hold(old, g, reason: 1)
-        #expect(await g.ben.engine.pin(of: ana)?.state == .verified)
-        if isRefused { await refuseCommits(g, status: 404, code: "not_found") }
-        let asked = await g.asked()
-        await g.pair.server.hold(g.commits)
-        let check = Task { await g.ben.engine.resumeHeld(from: nil) }
-        try await eventually("the commits are asked for") { await g.asked() > asked }
-        _ = try await g.ben.engine.refreshDevices(ana)
-        #expect(await g.ben.engine.pin(of: ana)?.state == .changed)
-        await g.pair.server.release(g.commits)
-        await check.value
+        for _ in 0..<2 { await g.ben.engine.resumeHeld(from: nil) }
+        #expect(await g.asked() == asked + 2)
         #expect(await g.held() == 1)
         #expect(await g.failures().isEmpty)
-        await ana2.engine.setActive(false)
-        await ana2.probe.stop()
+        try await g.send(["after"])
+        try await eventually("after") { await g.ben.texts(in: g.text).suffix(2) == ["before", "after"] }
+        #expect(await g.held() == 1)
         await g.pair.stop()
     }
 
-    /// Its sender's identity change comes before the version it names: nothing is asked, it stays.
-    @Test func anEnvelopeStaysWhileAnIdentityChangeWaits() async throws {
-        let g = try await group()
-        let ana = try #require(await g.pair.ana.engine.own).account
-        let old = try await made(g, version: 2)
-        await g.ben.engine.matchCode(of: ana, key: try #require(await g.ben.engine.pin(of: ana)).pinnedKey)
-        await g.pair.ana.engine.setActive(false)
-        let ana2 = try await Pair.replaceKey(of: "ana", on: g.pair.server)
-        _ = try await g.ben.engine.refreshDevices(ana)
-        #expect(await g.ben.engine.pin(of: ana)?.state == .changed)
+    /// Its sender's identity change arrives while its commits are fetched: it stays unopened.
+    @Test func anIdentityChangeDuringTheRequestKeepsIt() async throws {
+        let pair = try await Pair.make()
+        let id = try await pair.ben.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ana.accountID])
+        let g = Group(pair: pair, id: try #require(ID16(uuidString: id)))
+        try await eventually("the group") { await pair.ben.engine.chain(of: g.id)?.receiveState.version == 1 }
+        try await pair.ben.engine.closeForTest()
+        let ana = try #require(await pair.ana.engine.own).account, ben = try #require(await pair.ben.engine.own)
+        let state = try #require(await pair.ben.engine.chain(of: g.id)).receiveState
+        // Made by Ben, so only the sender's own change is left to wait for.
+        let commit = try SignedCommit(
+            signing: Commit(
+                conversationID: g.id, kind: .group, predVersion: state.version, predHash: state.hash, op: .promote,
+                actorAccount: ben.account, actorDevice: ben.device, issuedAt: pair.clock.now, targets: [ana],
+                members: state.members.map { Member(account: $0.account, role: .admin) }
+            ), with: try #require(try pair.ben.secrets.deviceKey())
+        )
+        await pair.server.showCommit(g.id, commit)
+        let old = try await made(g, version: commit.commit.newVersion, hash: commit.commitHash)
+        await pair.ben.engine.matchCode(of: ana, key: try #require(await pair.ben.engine.pin(of: ana)).pinnedKey)
+        await pair.ana.engine.setActive(false)
+        let ana2 = try await Pair.replaceKey(of: "ana", on: pair.server)
         try await hold(old, g, reason: 1)
-        await refuseCommits(g, status: 404, code: "not_found")
+        #expect(await pair.ben.engine.pin(of: ana)?.state == .verified)
         let asked = await g.asked()
-        await g.ben.engine.resumeHeld(from: nil)
+        await pair.server.hold(g.commits)
+        let check = Task { await pair.ben.engine.resumeHeld(from: nil) }
+        try await eventually("the commits are asked for") { await g.asked() > asked }
+        _ = try await pair.ben.engine.refreshDevices(ana)
+        #expect(await pair.ben.engine.pin(of: ana)?.state == .changed)
+        await pair.server.release(g.commits)
+        await check.value
+        #expect(await pair.ben.engine.chain(of: g.id)?.receiveState.version == commit.commit.newVersion)
         #expect(await g.held() == 1)
-        #expect(await g.asked() == asked)
+        #expect(await !pair.ben.texts(in: g.text).contains("far"))
         await ana2.engine.setActive(false)
         await ana2.probe.stop()
-        await g.pair.stop()
+        await pair.stop()
     }
 }

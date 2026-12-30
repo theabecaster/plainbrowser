@@ -4,12 +4,9 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// Return on a hardware keyboard in the chat's composer (docs/ui-reference.md, "Composers"):
-/// Return sends, Shift-Return and Option-Return make a new line, and text still being composed
-/// keeps Return to confirm it. The key commands are read and performed as UIKit does when a
+/// docs/ui-reference.md, "Composers". The key commands are read and performed as UIKit does when a
 /// hardware key matches them. `KeyboardReturnTests/testComposerReturn` types the keys on a
-/// simulator, but the test Macs' simulators often hand them to no text view and it skips; this
-/// suite always runs.
+/// simulator, but simulators often hand them to no text view and it skips.
 @MainActor
 @Suite struct ComposerReturnKeyTests {
     private func command(_ view: ComposerTextView, _ flags: UIKeyModifierFlags) throws -> UIKeyCommand {

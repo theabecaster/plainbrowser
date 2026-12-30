@@ -5,8 +5,7 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// Plain Team not trusted: the app's quiet changed-key notice with its own existing line, and no
-/// Check Code (no code settles a key the app does not ship).
+/// No Check Code: no code settles a key the app does not ship.
 @MainActor
 struct ChatKeyChangeReasonTests {
     @Test func aReasonReplacesTheUsualLineAndTakesCheckCodeAway() {

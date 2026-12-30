@@ -4,8 +4,7 @@ import Foundation
 import Messages
 import Testing
 
-/// Settings' first row (docs/ui-reference.md, "Settings"): who the person is once there is an
-/// account, else Messages and the line the Passport's sign-in page leads with. Never a dead row.
+/// docs/ui-reference.md, "Settings". Never a dead row.
 @MainActor
 @Suite struct SettingsPassportRowTests {
     let account = MessagesAccount(id: "a1", handle: "ana", memberNumber: 7)

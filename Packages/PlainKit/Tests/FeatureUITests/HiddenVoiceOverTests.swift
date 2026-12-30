@@ -5,9 +5,6 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// What VoiceOver hears of hidden messages (hidden-rework; docs/research/hidden-rework.md,
-/// "What VoiceOver hears"): a cover says who and when, never what; its actions; the message once
-/// shown; the header's Show All and Hide Again; and where VoiceOver goes after each double tap.
 /// The conversation is Ivy's on the made-up data (`.hidden`: its media hidden, two texts marked).
 @MainActor
 @Suite(.serialized)
@@ -49,8 +46,7 @@ struct HiddenVoiceOverTests {
         cells(controller).first { $0.message?.id == id }
     }
 
-    /// Returns as soon as `condition` holds; the deadline only guards against a hang (our own
-    /// pipeline: 30 s, docs/testing.md).
+    /// The deadline only guards against a hang (docs/testing.md).
     private func until(_ what: String, timeout: Duration = .seconds(30), _ condition: () -> Bool) async throws {
         let clock = ContinuousClock(), end = clock.now.advanced(by: timeout)
         while !condition() {
@@ -67,7 +63,6 @@ struct HiddenVoiceOverTests {
         (cell.accessibilityCustomActions ?? []).map(\.name)
     }
 
-    /// The words the model holds for a message: never in what a cover says.
     private func words(of id: UUID, _ model: MessagesFixtureModel) -> [String] {
         guard let message = model.messages(in: MessagesFixtureModel.MediaConversation.ivy).first(where: { $0.id == id }) else { return [] }
         let all: [String] = [message.text] + message.media.map(\.id) + [message.file?.name ?? ""]
@@ -77,12 +72,10 @@ struct HiddenVoiceOverTests {
     @Test func aCoverSaysWhoAndWhenNeverWhatAndOffersItsActions() async throws {
         let (controller, window, model) = try await open()
         defer { withExtendedLifetime(window) {} }
-        // The header (back, name, its word) is read before the history, the composer last. A
-        // modal card over the conversation (the quick reactions here, the reactions' card too) is
-        // the only element while it is open: the fixed order used to lead VoiceOver past it to the
-        // header and the composer (reaction-who, 2026-12-16; it replaces Codex code round 11's
-        // "what comes later is read too"). Its escape gesture closes it, the one way out, and the
-        // full order is back.
+        // The header (back, name, its word) is read before the history, the composer last. A modal
+        // card over the conversation (quick reactions, the reactions' card) is the only element
+        // while it is open. Its escape gesture closes it, the one way out, and the full order is
+        // back.
         func order() -> [String] {
             (controller.view.accessibilityElements ?? []).map { "\(type(of: $0))" }
         }
@@ -109,14 +102,12 @@ struct HiddenVoiceOverTests {
             #expect(cover.accessibilityTraits.contains(.button))
             #expect(cover.accessibilityIdentifier == "chat.cover")
             let names = actionNames(cover)
-            // Show All says that it lasts until you leave, as the menu's second line does.
             #expect(names.contains("\(MessagesWording.showAll), \(MessagesWording.untilYouLeave)"), "\(names)")
             // Nothing that opens or reads what it holds.
             for name in names {
                 #expect(name != MessagesWording.open && name != MessagesWording.tapToLoad && !name.hasPrefix(MessagesWording.reply), "\(name)")
             }
         }
-        // A text marked hidden offers Unhide, which lasts, with its second line too.
         let history = model.messages(in: MessagesFixtureModel.MediaConversation.ivy)
         for cover in covered(controller) {
             guard let source = history.first(where: { $0.id == cover.message?.id }), source.isHidden,
@@ -138,7 +129,6 @@ struct HiddenVoiceOverTests {
         // The simulator has no passcode to ask with; confirmed, as after Face ID.
         controller.hiddenVisit.confirm()
 
-        // VoiceOver on a cover, double tap: the message shows and VoiceOver reads it there.
         let cover = try #require(covered(controller).first)
         let id = try #require(cover.message?.id)
         heard.focus = cover
@@ -153,7 +143,7 @@ struct HiddenVoiceOverTests {
         if !message.text.isEmpty { #expect(label.contains(message.text), "what it holds: \(label)") }
         #expect(shown.accessibilityHint == nil)
         #expect(shown.accessibilityIdentifier == (message.isOwn ? "chat.bubble.own" : "chat.bubble.theirs"))
-        // Its actions now: a marked one offers Unhide; one the chat hides offers neither.
+        // A marked one offers Unhide; one the chat hides offers neither.
         let names = actionNames(shown)
         let source = model.messages(in: MessagesFixtureModel.MediaConversation.ivy).first { $0.id == id }
         if source?.isHidden == true, let source, !HiddenMessages.isHiddenByChat(source, hidesMedia: true) {
@@ -165,7 +155,6 @@ struct HiddenVoiceOverTests {
         #expect(word.accessibilityLabel == MessagesWording.hideAgain)
         #expect(!heard.saidLayoutChanged(to: word), "VoiceOver stays on the message, not the header")
 
-        // VoiceOver on Hide Again, double tap: every message covers, the word reads Show All.
         heard.focus = word
         heard.posts = []
         try #require(word as? UIButton).sendActions(for: .primaryActionTriggered)
@@ -177,8 +166,7 @@ struct HiddenVoiceOverTests {
         #expect(again.accessibilityHint == MessagesWording.showHint)
         for word in words(of: id, model) { #expect(again.accessibilityLabel?.contains(word) == false) }
 
-        // VoiceOver on Show All, double tap: everything shows, the word reads Hide Again, and
-        // VoiceOver stays on it (no message was pointed at).
+        // VoiceOver stays on the word: no message was pointed at.
         controller.hiddenVisit.confirm()
         heard.posts = []
         try #require(word as? UIButton).sendActions(for: .primaryActionTriggered)
@@ -202,7 +190,7 @@ struct HiddenVoiceOverTests {
         try await until("the message shows") { cell(id, in: controller)?.message?.isCovered == false }
     }
 
-    /// VoiceOver may keep a shown message's actions: after Hide Again none of them runs.
+    /// VoiceOver may keep a shown message's actions.
     @Test func aShownMessagesActionsDoNothingOnceItIsCovered() async throws {
         let (controller, window, _) = try await open()
         defer { withExtendedLifetime(window) {} }
@@ -235,13 +223,12 @@ struct HiddenVoiceOverTests {
     }
 }
 
-/// The header's word changing in place while the control comes and goes (Codex code round 4):
-/// one fade owns its opacity, and the word that shows at rest is the last one set.
+/// One fade owns the word's opacity, and the word that shows at rest is the last one set.
 @MainActor
 @Suite(.serialized)
 struct HiddenHeaderWordTests {
-    /// The fades are real Core Animation: a host with animations off would run every
-    /// completion at once, and these tests would check nothing of the order (Codex code round 6).
+    /// The fades are real Core Animation: a host with animations off would run every completion at
+    /// once, and these tests would check nothing of the order.
     private func header() throws -> (ChatHeaderView, UIWindow) {
         try #require(UIView.areAnimationsEnabled, "the fades run as they do in the app")
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 120))
@@ -258,8 +245,7 @@ struct HiddenHeaderWordTests {
         (header.trailingControl as? UIButton)?.configuration?.attributedTitle.map { String($0.characters) }
     }
 
-    /// Returns once the word is `expected` at `alpha` and nothing animates it; the deadline only
-    /// guards a hang, and reaching it fails the test.
+    /// The deadline only guards against a hang, and reaching it fails the test.
     private func reach(_ header: ChatHeaderView, _ expected: String, alpha: CGFloat) async throws {
         let clock = ContinuousClock(), end = clock.now.advanced(by: .seconds(30))
         func done() -> Bool {
@@ -304,7 +290,7 @@ struct HiddenHeaderWordTests {
         let (header, window) = try header()
         defer { withExtendedLifetime(window) {} }
         // A tenth of the speed: the old word's 0.08 s fade out lasts long enough to be caught in
-        // its middle on a loaded Mac (Codex code rounds 8 and 9).
+        // its middle on a loaded Mac.
         window.layer.speed = 0.1
         header.retitleTrailing(MessagesWording.showAll, identifier: "chat.showAll", animated: true) {}
         // Mid change as drawn: the old word is partly faded and still the one drawn.
@@ -318,9 +304,7 @@ struct HiddenHeaderWordTests {
         #expect(word(header) == MessagesWording.hideAgain, "caught mid fade out, the old word still drawn")
         header.setTrailingShown(false, animated: true)
         header.setTrailingShown(true, animated: true)
-        // Whatever it draws from here on is the new word: it is set before the fade in starts,
-        // and it fades in rather than snapping (Codex code rounds 6 and 7). The first drawn frame
-        // with any ink shows the new word.
+        // It is set before the fade in starts, and it fades in rather than snapping.
         #expect(word(header) == MessagesWording.showAll)
         #expect(!(header.trailingControl.layer.animationKeys() ?? []).isEmpty)
         while (header.trailingControl.layer.presentation()?.opacity ?? 0) <= 0 {

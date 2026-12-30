@@ -5,9 +5,8 @@ import Observation
 import Testing
 @testable import FeatureUI
 
-/// Notices in the app (design §4, api §12b) against the fixture server: what may be drawn, the
-/// toast's one chance per open, every appeal state and transition the app can see, and a server
-/// without Notices.
+/// Against the fixture server: what may be drawn, the toast's one chance per open, every appeal
+/// state and transition the app can see, and a server without Notices.
 @MainActor
 @Suite struct NoticesCenterTests {
     private nonisolated static let now = Date(timeIntervalSince1970: 1_796_342_400)
@@ -114,8 +113,7 @@ import Testing
         #expect(center.notices.count == 60 && center.next == nil)
     }
 
-    /// A read again while the person writes an appeal past the first page (a push while they
-    /// are far down the list): that entry stays on screen with its field and draft, and the
+    /// The entry is past the first page: it stays on screen with its field and draft, and the
     /// server is asked about it alone; one that went (retracted) goes with its field.
     @Test func aReadAgainKeepsAnOpenFieldPastTheFirstPage() async {
         let (server, center) = Self.make()
@@ -142,8 +140,8 @@ import Testing
         #expect(center.notices.firstIndex { $0.id == far } == 55)
     }
 
-    /// Notices turned off between the first page and the open field's own read (its 404 looks
-    /// like a retraction): the row leaves with its field closed, and the words are kept.
+    /// The open field's own read answers 404, which looks like a retraction: the row leaves with
+    /// its field closed, and the words are kept.
     @Test func anOpenFieldsEntryAskedWhileNoticesTurnOffKeepsItsWords() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -165,8 +163,7 @@ import Testing
         #expect(center.drafts[far] == "It was my own shop, not spam.")
     }
 
-    /// An acknowledgment that failed left placeholders on screen with Try Again; a read again
-    /// (a push) asks for them again instead of clearing the line over rows that never draw.
+    /// The placeholders are asked for again, or the line would clear over rows that never draw.
     @Test func aReadAgainAsksAgainForPlaceholdersLeftOnScreen() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed())
@@ -182,9 +179,9 @@ import Testing
         #expect(center.line == nil && center.isDrawable(r1))
     }
 
-    /// Two rows on screen acknowledged in separate batches: the first fails and the second
-    /// succeeds. The shared error line stays `.couldNotLoad` while the failed placeholder remains
-    /// on screen, and the next refresh retries it (review 133-2).
+    /// Two batches: the first fails, the second succeeds. The shared error line stays
+    /// `.couldNotLoad` while the failed placeholder remains on screen, and the next refresh retries
+    /// it.
     @Test func oneFailedBatchKeepsTryAgain() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "a"))
@@ -209,9 +206,9 @@ import Testing
         #expect(center.line == nil)
     }
 
-    /// A page asked while a read runs waits for the read and for the once-more a forced caller
-    /// (a push) asked of it: it never asks with the old list's cursor. Both orders of the two
-    /// callers, so nothing rests on which resumes first.
+    /// It waits for the read and for the once-more a forced caller (a push) asked of it, so it
+    /// never asks with the old list's cursor. Both orders of the two callers, so nothing rests on
+    /// which resumes first.
     @Test(arguments: [false, true]) func aPageWaitsForTheReadAndItsOnceMore(pageFirst: Bool) async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -238,8 +235,7 @@ import Testing
         #expect(center.notices.count == 60 && Set(center.notices.map(\.id)).count == 60)
     }
 
-    /// The rules this build names are the ones it has titles for; a newer rule shows as any
-    /// newer value does (only the date and the support line).
+    /// A newer rule shows as any newer value does (only the date and the support line).
     @Test func aRuleThisBuildDoesNotKnowIsANewerValue() {
         for number in ModerationNotice.knownRules { #expect(MessagesRule.title(number) != nil) }
         #expect(MessagesRule.title(ModerationNotice.knownRules.upperBound + 1) == nil)
@@ -251,10 +247,9 @@ import Testing
 
     // MARK: The toast
 
-    /// The decision changes to one with no toast (the comment deleted: closed, or a recognizable
-    /// reversal carrying `toast: false`) while the claim's acknowledgment is on its way: the claim
-    /// does not acknowledge the newer revision, which nobody saw; it shows nothing (review 118-2,
-    /// 132-2).
+    /// The decision changes to one with no toast (the comment deleted, or a reversal carrying
+    /// `toast: false`) while the claim's acknowledgment is on its way: the claim does not
+    /// acknowledge the newer revision, which nobody saw.
     @Test func aClaimDoesNotAcknowledgeARevisionWithoutAToast() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -296,8 +291,7 @@ import Testing
         #expect(center2.notice("r1")?.rev == 2)
     }
 
-    /// A push tap while a claim's first round is in flight stops the next round for the newer
-    /// revision the answer brings (review 132-1).
+    /// The next round would be for the newer revision the answer brings.
     @Test func aPushTapDuringAClaimStopsItsNextRound() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -336,9 +330,9 @@ import Testing
         #expect(await server.entry("r1")?.seen == true)
     }
 
-    /// Nothing free for the toast when the server would be told (a sheet came up, Plain left the
-    /// front, while the candidate was found): nothing is acknowledged, no window starts, and the
-    /// entry's toast waits for the next free moment of the open.
+    /// A sheet came up or Plain left the front while the candidate was found: nothing is
+    /// acknowledged, no window starts, and the entry's toast waits for the next free moment of the
+    /// open.
     @Test func noToastIsClaimedWhenNothingWouldSeeIt() async {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -349,8 +343,7 @@ import Testing
         #expect(await center.claimToast()?.id == "r1")
     }
 
-    /// The same, when it changes while the candidate's page is read: free when the claim began,
-    /// not when the server would be told, so nothing is told.
+    /// Free when the claim began, not when the server would be told.
     @Test func noToastIsClaimedWhenASheetComesUpWhileItsPageIsRead() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
@@ -390,9 +383,8 @@ import Testing
         #expect(center.notices.isEmpty)
     }
 
-    /// More quiet unseen entries than three pages hold come before a removal (the server lists
-    /// every unseen entry first, newest first): the open reads on until every unseen one is read,
-    /// and the removal is told (review 105-3).
+    /// The server lists every unseen entry first, newest first, and here more quiet ones than three
+    /// pages hold come before a removal: the open reads on until every unseen one is read.
     @Test func aRemovalPastThreePagesOfUnseenEntriesIsTold() async {
         let (server, center) = Self.make()
         for index in 0..<160 {
@@ -517,7 +509,7 @@ import Testing
     @Test func aLostAnswerShowsTheAppealThatIsIn() async {
         let (server, center) = Self.make()
         await Self.ready(server, center)
-        // The first send went through but its answer was lost: the server holds the appeal.
+        // The answer was lost: the server holds the appeal.
         _ = try? await NoticesClient(transport: server, now: { Self.now }).appeal("r1", text: "First words here.", phase: "removed", rev: 1)
         await center.sendAppeal("r1")
         #expect(center.notice("r1")?.appeal?.state == .waiting)
@@ -579,8 +571,8 @@ import Testing
         #expect(center.notice("h1")?.appeal?.state == .waiting)
     }
 
-    /// The same while the removal is not acknowledged yet (this phone reads it first): the field
-    /// stays open with its words, Send off until its row is drawn, then the server's `changed`.
+    /// This phone reads the removal first: the field stays open with its words, Send off until its
+    /// row is drawn, then the server's `changed`.
     @Test func aFieldStaysOpenWhileItsNewDecisionWaitsToBeShown() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
@@ -656,7 +648,6 @@ import Testing
         #expect(await server.acknowledged.isEmpty)
     }
 
-    /// Waits until `count` requests are held at the server (a test's gate).
     private static func held(_ server: NoticesFixtureServer, _ count: Int, within limit: Duration = .seconds(10)) async throws -> Bool {
         let deadline = ContinuousClock.now + limit
         while await server.seenWaitingCount < count, ContinuousClock.now < deadline {
@@ -665,8 +656,8 @@ import Testing
         return await server.seenWaitingCount >= count
     }
 
-    /// A row that left the screen while its acknowledgment was on the way: the newer revision
-    /// the answer brings is not acknowledged in turn (its appeal window never starts unseen).
+    /// The newer revision the answer brings is not acknowledged in turn: its appeal window must not
+    /// start unseen.
     @Test func aNewerRevisionOfARowThatLeftIsNotAcknowledged() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "a"))
@@ -691,10 +682,8 @@ import Testing
         #expect(sent.map(\.rev) == [1], "only the revision on screen: \(sent)")
     }
 
-    /// Plain leaves the front while a placeholder's acknowledgment is on its way and the server
-    /// moved the entry on: the newer revision is not acknowledged while nobody can see it (its
-    /// window would start unseen). Back in front, the activation's read asks for it again
-    /// (review 104-4).
+    /// The newer revision is not acknowledged while nobody can see it: its window would start
+    /// unseen. Back in front, the activation's read asks for it again.
     @Test func nothingIsAcknowledgedWhilePlainIsOutOfTheFront() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         let box = CenterBox()
@@ -731,8 +720,7 @@ import Testing
         #expect(center.notice("a").map { center.isDrawable($0) } == true)
     }
 
-    /// The server moves the entry on in every round, and the row leaves during the last one: it
-    /// is not owed, so no Try Again line comes up.
+    /// The row leaves during the last round: it is not owed, so no Try Again line comes up.
     @Test func aRowThatLeftInTheLastRoundIsNotOwed() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "a"))
@@ -758,8 +746,7 @@ import Testing
         #expect(await server.acknowledged.map(\.rev) == [1, 2, 3])
     }
 
-    /// The toast's claim moves on to a newer revision while a sheet came up: the newer revision
-    /// is not acknowledged (nobody would see it, and its window would start unseen).
+    /// Nobody would see it, and its window would start unseen.
     @Test func aToastClaimStopsWhenItCanNoLongerShow() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "a"), toast: true)
@@ -783,8 +770,7 @@ import Testing
         #expect(center.line == nil)
     }
 
-    /// The person left the row before the server said the decision moved on: the new decision
-    /// is not acknowledged (its window would start unseen); the words stay for the next look.
+    /// Its window would start unseen; the words stay for the next look.
     @Test func aMovedDecisionIsNotAcknowledgedAfterThePersonLeft() async {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
@@ -801,8 +787,8 @@ import Testing
         #expect(center.drafts["h1"] == "This was a fair point." && center.appeals["h1"] == .failed(.couldNotSend))
     }
 
-    /// An acknowledgment asked before a read, whose answer leaves the entry out, arrives after
-    /// that read confirmed the entry: the older request removes nothing (the next read decides).
+    /// The older request's answer leaves the entry out, after a later read confirmed it: it removes
+    /// nothing, the next read decides.
     @Test func aLateAnswerDoesNotRemoveWhatALaterReadConfirmed() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "a"))
@@ -829,8 +815,8 @@ import Testing
         #expect(center.notice("a") == nil, "the next read removes it")
     }
 
-    /// An acknowledgment answered before a retraction, its answer late: a first page asked for
-    /// after it, which leaves the entry out, stands (the answer never puts it back).
+    /// The acknowledgment's answer is late: a first page asked for after it, which leaves the entry
+    /// out, stands.
     @Test func aLateAcknowledgmentDoesNotBringBackWhatALaterPageLeftOut() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "a"))
@@ -853,9 +839,9 @@ import Testing
         #expect(center.notice("a") == nil, "the late answer brought back a retracted entry")
     }
 
-    /// A placeholder the list no longer places (an incomplete first page left it out) becomes its
-    /// row when its acknowledgment's answer arrives: the placeholder's disappearance may run
-    /// before the row's appearance, and the entry stays through the handoff (review 114-1).
+    /// The list no longer places the entry (an incomplete first page left it out). The
+    /// placeholder's disappearance may run before the row's appearance, and the entry stays through
+    /// the handoff.
     @Test func anUnplacedPlaceholderHandsItsPinToItsRow() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(id: "a"))
@@ -891,9 +877,8 @@ import Testing
         #expect(center.notice("a") == nil, "unplaced, it goes with its last view")
     }
 
-    /// A toast's acknowledgment answered, its answer late, while a first page asked for after it
-    /// no longer holds the entry (it moved further down, behind 50 newer ones): the server is
-    /// asked about the entry, and the toast owed is told, not lost.
+    /// The entry moved further down, behind 50 newer ones, before the claim's answer arrived: the
+    /// server is asked about it, and the toast owed is told, not lost.
     @Test func aToastWhoseEntryMovedPastThePageIsStillTold() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "a"), toast: true)
@@ -904,8 +889,8 @@ import Testing
             #expect(try await Self.held(server, 1), "the claim's acknowledgment was answered, the answer held")
             for i in 0..<50 { await server.add(Self.removed(id: "n\(i)")) }
             await center.refresh(force: true)
-            // The server's first page no longer holds it; the claim keeps it on the list while
-            // the server is asked (convergence.md, App 2: a toast being claimed is pinned).
+            // The claim keeps it on the list while the server is asked: a toast being claimed is
+            // pinned.
             let first = await server.exchanges.last { $0.route == "list" && !$0.later }
             #expect(first.map { !$0.complete && !$0.present.contains { $0.id == "a" } } == true, "past the first page now")
             #expect(center.notice("a") != nil, "the claim's entry left the list while the server was asked")
@@ -919,9 +904,9 @@ import Testing
         #expect(await claim.value?.id == "a", "the toast owed was lost")
     }
 
-    /// A drawn row the list no longer places becomes a placeholder again when its entry's own
-    /// read brings a newer revision: the row's disappearance may run before the placeholder's
-    /// appearance, and the entry stays through the handoff (review 114-1, the other way).
+    /// The list no longer places the entry, and its own read brings a newer revision. The row's
+    /// disappearance may run before the placeholder's appearance, and the entry stays through the
+    /// handoff.
     @Test func anUnplacedRowHandsItsPinToItsPlaceholder() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(id: "a"), seen: true)
@@ -929,8 +914,7 @@ import Testing
         let center = NoticesCenter(client: NoticesClient(transport: lost, now: { Self.now }), now: { Self.now })
         await center.refresh(force: true)
         center.rowAppeared("a")
-        // A newer revision, then a list that no longer places it: past the pages, its own read
-        // brings the newer revision.
+        // Past the pages, its own read brings the newer revision.
         await server.operatorChanges("a") { $0.rule = 3 }
         await lost.start()
         await center.refresh(force: true)
@@ -944,9 +928,8 @@ import Testing
         #expect(center.notice("a") != nil, "the handoff dropped a standing entry")
     }
 
-    /// A row drawn while Plain is not in front is not told: it is told when Plain comes back with
-    /// the row still on screen, and not at all if it left meanwhile (review 116-3). The app's
-    /// activation calls `beginOpen` (review 118-1).
+    /// It is told when Plain comes back with the row still on screen, and not at all if it left
+    /// meanwhile. The app's activation calls `beginOpen`.
     @Test func aRowDrawnWhilePlainIsAwayIsToldWhenItComesBack() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(id: "a"), seen: true)
@@ -970,9 +953,8 @@ import Testing
         #expect(told == [[a]], "the row still on screen is told when Plain comes back; the one that left is not")
     }
 
-    /// A toast's acknowledgment answered, its answer late, while a newer answer at the same
-    /// revision no longer claims the entry (its target changed since): no toast, now or kept
-    /// for a later open (review 115-1).
+    /// A newer answer at the same revision no longer claims the entry (its target changed since):
+    /// no toast, now or kept for a later open.
     @Test func aToastANewerAnswerNoLongerClaimsIsNotShown() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "a"), toast: true)
@@ -996,9 +978,8 @@ import Testing
         #expect(await center.claimToast() == nil, "nor kept for a later open")
     }
 
-    /// As above (review 100), and a second first page leaves the entry out again while the claim
-    /// still waits (for its answer, or for a read of the entry alone if it asks one): the toast
-    /// owed is told once, now or at the next open, and never lost.
+    /// A second first page leaves the entry out while the claim still waits: the toast owed is told
+    /// once, now or at the next open.
     @Test func aToastWhoseEntryTwoPagesLeftOutStaysOwed() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "a"), toast: true)
@@ -1029,8 +1010,7 @@ import Testing
         #expect([now?.id, later?.id].compactMap { $0 } == ["a"], "told once, now or at the next open: \(String(describing: now)), \(String(describing: later))")
     }
 
-    /// A row the person reads past the first page stays in its place through a refresh (a push
-    /// while they read): the pages down to it are read again; one the server no longer has leaves.
+    /// The pages down to the row are read again; one the server no longer has leaves.
     @Test func aRowBeingReadPastTheFirstPageStaysThroughARefresh() async throws {
         let (server, center) = Self.make()
         // Newest first by change: n0 to n49 on the first page, n50 on the second.
@@ -1053,8 +1033,8 @@ import Testing
         #expect(center.notice(gone) == nil, "a retracted row stayed")
     }
 
-    /// An appeal answered "at the next open": reads while Notices is still in front do not
-    /// bring it; the first read after Plain left the front does.
+    /// Reads while Notices is still in front do not bring it; the first read after Plain left the
+    /// front does.
     @Test func anAnswerAfterLeavingWaitsForTheNextOpen() async throws {
         let (server, center) = Self.make()
         await Self.ready(server, center)
@@ -1132,9 +1112,8 @@ import Testing
         #expect(center.ban?.appeal?.state == .waiting)
     }
 
-    /// A ban whose acknowledgment fails offline shows as an acknowledged one would (its words
-    /// and Ask for a Review), never the support link; the next try lands, and Ask for a Review
-    /// meanwhile acknowledges it first, then opens the field (review 121-2; lead, 2026-12-11).
+    /// Its words and Ask for a Review, never the support link; Ask for a Review acknowledges the
+    /// ban first, then opens the field.
     @Test func aBanWhoseAcknowledgmentFailedShowsAsAcknowledged() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
@@ -1158,8 +1137,7 @@ import Testing
         #expect(await server.entry("b1")?.seen == true)
     }
 
-    /// A ban drawn while its acknowledgment is owed is not toasted at a later open: the person
-    /// read it, though the server still counts it unseen (review 122-1).
+    /// The person read it, though the server still counts it unseen.
     @Test func anOwedBanDrawnIsNotToastedLater() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
@@ -1173,8 +1151,7 @@ import Testing
         #expect(await server.entry("b1")?.seen == false)
     }
 
-    /// The same after a kill: the owed ban drawn is not toasted by the next launch, while the
-    /// server still counts it unseen. Once the server moves it on, the guard goes (review 124-2).
+    /// The server still counts the ban unseen. Once the server moves it on, the guard goes.
     @Test func anOwedBanDrawnIsNotToastedAfterAKill() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -1201,8 +1178,7 @@ import Testing
         #expect(defaults.array(forKey: NoticesCenter.drawnUnseenKey) == nil)
     }
 
-    /// Sent offline, the field shows the line and keeps the words; once a read answers, the arrow
-    /// is back without an edit (review 127-3).
+    /// The field keeps the words; once a read answers, the arrow is back without an edit.
     @Test func aFieldThatFailedOfflineSendsAgainOnceOnline() async throws {
         let online = Flag(false)
         let server = NoticesFixtureServer(now: { Self.now })
@@ -1220,8 +1196,7 @@ import Testing
         #expect(center.canSend("r1") && center.drafts["r1"] == "It was my own shop, not spam.")
     }
 
-    /// Notices off for a moment: an acknowledgment asked then answers 404 after a newer read found
-    /// them on. The older word changes nothing: the list stays (review 126-2).
+    /// An older acknowledgment answers 404 after a newer read found Notices on: the list stays.
     @Test func anOlderNotFoundForNoticesNeverClearsANewerList() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -1248,9 +1223,8 @@ import Testing
         #expect(center.availability == .unavailable)
     }
 
-    /// The other order: the older request's 404 arrives first, while a newer read is still on its
-    /// way. Nothing is cleared until a read asked after it says; the newer read's 200 stands
-    /// (review 128-1).
+    /// The older request's 404 arrives first, while a newer read is still on its way: nothing is
+    /// cleared until a read asked after it says so.
     @Test func anOlderNotFoundArrivingFirstWaitsForTheNewerRead() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -1264,7 +1238,6 @@ import Testing
             await server.hold("list", at: [.answered])
             read = Task { await center.refresh(force: true) }
             #expect(try await Self.held(server, 2), "the newer read was answered, held")
-            // Notices off for a moment: the older request's 404 arrives first.
             await server.setRoutesOff(true)
             let held = await server.heldRequests
             let seen = try #require(held.first { $0.route == "seen" })
@@ -1286,8 +1259,8 @@ import Testing
         #expect(center.notice("r1") != nil)
     }
 
-    /// An older revision's acknowledgment that fails after the newer one's failed never puts the
-    /// older revision back as the one owed: the newer ban keeps its appeal (review 124-1).
+    /// An older revision's acknowledgment that fails after the newer one's never becomes the one
+    /// owed: the newer ban keeps its appeal.
     @Test func anOlderBanAcknowledgmentFailingLastLeavesTheNewerOwed() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
@@ -1320,8 +1293,7 @@ import Testing
         #expect(center.banShown?.notice.rev == 2, "and shows with its appeal")
     }
 
-    /// An owed ban stays owed when its section leaves view or the window backgrounds: nothing is
-    /// sent while `stillShown` is false, so the banned Passport's display stays put (review 130-1).
+    /// Nothing is sent while `stillShown` is false, so the banned Passport's display stays put.
     @Test func anOwedBanStaysOwedWhenItsSectionIsOutOfView() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
@@ -1337,8 +1309,7 @@ import Testing
         #expect(await server.calls.filter { $0 == "seen" }.count == seenCalls, "no second seen request")
     }
 
-    /// Ask for a Review on a ban whose acknowledgment is owed opens the field at once, and the
-    /// acknowledgment is tried again then.
+    /// The acknowledgment is tried again then.
     @Test func askForAReviewOnAnOwedBanOpensAndAcknowledges() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
@@ -1352,9 +1323,8 @@ import Testing
         #expect(center.ban?.canAppeal == true)
     }
 
-    /// Still offline: Ask for a Review opens the field (never a dead tap), the send tries the
-    /// acknowledgment first and keeps the words when it fails; the next send acknowledges the
-    /// ban and the appeal goes (lead, 2026-12-11).
+    /// Never a dead tap: the send tries the acknowledgment first and keeps the words when it fails;
+    /// the next send acknowledges the ban and the appeal goes.
     @Test func askForAReviewWhileTheAcknowledgmentStillFailsOpensTheField() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "b1", rev: 1, kind: .ban, rule: 3, basis: .messages, at: Self.now), toast: true)
@@ -1388,8 +1358,8 @@ import Testing
 
     // MARK: Review round 4
 
-    /// A toast the server agreed to that could not show then (a sheet came up meanwhile) shows at
-    /// the next open, with no second claim; Notices showing the entry first drops it.
+    /// A sheet came up after the server agreed: it shows at the next open, with no second claim;
+    /// Notices showing the entry first drops it.
     @Test func aClaimedToastThatCouldNotShowWaitsForTheNextOpen() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -1407,8 +1377,7 @@ import Testing
         #expect(await center.claimToast() == nil, "Notices told it: never twice")
     }
 
-    /// A blocked offer owes a retry once the page is free; an unblocked claim clears it regardless
-    /// of whether a toast is claimed (decision 127-2).
+    /// Whether or not a toast is claimed.
     @Test func aBlockedOfferOwesARetry() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -1431,8 +1400,8 @@ import Testing
         #expect(!emptyCenter.retryOwed)
     }
 
-    /// Once the shell shows a toast (`didShow`), no second toast can be claimed in the same open
-    /// even with another unseen toastable entry; a new open (`beginOpen`) allows one again.
+    /// Once the shell shows a toast (`didShow`), even with another unseen entry; a new open
+    /// (`beginOpen`) allows one again.
     @Test func aShownToastEndsTheOpen() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "r1"), toast: true)
@@ -1451,9 +1420,8 @@ import Testing
         #expect(second.id == "r2")
     }
 
-    /// A claimed toast the shell could not show is held and owes a retry; after a fresh refresh
-    /// in the same open, claiming again returns the same entry, and `didShow` ends the open
-    /// (decision 127-2).
+    /// After a fresh refresh in the same open, claiming again returns the same entry, and `didShow`
+    /// ends the open.
     @Test func aHeldToastIsClaimedAgainInTheSameOpen() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -1471,8 +1439,6 @@ import Testing
         #expect(await center.claimToast() == nil)
     }
 
-    /// Tapping the account push clears any owed retry and bars the rest of this open from
-    /// claiming a toast (decision 127-2).
     @Test func aPushTapStopsTheRetry() async {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -1484,8 +1450,8 @@ import Testing
         #expect(await center.claimToast() == nil)
     }
 
-    /// The retry uses the same fresh read + claim path as activation: a held removal reversed on
-    /// the server meanwhile (with `toast: false`) is not shown, and the reversal is not toasted.
+    /// The retry uses the same fresh read and claim as activation: the held removal is not shown,
+    /// and its reversal (with `toast: false`) is not toasted.
     @Test func aRetryReadsAgainBeforeItShows() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -1500,8 +1466,7 @@ import Testing
         #expect(await server.entry("r1")?.seen == false, "the reversal with toast == false was not toasted")
     }
 
-    /// A graver unseen entry (a ban) outranks a held toast (a removal) and wins this open while
-    /// the removal stays kept for a later open (review 133-5).
+    /// A ban over a held removal, which stays kept for a later open.
     @Test func aGraverNewEntryWinsOverAHeldToast() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -1519,7 +1484,7 @@ import Testing
         #expect(next.id == "r1" && next.kind == .removed)
     }
 
-    /// Fifty quiet unseen entries fill the first page: the removal behind them still gets its toast.
+    /// Fifty quiet unseen entries fill the first page.
     @Test func aRemovalBehindAPageOfQuietEntriesStillToasts() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
@@ -1532,8 +1497,8 @@ import Testing
         #expect(toast.id == "r1" && toast.kind == .removed)
     }
 
-    /// Fifty newer reversals, each worth a toast, fill the first page: the removal past them is
-    /// graver, and it is the one told.
+    /// Fifty newer reversals, each worth a toast, fill the first page; the removal past them is
+    /// graver.
     @Test func aRemovalPastAPageOfReversalsIsTheToast() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
@@ -1549,8 +1514,8 @@ import Testing
         #expect(toast.id == "r1" && toast.kind == .removed)
     }
 
-    /// A page that failed while the toast was chosen: the next read's first page clears it, so
-    /// Notices pages on by itself and shows no Try Again for the old failure.
+    /// The next read's first page clears the failure, so Notices pages on by itself and shows no
+    /// Try Again for it.
     @Test func aFirstPageClearsAnEarlierPagesFailure() async throws {
         let (server, center) = Self.make()
         for i in 0..<51 {
@@ -1564,8 +1529,7 @@ import Testing
         #expect(!center.pageFailed)
     }
 
-    /// Notices turned off while an appeal is written: the send's 404 keeps the words, and they
-    /// are there when Notices come back.
+    /// The send's 404 keeps the words, and they are there when Notices come back.
     @Test func notFoundFromRoutesOffKeepsTheDraft() async {
         let (server, center) = Self.make()
         await Self.ready(server, center)
@@ -1578,7 +1542,7 @@ import Testing
         #expect(center.notice("r1") != nil && center.drafts["r1"] == "It was my own shop, not spam.")
     }
 
-    /// A 404 for an entry that really went (routes on) drops it and its words.
+    /// The routes are on.
     @Test func notFoundForAnEntryThatWentDropsIt() async {
         let (server, center) = Self.make()
         await Self.ready(server, center)
@@ -1587,9 +1551,9 @@ import Testing
         #expect(center.notice("r1") == nil && center.drafts["r1"] == nil && center.availability == .available)
     }
 
-    /// The model test's seed 22: an appeal's 404 is the entry's own word that it went, so the
-    /// list stops showing it at once. Only the words wait while the server is asked whether
-    /// Notices are on; the field stays sending meanwhile, so nothing else is sent.
+    /// The appeal's 404 is the entry's own word that it went, so the list stops showing it at once.
+    /// Only the words wait while the server is asked whether Notices are on; the field stays
+    /// sending meanwhile, so nothing else is sent.
     @Test func anAppealsNotFoundTakesTheEntryOffTheListWhileTheServerIsAsked() async throws {
         let (server, center) = Self.make()
         await Self.ready(server, center)
@@ -1614,7 +1578,7 @@ import Testing
 
     // MARK: Review round 6
 
-    /// A held toast found on a later page outlives the next open's read of the first page alone.
+    /// The next open reads the first page alone.
     @Test func aHeldToastFromALaterPageShowsAfterTheListIsReadAgain() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
@@ -1630,9 +1594,8 @@ import Testing
         #expect(again.id == "r1")
     }
 
-    /// A held removal past the first page, reversed meanwhile: the server's word on the entry
-    /// keeps the old toast from showing. (The holds are newer than the reversal, so it stays on
-    /// the second page.)
+    /// The server's word on the entry keeps the old toast from showing. The holds are newer than
+    /// the reversal, so it stays on the second page.
     @Test func aHeldToastForADecisionReversedMeanwhileNeverShows() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
@@ -1648,9 +1611,8 @@ import Testing
         #expect(await center.claimToast()?.kind != .removed)
     }
 
-    /// A send started while the read asks for an open field's entry alone, its own probe finding
-    /// the entry still there: the read's older 404 (Notices off a moment) never closes the field
-    /// the send left open to try again.
+    /// The send's own probe finds the entry still there: the read's older 404 (Notices off a
+    /// moment) never closes the field the send left open to try again.
     @Test func anOlderNotFoundNeverClosesAFieldASendLeftOpen() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -1681,9 +1643,8 @@ import Testing
         #expect(center.drafts[far] == "It was my own shop, not spam.")
     }
 
-    /// A read again while an appeal past the first page is on its way: the row stays under the
-    /// first page with its field, so a send that fails leaves the words and Try Again in place;
-    /// the row is not trusted for a toast until the server's word on it.
+    /// The row stays under the first page with its field, so a send that fails leaves the words and
+    /// Try Again in place; the row is not trusted for a toast until the server's word on it.
     @Test func aReadAgainWhileAnAppealIsSentKeepsItsRow() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -1714,9 +1675,8 @@ import Testing
         #expect(center.notices.firstIndex { $0.id == far } == 55)
     }
 
-    /// An appeal past the first page that succeeds while the list is read again (the server has
-    /// answered the read, the answer has not arrived): its entry, newer than that page, stays (its
-    /// field closed, the appeal in).
+    /// The server answered the read before the appeal, and the answer arrives after it: the entry
+    /// is newer than that page and stays, its field closed.
     @Test func anAppealAnsweredDuringAReadKeepsItsEntry() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -1747,9 +1707,8 @@ import Testing
         #expect(center.notices.filter { $0.id == far }.count == 1)
     }
 
-    /// The keyboard comes back to a field whose row turned into a placeholder only on the same
-    /// screen: a placeholder scrolled away before it was shown, or the screen closing, ends it;
-    /// another screen's placeholder or closing does not.
+    /// The keyboard comes back only on the same screen: a placeholder scrolled away before it was
+    /// shown, or the screen closing, ends it; another screen's does not.
     @Test func theKeyboardReturnsOnlyToTheRowItLeft() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
@@ -1780,7 +1739,7 @@ import Testing
         #expect(center.typingIn == nil)
     }
 
-    /// A sign-out while the toast shows takes it down, once; its Show then opens nothing.
+    /// Its Show then opens nothing.
     @Test func aSignOutTakesTheShownToastDown() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -1795,9 +1754,8 @@ import Testing
         #expect(!center.isThisSessions(toast))
     }
 
-    /// The account push tapped before Plain became active: that open's activation claims no
-    /// toast (Notices are what it shows); the open after it does. Tapped while in front: only
-    /// the open under way takes none.
+    /// Tapped before Plain became active, that open's activation claims no toast (Notices are what
+    /// it shows); tapped in front, only the open under way takes none.
     @Test(arguments: [false, true]) func aTapOnTheAccountPushTakesTheOpensToast(active: Bool) async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -1809,9 +1767,8 @@ import Testing
         #expect(await center.claimToast()?.id == "r1", "the next open shows it")
     }
 
-    /// A page asked of a list a push's read then replaced: its answer is dropped, and the list's
-    /// end, asking again while that page is still on its way, gets the new list's page (it waits
-    /// for the old one rather than giving up).
+    /// The old list's page is dropped, and the list's end, asking again while that page is on its
+    /// way, waits for it and gets the new list's page.
     @Test func aPageAskedAgainWhileTheOldOneUnwindsIsLoaded() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -1822,8 +1779,8 @@ import Testing
             // The server answered the page; before it arrives, a push reads the list again and
             // the list's end asks for its page once more.
             await center.refresh(force: true)
-            // The waiter runs straight into loadMore's wait (nothing suspends before it): once it
-            // has started, it waits on this page.
+            // Nothing suspends before `loadMore`'s wait: once the waiter has started, it waits on
+            // this page.
             box.waiters = [Task { @MainActor in box.started += 1; await center.loadMore() }]
             _ = await Self.until { box.started >= 1 }
         })
@@ -1837,11 +1794,10 @@ import Testing
         #expect(center.notices.count == 60, "the new list's page arrived")
     }
 
-    /// A page asked again while an old list's page unwinds, and a read that begins meanwhile
-    /// and is still on its way when that page ends: no page is asked while that read is on its
-    /// way (its cursor would be the old list's); the page waits for the read, then asks, and
-    /// the list ends whole, each entry once. The held read is let go either by the page waiting
-    /// for it (right) or by a page asked during it (wrong, and recorded), so no timing decides.
+    /// A read is on its way when the old page ends: its cursor would be the old list's, so the page
+    /// waits for the read, then asks, and the list ends whole. The held read is let go either by
+    /// the page waiting for it (right) or by a page asked during it (wrong, and recorded), so no
+    /// timing decides.
     @Test func aPageAskedDuringAReadUsesThatReadsCursor() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -1880,8 +1836,8 @@ import Testing
         #expect(center.notices.count == 65 && Set(center.notices.map(\.id)).count == 65, "the list whole, each entry once")
     }
 
-    /// A page that also holds an entry already shown, at a newer revision (an answered appeal
-    /// moved it down the order): the newer word replaces the shown one in its place.
+    /// An answered appeal moved it down the order: the newer word replaces the shown one in its
+    /// place.
     @Test func aPageTakesTheNewerWordOfAnEntryAlreadyShown() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<59 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -1904,15 +1860,13 @@ import Testing
         #expect(center.notice("a")?.rev == 2)
     }
 
-    /// Whether the fixture's second page holds `id`.
     private static func pageTwoHolds(_ id: String, _ server: NoticesFixtureServer) async -> Bool {
         let client = NoticesClient(transport: server, now: { now })
         guard let page = try? await client.list(before: "50") else { return false }
         return page.notices.contains { $0.id == id }
     }
 
-    /// A page with no new row whose cursor points back where it began: Try Again, not a loop.
-    /// One whose cursor moved asks on.
+    /// Its cursor points back where it began. One whose cursor moved asks on.
     @Test func aPageThatGoesNowhereOffersTryAgain() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -1932,9 +1886,8 @@ import Testing
         #expect(center.notices.count == 55 && center.next == nil && !center.pageFailed)
     }
 
-    /// A row on screen the list no longer places, behind pages that bring nothing new under a new
-    /// cursor each time (a broken server): it is looked for `noticesPlacePages` pages deep, then
-    /// read on its own, and stays (review 113-1).
+    /// A broken server: pages that bring nothing new under a new cursor each time. The row is
+    /// looked for `noticesPlacePages` pages deep, then read on its own, and stays.
     @Test func aRowTheListLostIsLookedForAFewPagesDeepThenReadAlone() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(id: "x"), seen: true)
@@ -1955,9 +1908,8 @@ import Testing
         #expect(center.notices.map(\.id) == ["x"])
     }
 
-    /// Pages that place nothing under a fresh cursor each time (a broken server): the list's end
-    /// stops at Try Again after `noticesBarrenPages` in a row, and each Try Again asks one page
-    /// (review 117-1).
+    /// A broken server: the list's end stops at Try Again after `noticesBarrenPages` in a row, and
+    /// each Try Again asks one page.
     @Test func emptyPagesUnderFreshCursorsStopAtTryAgain() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(id: "a"), seen: true)
@@ -1976,7 +1928,7 @@ import Testing
         #expect(await endless.pages == FixedChoices.noticesBarrenPages + 1, "one page a Try Again")
     }
 
-    /// Pages that point at each other (A to B to A) with nothing new: Try Again, not a loop.
+    /// A to B to A, with nothing new.
     @Test func pagesThatPointAtEachOtherOfferTryAgain() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         for index in 0..<60 { await server.add(Self.removed(id: "n\(index)"), seen: true) }
@@ -1992,8 +1944,7 @@ import Testing
         #expect(center.pageFailed, "back to a page already asked, with nothing new")
     }
 
-    /// Yields until `condition` holds, at most `limit` times (a broken handshake fails the test
-    /// rather than hanging it).
+    /// At most `limit` turns, so a broken handshake fails the test rather than hanging it.
     @MainActor private static func until(limit: Int = 10_000, _ condition: () -> Bool) async -> Bool {
         for _ in 0..<limit {
             if condition() { return true }
@@ -2002,8 +1953,7 @@ import Testing
         return condition()
     }
 
-    /// The account push tapped while Plain was not in front, its open never coming (a sign-out
-    /// meanwhile): the next open's toast is not taken.
+    /// Tapped while Plain was not in front, its open never came (a sign-out meanwhile).
     @Test func anAbandonedTapLeavesTheNextOpensToast() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -2013,8 +1963,7 @@ import Testing
         #expect(await center.claimToast()?.id == "r1")
     }
 
-    /// An acknowledgment answered with an older revision than it asked: the entry is asked again,
-    /// never left a placeholder with no Try Again.
+    /// Never left a placeholder with no Try Again.
     @Test func anOlderAcknowledgmentIsAskedAgain() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), seen: true)
@@ -2034,8 +1983,7 @@ import Testing
         #expect(now.rev == 2 && center.isDrawable(now) && center.line == nil)
     }
 
-    /// Two answers about one revision in either order: a window the server closed on a seen entry
-    /// never opens again.
+    /// A window the server closed on a seen entry never opens again.
     @Test func aClosedWindowStaysClosedWhateverOrderTheAnswersCome() {
         var closed = Self.removed()
         closed.seen = true
@@ -2053,8 +2001,8 @@ import Testing
         #expect(NoticesCenter.reconciled(open, unseen).canAppeal)
     }
 
-    /// The same, with the entry's appeal field open past the first page and the server failing
-    /// to answer for it alone: the row stays, but what it says is not trusted for the toast.
+    /// The server fails to answer for the entry alone: the row stays, but what it says is not
+    /// trusted for the toast.
     @Test func aHeldToastForAnOpenFieldsEntryTheServerCouldNotConfirmNeverShows() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
@@ -2075,8 +2023,6 @@ import Testing
         #expect(await center.claimToast()?.kind != .removed)
     }
 
-    /// Notices opened while the server was still answering the claim: the toast is not held for
-    /// a later open.
     @Test func aClaimToldWhileUnderWayIsNotHeld() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -2088,7 +2034,7 @@ import Testing
         #expect(await center.claimToast() == nil)
     }
 
-    /// The ban notice tells the ban only: a held toast for a removal still shows.
+    /// The ban notice tells the ban only.
     @Test func theBanNoticeKeepsAnotherEntrysHeldToast() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -2104,8 +2050,7 @@ import Testing
         #expect(await center.claimToast() == nil)
     }
 
-    /// An appeal's 404 while the list still has the entry (Notices off, then on again): the entry
-    /// and its words stay, and the arrow tries again.
+    /// Notices went off, then on again: the entry and its words stay, and the arrow tries again.
     @Test func notFoundWhileTheListStillHasTheEntryKeepsTheWords() async {
         let (server, center) = Self.make()
         await Self.ready(server, center)
@@ -2127,20 +2072,17 @@ import Testing
         return (UserDefaults(suiteName: name)!, name)
     }
 
-    /// The first toast kept across a quit, as saved (nil: none).
     private static func kept(_ defaults: UserDefaults?) -> [String: Any]? {
         (defaults?.array(forKey: NoticesCenter.pendingKey) as? [[String: Any]])?.first
     }
 
-    /// A read moved an entry on while its placeholder was asking: the placeholder asks for the
-    /// revision held now and is drawn, never left up.
+    /// It asks for the revision held now and is drawn, never left up.
     @Test func aPlaceholderWhoseEntryMovedOnIsAcknowledgedAtItsNewRevision() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed())
         await center.becameActive()
-        // The read lands while the placeholder's rows gather: the gathering waits for the test,
-        // not 50 ms (a loaded Mac took longer than that to read, and the placeholder asked for
-        // revision 1 first: FLAKY in the merge gate of 2026-12-15).
+        // The read lands while the placeholder's rows gather: the gathering waits for the test, not
+        // 50 ms, or on a loaded Mac the placeholder asks for revision 1 first.
         let gathering = GatherGate()
         center.askGatherForTests = { await gathering.wait() }
         center.entryAppeared(try #require(center.notice("r1")))
@@ -2153,9 +2095,8 @@ import Testing
         #expect(center.shown.map(\.id) == ["r1"])
     }
 
-    /// The words of an appeal outlive a kill, with the decision they were written against: the
-    /// next launch has them in the field, and sends them against that decision. Sent, emptied or
-    /// signed out, nothing is kept (review 105-1).
+    /// With the decision they were written against: the next launch sends them against that one.
+    /// Sent, emptied or signed out, nothing is kept.
     @Test func anAppealDraftOutlivesAKill() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2191,9 +2132,8 @@ import Testing
         #expect(defaults.array(forKey: NoticesCenter.draftsKey) == nil)
     }
 
-    /// Clear History and Data takes the unsent words, here and as kept.
-    /// A huge paste is kept across a kill only up to its bound, so no keystroke saves it whole;
-    /// the field still holds all of it (review 125-3).
+    /// A huge paste is kept across a kill only up to its bound, so no keystroke saves it whole; the
+    /// field still holds all of it.
     @Test func aHugeDraftIsKeptOnlyToItsBound() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2209,8 +2149,6 @@ import Testing
         #expect(Self.relaunch(server, defaults).drafts["r1"]?.count == FixedChoices.noticesDraftKeptCharacters)
     }
 
-    /// Rapid keystrokes coalesce into one write after the pause delay; backgrounding flushes at
-    /// once without waiting for the delay (review 133-7).
     @Test func draftsAreSavedOncePerPause() async throws {
         let name = "plain.tests.notices.\(UUID().uuidString)"
         let defaults = CountingDefaults(suiteName: name, watching: NoticesCenter.draftsKey)!
@@ -2232,7 +2170,6 @@ import Testing
         #expect(defaults.draftWrites == 1, "coalesced into one write after the pause")
         #expect(Self.relaunch(server, defaults).drafts["r1"] == "first second third")
 
-        // Backgrounding flushes pending edits immediately without waiting for the pause delay.
         center.draftSaveDelay = .seconds(60)
         center.drafts["r1"] = "fourth edit before background"
         #expect(defaults.draftWrites == 1)
@@ -2256,10 +2193,8 @@ import Testing
         #expect(Self.relaunch(server, defaults).drafts.isEmpty)
     }
 
-    /// The window closed while the appeal was sent: the words stay, still naming the decision
-    /// they were written for. The comment is then removed (a new decision): the field opens with
-    /// those words, and the send is told the decision changed, never spent on the removal
-    /// (review 111-1).
+    /// The words still name the decision they were written for. The comment is then removed (a new
+    /// decision): the send is told the decision changed, never spent on the removal.
     @Test func wordsLeftByAClosedWindowAreNeverSpentOnTheNextDecision() async throws {
         let clock = MovingClock(Self.now)
         let server = NoticesFixtureServer(now: { clock.now })
@@ -2282,9 +2217,8 @@ import Testing
         #expect(center.drafts["h1"] == "It was my own shop, not spam.")
     }
 
-    /// A broken server answers a removal's appeal with the earlier hold's entry and its appeal,
-    /// as a success or as `appeal_exists`: the words were not taken for this decision, so they
-    /// stay and the arrow tries again (review 115-2).
+    /// A broken server answers with the earlier hold's entry and its appeal, as a success or as
+    /// `appeal_exists`: the words were not taken for this decision.
     @Test(arguments: [200, 409])
     func anAppealAnswerAboutAnotherDecisionKeepsTheWords(status: Int) async throws {
         let server = NoticesFixtureServer(now: { Self.now })
@@ -2305,9 +2239,9 @@ import Testing
         #expect(center.canSend("h1"), "the arrow tries again")
     }
 
-    /// A broken server returns a matching id, phase and revision whose appeal state is impossible
-    /// for the decision's state (withdrawn on an active removal on 200, or reversed on an active
-    /// decision on 409 `appeal_exists`): the words stay and the arrow tries again (review 133-3).
+    /// A broken server: matching id, phase and revision, but an appeal state impossible for the
+    /// decision (withdrawn on an active removal on 200, or reversed on an active decision on 409
+    /// `appeal_exists`).
     @Test func anImpossibleAppealAnswerKeepsTheWords() async throws {
         let cases: [(status: Int, body: String)] = [
             (
@@ -2337,9 +2271,8 @@ import Testing
         }
     }
 
-    /// The appeal was already in (another phone's): the words are spent with the decision they
-    /// named, before the acknowledgment waits, so a kill then keeps no words without their
-    /// decision (review 120-1).
+    /// Another phone's appeal: the words are spent with the decision they named, before the
+    /// acknowledgment waits, so a kill then keeps no words without their decision.
     @Test func anAppealAlreadyInDropsTheWordsBeforeItsAcknowledgmentWaits() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2374,7 +2307,6 @@ import Testing
         #expect(center.appeals["r1"] == nil && center.drafts["r1"] == nil)
     }
 
-    /// Sent, the words are not kept.
     @Test func aSentAppealKeepsNoDraft() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2390,8 +2322,8 @@ import Testing
         #expect(defaults.array(forKey: NoticesCenter.draftsKey) == nil)
     }
 
-    /// The toast the server agreed to, held because Plain left the front, outlives a quit: the
-    /// next launch shows it, with no second claim, and only once.
+    /// Held because Plain left the front: the next launch shows it, with no second claim, and only
+    /// once.
     @Test func aHeldToastShowsAfterAQuit() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2410,8 +2342,8 @@ import Testing
         #expect(await third.claimToast() == nil, "shown: never again")
     }
 
-    /// A claim whose answer was lost to a quit: the next launch shows the toast once the server
-    /// says it counted the entry seen, and claims it as any unseen entry when it did not.
+    /// The next launch shows the toast once the server says it counted the entry seen, and claims
+    /// it as any unseen entry when it did not.
     @Test func aClaimLostToAQuitToastsOnceEitherWay() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2443,8 +2375,8 @@ import Testing
         #expect(Self.kept(defaults) == nil)
     }
 
-    /// Two phones of one account claim the same toast at once: the one whose acknowledgment the
-    /// server counted shows it; this one, second, shows nothing, now or at a later open.
+    /// The one whose acknowledgment the server counted shows it; this one, second, shows nothing,
+    /// now or at a later open.
     @Test func anotherPhoneThatCountedItFirstTakesTheToast() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2471,7 +2403,7 @@ import Testing
         #expect(Self.kept(defaults) == nil)
     }
 
-    /// A claim the server could not answer is kept for the next open, and a sign-out forgets it.
+    /// And a sign-out forgets it.
     @Test func aClaimWithNoAnswerIsKeptAndASignOutForgetsIt() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2486,8 +2418,6 @@ import Testing
         #expect(Self.kept(defaults) == nil)
     }
 
-    /// An appeal sent, then a new decision on the same entry: its field starts empty, not with
-    /// the words already sent.
     @Test func aNewAppealOnTheSameEntryStartsFromItsOwnDraft() async {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, text: "x"), seen: true)
@@ -2506,8 +2436,7 @@ import Testing
         #expect(center.sentWords["h1"] == nil && (center.drafts["h1"] ?? "").isEmpty)
     }
 
-    /// Notices turned off while a later page loads, then back on: the page loads, no spinner
-    /// stuck from the 404.
+    /// No spinner stays from the 404.
     @Test func aPageThatMetNoticesOffLoadsOnceTheyAreBack() async {
         let (server, center) = Self.make()
         for i in 0..<60 {
@@ -2524,8 +2453,8 @@ import Testing
         #expect(center.notices.count == 60)
     }
 
-    /// An appeal's 404: the field stays sending while the server is asked what happened, so no
-    /// second send goes and no failure shows for a moment.
+    /// The field stays sending while the server is asked what happened, so no second send goes and
+    /// no failure shows for a moment.
     @Test func anAppealsNotFoundStaysSendingWhileTheServerIsAsked() async {
         let server = NoticesFixtureServer(now: { Self.now })
         let box = CenterBox()
@@ -2542,9 +2471,8 @@ import Testing
 
     // MARK: Review round 11 (Codex)
 
-    /// The claim's first round finds the entry moved on; the round for the newer revision is
-    /// counted by the server, and its answer lost. What is kept is the revision that round spent,
-    /// so the next launch shows it, with no third claim.
+    /// The round for the newer revision is counted by the server, and its answer lost. What is kept
+    /// is the revision that round spent, so the next launch shows it, with no third claim.
     @Test func aClaimLostAfterTheEntryMovedOnKeepsTheRevisionItSpent() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2564,8 +2492,7 @@ import Testing
         #expect(await server.acknowledged.map(\.rev) == [1, 2], "no third claim")
     }
 
-    /// Notices showed the entry while its claim was with the server: nothing is kept for a later
-    /// launch, even if the claim's answer is lost.
+    /// Even if the claim's answer is lost.
     @Test func aClaimToldWhileUnderWayIsNotKeptAcrossAQuit() async {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2589,8 +2516,7 @@ import Testing
 
     // MARK: Review round 12 (Codex)
 
-    /// An account's claim still with the server when the account changes: the next account's
-    /// kept toast is its own, and the old claim's answer never ends it.
+    /// The next account's kept toast is its own, and the old claim's answer never ends it.
     @Test func aClaimFromAnAccountThatLeftNeverEndsTheNextOnesToast() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2619,8 +2545,7 @@ import Testing
         #expect(center.heldToast == nil && Self.kept(defaults) == nil)
     }
 
-    /// Notices showed a kept toast's entry while the server was asked whether it still stands:
-    /// nothing shows, and nothing is kept for a later launch.
+    /// Nothing shows, and nothing is kept for a later launch.
     @Test func aKeptToastToldWhileItIsCheckedIsDropped() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2648,9 +2573,8 @@ import Testing
 
     // MARK: Review round 13 (Codex)
 
-    /// The open's read takes the claimed entry off the pages held while the claim is with the
-    /// server, and the claim's answer is lost: the toast is still kept, and the next launch
-    /// shows it.
+    /// The open's read takes the entry off the pages held, and the claim's answer is lost: the next
+    /// launch shows the toast.
     @Test func aLostClaimForAnEntryPastThePagesReadIsStillKept() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2676,7 +2600,6 @@ import Testing
         #expect(await next.claimToast()?.id == "r1")
     }
 
-    /// Notices off and on again on the same account: the toast it owes still shows.
     @Test func aKeptToastOutlivesNoticesGoingOffAndOn() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -2692,8 +2615,7 @@ import Testing
 
     // MARK: Review round 14 (Codex)
 
-    /// A kept toast for an entry past the first page, then Notices off while it is checked: the
-    /// 404 is not taken for the entry gone, and the toast shows once Notices are back.
+    /// The entry is past the first page: the 404 is not taken for the entry gone.
     @Test func aKeptToastCheckedWhileNoticesAreOffStaysKept() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         let center = NoticesCenter(client: NoticesClient(transport: server, now: { Self.now }), now: { Self.now })
@@ -2713,8 +2635,7 @@ import Testing
         #expect(await center.claimToast()?.id == "r1")
     }
 
-    /// Notices opened and closed without drawing the kept toast's entry (past the first page):
-    /// only the rows drawn are told, and the toast still shows.
+    /// The entry is past the first page: only the rows drawn are told.
     @Test func aKeptToastForAnEntryNeverDrawnStillShows() async throws {
         let (server, center) = Self.make()
         await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
@@ -2731,8 +2652,6 @@ import Testing
 
     // MARK: Review round 15 (Codex)
 
-    /// The account push opened Notices while the claim was with the server: the toast is owed to
-    /// a later open, not dropped.
     @Test func aClaimThatThisOpenCanNoLongerShowIsKeptForTheNext() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), toast: true)
@@ -2750,8 +2669,7 @@ import Testing
         #expect(await center.claimToast()?.id == "r1")
     }
 
-    /// A kept toast past the first page is read on to (no one-entry check), and Notices going
-    /// off during that read keeps it (review round 16: a 404 alone can't tell off from gone).
+    /// Read on to, with no one-entry check; Notices going off during that read keeps it.
     @Test func aKeptToastPastTheFirstPageIsReadOnToAndSurvivesNoticesOff() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(ModerationNotice(id: "r1", rev: 1, kind: .comment, phase: .removed, rule: 6, at: Self.now.addingTimeInterval(-3600), host: "example.com", text: "x"), toast: true)
@@ -2780,8 +2698,8 @@ import Testing
 
     // MARK: Review round 17 (Codex)
 
-    /// Notices drew the entry while its claim was with the server, and the decision moved on
-    /// meanwhile: the newer revision the claim then acknowledged still gets its toast.
+    /// The decision moved on meanwhile: the newer revision the claim then acknowledged still gets
+    /// its toast.
     @Test func anOlderRevisionDrawnNeverStandsForANewerOne() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), toast: true)
@@ -2801,8 +2719,8 @@ import Testing
 
     // MARK: Review round 18 (Codex)
 
-    /// A kept toast, and the decision reversed while Plain was away: an open whose read fails
-    /// never shows it from the older list. It waits, and the next read ends it for the newer one.
+    /// An open whose read fails never shows it from the older list; the next read ends it for the
+    /// newer decision.
     @Test func aKeptToastIsNeverShownFromAListThatFailedToRead() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -2820,9 +2738,8 @@ import Testing
         #expect(center.heldToast == nil)
     }
 
-    /// Notices opened from the account's push, a placeholder's acknowledgment counted by the
-    /// server, and its answer lost as the screen closes: the entry was never drawn, so the next
-    /// launch still shows its toast, with no second claim.
+    /// The acknowledgment was counted, its answer lost as the screen closes: the entry was never
+    /// drawn, so the next launch still shows its toast, with no second claim.
     @Test func aRowsAcknowledgmentLostAsTheScreenClosesStillOwesItsToast() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2842,7 +2759,7 @@ import Testing
         #expect(await server.acknowledged == [.init(id: "r1", rev: 1)], "no second claim")
     }
 
-    /// A row acknowledged and drawn: told there, so nothing is owed to a later open.
+    /// Told there.
     @Test func aRowDrawnAfterItsAcknowledgmentOwesNothing() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2861,7 +2778,7 @@ import Testing
         #expect(await next.claimToast() == nil)
     }
 
-    /// Two rows' acknowledgments lost as the screen closes: each owes its toast, one per open.
+    /// One per open.
     @Test func twoRowsLostAsTheScreenClosesEachGetTheirToastInTurn() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2889,9 +2806,9 @@ import Testing
 
     // MARK: Review round 19 (Codex)
 
-    /// Two rows' acknowledgment still on its way when Plain opens again: the open's read finds
-    /// both unseen and claims one. The first call then counts both seen, and its answer is lost.
-    /// The other's toast was never ended by "unseen", so a later launch still shows it.
+    /// The open's read finds both rows unseen and claims one. The rows' call then counts both seen,
+    /// and its answer is lost: the other's toast was never ended by "unseen", so a later launch
+    /// still shows it.
     @Test func anUnseenVerdictNeverEndsAToastWhoseCallIsStillOnItsWay() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2902,10 +2819,10 @@ import Testing
         let hooked = Hooked(server: server) { path in
             guard path.hasSuffix("/notices/seen"), !box.hooked, let center = box.center else { return }
             box.hooked = true
-            // The rows' call has left; the screen closes and Plain opens again before it lands.
-            // The open runs in a task of its own, as the shell's does: this hook runs inside the
-            // rows' call, which the closing screen cancels, and a claim made in it would see that
-            // cancellation and claim nothing (the cause of this test's earlier flaky nil).
+            // The rows' call has left; the screen closes and Plain opens again before it lands. The
+            // open runs in a task of its own, as the shell's does: this hook runs inside the rows'
+            // call, which the closing screen cancels, and a claim made in it would see that
+            // cancellation and claim nothing.
             center.screenClosed()
             box.later = await Task { @MainActor in
                 await center.becameActive()
@@ -2934,9 +2851,8 @@ import Testing
 
     // MARK: Review round 21 (Codex)
 
-    /// The account update's tap opens Notices at once, before the list is read again; the read
-    /// runs behind it and its entries arrive into the screen (review 105-2). A server known to
-    /// have no Notices opens the Passport alone.
+    /// The read runs behind it and its entries arrive into the screen. A server known to have no
+    /// Notices opens the Passport alone.
     @Test func aNotificationTapOpensNoticesBeforeTheReadAnswers() async {
         let (server, center) = Self.make()
         await server.add(Self.removed(), seen: true)
@@ -2950,7 +2866,6 @@ import Testing
         #expect(center.openFromNotification() == .passport)
     }
 
-    /// A sign-out while the tapped account's list is read: that account's entries never arrive.
     @Test func aNotificationTapShowsNothingAfterASignOut() async {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), seen: true)
@@ -2971,10 +2886,8 @@ import Testing
 
     // MARK: Review round 44 (Codex, adversarial)
 
-    /// Forced reads (a push, a ban) that come while another read runs read again once that one
-    /// ends, all of them sharing one follow-up: the read under way was asked before the change
-    /// they know of. A read that is not forced takes the answer under way.
-    ///
+    /// All of them share one follow-up, as the read under way was asked before the change they know
+    /// of. A read that is not forced takes the answer under way.
     /// Each waiter marks itself started, then calls `refresh`, which runs on the main actor up to
     /// its wait on the read under way; the first read's answer is held until every waiter has
     /// marked itself, so each is known to be waiting on it.
@@ -3003,8 +2916,7 @@ import Testing
         #expect(box.ones == 2, "one more read, shared by both forced waiters")
     }
 
-    /// The account changes while a forced read waits on one under way: it reads nothing more,
-    /// so nothing of the old account's moment reaches the next.
+    /// Nothing of the old account's moment reaches the next.
     @Test func aForcedRefreshWaitingAcrossAResetReadsNothingMore() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), toast: false)
@@ -3028,8 +2940,7 @@ import Testing
         #expect(center.notices.isEmpty)
     }
 
-    /// A screen that went away acknowledges nothing: its task is cancelled before the batch
-    /// goes, and no seen request leaves.
+    /// Its task is cancelled before the batch goes.
     @Test func aCancelledAcknowledgmentSendsNothing() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), toast: false)
@@ -3048,17 +2959,15 @@ import Testing
 
     // MARK: Wording
 
-    /// A release build's entries point at production's support page, never dev's.
+    /// Never dev's.
     @Test func theSupportLineNamesThisBuildsOwnPage() {
         #expect(NoticeWording.support(PassportEnvironment.prod.supportURL) == "Questions: plainbrowser.com/support")
         #expect(NoticeWording.support(PassportEnvironment.dev.supportURL) == "Questions: dev.plainbrowser.com/support")
     }
 
-    /// The host is the build's configuration, never written into the line: the TestFlight app
-    /// (the production bundle, a Release build) resolves to production's server and so to
-    /// production's support page; Plain Dev and every Debug build to dev's. The rows take it from
-    /// `PassportEnvironment.current()`, which resolves the same way (`SupportLink(url:
-    /// environment.supportURL)`).
+    /// The host is the build's configuration, never written into the line: the production bundle in
+    /// a Release build resolves to production's support page; Plain Dev and every Debug build to
+    /// dev's. The rows take it from `PassportEnvironment.current()`, which resolves the same way.
     @Test func aProductionBuildsSupportLineNamesProduction() {
         func line(_ bundleID: String, debug: Bool) -> String {
             let server = FixedChoices.MessagesServer.resolve(bundleID: bundleID, isDebugBuild: debug)
@@ -3070,7 +2979,6 @@ import Testing
         #expect(line("dev.abrahamgonzalez.plainbrowser", debug: true) == "Questions: dev.plainbrowser.com/support")
     }
 
-    /// The banned Passport's reason and the list's rule line say where the rule was broken.
     @Test func theBanReasonSaysWhatWasActedOn() {
         #expect(NoticeWording.banReason(rule: "Harassment", basis: .messages) == "Reason: Harassment in messages you sent.")
         #expect(NoticeWording.banReason(rule: "Harassment", basis: .comments) == "Reason: Harassment in comments you posted.")
@@ -3080,8 +2988,7 @@ import Testing
         #expect(NoticeWording.banReason(rule: "Harassment", basis: .unknown("x")) == "Reason: Harassment.")
     }
 
-    /// A superseded active entry (`current == false`) says nothing about who decided or will decide
-    /// (no "A person will decide." on a superseded hold; review 142-3).
+    /// No "A person will decide." on a superseded hold (`current == false`).
     @Test func aSupersededHoldSaysNoOneWillDecide() {
         let autoHold = ModerationNotice(
             id: "h1", rev: 1, kind: .comment, phase: .hidden, auto: true, at: Self.now, state: .active, current: true
@@ -3109,8 +3016,7 @@ import Testing
 
     // MARK: Reviews 134 and 135 (Codex)
 
-    /// Signing out or switching accounts inside an open never grants a second toast: only
-    /// `beginOpen()` renews the open's allowance (reviews 134-3, 135-1).
+    /// Only `beginOpen()` renews the open's allowance.
     @Test func aSignOutInsideAnOpenGivesNoSecondToast() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(id: "r1"), toast: true)
@@ -3133,9 +3039,8 @@ import Testing
         #expect(second.id == "r2")
     }
 
-    /// A scene covered by another Plain window (the private shield or update intro) is not front,
-    /// per scene and per cover, and clearing the last cover notifies Observation watchers
-    /// (review 134-1).
+    /// By the private shield or the update intro: per scene and per cover, and clearing the last
+    /// cover notifies Observation watchers.
     @Test func aCoveredSceneIsNotFront() {
         let cover = SceneCover()
         let tokenA = NSObject()
@@ -3182,8 +3087,7 @@ import Testing
         #expect(!spurious.value)
     }
 
-    /// On the page-free retry path, a failed fresh read claims nothing and keeps `retryOwed` set
-    /// for a later free moment in this open (review 134-5).
+    /// `retryOwed` stays set for a later free moment in this open.
     @Test func aFailedRetryReadClaimsNothingAndStaysOwed() async throws {
         let (server, center) = Self.make()
         await server.add(Self.removed(), toast: true)
@@ -3191,7 +3095,6 @@ import Testing
         #expect(await center.claimToast(eligible: { false }) == nil)
         #expect(center.retryOwed)
 
-        // Retry triggers while offline: fresh read fails, nothing is claimed, retry stays owed.
         await server.fail("list", with: .offline)
         await center.refresh(force: true)
         #expect(!center.hasFreshList)
@@ -3207,12 +3110,12 @@ import Testing
         #expect(!center.retryOwed)
     }
 
-    /// A `409 appeal_exists` naming the same revision is accepted only with a `.waiting` appeal;
-    /// any other appeal state at the same revision keeps the words and draft and offers Try Again.
-    /// A newer revision follows the existing `changed` handling (review 135-2).
+    /// `409 appeal_exists` naming the same revision is accepted only with a `.waiting` appeal; any
+    /// other state keeps the draft and offers Try Again. A newer revision follows the `changed`
+    /// handling.
     @Test func aSameRevisionAppealExistsWithoutWaitingKeepsTheWords() async throws {
         let sameRevisionBodies = [
-            // Upheld on active decision (consistent state, but answering bumps rev — invalid at rev 1).
+            // A consistent state, but answering bumps the revision, so it is invalid at revision 1.
             #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"active","restored":null,"current":true,"outcome":null,"appeal":{"state":"upheld","at":0,"answered_at":0,"answer":"kept","note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
             // Reversed on reversed decision at the same revision.
             #"{"error":"appeal_exists","message":"x","notice":{"id":"r1","rev":1,"kind":"comment","phase":"removed","rule":6,"auto":false,"basis":null,"at":0,"changed_at":0,"host":"example.com","text":"Buy now","state":"reversed","restored":true,"current":true,"outcome":null,"appeal":{"state":"reversed","at":0,"answered_at":0,"answer":null,"note":null},"can_appeal":false,"appeal_until":null,"seen":true,"toast":false,"claimed":true}}"#,
@@ -3242,8 +3145,6 @@ import Testing
             #expect(center.canSend("r1"))
         }
 
-        // A newer revision on `409 appeal_exists` follows `changed` handling: updates the entry
-        // while keeping the draft.
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
         let server = NoticesFixtureServer(now: { Self.now })
@@ -3264,8 +3165,8 @@ import Testing
         #expect(center.appeals["r1"] == nil)
     }
 
-    /// When a held toast's standing is `.unknown` because its page failed, keep it in `kept` and
-    /// still let an already-known, strictly graver candidate be claimed for this open (review 135-3).
+    /// Its page failed: it stays in `kept`, and an already-known, strictly graver candidate may
+    /// still be claimed for this open.
     @Test func anUnknownHeldToastLetsAGraverEntryShow() async throws {
         let (server, center) = Self.make()
         await server.setPageSize(2)
@@ -3299,8 +3200,7 @@ import Testing
         center.didShow(shown)
         #expect(center.heldToast?.id == "r1", "unknown held removal stays kept for a later open")
 
-        // An entry that is NOT strictly graver (another removal, same gravity) does not show
-        // while held `r1` is `.unknown`.
+        // Another removal, of the same gravity.
         await server.add(ModerationNotice(
             id: "r2", rev: 1, kind: .comment, phase: .removed, rule: 6,
             at: Self.now.addingTimeInterval(60), host: "example.org", text: "Another"
@@ -3318,9 +3218,8 @@ import Testing
         #expect(next.id == "r1" && next.kind == .removed)
     }
 
-    /// Continuous typing that never pauses for the 0.5 s debounce delay is still flushed by the
-    /// 2 s ceiling (`FixedChoices.noticesDraftSaveMaxInterval`), and no timer runs when nothing
-    /// is dirty (review 135-5).
+    /// The 2 s ceiling (`FixedChoices.noticesDraftSaveMaxInterval`) flushes typing that never
+    /// pauses for the 0.5 s delay, and no timer runs when nothing is dirty.
     @Test func aDraftTypedWithoutPauseIsSavedByTheCeiling() async throws {
         let name = "plain.tests.notices.\(UUID().uuidString)"
         let defaults = CountingDefaults(suiteName: name, watching: NoticesCenter.draftsKey)!
@@ -3338,8 +3237,8 @@ import Testing
         await center.becameActive()
         center.startAppeal("r1")
 
-        // Seven edits spaced 300 ms apart (0.0 s through 1.8 s): every edit resets the 500 ms
-        // pause timer before it fires, while the 2 s ceiling keeps counting from the first edit.
+        // Every edit resets the 500 ms pause timer before it fires, while the 2 s ceiling keeps
+        // counting from the first edit.
         for step in 0..<7 {
             center.drafts["r1"] = "continuous draft step \(step)"
             await clock.settle()
@@ -3348,7 +3247,6 @@ import Testing
             await clock.advance(by: step < 6 ? .milliseconds(300) : .milliseconds(200))
         }
 
-        // At 2.0 s the ceiling flushed once and left no timer running.
         #expect(defaults.draftWrites == 1, "ceiling flushes continuous typing at 2 s")
         #expect(!center.hasPendingDraftSave, "no timer scheduled once clean")
         #expect(clock.activeWaiters == 0, "no live waiter when nothing is dirty")
@@ -3367,12 +3265,10 @@ import Testing
         #expect(Self.relaunch(server, defaults).drafts["r1"] == "after pause edit")
     }
 
-    /// A claim never outlives currency (review 138-1): an earlier-started read answers
-    /// `current: false, claimed: false`, and a later-started acknowledgment arrives after it with
-    /// `current: true, claimed: true` at the same revision. Reconciling keeps `current == false`,
-    /// `claimed == false`, and `toast == false`, and no toast is delivered or held. Non-current
-    /// entries are never toast candidates, and a held toast is dropped once its ledger entry reads
-    /// `current == false`.
+    /// An earlier-started read answers `current: false, claimed: false`, and a later-started
+    /// acknowledgment arrives after it with both `true` at the same revision: the entry stays not
+    /// current, and no toast is delivered or held. Non-current entries are never toast candidates,
+    /// and a held toast is dropped once its entry reads `current == false`.
     @Test func aClaimNeverOutlivesCurrency() async throws {
         // Direct reconciliation checks in both start orders.
         var notCurrent = Self.removed()
@@ -3394,9 +3290,7 @@ import Testing
         let mergedUnseen = NoticesCenter.reconciled(notCurrent, unseenCurrent)
         #expect(!mergedUnseen.current && !mergedUnseen.claimed && !mergedUnseen.toast)
 
-        // End-to-end race: earlier-started read answers current: false, claimed: false;
-        // later-started acknowledgment arrives after it with current: true, claimed: true
-        // at the same revision.
+        // The whole race, through the center.
         let server = NoticesFixtureServer(now: { Self.now })
         await server.add(Self.removed(), toast: true)
         let transport = CurrencyRaceTransport(server: server)
@@ -3432,7 +3326,7 @@ import Testing
         #expect(await center.claimToast() == nil)
         #expect(center.heldToast == nil)
 
-        // A non-current entry is never a toast candidate, even if a server sent toast: true.
+        // Even if a server sent `toast: true`.
         let server2 = NoticesFixtureServer(now: { Self.now })
         let transport2 = CurrencyRaceTransport(server: server2)
         let center2 = NoticesCenter(client: NoticesClient(transport: transport2, now: { Self.now }), now: { Self.now })
@@ -3444,8 +3338,6 @@ import Testing
         #expect(await center2.claimToast() == nil)
         #expect(await server2.acknowledged.isEmpty)
 
-        // A claimed toast already held is dropped (not delivered, not kept) once its ledger entry
-        // reads current == false.
         let server3 = NoticesFixtureServer(now: { Self.now })
         await server3.add(Self.removed(id: "r3"), toast: true)
         let transport3 = CurrencyRaceTransport(server: server3)
@@ -3465,9 +3357,8 @@ import Testing
         #expect(center3.heldToast == nil)
     }
 
-    /// A non-current active ban (a ban lifted and replaced during a deploy overlap before the
-    /// backfill makes a new decision) never stands as the standing ban; the banned Passport uses
-    /// its no-ban-entry path until a new current ban arrives (review 141-1).
+    /// As when a ban is lifted and replaced during a deploy overlap: the banned Passport uses its
+    /// no-ban-entry path until a new current ban arrives.
     @Test func aReplacedBanIsNotTheStandingBan() async throws {
         let (server, center) = Self.make()
         let oldBan = ModerationNotice(
@@ -3509,11 +3400,10 @@ import Testing
         }
     }
 
-    /// A held toast whose entry stays at the same id and revision, current and claimed by this
-    /// session, stands even if its toast kind flips (`.restored` to `.reversed` when a reversed
-    /// comment stops being readable, or the reverse) and regenerates its wording from the
-    /// reconciled entry before delivery. It still ends if the entry loses its toast kind
-    /// (review 140-1).
+    /// The entry keeps its id and revision; its kind flips (`.restored` to `.reversed` when a
+    /// reversed comment stops being readable, or the reverse), and the wording is made again from
+    /// the reconciled entry before delivery. The toast still ends if the entry loses its toast
+    /// kind.
     @Test func aHeldToastTakesTheEntrysNewWording() async throws {
         // Restored -> reversed at the same revision.
         let server1 = NoticesFixtureServer(now: { Self.now })
@@ -3580,8 +3470,8 @@ import Testing
         center2.didShow(delivered2)
         #expect(center2.heldToast == nil)
 
-        // Holding a toast after the entry already flipped at the same revision keeps it with the
-        // new wording instead of losing it; losing its toast kind altogether still ends it.
+        // The entry already flipped when the toast is held; losing its toast kind altogether still
+        // ends it.
         let server3 = NoticesFixtureServer(now: { Self.now })
         await server3.add(restored, toast: true)
         let transport3 = CurrencyRaceTransport(server: server3)
@@ -3603,9 +3493,9 @@ import Testing
         #expect(center3.heldToast == nil)
     }
 
-    /// `409 moved` carries the obsolete ban with `current: false`: applying it through the ledger
-    /// drops the standing ban from the banned Passport while keeping the draft and its original
-    /// target so a later revision never spends the old words without `409 changed` (review 142-2).
+    /// `409 moved` carries the obsolete ban with `current: false`: the standing ban leaves the
+    /// banned Passport, and the draft keeps its original target, so a later revision never spends
+    /// the old words without `409 changed`.
     @Test func aMovedAnswerReplacesTheBanAndKeepsTheWords() async throws {
         let (defaults, name) = Self.scratchDefaults()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -3639,8 +3529,8 @@ import Testing
         #expect(center.appeals["b1"] == nil)
         #expect(center.drafts["b1"] == "I never broke this rule.")
 
-        // The saved draft keeps its original target `(ban, 1)`: if the decision later moves to rev 2
-        // and becomes current again, sending meets `409 changed` instead of spending the words.
+        // The draft keeps its target `(ban, 1)`: if the decision later moves to revision 2 and is
+        // current again, sending meets `409 changed`.
         let saved = try #require(defaults.array(forKey: NoticesCenter.draftsKey) as? [[String: Any]])
         let savedBan = try #require(saved.first { $0["id"] as? String == "b1" })
         #expect(savedBan["text"] as? String == "I never broke this rule.")
@@ -3660,7 +3550,6 @@ import Testing
     }
 }
 
-/// A clock a test moves on.
 private final class MovingClock: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Date
@@ -3696,7 +3585,7 @@ private final class CenterBox {
     var armed = false
 }
 
-/// The fixture server, with a hook on the main actor before each request (by its whole URL).
+/// A hook on the main actor before each request (by its whole URL).
 private actor Ordered: NoticesTransport {
     nonisolated let server: NoticesFixtureServer
     nonisolated var apiBaseURL: URL { server.apiBaseURL }
@@ -3720,7 +3609,7 @@ private actor Ordered: NoticesTransport {
     }
 }
 
-/// The fixture server, whose first acknowledgment once armed answers with a stale body.
+/// The first acknowledgment once armed answers with a stale body.
 private actor Stale: NoticesTransport {
     nonisolated let server: NoticesFixtureServer
     nonisolated var apiBaseURL: URL { server.apiBaseURL }
@@ -3747,8 +3636,8 @@ private actor Stale: NoticesTransport {
     }
 }
 
-/// The fixture server, with a hook on the main actor before each request (by path).
-/// Answers a page with no rows and the cursor it is told, until told nothing (then the server).
+/// A hook on the main actor before each request (by path). Answers a page with no rows and the
+/// cursor it is told, until told nothing (then the server).
 private actor Stuck: NoticesTransport {
     nonisolated let server: NoticesFixtureServer
     nonisolated var apiBaseURL: URL { server.apiBaseURL }
@@ -3771,14 +3660,13 @@ private actor Stuck: NoticesTransport {
 }
 
 /// The fixture server until started; then every list page is empty and points at a new page
-/// (`again`: always the same one, so the list stops at Try Again).
+/// (`again`: always the same one).
 private actor Endless: NoticesTransport {
     nonisolated let server: NoticesFixtureServer
     nonisolated var apiBaseURL: URL { server.apiBaseURL }
     nonisolated var clientHeader: String { server.clientHeader }
     private let again: Bool
     private var on = false
-    /// Later pages asked since started.
     private(set) var pages = 0
 
     init(server: NoticesFixtureServer, again: Bool = false) {
@@ -3797,7 +3685,6 @@ private actor Endless: NoticesTransport {
     }
 }
 
-/// The fixture server, with the appeal answered by a fixed status and body.
 private actor OtherAppeal: NoticesTransport {
     nonisolated let server: NoticesFixtureServer
     nonisolated var apiBaseURL: URL { server.apiBaseURL }
@@ -3835,7 +3722,7 @@ private actor Hooked: NoticesTransport {
     }
 }
 
-/// The fixture server, noting the appeal field's state (and its arrow) as each list read starts.
+/// Notes the appeal field's state (and its arrow) as each list read starts.
 private actor ListWatch: NoticesTransport {
     nonisolated let server: NoticesFixtureServer
     nonisolated var apiBaseURL: URL { server.apiBaseURL }
@@ -3854,8 +3741,8 @@ private actor ListWatch: NoticesTransport {
     }
 }
 
-/// Intercepts one list read and optionally one seen request so a test can hold both in flight and
-/// release their responses in a chosen order.
+/// Holds one list read and optionally one seen request, so a test can release their answers in a
+/// chosen order.
 private actor CurrencyRaceTransport: NoticesTransport {
     nonisolated let server: NoticesFixtureServer
     nonisolated var apiBaseURL: URL { server.apiBaseURL }
@@ -3933,13 +3820,11 @@ private actor CurrencyRaceTransport: NoticesTransport {
     }
 }
 
-/// A switch a test flips on the main actor.
 @MainActor private final class Flag {
     var value: Bool
     init(_ value: Bool) { self.value = value }
 }
 
-/// Counts writes to `NoticesCenter.draftsKey` in `UserDefaults`.
 private final class CountingDefaults: UserDefaults {
     private let watchedKey: String
     private let lock = NSLock()
@@ -3975,7 +3860,7 @@ private final class CountingDefaults: UserDefaults {
     }
 }
 
-/// Deterministic virtual clock for draft-save timer tests: no real wall-clock waits.
+/// A virtual clock for the draft-save timers: no real waits.
 @MainActor private final class VirtualDraftClock {
     private struct Waiter {
         let id: Int
@@ -4038,7 +3923,6 @@ private final class CountingDefaults: UserDefaults {
     }
 }
 
-/// Holds the placeholder's gathering until the test opens it.
 @MainActor
 private final class GatherGate {
     private var opened = false

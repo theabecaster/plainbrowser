@@ -4,10 +4,8 @@ import Messages
 import Testing
 @testable import FeatureUI
 
-/// The sign-in's async order, against a fixture whose account events land after the call
-/// returns, as the engine's do (`MessagesService`'s pump runs after the call): one tap reaches
-/// the profile, a username is sent once, the name Apple sent survives every way of leaving
-/// the profile before it is saved, and a returning account's name comes from the account.
+/// The fixture's account events land after the call returns, as the engine's do
+/// (`MessagesService`'s pump runs after the call).
 @MainActor
 @Suite struct PassportFlowOrderTests {
     let service = PassportFixtureService()
@@ -31,8 +29,7 @@ import Testing
 
     // MARK: One tap
 
-    /// Owner's Duo, 2026-12-05: Apple said yes, the offer came back, a second tap reached the
-    /// profile. The flow now waits for the account event: one tap, one sheet, the profile.
+    /// The flow waits for the account event: one tap, one sheet, the profile.
     @Test func appleWithALateAccountReachesTheProfileInOneTap() async {
         let flow = flow()
         await flow.continueWithApple()
@@ -59,7 +56,7 @@ import Testing
         #expect(service.calls.filter { $0.hasPrefix("emailSignInFinish") } == ["emailSignInFinish:123456"])
     }
 
-    /// A returning account comes back while its keys are made: straight in, said once.
+    /// Straight in, said once.
     @Test func aReturningAccountIsSignedInOnce() async {
         service.script.existingHandle = "abe"
         let flow = flow()
@@ -73,7 +70,7 @@ import Testing
         #expect(flow.stage == .home)
     }
 
-    /// An event later than the wait: no failure line, and the flow follows it when it lands.
+    /// No failure line, and the flow follows the event when it lands.
     @Test func anEventPastTheWaitStillMovesOn() async {
         service.script.accountDelay = .milliseconds(300)
         let flow = flow(sessionWait: .milliseconds(40))
@@ -84,8 +81,8 @@ import Testing
         #expect(flow.nameText == "Abraham Gonzalez")
     }
 
-    /// A returning account whose event lands after the wait: straight in all the same, once,
-    /// keeping the delivery ticket prepared when authentication started.
+    /// Straight in all the same, once, keeping the delivery ticket prepared when authentication
+    /// started.
     @Test func aReturningAccountPastTheWaitIsSignedInOnce() async {
         service.script.existingHandle = "abe"
         service.script.accountDelay = .milliseconds(200)
@@ -119,7 +116,6 @@ import Testing
         #expect(!appliedPane)
     }
 
-    /// An email sign-in whose event lands after the wait: the code part closes when it does.
     @Test func anEmailEventPastTheWaitClosesTheCode() async {
         service.script.accountDelay = .milliseconds(200)
         let flow = flow(sessionWait: .milliseconds(30))
@@ -137,8 +133,8 @@ import Testing
 
     // MARK: The username
 
-    /// The username's event lands late too: Continue stays busy until it does, a second tap
-    /// sends nothing, and the print follows.
+    /// Continue stays busy until the event lands, a second tap sends nothing, and the print
+    /// follows.
     @Test func aUsernameIsSentOnce() async {
         let flow = flow()
         await flow.continueWithApple()
@@ -155,7 +151,6 @@ import Testing
         #expect(!service.calls.contains("setProfile"))
     }
 
-    /// A name typed on the profile is saved to the account before the username.
     @Test func aTypedNameIsSavedWithTheUsername() async {
         let flow = flow()
         await flow.continueWithApple()
@@ -167,8 +162,7 @@ import Testing
         #expect(service.calls.filter { $0 == "setProfile" || $0.hasPrefix("setHandle") } == ["setProfile", "setHandle:zoe"])
     }
 
-    /// The username's event later than the wait: Continue stays busy until it lands, and a tap
-    /// meanwhile sends nothing.
+    /// Continue stays busy until it lands, and a tap meanwhile sends nothing.
     @Test func aUsernamePastTheWaitIsSentOnce() async {
         let flow = flow(sessionWait: .milliseconds(40))
         await flow.continueWithApple()
@@ -190,7 +184,6 @@ import Testing
         #expect(service.calls.filter { $0.hasPrefix("setHandle") } == ["setHandle:zoe"])
     }
 
-    /// The code being checked stays as it was sent: a paste meanwhile is not taken for it.
     @Test func theCodeIsFrozenWhileChecked() async {
         let flow = flow()
         flow.startEmail()
@@ -212,8 +205,7 @@ import Testing
 
     // MARK: The name, however the profile is left
 
-    /// An Apple sheet whose sign-in failed leaves no name for the email account that follows
-    /// (it may be someone else's).
+    /// It may be someone else's.
     @Test func aFailedAppleSignInLendsNoNameToEmail() async {
         service.script.signUpsClosed = true
         let flow = flow()
@@ -231,8 +223,6 @@ import Testing
         #expect(other.nameText.isEmpty)
     }
 
-    /// One account's profile, its session ended, another account signs in: its profile starts
-    /// empty.
     @Test func anotherAccountStartsItsOwnProfile() async {
         let flow = flow()
         await flow.continueWithApple()
@@ -250,8 +240,7 @@ import Testing
         #expect(flow.handleStatus == .empty)
     }
 
-    /// Not Now on the intro's profile, or the sheet swiped away: the next Passport opens on the
-    /// profile with Apple's name, though Apple sends it only once.
+    /// The next Passport opens on the profile with Apple's name, though Apple sends it only once.
     @Test func theNameComesBackAfterTheProfileIsLeft() async {
         let first = flow()
         await first.continueWithApple()
@@ -263,7 +252,7 @@ import Testing
         #expect(next.handleText == "abraham")
     }
 
-    /// A name typed on the profile, then left: kept too. A name cleared on purpose stays clear.
+    /// A name cleared on purpose stays clear.
     @Test func aTypedNameIsKept_aClearedOneIsNot() async {
         authorizer.name = (nil, nil)
         let first = flow()
@@ -281,8 +270,6 @@ import Testing
         #expect(third.nameText.isEmpty)
     }
 
-    /// The Passport closed while Apple's sheet was up: the sign-in still lands, and the next
-    /// Passport has the name.
     @Test func closedDuringTheAppleSheet() async {
         service.script.delay = .milliseconds(60)
         let first = flow()
@@ -296,8 +283,7 @@ import Testing
         #expect(next.nameText == "Abraham Gonzalez")
     }
 
-    /// A link cut the intro while Apple's sign-in was out: the link's Passport meets the account
-    /// first, and still has the name from Apple's sheet.
+    /// The link's Passport meets the account first.
     @Test func aPassportOpenedDuringTheSignInGetsTheName() async {
         let first = flow()
         async let signIn: Void = first.continueWithApple()
@@ -313,7 +299,6 @@ import Testing
 
     // MARK: A returning account's name (protocol §9A)
 
-    /// The profile comes back with the account: straight in with its name, nothing asked.
     @Test func aReturningAccountComesBackWithItsName() async {
         service.script.existingHandle = "abe"
         service.script.restoredProfile = MessagesProfile(name: "Abe")
@@ -328,7 +313,7 @@ import Testing
         #expect(!service.calls.contains("setProfile"))
     }
 
-    /// No profile the device can read (its account key was replaced): the name, once, then in.
+    /// Its account key was replaced: the name, once, then in.
     @Test func aReturningAccountWithNoProfileIsAskedOnce() async {
         service.script.existingHandle = "abe"
         service.script.restoredProfile = MessagesProfile(needsName: true)
@@ -350,7 +335,6 @@ import Testing
         #expect(!service.profile.needsName)
     }
 
-    /// An empty name is an answer: in, and not asked again.
     @Test func anEmptyNameIsAnAnswer() async {
         service.script.existingHandle = "abe"
         service.script.restoredProfile = MessagesProfile(needsName: true)
@@ -363,8 +347,8 @@ import Testing
         #expect(!service.profile.needsName)
     }
 
-    /// Not Now on the name step (the intro's, or the sheet swiped away): declined, never asked
-    /// again; the next Passport is the home.
+    /// The intro's Not Now, or the sheet swiped away: never asked again, and the next Passport is
+    /// the home.
     @Test func notNowOnTheNameStepAsksNoMore() async {
         service.script.existingHandle = "abe"
         service.script.restoredProfile = MessagesProfile(needsName: true)
@@ -381,7 +365,7 @@ import Testing
 
     // MARK: Before the session is read
 
-    /// Continue with Email tapped while the engine still reads its session: the field opens.
+    /// The field opens once the session is read.
     @Test func emailOpensWhileTheSessionLoads() {
         let loading = PassportFixtureService(account: .loading)
         let flow = flow(on: loading)

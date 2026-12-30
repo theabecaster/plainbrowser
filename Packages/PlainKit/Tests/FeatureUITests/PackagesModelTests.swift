@@ -35,8 +35,7 @@ import Testing
         #expect(model.packages.isEmpty && model.savedKeys.isEmpty)
     }
 
-    /// Bug audit W12: a first read that fails says so (Try Again), never a blank sheet; Try Again
-    /// reads again.
+    /// Never a blank sheet; Try Again reads again.
     @Test func aFailedFirstReadSaysSoAndTryAgainReads() async throws {
         let store = FlakyPackagesStore(try AppDatabase.inMemory())
         let model = PackagesModel(store: store)
@@ -50,7 +49,6 @@ import Testing
         #expect(model.isLoaded)
     }
 
-    /// A read that fails after one succeeded keeps the list; it is not a failed sheet.
     @Test func aFailedLaterReadKeepsTheList() async throws {
         let store = FlakyPackagesStore(try AppDatabase.inMemory())
         let model = PackagesModel(store: store)
@@ -61,8 +59,7 @@ import Testing
         #expect(model.packages.map(\.name) == ["Speakers"])
     }
 
-    /// Bug audit W12: a rename whose write fails keeps the new name on screen, and the next read
-    /// writes it.
+    /// The next read writes it.
     @Test func aRenameWhoseWriteFailsIsKeptAndWrittenLater() async throws {
         let database = try AppDatabase.inMemory()
         let store = FlakyPackagesStore(database)
@@ -78,8 +75,8 @@ import Testing
         #expect(try await database.packages(limit: 10).map(\.name) == ["Shoes"], "written on the next read")
     }
 
-    /// Owner, 2026-12-20: a refused name says "Couldn't save." (`unsavedNames`) until Try Again
-    /// writes it; closing the sheet gives it up and the stored name shows again.
+    /// "Couldn't save." (`unsavedNames`) until Try Again writes it; closing the sheet gives it up
+    /// and the stored name shows again.
     @Test func aRefusedNameSaysSoUntilWrittenOrGivenUp() async throws {
         let database = try AppDatabase.inMemory()
         let store = FlakyPackagesStore(database)
@@ -103,7 +100,6 @@ import Testing
     }
 }
 
-/// The store with reads or renames that fail on demand.
 private nonisolated final class FlakyPackagesStore: PackagesStoring, @unchecked Sendable {
     struct Failed: Error {}
     let base: AppDatabase

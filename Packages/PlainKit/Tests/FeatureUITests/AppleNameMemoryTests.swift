@@ -2,7 +2,7 @@ import Foundation
 @testable import FeatureUI
 import Testing
 
-/// Apple sends the name once: it is kept until a sign-in carries it to the engine.
+/// Apple sends the name once.
 struct AppleNameMemoryTests {
     private func defaults() -> UserDefaults {
         let name = "AppleNameMemoryTests.\(UUID().uuidString)"

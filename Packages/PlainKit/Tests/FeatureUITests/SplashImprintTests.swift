@@ -8,8 +8,7 @@ import UniformTypeIdentifiers
 @testable import FeatureUI
 @testable import Soundtrack
 
-/// The opening's imprint (docs/decisions.md, "Launch splash: out of the paper"): the shipped maps,
-/// the light on every icon's field, the grain, the rise's times and what is felt with it.
+/// docs/decisions.md, "Launch splash: out of the paper".
 @Suite struct SplashImprintTests {
     private static let phone = SplashLayout(size: CGSize(width: 402, height: 874), scale: 3)
 
@@ -49,7 +48,6 @@ import UniformTypeIdentifiers
         #expect(SplashImprintMap.shipped(.day, scale: 2.6) == nil, "a scale between two maps has none")
     }
 
-    /// Made once for an icon on a screen, then read back the same.
     @Test func thePaperIsKeptForTheNextStart() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "splash-paper-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -85,7 +83,7 @@ import UniformTypeIdentifiers
             #expect(bytes(again.pictures.shade) == bytes(made.pictures.shade))
             #expect(try Data(contentsOf: mine) == whole)
         }
-        // Another screen's is another picture: the field is stretched another way.
+        // The field is stretched another way.
         let open = SplashLayout(size: CGSize(width: 950, height: 668), scale: 3)
         #expect(bytes(try #require(SplashImprintArt.draw(theme: .dawn, layout: open, in: folder, writeSynchronously: true)).pictures.shade) != bytes(made.pictures.shade))
         // Two screens of the icon worn and the one before are kept, no more.
@@ -115,7 +113,6 @@ import UniformTypeIdentifiers
         return edge(-1) { $0.max()! } - edge(1) { $0.min()! }
     }
 
-    /// The imprint reads as deep on one icon's paper as on another's.
     @Test func theReliefIsAsDeepOnEveryField() throws {
         var depths: [AppIconChoice: Float] = [:]
         for icon in AppIconChoice.allCases {
@@ -128,7 +125,7 @@ import UniformTypeIdentifiers
         #expect(least > 20 && most - least < 6, "\(depths)")
     }
 
-    /// The grain is as strong as the start screen's, and leaves the field's color where it is.
+    /// And it leaves the field's color where it is.
     @Test func theGrainKeepsTheFieldsColor() throws {
         for icon in AppIconChoice.allCases {
             let theme = SplashTheme.theme(for: icon)
@@ -196,8 +193,8 @@ import UniformTypeIdentifiers
         #expect(far < made.width * made.height / 1000, "\(far) pixels are off")
     }
 
-    /// iOS centers the picture on the screen; the splash centers the mark and puts it on a pixel. Both
-    /// come out in one place on every screen we have, but where the pixels are odd: half a pixel there.
+    /// iOS centers the picture on the screen; the splash centers the mark and puts it on a pixel.
+    /// Both come out in one place, but where the screen's pixels are odd: half a pixel there.
     @Test func theLaunchScreensMarkIsWhereTheSplashHasIt() {
         let screens: [(String, CGFloat, CGFloat, CGFloat)] = [
             ("SE", 375, 667, 2), ("17", 402, 874, 3), ("Max", 440, 956, 3), ("Duo closed", 466, 678, 3), ("Duo closed, turned", 678, 466, 3),
@@ -214,7 +211,7 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// One table: the paper gives when a grain is felt, and only then, a stronger grain further.
+    /// The paper gives when a grain is felt, and only then, a stronger grain further.
     @Test func thePaperGivesWithEveryGrain() {
         let grains = SplashPress.grains
         #expect((8 ... 14).contains(grains.count) && grains[0].time == 0)
@@ -236,7 +233,7 @@ import UniformTypeIdentifiers
         }
         #expect(ups.count == grains.count && zip(ups, grains).allSatisfy { abs($0 - $1.time) <= tick }, "\(ups)")
         #expect(SplashHaptics.press().taps.map(\.time) == grains.map(\.time))
-        // The hand's scale is its own: the picture's curves are what they were before it had one.
+        // The hand's scale is its own and leaves the picture's curves alone.
         let curves: [(t: Double, strain: Double, flinch: Double)] = [
             (0.02, 0.038852, 0.251852), (0.1, 0.133289, 0.136508), (0.15, 0.264315, 0.385185), (0.2, 0.408501, 0.446984),
             (0.25, 0.570147, 0.432593), (0.35, 0.958333, 0),
@@ -248,7 +245,7 @@ import UniformTypeIdentifiers
         #expect(SplashPress.strain(at: 0) == 0 && (0.9 ... 1).contains(SplashPress.strain(at: SplashPress.length)))
     }
 
-    /// The mark strains, then comes up as an object, nearer and over a wider shadow, once, and lies down exactly.
+    /// Nearer and over a wider shadow, once, and it lies down exactly.
     @Test func theMarkRisesOffThePaperOnce() {
         #expect(SplashRise.duration <= 0.61)
         let start = SplashRise.height(at: SplashRise.burst)
@@ -276,8 +273,7 @@ import UniformTypeIdentifiers
         #expect(SplashRise.ring(at: first) > 0.9)
     }
 
-    /// The light, and the fibres it shows on the mark, leave little by little: nothing is left to go in
-    /// the landing's own frame.
+    /// Nothing is left to go in the landing's own frame.
     @Test func theLightLeavesLittleByLittle() {
         // The light flinches with every grain, clearly, and is gone before the mark is.
         for grain in SplashPress.grains {
@@ -295,8 +291,8 @@ import UniformTypeIdentifiers
         for t in Self.frames { #expect(SplashRise.relief(at: t) - SplashRise.relief(at: t + 1.0 / 60) < 0.2) }
     }
 
-    /// The rise is a piece in front. From the moment the mark lies flat, everything keeps the times it has
-    /// without it: the still mark, the fold, the beat, the dive.
+    /// The rise is a piece in front: from the moment the mark lies flat, everything keeps the times
+    /// it has without it.
     @Test func afterTheSettleEverythingIsAsItWas() throws {
         for elapsed in [0.1, 0.32, 0.8, 2.0] { for slow in [1.0, 6.0] {
             let before = SplashPlan.starts(elapsed: elapsed, folds: true, rises: false, slow: slow)
@@ -320,7 +316,8 @@ import UniformTypeIdentifiers
 
     // MARK: Felt
 
-    /// The crackle, silence, the burst, the settle; then today's taps, in today's order and gaps.
+    /// The crackle, silence, the burst, the settle; then the fold's and the dive's taps, in their
+    /// order and gaps.
     @Test func theCrackleThenTheBurstThenTodays() throws {
         let press = SplashHaptics.press().taps, burst = SplashHaptics.burst().taps
         #expect(burst.count == 2 && SplashHaptics.press().whole)
@@ -341,7 +338,7 @@ import UniformTypeIdentifiers
         let starts = SplashPlan.starts(elapsed: 0.5, folds: true, rises: true), rise = try #require(starts.rise), fold = try #require(starts.fold)
         let after = HapticCue("after", taps: moved(SplashHaptics.burst(), by: rise) + moved(SplashHaptics.fold(), by: fold) + moved(SplashHaptics.dive(), by: starts.dive))
         #expect(after.taps.map(\.time) == after.taps.map(\.time).sorted() && after.keepsLimits())
-        // The old taps at 1.0's times, stronger since: the fold's one, and the dive's seven from its own start.
+        // The fold's one, and the dive's seven from its own start.
         let old = SplashHaptics.dive().taps
         #expect(SplashHaptics.fold().taps.count == 1 && abs(SplashHaptics.fold().taps[0].time - SplashFold.landTime) < 1e-9)
         let gaps = (0 ... 6).map { i in SplashTimeline.diveStart + (0.66 - SplashTimeline.diveStart) * pow(Double(i) / 6, 0.75) }

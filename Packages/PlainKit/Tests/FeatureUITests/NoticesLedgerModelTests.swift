@@ -4,20 +4,18 @@ import Messages
 import Testing
 @testable import FeatureUI
 
-/// The fixed schedules every run checks (random ones are added each run).
+/// Checked on every run; random ones are added each run.
 private let modelSeeds: [UInt64] = Array(1...32)
 
-/// Notices against a server whose answers arrive in any order (the convergence analysis, class F):
-/// seeded random schedules of the person's actions, the operator's changes and the order the
-/// server's answers arrive in. After every step:
-///
+/// Notices against a server whose answers arrive in any order: seeded random schedules of the
+/// person's actions, the operator's changes and the order the server's answers arrive in. After
+/// every step:
 /// - L1: the list never shows an entry older than a newer fact the app has applied.
 /// - L2: an entry is removed only on a per-entry absence or a complete first page newer than its
 ///   last presence.
 /// - L3: no acknowledgment is sent for an entry not shown at send time.
 /// - L4: a toast owed is told, still owed, or ended by the server's word, never lost.
 /// - L5: a draft goes only with its entry's absence or a sent appeal.
-///
 /// A failure names its seed: `NoticesModel(seed:)` replays it.
 @MainActor
 @Suite(.serialized) struct NoticesLedgerModelTests {
@@ -25,19 +23,18 @@ private let modelSeeds: [UInt64] = Array(1...32)
         await NoticesModel(seed: seed).run()
     }
 
-    /// A seed is a schedule: run twice, it takes the same steps and the server sees the same
-    /// requests in the same order (review 104-6), so a failure's seed replays it.
+    /// Run twice, it takes the same steps and the server sees the same requests in the same order,
+    /// so a failure's seed replays it.
     @Test func aSeedReplaysTheSameSchedule() async {
         let first = NoticesModel(seed: 7)
         await first.run()
         let second = NoticesModel(seed: 7)
         await second.run()
         #expect(!first.trace.isEmpty && first.trace == second.trace)
-        // And the same requests, in the same order, with the same answers.
         #expect(!first.requests.isEmpty && first.requests == second.requests, "\(Self.firstDifference(first.requests, second.requests))")
     }
 
-    /// Where two runs' requests part, with the lines around it, so a failure says what moved.
+    /// With the lines around it, so a failure says what moved.
     private static func firstDifference(_ first: [String], _ second: [String]) -> String {
         guard let at = zip(first, second).enumerated().first(where: { $0.element.0 != $0.element.1 })?.offset
             ?? (first.count == second.count ? nil : min(first.count, second.count)) else { return "same" }
@@ -62,7 +59,7 @@ private let modelSeeds: [UInt64] = Array(1...32)
         }
     }
 
-    /// Waits until the server holds what `condition` asks for (a test's gate), at most 10 s.
+    /// At most 10 s.
     private static func waitFor(
         _ server: NoticesFixtureServer, _ condition: @Sendable ([NoticesFixtureServer.HeldRequest]) -> Bool
     ) async throws -> [NoticesFixtureServer.HeldRequest] {
@@ -70,16 +67,16 @@ private let modelSeeds: [UInt64] = Array(1...32)
         while ContinuousClock.now < deadline {
             let held = await server.heldRequests
             if condition(held) { return held }
-            // The poll's interval inside the 10 s bound: the server reports no event to wait on.
+            // The poll's interval: the server reports no event to wait on.
             try await Task.sleep(for: .milliseconds(5))
         }
         Issue.record("the server never held what the test waits for")
         return await server.heldRequests
     }
 
-    /// Review 102: the person reads an entry three pages down. A refresh reads the first page, and
-    /// before the pages after it are read the entry moves up, above their cursor (its decision
-    /// changed). No later page holds it and the list ends: it stays, as the server still has it.
+    /// Before the pages after the first are read, the entry moves up, above their cursor (its
+    /// decision changed). No later page holds it and the list ends: it stays, as the server still
+    /// has it.
     @Test func anEntryInViewThatMovesAboveTheCursorWhilePagesLoadStays() async throws {
         let server = NoticesFixtureServer(now: { Self.base })
         await server.setPageSize(3)
@@ -95,7 +92,6 @@ private let modelSeeds: [UInt64] = Array(1...32)
         do {
             let first = try await Self.waitFor(server) { $0.contains { !$0.later } }
             if let request = first.first(where: { !$0.later }) { await server.release(request.id) }
-            // The first page is answered; the page after it is asked: the entry moves up now.
             _ = try await Self.waitFor(server) { $0.contains { $0.later } }
             await server.operatorChanges("e7", toast: false) { $0.rule = 2 }
         } catch {
@@ -110,8 +106,7 @@ private let modelSeeds: [UInt64] = Array(1...32)
         #expect(center.notice("e7")?.rev == 2)
     }
 
-    /// Rows being read past the first page, through a refresh: their pages are read again (one
-    /// read a page), never one read of each row alone (the account's reads are 120 an hour).
+    /// One read a page, never one read of each row alone: the account's reads are 120 an hour.
     @Test func rowsInViewPastPageOneCostPageReadsNotOneReadEach() async throws {
         let server = NoticesFixtureServer(now: { Self.base })
         await server.setPageSize(3)
@@ -141,7 +136,6 @@ private let modelSeeds: [UInt64] = Array(1...32)
 
 // MARK: The model
 
-/// One seeded schedule: the person, the operator and the order of the server's answers.
 @MainActor
 private final class NoticesModel {
     private let seed: UInt64
@@ -150,10 +144,9 @@ private final class NoticesModel {
     private let server: NoticesFixtureServer
     private var center: NoticesCenter!
 
-    /// App calls under way, and those that ended.
     private var running = 0
     private var finished = 0
-    /// What the person's screen shows: rows drawn in view, placeholders on screen.
+    /// Rows drawn in view, and placeholders on screen.
     private var rows: Set<String> = []
     private var placeholders: Set<String> = []
     /// Nothing covers the page (a toast may show).
@@ -161,21 +154,18 @@ private final class NoticesModel {
     private var claims = 0
     /// Revisions told: by a toast, or by a row drawn.
     private var told: Set<ModerationNotice.Key> = []
-    /// Toasts shown, each once.
     private var toasted: Set<ModerationNotice.Key> = []
-    /// Whether a toast already showed in this open (at most one per open).
+    /// At most one per open.
     private var showedThisOpen = false
-    /// Entries the person wrote an appeal for, each with the number of answers delivered when
-    /// the words were written.
+    /// With the number of answers delivered when the words were written.
     private var drafts: [String: Int] = [:]
     /// Answers the app has had a whole step to apply.
     private var applied = 0
     private var lastShown: Set<String> = []
     private var lastPinned: Set<String> = []
     private var notes: [String] = []
-    /// Every step taken, for the replay test.
     private(set) var trace: [String] = []
-    /// Every request the server answered (route, entries asked, answer), for the replay test.
+    /// Route, entries asked, answer.
     private(set) var requests: [String] = []
     private var failed = false
     private var nextID = 0
@@ -225,8 +215,8 @@ private final class NoticesModel {
         await check()
         syncView()
         await settle()
-        // Again after the view caught up: a placeholder handing its entry to its row must not
-        // drop it (review 114-2).
+        // Again after the view caught up: a placeholder handing its entry to its row must not drop
+        // it.
         await check()
         remember()
     }
@@ -340,8 +330,8 @@ private final class NoticesModel {
     private func claimed(_ toast: NoticesCenter.Toast?, mayCover: Bool = true) {
         claims -= 1
         guard let toast else { return }
-        // Mirror the shell (review 132-4): if the page is covered when the claim returns or the
-        // toast is no longer current, hold it without showing.
+        // Mirrors the shell: if the page is covered when the claim returns, or the toast is no
+        // longer current, it is held without showing.
         let covered = !free || (mayCover && random.below(4) == 0)
         guard !covered, center.stillCurrent(toast) else {
             note("toast \(toast.id)@\(toast.rev) held")
@@ -354,7 +344,7 @@ private final class NoticesModel {
         }
         showedThisOpen = true
         note("toast \(toast.id)@\(toast.rev) shows")
-        // L4: a toast shows once (review 110-4).
+        // L4.
         if !toasted.insert(.init(id: toast.id, rev: toast.rev)).inserted {
             fail("L4: the toast for \(toast.id)@\(toast.rev) showed twice")
         }
@@ -395,9 +385,9 @@ private final class NoticesModel {
         items.isEmpty ? nil : items[random.below(items.count)]
     }
 
-    /// The Notices screen follows the list, as NoticesView does: a row whose entry left goes, a
-    /// row whose newer revision is not acknowledged turns into a placeholder, a placeholder whose
-    /// entry may be drawn turns into its row, and each row drawn tells its revision.
+    /// As NoticesView does: a row whose entry left goes, a row whose newer revision is not
+    /// acknowledged turns into a placeholder, a placeholder whose entry may be drawn turns into its
+    /// row, and each row drawn tells its revision.
     private func syncView() {
         var byID: [String: ModerationNotice] = [:]
         for entry in center.notices where byID[entry.id] == nil { byID[entry.id] = entry }
@@ -441,10 +431,10 @@ private final class NoticesModel {
 
     // MARK: Invariants
 
-    /// L3, at the moment the app decides each acknowledgment (`willAcknowledge`, review 104-5,
-    /// 134-6): every entry a screen acknowledges is on screen now; an off-screen key is accepted
-    /// only for a toast claim while a claim runs and nothing covers the page, and only when the
-    /// exact key matches a present entry eligible for a toast (`toast`, not `seen`, toast kind).
+    /// L3, at the moment the app decides each acknowledgment (`willAcknowledge`): every entry a
+    /// screen acknowledges is on screen now; an off-screen key is accepted only for a toast claim
+    /// while a claim runs and nothing covers the page, and only when the exact key matches a
+    /// present entry eligible for a toast.
     private func deciding(_ purpose: NoticesCenter.AcknowledgePurpose, _ keys: [ModerationNotice.Key]) {
         let shown = rows.union(placeholders)
         for key in keys {
@@ -470,14 +460,12 @@ private final class NoticesModel {
     private func check() async {
         let exchanges = await server.exchanges
         let facts = Array(exchanges.prefix(applied))
-        // One row per entry: the list is derived from the ledger, which holds each entry once
-        // (review 120-3: a direct write that appends an entry again shows here).
+        // The list is derived from the ledger, which holds each entry once.
         let ids = center.notices.map(\.id)
         if Set(ids).count != ids.count { fail("L1: an entry shows twice: \(ids)") }
         // L1. A newer fact is one the app had a whole step to apply (`facts`). A presence the
         // server sent this step counts too: the app may show an entry the answer it just took
-        // presents, and that presence is newer than an older absence (an entry added after a
-        // complete first page shows first through this step's own answer).
+        // presents.
         for entry in center.notices {
             let known = ModelFacts(entry.id, facts)
             let told = ModelFacts(entry.id, exchanges)
@@ -487,8 +475,8 @@ private final class NoticesModel {
             if known.absentAt > told.presentAt {
                 fail("L1: \(entry.id) shows after the server's newer word that it is gone")
             }
-            // At the same revision the facts only add (review 110-4): what an answer said is
-            // seen, appealed or windowed is never shown without it.
+            // At the same revision the facts only add: what an answer said is seen, appealed or
+            // windowed is never shown without it.
             if entry.rev == known.newestRev {
                 if known.seenAtNewest && !entry.seen { fail("L1: \(entry.id)@\(entry.rev) lost its seen") }
                 if known.appealAtNewest && entry.appeal == nil { fail("L1: \(entry.id)@\(entry.rev) lost its appeal") }
@@ -505,10 +493,9 @@ private final class NoticesModel {
                 fail("L2: \(id) was removed with no per-entry absence and no newer complete first page")
             }
         }
-        // L5: words go only on an answer the app had: an appeal of the entry, sent after they
-        // were written, that the server took (its answer holds the entry with an appeal), or the
-        // entry's absence newer than its presence (review 112-2: not the server's state, which
-        // the app may not have heard, nor an appeal of an earlier decision).
+        // L5: words go only on an answer the app had: an appeal of the entry, sent after they were
+        // written, that the server took (its answer holds the entry with an appeal), or the entry's
+        // absence newer than its presence.
         for (id, since) in drafts.sorted(by: { $0.key < $1.key }) where (center.drafts[id] ?? "").isEmpty {
             wordsWent(id, since: since, exchanges)
         }
@@ -528,9 +515,8 @@ private final class NoticesModel {
     private func drain() async {
         note("every answer arrives")
         for route in ["list", "seen", "one", "appeal"] { await server.hold(route, at: []) }
-        // One at a time, the first held first: answers let go together reach the app in any
-        // order, and a seed would not replay (requests #29 and #30 of seed 7 swapped in 7 of 20
-        // runs, u29).
+        // One at a time, the first held first: answers let go together reach the app in any order,
+        // and a seed would not replay.
         for _ in 0..<400 {
             guard let first = await server.heldRequests.first else {
                 if running == 0 { break }
@@ -545,8 +531,8 @@ private final class NoticesModel {
         await check()
     }
 
-    /// L4: later opens, with nothing covering the page, tell every toast still owed; a toast the
-    /// server counted for this phone is told, or ended by the server (the entry moved on or went).
+    /// L4: later opens, with nothing covering the page, tell every toast still owed, or the server
+    /// ends it (the entry moved on or went).
     private func finish() async {
         for id in rows.sorted() { center.rowDisappeared(id) }
         for id in placeholders.sorted() { center.entryDisappeared(id) }
@@ -563,9 +549,8 @@ private final class NoticesModel {
             claimed(toast, mayCover: false)
             if toast == nil, center.heldToast == nil { break }
         }
-        // The list is the server's, positively: read to its end with nothing in flight, it holds
-        // every standing entry at its revision and nothing else (review 126-3: a list that
-        // showed nothing would pass every check above).
+        // Read to its end with nothing in flight, the list holds every standing entry at its
+        // revision and nothing else.
         await center.refresh(force: true)
         for _ in 0..<40 where center.next != nil { await center.loadMore() }
         var standing: Set<ModerationNotice.Key> = []
@@ -596,7 +581,6 @@ private final class NoticesModel {
         }
     }
 
-    /// Waits until every app call has ended or waits at the server, and nothing is on its way.
     private func settle() async {
         var last: [Int] = []
         var stable = 0
@@ -607,8 +591,8 @@ private final class NoticesModel {
             let answered = await server.exchanges.count
             let arrived = await server.arrived.count
             let now = [finished, running, underWay, answered, arrived] + held
-            // Every call the app has under way is held at the server: none is between the app
-            // and the server (review 104-6).
+            // Every call the app has under way is held at the server: none is between the app and
+            // the server.
             if now == last, underWay == held.count, center == nil || center.callsUnderWay == underWay {
                 stable += 1
                 if stable >= 4 { return }
@@ -636,11 +620,10 @@ private final class NoticesModel {
     }
 }
 
-/// What the server's answers said of one entry, by the order the requests arrived in.
+/// By the order the requests arrived in.
 private struct ModelFacts {
-    /// The newest revision any answer held.
     var newestRev = 0
-    /// At that revision, whether any answer said it was seen, had its appeal, or its window.
+    /// Whether any answer at that revision said so.
     var seenAtNewest = false
     var appealAtNewest = false
     var windowAtNewest = false
@@ -651,8 +634,7 @@ private struct ModelFacts {
         for exchange in exchanges {
             if let key = exchange.present.first(where: { $0.id == id }) {
                 presentAt = max(presentAt, exchange.id)
-                // A later page's revision is a fact as well (review 104-5): a stale first page
-                // never takes the list back below it.
+                // A stale first page never takes the list back below a later page's revision.
                 if key.rev > newestRev {
                     newestRev = key.rev
                     (seenAtNewest, appealAtNewest, windowAtNewest) = (false, false, false)
@@ -673,7 +655,7 @@ private struct ModelFacts {
     }
 }
 
-/// A clock the operator's changes move on, so each change is the newest.
+/// Each of the operator's changes is the newest.
 private final class ModelClock: @unchecked Sendable {
     private let lock = NSLock()
     private var value = Date(timeIntervalSince1970: 1_796_342_400)
@@ -691,7 +673,7 @@ private final class ModelClock: @unchecked Sendable {
     }
 }
 
-/// A small seeded generator (SplitMix64): the same seed, the same schedule.
+/// SplitMix64: the same seed, the same schedule.
 private struct ModelRandom {
     private var state: UInt64
 
@@ -708,15 +690,14 @@ private struct ModelRandom {
     mutating func below(_ bound: Int) -> Int { Int(next() % UInt64(max(1, bound))) }
 }
 
-/// The ledger's ordering rule on its own, for schedules the model reaches only by chance.
+/// The ordering rule on its own, for schedules the model reaches only by chance.
 @MainActor
 @Suite struct NoticeLedgerTests {
     private static func entry(_ id: String, rev: Int = 1) -> ModerationNotice {
         ModerationNotice(id: id, rev: rev, kind: .comment, phase: .removed, rule: 6, at: Date(timeIntervalSince1970: 0), host: "example.com")
     }
 
-    /// A later page asked before a complete first page that left its entry out, answered after
-    /// it: the entry, first heard of then, stays gone (review 104-1).
+    /// A later page asked before a complete first page that left its entry out, answered after it.
     @Test func aLatePageNeverBringsBackAnEntryACompletePageLeftOut() {
         var ledger = NoticeLedger()
         let first = ledger.start()
@@ -733,8 +714,8 @@ private struct ModelRandom {
         #expect(ledger.entry("b")?.rev == 2)
     }
 
-    /// The same when the entry's first fact is its own older 404: the complete page's absence is
-    /// the newer word, so the late page's presence, older than it, never stands.
+    /// The entry's first fact is its own older 404: the complete page's absence is the newer word,
+    /// so the late page's presence, older than it, never stands.
     @Test func anOlderGoneDoesNotHideACompletePagesAbsence() {
         var ledger = NoticeLedger()
         let list = ledger.start()
@@ -748,8 +729,7 @@ private struct ModelRandom {
         #expect(ledger.entry("b") == nil)
     }
 
-    /// Of two answers about the same revision the later request's word stands, even when an
-    /// older revision's answer started between them (review 116-1).
+    /// Even when an older revision's answer started between them.
     @Test func anOlderRevisionsAnswerDoesNotReorderTheSameRevision() {
         var ledger = NoticeLedger()
         let first = ledger.start()

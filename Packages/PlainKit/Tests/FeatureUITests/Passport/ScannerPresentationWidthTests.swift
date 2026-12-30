@@ -4,27 +4,21 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// The Passport's screens keep their state when the window's width class becomes known or
-/// changes (747382be3, found on the iPad mini in matrix-r): the scanner's presentation once
-/// branched around the Passport on the width, so the first report rebuilt everything under it,
-/// and the new phone's code sheet, owned by the sign-in screen, came up again with a new code
-/// while the key was coming in. Here the window's width class is forced from unknown to regular
-/// and back, whatever a simulator's row would report, and the screen under the Passport's own
-/// wiring (`ScannerByWindowWidth`) must be the same one throughout. Fails with 747382be3
-/// reverted (pkgwidth). The second guard is NewDeviceJoinTests.testTheScanLandsAndMessagesIsReady
-/// on the ipad-mini row (nofix-ipad); no UI test catches it on an iPhone row.
+/// A presentation that branches on the window's width class rebuilds everything under the scanner
+/// when the class becomes known or changes, and the new phone's code sheet comes up again with a
+/// new code while the key is coming in. Here the class is forced from unknown to regular and back,
+/// and the screen under the Passport's own wiring (`ScannerByWindowWidth`) must be the same one
+/// throughout. The second guard is NewDeviceJoinTests.testTheScanLandsAndMessagesIsReady on the
+/// ipad-mini row; no UI test catches it on an iPhone row.
 @MainActor
 @Suite(.serialized) struct ScannerPresentationWidthTests {
-    /// What the screen under the wiring went through.
     @MainActor final class Log {
         /// Each identity the screen had: a rebuilt screen starts with a new one.
         var identities: [UUID] = []
-        /// Each width class the reader reported.
         var reports: [Bool?] = []
     }
 
-    /// Stands for the sign-in screen: its state (here an identity, there the code sheet it shows)
-    /// lives as long as the screen does.
+    /// Stands for the sign-in screen: its state lives as long as the screen does.
     private struct Screen: View {
         let log: Log
         @State private var identity = UUID()
@@ -44,9 +38,8 @@ import UIKit
         }
     }
 
-    /// Waits until `done`, for at most ten seconds: the main thread is left free between polls,
-    /// so SwiftUI's updates and the reader's task run. A run loop turned by hand cannot be used
-    /// from an async test.
+    /// At most ten seconds: the main thread is left free between polls, so SwiftUI's updates and
+    /// the reader's task run. A run loop turned by hand cannot be used from an async test.
     private func settle(_ window: UIWindow, until done: () -> Bool) async {
         for _ in 0..<200 where !done() {
             window.layoutIfNeeded()

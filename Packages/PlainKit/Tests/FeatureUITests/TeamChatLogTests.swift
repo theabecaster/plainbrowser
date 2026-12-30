@@ -4,8 +4,8 @@ import MessagesCore
 import Testing
 @testable import FeatureUI
 
-/// Abe reads every Plain Team chat (TeamChat+Log.swift): nothing goes for him before the welcome
-/// that says so was on screen on this device, and only questions asked after it.
+/// Nothing goes to the team's reading log before the welcome that says so was on screen on this
+/// device, and only questions asked after it (TeamChat+Log.swift).
 @MainActor
 @Suite(.serialized) struct TeamChatLogTests {
     typealias Recorder = TeamChatTests.Recorder
@@ -23,21 +23,18 @@ import Testing
         await TeamChatTests().until(what, sourceLocation: sourceLocation, condition)
     }
 
-    /// Asks and waits for the answer on screen.
     func ask(_ chat: TeamChat, _ text: String) async {
         let before = chat.said.count
         chat.ask(text)
         await until("the answer to \(text)") { chat.said.count >= before + 2 && chat.said.last?.role == .assistant }
     }
 
-    /// Lets anything queued after an answer reach the transport: a send starts in a task on the
-    /// main actor, a few hops from the answer.
+    /// A send starts in a task on the main actor, a few hops from the answer.
     func settle() async {
         for _ in 0..<200 { await Task.yield() }
     }
 
-    /// The list's row says the newest words of the log, also from its bytes with the chat unopened;
-    /// never the AI card, which has none.
+    /// Also from its bytes with the chat unopened; never the AI card, which has none.
     @Test func theListsLineIsTheNewestWords() async throws {
         let asked = Date(timeIntervalSince1970: 1_000)
         let question = TeamEntry(date: asked, role: .me, text: "Where is my history?")
@@ -62,9 +59,9 @@ import Testing
         #expect(await owed.peek(file, account: owed.account) == nil, "a deleted log is never read")
     }
 
-    /// Codex r29, r30: a chat opens its log only after the service's calls queued before it was
-    /// made (here a sign-out's retire, held back): the retire never ends the new chat's lease, and
-    /// the chat saves.
+    /// A chat opens its log only after the service's calls queued before it was made (here a
+    /// sign-out's retire, held back): the retire never ends the new chat's lease, and the chat
+    /// saves.
     @Test func aChatOpensItsLogAfterTheServicesQueuedCalls() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "team-queue-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -89,9 +86,7 @@ import Testing
         await until("the chat saved") { FileManager.default.fileExists(atPath: file.path) }
     }
 
-    /// Seed 2124687589 of TeamHelpLogRemovalTests' class test: the help chat is deleted while a
-    /// chat's open waits. The chat held the deleted chat: it ends, and what was asked meanwhile is
-    /// never saved.
+    /// It held the deleted chat: it ends, and what was asked meanwhile is never saved.
     @Test func aChatWhoseOpenWaitsAcrossADeleteEndsAndSavesNothing() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "team-delete-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -113,8 +108,8 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: file.path), "what was asked before the delete was saved")
     }
 
-    /// team-report: every answer the chat shows can be reported, the AI's with the envelope it came
-    /// in, the phone's own as it reads; never the question, the AI card or the account's choice.
+    /// The AI's with the envelope it came in, the phone's own as it reads; never the question, the
+    /// AI card or the account's choice.
     @Test func everyAnswerShownCanBeReportedAndNothingElse() async throws {
         let recorder = Recorder()
         recorder.provider = "x"
@@ -132,7 +127,6 @@ import Testing
         let ids = Set(chat.entries.filter { $0.role == .assistant && $0.aiCard == nil }.map { $0.id.uuidString.lowercased() })
         #expect(Set(shown.map(\.id)) == ids, "the ids the chat's rows have")
 
-        // Not Now: the phone's own answer is reported, the card that asked is not.
         let asked = Recorder()
         asked.provider = "x"
         asked.accountChoice = "none"
@@ -141,8 +135,7 @@ import Testing
         #expect(fresh.shownAnswers().map(\.text) == ["Swipe up."])
     }
 
-    /// The envelope lives in the log beside its answer (storage D6): back after a relaunch, gone
-    /// after 30 days while the words stay, gone with the chat.
+    /// Back after a relaunch, gone after 30 days while the words stay, gone with the chat.
     @Test func anAnswersEnvelopeIsKeptThirtyDaysAndGoesWithTheChat() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "team-evidence-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -151,7 +144,7 @@ import Testing
         young.evidence = Data("young".utf8)
         var old = TeamEntry(date: Date() - 31 * 24 * 3600, role: .assistant, text: "Old.", layer: 2, ai: true)
         old.evidence = Data("old".utf8)
-        // An answer from before envelopes were kept: still listed, with none.
+        // An answer kept with no envelope: still listed.
         let before = TeamEntry(date: Date() - 24 * 3600, role: .assistant, text: "Before.", layer: 2, ai: true)
         let seeder = TeamLogStore()
         await seeder.write(TeamLogFile(entries: [old, young, before], reports: []), to: file, lease: await seeder.open(file).lease)
@@ -217,7 +210,6 @@ import Testing
         await ask(chat, "where is my history")
         await settle()
         #expect(recorder.sent.isEmpty)
-        // The new welcome comes into view: shown once, noted once.
         chat.noticeShown(TeamChat.readingNotice)
         let shownAt = chat.noticeAt
         chat.noticeShown(TeamChat.readingNotice)
@@ -249,8 +241,8 @@ import Testing
         #expect(recorder.sent.isEmpty)
     }
 
-    /// The cloud's answer goes to Abe's reading log only once the chat showed it (docs/privacy.md,
-    /// "the answer shown"): a team_log with the words shown and "ai", under the cloud question's id.
+    /// docs/privacy.md, "the answer shown": a team_log with the words shown and "ai", under the
+    /// cloud question's id.
     @Test func aCloudQuestionIsKeptAndItsAnswerGoesOnceShown() async throws {
         let recorder = Recorder()
         recorder.provider = "openai"
@@ -272,9 +264,9 @@ import Testing
         #expect(log["q"] as? String == "can I save my credit card" && log["a"] as? String == "That's AutoFill." && log["ai"] as? Bool == true)
     }
 
-    /// After Share or Not Now on a device card, the phone's line (no answer in time, or no network
-    /// since) goes to Abe's reading log with the question it answers, under the cloud
-    /// question's id, so he reads what the person saw (Codex r20, A-swift 3).
+    /// After Share or Not Now on a device card, with no answer in time or no network: the phone's
+    /// line goes with the question it answers, under the cloud question's id, so the log has what
+    /// the person saw.
     @Test func aDeviceCardsFallbackAnswerReachesTheReadingLog() async throws {
         for stopped in [false, true] {
             let recorder = Recorder()
@@ -322,7 +314,7 @@ import Testing
         }
         #expect(ChatTeamMark.byline(for: try mark("owner", "chat")) == nil)
         #expect(ChatTeamMark.byline(for: try mark("assistant", "chat")) == nil)
-        // No byline anywhere on what Abe wrote (owner, 2026-12-10).
+        // No byline anywhere on what Abe wrote.
         #expect(ChatTeamMark.byline(for: try mark("owner", "reply")) == nil)
         #expect(ChatTeamMark.byline(for: try mark("owner", "fixed")) == nil)
         #expect(ChatTeamMark.byline(for: try mark("owner", "welcome")) == nil)

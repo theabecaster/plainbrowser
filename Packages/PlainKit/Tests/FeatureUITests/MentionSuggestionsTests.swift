@@ -3,8 +3,6 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// When the suggestions above a group's composer open and whom they offer
-/// (docs/research/group-mentions-design.md §3.1, §3.2).
 @Suite struct MentionSuggestionsTests {
     let ana = ChatPerson(id: UUID(), name: "Ana Martín", handle: "ana_m")
     let lucia = ChatPerson(id: UUID(), name: "Lucía", handle: "lucia")
@@ -51,7 +49,7 @@ import Testing
 
     @Test func aPickInsertsTheNameEveryReaderChecks() {
         #expect(MentionSuggestions.insertion(for: ana) == "Ana Martín")
-        // A person with no name set: their bare username, as rule (c) compares it.
+        // Their bare username.
         let plain = ChatPerson(id: UUID(), name: "", handle: "plain.leo")
         #expect(MentionSuggestions.insertion(for: plain) == "leo")
         #expect(MessageMentions.wordsName("leo", name: nil, handle: "plain.leo"))

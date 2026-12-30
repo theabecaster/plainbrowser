@@ -3,9 +3,7 @@ import Foundation
 import Testing
 @testable import FeatureUI
 
-/// The last section of a message's hold menu, what takes it away, per message state
-/// (docs/state-rules.md, "Message menu"; owner, 2026-12-11: "Delete for Me on delivered messages:
-/// yes, in the chat and the gallery"), and what Delete for Me leaves behind in the made-up world.
+/// docs/state-rules.md, "Message menu".
 @Suite struct MessageMenuRemovalTests {
     static let me = ChatPerson(id: UUID(), name: "You", handle: "me")
     static let ana = ChatPerson(id: UUID(), name: "Ana", handle: "ana")
@@ -30,7 +28,7 @@ import Testing
         #expect(ChatMessageMenuRules.removals(for: photo) == [.deleteForMe])
     }
 
-    /// A picture still going up past Undo Send's window, or never offering it: the menu cancels.
+    /// Past Undo Send's window, or never offering it.
     @Test func ownPhotoOnItsWayOffersUndoSendElseCancelUpload() {
         let sent = Date()
         var own = Self.message(own: true, delivery: .sending, sent: sent, canUnsend: true)
@@ -67,8 +65,8 @@ import Testing
         #expect(ChatMessageMenuRules.removals(for: covered).isEmpty)
     }
 
-    /// Delete for Me in the made-up world, as the service does it: the message leaves the chat,
-    /// a reply to it quotes it as gone, and the list's row shows the message before it.
+    /// As the service does it: a reply to the message quotes it as gone, and the list's row shows
+    /// the message before it.
     @MainActor @Test func deleteForMeLeavesAGoneQuoteAndANewPreview() async throws {
         let model = MessagesFixtureModel(.standard)
         let ana = MessagesFixtureModel.Conversation.ana

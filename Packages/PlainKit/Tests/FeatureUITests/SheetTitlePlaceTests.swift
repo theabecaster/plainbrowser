@@ -3,8 +3,8 @@
 import Foundation
 import Testing
 
-/// A sheet's title: centered, then off center, then shrunk (`SheetHeaderLayout`); and a value's
-/// long word broken at a syllable (`Hyphenation`).
+/// Centered, then off center, then shrunk (`SheetHeaderLayout`); and a value's long word broken at
+/// a syllable (`Hyphenation`).
 @MainActor @Suite struct SheetTitlePlaceTests {
     private func place(_ ideal: CGFloat, leading: CGFloat = 0, trailing: CGFloat = 0) -> (center: CGFloat, room: CGFloat) {
         SheetHeaderLayout.titlePlace(ideal: ideal, in: 340, leading: leading, trailing: trailing, gap: 12)

@@ -6,9 +6,7 @@ import BrowserCore
 import DesignSystem
 @testable import FeatureUI
 
-/// Group mentions in the chat's composer beside paste, Undo and a hardware keyboard
-/// (docs/research/group-mentions-design.md §3.3): a picked name stays one unit through them;
-/// pasted words are words; a photo pasted while the suggestions show closes them.
+/// A picked name stays one unit through them; pasted words are words.
 @MainActor
 @Suite(.serialized) struct ComposerMentionTests {
     private static let sam = ChatPerson(id: UUID(), name: "Sam Okafor", handle: "sam")
@@ -33,7 +31,7 @@ import DesignSystem
         return provider
     }
 
-    /// A group's composer in a window, the field focused, as the person types in it.
+    /// In a window, the field focused.
     private func composer() -> (ChatComposerView, UIWindow) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         let composer = ChatComposerView(frame: CGRect(x: 0, y: 400, width: 390, height: 60))
@@ -53,7 +51,7 @@ import DesignSystem
         view.keyCommands?.first { $0.input == input && $0.modifierFlags == [] }
     }
 
-    /// Backspace as the keyboard sends it: the delegate is asked first (a name goes whole there).
+    /// The delegate is asked first (a name goes whole there).
     private func backspace(_ composer: ChatComposerView) {
         let view = composer.textView
         let caret = view.selectedRange.location
@@ -62,7 +60,7 @@ import DesignSystem
         if composer.textView(view, shouldChangeTextIn: range, replacementText: "") { view.deleteBackward() }
     }
 
-    /// Ends the run loop's turn, so each step is an Undo step of its own, as a keystroke is.
+    /// So each step is an Undo step of its own, as a keystroke is.
     private func nextTurn() async {
         try? await Task.sleep(for: .milliseconds(60))
     }
@@ -95,7 +93,7 @@ import DesignSystem
         #expect(back.person == Self.sam.id && back.range == NSRange(location: 3, length: 10))
         #expect(composer.messageSnapshot().mentions.count == 1, "it goes as a mention")
 
-        // Someone no longer offered (left, blocked) comes back as words.
+        // They left or were blocked.
         backspace(composer)
         await nextTurn()
         #expect(composer.text.trimmingCharacters(in: .whitespaces) == "hi")
@@ -106,10 +104,7 @@ import DesignSystem
         #expect(composer.mentions.isEmpty, "Sam left: his name is words")
     }
 
-    /// Codex round 6, item 5, in the chat (the same controller): the members change while the
-    /// suggestions show and the text does not. They follow at once: someone who left or was
-    /// blocked leaves them, nobody left closes them, someone back opens them, as the strip
-    /// arrives it says how many it offers.
+    /// The suggestions follow at once: nobody left closes them, someone back opens them.
     @Test func theSuggestionsFollowTheMembersWithTheTextUnchanged() {
         let (composer, window) = composer()
         defer { window.isHidden = true }
@@ -138,7 +133,7 @@ import DesignSystem
         composer.onMedia = { _, _ in }
         type("@no", in: composer)
         composer.pickMention(Self.noor, how: "test")
-        // The caret right after the name, its space gone: what is pasted there is not the name.
+        // The caret is right after the name, its space gone.
         composer.textView.deleteBackward()
         #expect(composer.text == "Noor Haddad")
         composer.textView.selectedRange = NSRange(location: 11, length: 0)
@@ -150,7 +145,6 @@ import DesignSystem
         #expect(composer.mentions == [ChatComposerMention(person: Self.noor.id, range: NSRange(location: 0, length: 11))],
                 "Noor stays one name; a pasted name is words")
 
-        // Words typed straight after a name are words too, and the name stays whole.
         composer.text = ""
         type("@sa", in: composer)
         composer.pickMention(Self.sam, how: "test")
@@ -160,8 +154,8 @@ import DesignSystem
         #expect(composer.mentions.count == 1 && composer.mentions.first?.range.length == 10)
     }
 
-    /// Words still being read when the same words became a name: they are for a field that is
-    /// gone, and are not added (they would land inside the name and break it).
+    /// The pasted words are still being read: they are for a field that is gone, and would land
+    /// inside the name.
     @Test func lateWordsAreDroppedWhenANameChangedUnderThem() async throws {
         let (composer, window) = composer()
         defer { window.isHidden = true }
@@ -174,7 +168,7 @@ import DesignSystem
             return nil
         }
         composer.textView.take([late, Self.photo()])
-        // The same words, now Sam's name (a draft restored, a pick that ends in the same text).
+        // A draft restored, or a pick that ends in the same text.
         composer.setText("hi Sam Okafor ", mentions: [ChatComposerMention(person: Self.sam.id, range: NSRange(location: 3, length: 10))], people: [Self.sam])
         try? await Task.sleep(for: .milliseconds(1200))
         #expect(composer.text == "hi Sam Okafor ", "the late words are not added")
@@ -195,7 +189,7 @@ import DesignSystem
         #expect(media == 1, "the photo goes to the tray")
         #expect(composer.mentionList.isHidden, "the suggestions close")
         #expect(command(composer.textView, UIKeyCommand.inputDownArrow) == nil, "their keys go with them")
-        // They stay closed for that `@` (as after Escape); a new `@` opens them again.
+        // As after Escape; a new `@` opens them again.
         composer.textView.selectedRange = NSRange(location: 5, length: 0)
         composer.textView.selectedRange = NSRange(location: 6, length: 0)
         #expect(composer.mentionList.isHidden)
@@ -223,10 +217,9 @@ import DesignSystem
         #expect(command(view, UIKeyCommand.inputDownArrow) == nil, "the list's keys go with it")
     }
 
-    /// Independent round 45, item 4: reopening `ComposerMentionList` from hidden resets its
-    /// highlight to row 0 and scrolls to the top even when the candidate rows did not change.
-    /// `@` with hundreds of friends builds the rows on screen only; the arrows, wrap-around to
-    /// the last person included, bring that person's row into view without building the rest.
+    /// Reopening resets the highlight and scrolls to the top even when the rows did not change.
+    /// With hundreds of friends only the rows on screen are built, also as the arrows wrap to the
+    /// last person.
     @Test func manyPeopleBuildOnlyTheRowsOnScreen() {
         let people = (0 ..< 500).map { ChatPerson(id: UUID(), name: "Friend \($0)", handle: "f\($0)") }
         let list = ComposerMentionList()
@@ -243,7 +236,7 @@ import DesignSystem
         #expect(onScreen > 0 && onScreen < 12, "a screenful of rows, not 500: \(onScreen)")
         #expect(list.fittedHeight(width: 320) <= 200)
 
-        // Up from the first row wraps to the last person: in view, and still a screenful.
+        // Up from the first row wraps to the last person.
         list.move(by: -1)
         list.move(by: -1)
         list.layoutIfNeeded()
@@ -263,7 +256,6 @@ import DesignSystem
         #expect(list.builtRowCountForTest == 3)
     }
 
-    /// A finger scrolling to the end reaches the last person.
     @Test func scrollingToTheEndReachesTheLastPerson() throws {
         let people = (0 ..< 200).map { ChatPerson(id: UUID(), name: "Friend \($0)", handle: "f\($0)") }
         let list = ComposerMentionList()
@@ -304,7 +296,7 @@ import DesignSystem
 
         #expect(list.show(people))
         list.layoutIfNeeded()
-        // First arrow enables keyboard highlight at row 0; three more move to row 3.
+        // The first arrow enables the keyboard highlight at row 0.
         for _ in 0 ..< 4 { list.move(by: 1) }
         #expect(list.highlighted == 3)
         #expect(list.highlightedPerson == people[3])
@@ -318,7 +310,6 @@ import DesignSystem
         #expect(!list.arrowsUsed)
         #expect(list.scrollOffset == .zero, "scroll resets to the top")
 
-        // Reopening through the composer's mention controller with the same candidates.
         let (composer, window) = composer()
         defer { window.isHidden = true }
         composer.mentionPeople = people

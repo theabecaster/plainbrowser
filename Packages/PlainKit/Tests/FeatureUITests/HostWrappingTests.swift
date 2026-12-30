@@ -1,7 +1,6 @@
 import Testing
 @testable import FeatureUI
 
-/// The Privacy Report's host names wrap anywhere and never gain a hyphen (`HostWrapping`).
 @Suite struct HostWrappingTests {
     @Test func everyCharacterIsABreakAndNothingIsAdded() {
         let host = "www.googletagmanager.com"

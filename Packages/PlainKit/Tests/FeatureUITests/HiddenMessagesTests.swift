@@ -7,8 +7,7 @@ import Testing
 import UIKit
 #endif
 
-/// Hidden messages' rules (docs/state-rules.md, "Messages: hidden messages"): what is hidden, what
-/// a cover keeps, and one visit's shows.
+/// docs/state-rules.md, "Messages: hidden messages".
 @Suite struct HiddenMessagesTests {
     static let ana = ChatPerson(id: UUID(), name: "Ana", handle: "ana")
 
@@ -71,8 +70,6 @@ import UIKit
         #expect(!visit.mayShow && visit.generation == before + 1)
     }
 
-    /// The owner's answers (2026-12-10): a tap shows only the one tapped; a hidden message that
-    /// arrives while others are shown comes covered.
     @Test func aTapShowsOnlyThatOneAndANewHiddenMessageArrivesCovered() {
         #expect(!FixedChoices.messagesHiddenTapShowsAll)
         let a = Self.text("one", hidden: true), b = Self.text("two", hidden: true)
@@ -134,8 +131,8 @@ import UIKit
         #expect(!visit.apply([mine], hidesMedia: true)[0].isCovered)
     }
 
-    /// An own send keeps the user's message visible under Hide Media without opening the visit
-    /// (`showsAny`) or showing Hide Again.
+    /// Neither `showsAny` nor Hide Again: under Hide Media the user's own message just stays
+    /// visible.
     @Test(.timeLimit(.minutes(1)))
     func anOwnSendDuringAVisitNeitherOpensItNorShowsHideAgain() {
         var visit = HiddenVisit()
@@ -154,7 +151,6 @@ import UIKit
         #expect(photoVisit.headerAction([photo], hidesMedia: true) != .hideAgain)
     }
 
-    /// Hiding a message the user sent in this visit covers it at once.
     @Test(.timeLimit(.minutes(1)))
     func hidingAnOwnSendCoversIt() {
         var visit = HiddenVisit()
@@ -241,8 +237,6 @@ import UIKit
         #expect(!visit.mayShow)
     }
 
-    /// The header's one word: none with nothing hidden, Show All while only covers show, Hide
-    /// Again while anything hidden shows (hidden-rework).
     @Test func theHeaderSaysTheWayOut() {
         let a = Self.text("one", hidden: true), plain = Self.text("plain")
         var visit = HiddenVisit()
@@ -259,8 +253,7 @@ import UIKit
         #expect(other.headerAction([a, plain], hidesMedia: false) == .showAll)
     }
 
-    /// Once nothing hidden shows (the shown one hidden again), the next show asks again; an
-    /// ask under way keeps its answer (the generation does not move).
+    /// An ask under way keeps its answer: the generation does not move.
     @Test func nothingShowingClosesTheChat() {
         let a = Self.text("one", hidden: true), b = Self.text("two", hidden: true)
         var visit = HiddenVisit()
@@ -274,8 +267,7 @@ import UIKit
         #expect(!visit.mayShow && visit.generation == generation)
     }
 
-    /// Unhide asks for its own lasting change: in a covered chat that ask opens nothing else, so
-    /// the next cover still asks (Codex code round 3).
+    /// In a covered chat that ask opens nothing else, so the next cover still asks.
     @Test func anUnhideInACoveredChatLeavesItClosed() {
         let a = Self.text("one", hidden: true), b = Self.text("two", hidden: true)
         var visit = HiddenVisit()
@@ -294,8 +286,6 @@ import UIKit
     }
 
     #if os(iOS)
-    /// A row shown or hidden keeps its top where it was; one opening past the bottom rises just
-    /// enough to show whole, never past the top; the history never scrolls past its ends.
     @Test @MainActor func theRowActedOnStaysPut() {
         // In the middle with room below: nothing moves (top 300 pt down a 700 pt view, 200 tall).
         #expect(ConversationViewController.pinnedOffset(rowTop: 1300, rowHeight: 200, offset: -300, visible: 700, limit: 5000) == 1000)
@@ -322,8 +312,7 @@ import UIKit
     }
 
     #if os(iOS)
-    /// Hide Again over a reply shown with its quote: the quote covers in that frame, though the
-    /// store already marks it as a hidden message's (code review 5).
+    /// In that same frame, though the store already marks the quote as a hidden message's.
     @Test @MainActor func aShownQuoteCoversInPlace() throws {
         let target = Self.text("secret", hidden: true)
         var reply = Self.text("answer")
@@ -340,8 +329,7 @@ import UIKit
         #expect(!HiddenMessages.isCoveredQuote(try #require(reply.quote)))
     }
 
-    /// A file's details that do not fit on one line at the largest text sizes take two, and the
-    /// label shows both (design review 1, 17-ax3: "↓ XLSX · 48…" lost the size's unit).
+    /// On one line they would lose the size's unit.
     @Test @MainActor func aFilesDetailsWrapAtTheLargestTextSizes() {
         var m = ChatMessage(id: UUID(), sender: Self.ana, isOwn: false, text: "", date: Date())
         m.file = ChatFile(name: "Race results.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", byteSize: 48_000)
@@ -360,8 +348,7 @@ import UIKit
         }
     }
 
-    /// A photo's caption under an opening cover: its words wait for the outline to hold them
-    /// (Codex design rounds 1 and 2), and only for an edge that has yet to pass them (round 7).
+    /// Only an edge that has yet to pass the words delays them.
     @Test func aCaptionsWordsWaitOnlyForTheEdgesThatMustPassThem() {
         let words = CGRect(x: 20, y: 200, width: 120, height: 20)
         // Opening down and out from a small cover: the bottom edge has the farthest to go.
@@ -383,9 +370,7 @@ import UIKit
             > ChatRowLayout.coverSize(ChatFonts(category: .small)).height)
     }
 
-    /// In the narrow pane beside the page (the Duo's inner screen), the header's controls keep
-    /// their words on one line, inside the header, at every text size the header allows, and the
-    /// title gives way (duo-inner capture, 2026-12-10; Codex code round 14).
+    /// As beside the page on the Duo's inner screen; the title gives way.
     @Test(arguments: [UIContentSizeCategory.large, .accessibilityMedium, .accessibilityExtraExtraExtraLarge])
     @MainActor func theHeadersWordsStayOnOneLineInANarrowPane(_ size: UIContentSizeCategory) throws {
         func lay(_ header: ChatHeaderView) -> UIWindow {

@@ -4,8 +4,8 @@ import Testing
 @testable import BrowserCore
 @testable import FeatureUI
 
-/// The launch splash's rules, shapes, colors, timing and pictures: everything of it that is plain
-/// values, so it runs on macOS. The dive itself is checked on a simulator (PlainUITests/SplashTests).
+/// Only plain values, so it runs on macOS. The dive itself is checked on a simulator
+/// (PlainUITests/SplashTests).
 @Suite struct SplashTests {
     // MARK: When it plays
 
@@ -18,7 +18,7 @@ import Testing
         #expect(!SplashGate.shouldPlay(arguments: [], alreadyPlayed: false, launchedForCommand: false, isNewWindow: true))
     }
 
-    /// Isolated runs (any build) have no splash unless they ask for it.
+    /// In any build.
     @Test func isolatedRunsAskForIt() {
         for isolation in ["-PlainInMemoryStore", "-PlainTestStore"] {
             #expect(!SplashGate.shouldPlay(arguments: [isolation], alreadyPlayed: false, launchedForCommand: false, isNewWindow: false))
@@ -49,7 +49,7 @@ import Testing
 
     // MARK: Colors
 
-    /// Every color of every world is one the icon's generator writes: the splash is the icon.
+    /// The splash is the icon.
     @Test func themesUseTheGeneratorsColors() throws {
         let generator = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -71,7 +71,7 @@ import Testing
         }
     }
 
-    /// Four worlds, one per icon (light and dark alike, as the Home Screen shows them).
+    /// Light and dark alike, as the Home Screen shows them.
     @Test func eachIconHasItsOwnWorld() {
         let themes = AppIconChoice.allCases.map { SplashTheme.theme(for: $0) }
         #expect(Set(themes.map { "\($0.field)" }).count == themes.count)
@@ -106,7 +106,7 @@ import Testing
         #expect(!SplashGeometry.opens(at: along(-213)))
     }
 
-    /// The pivot is the centre of the largest circle in the opening: no edge is nearer than its radius.
+    /// No edge is nearer than its radius.
     @Test func thePivotSitsInTheMiddleOfTheOpening() {
         #expect(SplashGeometry.opens(at: SplashGeometry.pivot))
         let nearest = SplashGeometry.extent.min() ?? 0
@@ -140,7 +140,7 @@ import Testing
         }
     }
 
-    /// The pictures are the same whatever the screen's size: they are drawn before it is known.
+    /// They are drawn before it is known.
     @Test func thePicturesDependOnlyOnTheScale() {
         let a = SplashLayout(size: CGSize(width: 402, height: 874), scale: 3)
         let b = SplashLayout(size: CGSize(width: 951, height: 669), scale: 3)
@@ -150,7 +150,7 @@ import Testing
         #expect(a.tileRect.size == SplashLayout.tileFrame(scale: 3).size)
     }
 
-    /// At the dive's end the opening covers the whole screen, whichever way it is held.
+    /// Whichever way it is held.
     @Test func theOpeningClearsEveryScreen() {
         for (size, scale) in Self.screens {
             let layout = SplashLayout(size: size, scale: scale)
@@ -260,8 +260,8 @@ import Testing
         }
     }
 
-    /// The Core Animation iris's pictures: the field's hole lies under the ring, and the depth
-    /// shades the opening without touching the sheet.
+    /// The field's hole lies under the ring, and the depth shades the opening without touching the
+    /// sheet.
     @Test func theIrisPicturesKeepToTheOpening() throws {
         let size = CGSize(width: 402, height: 874)
         let layout = SplashLayout(size: size, scale: 3)
@@ -349,8 +349,8 @@ import Testing
         #expect(Self.bitmapsMatch(freshFold.front, warmFold.front))
         #expect(Self.bitmapsMatch(freshFold.strips, warmFold.strips))
 
-        // Same-size 1-byte pixel corruption (header and file length identical) must fail checksum
-        // verification, fall back to Core Graphics, and repair the cached file.
+        // Same header and file length: the checksum must fail, Core Graphics draws instead, and the
+        // cached file is repaired.
         let cachedURL = filesAfterArt[0]
         let originalData = try Data(contentsOf: cachedURL)
         var flippedData = originalData
@@ -364,7 +364,7 @@ import Testing
             (freshArt.view.width, freshArt.view.height),
         ]
         #expect(SplashDiskCache.decodeBitmaps(flippedData, expectedSizes: expectedSizes) == nil)
-        // High-bit pair flip at offsets 39 and 47 (which collided under linear FNV lanes) must also fail.
+        // Two high bits that cancel out in linear FNV lanes must fail too.
         var pairFlipped = originalData
         pairFlipped[39] ^= 0x80
         pairFlipped[47] ^= 0x80
@@ -374,18 +374,17 @@ import Testing
         #expect(Self.bitmapsMatch(freshArt.field, recoveredFromBitFlip.field))
         #expect(Self.bitmapsMatch(freshArt.mark, recoveredFromBitFlip.mark))
         #expect(Self.bitmapsMatch(freshArt.view, recoveredFromBitFlip.view))
-        // The repaired cache file on disk now decodes cleanly again.
         let repairedData = try Data(contentsOf: cachedURL)
         #expect(SplashDiskCache.decodeBitmaps(repairedData, expectedSizes: expectedSizes) != nil)
 
-        // Truncated/garbage corruption also falls back to Core Graphics and restores exact pixels.
+        // Garbage of another length.
         try Data("corrupted".utf8).write(to: cachedURL, options: .atomic)
         let recovered = try #require(SplashArt.draw(theme: .dawn, scale: 2, cacheDirectory: dir, writeSynchronously: true))
         #expect(Self.bitmapsMatch(freshArt.field, recovered.field))
         #expect(Self.bitmapsMatch(freshArt.mark, recovered.mark))
         #expect(Self.bitmapsMatch(freshArt.view, recovered.view))
 
-        // First-run path (`readCache: false`) skips reading even a valid cache file while still persisting.
+        // The first run (`readCache: false`) skips even a valid cache file while still writing one.
         let nightArt = try #require(SplashArt.draw(theme: .night, scale: 2))
         let validNightPayload = try #require(SplashDiskCache.encodeBitmaps([nightArt.field, nightArt.mark, nightArt.view]))
         try validNightPayload.write(to: cachedURL, options: .atomic)
@@ -406,13 +405,12 @@ import Testing
         let oldRecipe = dir.appending(path: "art-v0-s200-0000000000000001.bin")
         try Data("old".utf8).write(to: oldRecipe)
 
-        // Unrelated kinds (fold bitmap, Metal binary archive) must never be removed by art pruning.
+        // Unrelated kinds (fold bitmap, Metal binary archive) are never removed by art pruning.
         let unrelatedFold = dir.appending(path: "fold-v\(SplashFoldArt.cacheRecipeVersion)-s200-aaaaaaaaaaaaaaaa.bin")
         let unrelatedArchive = dir.appending(path: "splash-dive-v1-bbbbbbbbbbbbbbbb.metallib")
         try Data("fold".utf8).write(to: unrelatedFold)
         try Data("metal".utf8).write(to: unrelatedArchive)
 
-        // Seed more than `maxBitmapEntriesPerKind` current-recipe art files with staggered timestamps.
         let version = SplashArt.cacheRecipeVersion
         let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
         var seeded: [URL] = []
@@ -432,7 +430,7 @@ import Testing
 
         let artFiles = remaining.filter { $0.hasPrefix("art-") && $0.hasSuffix(".bin") }
         #expect(artFiles.count == SplashDiskCache.maxBitmapEntriesPerKind)
-        // The oldest 4 seeded entries were evicted (keeping the 7 newest seeded + 1 newly written).
+        // The 7 newest seeded and the new one stay.
         for evicted in seeded.prefix(4) {
             #expect(!artFiles.contains(evicted.lastPathComponent))
         }

@@ -4,12 +4,11 @@ import MessagesCore
 import Testing
 @testable import FeatureUI
 
-/// The help chat between two states (lead, 2026-12-16): trust known at the first frame, a question
-/// asked before it is known waits and then goes the normal way, no network and a failing cloud
-/// answer on the phone at once, an empty chat shows the welcome's place as loading.
+/// Trust is known at the first frame; a question asked before it is known waits and then goes the
+/// normal way; no network and a failing cloud answer on the phone at once; an empty chat shows the
+/// welcome's place as loading.
 @MainActor
 struct TeamChatStatesTests {
-    /// A transport whose stored trust and offer, network and cloud answers the test sets.
     final class Stored: TeamChatTransport {
         var trusted = true
         var known = true
@@ -17,7 +16,7 @@ struct TeamChatStatesTests {
         var provider: String? = "fixture"
         var sent: [[String: Any]] = []
         var onAnswer: (@MainActor (TeamAnswer) -> Void)?
-        /// The first read of the trust waits until `release()` (the store not read yet).
+        /// As when the store is not read yet.
         var holds = false
         private var waiters: [CheckedContinuation<Void, Never>] = []
 

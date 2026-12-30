@@ -9,8 +9,8 @@ import UniformTypeIdentifiers
 @testable import BrowserCore
 @testable import FeatureUI
 
-/// The splash's frames drawn off screen, on a Mac as on a phone: the renderer's own painter into a
-/// texture (docs/decisions.md, "Launch splash: one sheet of paper").
+/// Drawn off screen, on a Mac as on a phone: the renderer's own painter into a texture
+/// (docs/decisions.md, "Launch splash: one sheet of paper").
 enum SplashFilm {
     struct Frame {
         let width: Int, height: Int
@@ -43,7 +43,7 @@ enum SplashFilm {
         return painter
     }
 
-    /// The frame `t` seconds after the dive's start (before 0: the still splash and, before that, the fold).
+    /// Before 0: the still splash and, before that, the fold.
     static func frame(_ painter: SplashPainter, at t: Double) throws -> Frame {
         let layout = painter.timeline.layout
         let w = Int((layout.size.width * layout.scale).rounded()), h = Int((layout.size.height * layout.scale).rounded())
@@ -60,7 +60,7 @@ enum SplashFilm {
         return Frame(width: w, height: h, bytes: bytes)
     }
 
-    /// `f` seconds into the fold, on the dive's clock.
+    /// On the dive's clock.
     static func fold(_ f: Double) -> Double { f - SplashFold.added }
 
     static func write(_ image: CGImage, to url: URL) {
@@ -71,7 +71,7 @@ enum SplashFilm {
 }
 
 #if os(macOS)
-/// The Core Animation fold drawn off screen (`CARenderer`), over what the splash has around it.
+/// Drawn off screen (`CARenderer`), over what the splash has around it.
 @MainActor enum StripFilm {
     /// The corner at `progress`, set still, or, with `seconds`, as its animations have it that long after they start.
     static func frame(_ theme: SplashTheme, size: CGSize, scale: CGFloat, at progress: Double, played seconds: Double? = nil) throws -> SplashFilm.Frame {
@@ -144,8 +144,7 @@ enum SplashFilm {
 }
 #endif
 
-/// The fold as it is drawn, against what the owner asked of it (docs/decisions.md, "Launch splash: one
-/// sheet of paper").
+/// docs/decisions.md, "Launch splash: one sheet of paper".
 @Suite @MainActor struct SplashFoldFrameTests {
     private static let size = CGSize(width: 240, height: 240), scale: CGFloat = 3
 
@@ -160,8 +159,7 @@ enum SplashFilm {
         max(abs(a.x - b.x), abs(a.y - b.y), abs(a.z - b.z), abs(a.w - b.w))
     }
 
-    /// The window is a still circle through the whole turn: outside what the corner and its shadow cover,
-    /// not a pixel of the ring or the window changes.
+    /// Outside what the corner and its shadow cover, not a pixel of the ring or the window changes.
     @Test func theWindowNeverMoves() throws {
         let painter = try SplashFilm.painter(.dawn, size: Self.size, scale: Self.scale, grained: false)
         let still = try SplashFilm.frame(painter, at: SplashFilm.fold(0))
@@ -189,7 +187,7 @@ enum SplashFilm {
         #expect(SplashFold.bendsFrom > StemGeometry.inner)
     }
 
-    /// The last of the turn is the icon's fold, so the mark's picture takes over unseen.
+    /// So the mark's picture takes over unseen.
     @Test func theLastFrameIsTheIconsFold() throws {
         for icon in AppIconChoice.allCases {
             let painter = try SplashFilm.painter(SplashTheme.theme(for: icon), size: Self.size, scale: Self.scale, grained: false)
@@ -207,8 +205,7 @@ enum SplashFilm {
         }
     }
 
-    /// Where the still ring ends and the bending paper begins there is no line, at any moment before the
-    /// corner hangs over it.
+    /// At any moment before the corner hangs over it.
     @Test func thereIsNoSeamInThePaper() throws {
         for icon in AppIconChoice.allCases {
             let painter = try SplashFilm.painter(SplashTheme.theme(for: icon), size: Self.size, scale: Self.scale, grained: false)
@@ -227,7 +224,6 @@ enum SplashFilm {
     }
 
     #if os(macOS)
-    /// One fold however it is drawn: the renderer's and Core Animation's are the same picture.
     @Test func bothPathsDrawTheSameFold() throws {
         let painter = try SplashFilm.painter(.dawn, size: Self.size, scale: Self.scale, grained: false)
         // As its animations play it: before they start, between their keyframes, and at the end.
@@ -278,7 +274,7 @@ enum SplashFilm {
             let painter = try SplashFilm.painter(SplashTheme.theme(for: icon), size: size, scale: 3)
             let turn = (0..<12).map { SplashFilm.fold(SplashFold.duration * Double($0 + 1) / 13) }
             let dive = (0..<8).map { 0.02 + 0.055 * Double($0) }
-            // The corner alone, each frame of a 120 Hz screen from where the underside first shows.
+            // Each frame of a 120 Hz screen, from where the underside first shows.
             let frames = (0..<24).map { SplashFilm.fold(SplashFold.duration - Double(23 - $0) / 120 - 0.0005) }
             for (name, times, side) in [("turn", turn, CGFloat(172)), ("turn-ca", turn, CGFloat(172)), ("frames", frames, CGFloat(90)),
                                         ("frames-ca", frames, CGFloat(90)), ("dive", dive, CGFloat(260)), ("dive-dark", dive, CGFloat(260))] {

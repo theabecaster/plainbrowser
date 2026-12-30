@@ -3,10 +3,9 @@
 import Testing
 import UIKit
 
-/// Where a sheet's full-width pop listens (`SwipeBack.placeContentPop`): the sheet's container in a compact
-/// width, the stack's own view in a regular one and with no sheet around it. A package test has no scene, so
-/// no real sheet comes up here: a plain view stands in for its container. `SwipeBackTests` and
-/// `SwipeBackFoldTests` swipe in real sheets.
+/// The sheet's container in a compact width, the stack's own view in a regular one and with no
+/// sheet around it. A package test has no scene, so no real sheet comes up: a plain view stands in
+/// for its container. `SwipeBackTests` and `SwipeBackFoldTests` swipe in real sheets.
 @MainActor @Suite struct SwipeBackPlaceTests {
     @Test func theFullWidthPopFollowsTheWidth() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 700))

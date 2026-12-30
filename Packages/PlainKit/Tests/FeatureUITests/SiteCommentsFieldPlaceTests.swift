@@ -5,12 +5,9 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// The comment field stays in the composer, where a tap reaches it, through every change of what
-/// the thread shows. The sheet's one text view outlives the views around it: when the thread went
-/// from comments to none and back, it was left at the sheet's top, under the header, and "Add a
-/// comment" took no taps.
+/// The sheet's one text view outlives the views around it: as the thread goes from comments to none
+/// and back, it must not be left at the sheet's top, under the header, where it takes no taps.
 @MainActor @Suite(.serialized) struct SiteCommentsFieldPlaceTests {
-    /// The sheet on a phone's screen, with what it shows.
     @MainActor private struct Sheet {
         let model: SiteCommentsModel
         let window: UIWindow
@@ -32,14 +29,13 @@ import UIKit
             await rest()
         }
 
-        /// Waits until `done`, at most 30 s.
+        /// At most 30 s.
         func wait(_ what: Comment, until done: () -> Bool) async throws {
             let end = ContinuousClock.now + .seconds(30)
             while !done(), ContinuousClock.now < end { await turn() }
             try #require(done(), what)
         }
 
-        /// Until nothing the model started is on its way and the longest move here has ended.
         func rest() async {
             let end = ContinuousClock.now + .seconds(30)
             while !model.isIdleForTesting, ContinuousClock.now < end { await turn() }
@@ -53,7 +49,6 @@ import UIKit
             try? await Task.sleep(for: .milliseconds(20))
         }
 
-        /// The field is at the sheet's foot, and a tap in its middle is the field's.
         func expectFieldTakesTaps(_ step: Comment, sourceLocation: SourceLocation = #_sourceLocation) {
             let text = model.field.textView
             guard text.window === window else {
@@ -69,8 +64,7 @@ import UIKit
 
     private static let own = "The new page is so easy to read."
 
-    /// The only comment deleted, the server's answer after `answer` ms, and then nothing or
-    /// others' comments (the read after the Delete).
+    /// The server answers after `answer` ms, then there is nothing or others' comments.
     @Test(arguments: [0, 50, 200, 400, 1000], [false, true])
     func afterTheOnlyCommentIsDeleted(answer: Int, othersCame: Bool) async throws {
         let sheet = try await Sheet(.ownAlone) { script in
@@ -85,7 +79,6 @@ import UIKit
         sheet.expectFieldTakesTaps("after the delete")
     }
 
-    /// The Delete refused: the comment comes back.
     @Test(arguments: [0, 50, 200, 900])
     func afterARefusedDelete(answer: Int) async throws {
         let sheet = try await Sheet(.deleteRefused) { $0.deleteTakes = .milliseconds(answer) }
@@ -96,7 +89,6 @@ import UIKit
         sheet.expectFieldTakesTaps("after the refusal")
     }
 
-    /// Post, delete and post again in a thread with no comments.
     @Test func postDeleteAndPostAgain() async throws {
         let sheet = try await Sheet(.empty)
         defer { sheet.window.isHidden = true }
@@ -113,7 +105,7 @@ import UIKit
         }
     }
 
-    /// The account not ready for a moment, as it may be when Plain comes back to the front.
+    /// As it may be when Plain comes back to the front.
     @Test(arguments: [0, 100, 1000])
     func afterTheAccountWasAwayForAMoment(away: Int) async throws {
         let sheet = try await Sheet(.loaded)
@@ -126,7 +118,7 @@ import UIKit
         sheet.expectFieldTakesTaps("after the account came back")
     }
 
-    /// The hidden list's field comes with a reply: one taken back and started again.
+    /// The hidden list's field comes with a reply.
     @Test(arguments: [0, 60, 120, 200, 400])
     func afterAReplyInTheHiddenListStartedAgain(away: Int) async throws {
         let sheet = try await Sheet(.hidden, hiddenList: true)
@@ -142,7 +134,6 @@ import UIKit
         sheet.expectFieldTakesTaps("the reply started again")
     }
 
-    /// Comments turned off and on again.
     @Test(arguments: [0, 100, 200, 400])
     func afterCommentsWereOffForAMoment(away: Int) async throws {
         let sheet = try await Sheet(.loaded)
@@ -155,7 +146,6 @@ import UIKit
         sheet.expectFieldTakesTaps("on again")
     }
 
-    /// The thread read again from the start.
     @Test func afterTheThreadIsReadAgain() async throws {
         let sheet = try await Sheet(.loaded)
         defer { sheet.window.isHidden = true }

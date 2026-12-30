@@ -5,14 +5,12 @@ import Foundation
 import Storage
 import Testing
 
-/// Settings > AutoFill's model and the card editor's rules (bug audit W11).
 @MainActor
 @Suite struct AutoFillSettingsModelTests {
     private func card(_ number: String = "4242424242424242") -> PaymentCard {
         PaymentCard(id: UUID(), number: number, expiryMonth: 3, expiryYear: 2030, holderName: "Ana Ruiz")
     }
 
-    /// A failed Keychain read showed an empty list as if it was loaded.
     @Test func aFailedReadIsNotAnEmptyList() async throws {
         let store = FlakyAutoFillStore(cards: [card()])
         await store.setFailReads(true)
@@ -28,13 +26,13 @@ import Testing
         #expect(model.cards.count == 1)
         #expect(model.errorMessage == nil)
 
-        // A later read fails: the count goes rather than stays out of date.
+        // The count goes rather than stays out of date.
         await store.setFailReads(true)
         await model.load()
         #expect(!model.isLoaded && model.summary.isEmpty)
     }
 
-    /// Save tapped twice (or Return, then Save) made two cards.
+    /// Or Return, then Save.
     @Test func aSecondSaveWhileOneRunsIsRefused() async throws {
         let store = FlakyAutoFillStore(holdsSaves: true)
         let model = AutoFillSettingsModel(store: store)
@@ -48,7 +46,6 @@ import Testing
         #expect(try await store.cards().count == 1)
     }
 
-    /// A second scan kept the first card's expiry.
     @Test func aScanOfAnotherCardNeverKeepsTheLastExpiry() {
         let other = AutoFillCardEditor.scanned(
             number: "5555555555554444", month: nil, year: nil, over: ("4242 4242 4242 4242", "03/30")
@@ -66,7 +63,7 @@ import Testing
     }
 }
 
-/// The in-memory store, with reads that fail and saves held until released, on demand.
+/// The in-memory store, with reads that fail and saves held on demand.
 private actor FlakyAutoFillStore: AutoFillStoring {
     private let base: InMemoryAutoFillStore
     private var holdsSaves: Bool
@@ -81,7 +78,7 @@ private actor FlakyAutoFillStore: AutoFillStoring {
 
     func setFailReads(_ fail: Bool) { failReads = fail }
 
-    /// Lets the held save (or the next one) go on.
+    /// Or the next one.
     func releaseSave() {
         released = true
         held?.resume()

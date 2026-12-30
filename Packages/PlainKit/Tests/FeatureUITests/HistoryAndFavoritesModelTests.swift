@@ -4,7 +4,6 @@ import Foundation
 import Storage
 import Testing
 
-/// History in memory with the calls the model makes recorded.
 actor FakeHistory {
     var visits: [HistoryVisit]
     private(set) var queries: [String] = []
@@ -47,11 +46,11 @@ actor FakeHistory {
     }
 }
 
-// In an extension: declared on the actor, Xcode's iOS build inferred `nonisolated` onto it from
-// the nonisolated protocol and failed ("'nonisolated' on an actor's synchronous initializer").
+// In an extension: declared on the actor, Xcode's iOS build infers `nonisolated` onto it from the
+// nonisolated protocol and fails ("'nonisolated' on an actor's synchronous initializer").
 extension FakeHistory: HistoryStoring {}
 
-/// History whose next read waits until released, returning what was stored when it started.
+/// It returns what was stored when the read started.
 actor GatedHistory: HistoryStoring {
     var visits: [HistoryVisit]
     private var armed = false
@@ -187,9 +186,9 @@ actor GatedHistory: HistoryStoring {
         let slowLoad = Task { await model.load() }
         while await !store.isWaiting { await Task.yield() }
         model.query = "Gamma"
-        // The old read lands during the search pause, or (on a loaded Mac, where the pause can
-        // end first) after the new search: either way it is dropped. Only Gamma's row, or none
-        // yet, may show; never the old query's rows.
+        // The old read lands during the search pause, or (on a loaded Mac, where the pause can end
+        // first) after the new search: either way it is dropped. Only Gamma's row, or none yet, may
+        // show.
         await store.release()
         await slowLoad.value
         #expect(model.days.flatMap(\.rows).allSatisfy { $0.id == 3 }, "the old results are not shown for the new query")
@@ -296,14 +295,14 @@ actor GatedHistory: HistoryStoring {
         model.rowAppeared(model.days.first!.rows.first!)
         #expect(await store.queries.count == 1, "only the last row loads more")
         model.rowAppeared(model.days.last!.rows.last!)
-        // The page load's own end, not 100 ms: a loaded Mac took longer (4 of 12 full runs).
+        // The page load's own end, not a fixed time a loaded Mac may pass.
         await model.searchSettled()
         #expect(model.days.flatMap(\.rows).count == many.count)
     }
 
     @Test func incrementalPaginationMatchesFullGroupingAcrossDaysAndPrefixShifts() async throws {
-        // Span multiple days with the first page boundary landing mid-day so page 2 merges into
-        // the last existing day and also appends subsequent days.
+        // Several days, the first page's boundary mid-day: page 2 merges into the last day and
+        // appends later ones.
         let page = FixedChoices.historyPageSize
         let total = page * 2 + 15
         let many = (0..<total).map { i in
@@ -331,7 +330,7 @@ actor GatedHistory: HistoryStoring {
         )
         #expect(model.days == expectedAll)
 
-        // Prefix shift: a brand-new visit arrives at the top before page 2 loads -> falls back cleanly.
+        // A new visit at the top before page 2 loads.
         let shifted = Array(many.prefix(page + 10))
         let shiftStore = FakeHistory(shifted)
         let shiftModel = makeModel(shiftStore)
@@ -375,7 +374,7 @@ actor GatedHistory: HistoryStoring {
             Self.visit(Int64(i + 1), "p\(i).example", i == 10 ? nil : "Page \(i)", hoursAgo: Double(i) * 0.4)
         }
 
-        // Case 1: In-place title update on an interior visit with unchanged head/tail boundaries.
+        // An interior title changes, head and tail stay.
         let titleStore = FakeHistory(many)
         let titleModel = makeModel(titleStore)
         await titleModel.load()
@@ -389,7 +388,7 @@ actor GatedHistory: HistoryStoring {
         #expect(titleModel.days.flatMap(\.rows).first { $0.id == 11 }?.title == "Delayed Title")
         #expect(titleModel.days == expectedUpdated)
 
-        // Case 2: Equal-count final page with an in-place title update must not take the unchanged fast path.
+        // A final page of equal count with a changed title must not take the unchanged fast path.
         let exactPage = Array(many.prefix(page))
         let finalPageStore = FakeHistory(exactPage)
         let finalPageModel = makeModel(finalPageStore)
@@ -399,7 +398,7 @@ actor GatedHistory: HistoryStoring {
         await finalPageModel.searchSettled()
         #expect(finalPageModel.days.flatMap(\.rows).first { $0.id == 11 }?.title == "Final Page Title")
 
-        // Case 3: Interior deletion + insertion with identical head and tail boundaries.
+        // An interior deletion and insertion, head and tail the same.
         let replaceStore = FakeHistory(many)
         let replaceModel = makeModel(replaceStore)
         await replaceModel.load()
@@ -445,7 +444,7 @@ actor GatedHistory: HistoryStoring {
             visits.append(older)
         }
 
-        // Time zone switch (New York -> Lima) between page 1 and page 2 must regroup summer visits.
+        // New York to Lima between pages 1 and 2: summer visits are grouped again.
         var activeCalendar = nyCalendar
         var activeLocale = Locale(identifier: "en_US")
         let tzStore = FakeHistory(visits)
@@ -468,7 +467,7 @@ actor GatedHistory: HistoryStoring {
         #expect(limaSummerDay.id == limaCalendar.startOfDay(for: summerUTC))
         #expect(limaSummerDay.id != nySummerDay.id)
 
-        // Locale switch (en_US -> fr_FR) between page 1 and page 2 must reformat existing section titles.
+        // en_US to fr_FR between pages 1 and 2: the titles already there are formatted again.
         activeCalendar = nyCalendar
         activeLocale = Locale(identifier: "en_US")
         let localeStore = FakeHistory(visits)
@@ -584,7 +583,6 @@ actor GatedHistory: HistoryStoring {
     }
 }
 
-/// Favorites in a real database whose writes take a while.
 struct SlowFavorites: FavoritesStoring {
     let database: AppDatabase
     func favorites() async throws -> [Favorite] { try await database.favorites() }

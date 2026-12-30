@@ -4,10 +4,9 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// Who reacted, in a real conversation on the made-up data, with no simulated taps (reaction-who):
-/// open the card from the row's own pill, take the reaction back from it, and open it again. After
-/// the take-back the row's new pill still answers as the reactions, the closing card lets touches
-/// through, and nothing is left set that would keep the next card from opening.
+/// In a real conversation on the made-up data: after the take-back the row's new pill still answers
+/// as the reactions, the closing card lets touches through, and nothing is left set that would keep
+/// the next card from opening.
 @MainActor @Suite(.serialized) struct ChatReactionsFlowTests: ChatGalleryTestSupport {
     @Test func openTakeBackOpenAgain() async throws {
         let model = MessagesFixtureModel(.standard)
@@ -37,8 +36,6 @@ import UIKit
                 return try #require(found)
             }
 
-            /// What a tap on the pill's middle does: the row says it is the reactions, and the
-            /// conversation opens the card from that pill.
             @MainActor func tapPill() async throws -> ChatReactionsCard {
                 let row = try await cell()
                 let pill = try #require(row.reactionsView)
@@ -47,7 +44,7 @@ import UIKit
                     Issue.record("the pill's middle is not the reactions")
                     throw ChatGalleryTestSupportTypes.TimedOut(what: "pill")
                 }
-                // Nothing over the pill takes the touch (a closing card's backdrop included).
+                // A closing card's backdrop included.
                 let inWindow = pill.convert(CGPoint(x: pill.bounds.midX, y: pill.bounds.midY), to: window)
                 let hit = window.hitTest(inWindow, with: nil)
                 #expect(hit.map { $0 === row || $0.isDescendant(of: row) } == true, "the touch reaches the row: \(String(describing: hit))")
@@ -65,8 +62,7 @@ import UIKit
             }
 
             let first = try await tapPill()
-            // While it shows, a touch anywhere else (the header, the history, the composer) lands
-            // on its backdrop, and VoiceOver reaches only the card.
+            // On its backdrop; VoiceOver reaches only the card.
             for point in [CGPoint(x: window.bounds.midX, y: 90), CGPoint(x: window.bounds.midX, y: 180), CGPoint(x: window.bounds.midX, y: window.bounds.maxY - 60)] {
                 let hit = window.hitTest(point, with: nil)
                 #expect(hit.map { $0 === first || $0.isDescendant(of: first) } == true, "a touch at \(point) reaches the card's backdrop: \(String(describing: hit))")

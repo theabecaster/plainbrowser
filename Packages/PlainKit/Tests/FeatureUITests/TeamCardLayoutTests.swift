@@ -6,8 +6,8 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// Plain Team's cards keep every word at every text size and width (§2.4, §9.2): a place's name
-/// and line wrap inside a row measured for its tallest case, and a report shows all it sends.
+/// A place's name and line wrap inside a row measured for its tallest case, and a report shows all
+/// it sends.
 @MainActor
 @Suite struct TeamCardLayoutTests {
     private let sizes: [UIContentSizeCategory] = [.large, .accessibilityMedium, .accessibilityExtraExtraExtraLarge]
@@ -39,21 +39,19 @@ import UIKit
         }
     }
 
-    /// A place's row keeps no room it never uses: one that can only say where it is, in one line,
-    /// is its name and that line tall (the old card kept room for a wrapped Open corner).
+    /// One that can only say where it is, in one line, is its name and that line tall.
     @Test func aPlaceRowHasNoDeadSpace() {
         let fonts = ChatFonts(category: .large)
-        // Downloads: "Downloads" over "More", or "Not available here." in its place; each fits one
-        // line at 300 pt, so the row is one title line, 2 pt, one line, and its padding: nothing
-        // kept for a corner that wraps (the old card was a line taller).
+        // "Downloads" over "More", or "Not available here." in its place; each fits one line at 300
+        // pt.
         let height = TeamCardMetrics.placeHeight(.downloads, width: 300, fonts: fonts)
         let expected = ceil(TeamCardMetrics.titleFont(fonts).lineHeight) + 2 + ceil(fonts.cardMeta.lineHeight) + TeamCardMetrics.rowPadY * 2
         #expect(abs(height - expected) <= 2, "\(height) vs \(expected)")
         // Its second line says why it can't open, in words, when it can't.
         #expect(TeamCardMetrics.placeLine(detail: "More", unavailable: "Not available here.") == "Not available here.")
         #expect(TeamCardMetrics.placeLine(detail: "More", unavailable: nil) == "More")
-        // AutoFill keeps no room for its value: the row is its name and "Settings", and a value
-        // shows only when it fits that line; a long one leaves "Settings" alone, never cut.
+        // The value shows only when it fits the line; a long one leaves "Settings" alone, never
+        // cut.
         let autofill = TeamCardMetrics.placeHeight(.settingsAutofill, width: 300, fonts: fonts)
         #expect(abs(autofill - expected) <= 2, "\(autofill) vs \(expected)")
         let short = TeamCardMetrics.placeShows(.settingsAutofill, line: nil, value: "On", height: autofill, width: 300, fonts: fonts)
@@ -64,7 +62,7 @@ import UIKit
         #expect(TeamCardMetrics.placeShows(.settingsAutofill, line: "Not available here.", value: "On", height: autofill, width: 300, fonts: fonts) == "Not available here.")
     }
 
-    /// A disabled place row says what it shows: its name and why it can't open, in its label.
+    /// In its label.
     @Test func aDisabledPlaceRowSaysWhy() {
         let row = TeamPlaceRow(frame: CGRect(x: 0, y: 0, width: 300, height: 80))
         row.show(.downloads, availability: .notHere, value: nil, fonts: ChatFonts(category: .large))
@@ -78,8 +76,7 @@ import UIKit
         #expect(frames.title.height > ceil(TeamCardMetrics.titleFont(fonts).lineHeight) * 1.5)
     }
 
-    /// On its way and sent, the report card folds to its words and a capsule ("Sending…", then a
-    /// check and "Sent"), shorter than the open card, the capsule inside it.
+    /// "Sending…", then a check and "Sent": shorter than the open card, the capsule inside it.
     @Test func aReportOnItsWayFoldsToACapsule() {
         let fonts = ChatFonts(category: .large)
         let draft = TeamReportDraft(subject: "Back leaves a blank page", words: "After two taps on Back the page is blank.")
@@ -94,8 +91,7 @@ import UIKit
         }
     }
 
-    /// The report card promises nothing about replies (owner, 2026-12-17): ready, it has no footer
-    /// line and its buttons follow the device line; only a failed send says so in the footer.
+    /// Ready, it has no footer line; only a failed send says so there.
     @Test func theReportFooterShowsOnlyAFailedSend() {
         let fonts = ChatFonts(category: .large)
         let draft = TeamReportDraft(subject: "Back leaves a blank page", words: "After two taps on Back the page is blank.")
@@ -108,8 +104,7 @@ import UIKit
         #expect(TeamWording.sendToTeam == "Send to the Team")
     }
 
-    /// The card as drawn: every label and button of a place, a report and a device card, at
-    /// the largest sizes and narrowest widths, is as tall as its words need at its width.
+    /// At the largest sizes and narrowest widths.
     @Test func everyDrawnControlFitsItsWords() {
         for category in sizes {
             let fonts = ChatFonts(category: category)
@@ -148,10 +143,9 @@ import UIKit
         }
     }
 
-    /// A card view as a message cell places it: as wide as the text, as tall as
-    /// `TeamCardMetrics.height` says (ChatMeasurer's `teamCard` frame). A bare `TeamCardView()` is
-    /// zero by zero: `configure` places the parts and never sizes the view, so nothing is "inside"
-    /// it. Every card it holds ends inside that height.
+    /// As a message cell places it: as wide as the text, as tall as `TeamCardMetrics.height` says.
+    /// A bare `TeamCardView()` is zero by zero: `configure` places the parts and never sizes the
+    /// view, so nothing is "inside" it.
     static func sized(_ mark: ChatTeamMark, width: CGFloat, fonts: ChatFonts) -> TeamCardView {
         let card = TeamCardView(frame: CGRect(x: 0, y: 0, width: width, height: TeamCardMetrics.height(mark, width: width, fonts: fonts)))
         card.configure(mark, width: width, fonts: fonts, places: nil)
@@ -161,8 +155,8 @@ import UIKit
         return card
     }
 
-    /// The device card shows every row it would send in full, then Not Now and Share; after a
-    /// choice it folds to a capsule only as wide as its words, a check only for Shared.
+    /// Every row it would send in full, then Not Now and Share; after a choice, a capsule only as
+    /// wide as its words, a check only for Shared.
     @Test func theDeviceCardShowsEveryRowAndFoldsToACapsule() {
         let details = TeamDeviceDetails(version: "1.3", build: 2612101200, ios: "27.2", model: "iPhone 17 Pro Max", device: "phone-large", lang: "en")
         for category in sizes {
@@ -190,7 +184,6 @@ import UIKit
                 }
             }
         }
-        // In the chat, the card is part of the bubble, under the ask's words.
         let team = ChatPerson(id: UUID(), name: "Plain Team", handle: "plain.team")
         var message = ChatMessage(id: UUID(), sender: team, isOwn: false, text: TeamWording.deviceAsk(.version, lang: "en"), date: Date())
         message.team = ChatTeamMark(byline: .automatic, device: TeamDeviceCard(questionID: "q", question: "q", reason: .version, details: details),
@@ -201,8 +194,7 @@ import UIKit
         #expect(card != nil && (card?.height ?? 0) >= TeamCardMetrics.device(message.team!.device!, width: card?.width ?? 0, fonts: fonts).height)
     }
 
-    /// A Plain Team answer of a single emoji with a place keeps its card (never the large emoji
-    /// alone, which has no card).
+    /// Never the large emoji alone, which has no card.
     @Test func anEmojiAnswerKeepsItsCard() throws {
         let team = ChatPerson(id: UUID(), name: "Plain Team", handle: "plain.team")
         var message = ChatMessage(id: UUID(), sender: team, isOwn: false, text: "👍", date: Date())
@@ -229,11 +221,11 @@ import UIKit
         }
     }
 
-    /// Right to left, a place's row mirrors: its glyph on the right of its name, the chevron on the left.
+    /// Its glyph on the right of its name, the chevron on the left.
     @Test func aPlaceRowMirrorsRightToLeft() {
         let fonts = ChatFonts(category: .large)
         for rtl in [false, true] {
-            // In a window, as on screen: the reading direction reaches the row through the hierarchy.
+            // In a window: the reading direction reaches the row through the hierarchy.
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
             window.traitOverrides.layoutDirection = rtl ? .rightToLeft : .leftToRight
             let card = TeamCardView()

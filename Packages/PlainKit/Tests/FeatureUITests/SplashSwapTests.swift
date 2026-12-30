@@ -8,8 +8,9 @@ import UIKit
 /// Where the renderer takes over from the still splash (`LaunchSplashView.show`).
 @MainActor
 struct SplashSwapTests {
-    /// The swap lays the app out, and a window that changed size ends the splash in there: nothing of the
-    /// renderer is shown, and it is freed, which its own thread would prevent had it started.
+    /// The swap lays the app out, and a window that changed size ends the splash in there: nothing
+    /// of the renderer is shown, and it is freed, which its own thread would prevent had it
+    /// started.
     @Test(arguments: [true, false]) func aSplashThatEndsInTheSwapShowsNoRenderer(dives: Bool) throws {
         weak var freed: SplashRenderer?
         try autoreleasepool {
@@ -29,7 +30,7 @@ struct SplashSwapTests {
         #expect(freed == nil)
     }
 
-    /// A swap that comes late, at the dive's start or past it, still leaves the still splash there for a moment.
+    /// At the dive's start or past it.
     @Test func aLateSwapKeepsTheStillSplashAWhile() throws {
         let (window, view, renderer) = try make(folds: false, startsIn: -0.2)
         defer { window.isHidden = true; renderer.cancel() }
@@ -39,7 +40,7 @@ struct SplashSwapTests {
         #expect(under.beginTime + under.duration >= now + FixedChoices.splashRendererLead / 2 - 0.001)
     }
 
-    /// The first run's splash never opens: the still splash stays until the window goes.
+    /// The still splash stays until the window goes.
     @Test func withoutADiveItStays() throws {
         let (window, view, renderer) = try make(folds: true, dives: false)
         defer { window.isHidden = true; renderer.cancel() }
@@ -68,14 +69,12 @@ struct SplashSwapTests {
         return (window, view, renderer)
     }
 
-    /// The swap is on its way to the screen before the renderer's own thread may draw, also when other
-    /// layer changes of the same turn are still open. Left in that open transaction it waited for the
-    /// turn's end: a blocked main thread then took the still splash away with nothing in the renderer's
-    /// layer, and the app showed through.
+    /// Also when other layer changes of the same turn are still open. Left in that open
+    /// transaction, the swap waits for the turn's end: a blocked main thread then takes the still
+    /// splash away with nothing in the renderer's layer, and the app shows through.
     @Test(arguments: [true, false]) func theSwapIsCommittedBeforeTheRendererRuns(folds: Bool) throws {
         let (window, view, renderer) = try make(folds: folds)
         defer { window.isHidden = true; renderer.cancel() }
-        // Something else changed in this turn: its transaction is open.
         window.layer.zPosition = 1
         #expect(view.show(renderer, while: { true }))
         // A layer has a presentation only once it was committed.

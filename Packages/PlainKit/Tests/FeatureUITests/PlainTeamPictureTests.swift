@@ -5,8 +5,7 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// Plain Team's picture is the app icon the person chose (owner, 2026-12-16), following a change
-/// of icon without a relaunch; every other person keeps their own picture.
+/// It follows a change of icon without a relaunch; every other person keeps their own picture.
 @MainActor
 @Suite struct PlainTeamPictureTests {
     final class Icon { var current = AppIconChoice.dawn }
@@ -27,7 +26,6 @@ import UIKit
         return picture
     }
 
-    /// A one-color stand-in for each icon's preview.
     nonisolated private static func tile(_ choice: AppIconChoice) -> UIImage {
         let colors: [AppIconChoice: UIColor] = [.dawn: .cyan, .night: .blue, .coral: .orange, .paper: .white]
         return UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { context in
@@ -72,7 +70,6 @@ import UIKit
         // The view shows again on the main queue's next turn (`observePhotos`).
         for _ in 0..<50 where view.shownIcon != .paper { await Task.yield() }
         #expect(view.shownIcon == .paper)
-        // The new icon's own picture, not the one before.
         let paper = await picture.image(.paper)
         #expect(paper != nil)
         for _ in 0..<1000 where view.imageForTest !== paper { await Task.yield() }

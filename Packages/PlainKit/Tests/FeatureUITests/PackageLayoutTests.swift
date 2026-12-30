@@ -5,9 +5,9 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// How a chat lays out tracking codes (packages-polish, owner 2026-12-19): a message that is only a
-/// code is the strip alone, its bubble the strip's capsule, no text; a code among other words is a
-/// chip inside the bubble's text, where the code is written, and nothing sits under the bubble.
+/// A message that is only a code is the strip alone, its bubble the strip's capsule, no text; a
+/// code among other words is a chip inside the bubble's text, where the code is written, and
+/// nothing sits under the bubble.
 @MainActor
 @Suite struct PackageLayoutTests {
     private let leo = ChatPerson(id: MessagesFixtureModel.id(7), name: "Leo Park", handle: "leo")
@@ -62,14 +62,13 @@ import UIKit
         for strip in row.packageStrips { #expect(bubble.contains(strip.frame), "\(strip.code.key)") }
     }
 
-    /// VoiceOver says a chip's code where it is written; the strip alone says its code.
     @Test func voiceOverSaysTheCodesAsWritten() throws {
         let row = try layout("Mine: RB123456785US and TBA123456789012 👍🏽 ok")
         let shown = try #require(row.attributedText?.string)
         #expect(ChatMessageCell.spokenWithCodes(shown, strips: row.packageStrips) == "Mine: RB123456785US and TBA123456789012 👍🏽 ok")
     }
 
-    /// Emoji before a chip: ranges are UTF-16, so a link after it still points at its words.
+    /// Ranges are UTF-16.
     @Test func emojiBeforeAChipKeepTheLinkAfterIt() throws {
         let row = try layout("📦👨‍👩‍👧 1Z999AA10123456784 https://example.com/x")
         let shown = try #require(row.attributedText?.string as NSString?)
@@ -77,7 +76,6 @@ import UIKit
         #expect(shown.substring(with: link.range) == "https://example.com/x")
     }
 
-    /// Past the cap, codes stay underlined text, and the link after them still lines up.
     @Test func codesPastTheCapStayText() throws {
         let codes = (0..<9).map { _ in "TBA123456789012" }.joined(separator: " ")
         let row = try layout(codes + " https://example.com/y")
@@ -88,7 +86,6 @@ import UIKit
         #expect(shown.substring(with: link.range) == "https://example.com/y")
     }
 
-    /// The text's lines as the label lays them out: each line's characters and its height.
     private func lines(of row: ChatRowLayout) throws -> [(text: String, height: CGFloat)] {
         let text = try #require(row.attributedText)
         let frame = try #require(row.text)
@@ -107,9 +104,8 @@ import UIKit
         return lines
     }
 
-    /// Punctuation that touches a chip stays on the chip's line, as it does after a word
-    /// (fix-chip-punctuation-wrap: the iPad mini's side pane put the "," after a chip on a line of
-    /// its own). No line starts with it, at any narrow width, and the lines keep their height.
+    /// As it does after a word: no line starts with it, at any narrow width, and the lines keep
+    /// their height.
     @Test func punctuationAfterAChipNeverStartsALine() throws {
         let texts = [
             "Mine: USPS RB123456785US, Amazon TBA123456789012 and PQ4F6P0703673180128001A.",
@@ -137,8 +133,8 @@ import UIKit
         }
     }
 
-    /// The glue is never spoken and never moves what comes after it: a link after glued
-    /// punctuation still names its words, and the chips' indexes are their attachments.
+    /// A link after glued punctuation still names its words, and the chips' indexes are their
+    /// attachments.
     @Test func glueKeepsRangesAndSpeech() throws {
         let row = try layout("(RB123456785US), TBA123456789012. See https://example.com/z")
         let shown = try #require(row.attributedText?.string as NSString?)

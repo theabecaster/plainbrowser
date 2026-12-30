@@ -15,7 +15,7 @@ import Vision
 
     // MARK: Handles (auth §6.4, rules 1 to 4)
 
-    /// Return on Add a Friend's search: Find's rule (docs/ui-reference.md, "The Return key").
+    /// Find's rule (docs/ui-reference.md, "The Return key").
     @Test func searchReturn() {
         #expect(HandleRules.searchReturn("") == .nothing)
         #expect(HandleRules.searchReturn("  ") == .nothing)
@@ -197,8 +197,7 @@ import Vision
         }
     }
 
-    /// Reads a QR back. The iOS simulator gives Vision no inference context ("Could not create
-    /// inference context" on every test Mac, 2026-12-06; on the CPU it finds nothing), so there
+    /// The iOS simulator gives Vision no inference context (on the CPU it finds nothing), so there
     /// Core Image's detector reads it. The app itself scans with AVFoundation, not Vision.
     private static func decodeQR(_ image: CGImage) throws -> String? {
         #if targetEnvironment(simulator)
@@ -219,7 +218,6 @@ extension PassportQR.Rendered: Equatable {
     public static func == (a: Self, b: Self) -> Bool { a.image === b.image }
 }
 
-/// The Passport's environment follows the engine's server, and the dev sign-in's account name.
 @Suite struct PassportEnvironmentTests {
     @Test func aDebugBuildOfTheReleaseIDIsDev() throws {
         // Tests are Debug builds: the engine talks to dev whatever the bundle id, and so do the

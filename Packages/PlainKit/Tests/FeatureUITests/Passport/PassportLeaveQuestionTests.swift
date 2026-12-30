@@ -1,11 +1,10 @@
 import Testing
 @testable import FeatureUI
 
-/// Sign Out's and Delete Account's questions (`PassportLeaveQuestion`): one up at a time; one
-/// whose control the list took off the screen blocks nothing; nothing here takes a question down.
+/// One up at a time; one whose control the list took off the screen blocks nothing; nothing here
+/// takes a question down.
 @MainActor
 struct PassportLeaveQuestionTests {
-    /// One question at a time, while its control shows.
     @Test func aQuestionUpBlocksTheOther() {
         var q = PassportLeaveQuestion()
         q.shown(.signOut)
@@ -23,9 +22,8 @@ struct PassportLeaveQuestionTests {
         #expect(q.asked == .delete)
     }
 
-    /// Its control taken off the screen with the question up (the list re-laid, scrolled, the
-    /// window resized): the question is no longer up, so the other one can be asked, and Start
-    /// Fresh asks past it. Before 2026-12-16 it stayed up for good and blocked them all.
+    /// The list re-laid, scrolled, or the window resized: the question is no longer up, so the
+    /// other one can be asked, and Start Fresh asks past it.
     @Test func aQuestionWhoseControlLeftBlocksNothing() {
         var q = PassportLeaveQuestion()
         q.shown(.signOut)
@@ -43,8 +41,8 @@ struct PassportLeaveQuestionTests {
         #expect(q.asked == .delete)
     }
 
-    /// Nothing but an answer takes a question down: its control leaving and coming back (as a
-    /// sheet over the list may make it) leaves it asked, and up again once it shows.
+    /// Its control leaving and coming back (as a sheet over the list may make it) leaves it asked,
+    /// and up again once it shows.
     @Test func aControlLeavingNeverTakesItsQuestionDown() {
         var q = PassportLeaveQuestion()
         q.shown(.delete)
@@ -60,7 +58,6 @@ struct PassportLeaveQuestionTests {
         #expect(q.asked == .delete)
     }
 
-    /// An answer for the question not asked changes nothing.
     @Test func anAnswerForAnotherQuestionChangesNothing() {
         var q = PassportLeaveQuestion()
         let asked8 = q.ask(.signOut)
@@ -69,9 +66,8 @@ struct PassportLeaveQuestionTests {
         #expect(q.asked == .signOut)
     }
 
-    /// Start Fresh's question (or the code alert) comes up past a question whose control left:
-    /// that one is let go, so its row coming back never brings it up beside Start Fresh's. A live
-    /// one is never let go.
+    /// The question whose control left is let go, so its row coming back never brings it up beside
+    /// Start Fresh's. A live one is never let go.
     @Test func anotherQuestionLetsAStaleOneGo() {
         var q = PassportLeaveQuestion()
         let asked = q.ask(.signOut)

@@ -6,10 +6,8 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// A hold lifts the message and nothing else (owner, 2026-12-09: "when I hold a message in a
-/// group the person's profile pic bubble disappears"). The whole row used to lift, cut to the
-/// bubble's outline, so the sender's face and name, the footer and the faces of who read it
-/// vanished under the menu. What lifts is `liftView`; the row's furniture is outside it.
+/// What lifts is `liftView`; the row's furniture (the sender's face and name, the footer, the faces
+/// of who read it) is outside it.
 @MainActor
 @Suite struct ChatMessageLiftTests {
     private let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")
@@ -30,8 +28,6 @@ import UIKit
         }
     }
 
-    /// A group: someone's last message of a run, with their face beside it, their name over it,
-    /// a reaction on it and the faces of who read it under it.
     @Test func theSendersFaceNameAndSeenFacesStayInTheRow() throws {
         var first = ChatMessage(id: MessagesFixtureModel.id(801), sender: ivy, isOwn: false, text: "Who's in for Sunday?", date: date)
         first.seenBy = []
@@ -56,7 +52,6 @@ import UIKit
         }
         #expect(bottom.furnitureViews.contains { $0 === avatar })
 
-        // What lifts is the bubble with its reactions, in the bubble's own outline.
         let shape = try #require(bottom.liftPath())
         let layout = try #require(bottom.layout)
         let bubble = try #require(layout.bubble), pill = try #require(layout.reactions)
@@ -65,11 +60,10 @@ import UIKit
         #expect(!shape.path.bounds.intersects(avatar.convert(avatar.bounds, to: bottom.liftView)))
         #expect(bottom.bubbleView.isDescendant(of: bottom.liftView))
         #expect(bottom.reactionsView?.isDescendant(of: bottom.liftView) == true)
-        // The lift view fills the row at its origin: every part keeps the row's coordinates.
+        // So every part keeps the row's coordinates.
         #expect(bottom.liftView.frame == CGRect(x: 0, y: 0, width: 390, height: layout.height))
     }
 
-    /// The user's own message and a direct conversation: the footer ("Read") stays in the row.
     @Test func anOwnMessagesFooterStaysInTheRow() throws {
         let theirs = ChatMessage(id: MessagesFixtureModel.id(811), sender: ivy, isOwn: false, text: "Sending you the recording now", date: date)
         let own = ChatMessage(
@@ -88,8 +82,7 @@ import UIKit
         #expect(shape.path.bounds.integral == bubble.integral)
     }
 
-    /// A link's card over its words is the same message: the outline holds both, so the card
-    /// does not go blank under the menu (only the bubble lifted, 2026-12-15).
+    /// The outline holds both, so the card does not go blank under the menu.
     @Test func aLinksCardLiftsWithItsWords() throws {
         let card = PostCard(
             url: URL(string: "https://www.alltrails.com/trail/us/california/mist-trail")!, platform: nil, authorName: nil,
@@ -107,7 +100,7 @@ import UIKit
         #expect(shape.path.bounds.integral == bubble.union(cardFrame).integral)
     }
 
-    /// Emoji alone has no bubble: it lifts as it is, with no plate to cast a shadow from.
+    /// It lifts with no plate to cast a shadow from.
     @Test func textWithNoBubbleLiftsWithNoPlate() throws {
         let emoji = ChatMessage(id: MessagesFixtureModel.id(821), sender: me, isOwn: true, text: "🎉", date: date, delivery: .read)
         let cell = try #require(try cells([emoji], isGroup: false).first)
@@ -123,9 +116,8 @@ import UIKit
         return ChatCountdown(key: "lift", phase: phase, start: start, end: start.addingTimeInterval(600), answers: answers, isMine: mine)
     }
 
-    /// The ring and the time (or the settled record) are drawn inside the bubble: they are the
-    /// message, so they lift with it and sit inside its outline. The answers row under the bubble
-    /// (someone else's capsules, the user's faces) stays in the row, as the footer does.
+    /// The ring and the time (or the settled record) are inside the bubble, so they lift with it.
+    /// The answers row under the bubble stays in the row.
     @Test func aCountdownLiftsWithItsMessageAndItsAnswersStay() throws {
         var theirs = ChatMessage(id: MessagesFixtureModel.id(841), sender: ivy, isOwn: false, text: "Squads in 10", date: date)
         theirs.countdown = countdown(mine: false, answers: [.init(person: sam, answer: .going)])
@@ -133,8 +125,8 @@ import UIKit
         own.countdown = countdown(mine: true, answers: [.init(person: ivy, answer: .going), .init(person: sam, answer: .late)])
         var ended = ChatMessage(id: MessagesFixtureModel.id(843), sender: ivy, isOwn: false, text: "Movie at 8", date: date.addingTimeInterval(20))
         ended.countdown = countdown(.cancelled, mine: false)
-        // Answered: its answers are the reactions' pill, under the bubble's corner. The outline
-        // is one shape with it, no hole where the two meet.
+        // Its answers are the reactions' pill under the bubble's corner: the outline is one shape
+        // with it, no hole where the two meet.
         var answered = ChatMessage(id: MessagesFixtureModel.id(844), sender: ivy, isOwn: false, text: "Game night", date: date.addingTimeInterval(30))
         answered.countdown = countdown(mine: false, answers: [.init(person: sam, answer: .going)])
         answered.reactions = [ChatReaction(emoji: "👍", count: 1, isMine: false), ChatReaction(emoji: "⏳", count: 1, isMine: true)]
@@ -159,9 +151,8 @@ import UIKit
         }
     }
 
-    /// The system takes the lifted view into the menu's own window for the length of the menu.
-    /// There the time goes on counting each second, the ring goes on filling, and back in its
-    /// row both are where they were.
+    /// For the length of the menu. The time and the ring go on there, and are back in the row
+    /// after.
     @Test func aLiftedCountdownKeepsCountingInTheMenusWindow() throws {
         var theirs = ChatMessage(id: MessagesFixtureModel.id(851), sender: ivy, isOwn: false, text: "Squads in 10", date: date)
         theirs.countdown = countdown(mine: false)
@@ -172,7 +163,7 @@ import UIKit
         let parts = try #require(cell.countdownPartsForTest)
         let home = try #require(cell.liftView.superview)
         let timeFrame = parts.time.frame
-        // Under Reduce Motion the ring steps by the minute and never animates (§14 A3).
+        // Under Reduce Motion the ring steps by the minute.
         let fills = !UIAccessibility.isReduceMotionEnabled
         #expect(parts.ring.isFilling == fills, "the ring fills on screen")
 
@@ -198,8 +189,7 @@ import UIKit
         menu.isHidden = true
     }
 
-    /// Zero reached while the message is held in its menu: the time turns to "Now" and the
-    /// bubble does not pulse (the menu shows it cut to its outline at rest).
+    /// The bubble does not pulse: the menu shows it cut to its outline at rest.
     @Test func zeroUnderTheMenuFlipsWithoutAPulse() throws {
         var theirs = ChatMessage(id: MessagesFixtureModel.id(861), sender: ivy, isOwn: false, text: "On in 1 min", date: date)
         theirs.countdown = countdown(mine: false)
@@ -213,7 +203,6 @@ import UIKit
         chat.isHidden = true
     }
 
-    /// A row reused for a day line, then for a message again, shows its message.
     @Test func aReusedRowShowsItsMessageAgain() throws {
         let message = ChatMessage(id: MessagesFixtureModel.id(831), sender: ivy, isOwn: false, text: "hi", date: date)
         let all = ChatMeasurer.measure(

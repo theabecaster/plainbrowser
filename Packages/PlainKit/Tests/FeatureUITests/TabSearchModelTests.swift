@@ -4,8 +4,7 @@ import Foundation
 import Storage
 import Testing
 
-/// Search Tabs over the switcher: open tabs live from memory, then archived ones; private
-/// searches only private tabs; a failed archive read says so (docs/decisions.md, "Find an open tab").
+/// docs/decisions.md, "Find an open tab".
 @MainActor
 @Suite struct TabSearchModelTests {
     static func open(_ title: String, _ url: String, ago: TimeInterval = 0) -> OpenTabSearch.Candidate {
@@ -62,8 +61,7 @@ import Testing
         #expect(model.archived.count == 1)
     }
 
-    /// The archive changed in another window while the sheet is up: its archived results are
-    /// read again, so a row that left the archive is never offered.
+    /// Its archived results are read again, so a row that left the archive is never offered.
     @Test func archivedResultsFollowTheArchive() async {
         let gone = Self.archived("Swift by Sundell", "https://swiftbysundell.com/")
         let kept = Self.archived("Swift Forums", "https://forums.swift.org/")
@@ -82,8 +80,7 @@ import Testing
         #expect(model.archived.map(\.id) == [kept.id])
     }
 
-    /// A read already under way when the archive changes (a Try Again) answers for the archive
-    /// as it was: it lands after the newer read and is dropped.
+    /// It answers for the archive as it was, lands after the newer read, and is dropped.
     @Test func anOlderReadLandingLastIsDropped() async {
         let gone = Self.archived("Swift by Sundell", "https://swiftbysundell.com/")
         let kept = Self.archived("Swift Forums", "https://forums.swift.org/")
@@ -131,8 +128,7 @@ import Testing
         #expect(model.hasMoreOpen)
     }
 
-    /// A tab renamed while the sheet is up is folded again off the main thread, and the results
-    /// follow without another keystroke.
+    /// Off the main thread, and the results follow without another keystroke.
     @Test func aRenamedTabIsFoldedAgainAndTheResultsFollow() async {
         var tab = Self.open("Old name", "https://example.com/")
         let model = TabSearchModel(isPrivate: true, openTabs: { [tab] }, archive: nil, onOpen: { _ in }, onRestore: { _ in })
@@ -153,12 +149,12 @@ import Testing
 }
 
 extension FakeArchive {
-    /// The tab left the archive (another window restored or deleted it).
+    /// Another window restored or deleted it.
     func remove(_ id: TabID) { tabs.removeAll { $0.id == id } }
 }
 
-/// An archive whose next read (after `holdNextRead`) answers with the tabs as they were when it
-/// began, once `release` lets it go: an older read that ends after a newer one.
+/// After `holdNextRead`, the next read answers with the tabs as they were when it began, once
+/// `release` lets it go: an older read that ends after a newer one.
 actor HeldOnceArchive: ArchiveStoring {
     private var tabs: [ArchivedTab]
     private var holdsNext = false

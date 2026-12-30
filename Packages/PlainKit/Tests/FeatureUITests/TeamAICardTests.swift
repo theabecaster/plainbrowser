@@ -4,17 +4,13 @@ import MessagesCore
 import Testing
 @testable import FeatureUI
 
-/// The AI card (team-ai-consent, 2026-12-20; docs/decisions.md, "Plain Team asks before its AI
-/// reads"): a question waits on it until the person allows Plain's AI or picks Not Now; Not Now
-/// gives the automatic answers; the folded line opens the card again after either choice (owner,
-/// 2026-12-27). The
-/// account's choice comes from Plain Team, so a person who already talked to it sees no card.
+/// docs/decisions.md, "Plain Team asks before its AI reads". The account's choice comes from Plain
+/// Team, so a person who already talked to it sees no card.
 @MainActor
 @Suite(.serialized) struct TeamAICardTests {
     typealias Recorder = TeamChatTests.Recorder
     let tests = TeamChatTests()
 
-    /// A recorder whose Plain Team has its AI, for an account that answered `choice`.
     func recorder(_ choice: String) -> Recorder {
         let recorder = Recorder()
         recorder.provider = "openai"
@@ -39,7 +35,6 @@ import Testing
         #expect(chat.label == nil, "no line under the name before a choice")
         #expect(chat.entries.contains { $0.role == .me && $0.owed == true })
 
-        // A second question joins the open card: never two cards.
         chat.ask("And my passwords?")
         await tests.until("both wait") { openCard(chat)?.aiCard?.held.count == 2 }
         #expect(chat.entries.filter { $0.aiCard != nil }.count == 1)
@@ -73,7 +68,6 @@ import Testing
         #expect(chat.label == "Automatic answers")
         await tests.until("the no sent") { recorder.consents.last?["state"] as? String == "no" }
 
-        // Later questions are answered automatically too, with no card.
         let before = chat.entries.count
         chat.ask("Where is my history?")
         await tests.until("the second automatic answer") { chat.entries.count >= before + 2 && chat.entries.last?.role == .assistant }
@@ -90,7 +84,6 @@ import Testing
         chat.answerAICard(false, entry: card.id)
         await tests.until("the automatic answer") { chat.entries.contains { $0.text == "Yes, in Settings › AutoFill." } }
 
-        // A tap on "Automatic answers" opens the same card again, with nothing waiting on it.
         chat.reopenAICard(entry: card.id)
         let reopened = try #require(openCard(chat))
         #expect(reopened.id == card.id && reopened.aiCard?.held.isEmpty == true)
@@ -104,8 +97,7 @@ import Testing
 
     }
 
-    /// Allow, Not Now, Allow (owner, 2026-12-27): a tap on "Answers from Plain's AI" opens the card
-    /// again; Not Now turns Plain's AI off for the account, and Allow turns it on again.
+    /// Not Now turns Plain's AI off for the account, and Allow turns it on again.
     @Test func allowedThenTurnedOffThenAllowed() async throws {
         let recorder = recorder("none")
         let chat = await tests.make(recorder, consent: nil)
@@ -138,7 +130,7 @@ import Testing
         #expect(questions(recorder)[1]["can"] as? [String] == ["device-rows", "consent", "consent-off"])
     }
 
-    /// Turned off with no network: kept here, and nothing goes to Plain's AI.
+    /// Kept here, and nothing goes to Plain's AI.
     @Test func turnedOffOfflineIsKept() async throws {
         let recorder = recorder("yes")
         let chat = await tests.make(recorder, consent: TeamChatTests.allowed)
@@ -168,7 +160,6 @@ import Testing
         #expect(recorder.consents.count == before + 1 && recorder.consents.last?["state"] as? String == "no")
     }
 
-    /// The card opened again stays open when Plain Team repeats the choice the phone knows.
     @Test func theSameWordDoesNotFoldTheReopenedCard() async throws {
         let recorder = recorder("yes")
         let chat = await tests.make(recorder, consent: TeamChatTests.allowed)
@@ -180,7 +171,7 @@ import Testing
         #expect(openCard(chat)?.id == line.id)
     }
 
-    /// The newer of what Plain Team said and what the log holds; a no when they are as old.
+    /// A no when they are as old.
     @Test func theNewerChoiceWinsWhenTheLogIsRead() {
         func choice(_ yes: Bool, _ epoch: Int) -> TeamConsent {
             TeamConsent(provider: TeamChat.autoProvider, yes: yes, cardVersion: FixedChoices.teamConsentCardVersion, epoch: epoch)
@@ -199,7 +190,7 @@ import Testing
         #expect(openCard(chat) == nil)
         #expect(recorder.consents.contains { $0["state"] as? String == "ask" })
         #expect(chat.aiChoice == true)
-        // The folded line comes first, so Not Now stays one tap away (owner, 2026-12-27).
+        // The folded line comes first, so Not Now stays one tap away.
         let line = try #require(chat.entries.first { $0.aiCard?.answer == .yes })
         chat.reopenAICard(entry: line.id)
         #expect(openCard(chat)?.id == line.id)
@@ -218,8 +209,7 @@ import Testing
         #expect(openCard(chat)?.id == line.id)
     }
 
-    /// Allowed on another device after Not Now here: the declined line says so too, and opens
-    /// nothing.
+    /// The declined line says so too, and opens nothing.
     @Test func aYesElsewhereTurnsTheDeclinedLine() async throws {
         let recorder = recorder("none")
         let chat = await tests.make(recorder, consent: nil)
@@ -233,8 +223,7 @@ import Testing
         #expect(chat.entries.first { $0.id == card.id }?.aiCard?.answer == .yes)
     }
 
-    /// Plain Team has no record of this phone's yes (its send failed): the yes goes again, and the
-    /// question it turned back goes once more.
+    /// Its send failed: the yes goes again, and the question it turned back goes once more.
     @Test func aYesPlainTeamMissedGoesAgain() async throws {
         let recorder = recorder("none")
         let chat = await tests.make(recorder, consent: TeamChatTests.allowed)
@@ -247,8 +236,8 @@ import Testing
         #expect(chat.aiChoice == true)
     }
 
-    /// Two devices: the other one allowed while this card was open. Its card folds to the yes and
-    /// its question goes.
+    /// The other device allowed while this card was open: it folds to the yes and its question
+    /// goes.
     @Test func aYesFromAnotherDeviceFoldsTheOpenCard() async throws {
         let recorder = recorder("none")
         let chat = await tests.make(recorder, consent: nil)
@@ -261,7 +250,7 @@ import Testing
         #expect(!recorder.consents.contains { $0["state"] as? String == "yes" }, "the other device's yes is not sent again")
     }
 
-    /// Turned off on another device: this one hears it, its line says so and nothing more goes.
+    /// Its line says so and nothing more goes.
     @Test func aNoElsewhereTurnsTheLine() async throws {
         let recorder = recorder("yes")
         let chat = await tests.make(recorder, consent: nil)
@@ -274,7 +263,7 @@ import Testing
         #expect(!recorder.consents.contains { $0["state"] as? String == "yes" }, "the old yes is not sent again")
     }
 
-    /// News in the wrong order: a no older than the yes Plain Team already told changes nothing.
+    /// A no older than the yes Plain Team already told changes nothing.
     @Test func anOlderNoAfterTheYesChangesNothing() async throws {
         let recorder = recorder("none")
         let chat = await tests.make(recorder, consent: nil)
@@ -285,7 +274,7 @@ import Testing
         #expect(chat.aiChoice == false)
     }
 
-    /// Someone who already talked to Plain's AI with no line in the chat: it shows when the chat opens.
+    /// It shows when the chat opens.
     @Test func anEarlierChatShowsTheLineWhenItOpens() async throws {
         let recorder = recorder("yes")
         let chat = await tests.make(recorder, consent: TeamChatTests.allowed, entries: [TeamEntry(role: .me, text: "Where is my history?")])
@@ -296,7 +285,7 @@ import Testing
         await tests.until("the line") { fresh.entries.contains { $0.aiCard?.answer == .yes } }
     }
 
-    /// Offline with nothing known: the card shows at once (no wait for Plain Team's word).
+    /// No wait for Plain Team's word.
     @Test func offlineTheCardShowsAtOnce() async throws {
         let recorder = recorder("none")
         recorder.offline = true

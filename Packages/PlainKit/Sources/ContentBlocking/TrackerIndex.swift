@@ -8,11 +8,10 @@ import PerfSignposts
 ///
 /// WebKit reports nothing about what a content rule list blocked (the notify action is private
 /// API). So a page script reports the subresource loads that failed (`UserScripts.blockedLoads`),
-/// and this index, built from the same compiled lists (`tools/blocklists`, `plain-tracker-index`),
-/// says which of them a rule blocked. It is built to undercount, never to inflate:
+/// and this index, built from the same lists (`tools/blocklists`, `plain-tracker-index`), says
+/// which of them a rule blocked. It is built to undercount, never to inflate:
 /// - Only rules anchored at a host (`||host…`) whose trigger has no other condition than
-///   third-party loads and resource types are known; a load only a domain-limited or generic
-///   rule blocks is not counted.
+///   third-party loads and resource types are known.
 /// - A third-party rule counts only when the two hosts can't share a registrable domain under any
 ///   public suffix list (their last two labels differ).
 /// - A resource-type rule counts only when the page told the load's type.
@@ -23,7 +22,7 @@ import PerfSignposts
 ///   `https:` page (mixed content WebKit may refuse by itself).
 ///
 /// The caller also counts only while every bundled blocking list is attached to the page's web
-/// view (`ContentBlocker.countingToken(for:)`), so a counted load was one WebKit blocked.
+/// view (`ContentBlocker.countingToken(for:)`).
 public final class TrackerIndex: Sendable {
     /// Exceptions from `tracker-exceptions.json`.
     struct Exception: Decodable, Sendable {

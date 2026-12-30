@@ -4,9 +4,9 @@ import os
 import PerfSignposts
 import WebKit
 
-/// The sites where the user turned cookie banner handling off, remembered automatically like the
-/// other per-site choices. Read on every page's first message, so it answers from memory: load
-/// the stored list after launch and write changes behind it.
+/// The sites where the user turned cookie banner handling off. Read on every page's first
+/// message, so it answers from memory: load the stored list after launch and write changes
+/// behind it.
 public protocol SiteCookieBannersStore: AnyObject {
     var offSites: Set<String> { get }
     func setCookieBannersOff(_ off: Bool, forSite site: String)
@@ -45,25 +45,21 @@ public final class InMemorySiteCookieBannersStore: SiteCookieBannersStore {
 }
 
 /// Answers cookie consent banners on every page, rejecting where the banner allows it
-/// (`FixedChoices.cookieBannersHandled`). Research and the choice of engine:
-/// docs/research/cookie-banners.md and docs/decisions.md.
+/// (`FixedChoices.cookieBannersHandled`; engine choice in docs/decisions.md).
 ///
 /// The engine is DuckDuckGo's autoconsent (MPL-2.0), built by tools/autoconsent into
 /// `Resources/CookieBanners`. It runs in Plain's own content world, so pages can't see it:
-/// - **Main frames** get a small probe at document start, not the 129 KB engine: parsing the engine
-///   on every page cost a long article 20–50 ms of load. The probe reports the page's address; a
-///   site with a rule of its own gets the engine at once. Otherwise the probe watches for signs of
-///   a consent manager (its script or frame host among the page's resources, or one of the common
-///   banner containers in the document, checked at DOMContentLoaded, at load and twice after) until
-///   `FixedChoices.cookieBannerWatchMilliseconds` after load; the engine goes into the page only
-///   when one shows. Pages without a banner never load the engine; the EasyList Cookie List still hides the
-///   long tail the probe doesn't know.
+/// - **Main frames** get a small probe at document start, not the 129 KB engine, whose parsing
+///   would slow every page. The probe reports the page's address; a site with a rule of its own
+///   gets the engine at once. Otherwise the probe watches for signs of a consent manager (its
+///   script or frame host among the page's resources, or a common banner container, checked at
+///   DOMContentLoaded, at load and twice after) until
+///   `FixedChoices.cookieBannerWatchMilliseconds` after load, and only a sign brings the engine.
 /// - **The engine** asks for its config and rules (`init`); the reply carries the generic rules
 ///   plus the site-specific rules whose address pattern matches the page, matched here off the
 ///   main thread, so a page never parses rules it can't use.
 /// - **Subframes** get a one-line script that reports the frame's address. Only a frame a rule
-///   targets (a consent dialog in an iframe, such as Sourcepoint's) gets the engine, injected into
-///   that frame alone; ad and video frames cost nothing.
+///   targets (a consent dialog in an iframe, such as Sourcepoint's) gets the engine.
 /// - **Eval steps** (a few rules call a consent manager's own JavaScript API, for example
 ///   `OneTrust.RejectAll()`) run in the asking frame's page world, wrapped so they only ever return
 ///   a Boolean.
@@ -72,9 +68,8 @@ public final class InMemorySiteCookieBannersStore: SiteCookieBannersStore {
 ///   itself on consent) is left alone in that tab for the rest of the launch after
 ///   `FixedChoices.cookieBannerLoopLimit` answers in `cookieBannerLoopWindow`.
 ///
-/// The EasyList Cookie List in the content-blocking lists still hides banners this engine has no
-/// rule for (and some it does: a banner hidden by the list is not visible, so it is left
-/// unanswered, which for consent means "no").
+/// The EasyList Cookie List in the content-blocking lists hides banners this engine has no rule
+/// for. A banner it hides first is left unanswered, which for consent means "no".
 @MainActor
 public final class CookieBanners {
     /// The message handler both scripts post to.
@@ -131,8 +126,8 @@ public final class CookieBanners {
         Bundle.module.resourceURL?.appending(path: "CookieBanners")
     }
 
-    /// Reads the engine and the rules' index off the main thread (about 0.2 MB), then installs the scripts
-    /// in every controller made meanwhile. Call once after the first frame.
+    /// Reads the engine and the rules' index off the main thread, then installs the scripts in every
+    /// controller made meanwhile. Call once after the first frame.
     public func prepare() async {
         if prepareTask == nil {
             let directory = resourceDirectory ?? Self.bundledDirectory
@@ -172,12 +167,8 @@ public final class CookieBanners {
         controller.addUserScript(Self.frameScript)
     }
 
-    /// Consent managers' script and frame hosts (a page's resource from one of these, or a
-    /// subdomain, means a banner is likely). The common ones by reach: OneTrust and CookiePro,
-    /// Cookiebot, Didomi, Usercentrics, TrustArc, Quantcast and the IAB's consensu.org, Sourcepoint,
-    /// consentmanager, Google's Funding Choices, iubenda, Termly, Osano, CookieYes, Axeptio, Civic,
-    /// CookieFirst, Sirdata, Commanders Act, Ketch, Crownpeak, LiveRamp, Cookie Information,
-    /// CookieHub, Cookie-Script, Clym.
+    /// Consent managers' script and frame hosts: a page's resource from one of these, or a
+    /// subdomain, means a banner is likely. The common ones by reach.
     static let consentHosts = [
         "cookielaw.org", "onetrust.com", "cookiepro.com", "cookiebot.com", "privacy-center.org",
         "usercentrics.eu", "trustarc.com", "truste.com", "consensu.org", "quantcast.com",
@@ -189,9 +180,8 @@ public final class CookieBanners {
     ]
 
     /// Banner containers of consent managers the engine has rules for: the hosted managers above
-    /// when a site serves them itself, and the common self-hosted plugins (Complianz, Borlabs,
-    /// CookieYes, Cookie Notice, GDPR Cookie Compliance, Cookie Law Info, Klaro, Shopify). The
-    /// probe hides these from the first frame until the engine has answered (`prehideCSS`).
+    /// when a site serves them itself, and the common self-hosted plugins. The probe hides these
+    /// from the first frame until the engine has answered (`prehideCSS`).
     static let managerSelectors = [
         "#onetrust-consent-sdk", "#onetrust-banner-sdk", "#CybotCookiebotDialog", "#didomi-host",
         "#usercentrics-root", "#usercentrics-cmp-ui", "#truste-consent-track", "#consent_blackbar",
@@ -204,8 +194,8 @@ public final class CookieBanners {
 
     /// Banner containers the probe looks for: the consent managers above, Civic's and CookieHub's
     /// short ids (too plain to hide ahead), and a few generic names (never hidden ahead: the
-    /// engine may have no rule for them). Ids and classes only, so the
-    /// check stays well under a millisecond on a long page.
+    /// engine may have no rule for them). Ids and classes only, so the check stays fast on a long
+    /// page.
     static let bannerSelectors = managerSelectors + [
         "#ccc", "#ch2", "#cookie-banner", "#cookieBanner", "#cookie-consent", "#cookieConsent", "#cookiebanner",
         ".cookie-banner", ".cookie-consent", ".cookieconsent", ".cc-window", "#gdpr-cookie-message",
@@ -221,13 +211,11 @@ public final class CookieBanners {
     /// watches for a consent manager and asks for the engine when it sees one.
     ///
     /// From document start it also hides the banners of the consent managers the engine knows
-    /// (`prehideCSS`, one constructed style sheet, never a DOM node). The engine comes only after
-    /// the probe has seen a sign (DOMContentLoaded at the earliest) and has its own prehide only
-    /// from then on, so without this a known banner showed for up to a second before it was
-    /// rejected. The sheet goes when the engine has answered (the app calls
-    /// `__plainCookieUnhide`), `FixedChoices.cookieBannerPrehideTimeout` after the engine started
-    /// (as the engine's own prehide does), at once on a site turned off, and when the watch ends
-    /// without a sign.
+    /// (`prehideCSS`, one constructed style sheet, never a DOM node): the engine comes at
+    /// DOMContentLoaded at the earliest, and a known banner would show until then. The sheet goes
+    /// when the engine has answered (the app calls `__plainCookieUnhide`),
+    /// `FixedChoices.cookieBannerPrehideTimeout` after the engine started, at once on a site turned
+    /// off, and when the watch ends without a sign.
     static let probe = WKUserScript(
         source: """
             (() => {
@@ -542,15 +530,13 @@ public final class CookieBanners {
 /// self-contained ruleset per site-specific rule with the address pattern that selects it.
 /// Immutable after loading; matching runs off the main thread.
 ///
-/// The rulesets themselves (0.8 MB) stay in their mapped file (`rulesets.txt`), and one is read as a string
-/// only for a frame that gets it: held as strings they took 1.6 MB of every launch.
+/// The rulesets stay in their mapped file (`rulesets.txt`), and one is read as a string only for
+/// a frame that gets it, to save memory.
 ///
 /// A frame's address is checked against a host index, not against every pattern: almost every
 /// pattern is `^https?://`, an optional subdomain group, a literal host and `/`
-/// (`HostKeys.keys(for:)`), so only rules keyed by one of the address's host suffixes, plus the
-/// few patterns the index can't read, run their regular expression. That is O(labels + C log C) per
-/// frame for its C candidates (the unindexed ones and the host's own) instead of O(rules), and each pattern is compiled the first time it runs, so the ICU
-/// programs of the ~880 sites the user never visits are never built (docs/research/perf-pass-3.md).
+/// (`HostKeys.keys(for:)`). Only rules keyed by one of the address's host suffixes, plus the few
+/// patterns the index can't read, run their regular expression, each compiled the first time.
 struct CookieBannerRules: Sendable {
     struct Specific: Sendable {
         let pattern: String
@@ -671,7 +657,7 @@ struct CookieBannerRules: Sendable {
 
 /// Each rule's ICU program, built the first time an address reaches its pattern. autoconsent's
 /// patterns are JavaScript regular expressions; the few ICU can't read never match (their sites
-/// get the generic rules and the cosmetic list), as when they were skipped at load.
+/// get the generic rules and the cosmetic list).
 ///
 /// `@unchecked Sendable`: every access to the arrays is under the lock. `NSRegularExpression` is
 /// immutable and documented thread-safe, so a built one is used outside it.
@@ -702,12 +688,10 @@ private final class CompiledPatterns: @unchecked Sendable {
 /// most one optional subdomain group from `subdomainGroups`, then a host made of literal
 /// characters, `\.` and groups of literal alternatives (`(nfl|49ers)`), then `/`, `(/|$)` or `$`,
 /// not quantified; no inline flags or lookarounds anywhere (`(?i)` would reach other alternatives).
-/// Each subdomain group matches nothing or a run that ends in `.` and holds no `/`, and the host
-/// holds no `/` either, so in an address the pattern matches, the text from `://` to the first `/`
-/// is that run and one spelling of the host: the host is that text or a suffix of it after a
-/// `.`. `hostSuffixes(of:)` lists exactly those suffixes, so looking each one up finds every rule
-/// that can match, and the rule's own pattern still decides. Anything else is not indexed and is
-/// checked against every address.
+/// Each subdomain group matches nothing or a run that ends in `.`, and neither it nor the host
+/// holds a `/`, so the host is the text from `://` to the first `/`, or a suffix of it after a
+/// `.`: exactly what `hostSuffixes(of:)` lists. The rule's own pattern still decides. Any other
+/// pattern is checked against every address.
 enum HostKeys {
     static let schemes = ["^https?://", "^https://", "^http://"]
     /// The optional subdomain groups in autoconsent's rules, with their quantifiers.

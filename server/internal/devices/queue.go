@@ -66,10 +66,9 @@ type Page struct {
 	RetiredPrekeys []RetiredPrekey   `json:"retired_prekeys"`
 }
 
-// ReadQueue returns rows with number > after, ascending, at most limit,
-// with head, expired_through and the retired prekeys, all from one
-// REPEATABLE READ snapshot (wire §6). ok is false when the device has no
-// queue (signed out or removed).
+// ReadQueue returns rows with number > after, ascending, at most limit, with
+// head, expired_through and the retired prekeys, all from one REPEATABLE READ
+// snapshot (wire §6). ok is false when the device has no queue.
 func (s *Service) ReadQueue(ctx context.Context, device ids.ID, after, limit int64) (page Page, ok bool, err error) {
 	now := s.now()
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {

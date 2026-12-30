@@ -17,10 +17,9 @@ const seqEpoch = int64(1) << 40
 // MaxRestores is the most restores a seq can count (k × 2^40 < 2^53).
 const MaxRestores = 8000
 
-// RestoreStopDelivery is step 6: every queue row, push job, sound
-// reservation, visible signal and push token goes, and every device is
-// marked signed out (its prekeys retired, dormant for good). No existing
-// device id ever reads a queue or is sealed to again.
+// RestoreStopDelivery is step 6: every queue row, push job, sound reservation,
+// visible signal and push token goes, and every device is marked signed out for
+// good. No existing device id ever reads a queue or is sealed to again.
 func (s *Service) RestoreStopDelivery(ctx context.Context, tx pgx.Tx, now time.Time) error {
 	for _, q := range []string{
 		`UPDATE prekeys p SET retired_at = $1, watermark = coalesce((SELECT last_q FROM device_queues q WHERE q.device_id = p.device_id), 0)
@@ -49,11 +48,11 @@ func (s *Service) RestoreStopDelivery(ctx context.Context, tx pgx.Tx, now time.T
 	return nil
 }
 
-// RestoreRaiseSeq is step 7's database part: with k restores so far, this
-// one included, every conversation's last_seq becomes k × 2^40 + (last_seq
-// mod 2^40), and every conversation created from now on starts there. A
-// seq issued before this restore is below the new floor, whichever point
-// was restored and however often.
+// RestoreRaiseSeq is step 7's database part: with k restores so far, this one
+// included, every conversation's last_seq becomes k × 2^40 + (last_seq mod
+// 2^40), and every new conversation starts there. A seq issued before this
+// restore is below the new floor, whichever point was restored and however
+// often.
 func (s *Service) RestoreRaiseSeq(ctx context.Context, tx pgx.Tx, k int) error {
 	if k < 1 || k > MaxRestores {
 		return errors.New("devices: the restore count is out of range")

@@ -18,16 +18,16 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// Friend-request notifications (docs/decisions.md, "Friend-request notifications", 2026-12-07;
-// wire §8, §13): one push per request, "Ana wants to add you", with a message's level and sound
-// (owner, 2026-12-28), never with the request's message.
+// Friend-request notifications (docs/decisions.md, "Friend-request
+// notifications"; wire §8, §13): one push per request, with a message's level
+// and sound, never with the request's message.
 const (
-	// requestPushDay: request pushes one account receives in 24 hours at most. More people
-	// than this asking in a day is a pile-on, not friends; the requests still wait in Add
-	// Friends. Each sender is held by moderation's new-request limit (countNewRequest).
+	// requestPushDay is the most request pushes one account receives in 24
+	// hours: more people asking in a day is a pile-on. The requests still wait
+	// in Add Friends.
 	requestPushDay = 10
-	// requestPushText: the alert when the extension cannot open the push, and what a build
-	// without kind r shows. It names nobody, so nothing readable travels through APNs.
+	// requestPushText is the alert when the extension cannot open the push. It
+	// names nobody, so nothing readable travels through APNs.
 	requestPushText = "New friend request"
 	// requestThread: every request row sits in one stack.
 	requestThread = "requests"
@@ -36,13 +36,13 @@ const (
 	requestPushLabel = "plain.pushreq.v1"
 )
 
-// pushRequest queues the notification for a request recipient now holds from sender in conv
-// (a DM created by someone it has not accepted, a new DM request generation, or a group add).
-// Nothing is queued when either blocked the other, when the recipient reported the sender,
-// when this pair already pushed once, or past the recipient's daily cap. The caller holds the
-// conversation (lock 2), both identities (lock 3) and lock 5 on the recipient's queues; the
-// recipient's request lock below, last of all, makes the cap's count and its reservation one
-// step, whichever path asks (review: a DM asked again and a create raced to an 11th).
+// pushRequest queues the notification for a request recipient now holds from
+// sender in conv. Nothing is queued when either blocked the other, when the
+// recipient reported the sender, when this pair already pushed once, or past
+// the recipient's daily cap. The caller holds the conversation (lock 2), both
+// identities (lock 3) and lock 5 on the recipient's queues; the recipient's
+// request lock below, last of all, makes the cap's count and its reservation
+// one step.
 func (s *Service) pushRequest(ctx context.Context, tx pgx.Tx, conv, recipient, sender ids.ID, now time.Time) error {
 	if recipient == sender {
 		return nil
@@ -57,9 +57,9 @@ func (s *Service) pushRequest(ctx context.Context, tx pgx.Tx, conv, recipient, s
 		recipient, sender, now.Add(-24*time.Hour), requestPushDay).Scan(&ok); err != nil || !ok {
 		return err
 	}
-	// Once per pair, ever: a request deleted and asked again, or a second group add, is quiet.
-	// A report leaves a row too (at the epoch, outside every day's count), so a report keeps the
-	// pair quiet after its evidence expires (suppressRequestPushes).
+	// Once per pair, ever. A report leaves a row too (at the epoch, outside
+	// every day's count), so the pair stays quiet after its evidence expires
+	// (suppressRequestPushes).
 	tag, err := tx.Exec(ctx, `INSERT INTO request_pushes (recipient, sender, at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
 		recipient, sender, now)
 	if err != nil || tag.RowsAffected() == 0 {
@@ -84,9 +84,9 @@ type requestSealed struct {
 	Handle  string `json:"h"`
 }
 
-// SealRequest is base64url(nonce || AES-256-GCM(key, nonce, json, label)) with key =
-// HMAC-SHA256(push_secret, label("plain.pushreq.v1")): only the device that registered the
-// secret reads who asks; APNs sees neither the handle nor the account.
+// SealRequest is base64url(nonce || AES-256-GCM(key, nonce, json, label)) with
+// key = HMAC-SHA256(push_secret, label("plain.pushreq.v1")): only the device
+// that registered the secret reads who asks.
 func SealRequest(secret []byte, account, conv ids.ID, handle string) (string, error) {
 	plain, err := json.Marshal(requestSealed{Account: account, Conv: conv, Handle: handle})
 	if err != nil {
@@ -114,9 +114,10 @@ func requestCipher(secret []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// prepareRequestPush rechecks a request job when it is claimed and builds its push: the
-// membership is still a request from the job's sender, neither blocked the other, the recipient
-// has not reported the sender, and the sender is not banned.
+// prepareRequestPush rechecks a request job when it is claimed and builds its
+// push: the membership is still a request from the job's sender, neither
+// blocked the other, the recipient has not reported the sender, and the sender
+// is not banned.
 func (s *Service) prepareRequestPush(ctx context.Context, tx pgx.Tx, j pushJob, n apns.Notification, payload pushPayload,
 	secret []byte, env apns.Environment, now time.Time) (*outgoing, string, error) {
 	if j.Conv == nil || j.Sender == nil {
@@ -155,8 +156,8 @@ func (s *Service) prepareRequestPush(ctx context.Context, tx pgx.Tx, j pushJob, 
 	ref := PushRef(secret, *j.Conv)
 	payload.APS.Alert = pushAlert{Body: requestPushText}
 	payload.APS.Category, payload.APS.Mutable, payload.APS.Thread = requestCategory, 1, requestThread
-	// As a message's: active with the sound on the first attempt only. A retry may follow a push
-	// that was delivered, so it is passive and silent.
+	// A retry may follow a push that was delivered, so it is passive and
+	// silent.
 	if j.Attempts == 0 && !j.Quiet {
 		payload.APS.Sound, payload.APS.Level = "default", "active"
 	} else {
@@ -172,9 +173,9 @@ func (s *Service) prepareRequestPush(ctx context.Context, tx pgx.Tx, j pushJob, 
 	return &outgoing{job: j, env: env, n: n}, "", nil
 }
 
-// suppressRequestPushes records that reporter never gets a request push from the accounts it
-// reported: a pair row at the epoch, which counts in no day's cap and outlives the report's
-// evidence (ExpireReports deletes reports after 90 days).
+// suppressRequestPushes records that reporter never gets a request push from
+// the accounts it reported: a pair row at the epoch, which counts in no day's
+// cap and outlives the report.
 func suppressRequestPushes(ctx context.Context, tx pgx.Tx, reporter ids.ID, reported []ids.ID) error {
 	_, err := tx.Exec(ctx, `INSERT INTO request_pushes (recipient, sender, at) SELECT $1, r, 'epoch' FROM unnest($2::uuid[]) r
 		WHERE r <> $1 ON CONFLICT (recipient, sender) DO NOTHING`, reporter, reported)

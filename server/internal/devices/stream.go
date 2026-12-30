@@ -16,8 +16,8 @@ import (
 	"plainbrowser.com/server/internal/httpx"
 )
 
-// StreamConfig holds the event stream's timings (wire §6, §15). The zero
-// value means the spec's values; tests shorten them.
+// StreamConfig holds the event stream's timings (wire §6, §15). The zero value
+// means the spec's values.
 type StreamConfig struct {
 	Heartbeat    time.Duration // after the last bytes written; 25 s
 	Rollover     time.Duration // 14 min
@@ -46,8 +46,8 @@ func (c StreamConfig) withDefaults() StreamConfig {
 	return c
 }
 
-// streamMeta is the meta event's data. Member order is the alphabetical
-// one every other JSON answer has.
+// streamMeta is the meta event's data, its members in alphabetical order as in
+// every other JSON answer.
 type streamMeta struct {
 	ExpiredThrough int64           `json:"expired_through"`
 	Generation     int64           `json:"generation"`
@@ -55,8 +55,8 @@ type streamMeta struct {
 	RetiredPrekeys []RetiredPrekey `json:"retired_prekeys"`
 }
 
-// sseWriter writes events to one client. Every write has its own deadline,
-// so a client that stopped reading ends the stream instead of holding it.
+// sseWriter writes events to one client. Every write has its own deadline, so a
+// client that stopped reading ends the stream instead of holding it.
 type sseWriter struct {
 	w       http.ResponseWriter
 	rc      *http.ResponseController
@@ -98,8 +98,8 @@ func (s *sseWriter) flush() error {
 	}
 	s.last = time.Now()
 	err = s.rc.Flush()
-	// The deadline is for this write only. Left armed, an idle HTTP/2
-	// stream would be reset when it passes, before the next heartbeat.
+	// Left armed, the deadline would reset an idle HTTP/2 stream before the
+	// next heartbeat.
 	_ = s.rc.SetWriteDeadline(time.Time{})
 	return err
 }
@@ -159,10 +159,9 @@ func (s *Service) streamState(ctx context.Context, sess *auth.Session, now time.
 	return st, nil
 }
 
-// HandleEvents is GET /v1/events: the device's event stream (wire §6).
-//
-// The handler's goroutine is the stream's one goroutine: it reads the
-// queue from Postgres and writes to the client. The hub only signals it.
+// HandleEvents is GET /v1/events: the device's event stream (wire §6). One
+// goroutine reads the queue from Postgres and writes to the client; the hub
+// only signals it.
 func (s *Service) HandleEvents(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -209,8 +208,8 @@ func (s *Service) HandleEvents(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		// A refused connect must not close the stream the device holds: the
-		// cursor is checked before the new generation commits. A cursor
-		// above head names rows this server never numbered.
+		// cursor is checked before the new generation commits. A cursor above
+		// head names rows this server never numbered.
 		var head int64
 		err = tx.QueryRow(ctx, `SELECT last_q FROM device_queues WHERE device_id = $1`, device).Scan(&head)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -274,8 +273,8 @@ func (s *Service) HandleEvents(w http.ResponseWriter, r *http.Request) error {
 			state.retired == retired && state.retiredLast == retiredLast {
 			return nil
 		}
-		// The fingerprint read before the page: if the list changes between
-		// the two reads, the next re-read sees it differ and reads again.
+		// The fingerprint read before the page: if the list changes between the
+		// two reads, the next re-read sees it differ and reads again.
 		retired, retiredLast = state.retired, state.retiredLast
 		page, ok, err := s.ReadQueue(ctx, device, cursor, int64(cfg.MaxPending)+1)
 		if err != nil {
@@ -309,8 +308,8 @@ func (s *Service) HandleEvents(w http.ResponseWriter, r *http.Request) error {
 		return out.flush()
 	}
 
-	// From here the headers are out: on any error the stream just ends,
-	// and the client reconnects with its backoff (wire §6 client rule 6).
+	// The headers are out: on any error the stream just ends, and the client
+	// reconnects with its backoff (wire §6 client rule 6).
 	if err := sync(); err != nil {
 		return nil
 	}
@@ -370,8 +369,8 @@ func (s *Service) HandleEvents(w http.ResponseWriter, r *http.Request) error {
 	}
 }
 
-// metaChanged reports whether a meta event would tell the client anything
-// the last one did not, other than a new head (rows carry that).
+// metaChanged reports whether a meta event would tell the client anything new
+// other than a new head, which rows carry.
 func metaChanged(a, b *streamMeta) bool {
 	if a.ExpiredThrough != b.ExpiredThrough || len(a.RetiredPrekeys) != len(b.RetiredPrekeys) {
 		return true

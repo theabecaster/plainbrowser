@@ -23,10 +23,10 @@ const (
 
 var errInviteLimit = httpx.E(http.StatusConflict, "invite_limit", "no invite code can be minted now")
 
-// HandleInviteMint is POST /v1/invites (idem): a member whose account is
-// at least 7 days old may hold at most 3 unused, unexpired codes and mint
-// 3 in any 7 days. An account in moderators has no limit. The limits are
-// counted from the invites rows under auth's account lock.
+// HandleInviteMint is POST /v1/invites (idem): an account at least 7 days old
+// may hold at most 3 unused, unexpired codes and mint 3 in any 7 days. An
+// account in moderators has no limit. The limits are counted from the invites
+// rows under auth's account lock.
 func (s *Service) HandleInviteMint(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -79,8 +79,7 @@ func (s *Service) HandleInviteMint(w http.ResponseWriter, r *http.Request) error
 		if err != nil {
 			return nil, err
 		}
-		// The code rides in the fragment, as the /join page and the app
-		// read it: no server or edge log sees a fragment (share-plain §4).
+		// The code rides in the fragment, which no server or edge log sees.
 		return map[string]any{"id": B64(id), "code": code, "url": s.JoinBase + "/join#" + code,
 			"expires_at": now.Add(inviteMintWindow).UnixMilli()}, nil
 	})

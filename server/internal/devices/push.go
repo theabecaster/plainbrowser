@@ -22,8 +22,7 @@ import (
 	"plainbrowser.com/server/internal/protocol"
 )
 
-// The notifications spec's fixed choices (§5) and the wire's push rules
-// (§13).
+// The fixed choices of the pushes (wire §13).
 const (
 	dmSoundGate        = 2 * time.Minute
 	groupSoundGate     = 10 * time.Minute
@@ -55,14 +54,14 @@ func PushRef(secret []byte, conv ids.ID) string {
 	return b64.EncodeToString(m.Sum(nil)[:16])
 }
 
-// pushKind is the precedence table (notifications spec §5) for one
-// envelope: which row it pushes to, if any. unread says whether the
-// account has anything unread in the conversation.
+// pushKind is the precedence table (wire §13) for one envelope: which row it
+// pushes to, if any. unread says whether the account has anything unread in the
+// conversation.
 func pushKind(class, notify uint8, dm, muted, request, unread bool) (kind string, quiet bool) {
 	switch {
 	case request:
-		// A request's envelopes never push: its one notification is kind r, queued once
-		// when the request starts (pushRequest), and never shows the message.
+		// A request's one notification is kind r, queued once when the request
+		// starts (pushRequest), and never shows the message.
 		return "", false
 	case class == protocol.ClassControl && notify == protocol.NotifyRetract:
 		return "x", false
@@ -91,16 +90,16 @@ type pushTarget struct {
 	q       int64
 }
 
-// pushForBundle inserts the notification jobs of an accepted bundle, in
-// the accepting transaction (wire §5 step 5): one per recipient row whose
+// pushForBundle inserts the notification jobs of an accepted bundle, in the
+// accepting transaction (wire §5 step 5): one per recipient row whose
 // precedence allows a push.
 func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation, b *bundle, d *delivery, sender ids.ID,
 	seq int64, targets []pushTarget, now time.Time) error {
 	if b.retract != nil {
-		// The message is gone before its push went: its pending jobs go too.
-		// A busy group's job is shared: it shows the newest message, and the
-		// earlier unread ones were folded into it. Where one has no job of its
-		// own, it takes the newest of them, with the due time kept.
+		// The message is gone before its push went: its pending jobs go too. A
+		// busy group's job is shared: it shows the newest message with the
+		// earlier unread ones folded in, so where one of those has no job of
+		// its own, it takes the newest, with the due time kept.
 		if _, err := tx.Exec(ctx, `WITH gone AS (
 				DELETE FROM push_jobs WHERE conversation_id = $1 AND seq = $2 AND kind IN ('m', 'p') AND done_at IS NULL
 				RETURNING device_id, account_id, kind, quiet, created_at, due_at)
@@ -146,8 +145,7 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 	for i, t := range targets {
 		devs[i] = t.device
 	}
-	// Which devices can be pushed to: a token, an account that is not
-	// banned (moderation 7.2); and whether another device of the account
+	// Which devices can be pushed to, and whether another device of the account
 	// shows the conversation now.
 	type info struct {
 		filtering, visible, unread bool
@@ -194,7 +192,7 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 			continue
 		}
 		// A device that gets the countdown's push-to-start gets the message's
-		// own push passive: list only, no sound (plan §5.3, the HIG's one alert).
+		// own push passive: list only, no sound.
 		quiet = quiet || d.passive[t.device]
 		jobSeq, due := seq, now
 		switch {
@@ -222,13 +220,11 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 	}
 	coalesced := map[ids.ID]bool{}
 	if len(busyDevs) > 0 {
-		// Updates of a busy group coalesce into one job per device, due
-		// 60 s after its first change, never postponed.
-		// The predicate is checked again on the row itself: a worker
-		// that claimed the job while this waited keeps its payload, and
-		// this message gets a job of its own. A job that already failed a
-		// send is not reused: it keeps its backoff and its attempts, and the
-		// message gets a fresh job.
+		// Updates of a busy group coalesce into one job per device, due 60 s
+		// after its first change, never postponed. The predicate is checked
+		// again on the row itself: a job a worker claimed while this waited
+		// keeps its payload, and one that already failed a send keeps its
+		// backoff; the message then gets a job of its own.
 		rows, err := tx.Query(ctx, `WITH inp AS (
 				SELECT device_id, seq, q, quiet
 				FROM unnest($1::uuid[], $2::bigint[], $3::bigint[], $4::boolean[]) AS t(device_id, seq, q, quiet)),
@@ -289,7 +285,7 @@ func (s *Service) pushForBundle(ctx context.Context, tx pgx.Tx, c *conversation,
 
 // pushRead runs when the account's read position moved to read: alerts it
 // covers are cancelled, and the account's other devices that registered
-// filtering get a clear push (notifications spec §5 "Clearing").
+// filtering get a clear push.
 func (s *Service) pushRead(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *conversation, read int64, now time.Time) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM push_jobs WHERE account_id = $1 AND conversation_id = $2 AND done_at IS NULL
 		AND ((kind IN ('m', 'p') AND seq <= $3) OR kind = 'c')`, sess.Account, c.ID, read); err != nil {
@@ -458,11 +454,11 @@ func comparePushRowKey(a, b pushRowKey) int {
 	return 0
 }
 
-// lockPushRows ensures and locks every sound-gate row that first-attempt
-// non-quiet message/ping jobs in the batch may touch, in canonical key order.
-// Running this before loadPushBatch guarantees that any wait on another
-// worker's push_rows lock finishes before mutable eligibility (tokens, bans,
-// mutes, blocks, reads) and envelope rows are read in READ COMMITTED.
+// lockPushRows creates and locks every sound-gate row that the batch's
+// first-attempt, non-quiet message and ping jobs may touch, in canonical key
+// order. It runs before loadPushBatch, so any wait on another worker's lock
+// ends before eligibility (tokens, bans, mutes, blocks, reads) and envelope
+// rows are read in READ COMMITTED.
 func lockPushRows(ctx context.Context, tx pgx.Tx, jobs []pushJob) (map[pushRowKey]pushRowState, error) {
 	seen := make(map[pushRowKey]bool)
 	var keys []pushRowKey
@@ -489,8 +485,8 @@ func lockPushRows(ctx context.Context, tx pgx.Tx, jobs []pushJob) (map[pushRowKe
 		convs[i] = k.conv
 		rowKinds[i] = k.row
 	}
-	// Create missing rows only for live devices and conversations so a
-	// signed-out device or deleted conversation never gets an orphan row.
+	// Only for live devices and conversations, so a signed-out device or
+	// deleted conversation never gets an orphan row.
 	if _, err := tx.Exec(ctx, `INSERT INTO push_rows (device_id, conversation_id, row, seq, at)
 		SELECT u.device_id, u.conversation_id, u.row, 0, 'epoch'
 		FROM unnest($1::uuid[], $2::uuid[], $3::text[]) AS u(device_id, conversation_id, row)
@@ -564,8 +560,7 @@ func loadPushBatch(ctx context.Context, tx pgx.Tx, jobs []pushJob, pushRows map[
 		return nil, err
 	}
 
-	// Collect unique accounts, (conv, account), (account, sender), and (device, q)
-	// keys for jobs whose device passed the token and ban checks.
+	// Keys only for jobs whose device passed the token and ban checks.
 	seenAcct := make(map[ids.ID]bool)
 	var badgeAccts []ids.ID
 	seenCM := make(map[convMemberKey]bool)
@@ -712,11 +707,11 @@ func loadPushBatch(ctx context.Context, tx pgx.Tx, jobs []pushJob, pushRows map[
 	return b, nil
 }
 
-// claimPush claims due jobs. For each, in one transaction and before
-// anything is sent: the job is rechecked against blocks, mutes, requests,
-// bans and the read position and dropped if they changed (wire §8); the
-// sound is decided and its reservation recorded; the payload is built.
-// Only a job's first attempt may carry a sound.
+// claimPush claims due jobs. For each, in one transaction before anything is
+// sent, the job is rechecked against blocks, mutes, requests, bans and the read
+// position and dropped if they changed (wire §8), its sound is decided and
+// reserved, and the payload is built. Only a job's first attempt may carry a
+// sound.
 func (s *Service) claimPush(ctx context.Context) ([]outgoing, error) {
 	var out []outgoing
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -825,15 +820,15 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *
 		// The owner push (moderation 6.1): no user data, no mutable-content.
 		payload.APS.Alert = pushAlert{Title: "Plain", Body: *j.Body}
 		if j.Site != nil {
-			// A site claim's alert: its body is the English words with %@ for
-			// the site, and is the key of their translation in the app.
+			// A site claim's body is the English words with %@ for the site,
+			// and the key of their translation in the app.
 			payload.Site = *j.Site
 			payload.APS.Alert = pushAlert{Title: "Plain", LocKey: *j.Body, LocArgs: []string{*j.Site}}
 		}
 		n.CollapseID = "report"
 		if j.Seq > 0 {
-			// A reminder (seq 1 and up) is its own alert on the device: never
-			// collapsed into the new-report alert or another report's reminder.
+			// A reminder (seq 1 and up) is its own alert: never collapsed into
+			// the new-report alert or another report's reminder.
 			n.CollapseID = fmt.Sprintf("report.%d", j.ID)
 		}
 		n.Expiration = now.Add(alertLife)
@@ -870,8 +865,8 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *
 	case isMuted && (cm.kind == "dm" || j.Kind == "m"):
 		return nil, "muted", nil
 	}
-	// Check envelope existence before reserving a sound so an acknowledged or
-	// missing row never consumes the sound gate.
+	// Before reserving a sound, so an acknowledged or missing row never
+	// consumes the sound gate.
 	var env struct {
 		PrekeyID B64 `json:"prekey_id"`
 		Enc      B64 `json:"enc"`
@@ -928,9 +923,9 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *
 		}
 		count, others := rc.count, rc.others
 		p.N, p.W = &count, &others
-		// The sound: only on a first attempt, only when the row's gate
-		// allows it; the reservation is recorded in batch.pushRows and
-		// flushed before sending.
+		// A sound only on a first attempt and when the row's gate allows it;
+		// the reservation is recorded in batch.pushRows and flushed before
+		// sending.
 		if j.Attempts == 0 && !j.Quiet {
 			rk := pushRowKey{device: j.Device, conv: conv, row: row}
 			pr, locked := batch.pushRows[rk]
@@ -1064,8 +1059,8 @@ func (s *Service) PushOnce(ctx context.Context) (int, error) {
 	return len(batch), firstErr
 }
 
-// RunPush is the push worker: it sends due jobs until ctx ends, woken by
-// NOTIFY push and at least every 2 seconds (held and retried jobs).
+// RunPush is the push worker: it sends due jobs until ctx ends, woken by NOTIFY
+// push and at least every 2 seconds, for held and retried jobs.
 func (s *Service) RunPush(ctx context.Context) {
 	if s.Push == nil {
 		return
@@ -1087,7 +1082,7 @@ func (s *Service) RunPush(ctx context.Context) {
 }
 
 // ExpirePush deletes jobs done more than 24 hours ago, and jobs that never
-// could be sent for as long (part of expire_push).
+// could be sent for as long.
 func (s *Service) ExpirePush(ctx context.Context) error {
 	cutoff := s.now().Add(-pushJobLife)
 	_, err := s.Pool.Exec(ctx, `DELETE FROM push_jobs WHERE done_at < $1 OR (done_at IS NULL AND created_at < $1)`, cutoff)

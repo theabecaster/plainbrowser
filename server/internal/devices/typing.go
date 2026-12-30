@@ -97,10 +97,9 @@ func (s *Service) HandleTyping(w http.ResponseWriter, r *http.Request) error {
 	for i, e := range req.Envelopes {
 		targets[i] = e.DeviceID
 	}
-	// One transaction checks and publishes: it holds the conversation
-	// (lock 2, FOR SHARE) and every member's identity (lock 3, FOR SHARE),
-	// so neither the membership nor any device named here can change
-	// before the notifications commit (wire §3 "Recheck under the locks").
+	// The transaction holds the conversation (lock 2) and every member's
+	// identity (lock 3) FOR SHARE, so neither the membership nor any device
+	// named here can change before the notifications commit (wire §3).
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
 		var version int64
@@ -143,8 +142,8 @@ func (s *Service) HandleTyping(w http.ResponseWriter, r *http.Request) error {
 			return membershipStale(ctx, tx, &conversation{ID: conv, Version: uint64(version)}, req.MembershipVersion)
 		}
 		// A request is not a conversation yet (wire §8): nothing is relayed
-		// from a member whose own state is not accepted, nor to one. The
-		// answer is the same 202, so the sender learns nothing from it.
+		// from or to a member whose state is not accepted. The answer is the
+		// same 202, so the sender learns nothing from it.
 		states, err := memberRows(ctx, tx, conv)
 		if err != nil {
 			return err
@@ -175,8 +174,8 @@ func (s *Service) HandleTyping(w http.ResponseWriter, r *http.Request) error {
 			return httpx.ErrForbidden
 		}
 		// The limit, last: a refused request consumes nothing. The row lock
-		// serializes two requests of one device; the later one always sees
-		// the earlier one's mark, whichever read its clock first.
+		// serializes two requests of one device; the later one always sees the
+		// earlier one's mark.
 		var marked time.Time
 		err = tx.QueryRow(ctx, `INSERT INTO typing_marks (device_id, conversation_id, at) VALUES ($1, $2, $3)
 			ON CONFLICT (device_id, conversation_id) DO UPDATE SET at = $3

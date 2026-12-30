@@ -14,28 +14,25 @@ import (
 	"plainbrowser.com/server/internal/protocol"
 )
 
-// Plain Team (docs/research/team-friend-design.md §7, §8.4, §11, §18): the
-// devices layer's parts.
+// Plain Team: the devices layer's parts.
 //
-//   - The first identity publish of an account that has no greeting row
-//     makes one (pending) and queues a team_greet row {q, at, account_id} to
-//     Plain Team's devices only, in the same transaction. An account made
-//     before Plain Team, not yet its friend, becomes one there first
-//     (owner, 2026-12-16: every account has the chat), unless a block is
-//     between them or it is a review account. Only the first identity: Start
-//     Fresh (identity replace) and a new device never greet again.
-//   - The greeting is done once the server stores a message bundle from
-//     Plain Team in that DM; that first bundle is not pushed (§7.1.5).
+//   - The first identity publish of an account that has no greeting row makes
+//     one (pending) and queues a team_greet row {q, at, account_id} to Plain
+//     Team's devices only, in the same transaction. An account not yet its
+//     friend becomes one there first, unless a block is between them or it is a
+//     review account. Start Fresh and a new device never greet again.
+//   - The greeting is done once the server stores a message bundle from Plain
+//     Team in that DM; that first bundle is not pushed.
 //   - A block either way or Delete Account cancels a pending greeting in its
-//     own transaction (a ban does in auth's). Plain Team's DM create toward a
+//     own transaction, as a ban does in auth's. Plain Team's DM create toward a
 //     banned account is refused, and no group may hold Plain Team.
 //   - The team_greetings job queues a greeting again after an hour, at most
-//     three times. A greeting that could not be done (its tries spent, or
-//     nobody signed in to welcome) is expired, never cancelled, and is tried
-//     again once a day while its account is live and has no message from
-//     Plain Team. Only a ban, a block or Delete Account end a greeting for
-//     good. The watchdog reads TeamProblems. `plain-server team backfill`,
-//     and the team_backfill job each hour, greet existing accounts.
+//     three times. One that could not be done is expired, never cancelled, and
+//     is tried again once a day while its account is live and has no message
+//     from Plain Team. Only a ban, a block or Delete Account end a greeting for
+//     good.
+//   - `plain-server team backfill`, and the team_backfill job each hour, greet
+//     existing accounts. The watchdog reads TeamProblems.
 
 // Greeting limits.
 const (
@@ -46,8 +43,8 @@ const (
 	greetRearmAfter = 24 * time.Hour
 	// backfillSeen: the backfill greets an account only when one of its
 	// sessions was seen this recently, so the welcome reaches a phone well
-	// inside the queue's 30 days (rows older are gone for good, wire §6);
-	// an account away longer is greeted the hour it comes back.
+	// inside the queue's 30 days (wire §6); an account away longer is greeted
+	// the hour it comes back.
 	backfillSeen = 14 * 24 * time.Hour
 	// BackfillPerDay: existing accounts greeted a UTC day (§7.4).
 	BackfillPerDay = 200
@@ -73,9 +70,9 @@ func teamDevices(ctx context.Context, q db.Querier, team ids.ID) ([]ids.ID, erro
 	return pgx.CollectRows(rows, pgx.RowTo[ids.ID])
 }
 
-// greetable reports whether account may get Plain Team's greeting now:
-// Plain Team active, the two friends both ways, no block either way, the
-// account not banned, and no greeting row of any state.
+// greetable reports whether account may get Plain Team's greeting now: Plain
+// Team active, the two friends both ways, no block either way, the account not
+// banned, and no greeting row of any state.
 func greetable(ctx context.Context, q db.Querier, team, account ids.ID) (bool, error) {
 	if team == ids.Nil || team == account {
 		return false, nil
@@ -91,14 +88,12 @@ func greetable(ctx context.Context, q db.Querier, team, account ids.ID) (bool, e
 	return ok, err
 }
 
-// befriendAtIdentity makes an account that is not Plain Team's friend yet
-// (made before Plain Team existed, or while it was not active) its friend,
-// accepted both ways, at its first identity: Plain Team active, the account
-// active and not banned, not a review account, no block either way, and no
-// greeting row of any state (a cancelled one is a block, a ban or an
-// account that ended; nothing else makes one). The caller holds the
-// account's identity (lock 3), which a block also takes, so a block either
-// commits first and is seen here, or comes after and cancels the greeting.
+// befriendAtIdentity makes an account that is not Plain Team's friend yet its
+// friend, accepted both ways, at its first identity: Plain Team active, the
+// account active and not banned, not a review account, no block either way, and
+// no greeting row of any state. The caller holds the account's identity (lock
+// 3), which a block also takes, so a block either commits first and is seen
+// here, or comes after and cancels the greeting.
 func befriendAtIdentity(ctx context.Context, tx pgx.Tx, team, account ids.ID, now time.Time) error {
 	if team == ids.Nil || team == account {
 		return nil
@@ -114,12 +109,12 @@ func befriendAtIdentity(ctx context.Context, tx pgx.Tx, team, account ids.ID, no
 	return err
 }
 
-// greetPlan is the first identity's part: whether to greet, and Plain
-// Team's devices, which the publish locks with the rest of its queues.
+// greetPlan says whether to greet at a first identity, and gives Plain Team's
+// devices, which the publish locks with the rest of its queues.
 func (s *Service) greetPlan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) (bool, []ids.ID, error) {
 	team := s.team()
 	// The agents' account (auth.AgentHandle) is nobody's friend but the
-	// owner's, by his Accept: Plain Team never befriends or greets it.
+	// owner's, by their Accept.
 	var agent bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1 AND handle = $2)`, account, auth.AgentHandle).Scan(&agent); err != nil {
 		return false, nil, err
@@ -138,10 +133,10 @@ func (s *Service) greetPlan(ctx context.Context, tx pgx.Tx, account ids.ID, now 
 	return true, devs, err
 }
 
-// greet stores the pending greeting and queues its team_greet row to
-// Plain Team's devices, whose queues the caller locked (lock 5). A row
-// that already exists makes nothing. With no device yet, the row waits for
-// the team_greetings job.
+// greet stores the pending greeting and queues its team_greet row to Plain
+// Team's devices, whose queues the caller locked (lock 5). A row that already
+// exists makes nothing. With no device yet, the row waits for the
+// team_greetings job.
 func (s *Service) greet(ctx context.Context, tx pgx.Tx, account ids.ID, devices []ids.ID, source string, now time.Time) (bool, error) {
 	tag, err := tx.Exec(ctx, `INSERT INTO team_greetings (account_id, state, source, tries, created_at, enqueued_at)
 		VALUES ($1, 'pending', $2, 0, $3, $3) ON CONFLICT DO NOTHING`, account, source, now)
@@ -155,12 +150,11 @@ func (s *Service) greet(ctx context.Context, tx pgx.Tx, account ids.ID, devices 
 // bundle's queue locks: the conversation's first one is recorded (and the
 // caller skips its push), and the other member's pending greeting is done.
 //
-// The first one is the welcome unless the person wrote first. A welcome the
-// bot already held when the greeting was cancelled (it opened the DM, then
-// the person blocked and unblocked) is refused with not_allowed. The
-// greeting row is read FOR SHARE, so a ban's cancel (which updates it)
-// either commits first or waits; a block takes the members' identities
-// FOR UPDATE, which this bundle holds FOR SHARE.
+// The first one is the welcome unless the person wrote first. A welcome the bot
+// already held when the greeting was cancelled is refused with not_allowed. The
+// greeting row is read FOR SHARE, so a ban's cancel either commits first or
+// waits; a block takes the members' identities FOR UPDATE, which this bundle
+// holds FOR SHARE.
 func (s *Service) teamBundle(ctx context.Context, tx pgx.Tx, conv ids.ID, members []ids.ID, now time.Time) (first bool, err error) {
 	team := s.team()
 	var recorded bool
@@ -193,11 +187,10 @@ func (s *Service) teamBundle(ctx context.Context, tx pgx.Tx, conv ids.ID, member
 			}
 		}
 	}
-	// A DM whose other member deleted the account is never recorded again
-	// (audit A12): a reply the bot had on its way after the delete would
-	// otherwise bring back the row Delete Account removed. The member's
-	// identity is held FOR SHARE by this bundle, so the delete either
-	// committed (deleted_at set) or waits.
+	// A DM whose other member deleted the account is never recorded again: a
+	// reply on its way after the delete would bring back the row Delete Account
+	// removed. The member's identity is held FOR SHARE by this bundle, so the
+	// delete either committed (deleted_at set) or waits.
 	tag, err := tx.Exec(ctx, `INSERT INTO team_dms (conversation_id, first_at)
 		SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM conversation_members m
 			WHERE m.conversation_id = $1 AND m.account_id <> $3
@@ -219,9 +212,9 @@ func (s *Service) teamBundle(ctx context.Context, tx pgx.Tx, conv ids.ID, member
 	return tag.RowsAffected() == 1, nil
 }
 
-// teamPersonWrote runs for a message bundle a person sends in their DM
-// with Plain Team: their greeting is done (the bot answers instead of
-// welcoming, §7.1.3), and its queued team_greet rows are voided.
+// teamPersonWrote runs for a message bundle a person sends in their DM with
+// Plain Team: their greeting is done, as the bot answers instead of welcoming,
+// and its queued team_greet rows are voided.
 func (s *Service) teamPersonWrote(ctx context.Context, tx pgx.Tx, sender ids.ID, now time.Time) error {
 	tag, err := tx.Exec(ctx, `UPDATE team_greetings SET state = 'done', done_at = $2 WHERE account_id = $1 AND state IN ('pending', 'expired')`, sender, now)
 	if err != nil || tag.RowsAffected() == 0 {
@@ -233,11 +226,9 @@ func (s *Service) teamPersonWrote(ctx context.Context, tx pgx.Tx, sender ids.ID,
 	return err
 }
 
-// teamCommitRules refuses, with not_allowed ("Couldn't add"), a group
-// create or add that names Plain Team (§11: the bot never joins groups),
-// and Plain Team's DM create toward a banned account (§7.1.3) or one whose
-// greeting was cancelled (a ban, a block, Delete Account). The person may
-// still open the chat themselves.
+// teamCommitRules refuses, with not_allowed, a group create or add that names
+// Plain Team, and Plain Team's DM create toward a banned account or one whose
+// greeting was cancelled. The person may still open the chat themselves.
 func (s *Service) teamCommitRules(ctx context.Context, tx pgx.Tx, actor ids.ID, k *protocol.Commit, added []ids.ID) error {
 	team := s.team()
 	if team == ids.Nil || k.Op != protocol.OpCreate && k.Op != protocol.OpAdd {
@@ -271,11 +262,10 @@ func (s *Service) teamCommitRules(ctx context.Context, tx pgx.Tx, actor ids.ID, 
 	return nil
 }
 
-// teamBlock runs when a block is between Plain Team and someone, either
-// way: the person's pending greeting is cancelled and its queued rows
-// voided, and a person never greeted gets a cancelled row, so neither an
-// unblock nor a backfill ever greets them (a removed or blocked Plain Team
-// is never re-added, §7.4).
+// teamBlock runs when a block is between Plain Team and someone, either way:
+// the person's pending greeting is cancelled and its queued rows voided, and a
+// person never greeted gets a cancelled row, so neither an unblock nor a
+// backfill ever greets them.
 func (s *Service) teamBlock(ctx context.Context, tx pgx.Tx, blocker, blocked ids.ID, now time.Time) error {
 	team := s.team()
 	other := ids.Nil
@@ -296,24 +286,20 @@ func (s *Service) teamBlock(ctx context.Context, tx pgx.Tx, blocker, blocked ids
 	return auth.CancelTeamGreeting(ctx, tx, team, other, now)
 }
 
-// RequeueGreetings is the team_greetings job: a greeting still pending an
-// hour after its last team_greet row gets another, at most greetRetries
-// times. So a lost row, a bot that acknowledged one without acting, or a
-// replaced bot device never loses a welcome silently (§7.1.4). A banned
-// account has its greeting cancelled (the ban did that already). One that
-// cannot be welcomed now (every device signed out), or whose tries are
-// spent, expires instead: once a day it is tried again (rearmGreetings), so
-// only a ban, a block or Delete Account end a greeting for good (owner,
-// 2026-12-16: every account has the chat).
+// RequeueGreetings is the team_greetings job: a greeting still pending an hour
+// after its last team_greet row gets another, at most greetRetries times, so a
+// lost row or a replaced bot device never loses a welcome silently. A banned
+// account has its greeting cancelled. One that cannot be welcomed now, or whose
+// tries are spent, expires instead: once a day it is tried again
+// (rearmGreetings).
 func (s *Service) RequeueGreetings(ctx context.Context) error {
 	team := s.team()
 	if team == ids.Nil {
 		return nil
 	}
 	now := s.now()
-	// A greeting whose tries are spent and whose last row went unanswered
-	// for an hour is expired: it stops holding the watchdog's
-	// greeting_late (which mailed about it already) until it is armed again.
+	// An expired greeting stops holding the watchdog's greeting_late, which
+	// mailed about it already, until it is armed again.
 	if _, err := s.Pool.Exec(ctx, `UPDATE team_greetings SET state = 'expired' WHERE state = 'pending' AND tries >= $1 AND enqueued_at <= $2`,
 		greetRetries, now.Add(-greetRetryAfter)); err != nil {
 		return err
@@ -335,12 +321,10 @@ func (s *Service) RequeueGreetings(ctx context.Context) error {
 	return s.rearmGreetings(ctx, team)
 }
 
-// rearmGreetings arms again, once a day, each expired greeting whose
-// account can be welcomed now and holds no message from Plain Team: tries
-// from 0, a new team_greet row, and the watchdog's two hours from now. A
-// chat the person deleted keeps its messages on the server's side (the
-// delete is the phone's), so it is never armed again; nor is one where the
-// person wrote first (that greeting is done).
+// rearmGreetings arms again, once a day, each expired greeting whose account
+// can be welcomed now and holds no message from Plain Team: tries from 0, a new
+// team_greet row, and the watchdog's two hours from now. A chat the person
+// deleted keeps its messages on the server's side, so it is never armed again.
 func (s *Service) rearmGreetings(ctx context.Context, team ids.ID) error {
 	rows, err := s.Pool.Query(ctx, `SELECT g.account_id FROM team_greetings g WHERE g.state = 'expired' AND g.enqueued_at <= $2
 		AND `+greetLiveSQL("g.account_id", "$1")+`
@@ -360,11 +344,10 @@ func (s *Service) rearmGreetings(ctx context.Context, team ids.ID) error {
 	return nil
 }
 
-// greetLiveSQL is the condition that the account (a column or parameter)
-// can be welcomed now by Plain Team (team, a parameter): it exists with a
-// live identity, is not banned, has a device signed in, no block is
-// between them, Plain Team is active, and no message of Plain Team's is in
-// a chat with it (team_dms holds every DM Plain Team wrote in).
+// greetLiveSQL is the condition that the account (a column or parameter) can be
+// welcomed now by Plain Team (team, a parameter): it has a live identity, is
+// not banned, has a device signed in, no block is between them, Plain Team is
+// active, and no message of Plain Team's is in a chat with it (team_dms).
 func greetLiveSQL(account, team string) string {
 	return `EXISTS (SELECT 1 FROM accounts a JOIN account_identity i ON i.account_id = a.id
 			WHERE a.id = ` + account + ` AND a.state = 'active' AND a.banned_at IS NULL AND i.deleted_at IS NULL)
@@ -375,15 +358,15 @@ func greetLiveSQL(account, team string) string {
 			WHERE m.account_id = ` + account + `)`
 }
 
-// greetAgain queues one more team_greet row for the account's greeting:
-// a pending one whose hour passed (rearm false), or an expired one whose day
-// passed (rearm true), each checked again under the row's lock, so two
-// replicas running the job at once queue it once.
+// greetAgain queues one more team_greet row for the account's greeting: a
+// pending one whose hour passed (rearm false), or an expired one whose day
+// passed (rearm true), each checked again under the row's lock, so two runs at
+// once queue it once.
 func (s *Service) greetAgain(ctx context.Context, team, account ids.ID, rearm bool) error {
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
-		// Lock 5 on Plain Team's queues first, then the greeting row: the
-		// order a bundle from Plain Team takes them in.
+		// Lock 5 on Plain Team's queues first, then the greeting row: the order
+		// a bundle from Plain Team takes them in.
 		devs, err := teamDevices(ctx, tx, team)
 		if err != nil || len(devs) == 0 {
 			return err // no device yet: no try is spent; the watchdog says no_device
@@ -449,11 +432,10 @@ const (
 	TeamGreetingLate = "greeting_late" // a greeting is still pending after 2 hours
 )
 
-// TeamProblems is what the watchdog checks, from the server's own data:
-// Plain Team's device holds an open event stream (this process's hub: the
-// service runs one replica, operations 14), its oldest unacknowledged
-// queue row is under 15 minutes old, and no greeting is still pending
-// after 2 hours. None when there is no Plain Team.
+// TeamProblems is what the watchdog checks: Plain Team's device holds an open
+// event stream (this process's hub: the service runs one replica, operations
+// 14), its oldest unacknowledged queue row is under 15 minutes old, and no
+// greeting is still pending after 2 hours. None when there is no Plain Team.
 func (s *Service) TeamProblems(ctx context.Context) ([]string, error) {
 	team := s.team()
 	if team == ids.Nil {
@@ -501,11 +483,8 @@ func (h *Hub) HasStream(device ids.ID) bool {
 	return len(h.byDevice[device]) > 0
 }
 
-// backfillWhere is §7.4's eligible account, as a SQL condition over
-// accounts a ($1 is Plain Team, $2 the oldest session sighting that
-// counts): active, with a live identity, a session seen since $2
-// (backfillSeen), not Plain Team, not a review account, not banned, no block
-// either way, no DM with Plain Team, no greeting row of any state.
+// backfillWhere is an eligible account, as a SQL condition over accounts a ($1
+// is Plain Team, $2 the oldest session sighting that counts).
 const backfillWhere = `a.state = 'active' AND a.banned_at IS NULL AND a.id <> $1
 	AND a.handle IS DISTINCT FROM '` + auth.AgentHandle + `'
 	AND EXISTS (SELECT 1 FROM accounts t WHERE t.id = $1 AND t.state = 'active' AND t.banned_at IS NULL)
@@ -524,17 +503,13 @@ type BackfillResult struct {
 	LeftToday int      // the day's backfill greetings left after the run
 }
 
-// BackfillJob is the team_backfill job, each hour (owner, 2026-12-16: every
-// account has the chat): the backfill itself, within the same 200 a UTC day
-// as the command, so an account seen again after weeks away, or one the
-// day's cap left for tomorrow, is greeted without anyone running it. No
-// Plain Team: nothing to do.
+// BackfillJob is the hourly team_backfill job: the backfill within the
+// command's 200 a UTC day.
 //
-// It waits, with no switch, until Plain Team has proved itself on this
-// server: a device of its signed in, and one welcome it wrote that was
-// stored (a greeting done by Plain Team's own first message, not one done
+// It waits until Plain Team has proved itself on this server: a device of its
+// signed in, and one welcome it wrote that was stored (not a greeting done
 // because the person wrote first). The command is free of that rule, so the
-// owner's own `team backfill --account` is what opens it (lead, 2026-12-16).
+// owner's own `team backfill --account` is what opens it.
 func (s *Service) BackfillJob(ctx context.Context) error {
 	team := s.team()
 	if team == ids.Nil {
@@ -564,12 +539,10 @@ var errBackfillFull = errors.New("devices: the day's backfill greetings are used
 // ErrNoTeam: PLAIN_TEAM_ACCOUNT is not set, or names no active account.
 var ErrNoTeam = errors.New("PLAIN_TEAM_ACCOUNT is not set or names no active account")
 
-// Backfill is `plain-server team backfill` (§7.4, §13.2 step 3): the
-// friendship (accepted both ways) and a greeting for each eligible
-// existing account, oldest first, at most BackfillPerDay a UTC day across
-// runs. only, when set, limits it to that one account (the staff-only
-// rollout). Each account is its own short transaction, so the run never
-// holds a lock for long. A dry run writes nothing.
+// Backfill is `plain-server team backfill`: the friendship (accepted both ways)
+// and a greeting for each eligible existing account, oldest first, at most
+// BackfillPerDay a UTC day across runs. only, when set, limits it to that one
+// account. Each account is its own short transaction. A dry run writes nothing.
 func (s *Service) Backfill(ctx context.Context, only *ids.ID, dryRun bool) (BackfillResult, error) {
 	var res BackfillResult
 	team := s.team()
@@ -616,8 +589,8 @@ func (s *Service) Backfill(ctx context.Context, only *ids.ID, dryRun bool) (Back
 		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			now := s.now()
 			greeted = false
-			// The day's cap, under one lock every backfill transaction takes
-			// first, so runs at once never pass it together.
+			// One lock every backfill transaction takes first, so runs at once
+			// never pass the day's cap together.
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, backfillLock); err != nil {
 				return err
 			}
@@ -631,7 +604,8 @@ func (s *Service) Backfill(ctx context.Context, only *ids.ID, dryRun bool) (Back
 			}
 			// The account rows FOR SHARE first (a ban takes them FOR UPDATE
 			// first), then a block's order: both guards (lock 1) and both
-			// identities (lock 3) in id order, then Plain Team's queues (lock 5).
+			// identities (lock 3) in id order, then Plain Team's queues (lock
+			// 5).
 			pair := []ids.ID{account, team}
 			sortIDs(pair)
 			if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = ANY($1) ORDER BY id FOR SHARE`, pair); err != nil {

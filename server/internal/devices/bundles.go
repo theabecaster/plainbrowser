@@ -28,8 +28,8 @@ const (
 	messagesPerMin  = 30
 	otherPerMin     = 120
 	pingsPerMin     = 3
-	// pingsPerHour caps the messages one sender's pings can break a mute with, per conversation
-	// and per clock hour (group mentions, docs/research/group-mentions-design.md §4.6).
+	// pingsPerHour caps the messages one sender's pings can break a mute with,
+	// per conversation and clock hour.
 	pingsPerHour     = 10
 	teamRateFactor   = 10
 	commitsPageLimit = 100
@@ -72,9 +72,9 @@ type bundle struct {
 	hash    [32]byte
 	class   uint8 // the bundle's class: that of its non-self envelopes, else self
 	retract *uint64
-	// cd is the bundle's countdown members (POST /v1/bundles only; nil:
-	// none); countdownAnswer is what accept decided about them, or what the
-	// first accept decided for a duplicate ("" when it carried none).
+	// cd is the bundle's countdown members; countdownAnswer is what accept
+	// decided about them, or what the first accept decided for a duplicate (""
+	// when it carried none).
 	cd              *countdownMeta
 	countdownAnswer string
 }
@@ -239,9 +239,9 @@ func commitsAbove(ctx context.Context, q db.Querier, conv ids.ID, after, through
 	return out, err
 }
 
-// membershipStale is 409 membership_stale: the head's version and the
-// commits above the caller's version; when the caller's version is the
-// head's or higher, the head commit alone.
+// membershipStale is 409 membership_stale: the head's version and the commits
+// above the caller's version, or the head commit alone when the caller is not
+// behind.
 func membershipStale(ctx context.Context, tx pgx.Tx, c *conversation, callerVersion uint64) error {
 	after := callerVersion
 	if after >= c.Version {
@@ -288,10 +288,9 @@ type changedAccount struct {
 	Devices   []DeviceEntry `json:"devices"`
 }
 
-// accept runs checks 4 to 10 and the accepting transaction's writes for a
-// bundle whose conversation row c the caller holds FOR UPDATE, with the
-// sender's account_guard. It returns the bundle's seq, or the first
-// answer's seq with duplicate true.
+// accept runs checks 4 to 10 and the accepting transaction's writes. The caller
+// holds the conversation row c FOR UPDATE and the sender's account_guard. It
+// returns the bundle's seq, or the first answer's seq with duplicate true.
 func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *conversation, b *bundle, now time.Time) (seq int64, at time.Time, duplicate bool, err error) {
 	sender, device := sess.Account, *sess.Device
 	// 4. The dedup key.
@@ -336,9 +335,9 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 	if err := lockIdentities(ctx, tx, accounts); err != nil {
 		return fail(err)
 	}
-	// 5, and the sender itself, read again under lock 3: a sign-out or a
-	// list that removed the device takes that lock FOR UPDATE, so from here
-	// the sender cannot be revoked before this commits.
+	// Read again under lock 3: a sign-out or a list that removed the device
+	// takes that lock FOR UPDATE, so from here the sender cannot be revoked
+	// before this commits.
 	if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
 		return fail(err)
 	}
@@ -353,8 +352,6 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 	differs := map[ids.ID]bool{}
 	excluded := map[ids.ID]bool{}
 	for _, e := range b.Excluded {
-		// excluded names only member accounts, never the sender: anything
-		// else is an audience the server does not accept (check 7).
 		if !isMember[e] || e == sender {
 			differs[sender] = true
 			continue
@@ -465,19 +462,16 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 	if b.class != protocol.ClassMessage {
 		kind, limit = "bundle_other", otherPerMin
 	}
-	// Plain Team answers every asker from one account: its rates are ten
-	// times a person's, so a launch burst at ten times today's sign-ups (200
-	// answers a minute, design §8.5) never meets them. It signs in only with
-	// its own secret (team.go).
+	// Plain Team answers every asker from one account: its rates are ten times
+	// a person's. It signs in only with its own secret (team.go).
 	if team := s.team(); team != ids.Nil && sender == team {
 		limit *= teamRateFactor
 	}
 	if err := ratelimit.Count(ctx, tx, now, sender, kind, limit, 1, ratelimit.Minute); err != nil {
 		return fail(err)
 	}
-	// The ping cap: 3 a minute and 10 a clock hour per sender per conversation; the
-	// rest become normal on the row. The minute is checked first: a message it caps
-	// does not count toward the hour.
+	// Past the caps a ping becomes normal on the row. The minute is checked
+	// first: a message it caps does not count toward the hour.
 	pings := false
 	for _, e := range b.Envelopes {
 		pings = pings || e.Notify == protocol.NotifyPing
@@ -570,8 +564,8 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, sess *auth.Session, c *
 			return fail(err)
 		}
 	}
-	// Plain Team's message bundle in a DM (team.go): its first is not
-	// pushed, and it completes the other member's greeting.
+	// Plain Team's message bundle in a DM: its first is not pushed, and it
+	// completes the other member's greeting.
 	if team := s.team(); team != ids.Nil && sender == team && c.Kind == "dm" && b.class == protocol.ClassMessage {
 		first, err := s.teamBundle(ctx, tx, c.ID, accounts, now)
 		if err != nil {
@@ -662,7 +656,7 @@ func (s *Service) HandleBundle(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// Any number may stand in the countdown members, so a countdown's bad
-	// number skips the countdown and never refuses the message (R13).
+	// number never refuses the message.
 	if err := httpx.DecodeJSON(body, &req, "/countdown", "/countdown_change"); err != nil {
 		return err
 	}

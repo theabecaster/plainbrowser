@@ -47,8 +47,8 @@ type stream struct {
 	gen     int64
 	// kick asks the stream to read its queue, generation and session again.
 	kick chan struct{}
-	// events holds typing and read events. When it is full the stream is a
-	// slow consumer: overflow is set and the stream closes with resync.
+	// events holds typing and read events. When it is full the stream is a slow
+	// consumer: it closes with resync.
 	events   chan streamEvent
 	overflow atomic.Bool
 }
@@ -61,10 +61,9 @@ func (st *stream) wake() {
 }
 
 // Hub fans Postgres notifications out to this process's open streams. It
-// holds one connection of its own (never one of the pool's) that listens on
-// the four channels. Nothing in it blocks on a stream: a wake-up is a
-// one-slot channel and an event that finds a full buffer marks the stream
-// a slow consumer.
+// listens on one connection of its own, never one of the pool's. Nothing in it
+// blocks on a stream: a wake-up is a one-slot channel and an event that finds a
+// full buffer marks the stream a slow consumer.
 type Hub struct {
 	// Connect opens the listening connection.
 	Connect func(ctx context.Context) (*pgx.Conn, error)
@@ -80,8 +79,8 @@ type Hub struct {
 	readyOnce sync.Once
 	// pushWake wakes the push worker; one slot, never blocking.
 	pushWake chan struct{}
-	// countdownWake wakes the countdown worker (countdowns.go) on the same
-	// NOTIFY; one slot, never blocking.
+	// countdownWake wakes the countdown worker on the same NOTIFY; one slot,
+	// never blocking.
 	countdownWake chan struct{}
 }
 
@@ -95,9 +94,9 @@ func NewHub(connect func(ctx context.Context) (*pgx.Conn, error), log *slog.Logg
 // Ready is closed after the first successful LISTEN.
 func (h *Hub) Ready() <-chan struct{} { return h.ready }
 
-// Listening reports whether the listening connection is up. While it is
-// down, streams still re-read on their own timer, so a lost notification
-// only delays (wire §6 server rule 3).
+// Listening reports whether the listening connection is up. While it is down,
+// streams still re-read on their own timer, so a lost notification only delays
+// (wire §6 server rule 3).
 func (h *Hub) Listening() bool { return h.listening.Load() }
 
 // Streams is the number of open streams in this process (reserved slots).
@@ -144,8 +143,8 @@ func (h *Hub) remove(st *stream) {
 	drop(h.bySession, st.session)
 }
 
-// wakeAll makes every stream re-read: after the listening connection came
-// back, notifications may have been lost.
+// wakeAll makes every stream re-read: notifications may have been lost while
+// the listening connection was down.
 func (h *Hub) wakeAll() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -286,9 +285,9 @@ type ephemeral struct {
 	data   any
 }
 
-// publish sends never-stored events to the open streams of their devices,
-// in every process, through NOTIFY. An event too large for a notification
-// is dropped: nothing ephemeral is ever retried.
+// publish sends never-stored events to the open streams of their devices, in
+// every process, through NOTIFY. An event too large for a notification is
+// dropped: nothing ephemeral is ever retried.
 func publish(ctx context.Context, q db.Querier, events []ephemeral) error {
 	payloads := make([]string, 0, len(events))
 	for _, e := range events {

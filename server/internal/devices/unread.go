@@ -23,10 +23,10 @@ const (
 
 var errBadSeq = bad("bad_seq")
 
-// HandleRead is POST /v1/conversations/{id}/read {"seq": s}. The server
-// keeps the maximum per (device, conversation) and a separate monotonic
-// account_read; counting rows at or below it go, and the account's other
-// streams get a read event.
+// HandleRead is POST /v1/conversations/{id}/read {"seq": s}. The server keeps
+// the maximum per (device, conversation) and a separate monotonic account_read;
+// counting rows at or below it go, and the account's other streams get a read
+// event.
 func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		Seq *int64 `json:"seq"`
@@ -124,8 +124,8 @@ type accountRead struct {
 }
 
 // readsOf is every account_read of the account's current conversations, so a
-// device that was away learns what its other devices read even where nothing
-// is unread any more (a conversation the summary leaves out).
+// device that was away learns what its other devices read even where nothing is
+// unread any more.
 func readsOf(ctx context.Context, q db.Querier, account ids.ID) ([]accountRead, error) {
 	rows, err := q.Query(ctx, `SELECT r.conversation_id, r.seq FROM account_reads r
 		JOIN conversation_members m ON m.conversation_id = r.conversation_id AND m.account_id = r.account_id
@@ -172,9 +172,8 @@ func (s *Service) setMute(w http.ResponseWriter, r *http.Request, until *int64) 
 		if (m.Muted == nil) == (until == nil) && (until == nil || *m.Muted == *until) {
 			return nil
 		}
-		// Lock 5 on the account's queues, then affected countdowns rows in
-		// ascending key order (§13.5 "The start's fence"), before mutating
-		// mute state.
+		// Lock 5 on the account's queues, then the affected countdowns rows in
+		// ascending key order, before the mute changes.
 		if err := lockQueues(ctx, tx, sess.Account); err != nil {
 			return err
 		}
@@ -233,8 +232,7 @@ func (s *Service) HandleVisible(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return httpx.ErrNotFound
 	}
-	// Under the caller's lock 3, after the session recheck: nothing is
-	// written for a session or an account that has ended.
+	// Nothing is written for a session or an account that has ended.
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
 		if err := lockIdentities(ctx, tx, []ids.ID{sess.Account}); err != nil {

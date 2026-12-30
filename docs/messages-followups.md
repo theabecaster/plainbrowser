@@ -5,38 +5,59 @@ then. Read this before every Messages release; remove an entry only when its fix
 
 ## 1. Notification filtering entitlement (refused by Apple)
 
-- **Status:** refused by Apple (owner, 2026-12-16). Requested 2026-12-06, Apple request ID **N86APMPNY9**, for the TestFlight/App Store
-  app's notification extension `dev.abrahamgonzalez.plainbrowser.notifications` (registered that
-  day; App Store Connect app 6839659861).
-- **Owner's decision (2026-12-06, 2026-12-09):** ship Messages and 1.0 without it, with the caveat
-  below.
-- **The caveat users live with:** a notification already on the other person's phone
-  stays there. An unsend doesn't remove it, an edit doesn't change it, a mute doesn't hide what
-  already arrived, and reading on one device doesn't clear the others until Plain opens there.
+- **Status:** Apple refused `com.apple.developer.usernotifications.filtering` for the notification
+  extension of the App Store app. Messages ships without it.
+- **The caveat users live with:** a notification already on the other person's phone stays there.
+  An unsend doesn't remove it, an edit doesn't change it, a mute doesn't hide what already
+  arrived, and reading on one device doesn't clear the others until Plain opens there.
 - **To check, without the entitlement (not started):** a later push with the first one's
   `apns-collapse-id` replaces the notification on screen. An edit could then show the new words and
   an unsend "Message unsent", both passive and silent. Check what it tells the server, the
   reading-elsewhere case and the push budget before building it.
-- **If a new request is ever granted:** follow the checklist in `docs/research/messages-notifications.md` §13, "When
-  the filtering entitlement arrives (N86APMPNY9): checklist": what to switch on (the prod
-  extension's entitlements file, `filtering: true` at registration), which paths change (clears,
-  unsend, the generic row, reaction removals and reactions to others' messages, the reaction
-  quote's fallback), what to test, and the docs to update.
+
+### If Apple ever grants it
+
+Switch it on:
+
+1. The App ID of the notification extension shows the entitlement; make its profiles again.
+2. Split `PlainNotifications/PlainNotifications.entitlements` into a production and a development
+   file, picked by `PLAIN_BUNDLE_SUFFIX` in `project.yml`. Only the production one has the entitlement.
+3. `registerPushToken` (`MessagesEngine+Account.swift`) sends `filtering: false` today. Read the grant
+   from an Info.plist key of the build, and add it to `pushKey` (`MessagesEngine+Delivery.swift`), so
+   devices that updated register again.
+4. The server needs nothing: it already sends the kinds `c` and `x` only to devices registered with
+   `push_filtering` (`server/internal/devices/push.go`).
+
+What then changes:
+
+- Read elsewhere clears the chat's rows (`NotificationDecision.clear`).
+- An unsend removes the row, or builds it again without that message (`NotificationComposer.rebuilt`).
+- A push that cannot be opened because its sender is blocked, its chat is gone or the account is
+  signed out shows nothing. A failed fetch, locked keys and a timeout keep "New message".
+- A removed reaction, and a reaction to somebody else's message, show nothing.
+- A push already on its way to a chat that was just muted may show nothing.
+- A friend request answered elsewhere can clear its row. That needs a new server job.
+- **Countdowns:** the server can send the reminder at zero and the extension can drop it when it is not
+  wanted. That closes the double reminder (`docs/research/chat-timer-plan.md`) and costs the ring on a
+  phone without network.
+
+Test: a clear removes the rows and fixes the badge; a device with `filtering: false` gets no clear; an
+unsend of the latest message, an earlier one and a mention; a push that cannot be opened shows nothing;
+a timeout still says "New message". Turn the matching cases round in `NotificationsTests`,
+`ReactionNotificationTests` and `push_flow_test.go`, then update the notification rules in the docs.
 
 ## 2. Smaller known limits
 
 - **Email code wrong guesses:** five wrong guesses from anyone end the code the owner holds; they
-  must ask for a new one. Closing it needs a per-start secret sent back by the app (fix-prod-server
-  report).
-- **Sign-up caps raised for launch (2026-12-09):** 500 new accounts a day, 5,000 in total (was 50 and
-  200). Email sign-ups stay bounded by the 90 sign-in emails a day (`PLAIN_MAIL_DAILY_BUDGET`,
+  must ask for a new one. Closing it needs a per-start secret sent back by the app.
+- **Sign-up caps:** 500 new accounts a day, 5,000 in total. Email sign-ups stay bounded by the 90 sign-in emails a day (`PLAIN_MAIL_DAILY_BUDGET`,
   Resend's free tier); passkey and Apple sign-ups are not. Budgets sized for 200 accounts that may
   need to rise with the cap: the 8 GiB history cap (1.6 MiB an account at 5,000), the database
-  volume (`PLAIN_DB_VOLUME_BYTES`) and the report-storage worst case (decisions, same date).
+  volume (`PLAIN_DB_VOLUME_BYTES`) and the report-storage worst case.
 - **Card pictures past 30 days:** link card images aren't kept past the server's 30-day
   attachment life (messages-account-data.md §5).
 - **Pin limit:** reaching the pin limit says nothing.
-- **Group photos and older builds:** a phone on a build before group photos (2026-12-09) shows no
+- **Group photos and older builds:** a phone on a build before group photos shows no
   group photo, and keeps the name it had when a member who is no admin renames the group. It
   does not send the photo to people it adds: they get it from whoever changed it last, or by
   asking. When it says the group's name again it sends no `of`, so it can put back a name a
@@ -44,7 +65,7 @@ then. Read this before every Messages release; remove an entry only when its fix
 - **Group photo still on its way:** after 20 s Info says "The photo changes once it's sent." and
   frees the menu, so a second change can be queued behind the first.
 - **No group photo or name for up to about three weeks after a restore:** nothing asks for
-  them (asks were removed, lead 2026-12-09). A phone whose stored ref was gone when it came
+  them. A phone whose stored ref was gone when it came
   (a restore after the server deleted the copy, a deleted chat that came back) shows no photo,
   and a group name it only ever had from a repeat is not in its history log, until someone
   changes them, adds a member from a phone that holds them, or a member's phone sends its
@@ -54,7 +75,7 @@ then. Read this before every Messages release; remove an entry only when its fix
   engine harness's server refuses a removed member's post before any member sees it, so no
   engine test injects a signed photo or name from a removed member at a later `seq`
   (`SealOpenTests.groupMetaNamesItsOwnCommitAndNeedsAMember` covers the verdict).
-- **Group photo and name, left open by the reviews (2026-12-09):** (a) a word that won at an
+- **Group photo and name, known gaps:** (a) a word that won at an
   order only through a false `of` is not in the history log, so a restored phone can show the
   honest word of that order until a repeat comes; (b) an add that waited for its actor's key
   (a held commit) sends no photo or name when it is applied; (c) Info keeps "The photo changes
@@ -79,20 +100,20 @@ then. Read this before every Messages release; remove an entry only when its fix
 - **A group photo can't be reported as a picture:** Report on the chat reports the group and the
   messages chosen; reports carry no profile or group photos (they carry message envelopes).
 - **"Removed" vs "left":** when several membership changes apply at once, a read-only chat can say
-  "removed" when you left (fix-delivery report).
+  "removed" when you left.
 - **Second bubble for copies:** a message resent to someone after they accepted shows as a second
   bubble on the sender's other devices, and reactions or replies to the copy don't link back.
 
-## 4. Keyboard and Return key: left from fix-keyboard-layouts (2026-12-06)
+## 3. Keyboard and Return key
 
 - **Hardware keyboard Return** in the Site Comments composer (Return posts, Shift-Return makes a
   new line) is unverified: the simulator never delivers a hardware key to a text view. Check it on
   an iPad or the Duo with a keyboard in the device pass. The chat composer's key commands have unit
-  coverage (`FeatureUITests/ComposerReturnKeyTests`, 40ef1a3f, which calls the `UIKeyCommand`
+  coverage (`FeatureUITests/ComposerReturnKeyTests`, which calls the `UIKeyCommand`
   handlers directly); a real hardware key in the chat composer is still for the device pass too.
 - **Report note on iPhone mini:** the fix is unconfirmed there; the test's search keyboard stayed up
   over the report.
 - **Not Now on small phones, AX3 and landscape code steps** is one scroll away, sometimes peeking
-  over the keys. Accepted by the design round.
+  over the keys. Accepted.
 - **Duo inner landscape, code step with an error:** "Messages" is cut at the top of the words
   column. The heading step-aside isn't wired into the two-column layout yet.

@@ -1,6 +1,6 @@
 # Messages: wire contract v1
 
-Status: spec, phase 0, 2026-12-04. Plan: `docs/research/messages.md` §8, §13 item 3. Every
+Every
 cryptographic object named here (device lists, prekeys, commits, envelopes, report manifests) is
 defined byte for byte in `docs/messages-protocol.md`; this file says how they travel. JSON
 fixtures: `docs/messages-fixtures/` (section 16), shared by the Swift and Go tests and later
@@ -21,7 +21,6 @@ protocol spec interoperate.
 | `docs/messages-auth.md` | Owns sign-up, sign-in (Apple, passkey), linking, handle check and claim (`/v1/account/handle…`), sessions, sign-out (`POST /v1/auth/sign-out`), account deletion (`POST /v1/account/delete`) and their rate limits. A session token is `Authorization: Bearer <43 characters>`. Sessions start **unbound** and are bound to a device by this file's enrollment endpoints (§4); an unbound session gets 403 `device_required` elsewhere. Re-authentication "within 5 minutes" is a check auth offers. Auth's times are integer milliseconds too. Auth's own error codes are its §10. When a bound session ends in any way, auth runs this file's "device signed out" operation (§4) |
 | `docs/messages-moderation.md` | Invite codes (12 Crockford base32 characters, 7-day life, mint limits, stored hashed), report manifest fields and limits, the `account_guard` lock row, `GET /v1/account/status`, and the ban (`account_banned`). `send_banned` is reserved for phase 2 and never returned in phase 1. This file carries invites and reports (§11, §12) in those terms |
 | `docs/messages-operations.md` | Retention jobs (queue rows, staging and final attachments, dedup keys, idempotency keys), deletion lists, monitoring, and the restore step, which signs every device out and raises every `last_seq` (operations 7.4) |
-| `docs/research/messages-notifications.md` | Push rows, sound gates, precedence, badge. Its contract table (§10) now lives in §13 here |
 
 ## 3. Conventions
 
@@ -111,7 +110,7 @@ Auth §4A owns the rules. The wire:
 
 | Method and path | Session | Body | Answer |
 |---|---|---|---|
-| `POST /v1/auth/email/start` | none | `{"email"}` | 204. 400 `email_invalid`, 429 `rate_limited` (`retry_after_s`; also a source's 5 an hour and 10 a day, review N18), 502 `email_send_failed`, 503 `email_unavailable` |
+| `POST /v1/auth/email/start` | none | `{"email"}` | 204. 400 `email_invalid`, 429 `rate_limited` (`retry_after_s`; also a source's 5 an hour and 10 a day), 502 `email_send_failed`, 503 `email_unavailable` |
 | `POST /v1/auth/email/start` | any (ban OK) | `{"purpose": "reauth"}` | 204; the code goes to the account's address. 403 `email_no_method` |
 | `POST /v1/auth/email/finish` | none | `{"email", "code", "allow_create"?}` | 201 or 200 SignedIn (auth §9). 401 `email_code_wrong` or `email_code_expired`. `allow_create: false` ("Sign in again"): 404 `no_account` instead of a new account. 429 `signups_paused` when a new account would pass the day's limit (auth §11) |
 | `POST /v1/auth/email/finish` | any (ban OK) | `{"purpose": "reauth", "code"}` | 204 |
@@ -121,21 +120,19 @@ Auth §4A owns the rules. The wire:
 
 ## 3B. Plain Team
 
-Plain Team is everyone's first friend, an account a bot runs (`docs/research/team-friend-design.md`
-§7, §8, §18). The server knows it as `PLAIN_TEAM_ACCOUNT`; with that unset none of this applies.
+Plain Team is everyone's first friend, an account a bot runs. The server knows it as `PLAIN_TEAM_ACCOUNT`; with that unset none of this applies.
 
 | Method and path | Session | Body | Answer |
 |---|---|---|---|
 | `POST /v1/auth/team` | none | `{"account_id", "device_id", "secret"}` (`secret`: 32 bytes, base64url) | 200 SignedIn, as the review-code sign-in answers, never a new account. `device_id` a live device of Plain Team: the session is bound to it at once and that device's earlier session ends (the device keeps its queue). `device_id` no device ever: an unbound session, to enroll it. 401 `team_secret_wrong` (another account, a wrong or short secret), 401 `session_invalid` (a device that is gone or another account's), 429 `rate_limited` (the shared finish limits per source address, auth §11; failures never lock the account), 404 when `PLAIN_TEAM_SECRET` is unset. The server keeps only the secret's hash and compares in constant time; every try is logged with the kind `team_sign_in`, never the secret |
-| `GET /v1/team/provider` | none | | 200 `{"provider": "openai"\|"anthropic"\|"gemini"}`, the server's `PLAIN_TEAM_AI_PROVIDER` (the provider whose processor the privacy policy names), or `{"provider": null}` on a server with no Plain Team. For the bot's `check-config`, which fails when its own provider differs (audit B3, 2026-12-20). No company name |
-| `GET /v1/account/status` | any (ban OK) | | The active answer adds `"team_assist": "on"\|"articles"` (`on` wherever the server has a Plain Team: no switch, lead ruling 2026-12-15) and, only while it is `on`, `"team_ai_provider": "openai"\|"anthropic"\|"gemini"` (the id the person's yes is tied to; never shown). No company's name goes to the app (owner, 2026-12-10: "No name, link to privacy"; the policy page names the processor, filled from `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>`). It is `articles` only on a server with no Plain Team (`PLAIN_TEAM_ACCOUNT` unset); a server with one and no `PLAIN_TEAM_AI_PROVIDER`, processor name or `PLAIN_TEAM_AI_RETENTION_DAYS` does not start. A missing `team_assist` means `articles` |
+| `GET /v1/team/provider` | none | | 200 `{"provider": "openai"\|"anthropic"\|"gemini"}`, the server's `PLAIN_TEAM_AI_PROVIDER` (the provider whose processor the privacy policy names), or `{"provider": null}` on a server with no Plain Team. For the bot's `check-config`, which fails when its own provider differs. No company name |
+| `GET /v1/account/status` | any (ban OK) | | The active answer adds `"team_assist": "on"\|"articles"` (`on` wherever the server has a Plain Team: no switch) and, only while it is `on`, `"team_ai_provider": "openai"\|"anthropic"\|"gemini"` (the id the person's yes is tied to; never shown). No company's name goes to the app (the policy page names the processor, filled from `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>`). It is `articles` only on a server with no Plain Team (`PLAIN_TEAM_ACCOUNT` unset); a server with one and no `PLAIN_TEAM_AI_PROVIDER`, processor name or `PLAIN_TEAM_AI_RETENTION_DAYS` does not start. A missing `team_assist` means `articles` |
 
 The rules around it, all server-side:
 
 - **Sign-up:** while Plain Team is an active account, every account-creating transaction makes the
-  two `accepted` both ways (§8; no switch, lead ruling 2026-12-15). An account made before Plain
-  Team gets them at its first identity, or from the backfill (owner, 2026-12-16: every account
-  has the chat). Plain Team is never added again after a block, a ban or a deleted chat.
+  two `accepted` both ways (§8; no switch). An account made before Plain
+  Team gets them at its first identity, or from the backfill. Plain Team is never added again after a block, a ban or a deleted chat.
 - **The greeting:** the first `POST /v1/account/identity` of an account that has no block either
   way with Plain Team and has never had a greeting (an account from before Plain Team, not a
   review account, is made its friend there first) stores one (pending) and
@@ -190,13 +187,12 @@ it as `PLAIN_AGENT_ACCOUNT`; with that or `PLAIN_AGENT_SECRET_HASH` unset the ro
 | `DELETE /v1/devices/me/push` | — | 204. The activity token and tag go with the push token |
 | `GET /v1/handles/{handle}` | — | 200 `{"account_id", "handle"}`; 404 `not_found`. Exact match only. 60 lookups an hour per account |
 
-**`activity_in_place`** (owner, 2026-12-15): this install's Live Activity reads the content
+**`activity_in_place`**: this install's Live Activity reads the content
 state's `"k"`, so a sender's replace may move its card in place. Builds from b77 send `true` on every
 registration; an absent field (b68 to b76) stores `false`, and every registration stores what it
 says, so a downgrade turns it off. Stored in `devices.activity_in_place` (migration 0047).
 
-**`activity_token` and `activity_tag`** (countdowns tier B, plan `docs/research/chat-timer-plan.md`
-§5.3, §13.3): `activity_token` is the Live Activities push-to-start token from
+**`activity_token` and `activity_tag`** (countdowns tier B, `docs/research/chat-timer-plan.md`): `activity_token` is the Live Activities push-to-start token from
 `Activity<CountdownActivityAttributes>.pushToStartTokenUpdates`, lowercase or uppercase hex of 16 to
 100 bytes (200 hex characters, what the push client sends). `activity_tag` is the device's opaque
 per-install `accountTag` (1 to 64 characters of `[A-Za-z0-9_-]`, computed as a truncated HMAC of the
@@ -279,7 +275,7 @@ The sealed blob of protocol §9A: the account's name and photo, opaque to the se
   checked live under it (§3 "Recheck under the locks"): compare `base`, then store the blob,
   `revision + 1` and `updated_at`. A stored write sends `profile` `{"revision"}` to the account's
   other devices' streams (every device when the caller is unbound), in the same transaction; a
-  repeat or a conflict sends nothing (review round 2, N9).
+  repeat or a conflict sends nothing.
 - **[app]** Every connect reads the profile again (an activation, a reconnect), at most every
   `FixedChoices.messagesProfileRecheck` (30 s); the `profile` event, and a `profile` body
   (protocol §9) from another device of the account that names another name, read it at once.
@@ -314,7 +310,7 @@ account's devices accepted, kept once per record id, numbered per account by `po
 |---|---|---|
 | `POST /v1/history/records` | `{"records": [{"id": "<16 bytes, base64url>", "blob": "<base64url>"}]}`, 1 to 100 | 200 `{"head", "floor", "stored"}`. An id already stored or forgotten is skipped; new ones take the next `pos`. 400 `malformed` for an id not 16 bytes or a blob under 45 or over 32,829 bytes or not version 1. 507 `history_full` when what the write adds (after skipping ids already stored, and after the account's own trim) would take the server's total past its cap; a retry of records already stored is never 507 |
 | `GET /v1/history/records?after=pos&limit=n` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), from one snapshot. 429 `quota` past the day's read budget (below), with `retry_after_s` to the end of the UTC day |
-| `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204, never 507 since migration 0027 (2026-12-08). The records go and their ids are not stored again. Forgotten ids are bounded at 200,000 per account, counting only ids not forgotten before: at the bound, the account's ids forgotten more than 90 days ago (past the queue's 30-day row life and the 35-day snapshot re-upload window) make room; if none are that old, the records still go and only the new ids are not remembered, so a late copy could be stored again (the app forgets it again when it sees it). Before 0027 the bound answered 507 `history_full` and deleted nothing; the app drops a batch refused that way, so it never holds back later forgets |
+| `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204, never 507 since migration 0027. The records go and their ids are not stored again. Forgotten ids are bounded at 200,000 per account, counting only ids not forgotten before: at the bound, the account's ids forgotten more than 90 days ago (past the queue's 30-day row life and the 35-day snapshot re-upload window) make room; if none are that old, the records still go and only the new ids are not remembered, so a late copy could be stored again (the app forgets it again when it sees it). Before 0027 the bound answered 507 `history_full` and deleted nothing; the app drops a batch refused that way, so it never holds back later forgets |
 
 - **Caller:** a bound session (`NeedBound`); 403 `device_required` otherwise. Each account sees
   only its own log.
@@ -329,7 +325,7 @@ account's devices accepted, kept once per record id, numbered per account by `po
   pass the cap together by at most their own batches. Above it uploads answer 507 and are logged;
   sending messages is not affected.
 - **Limits:** body 4 MiB; uploads and forgets 1,200 an hour, reads 600 an hour per account.
-- **Read budgets (review N17, 2026-12-06):** history bytes sent per UTC day, about what the pages
+- **Read budgets:** history bytes sent per UTC day, about what the pages
   cost on the wire: 256 MiB per account (`PLAIN_HISTORY_READ_ACCOUNT_BYTES`, four full restores of
   the 64 MiB cap) and 4 GiB for the whole service (`PLAIN_HISTORY_READ_TOTAL_BYTES`, egress inside
   the cost cap). A read charges its page's largest size before it runs and gets the unused part
@@ -339,7 +335,7 @@ account's devices accepted, kept once per record id, numbered per account by `po
   `history_reads` from 80 % of the service's budget (operations 9.2).
 - **Deletion:** the records, the forgotten ids and the head go with the account (operations 5.1).
 
-## 4D. A new device's journey (2026-12-09, docs/research/key-recovery-design.md)
+## 4D. A new device's journey
 
 **Start Fresh** (`identity/replace`, §4): limited to 3 in 24 hours per account, counted from
 `retired_account_keys` under the account lock; review accounts (`email_identities.review`) are
@@ -473,7 +469,7 @@ Every refusal writes nothing, so the client may change the bundle and resend wit
 
 ### Countdowns (tier B)
 
-Plan `docs/research/chat-timer-plan.md` §5.3, §14.7 amendments, §14.8 R13, R15. Two optional
+The feature's rules: `docs/research/chat-timer-plan.md`. Two optional
 top-level members of the bundle object, beside its envelopes and outside its hash:
 
 | Member | Shape | Rides on |
@@ -501,8 +497,7 @@ another case is unknown and ignored, as every unknown member (S20).
 extension (at most 3). One countdown runs in a conversation at a time: a start while another
 sender's countdown there still runs is skipped (no row, no push-to-start; the message goes as an
 ordinary one), and a start while the same sender's own runs ends that one (`replaced`, its end
-push at once) and runs instead, so the Lock Screen follows the bubbles (owner, 2026-12-15: "you
-should be able to replace your own countdowns but not others in a group chat"). Both compare in
+push at once) and runs instead, so the Lock Screen follows the bubbles. Both compare in
 whole milliseconds, as the phones do.
 
 **Quotas** (all skip, never refuse): at most 2 running with cards per sender (a start past it is
@@ -510,7 +505,7 @@ still recorded, card-less, so +5, Cancel and the one-running rule agree with the
 recipient device gets at most 6 starts an hour (beyond that the countdown is taken without that
 device; this is what bounds a start, Cancel or replace loop on one phone); no new start with
 recipients while 8,000 channels are live (Apple allows 10,000 per environment). No hourly or daily
-cap per sender (owner, 2026-12-15).
+cap per sender.
 
 **Fan-out.** The push-to-start goes to every device the bundle itself was addressed to, of an
 account other than the sender's, whose account would get a push for a `normal` message now
@@ -601,9 +596,8 @@ Rules:
    or held record, a failure record (protocol §11), a state change, or an ignored `void` or unknown
    kind. Acknowledge through `q` only when every row ≤ `q` is processed. Extensions never
    acknowledge. An acknowledgement whose answer was lost goes again with the next batch and on
-   the next connect, so the last batch's is not left out (review round 2, 2026-12-06).
-2. **[app]** Photos and card images up to 2 MB are fetched before their row is acknowledged (plan
-   §8). A fetch that fails for good (410 `gone`, 403, a wrong hash) records the attachment as
+   the next connect, so the last batch's is not left out.
+2. **[app]** Photos and card images up to 2 MB are fetched before their row is acknowledged. A fetch that fails for good (410 `gone`, 403, a wrong hash) records the attachment as
    unavailable and does not hold the queue. A transient failure (network, 5xx) commits the
    message and holds the acknowledgement at that row until the attachment is stored, gone or
    expired (storage S6.4, S6.8); later rows are still processed and shown.
@@ -680,7 +674,7 @@ Client rules **[app]**:
 | Method and path | Body | Answer |
 |---|---|---|
 | `POST /v1/conversations/{id}/read` | `{"seq": s}` | 200 `{"seq": account_read}`. 400 `bad_seq` if `s` > the conversation's `last_seq` |
-| `GET /v1/unread` | — | `{"badge", "conversations": [{"id", "unread", "pings", "read_seq", "last_seq"}], "reads": [{"id", "seq"}]}`; `last_seq` is the highest `seq` the count covered (storage S6.11); `reads` is the account's read position (`account_read`) in each conversation it is a member of, unread or not, so a device that was away learns what was read elsewhere (added 2026-12-05) |
+| `GET /v1/unread` | — | `{"badge", "conversations": [{"id", "unread", "pings", "read_seq", "last_seq"}], "reads": [{"id", "seq"}]}`; `last_seq` is the highest `seq` the count covered (storage S6.11); `reads` is the account's read position (`account_read`) in each conversation it is a member of, unread or not, so a device that was away learns what was read elsewhere |
 | `PUT /v1/conversations/{id}/mute` | `{"until": ms}` or `{"until": null}` (always) | 204 |
 | `DELETE /v1/conversations/{id}/mute` | — | 204 |
 | `POST /v1/conversations/{id}/visible` | — | 204. A 15 s signal; the app repeats it every 10 s while the conversation is on screen, and starts it again when Plain returns from the background with the conversation still there (1 s retries until the stream is up) |
@@ -708,17 +702,14 @@ Client rules **[app]**:
 - The server keeps `accepted(a, b)`: account `a` accepted `b`. It is set when `a` creates a DM with
   `b`, sends a `message` bundle in their DM, or accepts a request from `b`.
 - **DM requests.** A DM `b` creates with `a` without `accepted(a, b)` is a request for `a` from its
-  creation, generation 1, counted as one new request of `b` (2026-12-07, add-friends-redesign
-  §3.2: a phone that read the DM before its first message listed it as accepted, which nothing
-  turns back). Before that change, and for a DM whose request was deleted, a DM message from `b`
+  creation, generation 1, counted as one new request of `b` (a phone that read the DM before its first message would list it as accepted, which nothing turns back). For a DM whose request was deleted, a DM message from `b`
   to `a` without `accepted(a, b)` makes the DM a request for `a`. While it is one, `b` may have one `message` bundle in it (a unique row per conversation and
   sender, inserted in the accepting transaction; a second is 403 `request_pending`), at most two
   `control` bundles that are not a retract per generation while the DM is a request or a deleted
   request for `a` (the profile that goes with the message, and one more; a third is 403
-  `request_pending`, which the app holds until the accept; a retract always goes; App Review 1.2,
-  audit A11, 2026-12-20, migration 0050), and may not
+  `request_pending`, which the app holds until the accept; a retract always goes), and may not
   reserve attachments (403 `request_pending`), except one `card_image` per generation for that
-  message's link card, reserved before the message (2026-12-07, §9). `POST …/accept` sets `accepted(a, b)`, ends the
+  message's link card, reserved before the message (§9). `POST …/accept` sets `accepted(a, b)`, ends the
   request and enqueues `request_accepted` to `b`'s devices. `DELETE …/request` sets the state
   `deleted`: `a`'s **envelope** rows for it become `void` (structural rows stay), and a later message
   from `b` is a new request. Each DM request has a `generation`, raised when a new request starts;
@@ -731,11 +722,11 @@ Client rules **[app]**:
   /v1/conversations/{id}` shows the current `generation`. A request its recipient deleted at
   generation 3 or later is not started again: `b`'s next `message` bundles are accepted as
   usual (`b` is not told) and reach none of `a`'s devices, as under a block; `a` writing or
-  accepting ends it (`dmRequestMax`, review M17).
+  accepting ends it (`dmRequestMax`).
 - **[app]** A lost `request_accepted` row must not leave a DM waiting for good. At each connect
   the app reads `GET /v1/conversations/{id}` for up to 20 of its DMs still waiting for an accept
   (newest first, the next 20 at the next connect) and treats the other member's `accepted` as
-  that row: the wait ends, held items go. Since 2026-12-08 the row and the answer carry the
+  that row: the wait ends, held items go. The row and the answer carry the
   accepting device's signed statement ("Accept proofs", below); without one both are the server's
   word, taken only until the cut-over.
   `request` and `deleted` change nothing, so a deleted request or a block shows as before.
@@ -745,7 +736,7 @@ Client rules **[app]**:
   `accepted`). A
   send the server took without `request_pending` never ends a wait by itself: the accept may
   not have come (the request's one message, controls).
-- **Accept proofs (2026-12-08).** `ap` is the accept statement of protocol §10A, signed by the
+- **Accept proofs.** `ap` is the accept statement of protocol §10A, signed by the
   accepting device; `sig` its signature. Both base64url.
   - **[app, acceptor]** `POST …/accept` carries `{"proof": {"ap", "sig"}}` whenever the person
     accepts on this device a DM the other account created (Accept, and the accept a reply with a
@@ -811,14 +802,14 @@ devices as a `block` row.
 push token, opens a stream or reads its queue, and again when its queue lost rows to the 30-day
 expiry, the app calls `GET /v1/blocks`. The answer is the account's list, and the device's own
 copy becomes it: an unblock made on another phone while this one was away holds here too, and a
-returning phone never blocks someone again (review round 2, account minors). `restores` is the
+returning phone never blocks someone again. `restores` is the
 number of restores the database had (operations 7.4, `max(k)` of `restores`, 0 for none). When it
 is above the value this device saved at its last read (or above 0 on a device that never saved
 one), the device instead `PUT`s every account it holds as blocked that the answer lacks: the
 restore lost them, and the device's database is the second copy of its blocks (operations 7.5).
 An answer without `restores` (an older server) is also taken as a restore: the union, as before.
 
-**Friends (2026-12-17, lane friends-from-server).** `GET /v1/friends` (bound) lists the account's
+**Friends.** `GET /v1/friends` (bound) lists the account's
 friends: the other member of each DM in which both members' state is `accepted` and each accepted
 the other (`accepted(a, b)` and `accepted(b, a)`), with an active handle and an account key not
 deleted. A request not answered, a deleted request and a group make nobody a friend; deleting a
@@ -830,8 +821,7 @@ again. A 404 (a server from before) leaves the stored list as it was.
 
 ## 8A. People Nearby
 
-A phone with the Passport's People Nearby open advertises a random 16-byte token over Wi-Fi (Bonjour)
-(docs/research/nearby.md) and publishes `id` = SHA-256(`"plain.nearby.id.v1\0"` ‖ token) with
+A phone with the Passport's People Nearby open advertises a random 16-byte token over Wi-Fi (Bonjour) and publishes `id` = SHA-256(`"plain.nearby.id.v1\0"` ‖ token) with
 `card`: ChaCha20-Poly1305 under SHA-256(`"plain.nearby.card.v1\0"` ‖ token), the id as associated
 data, over `{"name", "handle", "k"}`. The server never sees the token or the card's contents.
 
@@ -839,7 +829,7 @@ data, over `{"name", "handle", "k"}`. The server never sees the token or the car
 |---|---|---|---|
 | `PUT /v1/nearby` | bound | `{"id", "card"}`: 32 bytes, 1 to 512 bytes, base64url | 200 `{"expires_at"}` (10 minutes on). The caller's other tokens stop at once. An id another account holds, or any ended or expired id until it is swept (1 hour after it expired), is 409 `exists`. 60 an hour per account |
 | `POST /v1/nearby/resolve` | bound | `{"ids": [...]}`: 1 to 16 ids | 200 `{"people": [{"id", "account_id", "handle", "card"}]}` for each live id of an active, unbanned account with an active handle, not the caller, and with no block between them either way; other ids are left out. A caller with no live token of its own is 403 `not_allowed` (the app publishes again). 600 ids an hour per account |
-| `POST /v1/nearby/around` | bound | `{"id", "lan"}`: the caller's own live id, and `lan` = the first 16 bytes of SHA-256(`"plain.nearby.lan.v1\0"` ‖ its local subnet, "192.168.1.0/24" or an IPv6 /64), base64url | 200 `{"people": [...]}` in resolve's shape: the other live ids whose phone asked `around` from the same network within 15 s (the same public IPv4 address, or IPv6 /64, and the same `lan`: one carrier address shared by many homes is not one network), of an active, unbanned account with an active handle, never across a block, at most 16, freshest first. The caller's row keeps HMAC-SHA256 of that network under the rate key (`"plain.nearby.network.v1\0"` ‖ address length ‖ address bytes ‖ `lan`) and the time, never the address; a trigger clears both whenever a row is ended or anonymized, whichever build writes it. An id that is not the caller's live one is 403 `not_allowed`. 900 an hour per account. The app asks only on Wi-Fi or a wired network, every 2 s for the view's first minute and every 5 s after (2026-12-07) |
+| `POST /v1/nearby/around` | bound | `{"id", "lan"}`: the caller's own live id, and `lan` = the first 16 bytes of SHA-256(`"plain.nearby.lan.v1\0"` ‖ its local subnet, "192.168.1.0/24" or an IPv6 /64), base64url | 200 `{"people": [...]}` in resolve's shape: the other live ids whose phone asked `around` from the same network within 15 s (the same public IPv4 address, or IPv6 /64, and the same `lan`: one carrier address shared by many homes is not one network), of an active, unbanned account with an active handle, never across a block, at most 16, freshest first. The caller's row keeps HMAC-SHA256 of that network under the rate key (`"plain.nearby.network.v1\0"` ‖ address length ‖ address bytes ‖ `lan`) and the time, never the address; a trigger clears both whenever a row is ended or anonymized, whichever build writes it. An id that is not the caller's live one is 403 `not_allowed`. 900 an hour per account. The app asks only on Wi-Fi or a wired network, every 2 s for the view's first minute and every 5 s after |
 | `DELETE /v1/nearby/{id}` | bound | — | 204: that id ends if it is the caller's (kept, ended, until swept); anyone else's is left alone, with the same 204. Only the one id, so a late end from an earlier session never ends a newer one |
 
 The app checks that the card opens under the heard token and that its handle is the answer's.
@@ -867,12 +857,11 @@ proof of nearness.
 **Reserve.** Checks: member, not a request (403 `request_pending`; one exception below), `size` ≤ 25 MiB for `image`
 and `card_image` and ≤ 100 MiB for `video` (encrypted sizes, protocol §9), and the account's day
 quota, 1 GiB and 200 reservations counted at reserve (429 `quota`), and the service's storage
-budget (2026-12-05): when the bytes the bucket holds (rows whose objects are not gone) plus this
+budget: when the bytes the bucket holds (rows whose objects are not gone) plus this
 size pass `PLAIN_STORAGE_BUDGET_BYTES` (default 50 GiB), 429 `quota` with `retry_after_s` 3600. `upload.headers` are exactly the
-signed ones: `Content-Length` and `x-amz-checksum-sha256`; storage refuses any other body (proof in
-plan §14). The URL names a random, single-use staging key and expires in 5 minutes.
+signed ones: `Content-Length` and `x-amz-checksum-sha256`; storage refuses any other body. The URL names a random, single-use staging key and expires in 5 minutes.
 
-**A request's card picture** (owner, 2026-12-07). In a DM that is, or would be, a request for the
+**A request's card picture**. In a DM that is, or would be, a request for the
 other member, the sender may reserve exactly one `card_image` per request generation (the
 current one while it is a request, else the one its next message starts), and only before that
 generation's one message. Everything else there stays 403 `request_pending`: `image`, `video`, a
@@ -910,7 +899,7 @@ reservation is older than 1 hour (conditionally on the attempt id it read), rele
 and deletes their staging and final objects; and deletes final objects 30 days after
 `finalized_at`, which is set once.
 
-**Clients (2026-12-07, media-send).** Photos reserve as `image`, videos and files as `video`;
+**Clients.** Photos reserve as `image`, videos and files as `video`;
 the server never sees a type or a name. The client seals a file to disk chunk by chunk and uploads
 it from the file, so a 100 MB video is never in memory; each try is sealed under a fresh key and
 reserves again. A transient failure (network, 5xx, 429, `not_uploaded`) retries on
@@ -918,8 +907,7 @@ reserves again. A transient failure (network, 5xx, 429, `not_uploaded`) retries 
 Delivered" with Retry. Downloads stream to a file with the ref's sealed `size` as the limit,
 check the SHA-256 over the whole object before opening a chunk, and refuse the object whole on any
 mismatch.
-The notification extension makes the same two calls for a photo's picture (2026-12-07,
-media-polish): `GET /v1/attachments/{id}` with the shared session token, then the presigned URL,
+The notification extension makes the same two calls for a photo's picture: `GET /v1/attachments/{id}` with the shared session token, then the presigned URL,
 for the first photo of a `media` push up to 4 MiB sealed, with the same checks. The server sees
 one more download, from a device it already pushed to; nothing else changes.
 
@@ -954,7 +942,7 @@ redemption happens in sign-up (auth spec). The wire:
 
 | Method and path | Session | Answer |
 |---|---|---|
-| `POST /v1/invites` (idem) | bound | 200 `{"id", "code", "url", "expires_at"}`. `id`: 16 random bytes, base64url. `code`: 12 Crockford base32 characters, returned only here (the server keeps its hash; the app shows it as `XXXX-XXXX-XXXX`). `url`: `https://plainbrowser.com/join#<code>` (the code in the fragment, which the `/join` page and the app read and no log sees; audit 2026-12-08: it was `/join/<code>`, a path the web host never served). Over the mint limits: 409 `invite_limit` |
+| `POST /v1/invites` (idem) | bound | 200 `{"id", "code", "url", "expires_at"}`. `id`: 16 random bytes, base64url. `code`: 12 Crockford base32 characters, returned only here (the server keeps its hash; the app shows it as `XXXX-XXXX-XXXX`). `url`: `https://plainbrowser.com/join#<code>` (the code in the fragment, which the `/join` page and the app read and no log sees). Over the mint limits: 409 `invite_limit` |
 | `GET /v1/invites` | bound | `{"invites": [{"id", "expires_at", "state"}]}`: this account's codes; `state` `valid`, `used` or `expired` |
 | `DELETE /v1/invites/{id}` | bound, the minter | 204 |
 | `POST /v1/invites/preview`, body `{"code"}` | no session | The code travels in the body, so it is never in a request line or a log. 200 `{"state": "valid" \| "used" \| "expired", "inviter_handle"}` (`inviter_handle` only when valid; a deleted code, or one whose inviter is held or banned, previews as `expired`); 404 `not_found`. Counts against the same per-address redeem attempt limits as a failed redemption (moderation §8), so it is no cheaper oracle than redeeming |
@@ -977,11 +965,11 @@ and item hashes are protocol §12:
 Items carry no opening secret: the sender's signature covers the plaintext (protocol §8, §12).
 A person from People Nearby is reported with `"profile": {"handle": "ana", "name": "Ana"}`: one
 account in `reported_account_ids`, 0 to 10 chosen items, `conversation_id` the nil id when there is
-no conversation, and the `plain.report.v2` manifest (protocol §12; report-gaps, 2026-12-20). A
+no conversation, and the `plain.report.v2` manifest (protocol §12). A
 server from before it refuses such a report (`400 malformed` with no item, `400 bad_signature`
 with one), so the server ships first. A group's new name or photo goes as its own `group_meta`
 envelope (class `control`), like any item. An answer of Plain Team goes as its `team_a` envelope, or
-as a `team_shown` item (protocol §12; team-report, 2026-12-29). The answer to the request is the same
+as a `team_shown` item (protocol §12). The answer to the request is the same
 for every item: a server from before it takes the report and stores it, and its moderation tool
 shows these items as "Could not be verified"; after its update the same stored report shows them.
 `report_id` is the idempotency key (moderation: same hash returns the first answer, other hash 409
@@ -1024,9 +1012,9 @@ as on every route. Every member below is required and no other is accepted (400 
 - Fixture: `docs/messages-fixtures/ai-reports.json` (query cuts, URL cases, bodies and answers),
   read by the Go handler tests and the app's tests.
 
-### 12b. Moderation notices (2026-12-09, branch `mod-notices`)
+### 12b. Moderation notices
 
-The affected person's side of moderation (docs/research/mod-notices-design.md §4, §6, §7). What
+The affected person's side of moderation. What
 Plain did to the person's own comment or account, the rule, and an appeal; and, for a person
 who reported, whether Plain acted. The server records every decision, and the four routes below
 always answer (an older server without them answers 404 `not_found`, and the app shows no
@@ -1157,8 +1145,7 @@ kind `k`:
   shows it as is), `category` `req`, `thread-id` `requests`, no `relevance-score` or
   `target-content-id`; collapse id `r.<ref>`, expiration 7 days. The first attempt is
   `interruption-level` `active` with `sound` `default`, priority 10; a retry is `passive` with no
-  `sound`, priority 5 (owner, 2026-12-28; always passive before, and builds before that date lower
-  a request they can open to passive themselves).
+  `sound`, priority 5 (older builds lower a request they can open to passive themselves).
   `h` = base64url(`nonce(12) || AES-256-GCM(key, nonce, {"a","c","h"}, label)`) with key =
   `HMAC-SHA256(push_secret, label("plain.pushreq.v1"))` and the label `plain.pushreq.v1` as
   additional data; `a` is the asker's account id, `c` the conversation, `h` their handle
@@ -1168,7 +1155,7 @@ Headers: `apns-push-type: alert`, `apns-collapse-id` (`m.<ref>` or `p.<ref>`), `
 for alerts, mentions and filtered pushes; 5 for passive updates), `apns-expiration` (7 days for
 alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
 
-**Countdown pushes** (tier B, §5 "Countdowns"; Apple pages read 2026-12-09, cited in
+**Countdown pushes** (tier B, §5 "Countdowns"; Apple's pages are cited in
 `server/internal/countdowns` and `server/internal/apns`). Nothing in them is user content: `c` is
 the countdown key, `a` the recipient device's opaque `activity_tag`, `o` the origin (`"p"` for
 pushed), `e` the end (server Unix seconds), `z` zero reached (`0` or `1`, always present), and `w`
@@ -1199,7 +1186,7 @@ No `alert` on any channel push. The content state is `{"e": Int, "z": Int, "w": 
 it as a number, never a `Date` (the system decodes with a default `JSONDecoder`). Older clients
 decoding only `{c}` and `{e, z?}` ignore the extra keys `a`, `o`, and `w`.
 
-**A replace moves the card in place** (owner, 2026-12-15). When a sender's new countdown B replaces
+**A replace moves the card in place**. When a sender's new countdown B replaces
 their own running A, the server hands A's channels to B (the channel rows' key, A's targets that
 may hold the card, A's stamp floor + 1), drops A's zero and end jobs, and queues one `update` for B: the cards started for
 A change to B's end and name it in `"k"` (B's key). Every later push of B (`+5`, zero, end) carries
@@ -1271,7 +1258,7 @@ bundle (protocol §14), so the dedup key answers.
 | Other queued bundles | 120 `control` and `self` bundles a minute per account, counted like the message limit (moderation 4.2); typing is separate |
 | DM requests | 1 pending `message` bundle per sender per DM request |
 | Group requests | 5 pending per account from accounts it has not accepted |
-| Pings | 3 a minute and 10 a clock hour per sender per conversation (one message counts once; the minute is checked first and a message it lowers does not count toward the hour); the rest become `normal` (group mentions, 2026-12-09) |
+| Pings | 3 a minute and 10 a clock hour per sender per conversation (one message counts once; the minute is checked first and a message it lowers does not count toward the hour); the rest become `normal` |
 | Countdowns (tier B) | one running per conversation (a sender's own is replaced, anyone else's start is skipped), 2 running with cards per sender, 6 starts an hour per recipient device, 3 extensions, 8,000 live channels; all skip the countdown, never the message (§5 "Countdowns") |
 | Typing | 1 request per 3 s per device per conversation |
 | Handle lookups | 60 an hour per account |
@@ -1309,9 +1296,9 @@ are never sent.
 | `ack-request.json`, `ack-response.json` | Acknowledgement |
 | `events.sse` | Stream bytes: `meta`, two rows, a heartbeat, `read`, `rollover` |
 | `unread.json` | Unread summary, with `last_seq` |
-| `body-media.json`, `body-file.json` | Decrypted bodies (protocol §9): a photo and a video with a caption; a file with its name, type and caption (2026-12-07). Illustrative keys and hashes, not openable |
-| `body-receipt-group.json` | A decrypted group `read` with the reader's position `seq` (protocol §9 `receipt`, 2026-12-09): one `control` bundle to the other members' devices, `notify` none. The server sees the same as for any receipt: no change here |
-| `body-group-name.json`, `body-group-name-again.json`, `body-group-photo.json`, `body-group-photo-removed.json`, `body-group-photo-again.json`, `body-group-photo-wanted.json` | Decrypted `group_meta` bodies (protocol §9): a name; a name said again (`of`); a photo with its ref and `photo_hash`, and no `name`; `no_photo`; a photo said again (`of`, the `seq` of the change it repeats); `want_photo`. Any member sends them (2026-12-09). The server never sees a body: nothing in this document changed for group photos. Illustrative keys and hashes, not openable |
+| `body-media.json`, `body-file.json` | Decrypted bodies (protocol §9): a photo and a video with a caption; a file with its name, type and caption. Illustrative keys and hashes, not openable |
+| `body-receipt-group.json` | A decrypted group `read` with the reader's position `seq` (protocol §9 `receipt`): one `control` bundle to the other members' devices, `notify` none. The server sees the same as for any receipt: no change here |
+| `body-group-name.json`, `body-group-name-again.json`, `body-group-photo.json`, `body-group-photo-removed.json`, `body-group-photo-again.json`, `body-group-photo-wanted.json` | Decrypted `group_meta` bodies (protocol §9): a name; a name said again (`of`); a photo with its ref and `photo_hash`, and no `name`; `no_photo`; a photo said again (`of`, the `seq` of the change it repeats); `want_photo`. Any member sends them. The server never sees a body: nothing in this document changed for group photos. Illustrative keys and hashes, not openable |
 | `attachment-reserve-request.json`, `attachment-reserve-response.json`, `attachment-finalize-response.json`, `attachment-download-response.json` | Attachments |
 | `push-message.json`, `push-fetch-hint.json`, `push-mention.json`, `push-clear.json`, `push-unsend.json` | APNs bodies with their headers under `_headers`. `push-fetch-hint.json` points at `queue-row.json`; the `f` values in the mention and unsend fixtures show shape only (`_note`) |
 | `invite-create-response.json`, `invite-preview.json` | Invites (the create answer with its `id`) |
@@ -1324,7 +1311,7 @@ every signature and opens every `ct` with the vector keys.
 
 ## 16a. Site Comments
 
-One public comment thread per host (`research/site-comments.md` §11), on the same service.
+One public comment thread per host, on the same service.
 Every comment route has a 16 KiB request limit (`413 too_large`). Times are integer Unix
 milliseconds; ids are lowercase UUID strings.
 
@@ -1334,13 +1321,13 @@ milliseconds; ids are lowercase UUID strings.
 | `POST /v1/comments/replies` | none | `host`, `parent_id`, optional `cursor` | `200` `{replies, next?}`: 20, oldest first. `404 not_found` when the parent is not readable |
 | `POST /v1/comments/get` | none | `host`, `ids`: exactly 8 distinct ids | `200` `{comments}`: the readable top-level comments of that host among them |
 | `POST /v1/comments/one` | none | `host`, `id` | `200` `{comment, parent?}` (`parent` for a reply). `404 not_found` when it is gone, hidden or a "Deleted comment" |
-| `POST /v1/comments` | bound | `id` (UUIDv7, the retry key), `host`, optional `parent_id`, optional `reply_to` (an account id), `body`, optional `mentions` (up to 5 `{account_id, s, l, name?}`, ranges in UTF-16 units of the body as sent; `research/comment-mentions-design.md` §1.1) | `201` the comment. A repeat with the same id, account and content answers the stored comment; any other use of the id `409 id_reused`. A used id is answered before the body or host is judged |
+| `POST /v1/comments` | bound | `id` (UUIDv7, the retry key), `host`, optional `parent_id`, optional `reply_to` (an account id), `body`, optional `mentions` (up to 5 `{account_id, s, l, name?}`, ranges in UTF-16 units of the body as sent) | `201` the comment. A repeat with the same id, account and content answers the stored comment; any other use of the id `409 id_reused`. A used id is answered before the body or host is judged |
 | `DELETE /v1/comments/{id}` | bound, the author | | `204`; a repeat `204`; someone else's `403 forbidden` |
-| `DELETE /v1/comments/{id}/mention` | signed in, banned too | none | `204` always: the session's account's mention in that comment is removed if there is one (Remove My Name; `research/comment-mentions-design.md` §1.4). Works in every mode |
-| `GET /v1/comments/mentions` | signed in, banned too | none; optional query `cursor` (the `cursor` of the page before; any other query, or a bad cursor, is `400 malformed`) | `200` `{mentions, cursor, count?}`: up to 50 `{comment_id, host, author_handle, created_at}`, the comments that show this account's name as readers see them now, newest first; `cursor` is null on the last page; `count` (all of them) on the first page only. No body, page or name. Limited as the reads, per account (Your Name in Comments, `research/comment-mentions-design.md` §1.4a) |
+| `DELETE /v1/comments/{id}/mention` | signed in, banned too | none | `204` always: the session's account's mention in that comment is removed if there is one (Remove My Name). Works in every mode |
+| `GET /v1/comments/mentions` | signed in, banned too | none; optional query `cursor` (the `cursor` of the page before; any other query, or a bad cursor, is `400 malformed`) | `200` `{mentions, cursor, count?}`: up to 50 `{comment_id, host, author_handle, created_at}`, the comments that show this account's name as readers see them now, newest first; `cursor` is null on the last page; `count` (all of them) on the first page only. No body, page or name. Limited as the reads, per account (Your Name in Comments) |
 | `GET /v1/comments/{id}/mine` | signed in, banned too | none | `200` `{present}`: true while the comment is this account's, not deleted and still has its words; false otherwise, someone else's comment included (§2.2 step 5: settles a Delete whose answer was lost) |
 | `PUT` / `DELETE /v1/comments/{id}/like` | bound | | `200` `{like_count, liked}`; repeats change nothing |
-| `GET /v1/comments/liked` | bound | none; optional query `cursor` (the `next` of the page before; any other query is `400 malformed`) | `200` `{liked, next?}`: `liked` is up to 1,000 comment ids (top-level and replies) this account likes, newest like first; only comments still `visible`. `next` is absent on the last page. It names no host, so the read routes stay without an account (2026-12-08: likes follow the account, not the phone) |
+| `GET /v1/comments/liked` | bound | none; optional query `cursor` (the `next` of the page before; any other query is `400 malformed`) | `200` `{liked, next?}`: `liked` is up to 1,000 comment ids (top-level and replies) this account likes, newest like first; only comments still `visible`. `next` is absent on the last page. It names no host, so the read routes stay without an account (likes follow the account, not the phone) |
 | `POST /v1/comments/{id}/report` | bound | `report_id` (UUIDv7), `category` (1 to 5), optional `note` | `202` `{report_id, status: "received"}`; a repeat for the same comment answers the first report's id |
 
 - **A comment:** `id`, `author` {`account_id`, `handle`}, `parent_id` (replies), `reply_to_handle`
@@ -1354,10 +1341,9 @@ milliseconds; ids are lowercase UUID strings.
   with one is answered as one without. They are limited to 120 a minute per source address, in
   process memory. `replies`, `get` and `one` answer `403 comments_off` when the thread is off,
   opted out or globally off; `read` alone names the mode.
-- **The host** is the thread key (`research/site-comments.md` §4), always in the body. A value
-  the key steps would change or refuse is `400 bad_host`, and so is any host with a `%` (an
-  escape is refused, never decoded; 2026-12-08). Vectors: `comment-hosts.json`.
-- **Host mapping (pinned 2026-12-08).** A key is always ASCII; the mapping below runs only when a
+- **The host** is the thread key, always in the body. A value
+  the key steps would change or refuse is `400 bad_host`, and so is any host with a `%` (an escape is refused, never decoded). Vectors: `comment-hosts.json`.
+- **Host mapping.** A key is always ASCII; the mapping below runs only when a
   host has a character outside ASCII (a link typed in a comment, a host handed over as Unicode).
   It is the URL Standard's *domain to ASCII* with `beStrict` false: UTS #46 ToASCII,
   nontransitional (`ß`, `ς`, ZWJ and ZWNJ are kept, never mapped to `ss`, `σ` or nothing),
@@ -1372,7 +1358,7 @@ milliseconds; ids are lowercase UUID strings.
   ZWJ/ZWNJ (refused outside their context, kept after a virama), full-width letters and dots,
   ignored characters (soft hyphen, zero width space, byte order mark), combining marks, mixed case,
   trailing dots and bidi labels. The server accepts every `xn--` label it accepted before as well
-  (the set of accepted keys never shrinks), and since 2026-12-08 the app's key steps do too, so
+  (the set of accepted keys never shrinks), and the app's key steps do too, so
   both key the same names; `ascii` stays the browser's mapping (`null` for such a label).
 - **The cursor** is opaque: the app sends back the `next` it was given.
 - **The author tag** is the first 4 bytes of SHA-256(`"plain-comment-author-v1"` ‖ the host ‖
@@ -1402,7 +1388,7 @@ Fixtures: `comment-hosts.json`, `comment-links.json`, `comment-index.json`,
 
 ## 16b. Site claims
 
-A site's owner proves a host by a DNS record (`research/site-claim-design.md` §5.3, §9). Every
+A site's owner proves a host by a DNS record. Every
 route needs a bound session, answers only about the caller's own claims, and names no other
 account. The host travels in the body.
 
@@ -1460,20 +1446,3 @@ No answer says who manages a site.
   separately: exactly one queue row per recipient device per accepted bundle; exactly one
   notification job per eligible row, durable across crashes; at most one sound per reservation
   (notifications spec §5). An alert's arrival is asserted only when APNs delivers it.
-
-## 18. Open questions for the owner
-
-None.
-
-## 19. Review history
-
-| Round | Date | Blocking | Polish | What changed |
-|---|---|---|---|---|
-| Set 1 to 4 | 2026-12-04 | 23, 19, 10, 6 | 2, 3, 3, 3 | Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. Round 8, the last, found 2 (an own edit or reaction applies from its self copy once, only while its outbox item exists; a handoff import discards a record whose message was deleted after its self copy came; storage S6.18, S6.21). **Those two fixes were not reviewed again.** Here: the recheck of session and device under the locks (§3); enrollment may remove devices and may move a bound session (§3, §4); "device signed out" for every session end; `list: null` before a first identity; `send_banned` reserved; `membership_stale` and 404 for a server that is behind; `seq` may jump; `void` for a deleted sender's rows; `last_seq` in the unread summary; blocks re-sent after enrollment; invites by `id`; attachment holds follow storage; download answers name URL and object expiry apart; a limit on `control` and `self` bundles; `id_reused` treated as sent |
-| Spec change | 2026-12-04 | — | — | Server lane `msg-server-2`, from building the event stream and typing (§6 server rules 5 and 6, §10): a cursor above `head` is 400 `ack_ahead`; 503 with `Retry-After` when a process is full or stopping, and `rollover` on shutdown; `meta` again when `expired_through` or `retired_prekeys` change; typing's `notify` optional, its check and fan-out one transaction. Also written down from the first server lane's choices, where the specs were silent: an invalid commit is 400 `malformed` (§5); a device that removes itself loses its session at once (§4) |
-| Spec change | 2026-12-04 | — | — | Server lane `msg-server-2`, milestone 5: the invite preview is served as `POST /v1/invites/preview` with body `{"code"}` (the earlier lane's choice, kept: a code never appears in a URL or a request log), not `GET /v1/invites/{code}/preview`; a deleted code previews as `expired`. A busy group counts only messages that count (notify `normal` or `ping`), so reactions never make a group busy. `/support` exists only when `PLAIN_SUPPORT_EMAIL` is a plain address. A conversation created after a restore starts its `seq` at the restore floor (k × 2^40). |
-| Selfcopy | 2026-12-04 | focused 4, 3, 2, 2; set 6, 4, 3, 2 | — | Selfcopy lane (storage §6 "Own actions, self copies and deletion", and its Review history). Here only client rule 8 in §6: the sending device's own `self` row is processed like any row, in either order with the POST answer. No wire bytes, fixtures or vectors changed |
-| 1 | 2026-12-04 | 21 | 2 | Authorization matrix; one global lock order with account-row share locks for audience checks and retries on deadlock; moderation's `account_guard` serializes request and rate limits; commits deduplicated by hash before freshness; `Idempotency-Key` on creating endpoints; bootstrap from the first `commit` row (protocol §10); structural rows exempt from blocks; DM and group request lifecycles with limits; `conversation_state`, `request_accepted`, `block` and `void` rows; server-visible `retract_seq` and `unread_items` for recounting; a monotonic `account_read`; one-snapshot queue pages, `meta` events and the processed-row rule; stream generations; attachment failures never block acknowledgement; a finalize state machine; `group_meta` optional with a creation photo sequence; a `sync` kind for deletion, mark unread and preferences (protocol §9); per-endpoint size limits; the NSE's single-row fetch for unsend and fetch hints; fixtures fixed; push members per kind; delivery guarantees stated separately. Also aligned with the auth and moderation lanes: flat error body, `retry_after_s`, unbound sessions and enrollment, sign-out and deletion in auth, invites and reports in moderation's terms |
-| 2 | 2026-12-04 | 14 | 2 | Enrollment retries replay the stored answer to the newly bound session; idempotency keys hash method, path and body and commit with their effect; commit dedup binds its companion bundle; a commit and its bundle take one lock set; enrollment re-reads conversations under the identity lock; recipients' `account_guard` rows lock for group-request limits, and create runs add's checks; DM request generations; blocks serialize with sends through `account_identity` locks, push workers re-check on claim, typing dropped; one counting predicate (the notifications precedence table) per account; expiry deletes only a contiguous prefix; chain recovery after gaps (protocol §10 rule 4); `replaced` never reconnects on a timer; fenced finalize attempts; the NSE's clear-push branch (protocol §8); push fixtures and optional `relevance-score` fixed. Plan §14's delivery proof and the UX plan's "2 new" sentence corrected |
-| 3 | 2026-12-04 | 4 | 0 | Idempotency stores only 2xx and final refusals, with rules for when to use a fresh key; request deletion requires state `request` and the current generation, which state rows carry; gap recovery also runs from an envelope (protocol §10 rule 4); typing targets must be current members' current devices. The brief's three-round limit was reached; these fixes had no fourth review |
-| Accept proofs | 2026-12-08 | design 5; code 10, 6, 2, 3, 3, 4, 3 on the first build; 3, 1, 0 on the simplified one | 1; 1, 2, 3, 0, 2, 1, 1; 0, 0, 1 | Lane `provable-accept` (protocol §10A; §5, §6, §8 here). `POST …/accept` takes an optional `proof` and answers 200 `{"proof": true}` when it stores one; `request_accepted` and the members of `GET /v1/conversations/{id}` carry it. The first build did not converge in seven code rounds and was simplified (`decisions.md`: no sweep, one gate, one kind of evidence, no Accept finished at a connect). Rounds 8 to 10 on the simplified build: all blocking findings fixed, round 10 clean. Fixture `accept-proof.json` |

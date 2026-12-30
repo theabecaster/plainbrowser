@@ -1,16 +1,11 @@
 # Messages: moderation
 
-Status: spec, draft 2 (2026-12-04). Plan section 13, item 5. Draft 1 failed three review rounds
-by adding machinery; this draft cuts phase 1 to what a private alpha of invited friends needs
-and moves the rest to section 14, gated on the first public build.
-
 ## 1. Purpose
 
-Turn the plan's safety section (`docs/research/messages.md` section 10) into exact rules for
-phase 1: what users may not do, the server limits, block, report, the owner's review by hand,
+Exact rules: what users may not do, the server limits, block, report, the owner's review by hand,
 the ban, the invite gate, retention, and what App Store guideline 1.2 needs.
 
-Principles, all from the plan:
+Principles:
 
 - Messages are end-to-end encrypted. Plain does not scan messages, on the server or the phone.
 - Moderation is report-based. Plain sees a message only when a member reports it, and only the
@@ -27,15 +22,6 @@ Principles, all from the plan:
 | Auth (`messages-auth.md`) | Wins on auth matters. Ban tombstone tags and their bytes (§6.3), restricted sessions for a banned account (§7.3), invite redemption and its locks (§6.3, §6.6), Delete Account writing the pending case (§8), the `/ops/` passkey sign-in (§5.6, used from phase 2 only: phase 1 serves no `/ops/` route) |
 | Operations (`messages-operations.md`) | The `plain-server` command and how the owner runs it (9.5), the `banned/` deletion-list objects that make a ban survive a restore (6), the retention job, the owner push |
 | Storage (`messages-storage.md` D6) | The app keeps each received message's evidence for 30 days, so a report can carry messages up to 30 days old. The server sets no age rule of its own |
-
-### Deviations from the plan
-
-| Plan says | This spec | Reason |
-|---|---|---|
-| Phase 1: the owner gets each report by email | A push "New report" to the owner's own Plain, and the evidence read with a command on the server (section 6) | Email needs a mail provider, DNS and a secret, and would carry message text outside the server. The server already speaks APNs |
-| Sanctions (warning, 7-day send ban, account ban) in phase 2 | The account ban alone in phase 1; the rest stays in phase 2 | Removing a person from the alpha must be possible from the first report. Auth already defines the banned state |
-
-Both are lead decisions of 2026-12-04, written into plan sections 3 and 10; the owner may revisit.
 
 ## 3. What is not allowed
 
@@ -74,8 +60,7 @@ Site Comments adds two rules to the terms, for public comments only: "10. **Othe
 copying long passages of articles or other people's work." and "11. **Explicit content in
 public.** No sexual content, nudity or graphic violence." (`docs/terms.md`). Their report
 categories are 5 and 3. `comments remove --rule` and `ban --rule` take 1 to 11; a ban that rests
-on a Messages report (`--report`) takes 1 to 9 only, since 10 and 11 are Site Comments rules
-(2026-12-09). The app's ban notice names rules 1 to 9 and says "Plain's rules" for 10 and 11.
+on a Messages report (`--report`) takes 1 to 9 only, since 10 and 11 are Site Comments rules. The app's ban notice names rules 1 to 9 and says "Plain's rules" for 10 and 11.
 
 ## 4. Limits on the server
 
@@ -97,13 +82,12 @@ on a Messages report (`--report`) takes 1 to 9 only, since 10 and 11 are Site Co
 Limits the wire spec owns stay there: one pending message per DM request, 5 pending group
 requests per account, pings, typing, attachment quota, 32 members, 5 devices. A DM request its
 recipient deleted 3 times is not started again: the sender's later messages reach none of the
-recipient's devices, as a block's do, and the sender is not told (wire §8, review M17,
-2026-12-05). The same holds for group requests (review round 2): once an account deleted 3 group
+recipient's devices, as a block's do, and the sender is not told (wire §8). The same holds for group requests: once an account deleted 3 group
 requests from one account (each a leave while still a request, counted in `group_declines`), that
 account's group create or add naming it answers `403 not_allowed`, as a block does ("Couldn't add
 @ana."). Accepting that account (writing to it first, or Accept) ends it.
 
-Site Comments' limits ("new" is under 7 days; `research/site-comments.md` §10):
+Site Comments' limits ("new" is under 7 days):
 
 | Limit | New | Older | Window |
 |---|---|---|---|
@@ -151,7 +135,7 @@ after a database restore.
 
 ### 5.1 What a report contains
 
-Sent by the reporter's device after the reporter sees the preview (UX plan: "These messages are
+Sent by the reporter's device after the reporter sees the preview ("These messages are
 sent to Plain."). The request is the wire spec's §12; the signed manifest is protocol §12.
 
 | Field | Rule |
@@ -161,8 +145,8 @@ sent to Plain."). The request is the wire spec's §12; the signed manifest is pr
 | `category` | 1 to 5 (section 3) |
 | `note` | Optional. At most 280 Unicode scalar values and 1,120 UTF-8 bytes. **Normalized** means: no character that 6.3's output rule escapes, and no Unicode white space at either end; no other change (no Unicode normalization form). The device normalizes before it signs. The server refuses (`400 malformed`) a note that is not normalized or whose UTF-8 bytes do not hash to the manifest's `note_hash` |
 | `reported_account_ids` | 1 to 5 accounts, sorted, unique, none the reporter; exactly 1 with a `profile` |
-| `profile` | Optional (report-gaps, 2026-12-20): a person as their People Nearby row showed them, `{handle, name}`. `handle` is of the handle rules' shape (3 to 20 characters, lowercase); `name` is at most 64 scalar values, empty when the row showed none. Nearby shows no photo, so none is sent. Signed under the `plain.report.v2` manifest (protocol §12). It is the reporter's word: the server checks only the handle (6.3) |
-| items with role `chosen` | 1 to 10 (0 to 10 with a `profile`). An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12). Someone's reaction is sent as its own `reaction` envelope (class `message`), kept on the device 30 days like a message's (ugc-report-block, 2026-12-20). A group's new name or photo is sent as its own `group_meta` envelope (class `control`), kept on its line 30 days; only a change (no `of`, no `want_photo`), whose `commit` is its own `membership_hash` (report-gaps, 2026-12-20). An answer of Plain Team is sent as its own `team_a` envelope (class `control`), kept beside it in the help log for 30 days; an answer the app wrote on the phone, or one with no envelope kept, is sent as a `team_shown` item: what the app showed, signed by the reporter's own device (protocol §12; team-report, 2026-12-29) |
+| `profile` | Optional: a person as their People Nearby row showed them, `{handle, name}`. `handle` is of the handle rules' shape (3 to 20 characters, lowercase); `name` is at most 64 scalar values, empty when the row showed none. Nearby shows no photo, so none is sent. Signed under the `plain.report.v2` manifest (protocol §12). It is the reporter's word: the server checks only the handle (6.3) |
+| items with role `chosen` | 1 to 10 (0 to 10 with a `profile`). An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12). Someone's reaction is sent as its own `reaction` envelope (class `message`), kept on the device 30 days like a message's. A group's new name or photo is sent as its own `group_meta` envelope (class `control`), kept on its line 30 days; only a change (no `of`, no `want_photo`), whose `commit` is its own `membership_hash`. An answer of Plain Team is sent as its own `team_a` envelope (class `control`), kept beside it in the help log for 30 days; an answer the app wrote on the phone, or one with no envelope kept, is sent as a `team_shown` item: what the app showed, signed by the reporter's own device (protocol §12) |
 | items with role `context` | 0 to 40: the app offers up to 20 messages around each chosen one |
 | all items | At most 50, each at most 64 KiB (`H`, body and signature together), the request at most 2 MiB (wire) |
 | `created_at`, `manifest_sig` | Protocol §12 |
@@ -193,7 +177,7 @@ In order; the first failure answers and stores nothing.
 4. The daily limit (4.1): else `429 rate_limited`. The app says "You can send more reports
    tomorrow. You can still block." A report the reporter sent from the sheet is then not kept
    (it would go later, unseen); a queued report sent by itself waits for `retry_after_s`. A
-   Block asked with the report still happens (2026-12-05).
+   Block asked with the report still happens.
 5. Insert the report (`state = open`) with the request as received, and commit. Answer `202
    {"report_id", "status": "received"}`. `status` is always `received`; phase 1 has no later
    status for the reporter.
@@ -203,7 +187,7 @@ The server does not verify items at receipt and tells the reported accounts noth
 unverified report costs at most 2 MiB; 10 a day per account and `max_accounts` bound the total
 (section 13).
 
-### 5.5 The automatic hold (Site Comments, 2026-12-09)
+### 5.5 The automatic hold (Site Comments)
 
 A report never hides anything alone. Several do: once 3 counted accounts have an open report of
 a visible comment, the server holds it (`held`: hidden from everyone, its sub-thread too,
@@ -241,7 +225,7 @@ its reports with `no_action`) or removes it. Nothing else is automatic: no ban, 
   app, `docs/moderation-cli.md`) every day; that routine, not the push or the email, is what the
   response target of section 10 rests on.
 
-### 6.1a Email alerts and the daily digest (2026-12-09)
+### 6.1a Email alerts and the daily digest
 
 Optional: only when `PLAIN_REPORT_ALERT_EMAIL` is set. Unset, nothing is mailed and the start
 logs one line saying so. Code: `server/internal/reportalerts`; values: `config.DefaultReportAlerts`.
@@ -290,7 +274,7 @@ database (operations 9.5) writes nothing anywhere.
 | `away <RFC 3339 time>\|off`, `gate off` | 7.4, section 8 |
 | `moderators add\|remove <@handle>` | 6.1 |
 
-Site Comments' commands (`research/site-comments.md` §10), each writing `ops_log` with the
+Site Comments' commands, each writing `ops_log` with the
 comment id or the host, never a comment's text:
 
 | Command | Does |
@@ -303,7 +287,7 @@ comment id or the host, never a comment's text:
 | `comments restore <id>` | `held` to `visible` only; closes its reports with `no_action` |
 | `ban … --comment-report <id>` | 7.1 with a comment report as the evidence: the reported comment's author must be the account |
 | `comments host <host> open\|slow\|off [--reason <text>]` | The per-host switch |
-| `claims list [--host <host>] [--account <@handle>]`, `claims show <host>` | Site claims and their log (`research/site-claim-design.md` §2.7) |
+| `claims list [--host <host>] [--account <@handle>]`, `claims show <host>` | Site claims and their log |
 | `claims revoke <host> --note <text>`, `claims revoke --account <@handle> --note <text>` | Ends the claim that holds the host, or every live claim of the account, and bars that account from those hosts |
 | `claims deny <host> add\|remove [--exact yes] --note <text>` | Hosts nobody may claim, with every host under them unless exact; `add` ends the claims it covers. The `ops_log` row of a claims command loses the account at Delete Account, as a comment row does |
 | `comments optout <host> add\|remove [--note <text>]` | The global list of sites whose owners asked for Site Comments off |
@@ -329,12 +313,11 @@ Only what the reporter's device sent, plus facts the server already holds.
   history, `recipient_account` is the reporter, and `conversation_id` is the report's.
   Verification runs each time the report is shown, from the stored request and the list
   history; nothing about it is stored.
-- A reaction prints "Reaction: " and its emoji (ugc-report-block, 2026-12-20).
+- A reaction prints "Reaction: " and its emoji.
 - A group's new name prints "Group name: " and the name ("Group name removed" when cleared); a
   new photo prints "Attachment (not shown): group photo" ("Group photo removed" when removed); the
-  picture is never fetched (report-gaps, 2026-12-20).
-- An answer of Plain Team prints "AI answer: " or "Automatic answer: " and its text (team-report,
-  2026-12-29). The account's AI choice travels in the same kind of body and never verifies as an item.
+  picture is never fetched.
+- An answer of Plain Team prints "AI answer: " or "Automatic answer: " and its text. The account's AI choice travels in the same kind of body and never verifies as an item.
 - **What the app showed as Plain Team's answer** (`team_shown`, protocol §12) is the reporter's
   word, never proof. It prints with "Not proven" in the sender's place, then "What the reporter's
   app showed as Plain Team's answer (not proven)", then the answer as above. It prints only when the
@@ -348,8 +331,7 @@ Only what the reporter's device sent, plus facts the server already holds.
   supports a ban (7.1 needs a verified item); an impersonating handle is banned with `--reason`.
 - A card prints its text fields (platform, author, caption, address) as text. An attachment
   prints "Attachment (not shown)" with its kind. A `file` prints "Attachment (not shown): file"
-  with its type, then its name and caption as text (audit 2026-12-08: a file once never
-  verified). Nothing is fetched from the bucket or the web.
+  with its type, then its name and caption as text . Nothing is fetched from the bucket or the web.
 - Output safety: every C0 and C1 control character, every bidi control (U+061C, U+200E, U+200F,
   U+202A to U+202E, U+2066 to U+2069) and U+FEFF prints as `\u{XXXX}`. The command writes no
   file.
@@ -382,7 +364,7 @@ Phase 1 has one sanction: the account ban. It is permanent until lifted (7.6).
   account. Otherwise the command refuses and changes nothing; or
 - `--reason account|comments`: no report. For what the owner sees first-hand (ban evasion, an
   impersonating handle: `account`; comments the owner read: `comments`). A code, never text: it
-  is the decision's basis, as the notice says it, and `ops_log` keeps no words (2026-12-11). A
+  is the decision's basis, as the notice says it, and `ops_log` keeps no words. A
   note of the owner's own stays on the owner's machine.
 
 The account may already be deleted (7.5): then the command needs `--report` and the account
@@ -456,7 +438,7 @@ names the rule, not the report. In a three-person group the reporter is easy to 
   Passport (what the Messages chip opens for an account without a usable session); Sign Out and
   Delete Account there work as on the signed-in Passport, Delete behind its fresh sign-in. The
   support address is `/support` on the web host of the build's own server: Plain Dev's is
-  `dev.plainbrowser.com`, TestFlight's `plainbrowser.com` (review M16, 2026-12-05).
+  `dev.plainbrowser.com`, TestFlight's `plainbrowser.com`.
 - **Away switch.** `plain-server away <time>` sets `settings.away_until`; `away off` clears
   it. While `now < away_until`, invite redemption answers `invite_required` (auth §6.3). It
   changes nothing else. The setting row is auth's lock 2 (§6.6): the command takes it `FOR
@@ -504,7 +486,7 @@ Accepted limits, stated plainly:
 Appeals are made in the app (below); the support address takes questions, and each notice names it. The owner answers within 14 days and re-reads the
 report once if it still exists (section 9); otherwise decides on `ops_log` and says so.
 
-**In the app (branch `mod-notices`, 2026-12-09; docs/research/mod-notices-design.md).** Every
+**In the app.** Every
 hold, automatic hold, removal and ban records a **decision** (`mod_events`, migration `0032`) in
 the same transaction as the action; so does every restore and
 unban (the decision is reversed). The person sees their decisions in the Passport under Notices
@@ -544,7 +526,7 @@ banned account and every tombstone whose account id has no `banned/` object.
 
 ## 8. The private-alpha invite gate
 
-**Off (owner, 2026-12-05).** Anyone can sign up: migration `0012` sets `invite_gate = off` in
+**Off.** Anyone can sign up: migration `0012` sets `invite_gate = off` in
 every environment, and the app has no invite step or code minting; Invite a Friend shares the
 `/get` link. The rules below apply only if the owner turns the gate back on. `max_accounts`
 still caps accounts, and the away switch (7.4) is dormant while the gate is off.
@@ -561,9 +543,9 @@ are the numbers and the policy they use.
 | Refused to mint or redeem | An inviter with `invite_hold`, a banned inviter |
 | Attempt limit | 5 failed codes an hour per Apple subject in sign-up, 20 an hour per source address; after 500 failures in a UTC day every redeem attempt is delayed 2 seconds until that day ends. The wire's invite preview counts as an attempt (wire §11) |
 | Linkage | Each account records its inviter (`invited_by`) |
-| Cap | `max_accounts`, default 200 (production 5,000 from 2026-12-09). Auth's one-row counter enforces it under lock |
+| Cap | `max_accounts`, default 200 (production 5,000). Auth's one-row counter enforces it under lock |
 | Away | 7.4 |
-| Lifting | Lifted 2026-12-05 by the owner (migration `0012`, every environment). Turning it back on: `UPDATE settings SET invite_gate = true` |
+| Lifting | Lifted in every environment (migration `0012`). Turning it back on: `UPDATE settings SET invite_gate = true` |
 
 ## 9. Retention
 
@@ -590,8 +572,7 @@ shows every held report, open or closed, so a hold is seen daily.
 report. (1) Do not copy the report's text out of the terminal, and do not fetch any attachment.
 (2) `reports hold <id> on`. (3) `ban` the account with rule 1. (4) The same day, the escalation
 contact files a report with NCMEC's CyberTipline, the US channel for online services that learn of
-apparent child sexual abuse material. During the alpha the escalation contact is the owner
-(owner decision, 2026-12-04). (5) Leave the report on hold until a lawyer says to release it. The lawyer's
+apparent child sexual abuse material. During the alpha the escalation contact is the owner. (5) Leave the report on hold until a lawyer says to release it. The lawyer's
 read replaces this procedure before the first public build (section 14).
 
 ## 10. Response time
@@ -599,7 +580,7 @@ read replaces this procedure before the first public build (section 14).
 | Event | Target |
 |---|---|
 | Receipt to the reporter | At once (`202`) |
-| Every report | The owner reads it and closes it, with or without a ban, within 24 hours of receipt (plan) |
+| Every report | The owner reads it and closes it, with or without a ban, within 24 hours of receipt |
 | Appeals | 14 days |
 
 One person keeps this: the push, the email alert and digest when an address is set (6.1a), and
@@ -613,7 +594,7 @@ first public build (section 14).
 
 | Requirement | How Plain meets it | Phase |
 |---|---|---|
-| A method for filtering objectionable material | Requests (one message until accepted; a link card in it may carry its picture, owner 2026-12-07), the limits of section 4, and from phase 2 Apple's Sensitive Content Analysis for images. Plain does not scan encrypted content; the review notes say so | 1 (requests, limits), 2 (images) |
+| A method for filtering objectionable material | Requests (one message until accepted; a link card in it may carry its picture), the limits of section 4, and from phase 2 Apple's Sensitive Content Analysis for images. Plain does not scan encrypted content; the review notes say so | 1 (requests, limits), 2 (images) |
 | A way to report offensive content with a timely response | In-app Report (section 5); 24 hours (section 10); a push, an optional email alert and digest (6.1a); several reports hold a comment until a person looks (5.5) | 1 |
 | The ability to block abusive users | Block (4.3) | 1 |
 | Published contact information | The support address on `plainbrowser.com/support` (also the App Store Connect support URL), shown on the ban notice | 1 |
@@ -648,9 +629,8 @@ first public build (section 14).
 
 ## 14. Before the first public build
 
-None of this is built in phase 1. Each item is a condition for lifting the invite gate (plan
-phase 2), next to the plan's own gates (the external crypto review and the lawyer's read).
-Each gets its own spec text and Codex review then.
+None of this is built in phase 1. Each item is a condition for lifting the invite gate for good,
+next to an external crypto review and a lawyer's read.
 
 | Item | Why it can wait for the alpha |
 |---|---|
@@ -660,9 +640,9 @@ Each gets its own spec text and Codex review then.
 | Viewing reported images and video: evidence copies that outlive the attachment's 30 days, a safe viewer | Phase 1 sends no photos or videos; only card images exist |
 | Sensitive Content Analysis on the device | Comes with photos, phase 2 |
 | Automatic protection: holds on accounts reported by several people, flood triage, per-reporter quality | The account cap and the inviter chain bound abuse in the alpha |
-| Forced rename | The owner bans an impersonating handle with `--reason`. Profile reports from People Nearby and group-name and group-photo reports exist since report-gaps (2026-12-20); a profile is the reporter's word and supports no ban |
+| Forced rename | The owner bans an impersonating handle with `--reason`. Profile reports from People Nearby and group-name and group-photo reports exist since report-gaps; a profile is the reporter's word and supports no ban |
 | Stopping a replacement account made during a pending case | By hand through the inviter (7.5) |
-| The final child-safety procedure, NCMEC reporting, DSA contact point, UK risk assessment | The lawyer's read (plan section 10); the alpha procedure of section 9 holds until then |
+| The final child-safety procedure, NCMEC reporting, DSA contact point, UK risk assessment | The lawyer's read; the alpha procedure of section 9 holds until then |
 | The demo account for App Review, the age-rating answers | Needed only for review |
 | Reports and review decisions surviving a database restore | Section 15 |
 
@@ -730,52 +710,3 @@ Go tests with the fake clock and a local Postgres; two-worker tests for every ra
   after close.
 - **Retention**: day 90 exactly; a hold skips; release keeps 7 more days.
 - **Invite numbers**: with auth's tests I1 and I3.
-
-## Text the plan and the privacy text must gain
-
-- Reports reach the owner by a push, and are read on the server; no email.
-- A ban record (tombstone tags, rule, date) outlives Delete Account; so does a pending case
-  while its reports last.
-- Reports are text only in the alpha.
-
-## Open questions for the owner
-
-1. **The escalation contact for child-safety reports** (section 9). **Answered (owner,
-   2026-12-04):** the owner, for the alpha. A lawyer is named before the first public build.
-2. **A second moderator before the first public build** (section 14). Nothing in the alpha
-   needs this.
-
-## Review history
-
-Draft 2 (this text):
-
-- Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. Round 8, the last, found 2 (an own edit or reaction applies from its self copy once, only while its outbox item exists; a handoff import discards a record whose message was deleted after its self copy came; storage S6.18, S6.21). **Those two fixes were not reviewed again.** Here: a limit on `control` and `self` bundles (4.1); reports of edited messages carry the edit envelopes (5.1, 6.3); the "Report waiting" push has a job (6.1). The round-3 fixes of this spec's own review were covered by these rounds.
-
-- 2026-12-04, round 3 (Codex, 3 blocking, 2 polish; the last round allowed). All three were
-  narrowings and are fixed in text, **not re-reviewed**: a ban of a deleted account needs its
-  pending case, answers "already banned" on a rerun, and refuses otherwise (7.1); the
-  verification promise holds only if the sender's list history still existed when the report
-  arrived (6.3); the owner push carries the ordinary unread badge (6.1). Polish: an unanswered
-  bucket call; the storage figure is an estimate. Nothing is left open in this spec beyond
-  section 15 and the two owner questions.
-- 2026-12-04, round 2 (Codex, 5 blocking, 1 polish). Fixed: a ban increments `auth_version`;
-  reports and the removal of a pending case are ordered by a lock on the pending-case row, and
-  only the daily job or a ban removes one; no inviter hold for a ban after deletion (stated,
-  with a manual `invite hold`); verification promised for reported accounts only, context may
-  stop verifying; `status` lists tombstones without an object, and `unban` works for deleted
-  accounts. Polish: `--database` runs write no `ops_log`.
-- 2026-12-04, round 1 (Codex, 7 blocking, 3 polish). Fixed, mostly by narrowing: a restore
-  now makes the banned set equal to the `banned/` objects, so an unban is not lost; the ban is
-  one transaction that computes tags under the account lock and writes its object before the
-  commit; a report takes share locks on the accounts it names, so it is ordered against their
-  deletion; a pending case lives exactly while an open report names its account (no expiry of
-  its own); `reports list` shows open or held reports; list history is kept while a report
-  names the account; the handle promise for an account banned after deletion is narrowed to
-  auth's 30 days. Polish: note normalization defined, "deleted messages" wording, the
-  parallel-send test.
-
-Draft 1, by the previous author of this lane, did not converge: three Codex rounds on
-2026-12-04 found 14, 13 and 12 blocking findings. Each round's fixes added mechanism (a review
-page with three database roles, incidents with revisions, a hold state machine, evidence
-copies, covered hours, flood triage), and each addition drew new findings. Draft 2 removes
-those from phase 1 (section 14) instead of fixing them.

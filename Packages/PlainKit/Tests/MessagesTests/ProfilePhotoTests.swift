@@ -8,15 +8,13 @@ import Testing
 import UniformTypeIdentifiers
 
 /// Profile photos between friends (protocol §9 `profile`, docs/decisions.md "Messages: profile
-/// photos"): sealed attachments the server can't read, kept by friends, sent again to new members
-/// and new phones, and outliving the server's 30 days.
+/// photos").
 @Suite(.serialized) struct ProfilePhotoTests {
     let server = FakeServer()
     let clock = TestClock()
     static let base = URL(string: "https://fake.invalid")!
     let root = FileManager.default.temporaryDirectory.appending(path: "plain-photo-tests-\(UUID().uuidString)")
 
-    /// A JPEG of one color, the stored size.
     static func photo(red: CGFloat, green: CGFloat = 0.4, blue: CGFloat = 0.2) -> Data {
         let side = 320
         let context = CGContext(
@@ -57,7 +55,7 @@ import UniformTypeIdentifiers
         return d
     }
 
-    /// Another phone of the account (the account key came through iCloud Keychain), online.
+    /// The account key came through iCloud Keychain.
     private func phone(of first: TestDevice, name: String) async throws -> TestDevice {
         let secrets = InMemorySecretStore()
         let account = try #require(ID16(uuidString: await first.accountID))
@@ -74,7 +72,6 @@ import UniformTypeIdentifiers
         return try await a.engine.openConversation(withAccount: friend.id)
     }
 
-    /// The photo `d` shows for `account`, as bytes.
     private func photo(_ d: TestDevice, of account: String) async -> Data? {
         guard let file = await d.probe.photos[account] else { return nil }
         return try? Data(contentsOf: file.url)
@@ -93,8 +90,6 @@ import UniformTypeIdentifiers
         try? FileManager.default.removeItem(at: root)
     }
 
-    /// A photo set on Ana's phone shows on Ben's phone and on Ben's second phone, which came
-    /// later; Ana's own second phone shows it too. The server only ever holds ciphertext.
     @Test func aPhotoReachesFriendsAndTheirNewPhones() async throws {
         await server.useClock(clock)
         let ana = try await signUp("ana")
@@ -108,23 +103,20 @@ import UniformTypeIdentifiers
         _ = await ana.send("hi", in: chat)
         try await eventually("ben has Ana's photo", seconds: 30) { await photo(ben, of: anaID) == jpeg }
 
-        // Ben's second phone: Ana's phone sends the profile again, under the same attachment.
+        // Ana's phone sends the profile again, under the same attachment.
         let uploads = await server.attachments.count
         let ben2 = try await phone(of: ben, name: "ben")
         try await eventually("ben2 has Ana's photo", seconds: 30) { await photo(ben2, of: anaID) == jpeg }
         #expect(await server.attachments.count == uploads)
 
-        // Ana's own second phone takes it from the account's profile.
         let ana2 = try await phone(of: ana, name: "ana")
         try await eventually("ana2 shows her own photo", seconds: 30) { await photo(ana2, of: anaID) == jpeg }
 
-        // The server never saw the photo: not in an upload, not in an envelope.
         for bytes in await server.uploadedBytes { #expect(bytes.range(of: jpeg.prefix(64)) == nil) }
         for bytes in await server.ciphertexts { #expect(bytes.range(of: jpeg.prefix(64)) == nil) }
         await stop(ana, ana2, ben, ben2)
     }
 
-    /// A new photo replaces the old one on Ben's phone; Remove takes it away there.
     @Test func changeAndRemoveReachFriends() async throws {
         await server.useClock(clock)
         let ana = try await signUp("ana")
@@ -145,8 +137,7 @@ import UniformTypeIdentifiers
         await stop(ana, ben)
     }
 
-    /// Someone added to a group gets Ana's photo, also once the server deleted the copy the
-    /// group had: Ana uploads a fresh one. Ben keeps the photo he fetched.
+    /// Ana uploads a fresh copy; Ben keeps the photo he fetched.
     @Test func aNewMemberGetsThePhotoAfterTheServersCopyIsGone() async throws {
         await server.useClock(clock)
         // The server's 30 days, shortened to an hour so the clock need not age every prekey.
@@ -175,8 +166,7 @@ import UniformTypeIdentifiers
         await stop(ana, ben, cy)
     }
 
-    /// A ref within the margin of the server's deletion goes up again at a connect (at most every
-    /// few hours), so whoever reads it later still finds it; the friend's photo stays the same.
+    /// Sent at a connect, at most every few hours, so whoever reads it later still finds it.
     @Test func aPhotoIsSentAgainBeforeItExpires() async throws {
         await server.useClock(clock)
         // Two days: inside the 7-day margin from the start.
@@ -192,7 +182,6 @@ import UniformTypeIdentifiers
         let shown = await ben.probe.photos[anaID]
         #expect(await server.attachments.count == 1)
 
-        // A quick reconnect does not look again; one after the check's interval does.
         try await reconnect(ana, ben)
         #expect(await server.attachments.count == 1)
         clock.advance(7 * 3_600)
@@ -203,8 +192,7 @@ import UniformTypeIdentifiers
         await stop(ana, ben)
     }
 
-    /// A request not yet accepted refuses attachments: the name goes alone, and the photo
-    /// follows once the friend answers.
+    /// A request takes no attachments: the name goes alone.
     @Test func aPhotoHeldByARequestFollowsTheAnswer() async throws {
         await server.useClock(clock)
         let ana = try await signUp("ana")
@@ -218,15 +206,13 @@ import UniformTypeIdentifiers
         try await eventually("ben knows the name", seconds: 30) { await name(ben, of: anaID) == "Ana" }
         #expect(await ben.probe.photos[anaID] == nil)
 
-        // Ben answers: the request is accepted, and the photo follows.
         await server.refuse("POST /v1/attachments", times: 0, status: 403, code: "request_pending")
         _ = await ben.send("hello", in: chat)
         try await eventually("ben has Ana's photo", seconds: 30) { await photo(ben, of: anaID) == jpeg }
         await stop(ana, ben)
     }
 
-    /// Removed on the account's other phone, with no name set: friends drop the photo too
-    /// (review: that phone never sent the photo itself).
+    /// That phone never sent the photo itself, and no name is set.
     @Test func aRemoveOnTheOtherPhoneReachesFriends() async throws {
         await server.useClock(clock)
         let ana = try await signUp("ana")
@@ -245,8 +231,7 @@ import UniformTypeIdentifiers
         await stop(ana, ana2, ben)
     }
 
-    /// A photo set before photos went to friends (an update): the first check sends it to the
-    /// conversations that heard only the name.
+    /// The first check sends it to the conversations that heard only the name.
     @Test func anUpdateSendsAPhotoSetBefore() async throws {
         await server.useClock(clock)
         let ana = try await signUp("ana")
@@ -256,15 +241,14 @@ import UniformTypeIdentifiers
         let chat = try await dm(ana, with: "ben")
         _ = await ana.send("hi", in: chat)
         try await eventually("ben knows the name", seconds: 30) { await name(ben, of: anaID) == "Ana" }
-        // As a build before this one left it: a photo on the phone, the name sent, no check run.
-        // (The account's profile read waits: the server's copy has no photo in this test.)
+        // A photo on the phone, the name sent, no check run. The account's profile read waits, as
+        // the server's copy has no photo in this test.
         await server.hold("/v1/account/profile", of: "ana")
         let jpeg = Self.photo(red: 0.1, blue: 0.9)
         await ana.engine.storePhoto(jpeg)
         let store = try #require(await ana.engine.store)
         try await store.write { db in try db.setEngineValue("photos.backfilled", nil) }
-        // The check a connect runs, called here: under a loaded test host the reconnect's own
-        // timing is not what this test is about.
+        // Called here, as under load the reconnect's own timing is not what this test is about.
         clock.advance(7 * 3_600)
         await ana.engine.checkProfilePhotos()
         do {
@@ -277,7 +261,6 @@ import UniformTypeIdentifiers
         await stop(ana, ben)
     }
 
-    /// A fetch the network dropped is tried again at a later check, not given up.
     @Test func aDroppedFetchIsTriedAgain() async throws {
         await server.useClock(clock)
         let ana = try await signUp("ana")
@@ -297,8 +280,7 @@ import UniformTypeIdentifiers
         await stop(ana, ben)
     }
 
-    /// The notification's sender picture: the friend's photo is in the App Group, under the
-    /// name the trust snapshot gives it (protocol §14).
+    /// In the App Group, under the name the trust snapshot gives it (protocol §14).
     @Test func theSnapshotNamesTheFriendsPhoto() async throws {
         await server.useClock(clock)
         let files = MessagesSharedFiles(container: root.appending(path: "group"))
@@ -317,14 +299,12 @@ import UniformTypeIdentifiers
         }
         #expect(files.avatar(named: name) == jpeg)
 
-        // Removed: the copy leaves the App Group with it.
         try await ana.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: nil))
         try await eventually("the copy is gone", seconds: 30) { files.avatar(named: name) == nil }
         await stop(ana, ben)
     }
 
-    /// Plain Team's notification picture is the app icon the app hands over (owner, 2026-12-16),
-    /// never the photo its account sent, and it follows a change of icon; a friend keeps theirs.
+    /// The icon the app hands over, never the photo its account sent.
     @Test func plainTeamsSnapshotPictureIsTheAppIcon() async throws {
         await server.useClock(clock)
         let files = MessagesSharedFiles(container: root.appending(path: "group"))
@@ -351,7 +331,6 @@ import UniformTypeIdentifiers
             return snapshot.contacts.first { $0.accountID.uuidString == account }?.avatar
         }
 
-        // Before the app hands the icon over, Plain Team has no picture: never its account's photo.
         try await eventually("the snapshot names Ana's photo", seconds: 30) { avatar(anaID) == TrustSnapshot.avatarFileName(anaPhoto) }
         #expect(avatar(teamID) == nil)
         #expect(files.avatar(named: TrustSnapshot.avatarFileName(teamPhoto)) == nil)
@@ -367,7 +346,6 @@ import UniformTypeIdentifiers
         #expect(avatar(anaID) == TrustSnapshot.avatarFileName(anaPhoto))
         #expect(files.avatar(named: TrustSnapshot.avatarFileName(anaPhoto)) == anaPhoto)
 
-        // A new icon: the new picture, and the old one's copy leaves.
         await ben.engine.setPlainTeamPicture(night)
         let nightName = TrustSnapshot.avatarFileName(night)
         try await eventually("the snapshot follows the icon", seconds: 30) { avatar(teamID) == nightName }

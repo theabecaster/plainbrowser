@@ -5,28 +5,24 @@ import PlainSQLite
 import MessagesCore
 import Testing
 
-/// Sending, notifications' sends and read state (docs/research/messages-review-2026-12-05.md,
-/// package 5): what reaches people, what tries again by itself, and what the counts say.
+/// Sending, sends from notifications, and read state: what reaches people, what tries again by
+/// itself, and what the counts say.
 @Suite(.serialized) struct DeliveryTests {
-    /// M4: a card carries only an https page. An http link goes as text, and reaches the other side.
     @Test func httpLinkGoesAsText() async throws {
         let pair = try await Pair.make()
         let id = Identifiers.makeClientID(nowMs: await pair.ana.engine.nowMs).uuidString
         let card = MessageCard(url: URL(string: "http://example.com/page")!, title: "A page")
         #expect(await pair.ana.engine.send(OutgoingMessage(text: "", card: card), id: id, sentAt: Date(), conversationID: pair.conversation))
         try await eventually("Ben gets the link") { await pair.ben.texts(in: pair.conversation) == ["http://example.com/page"] }
-        // A note with it keeps the note, the link under it.
         let note = Identifiers.makeClientID(nowMs: await pair.ana.engine.nowMs).uuidString
         await pair.ana.engine.send(OutgoingMessage(text: "look", card: card), id: note, sentAt: Date(), conversationID: pair.conversation)
         try await eventually("Ben gets the note") { await pair.ben.texts(in: pair.conversation).last == "look\nhttp://example.com/page" }
         await pair.stop()
     }
 
-    /// M5: with Plain in the background the send loop is off; an inline reply runs the outbox
-    /// itself and the message leaves.
+    /// The send loop is off, so the reply runs the outbox itself.
     @Test func backgroundSendDelivers() async throws {
         let pair = try await Pair.make()
-        // A background launch: no loops run.
         await Self.background(pair.ana)
         let id = await pair.ana.send("from the lock screen", in: pair.conversation)
         try await Task.sleep(for: .milliseconds(100))
@@ -39,8 +35,7 @@ import Testing
         await pair.stop()
     }
 
-    /// M5: a reply to a conversation this device has not read from its queue yet (the push showed
-    /// its first message while Plain was closed) reads the queue, then stores and sends.
+    /// The push showed its first message while Plain was closed.
     @Test func replyToAConversationNotYetStored() async throws {
         let pair = try await Pair.make()
         await Self.background(pair.ben)
@@ -54,17 +49,15 @@ import Testing
         await pair.stop()
     }
 
-    /// The stream stops with the loops: a row that reaches it after that, while it is still busy
-    /// with an earlier one, waits for the queue instead of being taken in the background.
+    /// It waits for the queue instead, even while the stream is still busy with an earlier row.
     @Test func aStoppedStreamTakesNoMoreRows() async throws {
         let pair = try await Pair.make()
-        // Ben is idle first: his receipt for this one comes after his last acknowledgement.
+        // His receipt for this one comes after his last acknowledgement.
         _ = await pair.ana.send("first", in: pair.conversation)
         try await eventually("delivered") { await pair.ana.item("first", in: pair.conversation)?.delivery == .delivered }
         await pair.server.hold("/v1/queue/ack", of: "ben")
         _ = await pair.ana.send("busy", in: pair.conversation)
-        // Stored, and its batch waits on its acknowledgement (an earlier batch held there would
-        // keep "busy" from being stored).
+        // An earlier batch held there would keep "busy" from being stored.
         try await eventually("Ben is busy acknowledging") {
             let held = await pair.server.waitingCount("/v1/queue/ack") > 0
             let texts = await pair.ben.texts(in: pair.conversation)
@@ -77,14 +70,12 @@ import Testing
         // The rest of Ben's batch is local; a row taken after it would be stored within this.
         try await Task.sleep(for: .milliseconds(500))
         #expect(await pair.ben.texts(in: pair.conversation) == ["first", "busy"])
-        // In the foreground again, the queue brings it.
         await pair.ben.engine.setActive(true)
         try await eventually("it comes with the queue") { await pair.ben.texts(in: pair.conversation) == ["first", "busy", "after"] }
         await pair.stop()
     }
 
-    /// Minor: a message that waited (Plain closed) past the give-up time gets its tries before it
-    /// says "Not Delivered", and goes once the network answers.
+    /// It waited past the give-up time while Plain was closed.
     @Test func oldMessageTriesBeforeGivingUp() async throws {
         let pair = try await Pair.make()
         await Self.background(pair.ana)
@@ -97,7 +88,6 @@ import Testing
         await pair.stop()
     }
 
-    /// Minor: "Not Delivered" for want of an answer tries again by itself when the connection is back.
     @Test func unansweredRetriesOnConnect() async throws {
         let pair = try await Pair.make()
         await pair.server.fail("/v1/bundles", times: 100)
@@ -113,9 +103,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Bug audit D3: a reaction made offline to a message days old gives up for want of an
-    /// answer, and still goes by itself when the connection is back. Its day counts from the
-    /// tap, not from the old message it names.
+    /// Its day counts from the tap, not from the old message it names.
     @Test func anOfflineReactionToAnOldMessageRetriesOnConnect() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("last week", in: pair.conversation)
@@ -135,8 +123,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Codex r1 on D3: a reaction that gave up for want of an answer, then replaced by a later
-    /// tap that went, is never sent again on connect: it could win over the later one.
+    /// It could win over the later one.
     @Test func aReactionALaterTapReplacedIsNotSentAgain() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("pick one", in: pair.conversation)
@@ -154,7 +141,7 @@ import Testing
         try await eventually("Ana sees the later tap") {
             await pair.ana.item("pick one", in: pair.conversation)?.reactions.map(\.emoji) == ["❤️"]
         }
-        // Anything Ben sends from here waits at the server, so a resent tap would still be queued.
+        // A resent tap would then still be queued.
         await pair.server.holdBundles(of: "ben", true)
         await pair.ben.engine.didConnect()
         #expect(await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0)
@@ -163,8 +150,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Bug audit W9: a reaction the server refuses for good has no Retry. It goes from the
-    /// message and from the outbox, never shown as sent.
+    /// It has no Retry.
     @Test func aReactionRefusedForGoodGoesFromTheMessage() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("hi", in: pair.conversation)
@@ -178,8 +164,7 @@ import Testing
         await pair.stop()
     }
 
-    /// W9 follow-up: a new emoji the server refuses for good puts back the one it had, not
-    /// nothing; and a removal refused for good puts the emoji back.
+    /// A removal refused for good puts the emoji back too.
     @Test func aChangedReactionRefusedForGoodPutsTheEarlierOneBack() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("hi", in: pair.conversation)
@@ -202,9 +187,7 @@ import Testing
         await pair.stop()
     }
 
-    /// W9 follow-up, Codex r1: two taps queued one after the other, both refused for good. The
-    /// first one's refusal hands its own fallback to the second, so the confirmed 👍 comes back,
-    /// not the refused ❤️.
+    /// The first refusal hands its own fallback to the second.
     @Test func twoQueuedReactionsRefusedForGoodPutTheConfirmedOneBack() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("hi", in: pair.conversation)
@@ -223,8 +206,6 @@ import Testing
         await pair.stop()
     }
 
-    /// Bug audit W9, an upgraded store: a reaction an earlier build kept as refused goes on the
-    /// next connect, and a second connect finds nothing more to do.
     @Test func aReactionAnEarlierBuildKeptAsRefusedGoesOnConnect() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("hi", in: pair.conversation)
@@ -247,7 +228,6 @@ import Testing
         (try? await d.engine.store?.read { db in try db.int(sql) ?? 0 }) ?? -1
     }
 
-    /// M23: a push token the server did not take is sent again on the next connect.
     @Test func pushTokenRetriesOnConnect() async throws {
         let pair = try await Pair.make()
         await pair.server.refuse("PUT /v1/devices/me/push", times: 1, status: 503, code: "unavailable")
@@ -257,13 +237,11 @@ import Testing
         await pair.ana.engine.didConnect()
         #expect(await pair.server.count("PUT /v1/devices/me/push") == 2)
         #expect(await pair.ana.engine.pushSentKey != nil)
-        // Taken: the next connect leaves it alone.
         await pair.ana.engine.didConnect()
         #expect(await pair.server.count("PUT /v1/devices/me/push") == 2)
         await pair.stop()
     }
 
-    /// M24: a read position that did not reach the server goes again on the next connect.
     @Test func readPositionResends() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("one", in: pair.conversation)
@@ -277,14 +255,12 @@ import Testing
         await pair.stop()
     }
 
-    /// M24: the unread summary moves this device's read state to the account's (read on another
-    /// device while this one was away), from its counts and from the account's read positions.
+    /// The state comes from the summary's counts and from the account's read positions.
     @Test func unreadSummaryMovesReadState() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("one", in: pair.conversation)
         _ = await pair.ana.send("two", in: pair.conversation)
         try await eventually("unread") { await pair.ben.probe.conversations.first?.unreadCount == 2 }
-        // Listed: the account read the first one elsewhere.
         let latest = await pair.ben.engine.messages(conversationID: pair.conversation, limit: 10).latestSeq
         await pair.server.setUnread("ben", [
             "badge": 1,
@@ -297,21 +273,19 @@ import Testing
         await pair.ben.engine.refreshUnread()
         try await Task.sleep(for: .milliseconds(100))
         #expect(await pair.ben.probe.conversations.first?.unreadCount == 1)
-        // Left out, with the account's position: read through it.
         await pair.server.setUnread("ben", ["badge": 0, "conversations": [], "reads": [["id": pair.conversation, "seq": latest]]])
         await pair.ben.engine.refreshUnread()
         try await eventually("read") { await pair.ben.probe.conversations.first?.unreadCount == 0 }
         await pair.stop()
     }
 
-    /// M24: a message at or below the read position (read on another device first) is not unread.
+    /// It was read on another device first.
     @Test func unreadCounterIsGuarded() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("hello", in: pair.conversation)
         try await eventually("unread") { await pair.ben.probe.conversations.first?.unreadCount == 1 }
         await pair.ben.engine.markRead(conversationID: pair.conversation)
         try await eventually("read") { await pair.ben.probe.conversations.first?.unreadCount == 0 }
-        // The account read past the next message before it arrived here.
         guard let id = ID16(uuidString: pair.conversation) else { return }
         await pair.ben.engine.noteAccountRead(id, seq: 1_000)
         _ = await pair.ana.send("already read", in: pair.conversation)
@@ -321,7 +295,6 @@ import Testing
         await pair.stop()
     }
 
-    /// Minor: a muted conversation keeps its own count but raises no badge.
     @MainActor @Test func mutedRaisesNoBadge() async throws {
         let pair = try await Pair.make()
         let service = MessagesService(backend: pair.ben.engine)
@@ -334,7 +307,6 @@ import Testing
         await pair.stop()
     }
 
-    /// Minor: a send the store does not take says "Not Delivered" (never "Sending" forever).
     @MainActor @Test func unsavedSendFails() async throws {
         let pair = try await Pair.make()
         let service = MessagesService(backend: pair.ana.engine)
@@ -343,13 +315,11 @@ import Testing
         let thread = service.thread(for: nowhere)
         let id = service.send(OutgoingMessage(text: "into the void"), in: nowhere)
         try await eventually("not delivered") { await MainActor.run { thread.message(id)?.delivery == .failed } }
-        // Cancel takes it away.
         service.deleteLocally(try #require(thread.message(id)))
         try await eventually("cancelled") { await MainActor.run { thread.message(id) == nil } }
         await pair.stop()
     }
 
-    /// M29: a group's creation and its name show as notice rows, in place.
     @Test func groupNoticesShow() async throws {
         let pair = try await Pair.make()
         let ben = await pair.ben.accountID
@@ -363,15 +333,12 @@ import Testing
         let items = await pair.ben.engine.messages(conversationID: group, limit: 50).items
         #expect(items.first.map { if case .notice(.created) = $0.content { true } else { false } } == true)
         #expect(items.first?.sender.accountID == (await pair.ana.accountID))
-        // Notices are never the list's preview, never unread.
         try await eventually("preview") { await pair.ben.probe.conversations.first { $0.id == group }?.preview == "packed?" }
         await pair.stop()
     }
 
-    /// M29: a conversation nothing can be sent in says why.
     @Test func readOnlyReasons() async throws {
         let pair = try await Pair.make()
-        // Ben's side of the DM Ana made: its one change is Ana's.
         let store = try #require(await pair.ben.engine.store)
         let reason: @Sendable () async -> ConversationSummary.ReadOnlyReason? = { await pair.ben.probe.conversations.first { $0.id == pair.conversation }?.readOnlyReason }
         try await eventually("Ben has the conversation") {
@@ -380,14 +347,13 @@ import Testing
         try await store.write { db in try db.execute(sql: "UPDATE conversation SET state = 4 WHERE server_id = ?", arguments: [pair.conversation]) }
         await pair.ben.engine.publishAll()
         try await eventually("unverifiable") { await reason() == .unverifiable }
-        // Left by an admin's remove (the last change is someone else's).
         try await store.write { db in try db.execute(sql: "UPDATE conversation SET state = 2 WHERE server_id = ?", arguments: [pair.conversation]) }
         await pair.ben.engine.publishAll()
         try await eventually("removed") { await reason() == .removed }
         await pair.stop()
     }
 
-    /// Plain in the background, as after a launch iOS made for a notification: nothing runs.
+    /// As after a launch iOS made for a notification: no loops run.
     private static func background(_ device: TestDevice) async {
         await device.engine.setActive(false)
         await device.engine.stopLoops()

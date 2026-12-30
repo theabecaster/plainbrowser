@@ -4,11 +4,9 @@ import PlainSQLite
 import MessagesCore
 import Testing
 
-/// "Hold only verified friends" (owner, 2026-12-06; docs/decisions.md "Messages: key changes")
-/// and round 2's group trust under a hostile server (docs/research/messages-review-2026-12-06.md
-/// N12, N13, N14): an unverified friend's new key goes on with a quiet notice, a verified
-/// friend's waits for Accept or Check Code on every device of the account, and commits shown
-/// outside the queue never let a revoked key add a reader.
+/// An unverified friend's new key goes on with a quiet notice; a verified friend's waits for Accept
+/// or Check Code on every device of the account (docs/decisions.md "Messages: key changes").
+/// Commits shown outside the queue never let a revoked key add a reader.
 @Suite(.serialized) struct TrustPolicyTests {
     static let base = Pair.base
 
@@ -22,12 +20,11 @@ import Testing
 
     private func account(_ d: TestDevice) async throws -> ID16 { try #require(ID16(uuidString: await d.accountID)) }
 
-    /// The friend's current account key, as their phone holds it.
     private func key(_ d: TestDevice) async throws -> Bytes32 {
         try #require(try d.secrets.accountKey(try await account(d))).publicKey
     }
 
-    /// `d` scans `friend`'s code and adds them: verified, on the account (protocol §9B).
+    /// Verified, on the account (protocol §9B).
     private func verify(_ d: TestDevice, _ friend: TestDevice, handle: String) async throws {
         let scan = try await d.engine.check(handle: handle, k: SafetyNumber.codeFingerprint(accountKey: try await key(friend)), scanned: true)
         #expect(scan.verified)
@@ -36,7 +33,7 @@ import Testing
         try await eventually("verified on the account") { await d.engine.accountTrust(friendAccount)?.verified == true }
     }
 
-    /// Another phone of `first`'s account (the account key came through iCloud Keychain), online.
+    /// The account key came through iCloud Keychain.
     private func phone(of first: TestDevice, name: String, server: FakeServer) async throws -> TestDevice {
         let secrets = InMemorySecretStore()
         let account = try await account(first)
@@ -48,9 +45,8 @@ import Testing
         return d
     }
 
-    /// Waits until `sender` has learned `phone`, a new device of `owner`'s account. The real
-    /// server refuses a message that leaves out a current device (api §5 rule 7, 409
-    /// `devices_changed`) and the sender reseals; the scripted server does not check, so a send
+    /// The real server refuses a message that leaves out a current device (api §5 rule 7, 409
+    /// `devices_changed`) and the sender reseals. The scripted server does not check, so a send
     /// before the new list arrived would never reach that phone.
     private func knows(_ sender: TestDevice, _ phone: TestDevice, of owner: TestDevice) async throws {
         let ownerAccount = try await account(owner)
@@ -65,7 +61,6 @@ import Testing
         let conversation: String
     }
 
-    /// Ana and Ben, a DM Ben started, one message through.
     private func chat() async throws -> Chat {
         let server = FakeServer()
         let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
@@ -80,7 +75,7 @@ import Testing
         return Chat(server: server, ana: ana, ben: ben, conversation: conversation)
     }
 
-    /// Ana's next phone without the account key: Set Up Again, a new key, the chat open.
+    /// Without the account key: Set Up Again, a new key.
     private func newKey(_ old: TestDevice, server: FakeServer, ben: TestDevice) async throws -> TestDevice {
         await old.engine.setActive(false)
         await old.probe.stop()
@@ -98,9 +93,8 @@ import Testing
 
     // MARK: The policy
 
-    /// An unverified friend's new key is taken by itself: their message shows, nothing waits,
-    /// the chat says so with the quiet notice (Check Code, no Accept), the list has no mark, and
-    /// the account records the key as taken by itself.
+    /// The notice offers Check Code and no Accept, the list has no mark, and the account records
+    /// the key as taken by itself.
     @Test func anUnverifiedFriendsNewKeyGoesOnQuietly() async throws {
         let c = try await chat()
         let anaAccount = try await account(c.ana)
@@ -114,7 +108,6 @@ import Testing
         #expect(notice == MessageItem.KeyChange(isPending: false, isDevicesOnly: false, isQuiet: true))
         #expect(await c.ben.probe.conversations.first { $0.id == c.conversation }?.keyChanged.isEmpty == true)
 
-        // Ben's answer goes straight to the new phone.
         _ = await c.ben.send("welcome back", in: c.conversation)
         try await eventually("Ana's new phone has it") { await ana2.texts(in: c.conversation).contains("welcome back") }
         #expect(await c.ben.item("welcome back", in: c.conversation)?.notDeliveredTo == [])
@@ -126,8 +119,6 @@ import Testing
         await stop(c.ben, ana2)
     }
 
-    /// A verified friend's new key waits (the card, held messages, "Not delivered to …"); a code
-    /// that shows the new key settles it as verified.
     @Test func aVerifiedFriendsNewKeyHoldsUntilTheCodeMatches() async throws {
         let c = try await chat()
         let anaAccount = try await account(c.ana)
@@ -141,7 +132,6 @@ import Testing
         _ = await c.ben.send("while changed", in: c.conversation)
         try await eventually("Not delivered to ana") { await c.ben.item("while changed", in: c.conversation)?.notDeliveredTo == ["ana"] }
 
-        // Check Code with the new key: accepted, verified, and what waited goes.
         let scan = try await c.ben.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: try await key(ana2)), scanned: true)
         #expect(scan.state == .identityChanged && scan.verified)
         _ = try await c.ben.engine.add(scan, n: nil)
@@ -151,8 +141,6 @@ import Testing
         await stop(c.ben, ana2)
     }
 
-    /// Verifying later counts: after a quiet change, Ben checks the new code; the next change
-    /// waits for him.
     @Test func verifyingLaterMakesTheNextChangeHold() async throws {
         let c = try await chat()
         let anaAccount = try await account(c.ana)
@@ -173,8 +161,7 @@ import Testing
 
     // MARK: A new phone (N13)
 
-    /// Ben verified Ana on his phone; her key changed while it was closed. Ben's new phone meets
-    /// her new key first: it holds, exactly as his first phone does.
+    /// Her key changed while his first phone was closed.
     @Test func aNewPhoneHoldsAVerifiedFriendsChangedKey() async throws {
         let c = try await chat()
         let anaAccount = try await account(c.ana)
@@ -194,8 +181,7 @@ import Testing
         await c.ben.probe.stop()
     }
 
-    /// The same, with a server that will not show Ana's earlier lists: the new phone still never
-    /// trusts the key Ben did not verify (fail closed).
+    /// Fail closed.
     @Test func aNewPhoneHoldsWhenTheServerHidesTheChain() async throws {
         let c = try await chat()
         let anaAccount = try await account(c.ana)
@@ -215,8 +201,7 @@ import Testing
         await c.ben.probe.stop()
     }
 
-    /// A server that shows the lists out of order (or not linked) gives no chain to read: the new
-    /// phone still holds (Codex round 1).
+    /// Out of order or not linked: no chain to read.
     @Test func aNewPhoneHoldsWhenTheServerShowsABrokenChain() async throws {
         let c = try await chat()
         let anaAccount = try await account(c.ana)
@@ -235,9 +220,8 @@ import Testing
         await c.ben.probe.stop()
     }
 
-    /// A held change of a friend verified on this phone stays held across a relaunch, even when
-    /// the account's record says nothing (lost, or not written yet): the pin remembers why it
-    /// waits (Codex round 1).
+    /// The pin itself remembers why it waits, so the account's record may be lost, or not written
+    /// yet.
     @Test func aHeldChangeStaysHeldWithoutTheRecord() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
@@ -258,7 +242,6 @@ import Testing
         _ = await ana2.send("new phone", in: conversation)
         try await eventually("held") { await count(ben, "SELECT count(*) FROM held_envelope") == 1 }
 
-        // The record is gone from this phone and the server will not give it.
         await ben.engine.setActive(false)
         await ben.probe.stop()
         _ = try await ben.engine.store?.write { db in try db.execute(sql: "DELETE FROM engine_value WHERE key LIKE 'settings.%'") }
@@ -273,8 +256,7 @@ import Testing
         await stop(again, ana2)
     }
 
-    /// The account took Ana's earlier key without verifying it; her key changed since. Ben's new
-    /// phone goes on with the new key, says so quietly, and the account records it.
+    /// The account took Ana's earlier key without verifying it.
     @Test func aNewPhoneGoesOnForAnUnverifiedFriend() async throws {
         let c = try await chat()
         let anaAccount = try await account(c.ana)
@@ -296,24 +278,21 @@ import Testing
         await c.ben.probe.stop()
     }
 
-    /// The verified mark had not reached this phone when the new key came: it took the key, then
-    /// the account's record holds it again. And the record keeps the mark: a key taken by itself
-    /// never overwrites it.
+    /// It took the key first. A key taken by itself never overwrites the record's mark.
     @Test func aPhoneThatMissedTheMarkHoldsOnceItArrives() async throws {
         let c = try await chat()
         let anaAccount = try await account(c.ana)
         let ana2 = try await newKey(c.ana, server: c.server, ben: c.ben)
         _ = await ana2.send("new phone", in: c.conversation)
         try await eventually("quietly taken") { await c.ben.texts(in: c.conversation).contains("new phone") }
-        // Meanwhile, another of Ben's phones verified Ana's first key (written straight to the
-        // record here, as that phone would).
+        // Another of Ben's phones verified Ana's first key (written straight to the record here, as
+        // that phone would).
         let firstKey = Base64URL.encode(try await key(c.ana).raw)
         let verifiedFirst = MessagesEngine.SettingsOp.trust(anaAccount.uuidString, key: firstKey, verified: true)
         var record = [String: Any]()
         MessagesEngine.apply(verifiedFirst, to: &record)
         MessagesEngine.apply(.trustAuto(anaAccount.uuidString, key: "later"), to: &record)
         #expect(((record["trust"] as? [String: Any])?[anaAccount.uuidString] as? [String: Any])?["key"] as? String == firstKey)
-        // The same key seen unverified first changes nothing; the mark that follows still holds.
         await c.ben.engine.reconcileTrust(anaAccount, key: firstKey, verified: false, auto: false)
         #expect(await c.ben.engine.pin(of: anaAccount)?.state == .tofu)
         await c.ben.engine.reconcileTrust(anaAccount, key: firstKey, verified: true, auto: false)
@@ -334,8 +313,8 @@ import Testing
         let newKey: DeviceKey
     }
 
-    /// Ana's group with Ben; then, as Ben sees it, Ana added a device and revoked her first one
-    /// (its key now in a hostile server's hands).
+    /// As Ben sees it, Ana added a device and revoked her first one, whose key a hostile server now
+    /// has.
     private func revokedGroup() async throws -> Group {
         let pair = try await Pair.make()
         let anaAccount = try #require(ID16(uuidString: await pair.ana.accountID))
@@ -361,7 +340,6 @@ import Testing
         return Group(pair: pair, group: group, anaAccount: anaAccount, oldDevice: oldDevice, oldKey: oldKey, newDevice: newDevice, newKey: newKey)
     }
 
-    /// A commit after version `version` (hash `hash`): `op` by Ana's `device`, to `members`.
     private func commit(
         _ g: Group, version: UInt64, hash: Bytes32, op: CommitOp, targets: [ID16], members: [Member], device: ID16, key: DeviceKey
     ) throws -> SignedCommit {
@@ -374,8 +352,8 @@ import Testing
         )
     }
 
-    /// N14, the 409 path: a server answers Ben's send with a commit signed by Ana's revoked
-    /// device that adds a reader. Ben never seals for it; the send goes once the server stops.
+    /// The server answers Ben's send with a commit signed by Ana's revoked device that adds a
+    /// reader.
     @Test func aRevokedKeyNeverAddsAReaderThroughA409() async throws {
         let g = try await revokedGroup()
         let ben = g.pair.ben
@@ -398,8 +376,8 @@ import Testing
         await g.pair.stop()
     }
 
-    /// N14, the gap path: the server shows the revoked device's commit only when Ben fetches the
-    /// commits a later row skipped. The group can't be verified; the reader is never added.
+    /// The server shows the revoked device's commit only when Ben fetches the commits a later row
+    /// skipped.
     @Test func aRevokedKeyNeverAddsAReaderThroughAGap() async throws {
         let g = try await revokedGroup()
         let ben = g.pair.ben
@@ -423,9 +401,8 @@ import Testing
         await g.pair.stop()
     }
 
-    /// Group photo, final review 4. Ben is removed by a commit that had to wait for its actor's
-    /// key. When it is applied (not from the queue's own path), his phone keeps nothing of the
-    /// group's photo or name: no row with the key, no file, no title, no line that says them.
+    /// Ben is removed by a commit that had to wait for its actor's key, so it is not applied on the
+    /// queue's own path.
     @Test func final4_leftViaAHeldCommitDropsPhotoKeyFileAndTitle() async throws {
         let pair = try await Pair.make()
         let anaAccount = try #require(ID16(uuidString: await pair.ana.accountID))
@@ -451,7 +428,7 @@ import Testing
             _ = try? await pair.ben.engine.refreshDevices(anaAccount)
             return await pair.ben.engine.pin(of: anaAccount)?.state == .changed
         }
-        // Ana's new phone removes Ben: signed by her new key, which Ben has not accepted.
+        // Signed by her new key, which Ben has not accepted.
         let remove = try SignedCommit(
             signing: try Commit(
                 conversationID: group, kind: .group, predVersion: state.version, predHash: state.hash, op: .remove, actorAccount: anaAccount,
@@ -478,8 +455,7 @@ import Testing
         await pair.stop()
     }
 
-    /// N12: a group change that waits on a verified friend's new key waits past 30 days without
-    /// killing the group, and applies once Ben accepts.
+    /// It waits past 30 days without killing the group.
     @Test func aChangeHeldForAnAcceptNeverAgesOut() async throws {
         let pair = try await Pair.make()
         let anaAccount = try #require(ID16(uuidString: await pair.ana.accountID))
@@ -492,7 +468,7 @@ import Testing
 
         await pair.ana.engine.setActive(false)
         let ana2 = try await pair.replaceKey(of: "ana")
-        // Ana's new phone promotes Ben: signed by her new key, which Ben has not accepted.
+        // Signed by her new key, which Ben has not accepted.
         let device = try #require(await ana2.engine.own?.device)
         let key = try #require(try ana2.secrets.deviceKey())
         try await eventually("Ben sees the change") {
@@ -523,9 +499,8 @@ import Testing
         await pair.stop()
     }
 
-    /// A pin that lands between the check and Add (the friend's message request arrived while the
-    /// found card was up) keeps the Add when it holds the scanned key: the pin becomes verified.
-    /// A pin of another key still ends the attempt, and nothing is verified.
+    /// The friend's message request arrived while the found card was up. A pin of another key ends
+    /// the attempt, and nothing is verified.
     @Test func aPinThatLandsDuringTheScanKeepsTheAdd() async throws {
         let server = FakeServer()
         let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
@@ -538,14 +513,12 @@ import Testing
         let anaAccount = try await account(ana)
         let scan = try await ben.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: try await key(ana)), scanned: true)
         #expect(scan.state == .new && scan.verified)
-        // Ana's request lands before Ben taps Add: her pin is taken by itself.
         try await ben.engine.refreshDevices(anaAccount)
         #expect(await ben.engine.pin(of: anaAccount)?.state == .tofu)
         _ = try await ben.engine.add(scan, n: nil)
         #expect(await ben.engine.pin(of: anaAccount)?.state == .verified)
         try await eventually("verified on the account") { await ben.engine.accountTrust(anaAccount)?.verified == true }
 
-        // Cat sets up again between the check and Add: the key that lands is not the scanned one.
         let catAccount = try await account(cat)
         let stale = try await ben.engine.check(handle: "cat", k: SafetyNumber.codeFingerprint(accountKey: try await key(cat)), scanned: true)
         #expect(stale.state == .new)
@@ -561,7 +534,7 @@ import Testing
 
     // MARK: Minors
 
-    /// A card picture is read no further than its stated size (round 2 security minor).
+    /// No further than its stated size.
     @Test func aDownloadStopsAtItsLimit() async throws {
         let transport = URLSessionTransport(protocolClasses: [BigBody.self])
         let url = try #require(URL(string: "https://fake.invalid/object"))
@@ -573,9 +546,8 @@ import Testing
         await #expect(throws: URLError.self) { _ = try await transport.data(for: unsized, limit: 1000) }
     }
 
-    /// Chunked download reuses the shared transfer session, enforces exact byte limits, cancels
-    /// non-200 bodies promptly while preserving status, and throttles progress callbacks while
-    /// always reporting initial and final completion.
+    /// Progress is throttled, but the first and the last value always come. A body with another
+    /// status than 200 is cancelled at once.
     @Test func downloadReusesSessionThrottlesProgressAndEnforcesLimit() async throws {
         let transport = URLSessionTransport(protocolClasses: [BigBody.self])
         let url = try #require(URL(string: "https://fake.invalid/object"))
@@ -589,7 +561,7 @@ import Testing
             func append(_ v: Double) { lock.withLock { values.append(v) } }
             var snapshot: [Double] { lock.withLock { values } }
         }
-        // Two concurrent downloads with distinct payloads verify task-keyed routing and throttling.
+        // Distinct payloads show the routing by task.
         let dest1 = dir.appending(path: "a.bin")
         let dest2 = dir.appending(path: "b.bin")
         var req1 = URLRequest(url: url)
@@ -604,11 +576,10 @@ import Testing
         #expect(h1.statusCode == 200 && h2.statusCode == 200)
         #expect(try Data(contentsOf: dest1) == Data(repeating: 17, count: BigBody.size))
         #expect(try Data(contentsOf: dest2) == Data(repeating: 34, count: BigBody.size))
-        // 16 chunks arrive in immediate succession: throttled to well below 16 callbacks, always ending at 1.0.
+        // 16 chunks in immediate succession: well below 16 callbacks, always ending at 1.0.
         #expect(!p1.snapshot.isEmpty && p1.snapshot.count < 16 && p1.snapshot.last == 1.0)
         #expect(!p2.snapshot.isEmpty && p2.snapshot.count < 16 && p2.snapshot.last == 1.0)
 
-        // A shorter-than-limit unknown-length 200 download still reports 1.0 on completion.
         let destShort = dir.appending(path: "short.bin")
         var shortReq = URLRequest(url: url)
         shortReq.setValue("1", forHTTPHeaderField: "X-No-Length")
@@ -620,7 +591,7 @@ import Testing
         #expect(try Data(contentsOf: destShort) == Data(repeating: 51, count: 16384))
         #expect(pShort.snapshot.last == 1.0)
 
-        // Over-limit download (without Content-Length) fails and removes partial file.
+        // No Content-Length, so the limit is met while reading.
         let destOver = dir.appending(path: "over.bin")
         var unsized = URLRequest(url: url)
         unsized.setValue("1", forHTTPHeaderField: "X-No-Length")
@@ -629,7 +600,7 @@ import Testing
         }
         #expect(!FileManager.default.fileExists(atPath: destOver.path))
 
-        // Non-200 download cancels body immediately (stub withholds EOF), preserves status, and cleans file.
+        // The stub withholds EOF, so the body must be cancelled.
         let non200Transport = URLSessionTransport(protocolClasses: [GatedTransportStub.self])
         let gateID = UUID().uuidString
         let hooks = GatedTransportStub.Hooks()
@@ -645,7 +616,6 @@ import Testing
         await hooks.stopped.wait()
     }
 
-    /// Chunked SSE stream splits lines across arbitrary chunk boundaries and flushes trailing bytes.
     @Test func streamFramesLinesAcrossChunks() async throws {
         let transport = URLSessionTransport(protocolClasses: [ChunkedSSE.self])
         let url = try #require(URL(string: "https://fake.invalid/events"))
@@ -658,13 +628,12 @@ import Testing
         #expect(lines == ["event: meta\n", "data: {\"head\":1}\n", "\n", "event: heartbeat\n", "data: {}"])
     }
 
-    /// SSE framing matches `Wire.EventStreamParser` on CR, CRLF, split CRLF, and LF, preserves
-    /// non-200 error bodies verbatim, and rejects unterminated lines past the 1 MiB byte cap.
+    /// As `Wire.EventStreamParser` does on CR, CRLF, split CRLF and LF. Past the 1 MiB cap an
+    /// unterminated line is refused.
     @Test func streamHandlesCRCRLFNon200AndEnforcesLineCap() async throws {
         let transport = URLSessionTransport(protocolClasses: [SSEVariantStub.self])
         let url = try #require(URL(string: "https://fake.invalid/events"))
 
-        // 1. CR, CRLF, split CRLF followed by blank LF, and bare CR blank line parse identically.
         var crReq = URLRequest(url: url)
         crReq.setValue("cr-crlf", forHTTPHeaderField: "X-Mode")
         let (crHTTP, crStream) = try await transport.stream(for: crReq)
@@ -680,7 +649,6 @@ import Testing
         #expect(events == [.heartbeat, .rollover, .revoked])
         #expect(!parser.failed)
 
-        // 2. Non-200 error body is delivered verbatim (no newline rewriting or loss).
         var errReq = URLRequest(url: url)
         errReq.setValue("non200", forHTTPHeaderField: "X-Mode")
         let (errHTTP, errStream) = try await transport.stream(for: errReq)
@@ -689,7 +657,6 @@ import Testing
         for try await chunk in errStream { errBody.append(chunk) }
         #expect(errBody == Data("{\"error\":\"invalid_token\"}\r\n".utf8))
 
-        // 3. Unterminated line past `maxBufferedBytes` fails promptly and cancels the task.
         let gateID = UUID().uuidString
         let stopped = TransportSignal()
         SSEVariantStub.register(id: gateID, stopped: stopped)
@@ -708,9 +675,7 @@ import Testing
         await stopped.wait()
     }
 
-    /// Deterministic cancellation and race coverage for bounded data, downloads, and SSE:
-    /// pre-registration cancellation, awaiting headers, mid-body delivery, and rapid cancel races
-    /// all complete promptly and remove partial download files.
+    /// Every cancellation completes promptly and leaves no partial download file.
     @Test func transportCancellationAndRacesNeverStrandContinuations() async throws {
         let transport = URLSessionTransport(protocolClasses: [GatedTransportStub.self])
         let url = try #require(URL(string: "https://fake.invalid/gated"))
@@ -718,7 +683,7 @@ import Testing
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        // 1. Cancellation BEFORE registration / start (already-cancelled task enters transport).
+        // 1. Before the task is registered.
         let preDataGate = TransportSignal()
         let preDataTask = Task {
             await preDataGate.wait()
@@ -748,7 +713,7 @@ import Testing
         preStreamGate.fire()
         await #expect(throws: CancellationError.self) { try await preStreamTask.value }
 
-        // 2. Cancellation immediately after resume / while awaiting headers (data, download, SSE).
+        // 2. Right after resume, while awaiting headers.
         for kind in ["data", "download", "stream"] {
             let gateID = UUID().uuidString
             let hooks = GatedTransportStub.Hooks()
@@ -777,7 +742,7 @@ import Testing
             }
         }
 
-        // 3a. Cancellation during download body delivery (after bytes were written to disk).
+        // 3a. During a download's body, after bytes were written to disk.
         do {
             let gateID = UUID().uuidString
             let hooks = GatedTransportStub.Hooks()
@@ -803,7 +768,7 @@ import Testing
             #expect(!FileManager.default.fileExists(atPath: dest.path))
         }
 
-        // 3b. Cancellation during bounded data body delivery.
+        // 3b. During a bounded data body.
         do {
             let gateID = UUID().uuidString
             let hooks = GatedTransportStub.Hooks()
@@ -822,7 +787,7 @@ import Testing
             await hooks.stopped.wait()
         }
 
-        // 3c. Terminating SSE stream mid-delivery cancels the underlying task.
+        // 3c. During an SSE stream.
         do {
             let gateID = UUID().uuidString
             let hooks = GatedTransportStub.Hooks()
@@ -850,7 +815,7 @@ import Testing
             await hooks.stopped.wait()
         }
 
-        // 4. Rapid cancellation race loop exercising the registration/resume boundary.
+        // 4. Racing the registration and the resume.
         for i in 0..<40 {
             var mutableReq = URLRequest(url: url)
             mutableReq.setValue("hold-headers", forHTTPHeaderField: "X-Mode")
@@ -947,7 +912,7 @@ private final class GatedTransportStub: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didLoad: Data("event: rollover\n".utf8))
             h?.chunkLoaded.fire()
         default:
-            // "hold-headers": intentionally send neither response nor EOF until cancelled.
+            // "hold-headers": neither a response nor EOF until cancelled.
             break
         }
     }
@@ -1022,8 +987,8 @@ private final class ChunkedSSE: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-/// Serves `size` bytes (or `X-Size`), with a length header unless `X-No-Length` is set, filled with
-/// `X-Fill-Byte` (default 7).
+/// `size` bytes (or `X-Size`) of `X-Fill-Byte` (default 7), with a length header unless
+/// `X-No-Length` is set.
 private final class BigBody: URLProtocol, @unchecked Sendable {
     static let size = 64 * 1024
 

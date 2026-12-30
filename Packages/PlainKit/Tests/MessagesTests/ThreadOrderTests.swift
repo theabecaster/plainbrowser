@@ -5,14 +5,12 @@ import PlainSQLite
 import Testing
 
 /// A thread's order is the same on every phone in it (docs/state-rules.md, "Messages: thread
-/// order"): the server's sequence decides. A request's own message has its place from the start;
-/// words held for the accept take theirs when they go, so a reply sent before that comes first,
-/// on both phones (LiveThreadOrderTests shows the same on the real server).
+/// order"): the server's sequence decides. Words held for the accept take their place when they go,
+/// so a reply sent before that comes first. LiveThreadOrderTests shows the same on the real server.
 @Suite(.serialized) struct ThreadOrderTests {
     private func stop(_ pair: Pair) async { await pair.stop() }
 
-    /// At least `count` of the device's messages wait for the accept (the server answered
-    /// `request_pending`; one sent after it may still be queued behind it).
+    /// The server answered `request_pending`; one sent after it may still be queued behind it.
     private func held(_ d: TestDevice, count: Int) async throws {
         try await eventually("held for the accept") {
             let store = await d.engine.store
@@ -23,8 +21,8 @@ import Testing
         }
     }
 
-    /// Every message of the conversation on these phones has the server's place: none still
-    /// sorts as one on its way (a phone can have the other's message before its own answer).
+    /// None still sorts as one on its way: a phone can have the other's message before its own
+    /// answer.
     private func placed(_ conversation: String, on devices: TestDevice...) async -> Bool {
         for d in devices {
             let store = await d.engine.store
@@ -39,13 +37,10 @@ import Testing
         return true
     }
 
-    /// The order both phones show, by words.
     private func same(_ pair: Pair) async -> ([String], [String]) {
         (await pair.ana.texts(in: pair.conversation), await pair.ben.texts(in: pair.conversation))
     }
 
-    /// The requester's first message, then the other side accepts and replies at once: both
-    /// phones show the first message first.
     @Test func aRequestsFirstMessageStaysBeforeTheReplyThatAcceptsIt() async throws {
         let pair = try await Pair.make(requests: true)
         _ = await pair.ana.send("first", in: pair.conversation)
@@ -63,12 +58,10 @@ import Testing
         await stop(pair)
     }
 
-    /// Added as a friend (the request's one message is the add's own, empty `met`), the first
-    /// words wait for the accept; the other side accepts and replies at once. Which goes first
-    /// is the server's to say (the release races the reply); both phones show the same.
+    /// Added as a friend: the request's one message is the add's own, so the first words wait for
+    /// the accept. The release races the reply, so the server says which goes first.
     @Test func wordsWrittenBeforeAnAddIsAcceptedTakeOnePlaceOnBothPhones() async throws {
         let pair = try await Pair.make(requests: true)
-        // A fresh third person, added the Add Friends way.
         let cat = await TestDevice.make(transport: pair.server, baseURL: Pair.base, secret: "x")
         try await cat.signUp(name: "cat", handle: "cat")
         await cat.engine.setActive(true)
@@ -92,7 +85,7 @@ import Testing
         await stop(pair)
     }
 
-    /// The same while the requester's phone is away: it learns of the accept and the reply together.
+    /// It learns of the accept and the reply together.
     @Test func aRequestsFirstMessageStaysFirstWhenTheRequesterWasAway() async throws {
         let pair = try await Pair.make(requests: true)
         _ = await pair.ana.send("first", in: pair.conversation)
@@ -113,8 +106,6 @@ import Testing
         await stop(pair)
     }
 
-    /// More written while the request waits: they go at the accept, and both phones agree on
-    /// where they stand against the reply.
     @Test func messagesHeldForTheAcceptTakeOnePlaceOnBothPhones() async throws {
         let pair = try await Pair.make(requests: true)
         _ = await pair.ana.send("first", in: pair.conversation)
@@ -135,12 +126,10 @@ import Testing
         await stop(pair)
     }
 
-    /// Sent offline, delivered after newer messages came in: one place, the same on both phones.
     @Test func aMessageSentOfflineTakesOnePlaceOnBothPhones() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("hello", in: pair.conversation)
         try await eventually("ben has it") { await pair.ben.texts(in: pair.conversation) == ["hello"] }
-        // Ana's sends fail as with no network until she is back.
         await pair.server.holdBundles(of: "ana", true)
         await pair.ana.engine.setActive(false)
         _ = await pair.ana.send("offline", in: pair.conversation)
@@ -161,7 +150,6 @@ import Testing
             let placed = await placed(pair.conversation, on: pair.ana, pair.ben)
             return a == b && placed
         }
-        // The server took Ben's first: Ana's goes after it on both phones.
         #expect(await same(pair).0 == ["hello", "meanwhile", "offline"])
         await stop(pair)
     }

@@ -2,27 +2,24 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// The help log's erase, run by its one owner (`TeamLogStore`, review r28). Review r25: one
-/// sequence per delete. Review r26: a step suspended across a newer delete never undoes that
-/// delete's bookkeeping. The chats from before a delete close once, never again on a retry, and a
-/// chat opened since stays open; an acknowledgement that was not stored, or a settle that could
-/// not be confirmed, is finished by a later step; a newer delete supersedes an older one's settle.
+/// The help log's erase, run by its one owner (`TeamLogStore`), one sequence per delete. The chats
+/// from before a delete close once, never again on a retry. An acknowledgement that was not stored,
+/// or a settle that could not be confirmed, is finished by a later step. A step suspended across a
+/// newer delete never undoes that delete's bookkeeping.
 @MainActor struct TeamLogEraseTests {
     struct Log: Codable, Equatable { var text: String }
 
-    /// A scripted engine and file for the erase.
     @MainActor final class World {
         var states: [TeamHelpEraseState] = []
         var stored: TeamHelpEraseState = .none
         var dropAcks = 0
-        /// Reads that fail right after an acknowledgement.
         var unknownAfterAck = 0
-        /// What the record becomes right after an acknowledgement (a newer delete), if anything.
+        /// A newer delete, if anything.
         var afterAck: TeamHelpEraseState?
         var closes: [Set<Int>] = []
         var acks: [String] = []
         var reads = 0
-        /// The read, counted from 1, that waits at the gate.
+        /// Counted from 1.
         var pauseRead: Int?
         let gate = TeamEraseGate()
 
@@ -51,7 +48,6 @@ import Testing
         var close: @MainActor @Sendable (Set<Int>) -> Void { { leases in self.closes.append(leases) } }
     }
 
-    /// A removal that can be made to fail, counted.
     final class Removal: @unchecked Sendable {
         private let lock = NSLock()
         private var fails = 0
@@ -144,7 +140,6 @@ import Testing
         #expect(read(file) == Log(text: "new"), "the acknowledged delete never settled once the store could be read")
     }
 
-    /// The delete's event ends every lease (the service closed the chats): the erase closes none again.
     @Test func afterTheDeleteEventTheEraseClosesNothing() async throws {
         let (folder, file) = try setUp()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -175,13 +170,13 @@ import Testing
         await store.erased()
         #expect(world.acks == ["1.a", "2.b"])
         #expect(read(file) == nil, "a chat from before the newer delete was let save")
-        // Codex r31: that chat closes; it never stays on screen unable to save.
+        // It never stays on screen unable to save.
         #expect(world.closes.contains { $0.contains(lease) }, "the chat waiting on the older delete was not closed")
     }
 
-    /// Review r26: delete 1 is acknowledged; the step that reads "none" waits while delete 2
-    /// comes, the person reopens the chat and writes. The old step must not settle over delete 2,
-    /// drop delete 2's waiting chat, or close it.
+    /// Delete 1 is acknowledged, and the step that reads "none" waits while delete 2 comes and the
+    /// person reopens the chat and writes. The old step must not settle over delete 2, drop its
+    /// waiting chat, or close it.
     @Test func aStepSuspendedAcrossANewerDeleteKeepsThatDeletesChat() async throws {
         let (folder, file) = try setUp()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -208,8 +203,8 @@ import Testing
         #expect(read(file) == Log(text: "next answer"))
     }
 
-    /// Review r27: delete 1's first read waits while delete 2 comes, the person reopens and
-    /// writes. Delete 1 is never acted on: delete 2's chat keeps its lease and entries.
+    /// Delete 1's first read waits while delete 2 comes and the person reopens the chat and writes:
+    /// delete 1 is never acted on.
     @Test func aReadFromBeforeANewerDeleteNeverActs() async throws {
         let (folder, file) = try setUp()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -249,8 +244,7 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
-    /// Review r28: a sign-out stops the erase under way, and an open waiting across it gets no
-    /// lease and makes no folder.
+    /// The waiting open gets no lease and makes no folder.
     @Test func aSignOutStopsTheEraseAndAnOpenUnderWay() async throws {
         let (folder, _) = try setUp()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -273,8 +267,8 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path), "an open across a sign-out made the folder")
     }
 
-    /// Job 20: a chat made before a sign-out whose open reaches the store only after it (TeamChat
-    /// opens in its own task) gets no lease and makes no folder; a chat made after it opens.
+    /// TeamChat opens in its own task, so the open can reach the store after the sign-out: it gets
+    /// no lease and makes no folder.
     @Test func aChatMadeBeforeASignOutNeverOpensAfterIt() async throws {
         let (folder, _) = try setUp()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -290,9 +284,7 @@ import Testing
         #expect(since > 0, "a chat made after the sign-out got no lease")
     }
 
-    /// Codex r30: a delete's event that comes after the chat was opened again ends only the leases
-    /// from before the delete: the chat opened since keeps its lease, and its entries are saved
-    /// once the erase is done.
+    /// The event ends only the leases from before the delete.
     @Test func aLateDeleteEventKeepsAChatOpenedSince() async throws {
         let (folder, file) = try setUp()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -311,8 +303,8 @@ import Testing
         #expect(read(file) == Log(text: "since"), "the chat opened since lost its entries")
     }
 
-    /// Job 23: the service read "owed" before the erase ran, and its event acts after the erase is
-    /// done and a chat opened again: that chat's lease (given after the file went) stays.
+    /// The service read "owed" before the erase ran, and its event acts after the erase is done and
+    /// a chat opened again.
     @Test func aLateDeleteEventAfterItsEraseEndsNothing() async throws {
         let (folder, file) = try setUp()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -331,9 +323,8 @@ import Testing
         #expect(read(file) == Log(text: "since"), "the chat opened after the erase cannot save")
     }
 
-    /// Codex r29: the engine closes the gate and removes a signed-out account's files before the
-    /// service hears of it; an open under way then gets nothing and makes no folder, and nothing
-    /// opens until an account is ready again.
+    /// The engine closes the gate and removes a signed-out account's files before the service hears
+    /// of it.
     @Test func anOpenUnderWayWhenTheEngineRemovesTheFilesMakesNoFolder() async throws {
         let (folder, _) = try setUp()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -357,7 +348,6 @@ import Testing
     }
 }
 
-/// Holds one suspended call until the test opens it.
 actor TeamEraseGate {
     private var waiter: CheckedContinuation<Void, Never>?
     private(set) var reached = false

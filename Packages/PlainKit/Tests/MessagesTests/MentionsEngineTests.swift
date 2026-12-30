@@ -5,9 +5,8 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// Group mentions (docs/research/group-mentions-design.md): a picked name goes as a range with
-/// its words, pings only the person it names, reads as their current name, and survives edits
-/// and old-format messages; the sender's text rules keep every range on its name.
+/// Group mentions: a picked name goes as a range with its words, pings only the person it names,
+/// and reads as their current name.
 @Suite(.serialized, .timeLimit(.minutes(2))) struct MentionsEngineTests {
     let server = FakeServer()
     static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
@@ -67,10 +66,8 @@ import Testing
         #expect(atBen.mentions.map(\.accountID) == [benID] && atBen.mentions.first?.start == 0 && atBen.mentions.first?.length == 3)
         #expect(atBen.mentions.first?.currentName == "ben")
         try await eventually("Ben's chat counts a mention") { await unreadMentions(ben, group) == 1 }
-        // Cy sees Ben mentioned and is not pinged.
         #expect(await item(cy, id, in: group)?.mentions.map(\.accountID) == [benID])
         #expect(await unreadMentions(cy, group) == 0)
-        // The sender's own bubble shows the same.
         #expect(await item(ana, id, in: group)?.mentions.map(\.accountID) == [benID])
         await stop([ana, ben, cy])
     }
@@ -83,7 +80,6 @@ import Testing
         try await eventually("Cy has it") { await item(cy, typed, in: group) != nil }
         #expect(await item(cy, typed, in: group)?.mentions.map(\.accountID) == [cyID])
         try await eventually("Cy is pinged") { await unreadMentions(cy, group) == 1 }
-        // A range over words that are not Ben's name: shown as sent, styled, never a ping.
         let spoof = await send(ana, "pay now please", mentions: [OutgoingMention(accountID: benID, range: NSRange(location: 0, length: 7))], in: group)
         try await eventually("Ben has it") { await item(ben, spoof, in: group) != nil }
         let m = try #require(await item(ben, spoof, in: group)?.mentions.first)
@@ -103,9 +99,7 @@ import Testing
         )
         try await eventually("the edit lands") { await item(ben, id, in: group)?.text == "hi cy" }
         #expect(await item(ben, id, in: group)?.mentions.map(\.accountID) == [cyID])
-        // An edit is never a ping: Cy's count stays 0.
         #expect(await unreadMentions(cy, group) == 0)
-        // An edit with no names takes the old ones away.
         try await ana.engine.edit(messageID: id, conversationID: group, text: "hi all")
         try await eventually("the second edit lands") { await item(ben, id, in: group)?.text == "hi all" }
         #expect(await item(ben, id, in: group)?.mentions.isEmpty == true)
@@ -116,7 +110,6 @@ import Testing
         let ana = try await person("ana"), ben = try await person("ben")
         let benID = await ben.accountID
         let dm = try await ana.engine.openConversation(withAccount: benID)
-        // What Ana's phone stores and queues is what goes: no range, no `ping`.
         let id = await send(ana, "@ben hi", mentions: [OutgoingMention(accountID: benID, range: NSRange(location: 0, length: 4))], in: dm)
         try await eventually("Ana has it") { await item(ana, id, in: dm) != nil }
         #expect(await item(ana, id, in: dm)?.mentions.isEmpty == true)
@@ -140,7 +133,7 @@ import Testing
         try await eventually("Cy is in") { await cy.probe.conversations.contains { $0.id == group } }
         try await ana.engine.edit(messageID: id, conversationID: group, text: "hi cy", mentions: [OutgoingMention(accountID: cyID, range: NSRange(location: 3, length: 2))])
         try await eventually("Ben sees Cy named") { await item(ben, id, in: group)?.mentions.map(\.accountID) == [cyID] }
-        // The edit's acknowledgement keeps the version its ranges were checked at: Ana's own
+        // The edit's acknowledgement keeps the version its ranges were checked at, so Ana's own
         // bubble still names Cy, who joined after the message went.
         try? await Task.sleep(for: .milliseconds(300))
         #expect(await item(ana, id, in: group)?.mentions.map(\.accountID) == [cyID])
@@ -159,7 +152,6 @@ import Testing
     }
 }
 
-/// The sender's text rules (design §4.2), without a server.
 @Suite struct MentionedTextTests {
     let ana = ID16(uuidString: "01a23e59-d788-77ed-85e7-19a7d552df44")!
     let leo = ID16(uuidString: "01a23e59-d788-77ed-85e7-19a7d552df45")!
@@ -173,10 +165,9 @@ import Testing
     }
 
     @Test func eachPieceIsCleanedAndOffsetsCountTheCleanText() {
-        // A bidi control before the name is stripped: the range still covers "Ana".
+        // The control is stripped: the range still covers "Ana".
         let made = MentionedText.make(raw: "\u{202E}hi Ana", mentions: [m(ana, 4, 3)])
         #expect(made.text == "hi Ana" && made.ranges == [MentionRange(account: ana, start: 3, length: 3)])
-        // Decomposed accents compose; "Lucía" keeps its range.
         let decomposed = "hola Luci\u{301}a"
         let made2 = MentionedText.make(raw: decomposed, mentions: [m(leo, 5, (decomposed as NSString).length - 5)])
         #expect(made2.text == "hola Lucía" && made2.ranges == [MentionRange(account: leo, start: 5, length: 5)])
@@ -204,9 +195,8 @@ import Testing
         let ranges = [MentionRange(account: ana, start: 0, length: 3)]
         let stored = StoredMentions.bind(ranges, to: "Ana hi")
         #expect(StoredMentions.ranges(stored, for: "Ana hi") == ranges)
-        // Another text (a path that changed the body without its ranges): none.
+        // A path that changed the body without its ranges.
         #expect(StoredMentions.ranges(stored, for: "Ana hello").isEmpty)
-        // A stored start near Int.max never overflows.
         let hostile = #"{"h":"\#(StoredMentions.hash("Ana hi"))","r":[["\#(ana.uuidString)","9223372036854775807","3","1"]]}"#
         #expect(StoredMentions.ranges(hostile, for: "Ana hi").isEmpty)
     }
@@ -214,12 +204,11 @@ import Testing
     @Test func pickedNamesComeBeforeTypedOnesAndBlockedPeopleNever() {
         let message = OutgoingMessage(text: "Ana @leo @cy", mentions: [m(ana, 0, 3)])
         let cy = ID16(uuidString: "01a23e59-d788-77ed-85e7-19a7d552df46")!
-        // Cy is not mentionable (blocked, or not a member): `@cy` stays words.
+        // Blocked, or not a member: `@cy` stays words.
         let made = MessagesEngine.mentions(
             in: message, mentionable: .init(allowed: [ana, leo], handles: [(ana, "ana"), (leo, "leo")]), own: cy, limit: 4000
         )
         #expect(made.ranges.map(\.account) == [ana, leo])
-        // A picked person who may not be mentioned is dropped.
         let notAllowed = MessagesEngine.mentions(in: message, mentionable: .init(allowed: [leo], handles: [(leo, "leo")]), own: cy, limit: 4000)
         #expect(notAllowed.ranges.map(\.account) == [leo])
     }
@@ -239,7 +228,6 @@ import Testing
             MentionRange(account: ana, start: ns.range(of: "Ana").location, length: 3),
             MentionRange(account: leo, start: ns.range(of: "@leo").location, length: 4),
         ]
-        // Make the room for exactly one range.
         let bare = BodyEncoder.text(text).count
         let one = BodyEncoder.text(text, ranges: [ranges[0]]).count - bare
         let fitted = BodyEncoder.fitting(ranges, text: text, reserve: MessagesRules.maxBodyBytes - bare - one) { BodyEncoder.text(text, ranges: $0) }

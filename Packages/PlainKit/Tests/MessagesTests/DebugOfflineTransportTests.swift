@@ -4,8 +4,8 @@ import Foundation
 @testable import Messages
 import Testing
 
-/// Debug's offline switch (`DebugNetwork`, `DebugOfflineTransport`): with it on, every call fails as
-/// with no network and an open stream ends; with it off, calls go through.
+/// `DebugNetwork` and `DebugOfflineTransport`: with the switch on, every call fails as with no
+/// network and an open stream ends.
 @Suite(.serialized) struct DebugOfflineTransportTests {
     private struct Base: MessagesTransport {
         func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -13,11 +13,9 @@ import Testing
         }
         func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
             let head = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
-            // A stream that stays open, as the event stream does: its continuation is held (a
-            // dropped one finishes the stream at once, before the switch could end it; tier 1 on
-            // the iPhone 17, 2026-12-16).
+            // The continuation is held to keep the stream open: a dropped one finishes it at once,
+            // before the switch could.
             return (head, AsyncThrowingStream { continuation in
-                // Held by its own end: open until the reader stops reading.
                 continuation.onTermination = { _ in _ = continuation }
             })
         }

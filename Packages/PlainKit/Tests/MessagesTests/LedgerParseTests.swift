@@ -6,11 +6,10 @@ import PlainSQLite
 import Synchronization
 import Testing
 
-/// Strict parsing of the pending-delete ledger (`pending-deletes.json`) and forget notes
-/// (`forget-joined-key`, `forget-local-key`): deterministic parse failures throw
-/// `LedgerParseError.damaged`, I/O errors never advance the damage count, and after
-/// `FixedChoices.damagedLedgerRecoveryAttempts` (3) consecutive damaged boots, recovery runs for
-/// `pending-deletes.json` and `forget-joined-key` (never `forget-local-key`).
+/// Parsing of the pending-delete ledger (`pending-deletes.json`) and the forget notes
+/// (`forget-joined-key`, `forget-local-key`). Damaged content throws `LedgerParseError.damaged`;
+/// I/O errors never advance the damage count. After `FixedChoices.damagedLedgerRecoveryAttempts`
+/// (3) damaged boots in a row, recovery runs for the first two, never for `forget-local-key`.
 @Suite(.serialized)
 struct LedgerParseTests {
     static let base = URL(string: "https://fake.invalid")!
@@ -54,9 +53,7 @@ struct LedgerParseTests {
 
     // MARK: Q4 — Pending-delete ledger (`pending-deletes.json`)
 
-    /// A current-form `pending-deletes.json` containing one valid account record alongside an
-    /// entry with non-hex or wrong-length account bytes, or invalid JSON, must throw
-    /// `LedgerParseError.damaged` from `readPendingDeletes()` rather than returning a partial map.
+    /// One bad entry beside a valid one: a throw, never a partial map.
     @Test func aDamagedAccountInThePendingDeleteLedgerMakesItUnreadable() async throws {
         let directory = try makeDirectory("pending-deletes-current")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -97,8 +94,7 @@ struct LedgerParseTests {
         await phone.probe.stop()
     }
 
-    /// A legacy `[String]` `pending-deletes.json` containing one valid account hex alongside a
-    /// non-hex or wrong-length entry must throw `LedgerParseError.damaged` from `readPendingDeletes()`.
+    /// The legacy `[String]` form.
     @Test func aDamagedEntryInTheLegacyPendingDeleteLedgerMakesItUnreadable() async throws {
         let directory = try makeDirectory("pending-deletes-legacy")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -128,10 +124,8 @@ struct LedgerParseTests {
         await phone.probe.stop()
     }
 
-    /// With a damaged current-form `pending-deletes.json` on disk, boots 1 and 2 (before the
-    /// 3-boot recovery threshold) mark `pendingDeletesUnreadable` (leaving `accountState == .loading`),
-    /// refuse sign-in/adoption with `MessagesError.server(code: "keychain")`, leave start
-    /// reconciliation alone, never create `.damaged`, and leave the file bytes untouched throughout.
+    /// Boots 1 and 2, before recovery: the account state stays `.loading`, sign-in is refused, and
+    /// the file is untouched.
     @Test func aDamagedPendingDeleteLedgerIsNeverRewritten() async throws {
         let directory = try makeDirectory("pending-deletes-preserve")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -186,9 +180,8 @@ struct LedgerParseTests {
 
     // MARK: Q5 — Forget notes (`forget-joined-key`, `forget-local-key`)
 
-    /// A `forget-joined-key` file containing one valid keyed note and one malformed non-empty line
-    /// makes `forgetNotedJoinedKeys()` return `nil` (holding every account), leaves the file bytes
-    /// untouched, and blocks sign-in to account A across boots 1 and 2 before recovery.
+    /// `forgetNotedJoinedKeys()` returns nil, which holds every account; boots 1 and 2 refuse
+    /// sign-in and leave the file.
     @Test func aMalformedJoinedForgetNoteHoldsEveryAccountAndKeepsTheFile() async throws {
         let directory = try makeDirectory("forget-joined-key")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -237,8 +230,6 @@ struct LedgerParseTests {
         }
     }
 
-    /// A `forget-local-key` file containing one valid account hex alongside a malformed or
-    /// wrong-length line must throw `LedgerParseError.damaged` from `readAccountsWaitingForSignOut()`.
     @Test func aMalformedWaitingForSignOutEntryMakesTheListUnreadable() async throws {
         let directory = try makeDirectory("forget-local-key-read")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -266,9 +257,7 @@ struct LedgerParseTests {
         await phone.probe.stop()
     }
 
-    /// With a malformed `forget-local-key` file on disk and no pending sign-outs, neither
-    /// `forgetLocalKeyAfterSignOut()` nor `keepLocalKeyUntilSignedOut(_:)` rewrites or removes the
-    /// file, and the waiting account's settled local copy is not dropped.
+    /// The waiting account's settled local copy is not dropped either.
     @Test func aMalformedWaitingForSignOutListIsNeverRewritten() async throws {
         let directory = try makeDirectory("forget-local-key-preserve")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -309,15 +298,11 @@ struct LedgerParseTests {
 
     // MARK: Recovery after N = 3 deterministic failures (option C)
 
-    /// No-wedge pin for `pending-deletes.json` with a remembered Sign Out set up BEFORE the damaged
-    /// boots: Ana is signed in with an unsent `history_out` row, taps Sign Out while deferred
-    /// (persisting an owner-bound `pending-signout-intent`), and then hits a damaged ledger. Boots
-    /// 1 and 2 stay unreadable with the file unchanged. Boot 3 recovers in order: flushes
-    /// `history_out` to the server BEFORE moving aside / erasing local data, keeps a byte-identical
-    /// `pending-deletes.json.damaged`, preserves the remembered Sign Out token and erases local
-    /// data, rewrites `pending-deletes.json` with only readable entries, resets the damage count
-    /// and removes the recovery marker, lets the remembered Sign Out complete with one server
-    /// sign-out, and starts Messages for a new sign-in (`.ready`).
+    /// Ana is signed in with an unsent `history_out` row and a Sign Out remembered before the
+    /// damaged boots. Boot 3 recovers in this order: it flushes `history_out` BEFORE erasing local
+    /// data, keeps the damaged bytes as `pending-deletes.json.damaged`, rewrites the ledger with
+    /// the readable entries, and resets the count. The remembered Sign Out then completes once, and
+    /// a new sign-in reaches `.ready`.
     @Test(.timeLimit(.minutes(2)))
     func threeDamagedBootsRecoverThePendingDeleteLedgerAndSignOutCompletes() async throws {
         struct PreEraseSnapshot: Sendable {
@@ -350,7 +335,7 @@ struct LedgerParseTests {
         let storeA = try #require(storeAOpt)
         try await ana.engine.closeForTest()
 
-        // Seed an unsent `history_out` row while the engine is idle.
+        // While the engine is idle.
         let recordA = HistoryRecord.snapshot(.init(
             conversation: ID16.random(),
             seq: 1,
@@ -384,8 +369,7 @@ struct LedgerParseTests {
         let storeURL = directory.appending(path: "messages.sqlite")
         let sessionURL = directory.appending(path: "session.json")
 
-        // Set up a remembered owner-bound Sign Out BEFORE the damaged boots (deferred because
-        // `pending-folder-erase` is unreadable on that attempt).
+        // Deferred because `pending-folder-erase` is unreadable on that attempt.
         let rememberBoot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await rememberBoot.setPendingFolderEraseReadFails(true)
         await rememberBoot.boot()
@@ -405,7 +389,6 @@ struct LedgerParseTests {
         ])
         try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
 
-        // Boots 1 and 2: unreadable, quarantined, and file unchanged.
         for _ in 1...2 {
             let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
             await boot.boot()
@@ -425,7 +408,7 @@ struct LedgerParseTests {
             try await boot.closeForTest()
         }
 
-        // Boot 3: recovers in exact order (flush -> move aside -> worst case -> rewrite -> reset).
+        // In order: flush, move aside, worst case, rewrite, reset.
         let preEraseBox = Mutex(PreEraseSnapshot())
         let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot3.setLedgerRecoveryBeforeEraseForTest {
@@ -476,7 +459,7 @@ struct LedgerParseTests {
         #expect(uploaded.id == recordAID)
         #expect(keysA.openRecord(id: uploaded.id, blob: uploaded.blob) == .record(recordA))
 
-        // Activate so the remembered Sign Out finishes on its retry (one server sign-out).
+        // The remembered Sign Out finishes on its retry.
         let probe3 = Probe()
         await probe3.attach(boot3)
         await boot3.setActive(true)
@@ -495,7 +478,6 @@ struct LedgerParseTests {
         let signOutsFinal = await server.exact("POST /v1/auth/sign-out")
         #expect(signOutsFinal == 1)
 
-        // Messages starts cleanly for a new sign-in and reaches `.ready`.
         try await boot3.signInForDevelopment(name: "ben")
         try await eventually("Ben needs handle") {
             let state = await probe3.account
@@ -513,9 +495,7 @@ struct LedgerParseTests {
         await probe3.stop()
     }
 
-    /// A `/v1/history` flush failure on boot 3 must not block pending-delete ledger recovery;
-    /// local Messages data is erased while the signed-in session stays intact and reaches `.ready`
-    /// without sending a sign-out.
+    /// Local data is erased, the session stays, and no sign-out is sent.
     @Test(.timeLimit(.minutes(2)))
     func aHistoryFlushFailureDoesNotBlockLedgerRecovery() async throws {
         let directory = try makeDirectory("pending-deletes-flush-fail")
@@ -616,9 +596,7 @@ struct LedgerParseTests {
         await probe3.stop()
     }
 
-    /// I/O errors reading `pending-deletes.json` (via `pendingDeletesReadFailuresRemaining` and
-    /// `FileRead.FaultSeam`) must never advance the persisted damage count or trigger recovery;
-    /// once I/O succeeds on a damaged file, 3 more boots are still required to recover.
+    /// Once reads succeed on a damaged file, 3 more boots are still needed to recover.
     @Test func ioFailuresNeverAdvanceTheDamageCount() async throws {
         let directory = try makeDirectory("pending-deletes-io-failures")
         defer {
@@ -637,7 +615,6 @@ struct LedgerParseTests {
         ])
         try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
 
-        // Boot with `pendingDeletesReadFailuresRemaining`: I/O error, count stays 0.
         let ioBoot1 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await ioBoot1.setPendingDeletesReadFailuresRemaining(1)
         await ioBoot1.boot()
@@ -650,7 +627,6 @@ struct LedgerParseTests {
         #expect((try? Data(contentsOf: pendingDeletesURL)) == damagedBytes)
         try await ioBoot1.closeForTest()
 
-        // Three more boots with `FileRead.FaultSeam`: I/O errors never advance the count.
         for _ in 1...3 {
             FileRead.FaultSeam.fail(pendingDeletesURL, count: 1)
             let ioBoot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
@@ -666,7 +642,6 @@ struct LedgerParseTests {
         }
         FileRead.FaultSeam.clearAll()
 
-        // Now deterministic parse failures still need 3 full boots to recover.
         for expectedCount in 1...2 {
             let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
             await boot.boot()
@@ -679,7 +654,6 @@ struct LedgerParseTests {
             try await boot.closeForTest()
         }
 
-        // 3rd deterministic boot recovers.
         let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot3.boot()
         let unreadable3 = await boot3.pendingDeletesUnreadable
@@ -691,12 +665,9 @@ struct LedgerParseTests {
         try await boot3.closeForTest()
     }
 
-    /// Damaged `forget-joined-key` with one valid note for account A (whose `.joined` key is
-    /// present) and one malformed line, alongside an unnoted `.joined` key for account B: boots 1
-    /// and 2 hold every account and keep the file unchanged; boot 3 preserves
-    /// `forget-joined-key.damaged`, deletes B's `.joined` key, leaves A to its valid note,
-    /// rewrites the file with only valid notes (then clears it once A's note resolves), and stops
-    /// refusing sign-in for an account without a note.
+    /// One valid note for account A, one malformed line, and an unnoted `.joined` key for account
+    /// B. Boot 3 deletes B's key, leaves A to its valid note, and rewrites the file with the valid
+    /// notes only.
     @Test func threeDamagedBootsRecoverTheJoinedForgetNotes() async throws {
         let directory = try makeDirectory("forget-joined-key-recover")
         let secrets = InMemorySecretStore()
@@ -721,7 +692,6 @@ struct LedgerParseTests {
         let joinedKeyB = AccountKey()
         try secrets.storeJoined(joinedKeyB, account: accountB)
 
-        // A `.made` local key must never be deleted by joined-key recovery.
         let accountMade = ID16.random()
         let madeKey = AccountKey()
         try secrets.storeMade(madeKey, replacing: AccountKey().publicKey, account: accountMade)
@@ -732,7 +702,6 @@ struct LedgerParseTests {
         let malformedBytes = Data("\(validLineA)\nnot-a-note\n".utf8)
         try malformedBytes.write(to: forgetJoinedURL, options: [.atomic])
 
-        // Boots 1 and 2: hold every account and keep the file untouched.
         for expectedCount in 1...2 {
             let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
             await boot.boot()
@@ -751,8 +720,7 @@ struct LedgerParseTests {
             try await boot.closeForTest()
         }
 
-        // Boot 3: hold A's delete briefly to verify step 3 leaves A to its valid note while
-        // deleting unnoted `.joined` key B and rewriting the file with only valid notes.
+        // A's delete is held to show that recovery leaves A to its note while B's key goes.
         secrets.refusesDelete = { item in
             if case .localAccountKey(accountA) = item { return true }
             return false
@@ -768,14 +736,12 @@ struct LedgerParseTests {
         #expect(try secrets.localAccountKey(accountA)?.key == joinedKeyA)
         #expect((try? Data(contentsOf: forgetJoinedURL)) == Data(validLineA.utf8))
 
-        // Account A is still held by its valid note, while an account without a note can sign in.
         let heldAfterRecover = await boot3.forgetNotedJoinedKeys()
         #expect(heldAfterRecover == [accountA])
         try await boot3.signInForDevelopment(name: "ben")
         let benSession = await boot3.session
         #expect(benSession != nil)
 
-        // Once Keychain delete for A succeeds, normal note logic deletes A's key and removes the file.
         secrets.refusesDelete = nil
         let heldAfterUnlock = await boot3.forgetNotedJoinedKeys()
         #expect(heldAfterUnlock == [])
@@ -785,9 +751,7 @@ struct LedgerParseTests {
         try await boot3.closeForTest()
     }
 
-    /// `forget-local-key` has no automatic recovery: across 3+ boots and cleanup calls, the file
-    /// stays byte-identical, no `.damaged` copy is made, no damage count is written, and no local
-    /// account key is dropped.
+    /// `forget-local-key` has no automatic recovery.
     @Test func aDamagedWaitingListIsKeptAndSkipped() async throws {
         let directory = try makeDirectory("forget-local-key-no-recovery")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -821,8 +785,6 @@ struct LedgerParseTests {
         }
     }
 
-    /// Single `.damaged` slot: two recoveries of the same file leave one `.damaged` file holding
-    /// the newer damaged bytes.
     @Test func aNewerDamagedCopyReplacesTheOlderOne() async throws {
         let directory = try makeDirectory("damaged-single-slot")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -833,7 +795,6 @@ struct LedgerParseTests {
         let pendingDeletesURL = directory.appending(path: "pending-deletes.json")
         let damagedURL = directory.appending(path: "pending-deletes.json.damaged")
 
-        // First recovery: creates `pending-deletes.json.damaged` with V1 bytes.
         let firstDamaged = try JSONEncoder().encode([
             RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
         ])
@@ -846,7 +807,6 @@ struct LedgerParseTests {
         #expect((try? Data(contentsOf: damagedURL)) == firstDamaged)
         #expect(!FileManager.default.fileExists(atPath: pendingDeletesURL.path))
 
-        // Second recovery: boots 1-2 keep V1 in `.damaged`, boot 3 replaces it with V2 bytes.
         let secondDamaged = Data("{corrupt-second-damaged-copy".utf8)
         try secondDamaged.write(to: pendingDeletesURL, options: [.atomic])
         for _ in 1...2 {
@@ -875,10 +835,8 @@ struct LedgerParseTests {
 
     // MARK: Pass-2 review fixes (items 1–8)
 
-    /// Item 1: Crash simulated right after step 2's rename leaves the recovery-in-progress marker
-    /// in place so ledger readers never treat the missing original as empty; the next boot resumes
-    /// from `.damaged`, applies the worst case, rewrites readable entries, removes the marker, and
-    /// keeps `.damaged` byte-identical.
+    /// A crash right after step 2's rename leaves the recovery marker, so a missing original is
+    /// never read as empty; the next boot resumes from `.damaged`.
     @Test(.timeLimit(.minutes(2)))
     func interruptedRecoveryResumesFromDamagedCopyOnNextBoot() async throws {
         let directory = try makeDirectory("interrupted-recovery")
@@ -911,7 +869,6 @@ struct LedgerParseTests {
         ])
         try damagedBytes.write(to: pendingDeletesURL, options: [.atomic])
 
-        // Boots 1 and 2 advance the damage count without recovering.
         for expectedCount in 1...2 {
             let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
             await boot.boot()
@@ -921,7 +878,6 @@ struct LedgerParseTests {
             try await boot.closeForTest()
         }
 
-        // Boot 3 simulates a crash right after step 2's rename.
         let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         #if DEBUG
         await boot3.setLedgerRecoveryAbortAfterMoveForTest { true }
@@ -937,13 +893,11 @@ struct LedgerParseTests {
         #expect(FileManager.default.fileExists(atPath: recoveryMarkerURL.path))
         #expect(FileManager.default.fileExists(atPath: storeURL.path))
         #expect(FileManager.default.fileExists(atPath: sessionURL.path))
-        // Reader must NOT treat the missing original as empty while the recovery marker stands.
         await #expect(throws: LedgerParseError.damaged) {
             _ = try await boot3.readPendingDeletes()
         }
         try await boot3.closeForTest()
 
-        // Boot 4 resumes from `.damaged`, finishes steps 3–5, keeps readable entries, and clears marker.
         let boot4 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot4.boot()
 
@@ -979,10 +933,8 @@ struct LedgerParseTests {
         await probe4.stop()
     }
 
-    /// Item 2 pin (a): Signed-in Ana with messages on the server hits 3 damaged boots on
-    /// `pending-deletes.json`. Recovery erases local Messages data while keeping the signed-in
-    /// session (`session.json` and `.session`), reloads Ana's messages from the server, reaches
-    /// `.ready` for the same account id, and never sends `POST /v1/auth/sign-out`.
+    /// Recovery erases local Messages data but keeps the session: the messages come back from the
+    /// server, and no sign-out is sent.
     @Test(.timeLimit(.minutes(2)))
     func afterLedgerRecoveryTheSameAccountStaysSignedInAndMessagesReloads() async throws {
         let directory = try makeDirectory("recover-stay-signed-in-reload")
@@ -1109,9 +1061,7 @@ struct LedgerParseTests {
         await probe3.stop()
     }
 
-    /// Item 2 pin (b): After ledger recovery keeps the signed-in session, the server ends Ana's
-    /// session via another phone's Delete Account (`account_deleted`); the next call signs out
-    /// through the existing ended-session / deleted-account path.
+    /// The session is ended by another phone's Delete Account (`account_deleted`).
     @Test(.timeLimit(.minutes(2)))
     func aServerRejectionAfterLedgerRecoveryEndsTheSessionThroughTheExistingPath() async throws {
         let directory = try makeDirectory("recover-server-rejection")
@@ -1130,8 +1080,8 @@ struct LedgerParseTests {
         let anaAccount = try #require(ID16(uuidString: anaIDString))
         let anaKey = try #require(try cloud.accountKey(anaAccount))
 
-        // Second phone with its own copy of Ana's account key so deleting on `other` ends Ana's
-        // session on the server without mutating phone 1's local `secrets` or `cloud`.
+        // With its own copy of Ana's account key, so deleting on `other` does not change phone 1's
+        // local `secrets` or `cloud`.
         let otherCloud = InMemorySecretStore()
         try otherCloud.store(anaKey, account: anaAccount)
         let other = await TestDevice.make(
@@ -1170,7 +1120,6 @@ struct LedgerParseTests {
         #expect(FileManager.default.fileExists(atPath: sessionURL.path))
         #expect(sessionBeforeRejection?.accountID == anaIDString)
 
-        // End Ana's session on the server via the existing Delete Account fixture.
         try await other.engine.deleteAccount()
         try await other.engine.closeForTest()
         await other.probe.stop()
@@ -1202,9 +1151,8 @@ struct LedgerParseTests {
         await probe3.stop()
     }
 
-    /// Item 3: A remembered owner-bound Sign Out must never be lost if `.signOutToken` cannot be
-    /// written durably during step 3; recovery must not erase, keeps the intent and recovery
-    /// marker, and retries on the next boot until Sign Out finishes.
+    /// Recovery must not erase before `.signOutToken` is written; it keeps the intent and the
+    /// marker and tries again at the next boot.
     @Test(.timeLimit(.minutes(2)))
     func aRememberedSignOutIsNotLostWhenSignOutTokenWriteFails() async throws {
         let directory = try makeDirectory("remembered-signout-token-write-fail")
@@ -1233,7 +1181,6 @@ struct LedgerParseTests {
         let storeURL = directory.appending(path: "messages.sqlite")
         let sessionURL = directory.appending(path: "session.json")
 
-        // Remember an owner-bound Sign Out before the damaged boots.
         let rememberBoot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await rememberBoot.setPendingFolderEraseReadFails(true)
         await rememberBoot.boot()
@@ -1255,7 +1202,6 @@ struct LedgerParseTests {
             try await boot.closeForTest()
         }
 
-        // Boot 3 refuses writing `.signOutToken`: must NOT erase; keeps intent and recovery marker.
         secrets.refusesWrite = { item in
             if case .signOutToken = item { return true }
             return false
@@ -1277,7 +1223,6 @@ struct LedgerParseTests {
         #expect(!FileManager.default.fileExists(atPath: pendingDeletesURL.path))
         try await boot3.closeForTest()
 
-        // Boot 4 allows `.signOutToken` write: resumes from `.damaged` and Sign Out completes.
         secrets.refusesWrite = nil
         let boot4 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot4.boot()
@@ -1319,13 +1264,11 @@ struct LedgerParseTests {
         await probe4.stop()
     }
 
-    /// Item 4: Step 3 must fully succeed before step 4 runs. A failing Keychain delete during
-    /// `forget-joined-key` recovery or a failing store removal during `pending-deletes.json`
-    /// recovery prevents rewriting the file or resetting the count, keeps the recovery marker, and
-    /// retries on the next boot.
+    /// Step 3 (the worst-case cleanup) must fully succeed before step 4 rewrites the file or resets
+    /// the count.
     @Test(.timeLimit(.minutes(2)))
     func failedWorstCaseCleanupKeepsRecoveryMarkerAndRetriesNextBoot() async throws {
-        // Part A: `forget-joined-key` with a failing Keychain delete for unnoted `.joined` key B.
+        // Part A: `forget-joined-key`.
         let dirJoined = try makeDirectory("step3-fail-joined")
         let secretsJoined = InMemorySecretStore()
         let cloudJoined = InMemorySecretStore()
@@ -1357,7 +1300,6 @@ struct LedgerParseTests {
             try await boot.closeForTest()
         }
 
-        // Boot 3 fails deleting unnoted `.joined` key B: no rewrite, no count reset, marker kept.
         secretsJoined.refusesDelete = { item in
             if case .localAccountKey(accountB) = item { return true }
             return false
@@ -1376,7 +1318,7 @@ struct LedgerParseTests {
         #expect(try secretsJoined.localAccountKey(accountA)?.key == joinedKeyA)
         try await joinedBoot3.closeForTest()
 
-        // Boot 4 allows deleting B (holding A briefly so rewrite of A is observable).
+        // A is held briefly so the rewrite of its note can be seen.
         secretsJoined.refusesDelete = { item in
             if case .localAccountKey(accountA) = item { return true }
             return false
@@ -1401,7 +1343,7 @@ struct LedgerParseTests {
         #expect(!FileManager.default.fileExists(atPath: forgetJoinedURL.path))
         try await joinedBoot4.closeForTest()
 
-        // Part B: `pending-deletes.json` with a failing store file removal on boot 3.
+        // Part B: `pending-deletes.json`.
         let dirDeletes = try makeDirectory("step3-fail-deletes")
         defer { try? FileManager.default.removeItem(at: dirDeletes) }
         let secretsDeletes = InMemorySecretStore()
@@ -1448,7 +1390,6 @@ struct LedgerParseTests {
         #expect(FileManager.default.fileExists(atPath: storeURL.path))
         try await deletesBoot3.closeForTest()
 
-        // Boot 4 succeeds removing the store, rewrites readable entries, resets count, removes marker.
         let deletesBoot4 = makeEngine(transport: server, secrets: secretsDeletes, cloud: cloudDeletes, directory: dirDeletes)
         await deletesBoot4.boot()
 
@@ -1466,8 +1407,8 @@ struct LedgerParseTests {
         try await deletesBoot4.closeForTest()
     }
 
-    /// Item 5: Joined-notes recovery splits raw bytes on LF and decodes each line independently as
-    /// UTF-8 so a single invalid-UTF-8 line never discards valid notes on other lines.
+    /// The raw bytes are split on LF and each line decoded on its own, so one invalid line never
+    /// discards the others.
     @Test func joinedNotesRecoveryKeepsValidNotesAlongsideInvalidUTF8Lines() async throws {
         let directory = try makeDirectory("forget-joined-invalid-utf8")
         let secrets = InMemorySecretStore()
@@ -1505,8 +1446,7 @@ struct LedgerParseTests {
             try await boot.closeForTest()
         }
 
-        // Hold A's delete briefly to verify the valid note survives in the rewritten file and
-        // handles A's key while unnoted `.joined` key B is deleted by step 3.
+        // A's delete is held to show that its note survives the rewrite while B's key goes.
         secrets.refusesDelete = { item in
             if case .localAccountKey(accountA) = item { return true }
             return false
@@ -1532,8 +1472,6 @@ struct LedgerParseTests {
         try await boot3.closeForTest()
     }
 
-    /// Item 6 pin: Joined-notes recovery never deletes the `.joined` key of the currently signed-in
-    /// account (C), while deleting an unnoted `.joined` key of another account (B).
     @Test(.timeLimit(.minutes(2)))
     func joinedNotesRecoveryKeepsTheSignedInAccountsKey() async throws {
         let directory = try makeDirectory("forget-joined-keeps-live-account")
@@ -1543,7 +1481,7 @@ struct LedgerParseTests {
         let secrets = InMemorySecretStore()
         let cloud = InMemorySecretStore()
 
-        // Signed-in account C with a `.joined` key and no forget note.
+        // Signed in as C, with a `.joined` key and no forget note.
         let cara = await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -1556,7 +1494,6 @@ struct LedgerParseTests {
         try await cara.engine.closeForTest()
         await cara.probe.stop()
 
-        // Another account B with an unnoted `.joined` key.
         let accountB = ID16.random()
         let joinedKeyB = AccountKey()
         try secrets.storeJoined(joinedKeyB, account: accountB)
@@ -1587,7 +1524,6 @@ struct LedgerParseTests {
         #expect((try? Data(contentsOf: forgetJoinedDamagedURL)) == damagedBytes)
         #expect(!FileManager.default.fileExists(atPath: forgetJoinedURL.path))
         #expect(!FileManager.default.fileExists(atPath: forgetJoinedMarkerURL.path))
-        // C's `.joined` key survives and C stays signed in; B's unnoted `.joined` key is deleted.
         let localC = try secrets.localAccountKey(accountC)
         #expect(localC?.key == keyC)
         #expect(localC?.provenance == .joined)
@@ -1611,8 +1547,8 @@ struct LedgerParseTests {
         await probe3.stop()
     }
 
-    /// Item 7: `ledger-damage-count.json` is read three-way; when unreadable, the boot neither
-    /// advances, resets, nor rewrites any count, so another file's persisted count survives intact.
+    /// An unreadable count file is neither advanced, reset nor rewritten, so another file's count
+    /// survives.
     @Test func unreadableDamageCountFilePreservesOtherFilesCount() async throws {
         let directory = try makeDirectory("unreadable-damage-count")
         defer {
@@ -1629,7 +1565,6 @@ struct LedgerParseTests {
         let pendingDeletesDamagedURL = directory.appending(path: "pending-deletes.json.damaged")
         let damageCountURL = directory.appending(path: MessagesEngine.ledgerDamageCountFileName)
 
-        // Advance `forget-joined-key` to count 2.
         try Data("not-a-note\n".utf8).write(to: forgetJoinedURL, options: [.atomic])
         for expectedCount in 1...2 {
             let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
@@ -1640,8 +1575,7 @@ struct LedgerParseTests {
         }
         let savedCountBytes = try Data(contentsOf: damageCountURL)
 
-        // Case 1: damaged `pending-deletes.json` while count file is unreadable — must not rewrite
-        // `ledger-damage-count.json` or wipe `forget-joined-key`'s count.
+        // Case 1: a damaged `pending-deletes.json`.
         let damagedDeletesBytes = try JSONEncoder().encode([
             RawPendingDeleteRecord(account: "zz", wholeVault: true, localErased: false, secretsDeleted: false),
         ])
@@ -1661,8 +1595,7 @@ struct LedgerParseTests {
         #expect(!FileManager.default.fileExists(atPath: forgetJoinedDamagedURL.path))
         try await faultBoot1.closeForTest()
 
-        // Case 2: absent `pending-deletes.json` (which calls `resetLedgerDamageCount`) while count
-        // file is unreadable — still must not rewrite or drop `forget-joined-key`'s count.
+        // Case 2: an absent `pending-deletes.json`, which calls `resetLedgerDamageCount`.
         try FileManager.default.removeItem(at: pendingDeletesURL)
 
         FileRead.FaultSeam.fail(damageCountURL, count: nil)
@@ -1676,7 +1609,6 @@ struct LedgerParseTests {
         #expect(!FileManager.default.fileExists(atPath: forgetJoinedDamagedURL.path))
         try await faultBoot2.closeForTest()
 
-        // Once the count file is readable again, `forget-joined-key` advances from 2 to 3 and recovers.
         let recoverBoot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await recoverBoot.boot()
         let countsAfterRecover = await recoverBoot.readLedgerDamageCounts()
@@ -1686,9 +1618,7 @@ struct LedgerParseTests {
         try await recoverBoot.closeForTest()
     }
 
-    /// Item 8: A deterministically damaged `forget-local-key` waiting list must skip only
-    /// waiting-list key cleanup and never block pending server sign-outs from completing; the
-    /// server receives exactly one sign-out and `forget-local-key` stays byte-identical.
+    /// Only the waiting list's key cleanup is skipped.
     @Test(.timeLimit(.minutes(2)))
     func aDamagedWaitingListDoesNotBlockPendingServerSignOuts() async throws {
         let directory = try makeDirectory("damaged-waiting-list-pending-signout")
@@ -1708,7 +1638,6 @@ struct LedgerParseTests {
         let keyA = try #require(try cloud.accountKey(anaAccount))
         try secrets.storeMade(keyA, replacing: AccountKey().publicKey, account: anaAccount)
 
-        // Sign out offline so one pending sign-out waits for the server.
         await server.fail("/v1/devices/me/push", times: 1)
         try await ana.engine.signOut()
         let leaving = await ana.engine.leavingTask
@@ -1724,13 +1653,11 @@ struct LedgerParseTests {
         try await ana.engine.closeForTest()
         await ana.probe.stop()
 
-        // Corrupt `forget-local-key` with a malformed line.
         let forgetLocalURL = directory.appending(path: "forget-local-key")
         let forgetLocalDamagedURL = directory.appending(path: "forget-local-key.damaged")
         let malformedBytes = Data("\(anaAccount.hex)\nnot-an-account\n".utf8)
         try malformedBytes.write(to: forgetLocalURL, options: [.atomic])
 
-        // Next boot + activation completes the pending server sign-out despite the damaged file.
         let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot.boot()
         await boot.setActive(true)
@@ -1752,7 +1679,6 @@ struct LedgerParseTests {
         #expect(!FileManager.default.fileExists(atPath: forgetLocalDamagedURL.path))
         #expect(try secrets.localAccountKey(anaAccount)?.key == keyA)
 
-        // A second retry pass sends no duplicate sign-out and leaves the damaged file untouched.
         await boot.retryPendingSignOut()
         let signOutsRepeated = await server.exact("POST /v1/auth/sign-out")
         #expect(signOutsRepeated == 1)
@@ -1763,10 +1689,7 @@ struct LedgerParseTests {
 
     // MARK: Pass-3 review fix (corrupt damage-count file)
 
-    /// Deterministic corruption in `ledger-damage-count.json` must not wedge recovery: boot 1
-    /// moves the corrupt count file aside to `ledger-damage-count.json.damaged` (single slot) and
-    /// restarts counts at 0, boots 1–2 keep the damaged `pending-deletes.json`, and boot 3
-    /// recovers it while keeping the garbage bytes preserved in `ledger-damage-count.json.damaged`.
+    /// Boot 1 moves the corrupt count file aside (one slot) and restarts the counts at 0.
     @Test func aCorruptDamageCountFileRestartsAtZeroAndRecoveryStillHappens() async throws {
         let directory = try makeDirectory("corrupt-damage-count-recovers")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1791,8 +1714,6 @@ struct LedgerParseTests {
         let garbageCountBytes = Data("{not-valid-count-json\u{00}".utf8) + Data([0xFF, 0xFE])
         try garbageCountBytes.write(to: damageCountURL, options: [.atomic])
 
-        // Boots 1 and 2: boot 1 moves the corrupt count file aside and restarts at 1; boot 2
-        // advances to 2; both keep the damaged pending-deletes ledger untouched.
         for expectedCount in 1...2 {
             let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
             await boot.boot()
@@ -1807,8 +1728,6 @@ struct LedgerParseTests {
             try await boot.closeForTest()
         }
 
-        // Boot 3: reaches threshold, recovers the ledger, rewrites readable entries, resets count,
-        // and still preserves `ledger-damage-count.json.damaged`.
         let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot3.boot()
 
@@ -1828,11 +1747,8 @@ struct LedgerParseTests {
         try await boot3.closeForTest()
     }
 
-    /// Deterministic corruption in `ledger-damage-count.json` must not block an interrupted
-    /// recovery from completing step 5: after recovery aborts right after step 2's rename and the
-    /// count file is replaced with garbage bytes, the next boot resumes from `.damaged`, moves the
-    /// corrupt count file aside as `ledger-damage-count.json.damaged`, rewrites the ledger with
-    /// readable entries, and removes the recovery marker.
+    /// Recovery aborts right after step 2's rename, then the count file is corrupted; the next boot
+    /// still resumes and finishes.
     @Test(.timeLimit(.minutes(2)))
     func aCorruptDamageCountFileDoesNotBlockAnInterruptedRecovery() async throws {
         let directory = try makeDirectory("corrupt-damage-count-interrupted")
@@ -1866,7 +1782,6 @@ struct LedgerParseTests {
         ])
         try damagedLedgerBytes.write(to: pendingDeletesURL, options: [.atomic])
 
-        // Boots 1 and 2 advance the damage count without recovering.
         for expectedCount in 1...2 {
             let boot = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
             await boot.boot()
@@ -1876,7 +1791,6 @@ struct LedgerParseTests {
             try await boot.closeForTest()
         }
 
-        // Boot 3 simulates a crash right after step 2's rename.
         let boot3 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         #if DEBUG
         await boot3.setLedgerRecoveryAbortAfterMoveForTest { true }
@@ -1891,12 +1805,9 @@ struct LedgerParseTests {
         #expect(FileManager.default.fileExists(atPath: storeURL.path))
         try await boot3.closeForTest()
 
-        // Corrupt the count file with garbage bytes before the resume boot.
         let garbageCountBytes = Data("not-valid-json-count".utf8)
         try garbageCountBytes.write(to: damageCountURL, options: [.atomic])
 
-        // Boot 4 resumes from `.damaged`, moves the corrupt count file aside, finishes steps 3–5,
-        // removes the recovery marker, and rewrites the ledger with readable entries.
         let boot4 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
         await boot4.boot()
 
@@ -1922,11 +1833,9 @@ struct LedgerParseTests {
 
     // MARK: Damaged-ledger recovery leftovers
 
-    /// Damaged-ledger recovery on a live session whose `history_out` and settings uploads are
-    /// refused by the server must not lose the unsent row or pending setting change when it erases
-    /// `messages.sqlite`: once uploads work again and the live session activates, reaches `.ready`,
-    /// and flushes, the record reaches the account's log uploaded with the live session's own token
-    /// (never another token) and the pending setting change reaches the server's settings record.
+    /// The server refuses the `history_out` and settings uploads during recovery. Once uploads work
+    /// again, the record and the pending setting reach the account, sent with the live session's
+    /// own token.
     @Test(.timeLimit(.minutes(2)))
     func aDamagedLedgerNeverErasesALiveSessionsUnsentHistory() async throws {
         let directory = try makeDirectory("pending-deletes-live-leftovers")
@@ -2057,13 +1966,10 @@ struct LedgerParseTests {
         await probe3.stop()
     }
 
-    /// Deliberate behaviour pin: when damaged-ledger recovery finds a `messages.sqlite` store that
-    /// does not belong to the signed-in account and device (`skipped_store_mismatch`), recovery
-    /// erases the store without capturing `signout-*.json` leftovers and uploads nothing.
-    ///
-    /// This is deliberate: those rows cannot be sent with any token this phone holds, so do not
-    /// "fix" recovery into capturing or sending them (docs/decisions.md, "Damaged-ledger recovery
-    /// erases a store it cannot attribute").
+    /// Deliberate: a store that belongs to another account or device is erased without leftovers
+    /// and uploads nothing, as no token on this phone can send its rows. Do not "fix" recovery into
+    /// capturing or sending them (docs/decisions.md, "Damaged-ledger recovery erases a store it
+    /// cannot attribute").
     @Test(.timeLimit(.minutes(2)))
     func aStoreOfAnotherAccountIsErasedWithoutLeftovers() async throws {
         let directory = try makeDirectory("pending-deletes-mismatched-store")
@@ -2083,9 +1989,8 @@ struct LedgerParseTests {
         let storeA = try #require(await ana.engine.store)
         try await ana.engine.closeForTest()
 
-        // Attribute the store on disk to another account and device key so
-        // `flushHistoryBestEffortForLedgerRecovery` logs `skipped_store_mismatch`, and seed a
-        // `history_out` row in it.
+        // The store on disk belongs to another account and device key, so the flush logs
+        // `skipped_store_mismatch`.
         let otherAccount = ID16.random()
         let otherDeviceKeyHash = Crypto.sha256(Data("other-device-key".utf8)).raw
         let foreignRecord = HistoryRecord.snapshot(.init(
@@ -2165,12 +2070,9 @@ struct LedgerParseTests {
         await probe3.stop()
     }
 
-    /// When damaged-ledger recovery finds that Keychain `.session` holds a token whose id differs
-    /// from `session.json`'s `tokenID` (unproven token), recovery must go on rather than defer at
-    /// every boot: it skips capturing leftovers, erases `messages.sqlite`, keeps `session.json`,
-    /// rewrites the readable pending-delete entries, clears the recovery marker, keeps any
-    /// pre-existing `signout-<session.json tokenID>.json` file untouched without writing another
-    /// `signout-*.json`, logs one unproven-token line, and uploads nothing to any account's log.
+    /// The Keychain's session token is not the one `session.json` names. Recovery goes on rather
+    /// than defer at every boot: it captures and uploads nothing, erases the store, and leaves an
+    /// earlier `signout-*.json` file untouched.
     @Test(.timeLimit(.minutes(2)))
     func aRecoveryNeverSendsRowsWithAnotherAccountsToken() async throws {
         let directory = try makeDirectory("pending-deletes-token-mismatch")
@@ -2212,9 +2114,8 @@ struct LedgerParseTests {
         await ana.engine.closeStore()
         await ana.probe.stop()
 
-        // Write a pre-existing leftovers file under Ana's token id (`session.json`'s `tokenID`)
-        // before the damaged boots: recovery and the boot sweep must preserve its exact bytes and
-        // never upload it.
+        // A leftovers file under Ana's token id from before: recovery and the boot sweep must keep
+        // its exact bytes and never upload it.
         let anaAccountKey = try #require(try cloud.accountKey(anaAccount))
         let existingLeftoversRecord = HistoryRecord.snapshot(.init(
             conversation: ID16.random(),
@@ -2232,8 +2133,6 @@ struct LedgerParseTests {
         let existingLeftoversBytes = try JSONEncoder().encode(existingLeftovers)
         try existingLeftoversBytes.write(to: existingLeftoversURL, options: [.atomic])
 
-        // Replace Keychain `.session` with another account's real session token while `session.json`
-        // still names Ana's `tokenID`.
         let benSecrets = InMemorySecretStore()
         let ben = await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "x", secrets: benSecrets,
@@ -2304,8 +2203,6 @@ struct LedgerParseTests {
 
         try await boot3.closeForTest()
 
-        // A subsequent boot on the same directory must not run recovery again and must still
-        // upload nothing.
         capturedLogs.clear()
         let recoveryRanAgain = Mutex(false)
         let boot4 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
@@ -2333,10 +2230,8 @@ struct LedgerParseTests {
         try await boot4.closeForTest()
     }
 
-    /// Damaged-ledger recovery defers when reading the account key throws (the key can still
-    /// arrive, e.g. Keychain locked before first unlock): `messages.sqlite` and the `history_out`
-    /// row stay intact until the Keychain read succeeds, after which the next boot finishes
-    /// recovery and uploads the row to Ana's log with the live session token.
+    /// Reading the account key throws (the Keychain locked before first unlock), so the key can
+    /// still arrive: nothing is erased until the read succeeds.
     @Test(.timeLimit(.minutes(2)))
     func aKeyThatCanStillArriveDefersRecovery() async throws {
         final class LogCapture: Sendable {
@@ -2442,8 +2337,6 @@ struct LedgerParseTests {
         #expect(remainingRows == 1)
         try await boot3.closeForTest()
 
-        // Once the Keychain read succeeds, the next boot resumes from `.damaged`, uploads the row
-        // with the live session token, and finishes recovery.
         secrets.refusesRead = nil
         cloud.refusesRead = nil
         let boot4 = makeEngine(transport: server, secrets: secrets, cloud: cloud, directory: directory)
@@ -2466,9 +2359,8 @@ struct LedgerParseTests {
         try await boot4.closeForTest()
     }
 
-    /// Damaged-ledger recovery proceeds when the account key is absent from local and cloud secret
-    /// stores (the key cannot arrive): recovery erases `messages.sqlite`, keeps the session, logs
-    /// one public line with `reason=key_absent` and `rows=1`, and uploads nothing.
+    /// The key is in neither secret store, so it cannot arrive: recovery erases the store, keeps
+    /// the session and uploads nothing.
     @Test(.timeLimit(.minutes(2)))
     func aKeyThatIsGoneLetsRecoveryFinish() async throws {
         final class LogCapture: Sendable {
@@ -2520,7 +2412,6 @@ struct LedgerParseTests {
         await ana.engine.closeStore()
         await ana.probe.stop()
 
-        // Remove Ana's account key from both local and cloud secret stores before the damaged boots.
         _ = try #require(try cloud.accountKey(anaAccount))
         try cloud.delete(.accountKey(anaAccount))
         for pub in try cloud.syncedAccountKeyIDs(anaAccount) {

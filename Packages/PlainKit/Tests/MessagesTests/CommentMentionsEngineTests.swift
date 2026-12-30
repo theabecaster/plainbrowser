@@ -5,26 +5,24 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// Comment mentions in the engine (docs/research/comment-mentions-design.md §2.2, §2.3, §1.4, §3
-/// step 3): the frozen recipients, the cards a post's answer authorizes, a lost answer settled by
-/// reading the comment, a Delete within 2 minutes, the 24-hour count and Remove My Name. Each test
-/// names its §6 edge-case rows. The comments server is scripted (`Remote`); Messages is the fake
-/// server every engine test uses.
+/// Comment mentions in the engine: the frozen recipients, the cards a post's answer authorizes, a
+/// lost answer settled by reading the comment, a Delete within 2 minutes, the 24-hour count and
+/// Remove My Name. The comments server is scripted (`Remote`); Messages is the fake server every
+/// engine test uses.
 @Suite(.serialized, .timeLimit(.minutes(3))) struct CommentMentionsEngineTests {
     let server = FakeServer()
     let clock = TestClock()
     static let host = "nytimes.com"
     static let page = "https://www.nytimes.com/2026/12/10/climate/story.html"
 
-    /// Holds whoever waits until opened.
     actor Counter {
         private(set) var value = 0
         func add() { value += 1 }
     }
 
     /// Holds whoever waits until opened. A wait gives way when its task is cancelled (the test's
-    /// time limit), so a gate never opened fails the test, naming the gate, instead of hanging
-    /// the run (two hangs on test Mac 1, 2026-12-14 and 12-15).
+    /// time limit), so a gate never opened fails the test, naming the gate, instead of hanging the
+    /// run.
     actor Gate {
         private let name: String
         private var opened = false
@@ -56,8 +54,7 @@ import Testing
         }
     }
 
-    /// The comments server, scripted: what `one` finds, what each `DELETE` answers, what `mine`
-    /// says, and how often each was asked.
+    /// The comments server, scripted, counting how often each request was asked.
     final class Remote: CommentMentionsRemote, @unchecked Sendable {
         private let lock = NSLock()
         private var stored: [UUID: Messages.Comment] = [:]
@@ -72,9 +69,7 @@ import Testing
         /// Hold each look-up and each `mine` until set.
         var oneGate: Gate?
         var mineGate: Gate?
-        /// Runs as a DELETE is answered (the clock moving meanwhile).
         var onDelete: (@Sendable () -> Void)?
-        /// What Your Name in Comments answers, and a gate that holds each read until set.
         private var namesAnswer: Result<CommentNamesPage, CommentsError> = .success(CommentNamesPage(rows: [], count: 0))
         var namesGate: Gate?
         func setNames(_ value: Result<CommentNamesPage, CommentsError>) { lock.withLock { namesAnswer = value } }
@@ -127,8 +122,8 @@ import Testing
         }
     }
 
-    /// Forwards Messages calls to `FakeServer` while serving `GET /v1/comments/mentions` and
-    /// `DELETE /v1/comments/{id}/mention`, recording each request's authorization header.
+    /// Forwards Messages calls to `FakeServer`, serves the mention requests itself and records each
+    /// request's authorization header.
     actor BannedCommentsTransport: MessagesTransport {
         struct Recorded: Sendable, Equatable {
             let method: String
@@ -175,7 +170,7 @@ import Testing
 
     /// The upkeep's armed wait (`commentUpkeepEvery`, here `Self.every`) holds until a tick; the
     /// engine's other waits are the fast one. It counts the waits armed, so a test sees the
-    /// scheduler arm the upkeep without ever running it by hand.
+    /// scheduler arm the upkeep.
     actor Ticker {
         private(set) var armed = 0
         private var opened = false
@@ -190,13 +185,11 @@ import Testing
         /// Waits parked now (a `tick()` ends exactly these).
         var parked: Int { waiters.count }
 
-        /// The waits armed now end.
         func tick() {
             for waiter in waiters { waiter.resume() }
             waiters = []
         }
 
-        /// Every wait ends, now and from now on.
         func openAll() {
             opened = true
             tick()
@@ -215,7 +208,6 @@ import Testing
     struct Friend {
         let device: TestDevice
         let id: String
-        /// Ana's DM with them.
         let dm: String
     }
 
@@ -232,14 +224,12 @@ import Testing
         return d
     }
 
-    /// Ana, her friends (an accepted DM each) and the scripted comments server on her phone.
     private func scene(
         _ names: [String] = ["ben"], anaWaits: (@Sendable (TimeInterval) async -> Void)? = nil
     ) async throws -> (ana: TestDevice, friends: [Friend], remote: Remote) {
         let ana = try await person("ana", waits: anaWaits)
         let remote = Remote()
         await ana.engine.setCommentsRemote(remote)
-        // The tests run each pass themselves.
         await ana.engine.setCommentUpkeepEvery(nil)
         var friends = [Friend]()
         for name in names {
@@ -279,7 +269,6 @@ import Testing
         await ana.engine.postComment(draft, post: answer)
     }
 
-    /// Each recipient's row: its state.
     private func states(_ d: TestDevice, _ id: UUID) async -> [String: CommentMentionState] {
         let store = await d.engine.store
         let rows = try? await store?.read { db in
@@ -331,8 +320,8 @@ import Testing
         await d.texts(in: dm).filter { $0 == "<unsent>" }.count
     }
 
-    /// Everything Ana queued in `dm` before now has reached `friend`: a message sent after it
-    /// arrives after it. A check that something did not happen reads after this.
+    /// Everything Ana queued in `dm` before now has reached `friend`. A check that something did
+    /// not happen reads after this.
     private func settled(_ ana: TestDevice, _ friend: Friend) async throws {
         let marker = "settled \(UUID().uuidString.prefix(8))"
         _ = await ana.send(marker, in: friend.dm)
@@ -356,10 +345,8 @@ import Testing
         #expect(card.url == SiteCommentLink.url(host: Self.host, comment: id))
         #expect(card.title == Self.host && card.caption == "hi @ben look" && card.handle == "ana")
         #expect(card.commentMention?.page?.absoluteString == Self.page)
-        // The sender's own copy keeps it too (stored, outbox, UI model).
         #expect(await mentionCards(ana, in: ben.dm).first?.commentMention?.page?.absoluteString == Self.page)
         #expect(await states(ana, id) == [ben.id: .queued])
-        // A message as any other: `normal`.
         #expect(await server.messageNotifies.last == ["normal"])
         await stop([ana, ben.device])
     }
@@ -374,7 +361,7 @@ import Testing
             await post(ana, draft(id, friends)) { .success(stored) }
         }
         #expect(await ana.engine.commentMentionCounts(accountIDs: [ben.id], excluding: nil) == [ben.id: 4])
-        // The fifth: frozen, its own row is its reservation, never counted against it.
+        // Its own row is its reservation, never counted against it.
         let fifth = newComment()
         await ana.engine.freezeCommentMentions(draft(fifth, friends))
         #expect(await ana.engine.commentMentionCounts(accountIDs: [ben.id], excluding: fifth) == [ben.id: 4])
@@ -382,7 +369,7 @@ import Testing
         let stored = comment(fifth, by: me, mentioning: [ben.id])
         await post(ana, draft(fifth, friends)) { .success(stored) }
         try await eventually("five cards") { await mentionCards(ben.device, in: ben.dm).count == 5 }
-        // At 5 the strip leaves Ben out (row 9): the count says so.
+        // At 5 the strip leaves Ben out.
         #expect(await ana.engine.commentMentionCounts(accountIDs: [ben.id.uppercased()], excluding: nil) == [ben.id: 5])
         await stop([ana, ben.device])
     }
@@ -409,7 +396,6 @@ import Testing
         let id = newComment()
         await post(ana, draft(id, friends)) { .failure(.blockedText) }
         #expect(await states(ana, id) == [friends[0].id: .idle, friends[1].id: .idle])
-        // No card yet: no `client_id` yet.
         #expect(await clientIDs(ana, id) == [nil, nil])
         #expect(await cards(ana, in: friends[0].dm).isEmpty)
         // Try Again, the same draft: the same two rows, each with its card's id now.
@@ -434,7 +420,6 @@ import Testing
         #expect(await states(ana, id) == [ben.id: .waiting])
         let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
         await post(ana, draft(id, friends)) { .success(stored) }
-        // The answer to that one lost; the retry answers the stored comment again.
         await post(ana, draft(id, friends)) { .success(stored) }
         try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
         try await settled(ana, ben)
@@ -447,11 +432,10 @@ import Testing
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
         let id = newComment()
-        // Frozen, then killed before the answer: the rows wait.
         await ana.engine.freezeCommentMentions(draft(id, friends))
         remote.keep(comment(id, by: await ana.accountID, mentioning: [ben.id]))
-        // Away two weeks: `waiting` never expires. (The rows are made two weeks old: moving
-        // the whole clock would age the Messages session itself.)
+        // `waiting` never expires. The rows are made two weeks old: moving the whole clock would
+        // age the Messages session itself.
         let store = try #require(await ana.engine.store)
         let twoWeeks = Int64(14 * 24 * 3_600_000)
         try await store.write { db in
@@ -464,9 +448,8 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Review C1 item 10: the card's id was minted at Post and reused however late the
-    /// reconcile; the server refuses one over 30 days old, the NSE over 7. Now the reservation
-    /// has none until its card enters the outbox, and the card's id is that moment's.
+    /// The server refuses a card id over 30 days old, the NSE one over 7. So a reservation has none
+    /// until its card enters the outbox.
     @Test func test10d_c1_10_aReservationReconciledLateGetsAFreshClientIDAtEnqueue() async throws {
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
@@ -474,8 +457,8 @@ import Testing
         await ana.engine.freezeCommentMentions(draft(id, friends))
         #expect(await clientIDs(ana, id) == [nil])
         remote.keep(comment(id, by: await ana.accountID, mentioning: [ben.id]))
-        // Eight days on (the rows made that old; moving the clock that far would age the
-        // Messages session), and the clock past the Post.
+        // The rows are made eight days old, as moving the clock that far would age the Messages
+        // session; the clock itself only moves past the Post.
         let store = try #require(await ana.engine.store)
         let eightDays = Int64(8 * 24 * 3_600_000)
         try await store.write { db in
@@ -492,19 +475,16 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Review C1 item 1: the answer's check, the outbox write and `queued` were separate
-    /// transactions, so a Clear History and Data or a confirmed Delete in between still sent.
+    /// The answer's check, the outbox write and `queued` must be one transaction.
     @Test func test10e_c1_1_aClearOrAConfirmedDeleteBeforeTheEnqueueSendsNothing() async throws {
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
         let engine = ana.engine
-        // Clear History and Data between the answer and the enqueue.
         let cleared = newComment()
         let first = comment(cleared, by: await ana.accountID, mentioning: [ben.id])
         await engine.setCommentMentionBeforeEnqueue { await engine.clearCommentMentions() }
         await post(ana, draft(cleared, friends)) { .success(first) }
         #expect(await states(ana, cleared).isEmpty)
-        // A Delete confirmed there.
         let deleted = newComment()
         let second = comment(deleted, by: await ana.accountID, mentioning: [ben.id])
         remote.keep(second)
@@ -521,22 +501,17 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Review C2 item 6: the card was built from the page read with the answer, and the claim
-    /// checked only the state, so a Try Again that left the page out between the answer and the
-    /// enqueue was overtaken: the older delivery sent the removed page. The card now carries the
-    /// reservation's page as the enqueue finds it.
+    /// The card carries the reservation's page as the enqueue finds it, not the page read with the
+    /// answer.
     @Test func test15e2_c2_6_aPageRemovedBetweenTheAnswerAndTheEnqueueIsNeverSent() async throws {
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
         let engine = ana.engine
         let id = newComment()
-        // A lost answer: the rows wait with the page, and the reconcile finds the comment.
         await post(ana, draft(id, friends)) { .failure(.offline) }
         #expect(await pages(ana, id) == [Self.page])
         let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
         remote.keep(stored)
-        // Between the reconcile's selection and its enqueue, Try Again freezes the same draft
-        // with the page left out.
         let retry = draft(id, friends, page: nil)
         await engine.setCommentMentionBeforeEnqueue { _ = await engine.freezeCommentMentions(retry) }
         await engine.commentMentionsUpkeep()
@@ -547,15 +522,12 @@ import Testing
         let card = try #require(await mentionCards(ben.device, in: ben.dm).first)
         #expect(card.commentMention != nil && card.commentMention?.page == nil, "the removed page never leaves")
         #expect(await mentionCards(ana, in: ben.dm).first?.commentMention?.page == nil)
-        // Try Again's own answer sends nothing more.
         await post(ana, retry) { .success(stored) }
         try await settled(ana, ben)
         #expect(await mentionCards(ben.device, in: ben.dm).count == 1)
         await stop([ana, ben.device])
     }
 
-    /// Review C1 item 2: the card went in through the composer's path, which deletes the
-    /// chat's saved draft.
     @Test func test10f_c1_2_aMentionCardKeepsTheDraft() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -569,8 +541,7 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Review C1 item 7: a failed reservation write still let the post go, publishing the
-    /// name with no notification work. The post is not sent and fails with today's line.
+    /// Otherwise the name would be public with no notification work behind it.
     @Test func test10g_c1_7_aReservationWriteThatFailsSendsNoPost() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -584,11 +555,9 @@ import Testing
         }
         #expect({ if case .failure(.server) = result { true } else { false } }())
         #expect(!posted.isSet)
-        // No recipients: the post goes as ever.
         let plain = newComment()
         let words = comment(plain, by: await ana.accountID, mentioning: [])
         #expect((try? await post(ana, draft(plain, [])) { .success(words) }.get())?.id == plain)
-        // Written again, Try Again posts and the card goes.
         try await ana.healWrites(.insert, on: "comment_mention")
         #expect((try? await post(ana, draft(id, friends)) { .success(stored) }.get())?.id == id)
         try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
@@ -621,7 +590,6 @@ import Testing
         #expect(await states(ana, id) == [friends[0].id: .idle])
         let waiting = newComment()
         await post(ana, draft(waiting, friends)) { .failure(.offline) }
-        // What the engine's start runs.
         await ana.engine.dropIdleCommentMentions()
         #expect(await states(ana, id).isEmpty)
         #expect(await states(ana, waiting) == [friends[0].id: .waiting])
@@ -640,7 +608,6 @@ import Testing
         try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
         let card = try #require(await mentionCards(ben.device, in: ben.dm).first)
         #expect(card.commentMention != nil && card.commentMention?.page == nil)
-        // A page from another thread is never kept either.
         let other = newComment()
         await post(ana, draft(other, friends, page: "https://example.com/a")) { .failure(.offline) }
         #expect(await pages(ana, other) == [nil])
@@ -664,7 +631,7 @@ import Testing
         await post(ana, draft(id, friends)) { .success(stored) }
         try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
         #expect(await ana.engine.commentMentionCounts(accountIDs: [ben.id], excluding: nil) == [ben.id: 1])
-        // A device holding only the card (another of the account's phones, its self copy).
+        // As another of the account's phones, which has only the self copy.
         await ana.engine.clearCommentMentionRowsForTest()
         #expect(await states(ana, id).isEmpty)
         #expect(await ana.engine.commentMentionCounts(accountIDs: [ben.id], excluding: nil) == [ben.id: 1])
@@ -701,12 +668,11 @@ import Testing
         let (ana, friends, _) = try await scene(["ben", "cy"])
         let ben = friends[0], cy = friends[1]
         let me = await ana.accountID
-        // The server dropped Cy (not friends there, a renamed handle).
         let id = newComment()
         let stored = comment(id, by: me, mentioning: [ben.id])
         await post(ana, draft(id, friends)) { .success(stored) }
         #expect(await states(ana, id) == [ben.id: .queued, cy.id: .cancelled])
-        // An answer without `mentions` (an older server answered the Post): none.
+        // An answer without `mentions`: an older server.
         let off = newComment()
         let plain = comment(off, by: me, mentioning: nil)
         await post(ana, draft(off, friends)) { .success(plain) }
@@ -733,9 +699,7 @@ import Testing
         let tap = CommentMentionTap(accountID: ben.id, conversationID: ben.dm, messageID: message, host: Self.host, comment: id)
         let target = try #require(await ben.device.engine.commentMentionTarget(for: tap))
         #expect(target.comment == id && target.host == Self.host && target.page?.absoluteString == Self.page)
-        // The tap's check reads; it marks nothing read.
         #expect(await ben.device.probe.conversations.first { $0.id == ben.dm }?.unreadCount == 1)
-        // Another account, another comment, a hidden card, a blocked sender: the chat path.
         var other = tap
         other.accountID = await ana.accountID
         #expect(await ben.device.engine.commentMentionTarget(for: other) == nil)
@@ -751,9 +715,8 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Codex code round 3, item 1: a delete that reached this phone through the settings record
-    /// removed the card but left its chat's change count as it was, so a tap's route that waited
-    /// meanwhile still opened the deleted card's page. A newer message keeps the chat listed.
+    /// A tap's route that waits meanwhile must not open the deleted card's page. A newer message
+    /// keeps the chat listed.
     @MainActor @Test func test28_c3_1_aDeleteFromTheSettingsRecordCountsAsAChangeOfTheChat() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -764,7 +727,6 @@ import Testing
         let message = try #require(await cards(ben.device, in: ben.dm).first?.id)
         let tap = CommentMentionTap(accountID: ben.id, conversationID: ben.dm, messageID: message, host: Self.host, comment: id)
         #expect(await ben.device.engine.commentMentionTarget(for: tap) != nil)
-        // The delete reaches up to the card; a later message keeps the chat.
         let store = try #require(await ben.device.engine.store)
         let server = try #require(ID16(uuidString: ben.dm))
         let through = try #require(try await store.read { db -> Int64? in
@@ -774,8 +736,8 @@ import Testing
         let service = MessagesService(backend: ben.device.engine)
         let thread = service.thread(for: ben.dm)
         let later = await ana.send("later", in: ben.dm)
-        // The open thread reads again on each change of the chat: once it shows the later
-        // message, that change has been counted.
+        // The open thread reads again on each change of the chat: once it shows the later message,
+        // that change has been counted.
         try await eventually("ben's thread has the later message") { await MainActor.run { thread.message(later) != nil } }
         let looked = service.messageChangeCount(for: ben.dm)
         #expect(await ben.device.engine.applySettings(["cleared": [ben.dm: NSNumber(value: through)]], pendingSeen: []))
@@ -807,8 +769,8 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// The Remove My Name mark lives with its card (design §1.4): kept while this device holds a
-    /// card of that comment, pruned once the chat is deleted; Clear History and Data takes it too.
+    /// Kept while this device holds a card of that comment, pruned once the chat is deleted; Clear
+    /// History and Data takes it too.
     @Test func test51f_theRemovedMarkGoesWithItsCard() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -820,7 +782,6 @@ import Testing
         await post(ana, draft(id, friends)) { .success(stored) }
         try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
         #expect((try? await ben.device.engine.removeMyName(fromComment: id).get()) != nil)
-        // A mark for a comment this device holds no card of (removed from the thread).
         #expect((try? await ben.device.engine.removeMyName(fromComment: other).get()) != nil)
         #expect(await removedMarks(ben.device) == [id.uuidString.lowercased(), other.uuidString.lowercased()].sorted())
         await ben.device.engine.pruneCommentMentions()
@@ -828,17 +789,14 @@ import Testing
         try await ben.device.engine.deleteConversation(conversationID: ben.dm)
         await ben.device.engine.pruneCommentMentions()
         #expect(await removedMarks(ben.device).isEmpty)
-        // Clear History and Data.
         #expect((try? await ben.device.engine.removeMyName(fromComment: other).get()) != nil)
         await ben.device.engine.clearCommentMentions()
         #expect(await removedMarks(ben.device).isEmpty)
         await stop([ana, ben.device])
     }
 
-    /// Review C4, class C: Remove My Name's answer was written to whichever account was signed in
-    /// when it came back. Ben signs out and Cara signs in on his phone before it does: Cara's
-    /// store gets no mark (her own card would lose the item while her name is still public), and
-    /// no success is reported.
+    /// Ben signs out and Cara signs in on his phone before the answer comes: Cara's store gets no
+    /// mark, or her own card would lose the item while her name is still public.
     @Test func test51g_c4_removeMyNameAnsweredUnderAnotherAccountWritesNothing() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -863,8 +821,7 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Your Name in Comments (design §1.4a): the read is bound to the account that opened the
-    /// list. Its answer goes back to it; once Cara is signed in, a read as Ben is never sent.
+    /// The read is bound to the account that opened the list.
     @Test func test14a_theNamesListReadsAsTheAccountThatOpenedIt() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -881,8 +838,6 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// A Sign Out while the list's read is out: its answer is not given (it was Ben's), and the
-    /// read reports not signed in.
     @Test func test14a_aSignOutMidReadGivesNoAnswer() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -904,7 +859,6 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Ana signs out and Cara signs in on her phone (the same engine).
     private func switchToCara(_ d: TestDevice) async throws {
         try await d.engine.signOut()
         await d.engine.leavingTask?.value
@@ -916,9 +870,8 @@ import Testing
         return Int((try? await store?.read { db in try db.int("SELECT count(*) FROM \(table)") } ?? 0) ?? 0)
     }
 
-    /// Review C5 item 1 (both reviewers): Post wrote its reservations, then sent the post as
-    /// whichever account was signed in by then. Ana's account changes to Cara's while they are
-    /// written: nothing is sent, the post fails as not signed in, and Cara's store holds nothing.
+    /// Ana's account changes to Cara's while the reservations are written: the post fails as not
+    /// signed in, and Cara's store holds nothing.
     @Test func test2_c5_1_aSwitchOfAccountWhileTheReservationsAreWrittenSendsNothing() async throws {
         let (ana, friends, _) = try await scene()
         let reached = Gate(), gate = Gate()
@@ -947,9 +900,8 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Review C6 item 1: the account that tapped Post comes with the draft, and the engine checks
-    /// it before it writes anything. A draft of Ana's that reaches the engine once Cara is signed
-    /// in is refused: no reservation, no request. Ana's own draft posts.
+    /// The account that tapped Post comes with the draft, and the engine checks it before it writes
+    /// anything.
     @Test func test2_c6_1_aDraftOfAnotherAccountIsRefusedBeforeAnythingIsWritten() async throws {
         let (ana, friends, _) = try await scene()
         let anaID = await ana.accountID
@@ -973,17 +925,13 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Review C6 item 2: the rows are marked possibly sent before the post leaves. A post that
-    /// landed but whose answer was lost, while nothing could be written, stays unknown: Try
-    /// Again's refusal proves nothing, and the reconcile finds the comment and sends the card.
-    /// Before, the mark was written after the answer; that write failing let the refusal end
-    /// the rows, and the card was lost.
+    /// The rows are marked possibly sent before the post leaves, so Try Again's refusal proves
+    /// nothing, and the reconcile finds the comment and sends the card.
     @Test func test13d_c6_2_aLostAnswerStaysUnknownWhenNothingCanBeWrittenAfterIt() async throws {
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
         let id = newComment()
         let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
-        // The post lands; its answer is lost; from the freeze on, the rows cannot be written.
         remote.keep(stored)
         let device = ana
         await ana.engine.setCommentMentionAfterFreeze { try? await device.failWrites(.update, on: "comment_mention") }
@@ -992,25 +940,20 @@ import Testing
         await ana.engine.setCommentMentionAfterFreeze(nil)
         try await ana.healWrites(.update, on: "comment_mention")
         #expect(await states(ana, id) == [ben.id: .waiting])
-        // Try Again is refused: the lost one may have landed, so the rows still wait.
         _ = await post(ana, draft(id, friends)) { .failure(.limited(seconds: 60)) }
         #expect(await states(ana, id) == [ben.id: .waiting])
-        // The reconcile reads the comment and sends the card.
         await ana.engine.reconcileCommentMentions()
         try await eventually("ben has the card") { await mentionCards(ben.device, in: ben.dm).count == 1 }
         #expect(await states(ana, id) == [ben.id: .queued])
         await stop([ana, ben.device])
     }
 
-    /// Review C5 item 1: the post's own request is signed only as the account that tapped Post.
-    /// The account changes while the post is on its way to the network: the request is refused
-    /// before it leaves (not signed in), never signed as Cara. The same request with no switch
-    /// is signed, so the binding refuses only the other account.
+    /// The account changes while the post is on its way to the network: it is refused before it
+    /// leaves.
     @Test func test2_c5_1b_thePostsRequestIsSignedOnlyAsTheAccountThatTappedPost() async throws {
         let (ana, friends, _) = try await scene()
         let engine = ana.engine
         let request = URLRequest(url: Pair.base.appending(path: "v1/blocks"))
-        // No switch: the post's request goes out signed.
         let first = newComment()
         let firstStored = comment(first, by: await ana.accountID, mentioning: [friends[0].id])
         let signed = Counter()
@@ -1019,7 +962,6 @@ import Testing
             return .success(firstStored)
         }
         #expect(await signed.value == 1, "signed as the account that tapped Post")
-        // A switch while it is on its way: refused.
         let reached = Gate(), gate = Gate()
         let refused = Counter()
         let id = newComment()
@@ -1041,14 +983,11 @@ import Testing
         await gate.open()
         _ = await posting.value
         #expect(await refused.value == 1, "never signed as Cara")
-        // Cara's own requests are signed as Cara.
         #expect((try? await engine.authorizedData(for: request))?.1.statusCode == 200)
         await stop([ana, friends[0].device])
     }
 
-    /// Review C4 class C, the extra guards: a `/mine` answered after a switch of account ends the
-    /// run. Before, its answer ("the comment is still there") reached Cara's sheet as a Delete
-    /// of hers that the server refused.
+    /// The answer ends the run, or Cara's sheet would hear of a refused Delete that is not hers.
     @Test func test52f6_c5_aMineAnsweredUnderAnotherAccountTellsTheNewAccountNothing() async throws {
         let (ana, friends, remote) = try await scene()
         let store = try #require(await ana.engine.store)
@@ -1068,7 +1007,6 @@ import Testing
         let run = Task { await engine.settleCommentRetractions() }
         try await eventually("the mine is on its way") { remote.count("mine") == 1 }
         try await switchToCara(ana)
-        // What Cara's sheet hears from now on, up to a marker sent after the run.
         let marker = UUID()
         let subscribed = Gate()
         let heard = Task {
@@ -1094,14 +1032,11 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Codex round 44, item 4: an account switch while pending retractions are read (or while an
-    /// earlier row settles) must never send `GET /v1/comments/{id}/mine` for the old account's
-    /// comment using the new account's session token.
+    /// The account changes while pending retractions are read, or while an earlier row settles.
     @Test func aRetractionCheckNeverAsksAsAnotherAccount() async throws {
         let (ana, friends, _) = try await scene()
         let engine = ana.engine
-        // Use the real transport (`server`) so `askCommentMine` reads `engine.token` and sends
-        // `GET /v1/comments/{id}/mine`.
+        // The real transport, so `askCommentMine` reads `engine.token` and sends the request.
         await engine.setCommentsRemote(nil)
         let store = try #require(await engine.store)
         let asked = newComment()
@@ -1130,13 +1065,10 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Review C4 class C, the extra guards: a look-up answered after a switch of account ends the
-    /// reconcile. Before, it went on reading Ana's other comments as Cara.
     @Test func test13c_c5_aLookUpAnsweredUnderAnotherAccountEndsTheReconcile() async throws {
         let (ana, friends, remote) = try await scene()
         let gate = Gate()
         remote.oneGate = gate
-        // Two posts whose answers were lost: both rows wait.
         for _ in 0 ..< 2 {
             let id = newComment()
             _ = await post(ana, draft(id, friends)) { .failure(.offline) }
@@ -1160,7 +1092,6 @@ import Testing
 
     // MARK: Step 5: a Delete within 2 minutes
 
-    /// One delivered mention card, Ben holding it.
     private func delivered(
         _ names: [String] = ["ben"], anaWaits: (@Sendable (TimeInterval) async -> Void)? = nil
     ) async throws -> (ana: TestDevice, friends: [Friend], remote: Remote, id: UUID) {
@@ -1183,7 +1114,6 @@ import Testing
         #expect(await retraction(ana, id)?.phase == 1)
         try await eventually("ben's card is taken back") { await unsentCount(ben.device, in: ben.dm) == 1 }
         #expect(await mentionCards(ben.device, in: ben.dm).isEmpty)
-        // An unsent row still counts (the card went).
         #expect(await ana.engine.commentMentionCounts(accountIDs: [ben.id], excluding: nil) == [ben.id: 1])
         await stop([ana, ben.device])
     }
@@ -1191,7 +1121,7 @@ import Testing
     @Test func test52a_aTapInsideTheWindowAnsweredAfterItStillTakesTheCardsBack() async throws {
         let (ana, friends, remote, id) = try await delivered()
         let ben = friends[0]
-        // Inside the window at the tap (the test's own run time counts too), past it at the answer.
+        // Inside the window at the tap, past it at the answer.
         clock.advance(110)
         let tap = clock.now
         let moving = clock
@@ -1208,7 +1138,7 @@ import Testing
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
         #expect(await retraction(ana, id)?.phase == 0)
         #expect(await mentionCards(ben.device, in: ben.dm).count == 1)
-        // The next run online (a killed app comes back the same way): DELETE again, `204`.
+        // A killed app comes back the same way: DELETE again, `204`.
         await ana.engine.commentMentionsUpkeep()
         #expect(remote.count("delete") == 2 && remote.count("mine") == 0)
         #expect(await retraction(ana, id)?.phase == 1)
@@ -1263,7 +1193,6 @@ import Testing
         let tap = tapped(clock.now)
         let first = Task { await engine.deleteComment(id, host: Self.host, tappedAt: tap) }
         try await eventually("the DELETE is in flight") { remote.count("delete") == 1 }
-        // A run meanwhile leaves it alone: it ends without sending another.
         await engine.commentMentionsUpkeep()
         #expect(remote.count("delete") == 1)
         await gate.open()
@@ -1280,16 +1209,13 @@ import Testing
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
         await ana.engine.commentMentionsUpkeep()
         #expect(await retraction(ana, id)?.needsMine == 1)
-        // Before 10 minutes: not asked.
         await ana.engine.commentMentionsUpkeep()
         #expect(remote.count("mine") == 0)
-        // A failure: asked again next run.
         clock.advance(FixedChoices.commentMentionDeleteSettleAfter + 1)
         remote.setMine(nil)
         await ana.engine.commentMentionsUpkeep()
         #expect(remote.count("mine") == 1)
         #expect(await retraction(ana, id)?.phase == 0)
-        // Not present: deleted after all, the cards go.
         remote.setMine(false)
         await ana.engine.commentMentionsUpkeep()
         #expect(await retraction(ana, id)?.phase == 1)
@@ -1329,8 +1255,8 @@ import Testing
         }) ?? nil
     }
 
-    /// Review C1 item 6: a repeated DELETE was recorded only once answered, so a kill while it
-    /// was on its way left the older time, and `/mine` could settle against it.
+    /// A kill while the request is on its way must not leave the older time, or `/mine` could
+    /// settle against it.
     @Test func test52f5_c1_6_eachRepeatedDeleteIsRecordedBeforeItLeaves() async throws {
         let (ana, friends, remote, id) = try await delivered()
         remote.script(deletes: [.unknown, .unknown])
@@ -1345,16 +1271,14 @@ import Testing
         let engine = ana.engine
         let upkeep = Task { await engine.commentMentionsUpkeep() }
         try await eventually("the repeat is on its way") { remote.count("delete") == 2 }
-        // Killed now, the row already holds when this one left.
         #expect(try #require(await lastSent(ana, id)) >= repeatAt)
         await gate.open()
         await upkeep.value
         await stop([ana, friends[0].device])
     }
 
-    /// Review C1 item 8: the pending Deletes were published only when one changed, so after a
-    /// restart a reopened thread showed a comment that must stay hidden. A new subscriber (the
-    /// service of a new run) has them before the account.
+    /// A new subscriber has them before the account, so a reopened thread never shows a comment
+    /// that must stay hidden.
     @Test func test52b3_c1_8_pendingDeletesComeBeforeTheAccountToANewSubscriber() async throws {
         let (ana, friends, remote, id) = try await delivered()
         remote.script(deletes: [.unknown])
@@ -1371,10 +1295,8 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Review C7 item 1: two sheets tapped Delete on the same comment; each sent its own DELETE,
-    /// and one's refusal ended the row while the other's `204` was still on its way, so the
-    /// cards were never taken back. The second tap joins the Delete under way: one request, one
-    /// outcome for both, and the cards go.
+    /// One request and one outcome for both; with two, one's refusal could end the row while the
+    /// other's `204` was on its way.
     @Test func test52f7_c7_1_aSecondDeleteOfTheSameCommentJoinsTheOneUnderWay() async throws {
         let (ana, friends, remote, id) = try await delivered()
         let ben = friends[0]
@@ -1393,9 +1315,7 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Review C7 item 2: the upkeep's check of what is owed failed to read, and that counted as
-    /// nothing owed: no wait was armed, and a lost answer waited for a reconnect. A failed check
-    /// counts as owed; the scheduler alone sends the card.
+    /// A failed check counts as owed: the scheduler alone sends the card.
     @Test func test13e_c7_2_aCheckThatFailsToReadKeepsTheUpkeepArmed() async throws {
         let ticker = Ticker()
         let (ana, friends, remote) = try await scene(anaWaits: Self.upkeepWaits(ticker))
@@ -1412,7 +1332,6 @@ import Testing
         let id = newComment()
         let stored = comment(id, by: await ana.accountID, mentioning: [ben.id])
         remote.keep(stored)
-        // The post landed; its answer was lost.
         _ = await post(ana, draft(id, friends)) { .failure(.offline) }
         #expect(await states(ana, id) == [ben.id: .waiting])
         try await eventually("the upkeep is armed") { await ticker.armed >= 1 }
@@ -1423,8 +1342,8 @@ import Testing
         await finish(ticker, [ana, ben.device])
     }
 
-    /// What a subscriber (a sheet's service) hears of the pending Deletes from now on, up to a
-    /// marker emitted after `body`.
+    /// What a sheet's service hears of the pending Deletes from now on, up to a marker emitted
+    /// after `body`.
     private func pendingDeletesHeard(_ engine: MessagesEngine, during body: () async throws -> Void) async rethrows -> [Set<UUID>] {
         let marker: Set<UUID> = [UUID()]
         let subscribed = Gate("the subscriber's first account event")
@@ -1449,17 +1368,15 @@ import Testing
         return await withTaskCancellationHandler { await heard.value } onCancel: { heard.cancel() }
     }
 
-    /// Review I4 item 2: a publication of the pending Deletes read before a Sign Out was emitted
-    /// after it, so Cara's sheet hid Ana's comment. A publication begun before a switch of
-    /// account is dropped.
+    /// Otherwise Cara's sheet would hide Ana's comment.
     @Test(.timeLimit(.minutes(1))) func test52b5_i4_2_aPublicationReadBeforeASwitchOfAccountIsDropped() async throws {
         let (ana, friends, remote, id) = try await delivered()
         remote.script(deletes: [.unknown])
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
         let engine = ana.engine
-        // The Delete's own publication ends first: still reading, it would run the hook below,
-        // and a subscriber with no last word yet would read too and wait on `hold` before its
-        // first account event, which the test waits for (the hang of 2026-12-14 and 12-15).
+        // The Delete's own publication must end first: still reading, it would run the hook below,
+        // and a subscriber would wait on `hold` before its first account event, which the test
+        // waits for (a hang).
         try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
         let read = Gate("the older publication's read"), hold = Gate("the hold on the older publication")
         await engine.setCommentsDeletingAfterRead {
@@ -1478,18 +1395,14 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Review I4 item 2: two publications of the pending Deletes, the older one's read coming back
-    /// last, put the older state back: a comment whose Delete was confirmed stayed hidden. The
-    /// older one is dropped.
+    /// The older publication's read comes back last and is dropped.
     @Test(.timeLimit(.minutes(1))) func test52b6_i4_2_anOlderPublicationThatComesBackLastIsDropped() async throws {
         let (ana, friends, remote, id) = try await delivered()
         let ben = friends[0]
         remote.script(deletes: [.unknown])
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
         let engine = ana.engine
-        // The Delete's own publication ends first: still reading, it would run the hook below,
-        // and a subscriber with no last word yet would read too and wait on `hold` before its
-        // first account event, which the test waits for (the hang of 2026-12-14 and 12-15).
+        // The Delete's own publication must end first, as in the test above.
         try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
         let read = Gate("the older publication's read"), hold = Gate("the hold on the older publication")
         await engine.setCommentsDeletingAfterRead {
@@ -1497,12 +1410,9 @@ import Testing
             await hold.wait()
         }
         let heard = try await pendingDeletesHeard(engine) {
-            // The older one reads the Delete as pending, and waits.
             await engine.publishCommentsDeleting()
             await read.wait()
             await engine.setCommentsDeletingAfterRead(nil)
-            // The upkeep sends the DELETE again and it is confirmed: the newer one says nothing
-            // is pending.
             await engine.commentMentionsUpkeep()
             await hold.open()
             try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
@@ -1513,11 +1423,8 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Review C8 item 1: a DELETE whose answer was lost while nothing could be written left the
-    /// row saying no request may have landed, so a second tap's refusal ended it and brought the
-    /// comment back while it was gone: its cards were never taken back. Each DELETE is marked
-    /// possibly sent before it leaves; the second tap's refusal proves nothing, and `/mine`
-    /// settles it.
+    /// Each DELETE is marked possibly sent before it leaves, so the second tap's refusal proves
+    /// nothing and `/mine` settles it.
     @Test func test52f8_c8_1_aLostAnswerWithNothingWrittenAfterItKeepsTheRowUnknown() async throws {
         let (ana, friends, remote, id) = try await delivered()
         let ben = friends[0]
@@ -1527,15 +1434,12 @@ import Testing
         let engine = ana.engine, tap = tapped(clock.now)
         let first = Task { await engine.deleteComment(id, host: Self.host, tappedAt: tap) }
         try await eventually("the DELETE is on its way") { remote.count("delete") == 1 }
-        // From here nothing can be written to the row; the answer is lost.
         try await ana.failWrites(.update, on: "comment_retraction")
         await gate.open()
         #expect(await first.value == .pending)
         try await ana.healWrites(.update, on: "comment_retraction")
-        // A second tap is refused: the first may have landed, so the row stays.
         #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tap) == .pending)
         #expect(await retraction(ana, id)?.needsMine == 1)
-        // The comment is gone: `/mine` says so, and the card goes.
         clock.advance(FixedChoices.commentMentionDeleteSettleAfter + 1)
         remote.setMine(false)
         await engine.commentMentionsUpkeep()
@@ -1543,21 +1447,17 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Review C8 item 2: a new subscriber's pending Deletes were read with no check, so a read
-    /// begun before a switch of account reached it after the switch's "nothing pending". It is
-    /// read again for the account signed in now.
+    /// It is read again for the account signed in now.
     @Test func test52b7_c8_2_aNewSubscribersReadOvertakenByASwitchIsReadAgain() async throws {
         let (ana, friends, remote, id) = try await delivered()
         remote.script(deletes: [.unknown])
         let engine = ana.engine
-        // Nothing published is kept: every read fails until the subscriber's.
         let failing = Counter()
         await engine.setCommentsDeletingReadFails { await failing.value == 0 }
         #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
         try await eventually("every publication has ended") { await engine.commentsDeletingUnderWay == 0 }
         await failing.add()
         await engine.setCommentsDeletingReadFails(nil)
-        // The subscriber's read comes back after the switch.
         let read = Gate(), hold = Gate()
         let held = Counter()
         await engine.setCommentsDeletingAfterRead {
@@ -1586,9 +1486,8 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Review C8 item 3: a read of the pending Deletes that failed was published as "nothing
-    /// pending", so a reopened thread showed a comment whose Delete may have landed. The last
-    /// word stands, the upkeep is armed, and the scheduler alone publishes them again.
+    /// A failed read is not "nothing pending": the last word stands, and the scheduler publishes
+    /// them again.
     @Test func test52b8_c8_3_aFailedReadKeepsTheLastWordAndThePublicationIsRetried() async throws {
         let ticker = Ticker()
         let (ana, friends, remote, id) = try await delivered(anaWaits: Self.upkeepWaits(ticker))
@@ -1616,9 +1515,7 @@ import Testing
         await finish(ticker, [ana, friends[0].device])
     }
 
-    /// Review I5 item 2: Clear History and Data said it was done when its rows could not be
-    /// removed. It answers false, the rows stay, and the pending Deletes are published as they
-    /// still stand (never "nothing pending").
+    /// It answers false, and the pending Deletes are published as they still stand.
     @Test func test46b_i5_2_aClearThatCannotRemoveTheRowsSaysSo() async throws {
         let (ana, friends, remote, id) = try await delivered()
         remote.script(deletes: [.unknown])
@@ -1638,7 +1535,6 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// The refusals every open sheet hears from now on, up to a marker sent after `body`.
     private func refusalsHeard(_ engine: MessagesEngine, during body: () async throws -> Void) async rethrows -> [UUID] {
         let marker = UUID()
         let subscribed = Gate()
@@ -1661,8 +1557,7 @@ import Testing
         return await heard.value
     }
 
-    /// Review C9 item 1: a first DELETE's definite failure answered only the sheet that tapped,
-    /// so another sheet that had hidden the comment kept it hidden. Every open sheet hears it.
+    /// Another sheet may have hidden the comment too.
     @Test func test52b9_c9_1_aFirstDeletesRefusalIsHeardByEverySheet() async throws {
         let (ana, friends, remote, id) = try await delivered()
         remote.script(deletes: [.refused(.banned)])
@@ -1678,10 +1573,8 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Review C9 item 2, independent round 6 item 3: `/mine` said the comment is still there but
-    /// the row could not be ended, and the refusal was announced all the same, so the comment
-    /// came back and later hid again. Nothing is said until the row is ended; the next run ends
-    /// it and says so.
+    /// `/mine` said the comment is still there, but the row could not be ended: announcing it now
+    /// would show the comment and hide it again.
     @Test func test52f9_c9_2_aRefusalIsAnnouncedOnlyOnceItsRowIsEnded() async throws {
         let (ana, friends, remote, id) = try await delivered()
         remote.script(deletes: [.unknown, .refused(.banned)])
@@ -1705,9 +1598,7 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Independent round 6 item 1: a repeated DELETE was answered `account_banned`; the ban stops
-    /// Messages' loops, and the upkeep ran only while connected, so the Delete never settled and
-    /// the comment stayed hidden. A banned account's Deletes are still settled by the scheduler.
+    /// A ban stops Messages' loops, so the scheduler must settle the account's Deletes.
     @Test func test52f10_i6_1_aBannedAccountsDeleteIsStillSettled() async throws {
         let ticker = Ticker()
         let (ana, friends, remote, id) = try await delivered(anaWaits: Self.upkeepWaits(ticker))
@@ -1716,7 +1607,6 @@ import Testing
         remote.script(deletes: [.unknown, .refused(.banned)])
         #expect(await engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
         try await eventually("the upkeep is armed") { await ticker.armed >= 1 }
-        // The account is banned, as any banned answer does it: the loops stop.
         let token = await engine.token
         await engine.handleSessionError(APIError.http(status: 403, code: "account_banned", body: Data(), retryAfter: nil), token: token)
         try await eventually("messages is off") { await engine.connection != .connected }
@@ -1730,9 +1620,7 @@ import Testing
         await finish(ticker, [ana, friends[0].device])
     }
 
-    /// Review C10 item 2, independent round 7 item 1: a banned account's pending Delete settled
-    /// only while an armed wait survived; after Plain went to the background, or a relaunch,
-    /// nothing ran it again (Messages does not connect while banned). Each activation runs it.
+    /// Messages does not connect while banned, so each activation runs the upkeep.
     @Test func test52f11_c10_2_aBannedAccountsDeleteSettlesOnEachActivation() async throws {
         let (ana, friends, remote, id) = try await delivered()
         let engine = ana.engine
@@ -1741,7 +1629,6 @@ import Testing
         let token = await engine.token
         await engine.handleSessionError(APIError.http(status: 403, code: "account_banned", body: Data(), retryAfter: nil), token: token)
         await engine.setActive(false)
-        // Back in front, still banned: the repeat goes, is refused, and `/mine` will decide.
         await engine.setActive(true)
         try await eventually("the repeat was refused: /mine decides") { await retraction(ana, id)?.needsMine == 1 }
         clock.advance(FixedChoices.commentMentionDeleteSettleAfter + 1)
@@ -1752,11 +1639,8 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Independent round 7 item 2 / Codex round 53, item 2: Remove My Name's answer was a success
-    /// even when this phone could not keep it, so the card went on offering it. It is a failure the
-    /// person can try again; the server's removal answers the same each time, and the next try keeps
-    /// it. Meanwhile, the server-confirmed removal is still published to open comment sheets so they
-    /// drop the mention without waiting for the local mark write.
+    /// This phone could not keep the removal, so the person can try again (the server answers the
+    /// same each time). Open comment sheets still drop the mention at once.
     @Test func test51h_i7_2_aRemovalThisPhoneCouldNotKeepIsAFailureToTryAgain() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -1787,9 +1671,7 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Review C13 item 1: Remove My Name and the Delete within the window were bound to
-    /// whichever account was signed in when they reached Messages, not to the one that tapped.
-    /// Ben taps, Cara is signed in before the engine runs it: nothing is sent, nothing written.
+    /// Ben taps, and Cara is signed in before the engine runs it: nothing is sent, nothing written.
     @Test func test51i_c13_1_anActionReachingMessagesAfterAnAccountSwitchSendsNothing() async throws {
         let (ana, friends, remote, id) = try await delivered()
         let ben = friends[0]
@@ -1800,7 +1682,6 @@ import Testing
         #expect({ if case .failure(.notSignedIn) = removed { true } else { false } }(), "not Ben's to send as Cara")
         #expect(benRemote.count("remove") == 0)
         #expect(await removedMarks(ben.device).isEmpty)
-        // Ana's Delete, with Dora signed in on Ana's phone.
         let anaID = await ana.accountID
         try await ana.engine.signOut()
         await ana.engine.leavingTask?.value
@@ -1811,8 +1692,6 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Review C13 item 2: a Remove My Name answer that came after a Clear History and Data wrote
-    /// its mark again. A Clear begun before the answer is written leaves no mark.
     @Test func test51j_c13_2_aRemovalAnsweredAfterAClearLeavesNoMark() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -1834,9 +1713,7 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Review C14 item 2: the check against a Clear came before the mark's write was submitted,
-    /// so a Clear that committed in between was overtaken by the write. The check is inside the
-    /// write: a Clear between the answer and the write leaves no mark.
+    /// The check against a Clear is inside the write.
     @Test func test51k_c14_2_aClearBetweenTheAnswerAndTheWriteLeavesNoMark() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -1853,17 +1730,13 @@ import Testing
         #expect((try? await engine.removeMyName(fromComment: id, account: ben.id).get()) != nil)
         #expect(await cleared.value == 1)
         #expect(await removedMarks(ben.device).isEmpty, "no mark outlives the Clear")
-        // Without a Clear, the mark is kept.
         await engine.setCommentRemovalBeforeWrite(nil)
         #expect((try? await engine.removeMyName(fromComment: id, account: ben.id).get()) != nil)
         #expect(await removedMarks(ben.device) == [id.uuidString.lowercased()])
         await stop([ana, ben.device])
     }
 
-    /// Independent round 14: a banned account's card offered Remove My Name and always failed,
-    /// because the account it acts as was read from a state that names no account while banned.
-    /// The session's account stays published through the ban (design §1.4: the card's menu still
-    /// works for a banned account), and the removal it is bound to goes through.
+    /// The session's account stays published through the ban.
     @MainActor @Test func test51l_i14_1_aBannedAccountRemovesItsName() async throws {
         let (ana, friends, _) = try await scene()
         let ben = friends[0]
@@ -1888,9 +1761,7 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Codex round 45, item 2: a banned account signed in on a fresh install has no enrolled
-    /// store, yet can list and remove its name with its session token alone; an account change
-    /// while either request is in flight answers `.notSignedIn`.
+    /// On a fresh install a banned account has no enrolled store, only its session token.
     @Test func aBannedAccountWithNoStoreListsAndRemovesItsName() async throws {
         let initial = try await person("ben")
         let benID = await initial.accountID
@@ -1941,7 +1812,6 @@ import Testing
             authorization: "Bearer " + benToken
         ))
 
-        // Account change while `namesInComments` is in flight: answers `.notSignedIn`.
         let namesGate = Gate()
         await transport.setGate(namesGate)
         let beforeNames = await transport.recorded.count
@@ -1955,7 +1825,6 @@ import Testing
         let namesResult = await namesTask.value
         #expect({ if case .failure(.notSignedIn) = namesResult { true } else { false } }(), "token changed during namesInComments")
 
-        // Account change while `removeMyName` is in flight: answers `.notSignedIn`.
         try await engine.signOut()
         await engine.leavingTask?.value
         await transport.setGate(nil)
@@ -1981,9 +1850,8 @@ import Testing
         await engine.setActive(false)
     }
 
-    /// Review C11 item 1: the upkeep read its pending Deletes once, then repeated each across
-    /// suspensions; a Clear while the first was on its way removed the rest, yet their claims
-    /// (an update of no row) still sent DELETEs. A repeat needs its row still pending.
+    /// A repeat needs its row still pending: the Clear removed the rest while the first was on its
+    /// way.
     @Test func test52h2_c11_1_aClearDuringTheUpkeepStopsTheRepeatsAfterIt() async throws {
         let (ana, friends, remote, first) = try await delivered()
         let engine = ana.engine
@@ -2007,9 +1875,7 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Review C12 item 1: the Clear moved its mark only after its rows were gone, so a repeat
-    /// claimed before it could still leave after its rows went and before the mark moved. A
-    /// Clear begun between the claim and the request's turn (running, or done): it does not leave.
+    /// A Clear between a repeat's claim and its request's turn, running or done.
     @Test(arguments: [false, true]) func test52h3_c12_1_aClearAfterARepeatsClaimStopsItsRequest(wholeClear: Bool) async throws {
         let (ana, friends, remote, id) = try await delivered()
         let engine = ana.engine
@@ -2023,8 +1889,6 @@ import Testing
                 if await engine.clearCommentMentions() { await cleared.add() }
                 return
             }
-            // The Clear begins and is still on its way (its rows going or gone) when the
-            // request's turn comes.
             Task { if await engine.clearCommentMentions() { await cleared.add() } }
             try? await eventually("the Clear began") {
                 let running = await engine.commentClearsRunning
@@ -2039,9 +1903,7 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Review C12 item 1: a sheet's first DELETE had no check before it left, so a Clear between
-    /// its claim and its request sent it with no row to record it. A Delete tapped across a
-    /// Clear is not lost: it claims its row again once the Clear has ended, then goes, and
+    /// The Delete is not lost: it claims its row again once the Clear has ended, then goes and
     /// settles against that row.
     @Test func test52h4_c12_1_aDeleteTappedAcrossAClearGoesWithItsRow() async throws {
         let (ana, friends, remote, id) = try await delivered()
@@ -2061,8 +1923,7 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Review C12 item 1: a Sign Out, and Cara signing in on the same phone, between a Delete's
-    /// claim and its request: the request does not leave as Cara.
+    /// The request must not leave as Cara.
     @Test func test52h5_c12_1_aSignOutAfterTheClaimStopsTheRequest() async throws {
         let (ana, friends, remote, id) = try await delivered()
         let engine = ana.engine
@@ -2077,9 +1938,8 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Review I9 item 1: Clear History and Data answered done while a launch was still opening
-    /// the store, so its rows survived and resumed. It waits for the store; and a store whose
-    /// files are there but would not open is a failure, never a success.
+    /// A launch is still opening the store when Clear asks. A store whose files are there but will
+    /// not open is a failure, never a success.
     @Test func test46c_i9_1_aClearWaitsForTheStoreAndFailsWhenItCannotOpen() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-cm-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -2099,7 +1959,6 @@ import Testing
         await stop([first])
         await first.engine.store?.close()
 
-        // The next launch, its store still opening when Clear History and Data asks.
         let gate = Gate()
         let second = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory,
@@ -2113,7 +1972,6 @@ import Testing
         await stop([second])
         await second.engine.store?.close()
 
-        // A launch whose store would not open: its files stay, so the Clear failed.
         for name in ["messages.sqlite-wal", "messages.sqlite-shm"] { try? FileManager.default.removeItem(at: directory.appending(path: name)) }
         try Data(repeating: 0x5A, count: 4096).write(to: directory.appending(path: "messages.sqlite"))
         let third = await TestDevice.make(
@@ -2126,20 +1984,16 @@ import Testing
     }
 
 
-    /// Review C1 item 9: an unsend that failed (here its outbox write) still marked the
-    /// take-back done, and no run tried it again. It stays owed until every card has its unsend.
+    /// It stays owed until every card has its unsend.
     @Test func test52g2_c1_9_aFailedUnsendKeepsTheTakeBackOwed() async throws {
         let (ana, friends, _, id) = try await delivered()
         let ben = friends[0]
-        // The card has its `seq`: its unsend is an outbox row.
         try await eventually("the card left ana's outbox") { await ana.probe.unsent == 0 }
         try await ana.failWrites(.insert, on: "outbox")
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .deleted)
         #expect(await retraction(ana, id)?.phase == 1)
         #expect(await unsendsDone(ana, id) == 0)
-        // No unsend could be queued (every outbox write fails): Ben keeps the card for now.
         #expect(await mentionCards(ben.device, in: ben.dm).count == 1)
-        // Writes work again: the next run takes the card back, once.
         try await ana.healWrites(.insert, on: "outbox")
         await ana.engine.commentMentionsUpkeep()
         #expect(await unsendsDone(ana, id) == 1)
@@ -2147,9 +2001,8 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Codex code round 40, item 1: a late card's pass reopened the take-back and its unsend
-    /// failed, then an older pass, which had read the cards before the late one arrived, marked
-    /// it done in the store. The late card stays owed in memory, and a run takes it back.
+    /// An older pass read the cards before the late one arrived, and marks the take-back done in
+    /// the store.
     @Test func test52g5_c40_1_anOlderPassMarkingDoneLeavesTheLateCardOwed() async throws {
         let (ana, friends, _, id) = try await delivered()
         let ben = friends[0]
@@ -2157,9 +2010,7 @@ import Testing
         try await ana.failWrites(.insert, on: "outbox")
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .deleted)
         #expect(await unsendsDone(ana, id) == 0)
-        // The late card's pass: it reopens the take-back, and its unsend fails.
         await ana.engine.takeBackLateMentionCards()
-        // The older pass, which read the cards first, marks the take-back done after it.
         let store = try #require(await ana.engine.store)
         let key = id.uuidString.lowercased()
         try await store.write { db in try db.execute(sql: "UPDATE comment_retraction SET unsends_done = 1 WHERE comment_id = ?", arguments: [key]) }
@@ -2172,9 +2023,8 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Codex code round 41: two take-back passes overlapped, and an older one's outcome cleared
-    /// what a newer one owed. Passes now run one at a time: a scan asked while one holds after
-    /// reading the cards never runs beside it, but after it, and the card is taken back once.
+    /// A scan asked while one holds after reading the cards runs after it, and the card is taken
+    /// back once.
     @Test func test52g6_c41_takeBackPassesNeverOverlap() async throws {
         let (ana, friends, _, id) = try await delivered()
         let ben = friends[0]
@@ -2188,7 +2038,6 @@ import Testing
         let engine = ana.engine
         let first = Task { await engine.takeBackLateMentionCards() }
         try await eventually("the first pass holds after reading the cards") { await passes.inside == 1 }
-        // A second scan while the first holds: it does not run beside it.
         await engine.takeBackLateMentionCards()
         #expect(await passes.inside == 1)
         #expect(await passes.most == 1, "never two passes at once")
@@ -2202,8 +2051,7 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Counts the take-back passes inside their hold, and the most at once; the first holds
-    /// until released.
+    /// Counts the take-back passes and the most at once; the first holds until released.
     actor PassCounter {
         private(set) var inside = 0
         private(set) var most = 0
@@ -2224,22 +2072,19 @@ import Testing
         }
     }
 
-    /// Ends a test that armed the upkeep: Ana stops first, so the wait it ends runs nothing.
+    /// Ana stops first, so the wait it ends runs nothing.
     private func finish(_ ticker: Ticker, _ devices: [TestDevice]) async {
         await stop(devices)
         await ticker.openAll()
     }
 
-    /// Review C4, class A: an unsend whose write failed left the take-back owed with no upkeep
-    /// armed, so the card stayed with Ben until a reconnect (his 24 hours for the unsend could
-    /// run out meanwhile). The scheduler alone takes it back once writes work again: no
-    /// reconnect, no upkeep run by hand.
+    /// No reconnect, and no upkeep run by hand: Ben's 24 hours for the unsend could run out
+    /// meanwhile.
     @Test func test52g3_c4_aFailedUnsendIsTriedAgainByTheSchedulerAlone() async throws {
         let ticker = Ticker()
         let (ana, friends, _, id) = try await delivered(anaWaits: Self.upkeepWaits(ticker))
         let ben = friends[0]
         try await eventually("the card left ana's outbox") { await ana.probe.unsent == 0 }
-        // The connect's upkeep found nothing owed; from now on the scheduler runs it.
         await ana.engine.setCommentUpkeepEvery(Self.every)
         try await ana.failWrites(.insert, on: "outbox")
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .deleted)
@@ -2252,9 +2097,8 @@ import Testing
         await finish(ticker, [ana, ben.device])
     }
 
-    /// Review C4, class A: the first DELETE succeeded but its confirmation could not be stored,
-    /// and nothing armed the upkeep. The scheduler alone sends it again (a `204` again) and takes
-    /// the card back.
+    /// The first DELETE succeeded but its confirmation could not be stored: it is sent again (a
+    /// `204` again).
     @Test func test52g4_c4_aConfirmationThatFailedToStoreIsFinishedByTheSchedulerAlone() async throws {
         let ticker = Ticker()
         let (ana, friends, remote, id) = try await delivered(anaWaits: Self.upkeepWaits(ticker))
@@ -2265,7 +2109,6 @@ import Testing
         let engine = ana.engine, tap = tapped(clock.now)
         let delete = Task { await engine.deleteComment(id, host: Self.host, tappedAt: tap) }
         try await eventually("the DELETE is in flight") { remote.count("delete") == 1 }
-        // The server deletes the comment; the phone cannot store that.
         try await ana.failWrites(.update, on: "comment_retraction")
         await gate.open()
         #expect(await delete.value == .deleted)
@@ -2281,9 +2124,8 @@ import Testing
         await finish(ticker, [ana, ben.device])
     }
 
-    /// Review C4, class A: a first DELETE that never left ends its row; when that end cannot be
-    /// stored, the row is still `deleting`, so the Delete is reported pending (never "Couldn't
-    /// delete." while the upkeep is about to send it again), and the scheduler alone sends it.
+    /// A first DELETE that never left ends its row. When that cannot be stored the row is still
+    /// `deleting`, so the Delete is reported pending, never "Couldn't delete.".
     @Test func test52b4_c4_aRowThatCouldNotEndStaysPendingAndTheSchedulerSendsIt() async throws {
         let ticker = Ticker()
         let (ana, friends, remote, id) = try await delivered(anaWaits: Self.upkeepWaits(ticker))
@@ -2307,9 +2149,7 @@ import Testing
         await finish(ticker, [ana, ben.device])
     }
 
-    /// Review C4, class A: a post answered `201` whose card could not be put in the outbox left
-    /// its row `waiting` with no upkeep armed. The scheduler alone reads the comment and sends
-    /// the card once writes work again.
+    /// A post was answered `201`, but its card could not be put in the outbox.
     @Test func test13b_c4_aCardWhoseEnqueueFailedIsSentByTheSchedulerAlone() async throws {
         let ticker = Ticker()
         let (ana, friends, remote) = try await scene(anaWaits: Self.upkeepWaits(ticker))
@@ -2366,12 +2206,10 @@ import Testing
         #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now)) == .pending)
         let waiting = newComment()
         await post(ana, draft(waiting, friends)) { .failure(.offline) }
-        // Clear History and Data.
         await ana.engine.clearCommentMentions()
         #expect(await states(ana, id).isEmpty)
         #expect(await states(ana, waiting).isEmpty)
         #expect(await retraction(ana, id) == nil)
-        // Sign Out: the store goes with everything in it.
         await post(ana, draft(waiting, friends)) { .failure(.offline) }
         #expect(await states(ana, waiting).count == 1)
         try await ana.engine.signOut()
@@ -2381,8 +2219,7 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Codex round 46, item 1: an incoming unsend bumps the conversation's `messageChangeCount`
-    /// as soon as the row commits, before the queue acknowledgement completes, so a waiting
+    /// `messageChangeCount` must move before the queue acknowledgement completes, so a waiting
     /// mention tap cannot open the unsent card's page.
     @Test func aChangeCountMovesWhenAnUnsendIsWrittenNotWhenItIsAcknowledged() async throws {
         let (ana, friends, remote) = try await scene()
@@ -2398,8 +2235,7 @@ import Testing
         await post(ana, draft(id, friends)) { .success(stored) }
         try await eventually("ana has the card") { await cards(ana, in: ben.dm).first?.id != nil }
         let cardID = try #require(await cards(ana, in: ben.dm).first?.id)
-        // Wait until the card's batch finished acknowledging and `.messagesChanged` reloaded the
-        // thread, so nothing from the card's delivery can bump the count afterwards.
+        // Nothing from the card's own delivery may bump the count afterwards.
         try await eventually("ben's thread has the card") {
             await MainActor.run { thread.messages.contains { $0.id == cardID } }
         }
@@ -2441,10 +2277,7 @@ import Testing
         }
     }
 
-    /// Codex round 47, item 1: an incoming unsend bumps the conversation's `messageChangeCount`
-    /// right after its transaction commits, before post-commit async work or the rest of the
-    /// batch finishes, so a waiting mention tap cannot open the retracted card's page during
-    /// that wait.
+    /// As above, also before the rest of the batch finishes.
     @Test func aChangeCountMovesWhenAnUnsendCommitsBeforeTheBatchEnds() async throws {
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
@@ -2505,10 +2338,8 @@ import Testing
         }
     }
 
-    /// Independent round 44, item 3: a post whose answer was lost is reconciled and delivers its
-    /// card; after 24 hours `pruneCommentMentions` removes the `queued` row; a very late retry
-    /// with the same comment id skips inserting a new row because this device already holds the
-    /// outgoing mention card in that DM, so no second card is queued.
+    /// After 24 hours `pruneCommentMentions` removes the `queued` row; a very late retry with the
+    /// same comment id finds the outgoing card already in the DM.
     @Test func row_i44_3_aRetryAfterPruneSendsNoSecondCard() async throws {
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
@@ -2537,9 +2368,7 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Codex round 48, item 1: history passes that unsend or delete a message emit
-    /// `.messagesCommitted` right after their store write commits, so `messageChangeCount` moves
-    /// before post-commit async work or `publishHistory` finishes.
+    /// Before `publishHistory` finishes.
     @Test func aHistoryUnsendMovesTheChangeCountAtCommit() async throws {
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
@@ -2633,9 +2462,7 @@ import Testing
         }
     }
 
-    /// Independent round 45, item 2: a successful Remove My Name (such as from Passport) publishes
-    /// the `(commentID, accountID)` pair through `MessagesService` so every open comment sheet can
-    /// drop the mention without waiting for a reload.
+    /// Every open comment sheet drops the mention without a reload.
     @Test func row_i45_2_removeMyNamePublishesThePairToOpenReaders() async throws {
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
@@ -2666,9 +2493,8 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Codex round 49, item 2: a confirmed Delete publishes through `MessagesService`'s
-    /// confirmation reader once to each open reader (including readers begun before the Delete),
-    /// skips readers opened afterwards, and prunes once every reader has read it.
+    /// Once to each reader open before the Delete, never to readers opened afterwards; pruned once
+    /// every reader has read it.
     @Test func row_c49_2_confirmedDeleteDeliversOnceToEachOpenReader() async throws {
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
@@ -2676,7 +2502,6 @@ import Testing
         try await eventually("ana's service is ready") {
             await MainActor.run { service.account.isReady }
         }
-        // Reader 1 begins before the comment is even posted or deleted.
         let reader1 = await MainActor.run { service.beginReadingCommentDeleteConfirmations() }
 
         let id = newComment()
@@ -2686,7 +2511,6 @@ import Testing
         await post(ana, draft(id, friends)) { .success(stored) }
         try await eventually("ana has the card") { await cards(ana, in: ben.dm).count == 1 }
 
-        // Reader 2 also begins before the confirmation arrives.
         let reader2 = await MainActor.run { service.beginReadingCommentDeleteConfirmations() }
         let before = await MainActor.run { service.commentDeleteConfirmCount }
         let outcome = await service.deleteComment(id, host: Self.host, tappedAt: tapped(clock.now), as: anaID)
@@ -2695,7 +2519,6 @@ import Testing
             await MainActor.run { service.commentDeleteConfirmCount > before }
         }
 
-        // Reader 3 opens after the confirmation: it must not see earlier confirmations.
         let reader3 = await MainActor.run { service.beginReadingCommentDeleteConfirmations() }
         let seen1 = await MainActor.run { service.readCommentDeleteConfirmations(reader1) }
         let again1 = await MainActor.run { service.readCommentDeleteConfirmations(reader1) }
@@ -2721,9 +2544,7 @@ import Testing
         await stop([ana, ben.device])
     }
 
-    /// Codex round 49, item 4: a local Delete for Me emits `.messagesCommitted` right after its
-    /// local deletion commits, so `messageChangeCount` moves before attachment cleanup or
-    /// `publishAll` finishes.
+    /// Before the attachment cleanup or `publishAll` finishes.
     @Test func aDeleteForMeMovesTheChangeCountAtCommit() async throws {
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
@@ -2770,9 +2591,7 @@ import Testing
         }
     }
 
-    /// Codex round 50, item 1: a remote block row emits `.messagesCommitted` for the blocked
-    /// sender's DM right after the block commits, before any suspension or `publishAll`, so a
-    /// waiting mention tap cannot open the blocked sender's page.
+    /// So a waiting mention tap cannot open the blocked sender's page.
     @Test func aRemoteBlockMovesTheDMsChangeCountAtCommit() async throws {
         let (ana, friends, remote) = try await scene()
         let ben = friends[0]
@@ -2850,8 +2669,7 @@ import Testing
         }
     }
 
-    /// Codex round 53, item 3: Clear History and Data discarding pending deletes publishes an
-    /// explicit cancellation to every open reader so open sheets release local hiding and re-read.
+    /// Open sheets then stop hiding the comments and read again.
     @Test func row_c53_3_clearHistoryPublishesCancelledPendingDeletesToOpenReaders() async throws {
         let (ana, friends, remote, id) = try await delivered()
         let service = await MainActor.run { MessagesService(backend: ana.engine) }
@@ -2867,14 +2685,12 @@ import Testing
             await MainActor.run { service.commentsDeleting.contains(id) }
         }
 
-        // A failed Clear publishes no cancellation and keeps the retraction pending.
         let before = await MainActor.run { service.commentDeleteCancelCount }
         try await ana.failWrites(.delete, on: "comment_retraction")
         #expect(!(await ana.engine.clearCommentMentions()))
         #expect(await MainActor.run { service.commentDeleteCancelCount == before })
         try await ana.healWrites(.delete, on: "comment_retraction")
 
-        // A successful Clear publishes the discarded id to every open reader and clears pending.
         #expect(await ana.engine.clearCommentMentions())
         try await eventually("cancellation published") {
             await MainActor.run { service.commentDeleteCancelCount > before && service.commentsDeleting.isEmpty }
@@ -2895,9 +2711,8 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Sequenced remote for M1: gives each DELETE call its own start/release gates so a test can
-    /// replace the session between call 1 and call 2 and deterministically let call 1 complete
-    /// while call 2 is in flight.
+    /// Gives each DELETE its own start and release gates, so the session can be replaced between
+    /// two calls.
     actor SequencedDeleteRemote: CommentMentionsRemote {
         private(set) var deleteCalls = 0
         let started1 = Gate()
@@ -2927,8 +2742,8 @@ import Testing
         }
     }
 
-    /// Transport wrapper for M2 that intercepts `/v1/comments` requests to record their
-    /// `Authorization` headers while forwarding all Messages calls to `FakeServer`.
+    /// Records the `Authorization` header of `/v1/comments` requests; forwards all else to
+    /// `FakeServer`.
     actor RecordingCommentsTransport: MessagesTransport {
         private let server: FakeServer
         private(set) var commentAuthorizations: [String?] = []
@@ -2954,16 +2769,14 @@ import Testing
         }
     }
 
-    /// Thread-safe box for capturing an error observed inside a `@Sendable` post closure.
     actor ErrorBox {
         private(set) var value: MessagesError?
         func set(_ error: MessagesError) { value = error }
     }
 
-    /// Round 6 M1: `deleteComment` must bind coalescing, task creation, and completion cleanup to
-    /// its originating session so a retired delete finishing after session replacement never clears
-    /// the successor session's `commentDeletesInFlight` or `commentDeleteTasks`, and a new delete
-    /// in the successor session still coalesces onto the successor's in-flight delete.
+    /// A delete that ends after its session was replaced must not clear the new session's
+    /// `commentDeletesInFlight` or `commentDeleteTasks`, and the new session's deletes still join
+    /// each other.
     @Test(.timeLimit(.minutes(2)))
     func deleteCommentCompletionAfterSessionReplacementNeverTouchesSuccessorBookkeeping() async throws {
         let (ana, friends, _) = try await scene()
@@ -2974,7 +2787,6 @@ import Testing
         let key = MessagesEngine.commentKey(id)
         let tap = tapped(clock.now)
 
-        // Start delete 1 in session 1 and hold it inside `sendCommentDelete`.
         let session1Key = await ana.engine.currentSessionKey
         let delete1 = Task { await ana.engine.deleteComment(id, host: Self.host, tappedAt: tap) }
         await remote.started1.wait()
@@ -2983,7 +2795,6 @@ import Testing
         #expect(inFlight1.contains(key))
         #expect(tasks1[key] != nil)
 
-        // Replace Ana's session with a fresh session for the same account (same store).
         try await within("same-account session replacement during in-flight comment delete") {
             try await ana.engine.signInForDevelopment(name: "ana")
         }
@@ -2995,7 +2806,6 @@ import Testing
         let session2Key = await ana.engine.currentSessionKey
         #expect(session2Key != session1Key)
 
-        // Start delete 2 for the same comment id in session 2 and hold it in flight.
         let delete2 = Task { await ana.engine.deleteComment(id, host: Self.host, tappedAt: tap) }
         await remote.started2.wait()
         let inFlight2Before = await ana.engine.commentDeletesInFlight
@@ -3003,18 +2813,15 @@ import Testing
         #expect(inFlight2Before.contains(key))
         #expect(task2Before?.run == 1)
 
-        // Let the retired session 1 delete complete while session 2's delete is still in flight.
         await remote.release1.open()
         let outcome1 = await delete1.value
         #expect(outcome1 == .notDeleted(.notSignedIn))
 
-        // Session 2's bookkeeping for `key` must be completely untouched.
         let inFlight2After = await ana.engine.commentDeletesInFlight
         let task2After = await ana.engine.commentDeleteTasks[key]
         #expect(inFlight2After.contains(key))
         #expect(task2After?.run == 1)
 
-        // A third tap in session 2 must still coalesce onto delete 2 instead of sending another DELETE.
         let joinsBefore = await ana.engine.commentDeleteJoins
         let delete3 = Task { await ana.engine.deleteComment(id, host: Self.host, tappedAt: tap) }
         try await eventually("delete 3 coalesces onto session 2's in-flight delete") {
@@ -3024,7 +2831,6 @@ import Testing
         let callsWhileCoalesced = await remote.deleteCalls
         #expect(callsWhileCoalesced == 2)
 
-        // Release delete 2: both session 2 callers finish cleanly and session 2 bookkeeping empties.
         await remote.release2.open()
         let outcome2 = await delete2.value
         let outcome3 = await delete3.value
@@ -3038,14 +2844,11 @@ import Testing
         await stop([ana, friends[0].device])
     }
 
-    /// Round 6 M2: `postComment` must bind its task to the originating session before freezing
-    /// reservations and keep that binding through authorization, delivery, and cleanup (including
-    /// posts with no store). After a same-store session replacement, retired work never uses the
-    /// successor's token and writes nothing under the successor's lease.
+    /// `postComment` stays bound to its session from the reservations to the cleanup, with a store
+    /// or without.
     @Test(.timeLimit(.minutes(2)))
     func postCommentAfterSameStoreSessionReplacementNeverUsesSuccessorTokenOrLease() async throws {
-        // Part 1: enrolled session with a store and frozen reservations replaced with a new session
-        // sharing the exact same `MessagesStore`.
+        // Part 1: an enrolled session replaced by one that shares the same `MessagesStore`.
         let recorder = RecordingCommentsTransport(server: server)
         let clock = clock
         let ana = await TestDevice.make(
@@ -3116,7 +2919,6 @@ import Testing
         #expect(postsBefore[key1] == 1)
         #expect(postsBefore[key2] == 1)
 
-        // Replace Ana's session while keeping the exact same `MessagesStore`.
         try await within("same-store session replacement during in-flight comment posts") {
             try await ana.engine.signInForDevelopment(name: "ana")
         }
@@ -3134,8 +2936,6 @@ import Testing
         #expect(newToken != oldToken)
         #expect(newStore.base === oldStore.base)
 
-        // Release both retired posts: neither may authorize with `newToken` nor deliver/write
-        // under the successor's lease.
         await release1.open()
         await release2.open()
         let result1 = await post1.value
@@ -3147,7 +2947,6 @@ import Testing
         #expect(!auths1.contains("Bearer \(newToken)"))
         #expect(auths1.isEmpty)
 
-        // Delivery and cleanup must not touch the successor's store or bookkeeping.
         let states2 = await states(ana, id2)
         let anaCards = await mentionCards(ana, in: ben.dm)
         let benCards = await mentionCards(ben.device, in: ben.dm)
@@ -3159,8 +2958,7 @@ import Testing
 
         await stop([ana, ben.device])
 
-        // Part 2: a post begun under a session with NO store (`store == nil`) must still check its
-        // session key and never authorize with a later enrolled successor's token.
+        // Part 2: a post begun with no store (`store == nil`).
         let recorder2 = RecordingCommentsTransport(server: server)
         let storeless = await TestDevice.make(
             transport: recorder2, baseURL: Pair.base, secret: "x", sleep: MentionsEngineTests.fastSleep, now: { clock.now }
@@ -3194,7 +2992,6 @@ import Testing
         }
         await entered3.wait()
 
-        // Replace with a new enrolled session that has a live token and store.
         try await within("replace storeless session and enroll successor") {
             try await storeless.engine.signInForDevelopment(name: "storeless")
             try await storeless.engine.setHandle("storeless")
@@ -3226,7 +3023,7 @@ import Testing
 }
 
 extension MessagesEngine {
-    /// A device that holds only the cards (another of the account's phones).
+    /// As another of the account's phones, which holds only the cards.
     func clearCommentMentionRowsForTest() async {
         await store?.attempt("test.commentMentionRows") { db -> Void in try db.execute(sql: "DELETE FROM comment_mention") }
     }

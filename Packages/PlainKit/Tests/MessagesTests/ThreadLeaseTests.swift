@@ -5,20 +5,16 @@ import PlainSQLite
 import MessagesCore
 import Testing
 
-/// The screens on one conversation share its window (`MessagesThread` leases; lead, 2026-12-11,
-/// class C of chat-send-scroll: two windows cut each other's pages, an off-screen one asked for
-/// the cut, a reconnect's window shared no row with the last). Each screen holds the oldest
-/// message it shows; the window keeps it, and everything newer, through loads, cuts, closes,
-/// messages coming in, and deletes, up to the cap.
+/// The screens on one conversation share its window (`MessagesThread` leases). Each screen holds
+/// the oldest message it shows; the window keeps it, and everything newer, through loads, cuts,
+/// closes, messages coming in, and deletes, up to the cap.
 @MainActor
 @Suite(.serialized) struct ThreadLeaseTests {
     private struct Missing: Error {}
 
-    /// The senders' clocks: in the store's order, the same, or running backwards (a sender's
-    /// clock decides `sentAt`; the store orders by its own key).
+    /// A sender's clock decides `sentAt`; the store orders by its own key.
     enum Clock: String, CaseIterable, Sendable { case rising, same, backwards }
 
-    /// `count` text messages from Ben, after any stored.
     private func store(_ count: Int, in pair: Pair, clock: Clock = .rising) async throws {
         let store = try #require(await pair.ana.engine.store)
         let conversation = pair.conversation
@@ -47,22 +43,21 @@ import Testing
         }
     }
 
-    /// Reads until a read is the last one (a cut's own read may be on its way).
+    /// A cut's own read may be on its way.
     private func settle(_ thread: MessagesThread) async {
         var settled = false
         for _ in 0..<6 where !settled { settled = await thread.refresh() }
         #expect(settled, "the window never settled")
     }
 
-    /// A screen shows the window as it is: its first message is its anchor; `held`, a menu holds
-    /// rows back from a few messages on as well.
+    /// The window's first message is the screen's anchor; `held`: a menu holds rows back from a few
+    /// messages on as well.
     private func show(_ thread: MessagesThread, _ lease: UUID, held: Bool = false) {
         var anchors = thread.messages.first.map { [$0.id] } ?? []
         if held, thread.messages.count > 5 { anchors.append(thread.messages[5].id) }
         thread.setLease(lease, anchors: anchors)
     }
 
-    /// The same order of steps for a seed, on any machine.
     private struct Steps: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {
@@ -74,12 +69,11 @@ import Testing
         }
     }
 
-    /// The class rule, over random runs of three screens' steps with messages coming in and
-    /// deleted between them: every open screen's anchor is in the window after every step; an
-    /// anchor moves only when its message went, or more came in than the window may read; a
-    /// closed screen's lease never comes back; the window never passes the cap.
-    /// The senders' clocks run any way (Codex review on 72a3e659d: a date decided which message
-    /// was older, and a tie read a slid-out anchor as deleted).
+    /// Random runs of three screens' steps, with messages coming in and deleted between them. Every
+    /// open screen's anchor is in the window after every step; it moves only when its message went,
+    /// or more came in than the window may read. A closed screen's lease never comes back, and the
+    /// window never passes the cap. The clocks run any way, as a date must not decide which message
+    /// is older.
     @Test(.timeLimit(.minutes(2)), arguments: Clock.allCases, 0..<4)
     func everyScreensOldestMessageStays(_ clock: Clock, _ seed: Int) async throws {
         let pair = try await Pair.make()
@@ -117,7 +111,6 @@ import Testing
                 try await store(count, in: pair, clock: clock)
                 await settle(thread)
             case 5:
-                // A screen's oldest message is deleted.
                 if let anchor = thread.leaseAnchorsForTests[screen]?.first {
                     log.append("delete anchor of \(screen.uuidString.prefix(4))")
                     await pair.ana.engine.deleteLocally(messageID: anchor, conversationID: pair.conversation)
@@ -140,7 +133,7 @@ import Testing
                     #expect(ids.contains(anchor), "a screen's oldest message left the window after \(log)")
                 }
             }
-            // At the cap, more came in than the window may hold: anchors give way, newer.
+            // More came in than the window may hold: anchors give way, newer.
             if thread.messages.count < 280, !mayMove {
                 #expect(thread.anchorsMoved == movedBefore, "an anchor moved with no reason after \(log)")
             }
@@ -148,8 +141,7 @@ import Testing
         }
     }
 
-    /// A screen's oldest message is deleted between reads: the next newer holds its place, in
-    /// one read (no growing of the window to look for it).
+    /// In one read, with no growing of the window to look for it.
     @Test(.timeLimit(.minutes(1))) func aDeletedAnchorGivesWayToTheNextNewer() async throws {
         let pair = try await Pair.make()
         try await store(200, in: pair)
@@ -166,9 +158,8 @@ import Testing
         #expect(thread.messages.count <= count, "the window grew looking for a deleted message")
     }
 
-    /// At the cap, messages keep coming while a screen reads its oldest message: the oldest go,
-    /// the screen's anchor moves to the oldest kept (it is told: `anchorsMoved`), and the window
-    /// stays at the cap.
+    /// The oldest messages go, and the reading screen is told that its anchor moved
+    /// (`anchorsMoved`).
     @Test(.timeLimit(.minutes(1))) func atTheCapTheAnchorGivesWayNewer() async throws {
         let pair = try await Pair.make()
         try await store(300, in: pair)
@@ -190,8 +181,8 @@ import Testing
         #expect(thread.messages.count <= 180)
     }
 
-    /// A closed screen's pages go when no other screen shows them, its lease is ended for good
-    /// (a late word from it makes none), and closing twice changes nothing.
+    /// Unless another screen shows them. A late word from the closed screen makes no lease, and
+    /// closing twice changes nothing.
     @Test(.timeLimit(.minutes(1))) func aClosedScreensPagesGo() async throws {
         let pair = try await Pair.make()
         try await store(300, in: pair)
@@ -202,7 +193,6 @@ import Testing
         await thread.loadEarlier()
         await thread.loadEarlier()
         show(thread, reading)
-        // The other screen at its newest message: the reading screen's pages stay.
         thread.dropEarlier(lease: newest)
         await settle(thread)
         #expect(thread.messages.count == page * 3, "a screen at the newest message cut the pages another shows")
@@ -214,9 +204,7 @@ import Testing
         #expect(thread.leaseAnchorsForTests[reading] == nil, "a closed screen made a lease again")
     }
 
-    /// A screen holds the window by a message two pages up, its senders' clocks running
-    /// backwards: another screen's cut keeps it, and everything newer (Codex review on
-    /// 72a3e659d: the cut compared dates, and let this page go).
+    /// Two pages up, its senders' clocks running backwards: the cut must not compare dates.
     @Test(.timeLimit(.minutes(1))) func aScreensAnchorAnywhereHoldsTheCut() async throws {
         let pair = try await Pair.make()
         try await store(300, in: pair, clock: .backwards)
@@ -232,8 +220,7 @@ import Testing
         #expect(thread.messages.contains { $0.id == anchor }, "another screen's cut took the rows a screen shows")
     }
 
-    /// A screen moves its own anchor while a read's check of the old one is on its way: the
-    /// check's answer never takes the screen's word back (Codex review on 72a3e659d).
+    /// The screen moves its own anchor while a read's check of the old one is on its way.
     @Test(.timeLimit(.minutes(1))) func aCheckNeverOverwritesANewerLease() async throws {
         let pair = try await Pair.make()
         try await store(200, in: pair)
@@ -245,7 +232,6 @@ import Testing
         thread.setLease(screen, anchors: [gone])
         await pair.ana.engine.deleteLocally(messageID: gone, conversationID: pair.conversation)
         thread.anchorsCheckedForTests = {
-            // The screen showed older rows meanwhile.
             thread.setLease(screen, anchors: [older])
             thread.anchorsCheckedForTests = nil
         }
@@ -254,11 +240,9 @@ import Testing
         #expect(thread.messages.contains { $0.id == older })
     }
 
-    /// Two screens show one conversation at its newest page; screen A asks for an earlier page,
-    /// and before A measures those rows and updates its lease, screen B (still at the newest)
-    /// asks for a cut: the page A just loaded must stay in the thread's messages (Codex r1 on
-    /// 41623e1c7: A's lease still named its previous first message inside the newest page, so
-    /// `cutToLeases` dropped the page A had just loaded).
+    /// Screen A loads an earlier page, and before it updates its lease, screen B (at the newest)
+    /// asks for a cut. A's lease still names its previous first message, but the page A just loaded
+    /// must stay.
     @Test(.timeLimit(.minutes(1))) func aCutBeforeTheRequesterSetsItsNewLeaseKeepsTheLoadedPage() async throws {
         let pair = try await Pair.make()
         try await store(200, in: pair)
@@ -269,11 +253,9 @@ import Testing
         let screenA = UUID(), screenB = UUID()
         show(thread, screenA)
         show(thread, screenB)
-        // Screen A asks for an earlier page, bringing the window to two pages.
         await thread.loadEarlier()
         try #require(thread.messages.count == page * 2)
         let loadedOldest = try #require(thread.messages.first?.id)
-        // Before screen A sets its new lease, screen B (at the newest) asks for a cut.
         thread.dropEarlier(lease: screenB)
         await settle(thread)
         #expect(thread.messages.count >= page * 2, "a cut before the requester updated its lease dropped the page it just loaded")

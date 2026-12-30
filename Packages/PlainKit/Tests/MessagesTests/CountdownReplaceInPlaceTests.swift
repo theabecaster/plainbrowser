@@ -4,13 +4,10 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// Owner, 2026-12-15: "if you send a new message with a countdown and you had already sent one
-/// that's still running it simply replaces it and it's not a new activity at that point just
-/// update the one we had running with the new values". The real engine, facts and runner with
-/// the fake ActivityKit: on the sender's phone (a local card) and on a recipient's (a pushed
-/// card), a replace keeps the SAME activity, which now shows the new countdown, asks the system
-/// for no new card, and keeps one reminder. Each test fails on the code before this lane, which
-/// ended the old card and started a new one.
+/// A sender's new countdown takes over the card of their earlier one: the same activity shows the
+/// new countdown, the system is asked for no new card, and one reminder stays. The real engine,
+/// facts and runner with the fake ActivityKit, on the sender's phone (a local card) and a
+/// recipient's (a pushed card).
 @Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownReplaceInPlaceTests {
     struct Phone {
         let device: TestDevice
@@ -89,7 +86,6 @@ import Testing
         }
     }
 
-    /// The sender's phone: the first countdown's local card becomes the second's.
     @Test func theSendersCardChangesInPlace() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appending(
             path: "plain-cd-in-place-sender-\(UUID().uuidString)", directoryHint: .isDirectory
@@ -133,21 +129,18 @@ import Testing
         await delivery?.value
         await settle(ana)
 
-        // The same activity, now showing the second countdown; no request to the system.
         let live = ana.activityKit.liveSnapshot()
         #expect(live.map(\.id) == [first.id])
         #expect(live.map(\.key) == [secondKey])
         #expect(ana.activityKit.startAttempts == requestsBefore)
-        // A tap and the card's buttons read the record of the key the card shows: the second's.
+        // A tap and the card's buttons read the record of the key the card shows.
         let records = ana.recordStore.snapshot().records
         #expect(records[secondKey]?.messageID.lowercased() == secondID.lowercased())
         #expect(records[firstKey] == nil)
-        // One reminder, the second's.
         #expect(ana.notifications.pendingSnapshot().map(\.key) == [secondKey])
         let snap = await ana.facts.snapshot()
         #expect(snap.foldsByKey[firstKey]?.state == .replaced)
 
-        // A third replace moves it again: still one card, still no request.
         let thirdKey = try key(await sendCountdown(ana.device, "Third", seconds: 900, in: conversationID))
         try await held(ana, thirdKey)
         let delivery3 = await ana.device.engine.countdownDeliveryTask
@@ -159,8 +152,7 @@ import Testing
         #expect(ana.notifications.pendingSnapshot().map(\.key) == [thirdKey])
     }
 
-    /// A recipient's phone: the first countdown's pushed card (push-to-start) becomes the second's
-    /// at once, before the server's update comes; the first's end and settle never end it.
+    /// At once, before the server's update. The first countdown's end and settle never end it.
     @Test func aRecipientsPushedCardChangesInPlace() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appending(
             path: "plain-cd-in-place-recipient-\(UUID().uuidString)", directoryHint: .isDirectory
@@ -201,7 +193,7 @@ import Testing
         )
         await settle(ben)
         #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
-        // A local card Plain may have started before the push came is gone (row 3); count from here.
+        // A local card started before the push came is gone (row 3): count from here.
         let requestsBefore = ben.activityKit.startAttempts
 
         let secondID = await sendCountdown(anaDevice, "Second", seconds: 1800, in: conversationID)
@@ -209,28 +201,24 @@ import Testing
         try await held(ben, secondKey)
         await settle(ben)
 
-        // Plain keeps the pushed card for its server's move (no end, no request) and writes the
-        // second countdown's record first.
+        // Plain keeps the pushed card for the server's move and writes the second countdown's
+        // record first.
         #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
         #expect(ben.activityKit.startAttempts == requestsBefore)
         #expect(ben.recordStore.snapshot().records[secondKey]?.messageID.lowercased() == secondID.lowercased())
-        // Meanwhile the card (still the first's) shows the second's words; its tap and buttons
-        // go to the second countdown, never to the replaced one.
+        // The card still names the first countdown; its tap and buttons must go to the second.
         let waiting = ben.recordStore.snapshot().records[firstKey]
         #expect(waiting?.key == secondKey)
         #expect(waiting?.messageID.lowercased() == secondID.lowercased())
         #expect(waiting?.buttons == true)
-        // ...and the second's time (the card's own content is still the first's).
         let secondEndWaiting = try #require(await ben.facts.snapshot().foldsByKey[secondKey]).endServerMs
         #expect(waiting?.shownEndServerMs == secondEndWaiting)
-        // Hiding the replaced message never turns the waiting record back into the first's.
         #expect(await ben.device.engine.setHidden(true, messageID: firstID, conversationID: conversationID))
         await settle(ben)
         let afterHide = ben.recordStore.snapshot().records[firstKey]
         #expect(afterHide?.key == secondKey)
         #expect(afterHide?.messageID.lowercased() == secondID.lowercased())
 
-        // The server moves the channel and sends one update naming the second countdown.
         let secondEnd = try #require(await ben.facts.snapshot().foldsByKey[secondKey]).endServerMs
         ben.activityKit.deliverChannelContent(
             key: firstKey,
@@ -247,13 +235,11 @@ import Testing
         #expect(records[secondKey]?.messageID.lowercased() == secondID.lowercased())
         #expect(records[secondKey]?.buttons == true)
         #expect(records[firstKey] == nil)
-        // An answer from the card goes to the key it shows: the second countdown.
         let answered = await ben.runner.handleAnswer(.going, for: secondKey, expectedAccountTag: benTag, requireAccountTag: true)
         #expect(answered)
         await settle(ben)
         #expect(ben.notifications.pendingSnapshot().map(\.key) == [secondKey])
 
-        // The first countdown's own end and settle pass: the card stays, the second's.
         clock.advanceServer(byMs: (firstEnd - baseNowMs) + 16 * 60_000)
         await settle(ben)
         #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
@@ -262,9 +248,8 @@ import Testing
         #expect(ben.notifications.pendingSnapshot().map(\.key) == [secondKey])
     }
 
-    /// Where the server cannot move the card (a phone before b77 in the chat), it ends the first
-    /// countdown's card and starts the second's. Plain keeps the first's card until then, and its
-    /// end is never read as the person swiping the second's away: the second's own card stays.
+    /// A phone in the chat is too old for the move, so the server ends the first card and starts
+    /// one for the second. That end must not count as a swipe of the second's card.
     @Test func aRecipientKeepsTheNewCardWhenTheServerFallsBack() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appending(
             path: "plain-cd-in-place-fallback-\(UUID().uuidString)", directoryHint: .isDirectory
@@ -306,7 +291,6 @@ import Testing
         try await held(ben, secondKey)
         await settle(ben)
 
-        // The first's end push, then the second's push-to-start.
         ben.activityKit.deliverChannelContent(
             key: firstKey, content: CountdownCardContent(endServerMs: firstEnd, zero: false, stamp: stamp + 20),
             staleWallMs: nil, end: true
@@ -325,7 +309,7 @@ import Testing
         #expect(ben.activityKit.liveSnapshot().map(\.id) == [own.id])
     }
 
-    /// Several replaces read in one pass (A by B by C): A's card goes to C, the one that runs.
+    /// A's card goes to C, the one that runs.
     @Test func aChainOfReplacesMovesTheOneCard() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appending(
             path: "plain-cd-in-place-chain-\(UUID().uuidString)", directoryHint: .isDirectory
@@ -360,7 +344,6 @@ import Testing
         #expect(card.key == aKey && !card.isPushed)
         let requestsBefore = ana.activityKit.startAttempts
 
-        // B and C are sent while Plain's effects do not run; then one runner reads both at once.
         await ana.runner.stop()
         let bKey = try key(await sendCountdown(ana.device, "B", seconds: 900, in: conversationID))
         let cKey = try key(await sendCountdown(ana.device, "C", seconds: 1200, in: conversationID))
@@ -380,8 +363,7 @@ import Testing
         #expect(ana.notifications.pendingSnapshot().map(\.key) == [cKey])
     }
 
-    /// A pushed card whose server never moves it (a lost push) waits a bounded time, then ends;
-    /// it never stays as the replaced countdown's card.
+    /// The wait is bounded, so a lost push never leaves the replaced countdown's card up.
     @Test func aPushedCardTheServerNeverMovesEnds() async throws {
         let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("never")
         defer {
@@ -402,7 +384,7 @@ import Testing
         try await held(ben, secondKey)
         await settle(ben)
         #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
-        // Plain wakes at the end of the wait (no push needed to get there).
+        // No push is needed to get there.
         let secondStart = try #require(await ben.facts.snapshot().foldsByKey[secondKey]).startServerMs
         #expect(await ben.runner.scheduledBoundaryServerMs == secondStart + CountdownChoices.handoffWaitMs)
         clock.advanceServer(byMs: CountdownChoices.handoffWaitMs + 1_000)
@@ -411,8 +393,8 @@ import Testing
         #expect(ben.recordStore.snapshot().records[firstKey] == nil)
     }
 
-    /// A by B fell back (B has its own pushed card while A's end push is still on its way), then C
-    /// replaced B and its server moves B's card: B's card (the nearest) is kept for C, A's ends.
+    /// B has its own pushed card, then C replaces B while A's end push is still on its way: B's
+    /// card is kept for C, and A's ends.
     @Test func theNearestCardOfAChainIsKept() async throws {
         let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("nearest")
         defer {
@@ -461,10 +443,8 @@ import Testing
 
     enum Trigger: String, CaseIterable, Sendable { case hide, delete, unsend, never, signOut }
 
-    /// While the first countdown's pushed card waits to be moved, its record carries the second's
-    /// words and face. Hiding, deleting, unsending the second, Show Previews Never and Sign Out
-    /// clear every record that carries them, the waiting one included, in the same step as the
-    /// second's own record.
+    /// The waiting card's record already carries the second countdown's words and face: whatever
+    /// removes those must clear it too, in the same step.
     @Test(arguments: Trigger.allCases)
     func everyRecordWithTheNewWordsClears(_ trigger: Trigger) async throws {
         let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("clear-\(trigger.rawValue)")
@@ -489,7 +469,6 @@ import Testing
         #expect(ben.recordStore.snapshot().records[firstKey]?.key == secondKey)
         #expect(ben.recordStore.snapshot().records[firstKey]?.words == .full)
 
-        // Nothing on the phone shows the second countdown's words or face.
         let clean: () -> Bool = {
             ben.recordStore.snapshot().records.values.allSatisfy { r in
                 r.key != secondKey || (r.words == .redacted && r.label == nil && r.senderName == nil && r.face == nil)
@@ -502,7 +481,7 @@ import Testing
             await ben.runner.handleHide(key: secondKey)
             #expect(clean())
         case .delete:
-            // As the engine calls it: no keys; the facts name the deleted chat's countdowns.
+            // As the engine calls it: no keys, as the facts name the deleted chat's countdowns.
             await ben.runner.stop()
             try await ben.device.engine.deleteConversation(conversationID: conversationID)
             try await eventually("the delete is folded") { await ben.facts.snapshot().deletedKeys.contains(secondKey) }
@@ -534,19 +513,14 @@ import Testing
 
     // MARK: After zero (TestFlight b84)
 
-    // The owner, 2026-12-15 23:30, on b84: a countdown replaced by a new one from the same sender,
-    // sent 76 s after the first one's zero, left two cards on the phone: the first, ended (Now),
-    // and the new one. A card past zero stays up to settle (15 min), and only a countdown that
-    // still ran was "replaced", so nothing moved it. Each test below fails on b84's code.
+    // A card past zero stays up until it settles (15 min), so the next countdown takes it over too.
 
     private func phase(_ d: TestDevice, _ id: String, in conversation: String) async -> MessageCountdown.Phase? {
         let items = await d.engine.messages(conversationID: conversation, limit: 200).items
         return items.first { $0.id == id }?.countdown?.phase
     }
 
-    /// The sender's phone: the first countdown's card, past zero (Now), becomes the next one's,
-    /// the same activity with the next one's time and no Now. The chat still shows the first as
-    /// ended, not replaced.
+    /// The chat still shows the first as ended, not replaced.
     @Test func theSendersCardPastZeroChangesInPlace() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appending(
             path: "plain-cd-after-zero-sender-\(UUID().uuidString)", directoryHint: .isDirectory
@@ -583,7 +557,6 @@ import Testing
         let requestsBefore = ana.activityKit.startAttempts
         #expect(requestsBefore == 1)
 
-        // 76 s past the first's zero: its card shows Now.
         clock.advanceServer(byMs: 60_000 + 76_000)
         await settle(ana)
         #expect(ana.activityKit.liveSnapshot().map(\.id) == [first.id])
@@ -606,20 +579,17 @@ import Testing
         let records = ana.recordStore.snapshot().records
         #expect(records[secondKey]?.messageID.lowercased() == secondID.lowercased())
         #expect(records[firstKey] == nil)
-        // The chat: the first stays ended (only the card changed hands), the second runs.
         #expect(await phase(ana.device, firstID, in: conversationID) == .ended)
         #expect(await phase(ana.device, secondID, in: conversationID) == .running)
 
-        // The first's settle passes: the card stays, the second's.
         clock.advanceServer(byMs: 16 * 60_000)
         await settle(ana)
         #expect(ana.activityKit.liveSnapshot().map(\.id) == [first.id])
         #expect(ana.activityKit.liveSnapshot().map(\.key) == [secondKey])
     }
 
-    /// A recipient whose pushed card is past zero (the server's zero push came): Plain keeps it
-    /// for the server's move and meanwhile its record shows the next countdown (words, time; the
-    /// widget then draws no Now); the server's update moves it.
+    /// Until the server moves the card, its record shows the next countdown, so the widget draws no
+    /// Now.
     @Test func aRecipientsPushedCardPastZeroChangesInPlace() async throws {
         let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("after-zero-moved")
         defer {
@@ -653,15 +623,13 @@ import Testing
         #expect(live.map(\.key) == [secondKey])
         #expect(live.first?.content.zero == false)
         #expect(ben.recordStore.snapshot().records[firstKey] == nil)
-        // The first's own settle: nothing of it ends the moved card.
         clock.advanceServer(byMs: 16 * 60_000)
         await settle(ben)
         #expect(ben.activityKit.liveSnapshot().map(\.id) == [pushed.id])
     }
 
-    /// Today's production server (or its fallback) starts the next countdown's own card and ends
-    /// the first's only at settle: Plain ends the first's card as soon as the next one's is there,
-    /// so one card stays, never two and never none.
+    /// A server that cannot move the card ends the first only when it settles: Plain ends it as
+    /// soon as the next one's card is there.
     @Test func aPastZeroCardEndsOnceTheNextOneHasItsOwn() async throws {
         let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("after-zero-own")
         defer {
@@ -688,9 +656,8 @@ import Testing
         #expect(ben.activityKit.liveSnapshot().map(\.id) == [own.id])
     }
 
-    /// The next countdown cannot have a card here (no push came and Plain may not start one: this
-    /// person did not answer it): the first's card stays as it was, never none, and shows its own
-    /// countdown again once the wait for the server is over.
+    /// No push came, and Plain may not start a card as this person did not answer. The card shows
+    /// its own countdown again once the wait is over.
     @Test func aPastZeroCardStaysWhenTheNextOneCannotHaveACard() async throws {
         let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("after-zero-none")
         defer {
@@ -707,8 +674,7 @@ import Testing
         #expect(ben.recordStore.snapshot().records[firstKey]?.key == firstKey)
     }
 
-    /// The next countdown is cancelled before any card shows it: the first's card is not taken
-    /// for nothing; it stays the first's.
+    /// Cancelled before any card shows it.
     @Test func aCancelledNextOneLeavesThePastZeroCard() async throws {
         let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("after-zero-cancel")
         defer {
@@ -718,7 +684,7 @@ import Testing
         let (firstKey, pushed, _) = try await pushedPastZero(ben, clock, anaDevice, conversationID, key)
         let secondID = await sendCountdown(anaDevice, "Second", seconds: 1800, in: conversationID)
         let secondKey = try key(secondID)
-        // Accepted first (a cancel needs it acked and running); no card shows it before the cancel.
+        // A cancel needs it accepted and running.
         try await held(ben, secondKey)
         try await eventually("ana's second is acked and cancelled") {
             (try? await anaDevice.engine.changeCountdown(
@@ -734,8 +700,7 @@ import Testing
         #expect(ben.recordStore.snapshot().records[firstKey]?.key == firstKey)
     }
 
-    /// Two senders: the recipient's own countdown past zero and the other person's new one are
-    /// two cards, as they should be; nothing hands one to the other.
+    /// The recipient's own countdown, past zero, keeps its card.
     @Test func anotherSendersCountdownAfterZeroIsASecondCard() async throws {
         let (ben, clock, anaDevice, conversationID, key, tempDir) = try await recipientSetup("after-zero-two")
         defer {
@@ -767,8 +732,7 @@ import Testing
         #expect(ben.activityKit.liveSnapshot().first { $0.id == mine.id }?.key == benFirstKey)
     }
 
-    /// Ana's countdown of 60 s on Ben's phone as a pushed card, then its zero push, 76 s past
-    /// zero (the owner's case).
+    /// Ana's 60 s countdown on Ben's phone as a pushed card, 76 s past zero.
     private func pushedPastZero(
         _ ben: Phone, _ clock: FakeClock, _ anaDevice: TestDevice, _ conversationID: String, _ key: (String) throws -> String
     ) async throws -> (String, CountdownCardSnapshot, Int64) {

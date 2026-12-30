@@ -3,9 +3,8 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// The Share extension lists, from the app's real trust snapshot, every friend and group the
-/// account has, most recently active first (TestFlight 2612070846: "No conversations yet" for an
-/// account with friends and chats).
+/// The Share extension lists every friend and group from the app's real trust snapshot, most
+/// recently active first.
 @Suite(.serialized) struct ShareSnapshotTests {
     static let base = URL(string: "https://fake.invalid")!
 
@@ -13,7 +12,7 @@ import Testing
         MessagesSharedFiles(container: FileManager.default.temporaryDirectory.appending(path: "plain-share-snapshot-\(UUID().uuidString)"))
     }
 
-    /// What the Share sheet would list for `device`, by title; nil when it would say signed out.
+    /// By title; nil when it would say signed out.
     static func titles(_ shared: MessagesSharedFiles, _ device: TestDevice) -> [String]? {
         let environment = MessagesSharedEnvironment(
             keychain: KeychainConfiguration(bundlePrefix: "com.example.plain", appGroup: "T.app", sharedGroup: "T.shared"),
@@ -24,7 +23,6 @@ import Testing
         return targets.map(\.title)
     }
 
-    /// A friend with no message yet is there, by name.
     @Test func aFriendWithNoMessageYetIsATarget() async throws {
         let shared = Self.folder()
         defer { try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent()) }
@@ -33,9 +31,7 @@ import Testing
         await pair.stop()
     }
 
-    /// A block changes no trust row: the snapshot followed only the trust generation, so a blocked
-    /// person stayed in the Share sheet (and the notification extension's trust) until some other
-    /// change. Now the block itself rewrites it.
+    /// A block changes no trust row, so the block itself must rewrite the snapshot.
     @Test func aBlockReachesTheExtensionsAtOnce() async throws {
         let shared = Self.folder()
         defer { try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent()) }
@@ -46,8 +42,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Most recently active first: a new message moves its chat up. The order is not a trust
-    /// change, so the snapshot used to keep the order of its last trust change.
+    /// The order is not a trust change, but the snapshot must follow it.
     @Test func aNewMessageMovesItsChatFirst() async throws {
         let shared = Self.folder()
         defer { try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent()) }
@@ -64,19 +59,16 @@ import Testing
         await pair.stop()
     }
 
-    /// A file an earlier run left (here: one with nobody in it, which the sheet showed as "No
-    /// conversations yet") is written again when Plain comes back to the front, even though no
-    /// trust data changed since.
+    /// Even though no trust data changed since.
     @Test func aReturnToPlainReplacesAnOlderFile() async throws {
         let shared = Self.folder()
         defer { try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent()) }
         let pair = try await Pair.make(shared: shared)
         try await eventually("Ben is a target") { Self.titles(shared, pair.ana) == ["ben"] }
-        // Plain goes away, and what it was doing ends first: the older file must be the one on
-        // disk when Plain comes back (with only the stream stopped, the outbox and a receive
-        // under way could still write the snapshot over it under load).
+        // What Plain was doing must end first: with only the stream stopped, the outbox or a
+        // receive under way could still write the snapshot over the older file.
         try await pair.ana.engine.closeForTest()
-        // The older file: the same account, device and key, from before Ben.
+        // The same account, device and key, from before Ben.
         let session = try #require(MessagesSessionFile.read(shared.session))
         var old = try #require(shared.snapshot(secrets: pair.ana.secrets, session: session))
         old.contacts = []
@@ -90,20 +82,17 @@ import Testing
         await pair.stop()
     }
 
-    /// Codex code rounds 9 and 10: a snapshot that cannot be written does not leave the older
-    /// file for the notification extension (which would show the caption of a photo sent to a
-    /// Hide Media chat): the file goes on any failed write, the extension fails closed, and the
-    /// next write puts the snapshot back with the hiding in it.
+    /// The older file would let the notification extension show the caption of a photo sent to a
+    /// Hide Media chat: with no file it fails closed.
     @Test func aSnapshotThatCannotBeWrittenTakesTheOldOneAway() async throws {
         let shared = Self.folder()
         defer { try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent()) }
         let pair = try await Pair.make(shared: shared)
         try await eventually("Ben is a target") { Self.titles(shared, pair.ana) == ["ben"] }
         let path = shared.trustSnapshot
-        // The next write cannot land: a folder with something in it stands where the file goes.
-        // The engine may write (or, failing, remove) the snapshot between the removal, the folder
-        // and the blocker (in a full run one landed there: "a file with the same name already
-        // exists"), so all three are tried again until the blocker stands.
+        // A folder with something in it stands where the file goes, so the next write cannot land.
+        // The engine may write or remove the snapshot between the steps, so all three are tried
+        // again until the blocker stands.
         @Sendable func block() throws {
             for attempt in 1...50 {
                 do {
@@ -120,14 +109,13 @@ import Testing
             var folder: ObjCBool = false
             return FileManager.default.fileExists(atPath: path.path, isDirectory: &folder) && folder.boolValue
         }
-        // Any change that writes it, hiding or not: here a new group (the order changes).
+        // Any change that writes it: here a new group (the order changes).
         try block()
         _ = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID])
         try await eventually("what stood there is gone, for a new group") { !isFolder() }
         try block()
         #expect(await pair.ana.engine.setHidesMedia(true, conversationID: pair.conversation))
         try await eventually("what stood there is gone, for Hide Media") { !isFolder() }
-        // The next write: the snapshot again, with Hide Media in it.
         _ = await pair.ana.send("back", in: pair.conversation)
         let chat = try #require(ID16(uuidString: pair.conversation))
         try await eventually("the snapshot says Hide Media") {
@@ -139,9 +127,9 @@ import Testing
         await pair.stop()
     }
 
-    /// iOS ends a background refresh by cancelling it: the snapshot it was writing says nothing
-    /// is wrong with the store, so the extensions keep their file. What changed just before is in
-    /// it all the same: an old file would still show a person blocked since.
+    /// iOS ends a background refresh by cancelling it, which says nothing is wrong with the store.
+    /// The change made just before must be in the file: an old one would still show a person
+    /// blocked since.
     @Test func aCancelledRefreshKeepsTheFileAndItsLastChange() async throws {
         let shared = Self.folder()
         defer { try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent()) }
@@ -165,7 +153,6 @@ import Testing
         await cancelledWrite()
         #expect(Self.titles(shared, pair.ana) == [])
 
-        // A read that really failed still takes the file away, cancelled or not.
         try await pair.ana.failReads(of: "block")
         await cancelledWrite()
         #expect(Self.titles(shared, pair.ana) == nil)
@@ -174,8 +161,6 @@ import Testing
     }
 }
 
-/// Every phone of the account lists the friend: a second phone that got the history, and the
-/// first phone after a relaunch.
 @Suite(.serialized) struct ShareSnapshotPhonesTests {
     let server = FakeServer()
 
@@ -211,7 +196,7 @@ import Testing
         try await eventually("ana1 lists Ben") { ShareSnapshotTests.titles(sa1, ana1) == ["ben"] }
         try await eventually("the history log") { await server.historyCount("ana") >= 2 }
 
-        // A second phone (the account key came through iCloud Keychain).
+        // The account key came through iCloud Keychain.
         let secrets2 = InMemorySecretStore()
         let account = try #require(ID16(uuidString: await ana1.accountID))
         try secrets2.store(try #require(try ana1.secrets.accountKey(account)), account: account)
@@ -221,7 +206,7 @@ import Testing
         await ana2.engine.setActive(true)
         try await eventually("ana2 lists Ben", seconds: 20) { ShareSnapshotTests.titles(sa2, ana2) == ["ben"] }
 
-        // The first phone relaunched: a new engine on the same folder and Keychain.
+        // A new engine on the same folder and Keychain.
         await ana1.engine.setActive(false)
         await ana1.probe.stop()
         try FileManager.default.removeItem(at: sa1.trustSnapshot)

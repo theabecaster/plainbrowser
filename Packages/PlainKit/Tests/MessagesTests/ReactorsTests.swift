@@ -4,9 +4,8 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// Who reacted with what (reaction-who): read for one message when the reactions' card opens, in
-/// the chips' order, the people by when they reacted; nobody this account blocked; nothing on an
-/// unsent message.
+/// Who reacted with what: in the chips' order, the people by when they reacted; nobody this account
+/// blocked; nothing on an unsent message.
 @Suite struct ReactorsTests {
     @Test func namesEachReactionInOrderAndLeavesOutTheBlocked() async throws {
         let pair = try await Pair.make()
@@ -25,23 +24,19 @@ import Testing
         let ben = try #require(found.first?.people.first)
         #expect(!ben.isMe && ben.accountID.caseInsensitiveCompare(author) != .orderedSame)
         #expect(found.last?.people.first?.isMe == true && found.last?.includesMe == true)
-        // The chips agree with the card: same emoji, same order, same counts.
         #expect(item.reactions.map(\.emoji) == found.map(\.emoji))
         #expect(item.reactions.map(\.count) == found.map(\.count))
 
-        // A message the read cannot find (another author's id): nobody.
         #expect(await pair.ana.engine.reactors(conversationID: pair.conversation, messageID: id, author: ben.accountID).isEmpty)
 
-        // Ids have one spelling in the store (`ID16.uuidString`, lowercase, as `contact`): another
-        // spelling is refused before anything is written, so the reads compare them as they are.
+        // Ids have one spelling in the store (`ID16.uuidString`, lowercase): another is refused
+        // before anything is written, so the reads compare them as they are.
         await #expect(throws: MessagesError.notFound) { try await pair.ana.engine.setBlocked(true, accountID: ben.accountID.uppercased()) }
-        // Blocked: Ben's reaction leaves the card and the chips' count.
         try await pair.ana.engine.setBlocked(true, accountID: ben.accountID)
         let stored = try await #require(pair.ana.engine.store).read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }
         #expect(stored == [ben.accountID])
         let afterBlock = await pair.ana.engine.reactors(conversationID: pair.conversation, messageID: id, author: author)
         #expect(afterBlock.map(\.emoji) == ["❤️"])
-        // And out of the chips' count: the pill and the card agree.
         try await eventually("the chips leave Ben out") {
             await pair.ana.item("trail at 9?", in: pair.conversation)?.reactions.map(\.emoji) == ["❤️"]
         }
@@ -73,13 +68,11 @@ import Testing
     }
 }
 
-/// Who reacted, read the way the app asks (owner, 2026-12-19: "nothing happens when I tap the
-/// reaction emojis"): through `MessagesService`, with each id spelled as the chat screen spells it
-/// (`MessagesServiceModel.reactors(of:in:)`: a Foundation `UUID`'s text for the message, lowercase
-/// for the author and the conversation). The store keeps ids in lowercase and `ID16` reads only
-/// that form, so an uppercase message id found nobody and the card closed before it opened.
+/// Who reacted, read through `MessagesService` with each id spelled as the chat screen spells it
+/// (`MessagesServiceModel.reactors(of:in:)`). The store keeps ids in lowercase and `ID16` reads
+/// only that form, so an uppercase message id finds nobody.
 // Not on the main actor: in the iOS run the other suites keep it busy, and the waits here would
-// starve (both tests ran out there on 2026-12-19, and passed alone). Only the service's calls hop.
+// starve. Only the service's calls hop.
 @Suite(.serialized, .timeLimit(.minutes(2))) struct ReactorsServiceTests {
     let server = FakeServer()
 
@@ -91,7 +84,6 @@ import Testing
         return d
     }
 
-    /// The ids as the chat screen has them: `UUID`s, turned back into text as the app does.
     private func asked(
         _ service: MessagesService, message: String, author: String, conversation: String
     ) async throws -> [MessageItem.Reaction] {
@@ -114,14 +106,13 @@ import Testing
         for d in [ben, cy] {
             try await eventually("the group reaches everyone") { await d.probe.conversations.contains { $0.id == group } }
         }
-        // Ben's message, then Ana's own: the card opens on both.
         let theirs = await ben.send("trail at 9?", in: group)
         try await eventually("Ana has it") { await ana.item("trail at 9?", in: group) != nil }
         try await eventually("Cy has it") { await cy.item("trail at 9?", in: group) != nil }
         let mine = await ana.send("in", in: group)
         try await eventually("Ben has Ana's") { await ben.item("in", in: group) != nil }
         try await eventually("Cy has Ana's") { await cy.item("in", in: group) != nil }
-        // One after another, each seen by Ana before the next: the card's order is the reactions'.
+        // Each seen by Ana before the next: the card's order is the reactions'.
         for (id, text) in [(theirs, "trail at 9?"), (mine, "in")] {
             for (n, (d, emoji)) in [(ben, "👍"), (cy, "😂"), (ana, "👍")].enumerated() {
                 try await d.engine.react(emoji: emoji, messageID: id, conversationID: group)
@@ -154,7 +145,7 @@ import Testing
         let id = await pair.ben.send("trail at 9?", in: pair.conversation)
         try await eventually("Ana has it") { await pair.ana.item("trail at 9?", in: pair.conversation) != nil }
         try await pair.ben.engine.react(emoji: "❤️", messageID: id, conversationID: pair.conversation)
-        // Ben's reaction reaches Ana before hers, so the order (first reacted, first listed) is fixed.
+        // The order is first reacted, first listed.
         try await eventually("Ana sees Ben's") { await pair.ana.item("trail at 9?", in: pair.conversation)?.reactions.count == 1 }
         try await pair.ana.engine.react(emoji: "😂", messageID: id, conversationID: pair.conversation)
         try await eventually("both show") { await pair.ana.item("trail at 9?", in: pair.conversation)?.reactions.count == 2 }

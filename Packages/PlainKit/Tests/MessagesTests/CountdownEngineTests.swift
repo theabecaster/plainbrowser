@@ -5,11 +5,10 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// Countdowns through the engine (docs/research/chat-timer-plan.md §13, §14): three people on the
-/// scripted server; a countdown sent, answered, extended and cancelled, and what every phone folds.
+/// Countdowns through the engine: three people on the scripted server, and what every phone folds.
 @Suite(.serialized, .timeLimit(.minutes(3))) struct CountdownEngineTests {
     let server = FakeServer()
-    // Shortened engine retry back-off: real 5 ms sleep keeps retry loops from spinning the CPU on a loaded test Mac (same as EngineSupport.swift).
+    // A real 5 ms sleep keeps the retry loops from spinning the CPU.
     static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
 
     private func person(_ name: String) async throws -> TestDevice {
@@ -45,13 +44,12 @@ import Testing
 
     private func stop(_ devices: [TestDevice]) async { for d in devices { await d.engine.setActive(false) } }
 
-    /// §13.1, §13.2, T16, T25, G10: the whole path on three phones.
     @Test func countdownFlowsThroughTheEngine() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
         let id = await sendCountdown(ana, "I'm on", seconds: 600, in: group)
 
-        // Everyone sees it running, the words without the line old builds read.
+        // The words come without the line that old builds read.
         for d in [ana, ben, cy] {
             try await eventually("the countdown runs") { await countdown(d, id, in: group)?.phase == .running }
             #expect(await d.said(in: group).last == "I'm on")
@@ -61,7 +59,6 @@ import Testing
         #expect(await countdown(ana, id, in: group)?.isMine == true)
         #expect(await countdown(ben, id, in: group)?.isMine == false)
 
-        // Ben says In, Cy Late: Ana sees both, In first, and Ben sees his own self-copy.
         try await ben.engine.answerCountdown(.going, messageID: id, conversationID: group)
         try await cy.engine.answerCountdown(.late, messageID: id, conversationID: group)
         try await eventually("Ana sees the answers and Ben sees his self-copy") {
@@ -71,7 +68,6 @@ import Testing
         }
         #expect(await countdown(ben, id, in: group)?.myAnswer == .going)
 
-        // Only the sender changes it: +5 for everyone.
         await #expect(throws: MessagesError.self) { try await ben.engine.changeCountdown(messageID: id, conversationID: group, change: .extend, words: "+5 min") }
         try await ana.engine.changeCountdown(messageID: id, conversationID: group, change: .extend, words: "+5 min")
         for d in [ana, ben, cy] {
@@ -80,14 +76,13 @@ import Testing
         let later = try #require(await countdown(cy, id, in: group)?.end)
         #expect(abs(later.timeIntervalSince(end) - 300) < 2)
 
-        // Cancel: terminal everywhere; answers frozen.
         try await ana.engine.changeCountdown(messageID: id, conversationID: group, change: .cancel, words: "Cancelled the countdown")
         for d in [ana, ben, cy] {
             try await eventually("cancelled everywhere") { await countdown(d, id, in: group)?.phase == .cancelled }
         }
         await #expect(throws: MessagesError.self) { try await cy.engine.answerCountdown(.going, messageID: id, conversationID: group) }
         #expect(await countdown(ana, id, in: group)?.answers.count == 2)
-        // Tier B: the server heard the key and the numbers, start, +5 and cancel, never words.
+        // The server hears the key and the numbers, never words.
         let members = await server.countdownMembers
         #expect(members.count == 3)
         #expect(members.first?.hasPrefix("start:") == true && members.first?.hasSuffix(":600") == true)
@@ -97,7 +92,7 @@ import Testing
         await stop([ana, ben, cy])
     }
 
-    /// The sender has no answer (§13.2); a plain reaction clears an answer while it runs (L10).
+    /// The sender has no answer; a plain reaction clears one while the countdown runs.
     @Test func plainReactionClearsAnAnswer() async throws {
         let ana = try await person("ana"), ben = try await person("ben")
         let group = try await group(of: ana, with: [ben])
@@ -111,15 +106,15 @@ import Testing
         await stop([ana, ben])
     }
 
-    /// T25: with nothing typed the text says it and no line is added; with words, the line old
-    /// builds read is stored and stripped for this build.
+    /// With nothing typed no line is added; with words, the line for old builds is stored, and
+    /// stripped in this build.
     @Test func emptyTextAndTheLine() async throws {
         let ana = try await person("ana"), ben = try await person("ben")
         let group = try await group(of: ana, with: [ben])
         let empty = await sendCountdown(ana, "", seconds: 1200, in: group)
         try await eventually("Ben reads the empty one") { await ben.said(in: group).contains("On in 20 min") }
         #expect(await countdown(ben, empty, in: group)?.durationS == 1200)
-        // One running countdown per chat (owner, 2026-12-14): end the first before starting the next.
+        // A chat has one running countdown.
         try await ana.engine.changeCountdown(messageID: empty, conversationID: group, change: .cancel, words: "Cancelled the countdown")
         try await eventually("empty cancelled") { await countdown(ben, empty, in: group)?.phase == .cancelled }
         let words = await sendCountdown(ana, "Rocket League", seconds: 300, in: group)
@@ -128,8 +123,7 @@ import Testing
         await stop([ana, ben])
     }
 
-    /// T16, T21: an edit changes the words, never the countdown; a reply's quote shows the words
-    /// without the line old builds read.
+    /// A reply's quote has no line for old builds either.
     @Test func editChangesLabelOnly() async throws {
         let ana = try await person("ana"), ben = try await person("ben")
         let group = try await group(of: ana, with: [ben])
@@ -146,9 +140,8 @@ import Testing
         await stop([ana, ben])
     }
 
-    /// T16 with mentions: an edit's mentions fit the body as it is sent, the countdown's line
-    /// included. Words that fit with a mention but not with the mention and the line go with the
-    /// line and without the mention.
+    /// Words that fit with a mention, but not with the mention and the line, go without the
+    /// mention.
     @Test func anEditsMentionsFitWithTheLine() async throws {
         let ana = try await person("ana"), ben = try await person("ben")
         let group = try await group(of: ana, with: [ben])
@@ -172,10 +165,7 @@ import Testing
         await stop([ana, ben])
     }
 
-    /// Lead ruling 2026-12-11 (4): mentions ride on a countdown message. Sending a countdown with
-    /// mentions stores those ranges on the message row and encodes them in the body; breaking the
-    /// rule (dropping mentions when a countdown is attached, or corrupting their offsets with the
-    /// compatibility line) fails the stored-row, outbox-body, and recipient assertions.
+    /// The added line must not shift their ranges.
     @Test func aCountdownMessageKeepsItsMentions() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
@@ -237,11 +227,7 @@ import Testing
         await stop([ana, ben, cy])
     }
 
-    /// Lead ruling 2026-12-11 (4): a countdown change (+5 min, cancel) carries no mentions. Sending
-    /// either change while the composer draft holds mentions (or encoding a change with mentions
-    /// supplied) leaves the change's stored row, encoded body, and ping list empty of mentions;
-    /// breaking the rule (leaking draft mentions into the change or emitting `mentions` or
-    /// `mention_ranges` on a change body) fails these checks.
+    /// Even while the composer's draft holds some.
     @Test func aCountdownChangeCarriesNoMentions() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
@@ -343,9 +329,7 @@ import Testing
         await stop([ana, ben, cy])
     }
 
-    /// L1, restored (owner, 2026-12-15: "you should be able to replace your own countdowns but
-    /// not others in a group chat"): a second countdown by the same sender while their first runs
-    /// replaces it on every phone.
+    /// On every phone.
     @Test func newerReplacesOlder() async throws {
         let ana = try await person("ana"), ben = try await person("ben")
         let group = try await group(of: ana, with: [ben])
@@ -372,8 +356,7 @@ import Testing
         await stop([ana, ben])
     }
 
-    /// Engine facts & persistence: Ben's In makes his countdown armable; the sender's own is;
-    /// local state persists through `EngineCountdownFacts` + `CountdownAccountEffectsStore`.
+    /// Only an In makes a recipient's countdown armable; the sender's own always is.
     @Test func reminderInputsFollowTheAnswers() async throws {
         let ana = try await person("ana"), ben = try await person("ben")
         let group = try await group(of: ana, with: [ben])
@@ -387,7 +370,6 @@ import Testing
         let benFacts = EngineCountdownFacts(engine: ben.engine, clock: benClock)
         let anaFacts = EngineCountdownFacts(engine: ana.engine, clock: anaClock)
 
-        // Under Q3, Ben's reaction event lands via his own self-copy from the server.
         try await eventually("Ben's self-copy lands") {
             let snap = await benFacts.snapshot()
             guard let fold = snap.foldsByKey.values.first(where: { $0.messageID == id }) else { return false }
@@ -409,7 +391,6 @@ import Testing
             return fold?.isMine == true && fold?.goingNames == ["ben"]
         }
 
-        // Local state persisted via `saveLocalState` reloads on the next snapshot.
         var armed = CountdownLocalState()
         armed.rem = .armed
         armed.remFireServerMs = mine.endServerMs
@@ -420,7 +401,6 @@ import Testing
         await stop([ana, ben])
     }
 
-    /// Sender's DM countdown fold names the other member, not the sender, and its reminder reads as yours.
     @Test func senderReminderInADMNamesTheOtherPerson() async throws {
         let ana = try await person("ana"), ben = try await person("ben")
         let dm = try await ana.engine.openConversation(withAccount: await ben.accountID)
@@ -472,7 +452,7 @@ import Testing
         await stop([ana, ben])
     }
 
-    /// Nudge (L5): from zero until settle, the sender's view names who said Late or nothing.
+    /// From zero until it settles, the sender sees who said Late or nothing.
     @Test func nudgeTargets() async throws {
         let ana = try await person("ana"), ben = try await person("ben"), cy = try await person("cy")
         let group = try await group(of: ana, with: [ben, cy])
@@ -480,7 +460,6 @@ import Testing
         try await eventually("Ben has it") { await countdown(ben, id, in: group)?.phase == .running }
         try await ben.engine.answerCountdown(.going, messageID: id, conversationID: group)
         try await eventually("Ana sees Ben") { await countdown(ana, id, in: group)?.answers.count == 1 }
-        // While it runs, no Nudge.
         #expect(await countdown(ana, id, in: group)?.nudgeHandles.isEmpty == true)
         await stop([ana, ben, cy])
     }
@@ -588,10 +567,8 @@ import Testing
         return try #require(foldOpt)
     }
 
-    /// Step 5 pin: countdown actions are held while `ServerTime` has no sample (G2), wake
-    /// automatically when the first sample arrives, dispatch strictly one at a time in ascending
-    /// `lc` order per account (`queued -> inFlight -> sent`), stay `.queued` on retryable failure,
-    /// and move to `.refused` on permanent server refusal without blocking later actions.
+    /// Held until `ServerTime` has a sample, then one at a time in `lc` order. A failure that may
+    /// pass leaves the action queued; a refusal ends it without blocking the next.
     @Test func outboxSendsOneAtATimeInLcOrderGatedBySampledClock() async throws {
         let localServer = FakeServer()
         let anaServerTime = ServerTime()
@@ -599,7 +576,7 @@ import Testing
 
         let anaPair = try await makeIsolatedEngine(name: "ana", server: localServer, serverTime: anaServerTime)
         let ana = anaPair.engine
-        // Sign up Ben with Date headers suppressed so Ben's `ServerTime` has ZERO samples (G2).
+        // With no Date headers, Ben's `ServerTime` has no sample.
         await localServer.setSendsDateHeader(false)
         let benPair = try await makeIsolatedEngine(name: "ben", server: localServer, serverTime: benServerTime)
         let ben = benPair.engine
@@ -622,7 +599,6 @@ import Testing
         let unsampledBefore = benServerTime.sampledNowMs()
         #expect(unsampledBefore == nil)
 
-        // Queue two countdown actions while Ben's clock is unsampled.
         try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
         try await ben.answerCountdown(.late, messageID: cdID, conversationID: groupID)
         let actionsQueued = try await readStoredActions(on: ben, key: cdKey)
@@ -633,7 +609,6 @@ import Testing
         #expect(firstAction.action.sentState == .queued)
         #expect(secondAction.action.sentState == .queued)
 
-        // Regular non-countdown text still sends while clock is unsampled; countdown actions stay held.
         let benNow = await ben.nowMs
         let chatID = Identifiers.makeClientID(nowMs: benNow).uuidString
         await ben.send(OutgoingMessage(text: "hello unsampled"), id: chatID, sentAt: Date(), conversationID: groupID)
@@ -641,23 +616,22 @@ import Testing
             let items = await ana.messages(conversationID: groupID, limit: 200).items
             return items.contains { $0.text == "hello unsampled" }
         }
-        // Negative-check pause: give the outbox a beat to prove unsampled countdown actions are not posted (slow load only makes it pass).
+        // Proves that something does not happen: a slow Mac only makes it pass.
         try await Task.sleep(for: .milliseconds(100))
         let postedWhileUnsampled = await localServer.postedBundleClientIDs
         #expect(!postedWhileUnsampled.contains(firstAction.clientID))
         #expect(!postedWhileUnsampled.contains(secondAction.clientID))
 
-        // Hold POST /v1/bundles for Ben, then deliver the FIRST ServerTime sample with NO manual wakeOutbox().
+        // No `wakeOutbox()` here: the first sample must wake it.
         await localServer.hold("POST /v1/bundles", of: "ben")
         let sampleNow = await localServer.nowMs()
         benServerTime.observe(serverMs: sampleNow)
 
-        // First sample wakes the outbox automatically and dispatches ONLY lc 1 (one at a time).
         try await eventually("first action enters POST /v1/bundles automatically on first sample") {
             let waiting = await localServer.waitingCount("POST /v1/bundles")
             return waiting == 1
         }
-        // Negative-check pause: give the outbox a beat to prove lc 2 stays queued while lc 1 is in flight (slow load only makes it pass).
+        // Proves that something does not happen: a slow Mac only makes it pass.
         try await Task.sleep(for: .milliseconds(100))
         let waitingDuringFirst = await localServer.waitingCount("POST /v1/bundles")
         #expect(waitingDuringFirst == 1)
@@ -669,7 +643,6 @@ import Testing
         #expect(postedDuringFirst.contains(firstAction.clientID))
         #expect(!postedDuringFirst.contains(secondAction.clientID))
 
-        // Release ONLY the first post: lc 1 moves to `.sent(seq)`, then lc 2 moves to `.inFlight`.
         await localServer.releaseOne("POST /v1/bundles")
         try await eventually("second action enters POST /v1/bundles only after first settles") {
             let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
@@ -692,7 +665,6 @@ import Testing
             return false
         }
 
-        // Retryable transport failure leaves action `.queued` (never `.refused`) and retries to `.sent`.
         await localServer.fail("/v1/bundles", times: 1, of: "ben")
         try await ben.answerCountdown(.out, messageID: cdID, conversationID: groupID)
         try await eventually("retryable failure recovers to sent") {
@@ -705,7 +677,6 @@ import Testing
         try #require(afterRetry.count == 3)
         #expect(afterRetry[2].action.sentState != .refused)
 
-        // Permanent refusal marks action `.refused` and does NOT block a subsequent action.
         await localServer.refuse("POST /v1/bundles", times: 1, status: 403, code: "forbidden")
         try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
         try await eventually("refusal marks action .refused") {
@@ -722,9 +693,7 @@ import Testing
         }
     }
 
-    /// Step 5 pin (unread hold barrier + strict `lc` order over `outbox.id`): an `unread = 1`
-    /// action at lower `lc` blocks a held action at higher `lc` from sending until promoted, and
-    /// once promoted the lower-`lc` action dispatches FIRST even though its `outbox.id` is higher.
+    /// Once promoted, the lower `lc` goes first, although its `outbox.id` is higher.
     @Test func unreadActionHoldsLaterActionsUntilPromoted() async throws {
         let localServer = FakeServer()
         let anaServerTime = ServerTime()
@@ -756,7 +725,6 @@ import Testing
         let sampledOpt = await ben.sampledServerNowMs
         let sampledNow = try #require(sampledOpt)
 
-        // Insert an unread action at lc = 1 for a countdown not yet held (no outbox row yet).
         let unreadKey = "unread-cd-\(UUID().uuidString)"
         let unreadClient = Identifiers.makeClientID(nowMs: nowMs)
         let unreadAction = CountdownActionRecord(
@@ -771,15 +739,13 @@ import Testing
             in: benStore.base
         )
 
-        // Enqueue a held action at lc = 2 (on `heldID`): its outbox row exists with smaller outbox.id,
-        // yet it MUST remain held behind unread lc = 1!
         try await ben.answerCountdown(.late, messageID: heldID, conversationID: groupID)
         let heldActions = try await readStoredActions(on: ben, key: heldKey)
         try #require(heldActions.count == 1)
         let heldAction = heldActions[0]
         #expect(heldAction.action.lc > unreadAction.lc)
 
-        // Negative-check pause: give the outbox a beat to prove held lc 2 stays blocked behind unread lc 1 (slow load only makes it pass).
+        // Proves that something does not happen: a slow Mac only makes it pass.
         try await Task.sleep(for: .milliseconds(120))
         let postedWhileUnread = await localServer.postedBundleClientIDs
         #expect(!postedWhileUnread.contains(heldAction.clientID))
@@ -787,7 +753,6 @@ import Testing
         try #require(heldStateWhileBlocked.count == 1)
         #expect(heldStateWhileBlocked[0].action.sentState == .queued)
 
-        // Now promote lc = 1 onto the held countdown (so lc = 1 gets a HIGHER outbox.id than lc = 2!).
         let groupUUID = try #require(ID16(uuidString: groupID))
         try await benStore.write { db in
             let refOpt = try MessagesEngine.messageRef(heldID, conversation: groupUUID, in: db)
@@ -823,19 +788,14 @@ import Testing
             return sent1 && sent2
         }
 
-        // lc = 1 MUST have been posted strictly BEFORE lc = 2 despite having a larger outbox.id!
         let postedAfterPromote = await localServer.postedBundleClientIDs
         let lc1Idx = try #require(postedAfterPromote.firstIndex(of: unreadClient))
         let lc2Idx = try #require(postedAfterPromote.firstIndex(of: heldAction.clientID))
         #expect(lc1Idx < lc2Idx)
     }
 
-    /// Step 5 / F12 pin (dispatch end check, T24/R11, `Reducer.swift:1315-1322`): at dispatch,
-    /// if the action's countdown has reached `end` by the sampled server clock, mark
-    /// `countdown_action` `.dropped`, delete the outbox row, NEVER post `POST /v1/bundles`, and
-    /// keep the pre-end action row intact. If the fold is merely terminal (cancelled) while sampled
-    /// server time is still before `end`, dispatch STILL posts the action and the fold later
-    /// classifies its landed self-copy as `.droppedLate`.
+    /// Dropped only once the sampled clock reaches the end. A countdown merely cancelled before
+    /// that still gets the action, which then counts as `.droppedLate`.
     @Test func dispatchAfterEndMarksDroppedAndNeverSends() async throws {
         let localServer = FakeServer()
         let anaServerTime = ServerTime()
@@ -852,7 +812,6 @@ import Testing
 
         let groupID = try await makeGroupBetween(ana: ana, ben: ben)
 
-        // Case 1: Ended by sampled server clock at dispatch.
         let cd1 = await sendCountdownOn(ana, "Ends soon", seconds: 60, in: groupID)
         try await eventually("Ben has cd1") {
             let phase = await countdownOn(ben, cd1, in: groupID)?.phase
@@ -863,7 +822,7 @@ import Testing
         let fold1Before = try await readOrderFold(on: ben, messageID: cd1, conversationID: groupID)
         let endMs1 = fold1Before.endServerMs
 
-        // Pause Ben's outbox so the queued action stays unsealed (`bundle == nil`) until after end.
+        // Paused, so the action stays unsealed until after the end.
         await localServer.setSendsDateHeader(false)
         try await ben.closeForTest()
         try await ben.answerCountdown(.going, messageID: cd1, conversationID: groupID)
@@ -872,7 +831,6 @@ import Testing
         let action1 = queued1[0]
         #expect(action1.action.sentState == .queued)
 
-        // Advance Ben's sampled server clock past `endMs1` and re-activate Ben so outbox dispatches.
         benServerTime.observe(serverMs: endMs1 + 2_000)
         await ben.setActive(true)
         try await eventually("expired action marked .dropped and outbox emptied") {
@@ -887,17 +845,13 @@ import Testing
         }
         let postedAfterEnd = await localServer.postedBundleClientIDs
         #expect(!postedAfterEnd.contains(action1.clientID))
-        // Pre-end moment was captured before end, so `effective` preserves `.going`.
         let fold1After = try await readOrderFold(on: ben, messageID: cd1, conversationID: groupID)
         let states1After = try await readStoredActions(on: ben, key: key1)
         try #require(states1After.count == 1)
         let eff1 = CountdownOrder.effective(actions: [states1After[0].action], fold: fold1After)
         #expect(eff1.answer == .going)
 
-        // Case 2 (F12, Reducer.swift:1315-1322): Cancelled before original end, before dispatch.
-        // Dispatch drops ONLY when sampled server time reaches `end`, NOT merely because the fold
-        // is terminal: Cy's queued `.late` still dispatches and posts before `end`, and once the
-        // self-copy lands after the cancel its derived outcome is `.droppedLate`.
+        // 2: cancelled before its end.
         await localServer.setSendsDateHeader(true)
         let benServerTime2 = ServerTime()
         let ben2Pair = try await makeIsolatedEngine(name: "cy", server: localServer, serverTime: benServerTime2)
@@ -921,8 +875,7 @@ import Testing
         let action2 = queued2[0]
         #expect(action2.action.sentState == .queued)
 
-        // Ana cancels cd2 while Cy's outbox is paused; Cy drains the queue first (receiving cancel),
-        // then outbox activates before original `end` and MUST STILL dispatch and post action2.
+        // Cy receives the cancel before the outbox runs.
         try await ana.changeCountdown(messageID: cd2, conversationID: group2, change: .cancel, words: "Cancelled")
         try await eventually("Ana sees cancel") {
             let phase = await countdownOn(ana, cd2, in: group2)?.phase
@@ -955,10 +908,8 @@ import Testing
         #expect(outcome2After == .droppedLate)
     }
 
-    /// Step 5 pin (Q3): an action is `.landed` ONLY when its own self-copy lands in `countdown_event`.
-    /// HTTP 200 alone sets `.sent(seq)` and keeps `CountdownOrder.outcome == .pending`; an earlier
-    /// cancel that beats the self-copy derives `.droppedLate`; and a late `+5 min` extension
-    /// automatically re-derives `.droppedLate -> .landed` at read time without mutating `countdown_action`.
+    /// A 200 alone is not `.landed`: the self copy must be in the fold. A late +5 can turn
+    /// `.droppedLate` into `.landed`, with `countdown_action` unchanged.
     @Test func outcomeDerivedAtReadTimeFromSelfCopyNeverStored() async throws {
         let localServer = FakeServer()
         let anaServerTime = ServerTime()
@@ -984,7 +935,6 @@ import Testing
         let benStoreOpt = await ben.store
         let benStore = try #require(benStoreOpt)
 
-        // Hold Ben's self-copy so HTTP 200 settles while the self-copy is still on the server.
         await localServer.setHoldSelfCopies(of: "ben", true)
         try await ben.answerCountdown(.going, messageID: cd1, conversationID: groupID)
         try await eventually("HTTP 200 marks action .sent(seq)") {
@@ -997,7 +947,6 @@ import Testing
         try #require(sentStates.count == 1)
         let sentAction = sentStates[0]
 
-        // HTTP 200 did NOT write countdown_event, and derived outcome is STILL `.pending`.
         let eventCountBeforeSelfCopy = try await benStore.read { db in
             try db.int("SELECT count(*) FROM countdown_event WHERE client_id = ?", [sentAction.clientID.bytes]) ?? 0
         }
@@ -1006,7 +955,6 @@ import Testing
         let outcomeBeforeSelfCopy = CountdownOrder.outcome(action: sentAction.action, fold: foldBeforeSelfCopy)
         #expect(outcomeBeforeSelfCopy == .pending)
 
-        // Deliver the self-copy -> countdown_event lands -> derived outcome becomes `.landed`.
         await localServer.flushHeldSelfCopies()
         try await eventually("self-copy lands in countdown_event") {
             let count = (try? await benStore.read { db in
@@ -1018,8 +966,8 @@ import Testing
         let outcomeAfterSelfCopy = CountdownOrder.outcome(action: sentAction.action, fold: foldAfterSelfCopy)
         #expect(outcomeAfterSelfCopy == .landed)
 
-        // Part 2: An earlier-seq cancel that beats Ben's self-copy makes it derive `.droppedLate`.
-        // One running countdown per chat (owner, 2026-12-14): cancel cd1 before starting cd2.
+        // Part 2: a cancel with an earlier seq. A chat has one running countdown, so cd1 ends
+        // first.
         try await ana.changeCountdown(messageID: cd1, conversationID: groupID, change: .cancel, words: "Cancelled")
         try await eventually("Ben sees cd1 cancelled") {
             let phase = await countdownOn(ben, cd1, in: groupID)?.phase
@@ -1033,7 +981,7 @@ import Testing
         let key2Opt = await ben.countdownKey(messageID: cd2, conversationID: groupID)
         let key2 = try #require(key2Opt)
 
-        // Hold Ben's POST after sealing so Ana's cancel claims the earlier seq on the server.
+        // Held after sealing, so the cancel gets the earlier seq.
         await localServer.hold("POST /v1/bundles", of: "ben")
         try await ben.answerCountdown(.going, messageID: cd2, conversationID: groupID)
         try await eventually("Ben's reaction POST is held on the wire") {
@@ -1045,7 +993,6 @@ import Testing
             let phase = await countdownOn(ana, cd2, in: groupID)?.phase
             return phase == .cancelled
         }
-        // Release Ben's POST (already sealed on wire -> gets seq AFTER cancel) and flush self-copy.
         await localServer.release("POST /v1/bundles")
         try await eventually("Ben's raced reaction got HTTP 200") {
             let statesOpt = try? await readStoredActions(on: ben, key: key2)
@@ -1067,8 +1014,7 @@ import Testing
         let outcomeAfterCancelRace = CountdownOrder.outcome(action: racedAction.action, fold: foldAfterCancelRace)
         #expect(outcomeAfterCancelRace == .droppedLate)
 
-        // Part 3: A late +5 min extension re-derives `.droppedLate -> .landed` at read time without
-        // mutating `countdown_action`.
+        // Part 3: a late +5.
         let cd3 = await sendCountdownOn(ana, "Late extend", seconds: 600, in: groupID)
         try await eventually("Ben has cd3") {
             let phase = await countdownOn(ben, cd3, in: groupID)?.phase
@@ -1101,7 +1047,7 @@ import Testing
                 ),
                 in: db
             )
-            // Self-copy arrives 5 s past originalEnd3 -> uncounted -> `.droppedLate`.
+            // 5 s past the first end.
             _ = try MessagesEngine.recordCountdownReaction(
                 BodyEncoder.reaction(target: ref.clientID, targetAuthor: ref.author, emoji: CountdownAnswer.going.emoji, remove: false, answer: .going),
                 emoji: CountdownAnswer.going.emoji, remove: false, messageID: ref.rowID,
@@ -1115,7 +1061,7 @@ import Testing
         let outcome3Before = CountdownOrder.outcome(action: stored3Before[0].action, fold: fold3BeforeExtend)
         #expect(outcome3Before == .droppedLate)
 
-        // Now land Ana's +5 min extension at seq 499 (before originalEnd3) without touching countdown_action.
+        // The +5 has a seq before that end.
         try await benStore.write { db in
             let refOpt = try MessagesEngine.messageRef(cd3, conversation: groupUUID, in: db)
             guard let ref = refOpt else { return }
@@ -1131,10 +1077,6 @@ import Testing
         #expect(outcome3After == .landed)
     }
 
-    /// Q3 tap-frame pin: right after tapping, before HTTP 200 and before the self-copy lands, BOTH
-    /// the conversation bubble (`countdown.myAnswer`) and the Live Activity card/record
-    /// (`record.selection`) show the tapped answer immediately as pending, and HTTP 200 alone does
-    /// NOT mark it landed until the self-copy lands in `countdown_event`.
     @Test func tapShowsPendingAtOnceOnBubbleAndCardAndHttp200DoesNotLand() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-q3-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -1196,15 +1138,11 @@ import Testing
         let initialBubble = await countdownOn(ben, cdID, in: groupID)?.myAnswer
         #expect(initialBubble == nil)
 
-        // Hold both POST /v1/bundles and Ben's self-copy delivery.
         await localServer.hold("POST /v1/bundles", of: "ben")
         await localServer.setHoldSelfCopies(of: "ben", true)
 
-        // Tap In through the runner (tap frame).
         await runner.handleAnswer(.going, for: cdKey)
 
-        // Tap frame (at once, before HTTP 200 and before self-copy): bubble shows `.going` immediately,
-        // and the card/record shows `.going` while the network POST is still held.
         let bubbleAtTap = await countdownOn(ben, cdID, in: groupID)?.myAnswer
         #expect(bubbleAtTap == .going)
         try await eventually("card record and queued action reflect tap while POST is held") {
@@ -1227,7 +1165,6 @@ import Testing
         let outcomeAtTap = CountdownOrder.outcome(action: tapAction.action, fold: foldAtTap)
         #expect(outcomeAtTap == .pending)
 
-        // Release POST /v1/bundles so HTTP 200 completes, while self-copy stays held.
         await localServer.release("POST /v1/bundles")
         try await eventually("HTTP 200 settles sent_state to .sent(seq)") {
             let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
@@ -1239,14 +1176,12 @@ import Testing
         try #require(actionsAfter200.count == 1)
         let foldAfter200 = try await readOrderFold(on: ben, messageID: cdID, conversationID: groupID)
         let outcomeAfter200 = CountdownOrder.outcome(action: actionsAfter200[0].action, fold: foldAfter200)
-        // HTTP 200 alone MUST NOT mark it landed.
         #expect(outcomeAfter200 == .pending)
         let bubbleAfter200 = await countdownOn(ben, cdID, in: groupID)?.myAnswer
         let cardAfter200 = await recordStore.record(for: cdKey)?.selection
         #expect(bubbleAfter200 == .going)
         #expect(cardAfter200 == .going)
 
-        // Now deliver the self-copy -> outcome becomes `.landed`.
         await localServer.flushHeldSelfCopies()
         try await eventually("self-copy lands and outcome becomes .landed") {
             let foldOpt = try? await readOrderFold(on: ben, messageID: cdID, conversationID: groupID)
@@ -1257,8 +1192,6 @@ import Testing
         await runner.stop()
     }
 
-    /// Step 5 engine pin: a pre-end dropped action (`moment < end`) stands on both the bubble and
-    /// `EngineCountdownFacts`, unless another phone of the same account answered later (`at > moment`).
     @Test func droppedLateActionStandsBeforeEndUnlessOtherPhoneAnsweredLater() async throws {
         let localServer = FakeServer()
         let anaServerTime = ServerTime()
@@ -1314,7 +1247,6 @@ import Testing
         let effBeforeOther = CountdownEffects.resolvedEffectiveAnswer(foldBeforeOther)
         #expect(effBeforeOther == .going)
 
-        // Another phone of Ben's account (`author_device != benOwn.device`) answers `.late` AFTER `momentMs`.
         let otherDevice = ID16.random()
         let otherClient = Identifiers.makeClientID(nowMs: momentMs + 5_000)
         let groupUUID = try #require(ID16(uuidString: groupID))
@@ -1337,9 +1269,7 @@ import Testing
         #expect(effAfterOther == .late)
     }
 
-    /// Step 5 engine pin: a plain emoji reaction tapped after the countdown ends is stored with
-    /// `post_end = 1`, does NOT hide the existing answer while pending, is NOT dropped by the
-    /// dispatch end check, and keeps the answer intact once it lands uncounted.
+    /// The dispatch check at the end does not drop it either.
     @Test func postEndPlainReactionPendingDoesNotHideAnswer() async throws {
         let localServer = FakeServer()
         let clock = TestClock()
@@ -1373,8 +1303,6 @@ import Testing
         let foldAfterIn = try await readOrderFold(on: ben, messageID: cdID, conversationID: groupID)
         let endMs = foldAfterIn.endServerMs
 
-        // Advance both server clock and Ben's sampled server clock past end, and hold POST /v1/bundles
-        // so the plain reaction stays pending before landing uncounted after end.
         await localServer.setSendsDateHeader(false)
         clock.advance(65)
         benServerTime.observe(serverMs: endMs + 2_000)
@@ -1390,12 +1318,9 @@ import Testing
         let outcomeDuringPending = CountdownOrder.outcome(action: postEndAction, fold: foldDuringPending)
         #expect(outcomeDuringPending == .pending)
 
-        // While the post-end plain reaction is pending, Ben's `.going` answer MUST NOT be hidden.
         let bubbleWhilePending = await countdownOn(ben, cdID, in: groupID)?.myAnswer
         #expect(bubbleWhilePending == .going)
 
-        // Release POST /v1/bundles: `postEnd` is exempt from dispatch end check, so it sends `.sent(seq)`
-        // and lands uncounted (`at >= endMs`), keeping Ben's `.going` answer intact.
         await localServer.release("POST /v1/bundles")
         try await eventually("post-end plain reaction sends and lands uncounted") {
             let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
@@ -1409,13 +1334,10 @@ import Testing
         #expect(bubbleAfterSend == .going)
     }
 
-    /// Q7 pin: an unsampled tap stores `tapped_at_ms = wallNow` solely for the G12 retention
-    /// deadline while keeping `moment_ms` `NULL` in SQLite, and `CountdownOrder` never treats
-    /// `tapped_at_ms` as a sampled moment.
+    /// `tapped_at_ms` is for retention only, never a sampled moment.
     @Test func unsampledTapStoresTappedAtMsForRetentionAndKeepsMomentMsNull() async throws {
         let localServer = FakeServer()
-        // Suppress Date headers from the start so neither sender nor recipient has a server-clock
-        // sample: the countdown message itself must still send and arrive (G2 holds only actions).
+        // No Date headers from the start: the countdown message itself must still send and arrive.
         await localServer.setSendsDateHeader(false)
         let anaServerTime = ServerTime()
         let benServerTime = ServerTime()
@@ -1471,8 +1393,6 @@ import Testing
         #expect(stored[0].action.momentServerMs == nil)
         #expect(stored[0].tappedAtMs == fixedWallMs)
 
-        // Even if the unsampled action is dropped, its `momentServerMs` is `nil`, so `CountdownOrder`
-        // never substitutes `tapped_at_ms` as a pre-end moment.
         var droppedCopy = stored[0].action
         droppedCopy.sentState = .dropped
         let fold = try await readOrderFold(on: ben, messageID: cdID, conversationID: groupID)
@@ -1480,10 +1400,7 @@ import Testing
         #expect(eff.answer == .none)
     }
 
-    /// Activation hardening pin ("inactive-engine ServerTime question"):
-    /// an inactive engine with a held countdown action MUST NOT dispatch when a `ServerTime` sample
-    /// arrives (even if `onServerTimeSampled` fires while `outboxTask`/`outboxWake` still exist),
-    /// and MUST dispatch when `setActive(true)` runs even though `outboxTask` already exists.
+    /// Also when `outboxTask` already exists.
     @Test func inactiveEngineHoldsOnSampleAndDispatchesOnActivation() async throws {
         let localServer = FakeServer()
         let anaServerTime = ServerTime()
@@ -1513,8 +1430,7 @@ import Testing
         let unsampledBefore = benServerTime.sampledNowMs()
         #expect(unsampledBefore == nil)
 
-        // Queue a held answer while Ben is active and unsampled so `outboxTask` runs and arms the
-        // ServerTime observer while holding the action.
+        // So `outboxTask` runs and the ServerTime observer is armed.
         try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
         let queued = try await readStoredActions(on: ben, key: cdKey)
         try #require(queued.count == 1)
@@ -1524,22 +1440,19 @@ import Testing
             return observerID != nil
         }
 
-        // Go inactive (`outboxTask` and `outboxWake` remain alive). Re-arm the observer to exercise
-        // a sample callback racing with `setActive(false)`.
+        // Armed again by hand, for a sample that races with `setActive(false)`.
         await ben.setActive(false)
         let existingOutboxTask = await ben.outboxTask
         #expect(existingOutboxTask != nil)
         await ben.armServerTimeObserverForOutbox()
 
-        // Deliver a ServerTime sample while Ben is inactive: `onServerTimeSampled` must disarm the
-        // observer and NOT wake/dispatch the outbox while inactive.
         let sampleNow = await localServer.nowMs()
         benServerTime.observe(serverMs: sampleNow)
         try await eventually("onServerTimeSampled runs and disarms observer while inactive") {
             let observerID = await ben.serverTimeObserverID
             return observerID == nil
         }
-        // Negative-check pause: give the outbox a beat to prove it does not dispatch while inactive (slow load only makes it pass).
+        // Proves that something does not happen: a slow Mac only makes it pass.
         try await Task.sleep(for: .milliseconds(120))
         let postedWhileInactive = await localServer.postedBundleClientIDs
         #expect(!postedWhileInactive.contains(heldAction.clientID))
@@ -1547,8 +1460,7 @@ import Testing
         try #require(statesWhileInactive.count == 1)
         #expect(statesWhileInactive[0].action.sentState == .queued)
 
-        // Hold `GET /v1/queue` so `runStream` cannot reach its connected `wakeOutbox()`: activation
-        // itself (`startLoops()` waking an existing `outboxTask`) MUST dispatch the held action.
+        // With the queue read held, the stream cannot wake the outbox: the activation itself must.
         await localServer.hold("GET /v1/queue", of: "ben")
         await ben.setActive(true)
         try await eventually("held action dispatches on setActive(true) even with existing outboxTask") {
@@ -1561,10 +1473,7 @@ import Testing
         #expect(postedAfterActivate.contains(heldAction.clientID))
     }
 
-    /// F16 red pin: `needsCountdownInFlightReset` must only clear after a successful
-    /// `resetInFlightToQueued` write. When the reset write fails twice due to SQLite write failure,
-    /// the obligation stays set and retries with bounded backoff; once storage recovers, the
-    /// `.inFlight` action resets and no longer blocks later dispatch.
+    /// The reset itself fails on storage. It stays owed and retries with backoff.
     @Test func f16_failedInFlightResetRetriesAndUnblocksLaterDispatch() async throws {
         final class ResetProbe: @unchecked Sendable {
             private let lock = NSLock()
@@ -1589,11 +1498,10 @@ import Testing
 
         let probe = ResetProbe()
         let benSleep: @Sendable (TimeInterval) async -> Void = { _ in
-            // Shortened retry back-off stand-in so retries do not spin the CPU on a loaded test Mac.
+            // Keeps the retries from spinning the CPU.
             try? await Task.sleep(for: .milliseconds(5))
             let deadline = ContinuousClock.now + .seconds(5)
             while probe.failures >= 2, !probe.healed, ContinuousClock.now < deadline {
-                // Poll interval inside bounded fake-sleep gate waiting for storage to heal.
                 try? await Task.sleep(for: .milliseconds(5))
             }
         }
@@ -1633,7 +1541,6 @@ import Testing
             probe.recordAttempt(succeeded: succeeded)
         }
 
-        // Hold the first POST so action 1 enters `.inFlight` while action 2 queues behind it.
         await localServer.hold("POST /v1/bundles", of: "ben")
         try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
         try await ben.answerCountdown(.late, messageID: cdID, conversationID: groupID)
@@ -1646,8 +1553,6 @@ import Testing
                 && waiting == 1
         }
 
-        // Inject SQLite UPDATE failure on `countdown_action` before releasing POST so both
-        // `settle(.sent)` and the immediate/retried `resetInFlightToQueued` writes fail.
         try await benStore.write { db in
             try db.execute(
                 sql: """
@@ -1671,8 +1576,6 @@ import Testing
         #expect(blockedStates[0].action.sentState == .inFlight)
         #expect(blockedStates[1].action.sentState == .queued)
 
-        // Heal storage and release the bounded-backoff sleep gate: the pending reset must succeed
-        // and unblock both action 1 (re-settled via id_reused) and action 2.
         try await benStore.write { db in
             try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_f16_countdown_action_update")
         }
@@ -1695,10 +1598,7 @@ import Testing
         #expect(postedAfterRecovery.contains(finalStates[1].clientID))
     }
 
-    /// F2 red pin: repeated network failures past `FixedChoices.messagesOutboxGiveUpAfter` and
-    /// `FixedChoices.messagesOutboxBackoff.count` MUST NOT strand a countdown action in outbox
-    /// state 3. The head action keeps its identical sealed bundle and retries with bounded backoff;
-    /// when the network returns, it settles `.sent(seq)` and the next queued answer also sends.
+    /// The first action keeps its sealed bundle and retries past the outbox's give-up time.
     @Test func f2_countdownAnswerPastGiveUpNeverStrandsAndNextAnswerSends() async throws {
         final class StepClock: @unchecked Sendable {
             private let lock = NSLock()
@@ -1722,7 +1622,7 @@ import Testing
         let benSleep: @Sendable (TimeInterval) async -> Void = { wait in
             let stepMs = max(UInt64(max(0, wait) * 1_000), 120_000)
             benClock.advance(byMs: stepMs)
-            // Shortened retry back-off stand-in so retries do not spin the CPU on a loaded test Mac.
+            // Keeps the retries from spinning the CPU.
             try? await Task.sleep(for: .milliseconds(5))
         }
 
@@ -1754,13 +1654,11 @@ import Testing
         let cdKeyOpt = await ben.countdownKey(messageID: cdID, conversationID: groupID)
         let cdKey = try #require(cdKeyOpt)
 
-        // Fail 8 consecutive POST /v1/bundles attempts on Ben: exceeds both the 6-step standard
-        // backoff count AND the 10-minute `messagesOutboxGiveUpAfter` threshold via `benSleep`.
+        // 8 failures pass both the 6-step backoff and the 10-minute `messagesOutboxGiveUpAfter`.
         await localServer.fail("/v1/bundles", times: 8, of: "ben")
         try await ben.answerCountdown(.going, messageID: cdID, conversationID: groupID)
         try await ben.answerCountdown(.late, messageID: cdID, conversationID: groupID)
 
-        // Both the retried head answer AND the second answer queued behind it must settle `.sent`.
         try await eventually("head answer past give-up recovers and next answer sends") {
             let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
             guard let states = statesOpt, states.count == 2 else { return false }
@@ -1787,10 +1685,7 @@ import Testing
         #expect(idx0 < idx1)
     }
 
-    /// Outbox write-failure hold-retry pin (Finding 3): a transient `markInFlight` SQLite write
-    /// failure for a due countdown action with a sampled clock and an otherwise idle connection
-    /// MUST schedule a bounded retry wake through `CountdownChoices.countdownOutboxRetryBackoff`
-    /// using `config.sleep` and deliver the answer automatically with no other wake.
+    /// Nothing else wakes the outbox.
     @Test func transientMarkInFlightWriteFailureRetriesViaBackoffAndDeliversAutomatically() async throws {
         final class SleepRecorder: @unchecked Sendable {
             private let lock = NSLock()
@@ -1830,7 +1725,7 @@ import Testing
         let sleepRecorder = SleepRecorder()
         let benSleep: @Sendable (TimeInterval) async -> Void = { wait in
             sleepRecorder.record(wait)
-            // Shortened retry back-off stand-in so retries do not spin the CPU on a loaded test Mac.
+            // Keeps the retries from spinning the CPU.
             try? await Task.sleep(for: .milliseconds(5))
         }
 
@@ -1865,8 +1760,7 @@ import Testing
         let benStoreOpt = await ben.store
         let benStore = try #require(benStoreOpt)
 
-        // Ensure Ben's outbox is completely drained and connection is idle before injecting the
-        // single `markInFlight` write failure so no unrelated item or receipt wakes the outbox.
+        // The outbox must be empty first, so nothing else wakes it.
         try await eventually("Ben outbox is idle before answer") {
             let count = (try? await benStore.read { db in
                 try db.int("SELECT count(*) FROM outbox") ?? 1
@@ -1920,8 +1814,6 @@ import Testing
         }
         let lastObserved = DiagnosticBox()
 
-        // With no reconnect, no activation change, and no other outbox wake, the scheduled retry
-        // must automatically deliver Ben's answer within a bounded wait.
         do {
             try await eventually("held countdown answer retries via backoff and settles sent") {
                 let statesOpt = try? await readStoredActions(on: ben, key: cdKey)
@@ -1961,9 +1853,8 @@ import Testing
         #expect(usedCountdownBackoff == true)
     }
 
-    /// Regression pin: cancelling the scheduled hold-retry task directly (without bumping the run
-    /// via `cancelCountdownHoldRetry`) must still clear `countdownHoldRetryTask` so a stale task
-    /// never blocks subsequent retries; the owed retry re-arms with backoff and settles sent.
+    /// A cancelled task must not stay in `countdownHoldRetryTask`, where it would block later
+    /// retries.
     @Test func countdownHoldRetryClearsStaleCancelledTaskAndRetriesToSent() async throws {
         final class SleepGate: @unchecked Sendable {
             private let lock = NSLock()
@@ -1985,10 +1876,9 @@ import Testing
                         return releasedThrough >= index
                     }()
                     if canProceed || Task.isCancelled { break }
-                    // Poll interval inside bounded fake-sleep gate.
                     try? await Task.sleep(for: .milliseconds(5))
                 }
-                // Shortened retry back-off stand-in so retries do not spin the CPU on a loaded test Mac.
+                // Keeps the retries from spinning the CPU.
                 try? await Task.sleep(for: .milliseconds(5))
             }
 
@@ -2072,9 +1962,6 @@ import Testing
             return gate.enteredCount >= 1 && hasTask
         }
 
-        // Cancel the task directly without clearing `countdownHoldRetryTask` externally, then
-        // release all sleeps. The task's exit handler must clear the stale task handle and re-arm
-        // the owed retry so both remaining failures recover and deliver automatically.
         await ben.cancelCountdownHoldRetryTaskDirectlyForTest()
         gate.release(through: Int.max)
 
@@ -2098,9 +1985,6 @@ import Testing
         #expect(delays.count >= 2)
     }
 
-    /// Regression pin: when a scheduled countdown hold retry wakes the outbox and `drainDue` finds
-    /// the action temporarily not dispatchable (e.g. blocked by an `.inFlight` action), `drainDue`
-    /// must schedule another backoff retry rather than dropping the hold-retry chain.
     @Test func countdownHoldRetryReschedulesWhenWakeFindsActionBlockedByInFlight() async throws {
         final class SleepGate: @unchecked Sendable {
             private let lock = NSLock()
@@ -2122,10 +2006,9 @@ import Testing
                         return releasedThrough >= index
                     }()
                     if canProceed || Task.isCancelled { break }
-                    // Poll interval inside bounded fake-sleep gate.
                     try? await Task.sleep(for: .milliseconds(5))
                 }
-                // Shortened retry back-off stand-in so retries do not spin the CPU on a loaded test Mac.
+                // Keeps the retries from spinning the CPU.
                 try? await Task.sleep(for: .milliseconds(5))
             }
 
@@ -2215,8 +2098,6 @@ import Testing
         try #require(queuedStates.count == 1)
         let actionLc = queuedStates[0].action.lc
 
-        // Insert a temporary `.inFlight` blocker so the first retry wake finds the queued action
-        // not dispatchable (`CountdownOrder.nextDispatchableAction` returns nil).
         let blockerKey = "blocker-\(UUID().uuidString)"
         let blockerClient = Identifiers.makeClientID(nowMs: sampledNow)
         let blockerAction = CountdownActionRecord(
@@ -2241,15 +2122,12 @@ import Testing
             in: benStore.base
         )
 
-        // Release only the first backoff sleep: the wake runs `drainDue`, sees the action blocked,
-        // and MUST schedule a second backoff retry instead of stalling.
         gate.release(through: 1)
         try await eventually("blocked wake schedules a follow-up backoff retry") {
             gate.enteredCount >= 2
         }
 
-        // Remove the blocker directly from SQLite with NO manual `wakeOutbox()`, then release the
-        // second retry sleep: the rescheduled retry must deliver Ben's answer automatically.
+        // No `wakeOutbox()` here: the retry must deliver the answer by itself.
         try await benStore.write { db in
             try db.execute(
                 sql: "DELETE FROM countdown_action WHERE account_tag = ? AND key = ?",
@@ -2276,9 +2154,6 @@ import Testing
         #expect(delays.count >= 2)
     }
 
-    /// Owner, 2026-12-14: another sender's countdown while one runs is void on every phone while
-    /// the first keeps running; cancelling or unsending the running one unblocks the next start,
-    /// persists `countdown.unsent_seq`, and flips `runningCountdownEnd(conversationID:)` back to nil.
     @Test func otherSenderSecondCountdownWhileRunningIsVoidAndCancelOrUnsendUnblocks() async throws {
         let ana = try await person("ana"), ben = try await person("ben")
         let group = try await group(of: ana, with: [ben])
@@ -2297,12 +2172,11 @@ import Testing
         let benFirstEnd = await ben.engine.runningCountdownEnd(conversationID: group)
         #expect(anaFirstEnd != nil)
         #expect(benFirstEnd != nil)
-        // The running one is Ana's, by her account (the composer: hers is replaced, not blocked).
+        // The composer needs the account: one's own countdown is replaced, another's blocks.
         let anaAccount = await ana.accountID
         let benSeesSender = await ben.engine.runningCountdown(conversationID: group)?.sender
         #expect(benSeesSender == anaAccount.lowercased())
 
-        // Ben starts a second countdown while Ana's runs -> void on both; Ana's keeps running.
         let second = await sendCountdown(ben, "Mine too", seconds: 600, in: group)
         try await eventually("second message reaches both") {
             let anaHas = await ana.engine.messages(conversationID: group, limit: 200).items.contains { $0.id == second }
@@ -2318,7 +2192,6 @@ import Testing
         #expect(anaFirstAfterSecond == .running)
         #expect(benFirstAfterSecond == .running)
 
-        // Ana cancels `first` -> `runningCountdownEnd` becomes nil and Ben can start `third`.
         try await ana.engine.changeCountdown(messageID: first, conversationID: group, change: .cancel, words: "Cancelled the countdown")
         try await eventually("first cancelled on both") {
             let anaPhase = await countdown(ana, first, in: group)?.phase
@@ -2341,8 +2214,6 @@ import Testing
         #expect(anaThirdEnd != nil)
         #expect(benThirdEnd != nil)
 
-        // Ben unsends `third` -> `unsent_seq` is persisted, `runningCountdownEnd` becomes nil, and
-        // Ana's `fourth` runs cleanly.
         try await ben.engine.unsend(messageID: third, conversationID: group)
         try await eventually("third unsent on both with unsent_seq") {
             let anaUnsent = await ana.engine.messages(conversationID: group, limit: 200).items.contains { item in
@@ -2375,9 +2246,7 @@ import Testing
         await stop([ana, ben])
     }
 
-    /// Owner, 2026-12-14 ("show the countdowns in the thread list"): a chat's summary carries its
-    /// running countdown (the message, its start and end) on every phone; a void second one never
-    /// shows there; a cancel takes it away.
+    /// A void second one never shows there.
     @Test func summaryCarriesTheRunningCountdownUntilCancelled() async throws {
         let ana = try await person("ana"), ben = try await person("ben")
         let group = try await group(of: ana, with: [ben])
@@ -2408,9 +2277,7 @@ import Testing
         await stop([ana, ben])
     }
 
-    /// Owner, 2026-12-15: an unacked (provisional) second countdown by the same sender while
-    /// their first runs replaces the first at once, before the server acknowledges it, and both
-    /// phones agree after the ack.
+    /// Both phones agree after the ack.
     @Test func provisionalOwnSecondCountdownReplacesTheFirstBeforeAck() async throws {
         let localServer = FakeServer()
         let anaPair = try await makeIsolatedEngine(name: "ana", server: localServer, serverTime: ServerTime())
@@ -2439,7 +2306,6 @@ import Testing
         try await eventually("second stored locally while unacked") {
             await ana.messages(conversationID: groupID, limit: 200).items.contains { $0.id == second }
         }
-        // The provisional second replaces the first before ack.
         let anaFirstBeforeAck = await countdownOn(ana, first, in: groupID)?.phase
         #expect(anaFirstBeforeAck == .replaced)
 

@@ -6,21 +6,18 @@ import PlainSQLite
 import Testing
 
 /// A write to `messages.sqlite` that fails (a full disk, an I/O error, a lock held past its wait)
-/// rolls back whole. These tests make one kind of write fail on one phone, the way SQLite would,
-/// and check that nothing the person sees or the server holds is lost: the work waits, or says
-/// it failed, and goes through once writes work again.
+/// rolls back whole. One kind of write fails on one phone, the way SQLite would; the work waits, or
+/// says it failed, and goes through once writes work again.
 @Suite(.serialized) struct WriteFailureTests {
-    /// Waits for work the engine does on its own, with nothing to poll for.
+    /// For work the engine does on its own, with nothing to poll for.
     private func settle(_ milliseconds: Int = 600) async throws { try await Task.sleep(for: .milliseconds(milliseconds)) }
 
-    /// A pair whose first retry of refused writes waits until the gate opens.
     private func heldPair() async throws -> (pair: Pair, gate: WriteRetryGate) {
         let gate = WriteRetryGate(), held = FixedChoices.messagesOwedWriteBackoff[0]
         return (try await Pair.friends(beforeSleep: { if $0 == held { await gate.wait() } }), gate)
     }
 
-    /// A message the phone could not store is not acknowledged: the server keeps it, and it
-    /// arrives once the store takes writes again.
+    /// It is not acknowledged, so the server keeps it.
     @Test func aMessageThatCannotBeStoredStaysOnTheServer() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("one", in: pair.conversation)
@@ -40,8 +37,8 @@ import Testing
         try await eventually("acknowledged at last") { await pair.server.queuedEnvelopes("ben") == 0 }
     }
 
-    /// The server took a message, and the phone could not store that: it stays Sending and goes
-    /// again with the same sealed bundle, so Ben has it once, and it is marked sent at last.
+    /// The server took it, but the phone could not store that: the same sealed bundle goes again,
+    /// so Ben has it once.
     @Test func aSendWhoseAnswerCannotBeStoredGoesAgainOnce() async throws {
         let pair = try await Pair.make()
         try await pair.ana.failWrites(.delete, on: "outbox")
@@ -49,7 +46,7 @@ import Testing
         try await eventually("Ben has two") { await pair.ben.texts(in: pair.conversation) == ["two"] }
         try await eventually("it went again") { await pair.server.duplicateBundles > 0 }
         #expect(await pair.ana.item("two", in: pair.conversation)?.delivery == .sending)
-        // It waits before going again, instead of sending in a tight loop while writes fail.
+        // Not in a tight loop while writes fail.
         #expect(pair.sleeps.all.contains(FixedChoices.messagesWriteRetryDelay))
 
         try await pair.ana.healWrites(.delete, on: "outbox")
@@ -58,8 +55,6 @@ import Testing
         #expect(await pair.server.reusedIDs == 0, "the retry sealed the message again")
     }
 
-    /// Read marks: a mark that was not stored leaves the badge as it was, and the next open of
-    /// the conversation marks it.
     @Test func aReadMarkThatCannotBeStoredLeavesTheBadge() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("one", in: pair.conversation)
@@ -75,13 +70,12 @@ import Testing
         try await eventually("read") { await pair.ben.unread(pair.conversation) == 0 }
     }
 
-    /// Delete for Me that was not stored keeps the message, and records nothing to forget.
     @Test func aDeleteForMeThatCannotBeStoredKeepsTheMessage() async throws {
         let pair = try await Pair.make()
         let id = await pair.ana.send("one", in: pair.conversation)
         try await eventually("sent") { await pair.ana.item("one", in: pair.conversation)?.delivery ?? .sending >= .sent }
 
-        // The deletion's own record cannot be stored: the message stays, with nothing half done.
+        // The deletion's own record cannot be stored: nothing is half done.
         try await pair.ana.failWrites(.insert, on: "message_deleted")
         await pair.ana.engine.deleteLocally(messageID: id, conversationID: pair.conversation)
         #expect(await pair.ana.texts(in: pair.conversation) == ["one"])
@@ -91,8 +85,7 @@ import Testing
         try await eventually("deleted") { await pair.ana.texts(in: pair.conversation).isEmpty }
     }
 
-    /// Read receipts turned off: when that cannot be stored the setting says so and stays on,
-    /// rather than showing Off while receipts still go.
+    /// Showing Off while receipts still go would be wrong.
     @Test func readReceiptsOffThatCannotBeStoredThrows() async throws {
         let pair = try await Pair.make()
         #expect(await pair.ana.engine.readReceiptsOn())
@@ -105,9 +98,8 @@ import Testing
         #expect(await !pair.ana.engine.readReceiptsOn())
     }
 
-    /// A new name that could not be marked as owed to the conversations (`profile_sent = 0`):
-    /// friends still hear it once writes work again, with nothing written to them meanwhile, and
-    /// the tries are spaced out, never a tight loop on a disk that stays full.
+    /// Owed to the conversations as `profile_sent = 0`. The tries are spaced out, never a tight
+    /// loop on a disk that stays full.
     @Test func aRenameThatCannotBeMarkedReachesTheFriendLater() async throws {
         let pair = try await Pair.friends()
         let ana = await pair.ana.accountID
@@ -124,7 +116,6 @@ import Testing
         await pair.stop()
     }
 
-    /// The same when the mark was stored and the profile itself could not be queued.
     @Test func aRenameThatCannotBeQueuedReachesTheFriendLater() async throws {
         let pair = try await Pair.friends()
         let ana = await pair.ana.accountID
@@ -138,8 +129,7 @@ import Testing
         await pair.stop()
     }
 
-    /// A new photo whose profile cannot be queued is uploaded once, however many tries its write
-    /// takes: the server counts uploads, and each one leaves a copy there.
+    /// However many tries its write takes: each upload leaves a copy on the server.
     @Test func aPhotoThatCannotBeQueuedIsUploadedOnce() async throws {
         let pair = try await Pair.friends()
         try await pair.ana.failWrites(.insert, on: "outbox")
@@ -155,7 +145,6 @@ import Testing
         await pair.stop()
     }
 
-    /// Plain ends while the new name is still owed: the next run tells the friends.
     @Test func aRenameStillOwedOutlivesTheRun() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
@@ -185,7 +174,6 @@ import Testing
         }
     }
 
-    /// Receipts whose write failed go once writes work again, with no new message needed.
     @Test func receiptsThatCannotBeStoredGoLater() async throws {
         let pair = try await Pair.friends()
         try await pair.ben.failWrites(.insert, on: "outbox")
@@ -199,7 +187,6 @@ import Testing
         await pair.stop()
     }
 
-    /// A draft whose write failed is stored once writes work again.
     @Test func aDraftThatCannotBeStoredIsStoredLater() async throws {
         let pair = try await Pair.friends()
         try await pair.ana.failWrites(.insert, on: "draft")
@@ -209,8 +196,7 @@ import Testing
         await pair.stop()
     }
 
-    /// What happens to a chat's field while a failed draft waits for its next try decides: a
-    /// newer draft, a sent message and a deleted chat end the old one; a notification reply kept
+    /// A newer draft, a sent message and a deleted chat end the old one; a notification reply kept
     /// as the draft joins it.
     @Test func aWaitingDraftNeverReplacesWhatCameAfterIt() async throws {
         let (pair, gate) = try await heldPair()
@@ -240,7 +226,6 @@ import Testing
         await pair.stop()
     }
 
-    /// The session ends while a draft is still owed: the same account signing in again writes it.
     @Test func whatIsOwedOutlivesTheSession() async throws {
         let (pair, gate) = try await heldPair()
         let engine = pair.ana.engine
@@ -259,8 +244,8 @@ import Testing
         await pair.stop()
     }
 
-    /// A draft the disk refused goes with the photo it was the caption of, and with the chat when
-    /// another device deletes it, even once a new message brings that chat back.
+    /// The draft was the photo's caption. A new message that brings the chat back does not bring
+    /// the draft.
     @Test func aRefusedDraftGoesWithItsPhotoAndWithAChatDeletedElsewhere() async throws {
         let (pair, gate) = try await heldPair()
         let engine = pair.ana.engine, chat = pair.conversation, picks = MediaTests.Picks()
@@ -286,8 +271,8 @@ import Testing
         await pair.stop()
     }
 
-    /// Reads the disk refused never go twice (the chat opened again meanwhile told Ana already),
-    /// and never go at all once Read Receipts was turned off, even turned on again since.
+    /// The chat opened again meanwhile told Ana already. After Read Receipts was turned off they
+    /// never go, even turned on again since.
     @Test(arguments: [false, true]) func refusedReadsGoOnceOrNeverAfterOff(turnedOff: Bool) async throws {
         let (pair, gate) = try await heldPair()
         let ben = pair.ben.engine, chat = pair.conversation
@@ -314,8 +299,7 @@ import Testing
         await pair.stop()
     }
 
-    /// A held message released late into the open chat is behind the read position. Its sender
-    /// still hears it was read: only a read tried again may have been told already.
+    /// Its sender still hears it was read: only a read tried again may have been told already.
     @Test func aLateMessageBehindTheReadPositionIsStillRead() async throws {
         let pair = try await Pair.friends()
         let ben = pair.ben.engine, chat = pair.conversation
@@ -328,8 +312,7 @@ import Testing
         await pair.stop()
     }
 
-    /// A server's error code reaches a public log only when it is the server's own short
-    /// constant; any other text it sent (it may echo what was asked) is left out.
+    /// Any other text the server sent may echo what was asked.
     @Test func onlyShortServerCodesAreLoggedInPublic() {
         #expect(MessagesEngine.publicCode("history_full") == "history_full")
         #expect(MessagesEngine.publicCode(nil) == "?")
@@ -340,7 +323,6 @@ import Testing
 }
 
 extension MessagesEngine {
-    /// What applying a message read on screen leaves for its receipts, and their flush.
     fileprivate func landLate(seq: UInt64, from sender: ID16, in conversation: ID16) async {
         let client = Identifiers.makeClientID(nowMs: nowMs)
         pendingDelivered[conversation, default: [:]][sender, default: []].append(client)
@@ -349,7 +331,6 @@ extension MessagesEngine {
     }
 }
 
-/// Holds the waits that reach it until it opens.
 actor WriteRetryGate {
     private var isOpen = true
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -368,7 +349,6 @@ actor WriteRetryGate {
     }
 }
 
-/// A SQLite statement kind a test makes fail.
 enum FailingWrite: String { case insert = "INSERT", update = "UPDATE", delete = "DELETE" }
 
 extension MessagesEngine {
@@ -395,7 +375,6 @@ extension TestDevice {
         }
     }
 
-    /// Writes work again.
     func healWrites(_ kind: FailingWrite, on table: String) async throws {
         let store = try #require(await engine.store)
         try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.fail_\(kind.rawValue)_\(table)") }
@@ -411,7 +390,6 @@ extension TestDevice {
         }
     }
 
-    /// Reads work again.
     func healReads(of table: String) async throws {
         let store = try #require(await engine.store)
         try await store.write { db in try db.execute(sql: "DROP VIEW temp.\(table)") }
@@ -422,12 +400,10 @@ extension TestDevice {
         await stored { db in try db.int("SELECT key_state FROM contact WHERE account_id = ?", [account.uuidString]) }
     }
 
-    /// Key change rows still waiting for an Accept.
     func waitingKeyRows() async -> Int64? {
         await stored { db in try db.int("SELECT count(*) FROM key_notice WHERE accepted_at IS NULL") }
     }
 
-    /// The name this phone keeps for `account`.
     func storedName(of account: String) async -> String? {
         await stored { db in try String.fetchOne(db, sql: "SELECT display_name FROM contact WHERE account_id = ?", arguments: [account]) }
     }
@@ -439,7 +415,6 @@ extension TestDevice {
         } != nil
     }
 
-    /// `read` receipts waiting in the outbox.
     func waitingReads() async -> Int {
         await stored { db in
             try Row.fetchAll(db, sql: "SELECT content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.receipt.rawValue]).filter { row in
@@ -468,7 +443,7 @@ extension TestDevice {
 }
 
 extension Pair {
-    /// A pair who wrote to each other: the DM is accepted on both sides, so profiles may go.
+    /// The DM is accepted on both sides, so profiles may go.
     static func friends(beforeSleep: (@Sendable (TimeInterval) async -> Void)? = nil) async throws -> Pair {
         let pair = try await make(beforeSleep: beforeSleep)
         _ = await pair.ana.send("one", in: pair.conversation)

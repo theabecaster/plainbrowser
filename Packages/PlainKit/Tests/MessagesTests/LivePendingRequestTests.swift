@@ -5,8 +5,8 @@ import Testing
 
 /// A request not accepted yet, on a real server with a real bucket (the dev server:
 /// `PLAIN_MESSAGES_TEST_URL`, `PLAIN_DEV_AUTH_SECRET`, `PLAIN_MESSAGES_TEST_BUCKET=1`; skipped
-/// without them): the link's card goes as the request's message with its picture, the text
-/// and the photo sent after it wait, never failed, and all go in order at the accept.
+/// without them): the link's card goes as the request's message, and what is sent after it waits,
+/// never failed, until the accept.
 @Suite(.serialized)
 struct LivePendingRequestTests {
     @Test(.enabled(if: LiveMediaTests.enabled))
@@ -34,7 +34,6 @@ struct LivePendingRequestTests {
         let conversation = try await ana.engine.openConversation(withAccount: found.id)
         @Sendable func delivery(_ id: String) async -> MessageItem.Delivery? { await media.item(id, on: ana, in: conversation)?.delivery }
 
-        // The request's message: a link's card, with its picture (owner, 2026-12-07).
         let jpeg = try Data(contentsOf: picks.photo(600, 400))
         let card = MessageCard(url: URL(string: "https://example.com/trail")!, title: "The trail", imageAspect: 1.5)
         let link = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
@@ -53,7 +52,6 @@ struct LivePendingRequestTests {
         #expect(mine.imageAspect == 1.5 && mine.imageFile != nil)
         try await eventually("the link is sent", seconds: 20) { await [.sent, .delivered, .read].contains(delivery(link)) }
 
-        // A second message and a photo wait: held, never failed.
         let text = await ana.send("Are you there?", in: conversation)
         let photo = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], text: "look", from: ana, in: conversation)
         try await eventually("both wait for the accept", seconds: 30) {
@@ -68,7 +66,6 @@ struct LivePendingRequestTests {
         #expect(await ana.probe.conversations.first { $0.id == conversation }?.isWaitingForAccept == true)
         #expect(await ben.texts(in: conversation).count == 1)
 
-        // Ben accepts: they go by themselves, in order, the photo with its bytes.
         try await ben.engine.accept(requestID: conversation)
         try await eventually("released after the accept", seconds: 90) {
             await ben.texts(in: conversation) == ["card:https://example.com/trail:this one", "Are you there?", "media:1:look"]

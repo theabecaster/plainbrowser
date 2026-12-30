@@ -3,10 +3,8 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// Pure `CountdownEffects` decision core unit tests (docs/research/chat-timer-plan.md §13.3,
-/// §13.4, §13.6, §14, §14.8; build/l2-design-plan.md §5.6, §6.3): preserves every legacy planner
-/// case against `CountdownEffects` (lead times, 20-reminder budget, 2-card room, hidden/redacted,
-/// sender `goingNames`, delivered rows, and per-boot `goneBoot`).
+/// The `CountdownEffects` decision core: lead times, the reminder budget, room for cards, privacy,
+/// delivered rows and swiped cards.
 @Suite struct CountdownReminderTests {
     static let now: UInt64 = 10_000_000
     static let account = "acctA"
@@ -166,31 +164,27 @@ import Testing
         return payload
     }
 
-    /// §13.3: In or Late asks for the reminder; Can't and none do not; the sender always.
     @Test func predicates() {
         #expect(Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(answer: .going)))?.key == "k1")
         #expect(Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(answer: .late)))?.key == "k1")
         #expect(Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(answer: .out))) == nil)
         #expect(Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil))) == nil)
         #expect(Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil, mine: true)))?.key == "k1")
-        // Stopped, ended, blocked, left: nothing.
         #expect(Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(state: .cancelled))) == nil)
         #expect(Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(endIn: -1))) == nil)
         #expect(Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(blocked: true))) == nil)
         #expect(Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(member: false))) == nil)
     }
 
-    /// T2: the interval is from server time to the server end, whatever the phone's clock says.
     @Test func reminderUsesServerTime() {
         let f = Self.fold(endIn: 90_000)
-        // Phone wall clock skewed 1 hour ahead: interval still derives purely from server time.
         let skewedCtx = Self.ctx(serverNowMs: Self.now, wallNowMs: Self.now + 3_600_000)
         let payload = Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: f), ctx: skewedCtx)
         #expect(payload?.intervalSeconds == 90.0)
         #expect(payload?.endServerMs == Self.now + 90_000)
     }
 
-    /// T8, R26: arming needs 5 s left; an armed one is kept with less.
+    /// Arming needs 5 s left; an armed one is kept with less.
     @Test func minimumLead() {
         let f = Self.fold(endIn: 4_000)
         let fresh = CountdownKeyInput(key: "k1", fold: f)
@@ -223,8 +217,7 @@ import Testing
         #expect(CountdownEffects.reminderStep(armed, d, Self.ctx(), Self.cfg) == nil)
     }
 
-    /// R3, T9, G8: armed and gone without Plain removing it is consumed, never armed again, even
-    /// if a late extension makes it run.
+    /// Even if a late extension makes it run.
     @Test func vanishedReminderConsumed() {
         let f = Self.fold()
         var armedLocal = CountdownLocalState()
@@ -245,13 +238,13 @@ import Testing
         #expect(Self.remAddPayload(for: input) == nil)
     }
 
-    /// R10: stored after its end then extended: armed again (it never fired here).
+    /// It never fired here.
     @Test func lateStoredThenExtended() {
         let input = CountdownKeyInput(key: "k1", fold: Self.fold(endIn: 120_000))
         #expect(Self.remAddPayload(for: input)?.key == "k1")
     }
 
-    /// R4, R28: a leave or a block removes at once; suppressed stays off until a tap clears it.
+    /// Off until a tap clears it.
     @Test func leaveRemoves() {
         let f = Self.fold(member: false)
         var local = CountdownLocalState()
@@ -285,13 +278,12 @@ import Testing
         #expect(Self.remAddPayload(for: input) == nil)
     }
 
-    /// R5, P8: mute is not an input to asked reminders: what was asked for stays.
     @Test func muteKeepsAskedReminder() {
         let input = CountdownKeyInput(key: "k1", fold: Self.fold(muted: true))
         #expect(Self.remAddPayload(for: input)?.key == "k1")
     }
 
-    /// P1: every device of the sender is remindable, with going names in the subtitle.
+    /// With the names of who is going in the subtitle.
     @Test func senderAllDevicesRemindable() {
         let input = CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil, mine: true, group: true, goingNames: ["Leo"]))
         let payload = Self.remAddPayload(for: input)
@@ -299,7 +291,7 @@ import Testing
         #expect(payload?.subtitle == "Now · Leo in")
     }
 
-    /// Sender reminders prefix the body with "You: " in both DMs and groups, while recipients stay unchanged.
+    /// In DMs and groups alike.
     @Test func senderReminderReadsAsYours() {
         let dmMine = Self.remAddPayload(for: CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil, mine: true, group: false)))
         #expect(dmMine?.body == "You: I'm on")
@@ -320,7 +312,6 @@ import Testing
         #expect(dmRecipient?.body == "I'm on")
     }
 
-    /// The sender's zero reminder is added once: firing consumes it and later passes never re-arm it.
     @Test func senderReminderFiresOnce() {
         let past = Self.fold(answer: nil, mine: true, endIn: -1_000)
         var armedLocal = CountdownLocalState()
@@ -354,7 +345,6 @@ import Testing
         #expect(CountdownEffects.desired(futureConsumed, Self.ctx(), totalLiveCards: 0, Self.cfg).add == false)
     }
 
-    /// T17, R16: unsent or cancelled: the pending one and a delivered one go.
     @Test func unsendRemoves() {
         let f = Self.fold(state: .unsent)
         var local = CountdownLocalState()
@@ -366,7 +356,6 @@ import Testing
     }
 
     @Test func deliveredRowRemoved() {
-        // Can't removes both pending and delivered.
         let outFold = Self.fold(answer: .out)
         let outInput = CountdownKeyInput(
             key: "k1", fold: outFold,
@@ -377,7 +366,6 @@ import Testing
         #expect(outDesired.request == .none(.wantsEnded, atOnce: true))
         #expect(outDesired.rowGoesRule != nil)
 
-        // A fired (consumed) countdown that stopped: its delivered row goes.
         var consumedLocal = CountdownLocalState()
         consumedLocal.rem = .consumed
         let stoppedInput = CountdownKeyInput(
@@ -386,7 +374,6 @@ import Testing
         )
         #expect(CountdownEffects.desired(stoppedInput, Self.ctx(), totalLiveCards: 0, Self.cfg).rowGoesRule != nil)
 
-        // A fired countdown that simply ended stays until settle.
         let endedFold = Self.fold(endIn: -60_000)
         let endedInput = CountdownKeyInput(
             key: "k1", fold: endedFold, local: consumedLocal,
@@ -395,7 +382,7 @@ import Testing
         #expect(CountdownEffects.desired(endedInput, Self.ctx(), totalLiveCards: 0, Self.cfg).rowGoesRule == nil)
     }
 
-    /// S21: at most the 20-reminder budget, ranked by soonest end.
+    /// Ranked by the soonest end.
     @Test func reminderBudget() {
         let inputs = (0..<30).map { i in
             CountdownKeyInput(key: "k\(i)", fold: Self.fold("k\(i)", endIn: Int64(600_000 + i * 1_000)))
@@ -408,7 +395,7 @@ import Testing
         #expect(!allowed.contains("k29"))
     }
 
-    /// Code review 8: a reminder whose countdown left the store (deleted chat/message) goes.
+    /// Its chat or message was deleted.
     @Test func orphansRemoved() {
         let orphanPending = CountdownKeyInput(
             key: "k1", fold: nil,
@@ -425,8 +412,7 @@ import Testing
         let dDelivered = CountdownEffects.desired(orphanDelivered, Self.ctx(), totalLiveCards: 0, Self.cfg)
         #expect(dDelivered.rowGoesRule == CountdownEffectsRule.rowRemoved)
 
-        // G8: when a delivered row is already present, any pending request goes at once as `.rang`
-        // (taking precedence over `.notHeld`).
+        // The request goes as `.rang`, not as `.notHeld`.
         let orphanRung = CountdownKeyInput(
             key: "k1", fold: nil,
             pendingRequest: Self.pending(),
@@ -437,7 +423,7 @@ import Testing
         #expect(dRung.rowGoesRule == CountdownEffectsRule.rowRemoved)
     }
 
-    /// Code review 10, R26: an armed reminder still pending across zero is kept within grace.
+    /// Within the grace.
     @Test func armedKeptAcrossZero() {
         let f = Self.fold(endIn: -500)
         var local = CountdownLocalState()
@@ -452,7 +438,7 @@ import Testing
         #expect(d.add == false)
     }
 
-    /// Code review 9: a fired row goes at Hide (if unredacted) and at a block.
+    /// At Hide only if its words show.
     @Test func consumedRowFollowsPrivacy() {
         var consumedLocal = CountdownLocalState()
         consumedLocal.rem = .consumed
@@ -469,7 +455,6 @@ import Testing
         #expect(CountdownEffects.desired(blockedInput, Self.ctx(), totalLiveCards: 0, Self.cfg).rowGoesRule != nil)
     }
 
-    /// R17: a hidden message's reminder never shows its words.
     @Test func hiddenRedacts() {
         let input = CountdownKeyInput(key: "k1", fold: Self.fold(hidden: true, group: true))
         let payload = Self.remAddPayload(for: input)
@@ -478,7 +463,6 @@ import Testing
         #expect(payload?.body.contains("I'm on") == false)
     }
 
-    /// P16, R27: the sender who leaves: removed and never armed again.
     @Test func senderLeaves() {
         let f = Self.fold(answer: nil, mine: true, member: false)
         var local = CountdownLocalState()
@@ -490,7 +474,6 @@ import Testing
         #expect(d.add == false)
     }
 
-    /// P11: signed out, every reminder (3-part and legacy 2-part) and delivered row goes.
     @Test func signOutRemovesAll() {
         let signedOut = Self.ctx(signedInAccountTag: nil)
         let tagged = CountdownKeyInput(
@@ -512,7 +495,7 @@ import Testing
         #expect(d2.rowGoesRule == CountdownEffectsRule.signOutRowRemoved)
     }
 
-    /// V7, R17: a card's words show only with Show Previews Always and a message not hidden.
+    /// Only with Show Previews Always and a message not hidden.
     @Test func lockScreenRedaction() {
         let visible = CountdownEffects.computeRecord(Self.fold(hidden: false), Self.ctx(showPreviewsAlways: true), rev: 1)
         #expect(visible.words == .full && visible.label == "I'm on" && visible.senderName == "Ana")
@@ -524,7 +507,7 @@ import Testing
         #expect(hidden.words == .redacted && hidden.label == nil && hidden.senderName == nil)
     }
 
-    /// V5: nothing about a countdown is logged: the countdown sources write no log line.
+    /// The countdown sources must write no log line.
     @Test func countdownLogsCarryNoFields() throws {
         let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
         let files = [
@@ -552,8 +535,7 @@ import Testing
 
     // MARK: Live Activities
 
-    /// L2, R9: two-card room, soonest ends start first; when >2 cards are live, the latest local
-    /// card is evicted and pushed cards are never evicted for room.
+    /// With more than two live, the local card that ends last goes; a pushed card is never evicted.
     @Test func activityCapSoonestFirst() {
         let fA = Self.fold("a", endIn: 900_000)
         let fB = Self.fold("b", endIn: 300_000)
@@ -568,7 +550,6 @@ import Testing
         ]
         #expect(CountdownEffects.cardStartOrder(noneLive, Self.ctx(), Self.cfg) == ["b", "c"])
 
-        // Three local cards live: latest end ("a") is evicted for room.
         let threeLive = [
             CountdownKeyInput(key: "a", fold: fA, liveCards: [Self.liveCard(id: "c-a", key: "a", endServerMs: fA.endServerMs)]),
             CountdownKeyInput(key: "b", fold: fB, liveCards: [Self.liveCard(id: "c-b", key: "b", endServerMs: fB.endServerMs)]),
@@ -577,7 +558,6 @@ import Testing
         let evict = CountdownEffects.cardRoomEviction(threeLive, Self.ctx(), Self.cfg)
         #expect(evict?.key == "a" && evict?.cardID == "c-a")
 
-        // Three pushed cards live: pushed cards are never evicted for room.
         let threePushed = [
             CountdownKeyInput(key: "a", fold: fA, liveCards: [Self.liveCard(id: "p-a", key: "a", isPushed: true, endServerMs: fA.endServerMs)]),
             CountdownKeyInput(key: "b", fold: fB, liveCards: [Self.liveCard(id: "p-b", key: "b", isPushed: true, endServerMs: fB.endServerMs)]),
@@ -586,14 +566,13 @@ import Testing
         #expect(CountdownEffects.cardRoomEviction(threePushed, Self.ctx(), Self.cfg) == nil)
     }
 
-    /// R6: an unanswered person never gets a local card; Can't never; Late does.
     @Test func unansweredNeverStartsLocally() {
         #expect(CountdownEffects.cardStartable(CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil)), totalLiveCards: 0, Self.ctx(), Self.cfg) == false)
         #expect(CountdownEffects.cardStartable(CountdownKeyInput(key: "k1", fold: Self.fold(answer: .out)), totalLiveCards: 0, Self.ctx(), Self.cfg) == false)
         #expect(CountdownEffects.cardStartable(CountdownKeyInput(key: "k1", fold: Self.fold(answer: .late)), totalLiveCards: 0, Self.ctx(), Self.cfg) == true)
     }
 
-    /// T8: a new card needs 30 s; a verified one already showing stays to settle.
+    /// A new card needs 30 s; one already showing stays until it settles.
     @Test func activityMinimumLead() {
         let fBelowLead = Self.fold(endIn: 20_000)
         let freshBelowLead = CountdownKeyInput(key: "k1", fold: fBelowLead)
@@ -616,7 +595,6 @@ import Testing
         )
         #expect(CountdownEffects.desired(verifiedEnoughLead, Self.ctx(), totalLiveCards: 1, Self.cfg).ends.isEmpty)
 
-        // §13.4 Stamps: an unverified local card ends with `13.4.unverifiedEnded`.
         let unverifiedLive = CountdownKeyInput(
             key: "k1", fold: fBelowLead,
             liveCards: [Self.liveCard(endServerMs: fBelowLead.endServerMs)]
@@ -627,41 +605,36 @@ import Testing
         )
     }
 
-    /// §13.4 rows 11–12 (lead ruling #3): swiping away a seen card records per-boot `goneBoot`
-    /// (suppressing local restart during that boot only, not permanently across reboots).
+    /// A swiped card stays away only until the next reboot.
     @Test func goneBootSuppressesOnlyWithinSameBoot() {
         let f = Self.fold()
         var seenLocal = CountdownLocalState()
         seenLocal.seenBoot = 1
         seenLocal.seenCardIDs = ["card-k1"]
 
-        // Card vanishes without Plain's own ending intent -> goneBoot = 1.
         let swiped = CountdownKeyInput(key: "k1", fold: f, local: seenLocal, liveCards: [])
         let reconciled = CountdownEffects.reconciled(swiped, Self.ctx(bootSession: 1))
         #expect(reconciled.local.goneBoot == 1)
 
-        // Same boot: suppressed from local restart.
         let sameBoot = CountdownKeyInput(key: "k1", fold: f, local: reconciled.local)
         #expect(CountdownEffects.cardStartable(sameBoot, totalLiveCards: 0, Self.ctx(bootSession: 1), Self.cfg) == false)
 
-        // Next boot: goneBoot no longer applies; card may start again.
         #expect(CountdownEffects.cardStartable(sameBoot, totalLiveCards: 0, Self.ctx(bootSession: 2), Self.cfg) == true)
 
-        // Card vanished while Plain had it in endingCardIDs: NOT treated as a swipe.
+        // Plain's own end is no swipe.
         var endingLocal = seenLocal
         endingLocal.endingCardIDs = ["card-k1"]
         let endedByUs = CountdownEffects.reconciled(CountdownKeyInput(key: "k1", fold: f, local: endingLocal, liveCards: []), Self.ctx(bootSession: 1))
         #expect(endedByUs.local.goneBoot == nil)
     }
 
-    /// A card starts only in the foreground with Live Activities enabled (S2).
     @Test func activitiesOffSkips() {
         let input = CountdownKeyInput(key: "k1", fold: Self.fold())
         #expect(CountdownEffects.cardStartable(input, totalLiveCards: 0, Self.ctx(isForeground: false), Self.cfg) == false)
         #expect(CountdownEffects.cardStartable(input, totalLiveCards: 0, Self.ctx(laAuth: false), Self.cfg) == false)
     }
 
-    /// Settle: 15 minutes after zero the card ends.
+    /// 15 minutes after zero.
     @Test func settleEndsTheCard() {
         let past = Self.fold(endIn: -Int64(CountdownChoices.settleSeconds) * 1_000 - 1)
         let input = CountdownKeyInput(key: "k1", fold: past, liveCards: [Self.liveCard(endServerMs: past.endServerMs, zero: true)])
@@ -670,7 +643,7 @@ import Testing
         #expect(endIDs == ["card-k1"])
     }
 
-    /// Code review B2 #13: an own countdown not yet accepted shows a card, never arms a reminder.
+    /// Not accepted by the server yet.
     @Test func provisionalCardNoReminder() {
         let input = CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil, mine: true, provisional: true))
         #expect(CountdownEffects.armable(input, Self.ctx(), Self.cfg) == false)
@@ -678,7 +651,6 @@ import Testing
         #expect(CountdownEffects.cardStartable(input, totalLiveCards: 0, Self.ctx(), Self.cfg) == true)
     }
 
-    /// Code review B2 #10 (lead ruling #2): a delivered reminder whose words changed on edit goes.
     @Test func editedDeliveredGoes() {
         let f = Self.fold(endIn: -1_000, label: "I'm on")
         var local = CountdownLocalState()
@@ -697,7 +669,7 @@ import Testing
         #expect(CountdownEffects.desired(edited, Self.ctx(), totalLiveCards: 0, Self.cfg).rowGoesRule == CountdownEffectsRule.editDeliveredRowGoes)
     }
 
-    /// Code review B2 #11: nextBoundaryMs advances through lead, due, zero, grace, and settle.
+    /// Lead, due, zero, grace, settle.
     @Test func nextBoundary() {
         let running = CountdownKeyInput(key: "k1", fold: Self.fold(endIn: 600_000))
         #expect(CountdownEffects.nextBoundaryMs([running], Self.ctx(), Self.cfg) == Self.now + 600_000 - Self.cfg.minLeadCardMs)
@@ -714,7 +686,6 @@ import Testing
         #expect(CountdownEffects.nextBoundaryMs([], Self.ctx(), Self.cfg) == nil)
     }
 
-    /// Tier B: a pushed card stays for In, Late or no answer; Can't ends it (§14.8 R18).
     @Test func pushedCardKeptUnlessCant() {
         let none = CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil), liveCards: [Self.liveCard(isPushed: true)])
         #expect(CountdownEffects.desired(none, Self.ctx(isForeground: false), totalLiveCards: 1, Self.cfg).ends.isEmpty)
@@ -724,7 +695,6 @@ import Testing
         #expect(outEndIDs == ["card-k1"])
     }
 
-    /// Code review C1 #6: muting ends an unanswered pushed card; In keeps it.
     @Test func mutedEndsUnansweredPushedCard() {
         let none = CountdownKeyInput(key: "k1", fold: Self.fold(answer: nil, muted: true), liveCards: [Self.liveCard(isPushed: true)])
         let noneEndIDs = CountdownEffects.desired(none, Self.ctx(isForeground: false), totalLiveCards: 1, Self.cfg).ends.map { $0.id }

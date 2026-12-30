@@ -5,9 +5,8 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// A phone that signs in without the account key (docs/research/new-device-keys.md): the short
-/// wait, the ask that stays and keeps looking, and Start Fresh with friends, groups, the old
-/// phone, a relaunch, no network, and someone who only has the sign-in.
+/// A phone that signs in without the account key: the short wait, the ask that stays and keeps
+/// looking, and Start Fresh.
 @Suite(.serialized) struct NewDeviceKeyTests {
     static let base = Pair.base
 
@@ -20,7 +19,6 @@ import Testing
         }
     }
 
-    /// Ana with one phone on her own iCloud Keychain.
     private func ana(on server: FakeServer, cloud: InMemorySecretStore) async throws -> TestDevice {
         let first = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: cloud)
         try await first.signUp(name: "ana", handle: "ana")
@@ -28,7 +26,6 @@ import Testing
         return first
     }
 
-    /// A phone signed in to Ana's account whose Keychain holds no account key, at the ask.
     private func asked(on server: FakeServer, cloud: InMemorySecretStore, directory: URL? = nil) async throws -> TestDevice {
         let phone = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", directory: directory, cloud: cloud)
         try await phone.engine.signInForDevelopment(name: "ana")
@@ -38,7 +35,6 @@ import Testing
 
     // MARK: The ask
 
-    /// The wait before the ask is the short one, and the choice is there after it.
     @Test func theAskComesAfterTheShortWait() async throws {
         #expect(FixedChoices.messagesAccountKeyWait <= 10)
         let server = FakeServer()
@@ -49,8 +45,8 @@ import Testing
         await stop(first, phone)
     }
 
-    /// The key arrives after the ask (a slow iCloud Keychain): the phone was still looking, and
-    /// enrolls by itself as an ordinary new device. Nothing is replaced; the first phone stays.
+    /// A slow iCloud Keychain: the phone enrolls as an ordinary new device, and nothing is
+    /// replaced.
     @Test func aKeyThatComesAfterTheAskFinishesSetupByItself() async throws {
         let server = FakeServer()
         let cloud = InMemorySecretStore()
@@ -70,8 +66,7 @@ import Testing
         await stop(first, phone)
     }
 
-    /// Back in Plain after the ask: the choice stays on screen. No spinner takes it away, and
-    /// the wait does not run again.
+    /// No spinner takes it away, and the wait does not run again.
     @Test func theAskStaysWhenPlainReturns() async throws {
         let server = FakeServer()
         let first = try await ana(on: server, cloud: InMemorySecretStore())
@@ -86,8 +81,6 @@ import Testing
         await stop(first, phone)
     }
 
-    /// Plain is closed at the ask and opened again: the ask is there at once, and Start Fresh
-    /// still works.
     @Test func theAskIsThereAgainAfterARelaunch() async throws {
         let server = FakeServer()
         let first = try await ana(on: server, cloud: InMemorySecretStore())
@@ -101,7 +94,6 @@ import Testing
 
         let again = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
         try await eventually("booted") { await again.probe.account != .loading }
-        // Before anything reached the server: the choice, not a spinner.
         #expect(await again.probe.setupStep == .keyMissing)
         #expect(await again.probe.setupSteps == [.keyMissing])
         await again.engine.setActive(true)
@@ -114,8 +106,7 @@ import Testing
         await stop(first, again)
     }
 
-    /// Start Fresh with no network: it fails, the choice is still there, and it works once the
-    /// network is back. The real key in iCloud is never touched by the failed try.
+    /// The real key in iCloud is never touched by the failed try.
     @Test func startFreshOfflineKeepsTheChoice() async throws {
         let server = FakeServer()
         let cloud = InMemorySecretStore()
@@ -128,8 +119,7 @@ import Testing
         await server.fail("/v1/account/identity/replace", times: 1)
         await #expect(throws: (any Error).self) { try await phone.engine.replaceAccountKey() }
         // The engine puts the choice back before the try throws. The probe hears it in its own
-        // task, so on a loaded Mac it can still show the try's .publishing for a moment (mac2,
-        // 2026-12-17): it is waited for, and must end on the choice.
+        // task, so on a loaded Mac it can show the try's .publishing for a moment.
         #expect(await phone.engine.setupStep == .keyMissing)
         try await eventually("the choice is back") { await Array(phone.probe.setupSteps.suffix(2)) == [.publishing, .keyMissing] }
         #expect(try other.accountKey(id) == nil)
@@ -140,12 +130,9 @@ import Testing
         await stop(first, phone)
     }
 
-    /// The server cannot be reached when setup starts: it tries again by itself, and the phone
-    /// gets to the ask without the person doing anything.
     @Test func setupTriesAgainWhenTheServerWasOutOfReach() async throws {
         let server = FakeServer()
         let first = try await ana(on: server, cloud: InMemorySecretStore())
-        // Only the new phone asks the server from here on.
         await first.engine.setActive(false)
         let phone = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", cloud: InMemorySecretStore(), enrollRetry: 0.1)
         await server.fail("/devices", times: 2)
@@ -156,8 +143,6 @@ import Testing
 
     // MARK: Start Fresh
 
-    /// Start Fresh on a phone with friends and a group: the friend and the group are there (the
-    /// server knows them), the earlier messages are not, and new messages flow both ways.
     @Test func startFreshKeepsFriendsAndGroupsAndDropsEarlierMessages() async throws {
         let pair = try await Pair.make()
         let ben = await pair.ben.accountID
@@ -183,8 +168,7 @@ import Testing
         await pair.stop()
     }
 
-    /// The old phone after a Start Fresh elsewhere: signed out and told why, its messages kept.
-    /// Signing in again there, it is asked the same way, and nothing is replaced until it chooses.
+    /// Nothing is replaced until it chooses.
     @Test func theOldPhoneIsToldAndAskedTheSameWay() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("before", in: pair.conversation)
@@ -203,10 +187,8 @@ import Testing
         await pair.stop()
     }
 
-    /// Someone who only has the sign-in (the emailed code) starts fresh on their own phone. A
-    /// friend who verified Ana is not moved: nothing of theirs goes to the new key and what the
-    /// new key sends is held, until they accept. Ana's own phone is told at once. The earlier
-    /// messages are not on the new phone.
+    /// The sign-in is the emailed code alone. Nothing of a friend who verified Ana goes to the new
+    /// key, and what the new key sends is held, until they accept.
     @Test func someoneWithOnlyTheSignInDoesNotMoveAVerifiedFriend() async throws {
         let pair = try await Pair.make()
         let anaAccount = try await account(pair.ana)
@@ -226,7 +208,6 @@ import Testing
         #expect(!(await pair.ben.texts(in: pair.conversation).contains("it's me")))
         _ = await pair.ben.send("for Ana only", in: pair.conversation)
         try await eventually("held back") { await pair.ben.item("for Ana only", in: pair.conversation) != nil }
-        // Nothing Ben writes reaches the new key while he has not accepted it.
         try? await Task.sleep(for: .milliseconds(300))
         #expect(!(await intruder.texts(in: pair.conversation).contains("for Ana only")))
         await intruder.engine.setActive(false)

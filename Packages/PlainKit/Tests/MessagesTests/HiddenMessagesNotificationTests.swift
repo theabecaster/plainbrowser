@@ -4,8 +4,7 @@ import Foundation
 import Testing
 
 /// Hidden messages in notifications (docs/state-rules.md, "Messages: hidden messages"): a Hide
-/// Media chat's row names the kind only and attaches no picture, checked again after the fetch;
-/// an unsend in a chat with hidden messages removes its row without rebuilding it.
+/// Media chat's row names the kind only and attaches no picture, checked again after the fetch.
 @Suite struct HiddenMessagesNotificationTests {
     typealias World = NotificationsTests.World
     typealias Pictures = NotificationPictureTests
@@ -33,7 +32,6 @@ import Testing
         #expect(try await plan(w, BodyEncoder.file(file, text: "for you")).body == "File")
         let card = #"{"t":"card","url":"https://example.com/p/1","text":"look at this"}"#
         #expect(try await plan(w, Data(card.utf8)).body == "Link")
-        // Text is not media: it says what it says.
         #expect(try await plan(w, Data(NotificationsTests.text("hello").utf8)).body == "hello")
     }
 
@@ -60,8 +58,8 @@ import Testing
         let opened = MessagesSessionFile.read(w.files.session)
         #expect(file.picture == nil && processor.stillShows(file, session: opened))
         try w.change(w.dm) { $0.hidesMedia = true }
-        // A file row with its caption, made before: dropped. Text stays; a row made for the
-        // Hide Media chat (the kind only) stays too.
+        // A file row with its caption, made before, is dropped. Text stays, and so does a row made
+        // for the Hide Media chat (the kind only).
         #expect(!processor.stillShows(file, session: opened))
         #expect(processor.stillShows(text, session: opened))
         let kindOnly = try await plan(w, BodyEncoder.file(ref, text: "for you"))
@@ -74,7 +72,6 @@ import Testing
         let processor = NotificationProcessor(secrets: w.secrets.view(as: .appExtension), files: w.files, fetch: { _ in nil })
         let opened = MessagesSessionFile.read(w.files.session)
         #expect(processor.stillShows(p, session: opened))
-        // Another message hidden meanwhile changes nothing; this one being hidden drops the row.
         try w.change(w.dm) { $0.hiddenMessages.insert(ID16.random()) }
         #expect(processor.stillShows(p, session: opened))
         let id = try #require(p.messageID)
@@ -115,10 +112,8 @@ import Testing
         }
     }
 
-    /// Codex code round 8: a row the extension built from the snapshot before a Hide and
-    /// delivered after the app's sweep is not kept for good. It says what it was made with, so
-    /// the next sweep (the extension's next run, Plain's return) judges it against the snapshot
-    /// as it is then and takes it; no clock, no stored sweep.
+    /// A row built from the snapshot before a Hide and delivered after the app's sweep says what it
+    /// was made with, so the next sweep judges it against the snapshot as it is then.
     @Test func aRowBuiltBeforeAHideGoesAtTheNextSweep() async throws {
         let w = try World()
         let text = try await plan(w, Data(NotificationsTests.text("just between us").utf8))
@@ -143,8 +138,8 @@ import Testing
         #expect(try sweep() == ["row0", "row1"])
     }
 
-    /// A row says who sent its message only when it shows one: a reply to a reaction's row reads
-    /// nothing, since its id names no message and a later one could be given the same.
+    /// A reply to a reaction's row reads nothing: its id names no message, and a later one could be
+    /// given the same.
     @Test func onlyAMessagesRowSaysWhatAReplyReads() async throws {
         let w = try World()
         let text = NotificationRows.Made(try await plan(w, Data(NotificationsTests.text("hello").utf8)))
@@ -157,9 +152,7 @@ import Testing
         #expect(reaction.messageID != nil && reaction.sender == nil)
     }
 
-    /// Codex code round 10: signed in with no snapshot to read (the app took it away when it
-    /// could not write one), the extension's sweep takes every row that shows a message, keeps a
-    /// row that shows none, and the push itself shows only "New message".
+    /// Signed in with no snapshot to read: the app takes it away when it could not write one.
     @Test func withNoSnapshotEveryMessageRowGoesAndThePushSaysNewMessage() async throws {
         let w = try World()
         let text = try await plan(w, Data(NotificationsTests.text("just between us").utf8))

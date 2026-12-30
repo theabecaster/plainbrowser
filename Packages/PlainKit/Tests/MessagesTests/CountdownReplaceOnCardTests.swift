@@ -4,16 +4,13 @@ import MessagesCore
 import PlainShared
 import Testing
 
-/// The replace in place (lane countdown-replace-in-place) on the card with the sender's person
-/// (lane countdown-card-person): the same Live Activity changes to the new countdown and keeps the
-/// sender's photo, name and group, refreshed from the new message (its words, its end, no answer
-/// carried over); the card photo is neither lost nor left behind by the replace.
+/// A card moved to the sender's new countdown keeps their photo, name and group and takes the new
+/// words, with no answer carried over.
 @Suite(.timeLimit(.minutes(1))) struct CountdownReplaceOnCardTests {
     typealias Core = CountdownEffectsCoreTests
     typealias Person = CountdownCardPersonTests
 
-    /// While the replaced countdown's pushed card waits to be moved, its record is the new one's:
-    /// the new words and end, the same sender's face and group, and no answer from the old one.
+    /// The waiting card's record already has the new words and end.
     @Test func replaceKeepsThePhotoAndShowsTheNewWords() throws {
         let photo = CountdownPhotoRef(id: "photo-1", source: "/tmp/p.jpg")
         var old = Core.fold(key: "kA", label: "Leaving at 6", isGroup: true, endServerMs: Core.nowMs + 300_000,
@@ -37,8 +34,7 @@ import Testing
         #expect(record?.senderName == "Ana")
     }
 
-    /// The card photo lives while any record names it: the waiting record and the new one name
-    /// the same photo, so the replace keeps it, and it leaves with the last record.
+    /// A photo lives while any record names it.
     @Test func theReplaceNeitherLosesNorLeavesThePhoto() async throws {
         let dir = try Person.folder()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -50,19 +46,18 @@ import Testing
         var waiting = Person.content(tag: "tagA", key: "kB", photo: photo)
         waiting.shownEndServerMs = 2_000_000
         let new = Person.content(tag: "tagA", key: "kB", photo: photo)
-        // A's card waits (A's record shows B), then the server moves it (A's record goes).
+        // A's record shows B while its card waits; then the server moves the card and A's record
+        // goes.
         try await store.write(revCounter: 1, records: ["kA": waiting, "kB": new])
         #expect(FileManager.default.fileExists(atPath: thumb.path))
         try await store.write(revCounter: 2, records: ["kB": new])
         #expect(FileManager.default.fileExists(atPath: thumb.path))
-        // B ends: its photo leaves with it.
         try await store.write(revCounter: 3, records: [:])
         #expect(!FileManager.default.fileExists(atPath: thumb.path))
     }
 
-    /// One record format for both lanes: a record with neither field, with the card's `face`
-    /// only, with the replace's `end` only, or with both decodes; a field of the wrong shape is
-    /// dropped, never a failed decode. Both fields are optional additions: no version step.
+    /// `face` and `end` are both optional, so no version step is needed; one of the wrong shape is
+    /// dropped, never a failed decode.
     @Test(arguments: [
         #"{"key":"k","conversationID":"c","messageID":"m","start":1,"canAnswer":true}"#,
         #"{"key":"k","conversationID":"c","messageID":"m","start":1,"canAnswer":true,"face":{"initial":"A","wash":2,"sensitive":true}}"#,
@@ -75,7 +70,6 @@ import Testing
         #expect(record.key == "k")
         #expect((record.end != nil) == json.contains(#""end":1796401200"#))
         #expect((record.face != nil) == json.contains(#""face":{"#))
-        // And the app's own reader keeps both.
         let file = try JSONEncoder().encode(["k": record])
         let read = try #require(SystemCountdownRecordStore.decodeRecords(from: file))
         #expect(read["k"]?.shownEndServerMs == record.end.map { UInt64(($0 * 1_000).rounded()) })

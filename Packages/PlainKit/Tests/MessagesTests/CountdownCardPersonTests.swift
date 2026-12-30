@@ -6,11 +6,9 @@ import MessagesCore
 import PlainShared
 import Testing
 
-/// The countdown card's person (owner, 2026-12-15: "show the person who sent the message and the
-/// message in smaller text ... in the middle of the countdown progress circle put the senders
-/// plain profile image"): the words and the face follow Show Previews as a notification's preview
-/// does, a hidden message has neither, and the card photo is a thumbnail that lives and leaves
-/// with its record, per account.
+/// The card's words and face follow Show Previews as a notification's preview does, a hidden
+/// message has neither, and the card photo is a thumbnail that lives and leaves with its record,
+/// per account.
 @Suite(.timeLimit(.minutes(1))) struct CountdownCardPersonTests {
     typealias Core = CountdownEffectsCoreTests
 
@@ -93,8 +91,8 @@ import Testing
         #expect(CountdownEffects.computeRecord(unnamed, Self.context(always: true, whenUnlocked: false), rev: 1).face?.group == nil)
     }
 
-    /// A photo is the same photo by its id: a record read back (no source) matches the computed
-    /// one, so the record is not rewritten on every pass; a new photo is a change.
+    /// A record read back has no source, so comparing more than the id would rewrite the record on
+    /// every pass.
     @Test func photoMatchesByIdOnly() {
         let ctx = Self.context(always: true, whenUnlocked: false)
         let computed = CountdownEffects.computeRecord(Self.fold(photo: .init(id: "abc", source: "/tmp/x.jpg")), ctx, rev: 1)
@@ -129,7 +127,7 @@ import Testing
         return dir
     }
 
-    /// A real JPEG, 320 px like a profile photo.
+    /// 320 px, like a profile photo.
     static func sourcePhoto(in dir: URL, name: String) throws -> URL {
         let side = 320
         let ctx = try #require(CGContext(
@@ -147,7 +145,6 @@ import Testing
         return url
     }
 
-    /// The photo's ref as the engine gives it: its SHA-256 (hex) and its file.
     static func ref(_ url: URL) throws -> CountdownPhotoRef {
         CountdownPhotoRef(id: Crypto.sha256(try Data(contentsOf: url)).hex, source: url.path)
     }
@@ -198,8 +195,7 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: try #require(CountdownCardPhotos.url(in: photos, accountTag: "tagA", photo: second.id)).path))
     }
 
-    /// The file changed after its id was taken (one's own photo replaced): no thumbnail of the
-    /// other picture is made under the old id; the card shows the initial.
+    /// No thumbnail of the other picture is made under the old id; the card shows the initial.
     @Test func aPhotoWhoseBytesNoLongerMatchItsIdIsNotDrawn() async throws {
         let dir = try Self.folder()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -229,8 +225,6 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: photos.path))
     }
 
-    /// Sign Out (and account deletion, which signs out) removes the account's photos with its
-    /// records and keeps the other account's.
     @Test func signOutRemovesOnlyThatAccountsPhotos() async throws {
         let dir = try Self.folder()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -250,8 +244,8 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: photos.appending(path: "tagB").path))
     }
 
-    /// Show Previews turned to Never while a record has no fold to compute from (an unmatched
-    /// pushed card waiting for a drain): its words and face leave at once.
+    /// An unmatched pushed card waiting for a drain has no fold to compute from; its words and face
+    /// still leave at once.
     @Test func neverRedactsARecordKeptWithoutAFold() {
         var input = CountdownKeyInput(key: "k1", fold: nil)
         input.record = Self.content(tag: Core.account, key: "k1", photo: .init(id: "abc"), sensitive: false)
@@ -263,14 +257,11 @@ import Testing
             return
         }
         #expect(content.words == .redacted && content.label == nil && content.senderName == nil && content.face == nil)
-        // With previews on, the kept record is not rewritten.
         if case .writeRecord? = CountdownEffects.cardStep(input, CountdownDesired(), Self.context(always: false, whenUnlocked: true), Core.cfg) {
             Issue.record("a kept record was rewritten with previews on")
         }
     }
 
-    /// The same through the runner: the redaction is written with no fold, the card is kept, and
-    /// the next pass changes nothing.
     @Test func neverRedactionPersistsThroughTheRunnerAndSettles() async throws {
         let env = FakeCountdownEnvironment()
         env.notifications.setSettings(CountdownNotificationSettings(authorizationAllowed: true, showPreviewsAlways: false))
@@ -290,7 +281,6 @@ import Testing
         #expect(env.recordStore.record(for: "k1")?.rev == rev)
     }
 
-    /// No photo was ever written (no photos folder): Sign Out still completes.
     @Test func signOutWithNoPhotoFolderCompletes() async throws {
         let dir = try Self.folder()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -300,11 +290,10 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: try #require(store.photosURL).path))
         try await store.removeRecordsForSignOut(signOutTag: "tagA", keepingAccountTag: nil)
         #expect(!FileManager.default.fileExists(atPath: url.path))
-        // And with no records file either.
         try await store.removeRecordsForSignOut(signOutTag: "tagA", keepingAccountTag: nil)
     }
 
-    /// A photo left behind with no record (a crash between files) still leaves at sign-out.
+    /// A crash between the two files leaves such a photo.
     @Test func signOutRemovesAnOrphanPhotoWithNoRecordsFile() async throws {
         let dir = try Self.folder()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -317,7 +306,7 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: orphan.path))
     }
 
-    /// The widget looks only in the card's own account's folder, and no name leaves its folder.
+    /// And no name leaves its folder.
     @Test func photoLookupIsPerAccountAndSafe() {
         let base = URL(fileURLWithPath: "/tmp/photos", isDirectory: true)
         #expect(CountdownCardPhotos.url(in: base, accountTag: "tagA", photo: "abc")?.path == "/tmp/photos/tagA/abc.jpg")
@@ -329,8 +318,7 @@ import Testing
         #expect(CountdownCardPhotos.isSafeName("Ab0_-9"))
     }
 
-    /// The card's account match comes first: a record of another account is never read, so its
-    /// face (and photo name) is never drawn.
+    /// The card's account match comes first.
     @Test func anotherAccountsRecordIsNeverRead() {
         let record = CountdownActivityRecord(
             key: "k1", conversationID: "c", messageID: "m", label: "x", sender: "Ana", start: 0, canAnswer: false, answer: nil,

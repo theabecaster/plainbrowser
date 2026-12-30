@@ -4,8 +4,7 @@ import MessagesCore
 import PlainShared
 import Testing
 
-/// The countdown Live Activity's words (owner, 2026-12-14: "put the message; if it's too long use
-/// the on-device model to shorten it"): plain truncation, the model answer's checks, and the
+/// The countdown Live Activity's words: plain truncation, the checks on the model's answer, and the
 /// record carrying the short text under the same privacy rule as the message.
 @Suite(.timeLimit(.minutes(1))) struct CountdownCardLabelTests {
     @Test func textThatFitsIsUntouched() {
@@ -29,7 +28,7 @@ import Testing
         #expect(cut.hasSuffix("…"))
     }
 
-    /// Characters, not UTF-16 units: an emoji or a flag is never split.
+    /// Characters, not UTF-16 units.
     @Test func neverSplitsAnEmoji() {
         let flags = String(repeating: "🇲🇽", count: 40)
         let cut = CountdownCardLabel.truncate(flags, max: 32)
@@ -40,7 +39,7 @@ import Testing
         #expect(CountdownCardLabel.truncate(family, max: 32).count <= 32)
     }
 
-    /// The model stops at its token cap without saying so: an answer longer than the card, empty,
+    /// The model stops at its token cap without saying so. An answer longer than the card, empty,
     /// on two lines or the same as the long text is not used.
     @Test func modelAnswersAreChecked() {
         let label = "Rocket League at nine, bring snacks and the good controller"
@@ -52,8 +51,7 @@ import Testing
         #expect(CountdownCardLabel.validated(nil, for: label, max: 32) == nil)
     }
 
-    /// The short text follows the message's own privacy rule: redacted (Show Previews not Always,
-    /// or a hidden message) means no words at all on the card.
+    /// Redacted (Show Previews not Always, or a hidden message) means no words at all.
     @Test func recordCarriesShortLabelOnlyWithTheWords() {
         var fold = CountdownEffectsCoreTests.fold(label: "Rocket League at nine, bring snacks and the good controller")
         fold.shortLabel = "Rocket League at 9, snacks"
@@ -67,7 +65,6 @@ import Testing
         #expect(CountdownEffects.computeRecord(hidden, CountdownEffectsCoreTests.context(), rev: 1).shortLabel == nil)
     }
 
-    /// A new short text is a new record: the card is redrawn with it.
     @Test func newShortLabelChangesTheRecord() {
         var fold = CountdownEffectsCoreTests.fold(label: "Rocket League at nine, bring snacks and the good controller")
         fold.shortLabel = CountdownCardLabel.truncate(fold.label)
@@ -78,7 +75,7 @@ import Testing
         #expect(!cut.matchesIgnoringRev(made))
     }
 
-    /// The App Group record decodes files written before the field existed, and keeps it.
+    /// Files written before the field existed have none.
     @Test func activityRecordDecodesOldFilesAndKeepsShortLabel() throws {
         let old = #"{"key":"k","conversationID":"c","messageID":"m","label":"I'm on","start":1,"canAnswer":false}"#
         let decoded = try JSONDecoder().decode(CountdownActivityRecord.self, from: Data(old.utf8))

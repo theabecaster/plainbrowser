@@ -16,9 +16,8 @@ private final class Locked<Value>: @unchecked Sendable {
     }
 }
 
-/// Tests for L3c step A: `CountdownNSEFiles` (verification records + removal marks) and Plain's
-/// runner/facts integration (`nseMark` loading, pre-add verification write, extension rewrite,
-/// post-add mark check, G12 sweep, and Sign Out cleanup).
+/// `CountdownNSEFiles` (the verification records and removal marks shared with the notification
+/// extension) and how Plain's runner and facts use them.
 @Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownNSETests {
     private static let accountA = "acctA"
     private static let accountB = "acctB"
@@ -131,8 +130,8 @@ private final class Locked<Value>: @unchecked Sendable {
         }
     }
 
-    /// Forwards to a real store and runs a test closure right after `sweep`, the moment a pass has
-    /// swept the signed-in account's files and is about to sweep other accounts' files.
+    /// Runs a closure right after `sweep`: a pass has swept the signed-in account's files and is
+    /// about to sweep other accounts'.
     private final class SweepHookNSEFiles: CountdownNSEFilesLike, @unchecked Sendable {
         private let base: CountdownNSEFiles
         private let onSweep = Locked<(@Sendable () -> Void)?>(nil)
@@ -142,7 +141,6 @@ private final class Locked<Value>: @unchecked Sendable {
 
         init(base: CountdownNSEFiles) { self.base = base }
 
-        /// Runs `hook` once, right after the next verification record is written.
         func setOnNextWriteVerification(_ hook: @escaping @Sendable () -> Void) { onWriteVerification.withLock { $0 = hook } }
 
         var sweepCount: Int { sweeps.withLock { $0 } }
@@ -237,7 +235,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(hasWrongMarkA == false)
         #expect(markedA == Set(["key_One-1"]))
 
-        // Atomic overwrite updates the verification record in place.
         let updated1 = CountdownVerificationRecord(
             accountTag: record1.accountTag,
             key: record1.key,
@@ -256,7 +253,7 @@ private final class Locked<Value>: @unchecked Sendable {
         }
         #expect(reloaded1 == updated1)
 
-        // Corrupt JSON, mismatched-identity JSON, and unreadable files are skipped cleanly.
+        // These are skipped.
         let verifyDir = tempDir.appending(path: "nse/verify", directoryHint: .isDirectory)
         let corruptURL = verifyDir.appending(path: "\(Self.accountA).kCorrupt.json")
         try Data("not-valid-json{".utf8).write(to: corruptURL)
@@ -299,7 +296,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(mismatchDirect == nil)
         #expect(unreadableDirect == nil)
 
-        // Unsafe accountTag / key names are rejected without writing files.
         let unsafeNames = [
             "",
             ".",
@@ -361,7 +357,6 @@ private final class Locked<Value>: @unchecked Sendable {
             #expect(badKeyMarkThrew == true)
         }
 
-        // delete(accountTag:key:) removes both files for that key without touching other tags.
         await CountdownNSEFiles.offMain {
             store.delete(accountTag: Self.accountA, key: "key_One-1")
         }
@@ -436,7 +431,6 @@ private final class Locked<Value>: @unchecked Sendable {
         try await CountdownLocalStore.save(CountdownLocalState(rem: .armed), for: "kMarkedA", accountTag: benTag, in: benStore.base)
         try await CountdownLocalStore.save(CountdownLocalState(rem: .armed), for: "kUnmarkedA", accountTag: benTag, in: benStore.base)
 
-        // Write a mark for (anaTag, "kMarkedA") and a mark for (benTag, "kUnmarkedA").
         try await CountdownNSEFiles.offMainThrowing {
             try nseFiles.writeMark(accountTag: anaTag, key: "kMarkedA")
             try nseFiles.writeMark(accountTag: benTag, key: "kUnmarkedA")
@@ -459,10 +453,8 @@ private final class Locked<Value>: @unchecked Sendable {
         let anaSnap = await anaFacts.snapshot()
         let benSnap = await benFacts.snapshot()
 
-        // Ana sees nseMark == true ONLY for "kMarkedA", not for "kUnmarkedA" (marked only for Ben).
         #expect(anaSnap.localByKey["kMarkedA"]?.nseMark == true)
         #expect(anaSnap.localByKey["kUnmarkedA"]?.nseMark == false)
-        // Ben sees nseMark == true ONLY for "kUnmarkedA", not for "kMarkedA" (marked only for Ana).
         #expect(benSnap.localByKey["kMarkedA"]?.nseMark == false)
         #expect(benSnap.localByKey["kUnmarkedA"]?.nseMark == true)
     }
@@ -482,7 +474,7 @@ private final class Locked<Value>: @unchecked Sendable {
             endServerMs: Self.nowMs + 600_000
         )
         let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: nseFiles)
-        // Shift wall clock by -5_000 ms so serverMinusWallMs is +5_000 ms (non-zero).
+        // So `serverMinusWallMs` is +5_000, not zero.
         env.clock.jumpWall(byMs: -5_000)
         env.facts.setFold(fold)
 
@@ -529,13 +521,12 @@ private final class Locked<Value>: @unchecked Sendable {
         let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: flakyFiles)
         env.facts.setFold(fold)
 
-        // First pass: verification write fails -> notifications.add MUST NOT be called.
+        // No reminder without its verification record.
         await env.runner.runPassAndWait()
         #expect(env.notifications.addAttempts == 0)
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.facts.localState(for: "kRetry").rem == .none)
 
-        // Clear the failure -> next pass writes the verification record and adds the reminder.
         flakyFiles.failWrites = false
         await env.runner.runPassAndWait()
         #expect(env.notifications.addAttempts == 1)
@@ -568,8 +559,7 @@ private final class Locked<Value>: @unchecked Sendable {
         let initialRecord = try #require(before)
         #expect(initialRecord.endServerMs == initialEnd)
 
-        // Disable notification authorization so no new notifications.add can happen on the next
-        // pass; the extension rewrite in reconcileAll must update the record's endServerMs on disk.
+        // With notifications not allowed, no add can hide a missing rewrite.
         env.notifications.setSettings(CountdownNotificationSettings(authorizationAllowed: false, showPreviewsAlways: true))
         fold.endServerMs = extendedEnd
         fold.orderState.fold.endServerMs = extendedEnd
@@ -652,7 +642,6 @@ private final class Locked<Value>: @unchecked Sendable {
             try nseFiles.writeMark(accountTag: Self.accountA, key: "kStale")
             try nseFiles.writeVerification(otherAccountRecord)
             try nseFiles.writeMark(accountTag: Self.accountB, key: "kOther")
-            // Another account's leftovers are deleted once older than nseForeignFileMinAgeMs.
             let oldDate = Date().addingTimeInterval(-(Double(CountdownChoices.nseForeignFileMinAgeMs) / 1_000.0) - 60.0)
             let nseDir = tempDir.appending(path: "nse", directoryHint: .isDirectory)
             try FileManager.default.setAttributes(
@@ -664,7 +653,6 @@ private final class Locked<Value>: @unchecked Sendable {
         }
 
         let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: nseFiles)
-        // Only "kKeep" still has a durable local state row; "kStale" does not.
         env.facts.setLocalState(CountdownLocalState(rem: .consumed), for: "kKeep")
 
         await env.runner.runPassAndWait()
@@ -844,8 +832,7 @@ private final class Locked<Value>: @unchecked Sendable {
         }
 
         let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: nseFiles)
-        // Transient store read failure: localByKey is empty and storeReadFailed is true, so the
-        // kept set is unknown and the G12 sweep must skip instead of deleting files.
+        // The kept set is unknown, so the sweep must skip.
         env.facts.mutate {
             $0.localByKey = [:]
             $0.localStateRowKeys = nil
@@ -863,7 +850,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(verifyAfterFailedRead == record)
         #expect(markAfterFailedRead == true)
 
-        // Once the store read succeeds and genuinely reports no local rows, the sweep cleans up.
         env.facts.mutate {
             $0.storeReadFailed = false
             $0.localStateRowKeys = []
@@ -914,8 +900,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(finalState.nseMark == true)
     }
 
-    /// The backfill reads a key's verification record once: after it is known on disk, later
-    /// passes do not read it again.
     @Test func backfillReadsAKnownRecordOnlyOnce() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -935,9 +919,7 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(readsAfterFourth == readsAfterSecond)
     }
 
-    /// The backfill writes a missing record, then saves the key's verification end. When that
-    /// save's store read fails (no rows), it saves nothing instead of a default state over the
-    /// key's real one.
+    /// It must not save a default state over the key's real one.
     @Test func backfillSavesNothingWhenItsStoreReadFails() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -951,7 +933,7 @@ private final class Locked<Value>: @unchecked Sendable {
         let armed = env.facts.localState(for: "kRead").rem
         #expect(armed == .armed)
 
-        // An armed reminder without a record (as after an update): the next launch backfills it.
+        // An armed reminder with no record, as after an update.
         await CountdownNSEFiles.offMain { hooked.delete(accountTag: Self.accountA, key: "kRead") }
         let facts = env.facts
         let badSaves = Locked(0)
@@ -970,8 +952,8 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(after == .armed)
     }
 
-    /// Another account's files left by a Sign Out that raced the extension go at the next sweep
-    /// once older than `nseForeignFileMinAgeMs`; fresh ones stay (an account that just signed in).
+    /// A Sign Out that raced the extension leaves such files. Fresh ones stay: that account may
+    /// have just signed in.
     @Test func retentionSweepDeletesOldFilesOfOtherAccountTagsAndKeepsFreshOnes() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -1040,8 +1022,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(freshMark == true)
     }
 
-    /// The other-account sweep runs only while the latest facts still show the same account signed
-    /// in: when the account changed during the pass, no other account's file is deleted.
     @Test func otherAccountSweepSkipsWhenTheSignedInAccountChanged() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -1062,8 +1042,7 @@ private final class Locked<Value>: @unchecked Sendable {
         let sweepHooked = SweepHookNSEFiles(base: nseFiles)
         let env = FakeCountdownEnvironment(accountTag: Self.accountA, serverNowMs: Self.nowMs, nseFiles: sweepHooked)
         env.facts.setLocalState(CountdownLocalState(rem: .consumed), for: "kKeep")
-        // Account B signs in while the pass sweeps A's files: the facts read right after the sweep
-        // (before the other-account delete) shows B, not the pass's A.
+        // The facts read right after the sweep show B, not the pass's A.
         let facts = env.facts
         sweepHooked.setOnSweep {
             facts.setOneShotSnapshotHook(onCall: 1) { snapshot in
@@ -1134,8 +1113,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(sweepResult.freshVerify == true)
         #expect(sweepResult.freshMark == true)
 
-        // Direct deleteAll(accountTag:) and deleteAll(exceptAccountTag:) also remove old temp files
-        // while keeping fresh ones.
         try await CountdownNSEFiles.offMainThrowing {
             try Data("old".utf8).write(to: oldVerifyTmp)
             try Data().write(to: oldMarkTmp)
@@ -1156,8 +1133,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(afterDeleteAllAccount.freshVerify == true)
         #expect(afterDeleteAllAccount.freshMark == true)
 
-        // Recreate old temp files alongside the fresh ones, then Sign Out: Sign Out removes the old
-        // ones and keeps the fresh ones.
         try await CountdownNSEFiles.offMainThrowing {
             try Data("old".utf8).write(to: oldVerifyTmp)
             try Data().write(to: oldMarkTmp)
@@ -1178,14 +1153,13 @@ private final class Locked<Value>: @unchecked Sendable {
         }
         #expect(signOutResult.oldVerify == false)
         #expect(signOutResult.oldMark == false)
-        // A fresh temp file may be the extension's write in flight: Sign Out leaves it, and a later
-        // sweep removes it once it is stale.
+        // A fresh temp file may be the extension's write in flight.
         #expect(signOutResult.freshVerify == true)
         #expect(signOutResult.freshMark == true)
     }
 }
 
-/// Tests for L3c step B: `CountdownNSERemoval` (chat-timer-plan §13.3 "The extension's removals").
+/// `CountdownNSERemoval`: §13.3 of docs/research/chat-timer-plan.md, "The extension's removals".
 @Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownNSERemovalTests {
     private static let accountA = "acctA"
     private static let accountB = "acctB"
@@ -1454,7 +1428,6 @@ private final class Locked<Value>: @unchecked Sendable {
         }
         #expect(markOnDisk == true)
 
-        // If writing the mark fails, both removals still execute.
         let failDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: failDir) }
         let failRealFiles = CountdownNSEFiles(directory: failDir)
@@ -1519,7 +1492,6 @@ private final class Locked<Value>: @unchecked Sendable {
 
         let validCancel = Self.makePlan(countdown: .change(targetKey: "k1", sender: Self.senderA, seq: 11, isCancel: true))
 
-        // Nil countdown, nil conversation, nil/empty accountTag.
         await CountdownNSERemoval.remove(
             for: Self.makePlan(countdown: nil), accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
             remover: remover, wallNowMs: Self.nowMs, deadline: deadline
@@ -1538,27 +1510,23 @@ private final class Locked<Value>: @unchecked Sendable {
             remover: remover, wallNowMs: Self.nowMs, deadline: deadline
         )
 
-        // Other account tag.
         await CountdownNSERemoval.remove(
             for: validCancel, accountTag: Self.accountB, nseFiles: nseFiles, lock: lock,
             remover: remover, wallNowMs: Self.nowMs, deadline: deadline
         )
 
-        // Other conversation.
         await CountdownNSERemoval.remove(
             for: Self.makePlan(conversation: Self.convB, countdown: .change(targetKey: "k1", sender: Self.senderA, seq: 11, isCancel: true)),
             accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
             remover: remover, wallNowMs: Self.nowMs, deadline: deadline
         )
 
-        // Other sender.
         await CountdownNSERemoval.remove(
             for: Self.makePlan(countdown: .change(targetKey: "k1", sender: Self.senderB, seq: 11, isCancel: true)),
             accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
             remover: remover, wallNowMs: Self.nowMs, deadline: deadline
         )
 
-        // seq < record.seq and seq == record.seq.
         await CountdownNSERemoval.remove(
             for: Self.makePlan(countdown: .change(targetKey: "k1", sender: Self.senderA, seq: 9, isCancel: true)),
             accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
@@ -1570,21 +1538,19 @@ private final class Locked<Value>: @unchecked Sendable {
             remover: remover, wallNowMs: Self.nowMs, deadline: deadline
         )
 
-        // Cancel of another key.
         await CountdownNSERemoval.remove(
             for: Self.makePlan(countdown: .change(targetKey: "kOther", sender: Self.senderA, seq: 11, isCancel: true)),
             accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
             remover: remover, wallNowMs: Self.nowMs, deadline: deadline
         )
 
-        // +5 extension (isCancel: false).
         await CountdownNSERemoval.remove(
             for: Self.makePlan(countdown: .change(targetKey: "k1", sender: Self.senderA, seq: 11, isCancel: false)),
             accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
             remover: remover, wallNowMs: Self.nowMs, deadline: deadline
         )
 
-        // Now at exact end (wallNowMs + serverMinusWallMs == endServerMs), past end, and UInt64.max overflow check.
+        // At the exact end, past it, and the overflow of `UInt64.max`.
         let exactEndWallMs = endServerMs - UInt64(serverMinusWallMs)
         await CountdownNSERemoval.remove(
             for: validCancel, accountTag: Self.accountA, nseFiles: nseFiles, lock: lock,
@@ -1599,7 +1565,6 @@ private final class Locked<Value>: @unchecked Sendable {
             remover: remover, wallNowMs: UInt64.max, deadline: deadline
         )
 
-        // No record (empty directory).
         let emptyDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: emptyDir) }
         let emptyFiles = CountdownNSEFiles(directory: emptyDir)
@@ -1616,8 +1581,7 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(marksB.isEmpty)
         #expect(marksEmpty.isEmpty)
 
-        // Signed negative serverMinusWallMs: wall clock is ahead of endServerMs, but estimated server
-        // time (`wallNowMs + serverMinusWallMs`) is still strictly before endServerMs -> matches.
+        // The wall clock is past the end, but the estimated server time is still before it.
         let negDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: negDir) }
         let negFiles = CountdownNSEFiles(directory: negDir)
@@ -1647,11 +1611,8 @@ private final class Locked<Value>: @unchecked Sendable {
 
     // MARK: (c) A Newer Countdown Replaces Its Sender's Own: Their Reminders Go
 
-    /// Owner, 2026-12-15: a sender replaces their own running countdown. A push for the sender's
-    /// newer countdown in the chat marks and removes the reminder of each of that sender's
-    /// countdowns there with a lower seq that still runs by the record's clock; another sender's,
-    /// another chat's, an ended one and a higher seq are left alone. Fails on the 2026-12-15
-    /// morning code, which returned at once for a `.countdown` push.
+    /// Only that sender's own, in the same chat, with a lower seq, still running by the record's
+    /// clock.
     @Test func newerCountdownRemovesItsSendersReplacedReminders() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -1692,7 +1653,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(events.withLock { $0 }.first == .writeMark(accountTag: Self.accountA, key: "kOld"))
     }
 
-    /// A newer countdown's own record (the same key) is never removed by its own push.
     @Test func newerCountdownNeverRemovesItsOwnReminder() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -1732,8 +1692,7 @@ private final class Locked<Value>: @unchecked Sendable {
         let expectedID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kLock")
         let cancelPlan = Self.makePlan(countdown: .change(targetKey: "kLock", sender: Self.senderA, seq: 11, isCancel: true))
 
-        // Part 1: Another holder holds the shared flock; first removal runs immediately, second
-        // removal waits; released before the deadline -> second removal runs under the lock.
+        // 1: the lock is released before the deadline.
         let holder1Acquired = AsyncSignal()
         let releaseHolder1 = AsyncSignal()
         let holder1Active = Locked(false)
@@ -1789,8 +1748,6 @@ private final class Locked<Value>: @unchecked Sendable {
         }
         #expect(sawFirst == true)
 
-        // Wait (bounded) until nseLock enters the lock-acquisition path and verify the second
-        // removal has not run while holder1 still owns the file lock.
         let enteredWait = try await awaitBounded("nseLock waits on shared flock", seconds: 3) {
             await nseLock.waitUntilHeld(key: lockKey)
             return nseLock.isLocked(key: lockKey)
@@ -1798,7 +1755,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(enteredWait == true)
         #expect(remover1.calls.count == 1)
 
-        // Release holder1 -> second removal acquires the lock and runs under it.
         releaseHolder1.signal()
         _ = try await awaitBounded("holder1 releases lock", seconds: 5) {
             try await holder1Task.value
@@ -1819,8 +1775,7 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(calls1[1].nseLockHeld == true)
         #expect(calls1[1].otherLockHeld == false)
 
-        // Part 2: Held past a small injected deadline -> second removal falls back without the
-        // lock, and the whole call returns well within a bound.
+        // 2: held past the deadline, so the second removal runs without the lock.
         let holder2Acquired = AsyncSignal()
         let releaseHolder2 = AsyncSignal()
         let holder2Active = Locked(false)
@@ -1958,7 +1913,6 @@ private final class Locked<Value>: @unchecked Sendable {
         env.facts.setFold(cancelledFold)
         env.facts.setFold(otherFold)
 
-        // Pass 1: Plain's runner writes verification records and arms both reminders.
         await env.runner.runPassAndWait()
 
         let cancelledID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kE2E")
@@ -1973,7 +1927,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(env.facts.localState(for: "kKeep").rem == .armed)
         #expect(verifyOnDisk != nil)
 
-        // NSE receives a cancel push for `kE2E` and forwards pending removals to the shared center.
         let nseLock = CountdownEffectLock(lockDirectory: lockDir)
         let notifications = env.notifications
         let forwardingRemover = RecordingRemover(onCall: { _, ids in
@@ -2002,9 +1955,8 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(forwardingRemover.calls.count == 2)
         #expect(pendingAfterNSE == [keepID])
 
-        // Pass 2: Plain runs before draining the cancel (fold still `.running` with `.going`).
-        // The runner sees `nseMark`, removes nothing new (nothing pending for `kE2E`, `kKeep`
-        // stays untouched), records `kE2E` as `.consumed`, and never re-adds it.
+        // Plain runs before it has the cancel. The mark makes the reminder consumed, and it is
+        // never added again.
         await env.runner.runPassAndWait()
 
         let pendingAfterPass2 = env.notifications.pendingSnapshot().map { $0.id }
@@ -2017,7 +1969,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(env.notifications.addAttempts == 2)
         #expect(pendingAfterPass2 == [keepID])
 
-        // Pass 3: still never re-adds `kE2E` and still removes nothing else.
         await env.runner.runPassAndWait()
 
         let pendingAfterPass3 = env.notifications.pendingSnapshot().map { $0.id }
@@ -2072,8 +2023,7 @@ private final class Locked<Value>: @unchecked Sendable {
         )
         env.facts.setFold(fold)
 
-        // Pass 1: arm the reminder normally, then remove its verification record and clear
-        // `verificationEndServerMs` to simulate a reminder armed before this version.
+        // An armed reminder with no record, as from a version before the records.
         await env.runner.runPassAndWait()
 
         let armedID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "kLegacy")
@@ -2094,8 +2044,6 @@ private final class Locked<Value>: @unchecked Sendable {
         }
         #expect(beforeBackfill == nil)
 
-        // Pass 2, after an update relaunches Plain: the runner backfills the missing verification
-        // record without re-adding.
         await env.simulateProcessRelaunch(lockDirectory: lockDir)
         await env.runner.runPassAndWait()
 
@@ -2116,8 +2064,6 @@ private final class Locked<Value>: @unchecked Sendable {
         #expect(record.serverMinusWallMs == -5_000)
         #expect(env.facts.localState(for: "kLegacy").verificationEndServerMs == endServerMs)
 
-        // A valid cancel push now matches the backfilled record, writes the mark, and removes the
-        // pending reminder.
         let nseLock = CountdownEffectLock(lockDirectory: lockDir)
         let notifications = env.notifications
         let forwardingRemover = RecordingRemover(onCall: { _, ids in

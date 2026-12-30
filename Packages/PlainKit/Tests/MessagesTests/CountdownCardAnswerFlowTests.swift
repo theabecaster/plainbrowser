@@ -3,12 +3,10 @@ import Foundation
 import PlainShared
 import Testing
 
-/// A countdown card's answer waits visibly (countdown-answer-pending, owner 2026-12-19): the card
-/// shows the tapped answer waiting before any work starts, taps meanwhile do nothing, and the card
-/// then settles (taken) or shows the failed mark and goes back (refused).
+/// The card shows the tapped answer waiting before any work starts, ignores taps meanwhile, then
+/// settles (taken) or shows the failed mark and goes back (refused).
 @MainActor
 @Suite struct CountdownCardAnswerFlowTests {
-    /// A card that records every state drawn on it.
     @MainActor
     final class FakeCard: CountdownCardAnswerSurface {
         var state: CountdownActivityAttributes.ContentState? = .init(e: 2_000, z: 0, w: 1_000, d: 3)
@@ -25,7 +23,6 @@ import Testing
         }
     }
 
-    /// A clock the test moves.
     final class Clock: @unchecked Sendable {
         var seconds: Double = 500
     }
@@ -48,7 +45,7 @@ import Testing
         #expect(outcome == .taken)
         #expect(seenAtWork?.p == "late", "the card shows the answer waiting before any work")
         #expect(seenAtWork?.t == 500)
-        // Its own stamp and the rest of its state are kept: never ahead of the server's.
+        // Never ahead of the server's stamp.
         #expect(seenAtWork?.w == 1_000 && seenAtWork?.e == 2_000 && seenAtWork?.d == 3)
         #expect(card.state?.p == nil && card.state?.t == nil && card.state?.f == nil, "settled after it was taken")
     }
@@ -78,7 +75,6 @@ import Testing
         let card = FakeCard()
         let flow = flow(card)
         _ = await flow.answer(key: "k", answer: "in", accountTag: "tag") { .taken }
-        // Made on the card while it waited, handed to Plain after the wait ended.
         await flow.ignore(key: "k", accountTag: "tag")
         #expect(card.state?.p == nil && card.state?.d == 4, "drawn again, nothing answered")
         let next = await flow.answer(key: "k", answer: "out", accountTag: "tag") { .taken }
@@ -122,7 +118,6 @@ import Testing
         let card = FakeCard()
         let pauses = PauseLog<[Double]>([])
         let flow = CountdownCardAnswerFlow(surface: card, now: { Date(timeIntervalSince1970: 500) }, pause: { _ in
-            // During the failed mark's moment, a new tap starts waiting.
             card.state = CountdownCardPending.pending(card.state!, answer: "in", since: 501)
             pauses.value.append(0)
         })
@@ -133,7 +128,6 @@ import Testing
     @Test func anOlderRefusalNeverClearsANewerOnesMark() async {
         let card = FakeCard()
         let flow = CountdownCardAnswerFlow(surface: card, now: { Date(timeIntervalSince1970: 500) }, pause: { _ in
-            // Meanwhile the same answer was refused again, later.
             card.state = CountdownCardPending.failed(card.state!, answer: "late", at: 503)
         })
         _ = await flow.answer(key: "k", answer: "late", accountTag: "tag") { .refused }

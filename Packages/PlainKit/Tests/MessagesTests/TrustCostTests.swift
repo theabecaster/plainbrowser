@@ -5,12 +5,9 @@ import PlainSQLite
 import MessagesCore
 import Testing
 
-/// What a decision about a friend's key costs (docs/research/messages-trust-serial.md §8): someone
-/// new, a group of 20 new people, a friend's new key, one more list on a pin of 100, and a new key
-/// with 200 changes waiting for the server. The median in milliseconds, printed as `COST` lines.
+/// What a decision about a friend's key costs. The median in milliseconds, printed as `COST` lines.
 /// Debug builds: the numbers compare runs.
 @Suite(.serialized) struct TrustCostTests {
-    /// Someone whose lists the server answers with.
     private struct Person {
         let account = ID16.random()
         private(set) var lists: [SignedDeviceList]
@@ -21,7 +18,7 @@ import Testing
             lists = [try SignedDeviceList(signing: list, with: key)]
         }
 
-        /// Adds a device, or takes it away again: a long chain of short lists.
+        /// A long chain of short lists.
         mutating func publish() throws {
             let head = lists[lists.count - 1], devices = head.list.devices
             let next = devices.count > 1

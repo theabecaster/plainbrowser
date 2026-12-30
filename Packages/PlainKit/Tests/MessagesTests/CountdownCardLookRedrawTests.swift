@@ -3,10 +3,9 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// The countdown card wears the chosen app icon's colors (countdown-card-colors): a change of icon
-/// redraws every card Plain started once, with its own content and stamp, and starts nothing. A
-/// card the server started is never updated for it (its stamps are the server's; it takes the new
-/// colors at its next push).
+/// A change of app icon redraws every card Plain started once and starts nothing. A card the server
+/// started is never updated for it: its stamps are the server's, and it takes the new colors at its
+/// next push.
 @Suite(.timeLimit(.minutes(1))) struct CountdownCardLookRedrawTests {
     @Test func anIconChangeRedrawsEveryLiveCardOnceWithItsOwnStamp() async throws {
         let env = CountdownEffectsRunnerTests.makeEnv()
@@ -21,7 +20,6 @@ import Testing
         let updates = env.activityKit.updateCalls.filter { $0.cardID == card.id }
         #expect(updates.count == 1)
         let update = try #require(updates.first)
-        // The same content and stamp: a redraw, never new state or a newer stamp.
         #expect(update.content == card.content)
         #expect(update.timestampSeconds == card.content.stamp)
         #expect(env.activityKit.startAttempts == startsBefore)

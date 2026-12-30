@@ -7,7 +7,6 @@ import MessagesCore
 import Synchronization
 import Testing
 
-/// Collects what an engine publishes, so a test can wait for a state.
 actor Probe {
     private(set) var account = MessagesAccountState.loading
     private(set) var connection = MessagesConnection.offline
@@ -16,26 +15,21 @@ actor Probe {
     private(set) var friends: [Friend] = []
     private(set) var blocked: Set<String> = []
     private(set) var unsent = 0
-    /// The highest unsent count seen: `unsent` 0 with this above 0 is a count that went down to
-    /// zero, never the starting zero.
+    /// The highest unsent count seen: tells a count that went back to zero from the starting zero.
     private(set) var unsentPeak = 0
-    /// The unsent count went back to zero after it was above: read in one turn, so no event lands
-    /// between the two values.
+    /// Read in one turn, so no event lands between the two values.
     var unsentCleared: Bool { unsent == 0 && unsentPeak >= 1 }
     private(set) var changes = 0
     private(set) var profile = MessagesProfile()
     private(set) var photos: [String: ProfilePhotoFile] = [:]
     private(set) var setupStep = MessagesSetupStep.publishing
-    /// Every setup step seen, in order.
     private(set) var setupSteps: [MessagesSetupStep] = []
     private(set) var sessionEnd: MessagesSessionEnd?
-    /// Who is typing, by conversation: the handles, in the order told.
+    /// The handles typing in each conversation, in the order told.
     private(set) var typing: [String: [String]] = [:]
-    /// Every typing event, in order ("<handles joined by ,>").
+    /// Each event as its handles joined by ",".
     private(set) var typingEvents: [String] = []
-    /// The profile as it stood when the account first showed as ready.
     private(set) var profileWhenReady: MessagesProfile?
-    /// Use Another Device (key-recovery-design §4).
     private(set) var joinAvailability = JoinAvailability.none
     private(set) var joinCode = JoinCodeState.idle
     private(set) var joinCodes: [JoinCodeState] = []
@@ -92,9 +86,8 @@ struct TimedOut: Error, CustomStringConvertible {
     var description: String { "timed out waiting for \(what)" }
 }
 
-/// Polls until `condition` holds; throws after `seconds`. It returns as soon as the condition
-/// holds, so the default is roomy: a full parallel run on a loaded test Mac took more than 10 s
-/// for an enrollment or a photo's round trip (2026-12-08).
+/// Returns as soon as the condition holds, so the default is roomy: a loaded Mac can take over 10 s
+/// for an enrollment or a photo's round trip.
 func eventually(_ what: String, seconds: Double = 30, _ condition: @Sendable () async -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(seconds)
     while ContinuousClock.now < deadline {
@@ -108,8 +101,7 @@ private final class WithinBox<T: Sendable>: Sendable {
     let result = Mutex<Result<T, any Error>?>(nil)
 }
 
-/// Runs `operation` in an unstructured `Task` and waits up to `seconds` for its result. On
-/// timeout, throws `TimedOut(what: what)` and leaves the stuck task running instead of awaiting it.
+/// On a timeout, throws and leaves the stuck task running instead of awaiting it.
 func within<T: Sendable>(
     _ what: String, seconds: Double = 20, _ operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
@@ -133,13 +125,10 @@ func within<T: Sendable>(
 }
 
 extension MessagesEngine {
-    /// Plain closed, for a test that needs it so: sign-up starts the loops by itself
-    /// (`setHandle`), so `Pair.make(activate: false)` alone leaves both phones connected, sending,
-    /// answering with receipts and writing the extensions' snapshot whenever the stream brings
-    /// something. Stops the loops and waits until the stream and the outbox have ended, then
-    /// until the work they leave behind (a history read or upload, a snapshot write) is done.
-    /// With the stream gone nothing new comes in to start more. `setActive(true)` opens Plain
-    /// again.
+    /// Plain closed. Sign-up starts the loops by itself (`setHandle`), so `Pair.make(activate:
+    /// false)` alone leaves both phones connected and sending. Stops the loops, then waits until
+    /// the stream, the outbox and the work they leave behind have ended. `setActive(true)` opens
+    /// Plain again.
     func closeForTest() async throws {
         let running = [streamTask, outboxTask].compactMap { $0 }
         active = false
@@ -153,15 +142,13 @@ extension MessagesEngine {
         try await eventually("the loops' own work to end") { await self.loopsWorkEnded }
     }
 
-    /// No history read or upload, account-data sync (settings, profile, history), profile sync,
-    /// connect work (unread counts, receipts) or snapshot write under way.
+    /// No history or account-data sync, connect work or snapshot write under way.
     var loopsWorkEnded: Bool {
         !historyReading && !historyFlushing && !historyFlushScheduled && !profileSyncing && !settingsSyncing && !snapshotWriting
             && accountDataSyncs == 0 && connectWorks == 0
     }
 }
 
-/// A thread-safe one-way switch.
 final class Flag: @unchecked Sendable {
     private let lock = NSLock()
     private var value = false
@@ -169,7 +156,6 @@ final class Flag: @unchecked Sendable {
     func set() { lock.withLock { value = true } }
 }
 
-/// One person on one device: an engine with its own Keychain, store and probe.
 struct TestDevice: Sendable {
     let engine: MessagesEngine
     let probe: Probe
@@ -188,7 +174,7 @@ struct TestDevice: Sendable {
         configure: (@Sendable (inout MessagesEngineConfiguration) -> Void)? = nil
     ) async -> TestDevice {
         // With `cloud`, the account key lives in a store the person's devices share (iCloud
-        // Keychain); everything else stays in `secrets`.
+        // Keychain).
         let store: any SecretStore = cloud.map { SyncedSecretStore(local: secrets, cloud: $0) } ?? secrets
         var config = MessagesEngineConfiguration(
             server: .dev, directory: directory, clientHeader: "ios/1/1", secrets: store, transport: transport, devAuthSecret: secret,
@@ -196,28 +182,27 @@ struct TestDevice: Sendable {
         )
         config.accountKeyWait = keyWait
         config.accountKeyPoll = 0.05
-        // Tests count requests: setup retries by itself only where a test asks for it.
+        // Tests count requests, so setup retries by itself only where a test asks for it.
         config.enrollRetryDelay = enrollRetry
         config.historyUploadDelay = 0.02
         config.signOutFlushWait = signOutFlushWait
         config.baseURL = baseURL
         config.shared = shared
         config.countdownLabelShortener = countdownLabelShortener
-        // Typing's waits poll: a test moves the clock, and the wait ends within a few milliseconds.
+        // Typing's waits poll, so they end soon after a test moves the clock.
         config.typingWait = { _ in try? await Task.sleep(for: .milliseconds(10)) }
         if let sleep { config.sleep = sleep }
         if let revocationSleep { config.revocationSleep = revocationSleep }
         if let now { config.now = now }
         configure?(&config)
         let engine = MessagesEngine(config)
-        // Before anything boots it: the store of an enrolled phone opens only once this returns.
+        // Before anything boots the engine: an enrolled phone's store opens only once this returns.
         if let bootHold { await engine.setBootHold(bootHold) }
         let probe = Probe()
         await probe.attach(engine)
         return TestDevice(engine: engine, probe: probe, secrets: secrets)
     }
 
-    /// Signs in, takes a handle and waits until the device is enrolled.
     func signUp(name: String, handle: String) async throws {
         try await engine.signInForDevelopment(name: name)
         try await eventually("the handle step") { if case .needsHandle = await probe.account { true } else { false } }
@@ -229,19 +214,18 @@ struct TestDevice: Sendable {
         get async { await probe.account.account?.id ?? "" }
     }
 
-    /// Accepts the request a DM someone else made arrives as (add-friends-redesign §3.2), once
-    /// it has arrived.
+    /// A DM made by someone else arrives as a request.
     func acceptRequest(_ conversation: String) async throws {
         try await eventually("the request arrives") { await probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
         try await engine.accept(requestID: conversation)
     }
 
-    /// A card of this device waits for its picture's upload: its outbox row is held, never tried
-    /// yet, until the wait `FixedChoices.messagesCardUploadWait` set ends (or the upload's end
-    /// makes it due at once). A row that failed a try (`attempts` > 0) waits out a retry instead.
+    /// A card waits up to `FixedChoices.messagesCardUploadWait` for its picture's upload, with its
+    /// outbox row held and never tried (`attempts` 0). A row that failed a try waits out a retry
+    /// instead.
     static func cardWaitsForItsPicture(_ engine: MessagesEngine, now: Int64) async -> Bool {
-        // Asked from any engine's wait: read outside that engine's session binding, or the other
-        // engine's store reads as none (`MessagesEngine.scope`).
+        // Asked from any engine's wait: inside another engine's session binding, this store would
+        // read as none.
         guard let store = await MessagesEngine.$bound.withValue(nil, operation: { await engine.store }) else { return false }
         return ((try? await store.read { db in
             try db.int(
@@ -255,7 +239,7 @@ struct TestDevice: Sendable {
     }
 
     func texts(in conversation: String) async -> [String] {
-        // A key change row is this device's own line, not a message (KeyChangeRowTests reads it).
+        // A key change row is this device's own line, not a message.
         await engine.messages(conversationID: conversation, limit: 200).items.filter { !$0.isKeyChangeRow }.map { item in
             switch item.content {
             case .text(let t): t
@@ -270,8 +254,7 @@ struct TestDevice: Sendable {
         }
     }
 
-    /// What people wrote, without this device's own lines: a group's notices ("Ana created the
-    /// group", a rename, an add) are lines like a key change row, not messages.
+    /// Without this device's own lines: a group's notices are lines, not messages.
     func said(in conversation: String) async -> [String] {
         await texts(in: conversation).filter { !$0.hasPrefix("<notice:") }
     }
@@ -288,19 +271,15 @@ struct TestDevice: Sendable {
 }
 
 extension MessageItem {
-    /// "Ana's identity changed." / "You accepted Ana's new key.": this device's own line.
     var isKeyChangeRow: Bool { if case .notice(.keyChanged) = content { true } else { false } }
 
-    /// The key change row's state, nil for any other item.
     var keyChange: MessageItem.KeyChange? { if case .notice(.keyChanged(let change)) = content { change } else { nil } }
 }
 
-/// iCloud Keychain held several account keys where a test reads the one it expects.
 struct SeveralAccountKeys: Error { let count: Int }
 
 extension SecretStore {
-    /// The account key iCloud Keychain holds (tests): nil when none, an error when several, so a
-    /// test that reads "the" key never picks one of many by chance.
+    /// An error when there are several, so a test never picks one of many by chance.
     func accountKey(_ account: ID16) throws -> AccountKey? {
         let keys = try accountKeys(account)
         guard keys.count <= 1 else { throw SeveralAccountKeys(count: keys.count) }
@@ -308,8 +287,7 @@ extension SecretStore {
     }
 }
 
-/// A device's Keychain under iCloud Keychain: the account key, the one item that syncs, is in
-/// `cloud`, which the person's devices share; the rest is this device's own.
+/// Only the account key syncs: it is in `cloud`, which the person's devices share.
 final class SyncedSecretStore: SecretStore, @unchecked Sendable {
     let local: InMemorySecretStore
     let cloud: InMemorySecretStore
@@ -332,7 +310,6 @@ final class SyncedSecretStore: SecretStore, @unchecked Sendable {
     func deleteDeviceItems() throws { try local.deleteDeviceItems() }
 }
 
-/// Two people on the scripted server, signed up, with an accepted DM between them.
 struct Pair {
     let server: FakeServer
     let ana: TestDevice
@@ -341,13 +318,12 @@ struct Pair {
     let sleeps: Sleeps
     let clock: TestClock
     let sleep: @Sendable (TimeInterval) async -> Void
-    /// Holds the engines' waits while a card waits for its picture's upload (`make`).
     var pictureWait = ClockHold()
 
     static let base = URL(string: "https://fake.invalid")!
 
-    /// `requests`: the server's 2026-12-07 rule, a new DM is a request for Ben until he accepts.
-    /// `beforeSleep`: runs at the start of every engine wait (a test holds one wait there).
+    /// `requests`: a new DM is a request for Ben until he accepts. `beforeSleep` runs at the start
+    /// of every engine wait.
     static func make(
         activate: Bool = true, shared: MessagesSharedFiles? = nil, requests: Bool = false,
         beforeSleep: (@Sendable (TimeInterval) async -> Void)? = nil
@@ -361,23 +337,18 @@ struct Pair {
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
             if let beforeSleep { await beforeSleep(seconds) }
             sleeps.record(seconds)
-            // A wait cancelled while held moves no time: its end would pass a card's wait still
-            // held (a replaced retry's wake, say).
+            // A wait cancelled while held moves no time, or it would end a card's wait still held.
             if await pictureWait.wait(), Task.isCancelled { return }
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))
         }
         let ana = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now }, shared: shared)
         let ben = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now })
-        // A card waits up to `FixedChoices.messagesCardUploadWait` (60 s) for its picture's upload,
-        // then goes without it. On the test clock any engine wait moves time by its whole length
-        // in 5 ms, so on a loaded Mac the outbox's own 60 s wait ended before an upload that was
-        // still running, and the card went without its picture (PendingRequestSendTests and
-        // ShareSendTests, "timed out waiting for Ben's card picture", 2026-12-10 to 12-16). The
-        // test clock stands still while a card waits for its picture, as a real minute would
-        // while an upload takes milliseconds.
-        // The engines are held weakly: the engines hold this sleep, so a strong hold would keep
-        // every pair's engines and stores alive for the whole run.
+        // The test clock stands still while a card waits for its picture's upload. Any engine wait
+        // moves the clock by its whole length in 5 ms, so on a loaded Mac the outbox's 60 s wait
+        // would end before the upload, and the card would go without its picture. The engines are
+        // held weakly: they hold this sleep, so a strong hold would keep every pair alive for the
+        // whole run.
         pictureWait.set { [weak anaEngine = ana.engine, weak benEngine = ben.engine] in
             let now = Int64(clock.now)
             for engine in [anaEngine, benEngine].compactMap({ $0 }) where await TestDevice.cardWaitsForItsPicture(engine, now: now) {
@@ -400,7 +371,6 @@ struct Pair {
         return Pair(server: server, ana: ana, ben: ben, conversation: conversation, sleeps: sleeps, clock: clock, sleep: sleep, pictureWait: pictureWait)
     }
 
-    /// What a stalled test needs to see.
     func dump() async -> String {
         var out = "now=\(clock.now) sleeps=\(sleeps.all.suffix(12)) "
         for (name, d) in [("ana", ana), ("ben", ben)] {
@@ -415,11 +385,9 @@ struct Pair {
         return out + "bundles=\(await server.count("POST /v1/bundles"))"
     }
 
-    /// For trust tests (review B4, package 3): `name` ("ana" or "ben") sets Messages up again on a
-    /// new phone without the account key, the live way (protocol §6 "Asking first"): the phone
-    /// waits, reaches the choice, picks Set Up Again, and the server takes the new key. The old
-    /// phone is signed out (`device_replaced`). Returns the new phone, active; the friend then
-    /// sees "identity changed" and can Accept.
+    /// Sets `name` ("ana" or "ben") up again on a new phone without the account key, through Set Up
+    /// Again, and returns that phone, active. The old phone is signed out (`device_replaced`), and
+    /// the friend sees "identity changed".
     func replaceKey(of name: String) async throws -> TestDevice {
         let sleeps = sleeps, clock = clock
         return try await Self.replaceKey(
@@ -433,8 +401,7 @@ struct Pair {
         )
     }
 
-    /// The same live replace path for tests that build their own devices on `server` (the trust
-    /// end-to-end test): a new phone without the account key, Set Up Again, active.
+    /// The same for tests that build their own devices on `server`.
     static func replaceKey(
         of name: String, on server: FakeServer,
         sleep: (@Sendable (TimeInterval) async -> Void)? = nil, now: (@Sendable () -> UInt64)? = nil
@@ -456,7 +423,7 @@ struct Pair {
     }
 }
 
-/// The paths of this process's open file descriptors (descriptors without a path are omitted unless `missing` is set).
+/// Descriptors without a path are left out, unless `missing` is set.
 nonisolated func openFilePaths(missing: String? = nil) -> [String] {
     let limit = getdtablesize()
     guard limit > 0 else { return [] }

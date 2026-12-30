@@ -681,7 +681,7 @@ final class ShareSheetTests: XCTestCase {
         capture("share-se-ax3")
     }
 
-    // MARK: The grid (owner feedback, 2026-12-07)
+    // MARK: The grid
 
     private static let crowd: [ShareTarget] = {
         let names = [
@@ -757,7 +757,7 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertEqual(source.sent.first?.1.map(\.title), ["Ana Morales", "Hana Sato"], "picks in the order they were made")
     }
 
-    // MARK: The card (share-sheet-design, owner, 2026-12-09)
+    // MARK: The card
 
     /// A crowd takes the room there is and scrolls, under the status bar's strip of the app.
     func testTheCardIsAsTallAsItsContent() async throws {
@@ -1085,7 +1085,7 @@ final class ShareSheetTests: XCTestCase {
         capture("saves-failed")
     }
 
-    // MARK: Captures of every state (share-sheet-design, owner, 2026-12-09)
+    // MARK: Captures of every state
 
     private static let crowdWithGroupPhoto: [ShareTarget] = {
         var all = crowd

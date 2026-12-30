@@ -509,7 +509,7 @@ import Testing
         await stop(p, p.ana)
     }
 
-    // MARK: A Send to Abe queued before a block (Codex, 2026-12-16)
+    // MARK: A Send to Abe queued before a block
 
     /// A report's device card, as the help chat queues it: it says Sent only once the server took
     /// it.

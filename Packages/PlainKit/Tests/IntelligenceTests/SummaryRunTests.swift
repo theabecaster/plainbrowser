@@ -374,7 +374,7 @@ import Testing
         #expect(recorder.reports.last?.stage == .failed(.offline))
     }
 
-    // MARK: Recovery (2026-12-03)
+    // MARK: Recovery
 
     func page(_ model: ScriptedSummaryModel, budgets: SummaryBudgets = Self.budgets, recorder: Recorder) -> SummaryRun {
         let text = ReaderText(title: "Tides", text: String(repeating: "The tide comes in twice a day. ", count: 40))

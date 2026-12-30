@@ -326,7 +326,7 @@ struct SwitcherSwipeTests {
         #expect(SwitcherSwipe.opensGallery(progress: 0.25, velocityY: -400, pageHeight: height))
     }
 
-    // MARK: The feel of the swipe (docs/research/tab-gallery-feel.md)
+    // MARK: The feel of the swipe
 
     private let page = CGRect(x: 0, y: 0, width: 402, height: 874)
     /// A cascade card on an iPhone 17 Pro: the page's shape, a little above the middle.

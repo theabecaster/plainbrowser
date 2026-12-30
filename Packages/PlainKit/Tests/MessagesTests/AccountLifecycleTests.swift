@@ -451,7 +451,7 @@ import UserNotifications
         await pair.stop()
     }
 
-    // MARK: Round 2, package 7 (docs/research/messages-review-2026-12-06.md)
+    // MARK: Round 2, package 7
 
     /// It learns of the deletion at its next start and erases everything it held, the readable
     /// history too.
@@ -3006,7 +3006,7 @@ import UserNotifications
         }
     }
 
-    // MARK: Review round 1 lifecycle and revocation fixes (C1, C3/A3, C4, C6/A5, A7)
+    // MARK: Lifecycle and revocation fixes
 
     /// The success is released after a stream-driven `account_deleted` failed to unlink
     /// `messages.sqlite`: `localErased` must stay false until the next start erases the folder.
@@ -3793,7 +3793,7 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    // MARK: Review round 2 lifecycle and revocation fixes (C4/A2, C2/A4, C5, A5)
+    // MARK: Lifecycle and revocation fixes
 
     /// Controls when a revocation retry's sleep wakes up.
     private actor SleepGate {
@@ -4629,7 +4629,7 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    // MARK: Review round 3 lifecycle and revocation fixes (C1, C4/A4, A3, C6/A5)
+    // MARK: Lifecycle and revocation fixes
 
     /// While a newer obligation (seq 2) waits, seq 1's `active` answer must not trigger the
     /// bare-401 fallback; seq 2 asks and applies its own answer.
@@ -5222,7 +5222,7 @@ import UserNotifications
         }
     }
 
-    // MARK: Pinned regression tests for review rounds 1-3 remaining subcases (R1-C4, R2-C2, R2-C4/A2)
+    // MARK: Remaining subcases
 
     /// Each best-effort request in turn is the only one that hears `device_removed`.
     @Test(.timeLimit(.minutes(2)))

@@ -85,7 +85,7 @@ import simd
         }
     }
 
-    // MARK: Every splash (owner, 2026-12-07: "All should do this")
+    // MARK: Every splash
 
     @Test func everySplashFoldsAndIsFelt() {
         for firstRun in [true, false] {

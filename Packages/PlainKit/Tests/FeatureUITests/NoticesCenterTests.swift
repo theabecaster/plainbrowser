@@ -1356,8 +1356,6 @@ import Testing
         #expect(center.ban?.appeal?.state == .waiting && center.owedBan == nil)
     }
 
-    // MARK: Review round 4
-
     /// A sheet came up after the server agreed: it shows at the next open, with no second claim;
     /// Notices showing the entry first drops it.
     @Test func aClaimedToastThatCouldNotShowWaitsForTheNextOpen() async throws {
@@ -1575,8 +1573,6 @@ import Testing
         await send.value
         #expect(center.notice("r1") == nil && center.drafts["r1"] == nil && center.appeals["r1"] == nil)
     }
-
-    // MARK: Review round 6
 
     /// The next open reads the first page alone.
     @Test func aHeldToastFromALaterPageShowsAfterTheListIsReadAgain() async throws {
@@ -2060,8 +2056,6 @@ import Testing
         #expect(center.availability == .available && center.canSend("r1"))
     }
 
-    // MARK: Review round 11 (Neon)
-
     /// A process that starts after a quit, on the same server and the same saved defaults.
     private static func relaunch(_ server: NoticesFixtureServer, _ defaults: UserDefaults) -> NoticesCenter {
         NoticesCenter(client: NoticesClient(transport: server, now: { now }), now: { now }, defaults: defaults)
@@ -2469,8 +2463,6 @@ import Testing
         #expect(center.appeals["r1"] == .failed(.couldNotSend) && center.canSend("r1"))
     }
 
-    // MARK: Review round 11 (Codex)
-
     /// The round for the newer revision is counted by the server, and its answer lost. What is kept
     /// is the revision that round spent, so the next launch shows it, with no third claim.
     @Test func aClaimLostAfterTheEntryMovedOnKeepsTheRevisionItSpent() async throws {
@@ -2513,8 +2505,6 @@ import Testing
         #expect(box.keptAfterTold == false)
         #expect(Self.kept(defaults) == nil)
     }
-
-    // MARK: Review round 12 (Codex)
 
     /// The next account's kept toast is its own, and the old claim's answer never ends it.
     @Test func aClaimFromAnAccountThatLeftNeverEndsTheNextOnesToast() async throws {
@@ -2571,8 +2561,6 @@ import Testing
         #expect(center.heldToast == nil && Self.kept(defaults) == nil)
     }
 
-    // MARK: Review round 13 (Codex)
-
     /// The open's read takes the entry off the pages held, and the claim's answer is lost: the next
     /// launch shows the toast.
     @Test func aLostClaimForAnEntryPastThePagesReadIsStillKept() async throws {
@@ -2613,8 +2601,6 @@ import Testing
         #expect(await center.claimToast()?.id == "r1")
     }
 
-    // MARK: Review round 14 (Codex)
-
     /// The entry is past the first page: the 404 is not taken for the entry gone.
     @Test func aKeptToastCheckedWhileNoticesAreOffStaysKept() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
@@ -2649,8 +2635,6 @@ import Testing
         await center.becameActive()
         #expect(await center.claimToast()?.id == "r1")
     }
-
-    // MARK: Review round 15 (Codex)
 
     @Test func aClaimThatThisOpenCanNoLongerShowIsKeptForTheNext() async throws {
         let server = NoticesFixtureServer(now: { Self.now })
@@ -2696,8 +2680,6 @@ import Testing
         #expect(await !server.calls.contains("one"), "found by reading on")
     }
 
-    // MARK: Review round 17 (Codex)
-
     /// The decision moved on meanwhile: the newer revision the claim then acknowledged still gets
     /// its toast.
     @Test func anOlderRevisionDrawnNeverStandsForANewerOne() async throws {
@@ -2716,8 +2698,6 @@ import Testing
         let toast = try #require(await center.claimToast())
         #expect(toast.rev == 2 && toast.kind == .restored)
     }
-
-    // MARK: Review round 18 (Codex)
 
     /// An open whose read fails never shows it from the older list; the next read ends it for the
     /// newer decision.
@@ -2804,8 +2784,6 @@ import Testing
         #expect(await last.claimToast() == nil)
     }
 
-    // MARK: Review round 19 (Codex)
-
     /// The open's read finds both rows unseen and claims one. The rows' call then counts both seen,
     /// and its answer is lost: the other's toast was never ended by "unseen", so a later launch
     /// still shows it.
@@ -2849,8 +2827,6 @@ import Testing
         #expect(await last.claimToast() == nil)
     }
 
-    // MARK: Review round 21 (Codex)
-
     /// The read runs behind it and its entries arrive into the screen. A server known to have no
     /// Notices opens the Passport alone.
     @Test func aNotificationTapOpensNoticesBeforeTheReadAnswers() async {
@@ -2883,8 +2859,6 @@ import Testing
         #expect(!box.hooked, "the tap's read never reached the server")
         #expect(center.notices.isEmpty, "the signed-out account's entry arrived")
     }
-
-    // MARK: Review round 44 (Codex, adversarial)
 
     /// All of them share one follow-up, as the read under way was asked before the change they know
     /// of. A read that is not forced takes the answer under way.
@@ -3013,8 +2987,6 @@ import Testing
             #expect(NoticeWording.decided(superseded) == nil)
         }
     }
-
-    // MARK: Reviews 134 and 135 (Codex)
 
     /// Only `beginOpen()` renews the open's allowance.
     @Test func aSignOutInsideAnOpenGivesNoSecondToast() async throws {

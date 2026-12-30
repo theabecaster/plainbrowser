@@ -656,7 +656,7 @@ import UniformTypeIdentifiers
         #expect(!FileManager.default.fileExists(atPath: opened.path))
     }
 
-    // MARK: Review round 1 media and staging fixes (C2/A1, A2, C5/A6)
+    // MARK: Media and staging fixes
 
     private actor StageGate {
         private var continuation: CheckedContinuation<Void, Never>?
@@ -1134,7 +1134,7 @@ import UniformTypeIdentifiers
         await phone.probe.stop()
     }
 
-    // MARK: Review round 2 media, service, and transfer refusal fixes (C1/A1, C3/A3, C6)
+    // MARK: Media, service, and transfer refusal fixes
 
     /// An owner and friend DM, and a second phone for "ana" joined by scan, so it holds a `.joined`
     /// local account key and a join checkpoint. All loops are quiet afterwards.
@@ -1933,7 +1933,7 @@ import UniformTypeIdentifiers
         try await cold.closeForTest()
     }
 
-    // MARK: Pinned regression tests for review rounds 1-3 remaining subcases (R1-C5/A6, R2-C1/A1, R2-A-minor/R3-C7)
+    // MARK: Remaining subcases
 
     /// A's photo preparation is paused after decoding and before it creates its output file: it
     /// writes only into A's own staging folder. Checked right after `CGImageDestinationFinalize`,

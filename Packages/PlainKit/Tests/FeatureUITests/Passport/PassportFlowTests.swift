@@ -493,7 +493,7 @@ final class RecordedMusic: PassportMusic {
         #expect(home.incomingRequests.count == before - 1)
     }
 
-    // MARK: Delete Account's fresh sign-in (owner, 2026-12-09: the code alert could not be answered)
+    // MARK: Delete Account's fresh sign-in
 
     /// Signed in by a code.
     private func emailHome(code: String = "123456") -> PassportHomeModel {

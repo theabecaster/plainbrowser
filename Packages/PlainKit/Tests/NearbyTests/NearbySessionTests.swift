@@ -289,7 +289,7 @@ import Testing
         #expect(!radio.calls.contains { if case .advertise(_?) = $0 { true } else { false } })
     }
 
-    // MARK: Never "Looking…" forever (the owner's test, 2026-12-07)
+    // MARK: Never "Looking…" forever
 
     @Test func nobodyFoundSaysSoAfterAWhileAndClearsWhenSomeoneComes() async {
         let ana = await server.add(name: "Ana", handle: "ana")

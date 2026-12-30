@@ -35,7 +35,7 @@ import UIKit
         return nil
     }
 
-    // MARK: New Message (owner, 2026-12-06)
+    // MARK: New Message
 
     @Test func onePersonOpensAtOnce() {
         var picking = PeoplePicking(mode: .new, allowsGroups: true)
@@ -115,7 +115,7 @@ import UIKit
         #expect(picking.tap(leo) == .refused)
     }
 
-    // MARK: The setup's words (review N4)
+    // MARK: The setup's words
 
     @Test func everySetupStateHasItsWords() {
         for setup in [ChatSetup.publishing, .waitingForKey, .keyMissing, .tooManyDevices] {
@@ -136,7 +136,7 @@ import UIKit
         #expect(MessagesFixtureModel(.standard).setup == nil)
     }
 
-    // MARK: Read-only chats (review N11)
+    // MARK: Read-only chats
 
     /// A saved draft can't hide the reason.
     @Test func aReadOnlyComposerTakesNoDraftAndNeverSends() {
@@ -170,7 +170,7 @@ import UIKit
         #expect(controller.composer.text.isEmpty)
     }
 
-    // MARK: The way to a held key change (review N6)
+    // MARK: The way to a held key change
 
     /// The footer is the way to the key change row.
     @Test func aHeldMessageSaysReview() {

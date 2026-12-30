@@ -740,7 +740,7 @@ import Testing
         #expect(HapticClock.offset([]) == nil)
     }
 
-    // MARK: Envelopes (owner, 2026-12-05: haptics follow the sound's fades)
+    // MARK: Envelopes
 
     @Test func envelopesFollowTheSoundsCurve() {
         let rise = HapticEnvelope(from: 0, to: 1, startHost: 10, length: FixedChoices.soundtrackFadeIn)
@@ -777,7 +777,7 @@ import Testing
         #expect(driver.advance(FixedChoices.soundtrackOtherAudioFade) == [.stopPlayer, .stopEngine])
     }
 
-    // MARK: Timing (owner, 2026-12-05: in time with the music)
+    // MARK: Timing
 
     @Test func aTouchIsScheduledWhenItsSoundLeavesTheSpeaker() {
         let line = timeline(latency: 0.17)

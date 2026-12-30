@@ -145,7 +145,7 @@ import Testing
         #expect(engine.blockedIDs == [message.sender.accountID] && model.blocked)
     }
 
-    // MARK: Reactions and group members (App Review 1.2, ugc-report-block)
+    // MARK: Reactions and group members
 
     /// The group "Saturday hike": Eli's "Count me in", with Dario's ❤️ on it.
     private func hike(_ engine: FakeEngine) async throws -> (group: String, message: MessageItem, dario: Friend) {
@@ -285,7 +285,7 @@ import Testing
     }
 
     #if os(iOS)
-    // MARK: Notifications (review M30)
+    // MARK: Notifications
 
     /// Never "On"; Turn On asks.
     @Test func notificationsNotAskedSayNotSetUpAndAsk() async throws {

@@ -186,7 +186,7 @@ import Testing
         #expect(r.replyToMe && !r.mentionsMe && r.sound)
     }
 
-    // MARK: Group mentions (docs/research/group-mentions-design.md)
+    // MARK: Group mentions
 
     static func ranged(_ t: String, _ ranges: [(ID16, Int, Int)]) -> String {
         let list = ranges.map { #"{"a":"\#($0.0.uuidString)","s":\#($0.1),"l":\#($0.2)}"# }.joined(separator: ",")

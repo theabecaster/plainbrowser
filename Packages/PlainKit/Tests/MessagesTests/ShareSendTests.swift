@@ -177,7 +177,7 @@ import Testing
         await w.stop()
     }
 
-    // MARK: A post's card (docs/research/post-previews.md)
+    // MARK: A post's card
 
     static let post = URL(string: "https://www.instagram.com/reel/C0ffee/")!
     static let postCard = MessageCard(

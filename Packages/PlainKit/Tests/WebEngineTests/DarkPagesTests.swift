@@ -1165,7 +1165,7 @@ struct DarkPagesTests {
         try await waitUntil("regular still darkened") { regular.darkPages == .converted }
     }
 
-    // MARK: Off by default (docs/research/dark-pages-optin.md)
+    // MARK: Off by default
 
     @Test func offByDefaultAPageThatCouldUseItIsOnlyReported() async throws {
         let store = InMemoryPageAppearanceStore()

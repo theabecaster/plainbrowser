@@ -72,7 +72,7 @@ struct AddressPillMessagesTests {
         #expect(wide.messagesButton?.alpha == 1)
     }
 
-    // MARK: Site Comments beside it (owner, 2026-12-07, build 2612070846)
+    // MARK: Site Comments beside it
 
     /// So the pill is in a window and its changes take the animated path (the model values the
     /// assertions read are set at once there too).

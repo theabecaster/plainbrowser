@@ -220,7 +220,7 @@ import Testing
             return nil
         }
 
-        // MARK: Server mutations (matching server rules in docs/research/comment-mentions-design.md)
+        // MARK: Server mutations
 
         func applyPost(
             _ comment: SiteComment, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, account: String?

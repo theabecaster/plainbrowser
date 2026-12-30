@@ -108,8 +108,7 @@ import UIKit
         #expect(cell.layout?.bubble == nil ? !shape.hasPlate : shape.hasPlate)
     }
 
-    // MARK: Countdowns (owner, 2026-12-15: "when i hold a message with a countdown the countdown
-    // text acts weird and disappears")
+    // MARK: Countdowns
 
     private func countdown(_ phase: ChatCountdown.Phase = .running, mine: Bool, answers: [ChatCountdown.Answer] = []) -> ChatCountdown {
         let start = Date().addingTimeInterval(-60)

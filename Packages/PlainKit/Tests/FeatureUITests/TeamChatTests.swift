@@ -813,7 +813,7 @@ import Testing
         #expect(TeamDeviceFacts.deviceClass(width: 744, isPad: true) == "tablet")
     }
 
-    // MARK: Device details on request (docs/research/team-assistant-next.md §2)
+    // MARK: Device details on request
 
     func makeWithAI(_ recorder: Recorder) async -> TeamChat {
         recorder.provider = "openai"

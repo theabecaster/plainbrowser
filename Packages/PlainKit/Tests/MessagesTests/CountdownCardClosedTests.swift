@@ -682,7 +682,7 @@ import Testing
         #expect(env.activityKit.liveSnapshot().first?.drawn?.words != .full)
     }
 
-    // MARK: The app's write, checked again under the lock (owner's item 2)
+    // MARK: The app's write, checked again under the lock
 
     /// The person switches to Never after the pass read When Unlocked.
     @Test func plainsWriteChecksTheSettingAgainUnderTheLock() async throws {
@@ -697,7 +697,7 @@ import Testing
         #expect(r?.face == nil && r?.label == nil)
     }
 
-    // MARK: Reminders under Never (owner's item 4)
+    // MARK: Reminders under Never
 
     @Test func remindersUnderNeverAreNeutral() {
         let fold = CountdownEffectsCoreTests.fold(isGroup: true)
@@ -729,7 +729,7 @@ import Testing
         #expect(after.title == CountdownWords.countdown)
     }
 
-    // MARK: Owed photos (owner's item 3)
+    // MARK: Owed photos
 
     /// Its photo stays and is owed.
     @Test func anUnlistableFolderIsNeverPruned() throws {

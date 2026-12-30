@@ -76,7 +76,7 @@ import Testing
         #expect(BonjourNearbyTransport.evictee(standings) == "fake2")
     }
 
-    // MARK: The owner's test, 2026-12-07: Local Network asked for the first time
+    // MARK: Local Network asked for the first time
 
     func until(_ seconds: Double = 2, _ condition: () -> Bool) async {
         let end = Date().addingTimeInterval(seconds)

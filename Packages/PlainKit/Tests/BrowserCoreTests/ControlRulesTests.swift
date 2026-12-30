@@ -1016,7 +1016,7 @@ import Testing
         #expect(rules.tabsSlotIsGrabber && rules.barGrabber == .shown && rules.tabsButton == .hidden)
     }
 
-    // MARK: The phone bar's grabber (owner, 2026-12-11)
+    // MARK: The phone bar's grabber
 
     @Test func thePhoneBarDrawsTheTabsSlotAsTheGrabberOnEveryPage() {
         for condition: PageCondition in [.loading, .loaded, .failed, .crashed, .awaitingResubmit] {
@@ -1106,7 +1106,7 @@ import Testing
         #expect(ControlRules(empty.phone).offersNewTabCard, "the empty tab is last: the card is past it")
     }
 
-    // MARK: Forward in the phone bar (docs/research/phone-bar.md)
+    // MARK: Forward in the phone bar
 
     @Test func forwardJoinsThePhoneBarOnlyWithSomewhereForward() {
         var state = Self.bars(Self.page()).phone

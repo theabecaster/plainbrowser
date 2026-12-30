@@ -284,7 +284,7 @@ import Testing
         #expect(rules.phase == .idle)
     }
 
-    // MARK: Always recoverable (owner's Duo, 2026-12-05)
+    // MARK: Always recoverable
 
     /// The session goes inactive, Plain resigns and goes to the background. The unlock brings the
     /// run back, with or without the system's resumption notice.

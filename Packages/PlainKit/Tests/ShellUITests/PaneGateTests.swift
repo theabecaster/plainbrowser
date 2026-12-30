@@ -1782,7 +1782,7 @@ import WebEngine
         #expect(browser.currentTab === child2)
     }
 
-    // MARK: Ordinary links (owner, 2026-12-26)
+    // MARK: Ordinary links
 
     /// Not the page its viewer went on to.
     @Test func aCardTappedAgainShowsItsPostNotThePageFollowedFromIt() async throws {

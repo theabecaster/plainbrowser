@@ -126,7 +126,7 @@ import UserNotifications
         #expect(starts == 1)
     }
 
-    // MARK: The badge at Sign Out (iPhone 14 Pro, 2026-12-08: badge 1 stayed after Sign Out)
+    // MARK: The badge at Sign Out
 
     final class FakeBadgeCenter: BadgeCenter {
         var calls: [String] = []

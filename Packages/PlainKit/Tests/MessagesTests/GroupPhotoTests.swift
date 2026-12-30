@@ -687,7 +687,7 @@ import Testing
         await stop(ana, ben, ben2)
     }
 
-    // MARK: The final review's cases (2026-12-09), one test for each numbered finding
+    // MARK: One fault each
 
     private func made(_ seed: UInt8, expires: UInt64? = nil) throws -> (ref: AttachmentRef, hash: Bytes32) {
         let hash = Crypto.sha256(Data([seed]))
@@ -996,7 +996,7 @@ import Testing
         await stop(ana, ben, cy)
     }
 
-    // MARK: The last review round's cases
+    // MARK: More faults, one each
 
     /// The greater one stands on every phone, whichever came first.
     @Test func final_neon2_twoNamesAtOneOrderEndTheSameEverywhere() async throws {
@@ -1039,8 +1039,6 @@ import Testing
         #expect(await title(cy, group) == "Zebra")
         await stop(ana, ben, cy)
     }
-
-    // MARK: Final review 3
 
     /// A group's id is chosen by whoever creates it, so it may be a friend's account id: people's
     /// and groups' photos never share a key.
@@ -1137,7 +1135,7 @@ import Testing
         await stop(ana, ben, cy)
     }
 
-    // MARK: Final review 4: no asks; nothing left when a fetch ends after a delete
+    // MARK: No asks; nothing left when a fetch ends after a delete
 
     private func queuedWords(_ d: TestDevice) async throws -> Int {
         let store = try #require(await d.engine.store)
@@ -1247,7 +1245,7 @@ import Testing
         await stop(ana, ben)
     }
 
-    // MARK: Final review 5: one list of what a group's name and photo leave, one place that removes it
+    // MARK: One list of what a group's name and photo leave, one place that removes it
 
     /// They carry the photo's key and the name.
     @Test func final5_beingOutOfTheGroupRemovesItsQueuedWordsAndTheirFile() async throws {
@@ -1351,7 +1349,7 @@ import Testing
         await stop(ana, ben, cy)
     }
 
-    // MARK: Final review 6: what waits is not touched; an own photo that lost leaves no file
+    // MARK: What waits is not touched; an own photo that lost leaves no file
 
     /// As `holdEnvelope` writes it.
     private func hold(_ d: TestDevice, _ conversation: String, seq: Int64, queue: Int64) async throws {
@@ -1513,7 +1511,7 @@ import Testing
         await stop(ana, ben)
     }
 
-    // MARK: Final review 8: the sweep decides and removes in one store write
+    // MARK: The sweep decides and removes in one store write
 
     /// The fetch stores its row between the sweep's read and its removal. The sweep's last check
     /// and its removal are one store write, behind the fetch's, so the file stays.

@@ -1297,7 +1297,7 @@ import Testing
         await stop(ana, ben1, ben2)
     }
 
-    // MARK: History completeness (review round 2, package 3)
+    // MARK: History completeness
 
     /// The server removed her keys, so her records can never be checked: a new phone skips them and
     /// reads on.
@@ -1399,7 +1399,7 @@ import Testing
         await stop(ana, ben)
     }
 
-    // MARK: Convergence (owner, 2026-12-05)
+    // MARK: Convergence
 
     /// Three phones of Ana and her friend Ben; one phone goes offline and comes back, one is added
     /// midway and one reinstalled midway. Every phone ends with the same transcript, in the
@@ -1713,7 +1713,7 @@ import Testing
         await stop(ana1, ana2, ana3, ana4, benNew)
     }
 
-    // MARK: The same on every device (review round 2, package 5)
+    // MARK: The same on every device
 
     private func name(_ d: TestDevice, of account: String) async -> String? {
         guard let id = ID16(uuidString: account) else { return nil }
@@ -2385,7 +2385,7 @@ import Testing
         await stop(ana1)
     }
 
-    // MARK: Delete for me (MS-212)
+    // MARK: Delete for me
 
     private func logHolds(_ words: String, of name: String, keys: AccountData.Keys) async -> Bool {
         (await server.history[name] ?? []).contains { r in

@@ -239,7 +239,7 @@ import Testing
         #expect(!ControlRules(state).siteComments(hostKey: "nytimes.com"))
     }
 
-    // MARK: The pill's glyph (owner, 2026-12-07, build 2612070846)
+    // MARK: The pill's glyph
 
     static func commentablePage() -> ChromeState {
         var state = ChromeState()

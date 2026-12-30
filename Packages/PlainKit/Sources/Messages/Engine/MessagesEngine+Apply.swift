@@ -1468,8 +1468,13 @@ extension MessagesEngine {
     /// `deleteID`: the delete's own id (`noteChatDelete`). One this phone has not seen is a new
     /// delete, applied though its cutoff is the one already applied (a chat started again here,
     /// then deleted on another phone at the same point). One seen before changes nothing again.
-    nonisolated static func applyClear(_ id: Int64, server: ID16, through: UInt64, deleteID: String? = nil, in db: Database) throws -> [ForgetTarget] {
-        let fresh = try noteChatDelete(server, deleteID, through: through, in: db)
+    ///
+    /// `late`: a message of this phone has only now, by its send's answer, a `seq` that the delete
+    /// already applied covers.
+    nonisolated static func applyClear(
+        _ id: Int64, server: ID16, through: UInt64, deleteID: String? = nil, late: Bool = false, in db: Database
+    ) throws -> [ForgetTarget] {
+        let fresh = try late || noteChatDelete(server, deleteID, through: through, in: db)
         guard let row = try Row.fetchOne(db, sql: "SELECT cleared_seq, last_seq FROM conversation WHERE id = ?", arguments: [id]) else { return [] }
         let applied = UInt64(max(0, row["cleared_seq"] as Int64))
         guard applied < through || (fresh && applied == through) else { return [] }
@@ -1486,8 +1491,9 @@ extension MessagesEngine {
         try unpinCleared(id, server: server, through: through, in: db)
         try retireDeletions(server, through: through, in: db)
         // The group's name and photo given up to there go, whether or not the chat itself stays;
-        // one given after the delete stands.
-        try forgetGroupWords(id, server: server, through: through, keys: nil, in: db)
+        // one given after the delete stands. Not again for a late message: a member may have given
+        // them anew since, under their old `seq`.
+        if !late { try forgetGroupWords(id, server: server, through: through, keys: nil, in: db) }
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
         try relist(id, in: db)
         try clearKeyNotices(id, through: Int64(through), in: db)

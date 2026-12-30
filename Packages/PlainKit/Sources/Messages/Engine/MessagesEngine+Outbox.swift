@@ -576,6 +576,8 @@ extension MessagesEngine {
         case stop
         /// The item left the outbox while it was being sealed: nothing was posted.
         case gone
+        /// A message unsent on its way that the server does not have: it goes (`dropUnsent`).
+        case unsent
         /// The sealed bundle could not be stored: nothing was posted, the item stays as it was.
         case notStored
         /// A countdown action waits for sampled server time, an earlier barrier, or a retry after a
@@ -658,6 +660,7 @@ extension MessagesEngine {
                 // Changed while sealed (a card's picture ref arrived): nothing was posted, and the
                 // loop reads it again at once.
                 case .gone, .changed: return .gone
+                case .unsent: return .unsent
                 case .failed: return .notStored
                 }
             }
@@ -674,6 +677,7 @@ extension MessagesEngine {
                 guard s.live, s.token == token else { return .stop }
                 if case .noLocalToken = error { return .stop }
                 if error.isUnknownOutcome { return .retry(after: nil) }
+                if Self.untakenCodes.contains(error.code ?? ""), await isUnsent(item) { return .unsent }
                 let wire = error.wire
                 switch error.code ?? "" {
                 case "membership_stale":
@@ -762,13 +766,51 @@ extension MessagesEngine {
         return .retry(after: nil)
     }
 
-    enum StoredBundle: Sendable { case stored, gone, changed, failed }
+    /// Refusals the outbox would send again after, and that prove the server never took this client
+    /// id: it looks for an earlier send first (messages-api.md §5), and one ahead of its clock now
+    /// was so at every try before.
+    private static let untakenCodes: Set<String> = [
+        "membership_stale", "devices_changed", "prekey_stale", "not_found", "request_pending", "rate_limited", "clock_ahead",
+    ]
+
+    private func isUnsent(_ item: OutboxItem) async -> Bool {
+        guard item.kind == .message, let store else { return false }
+        return (try? await store.read { db in try Self.isUnsent(item, in: db) }) ?? false
+    }
+
+    private nonisolated static func isUnsent(_ item: OutboxItem, in db: Database) throws -> Bool {
+        guard item.kind == .message, let message = item.messageID, let client = item.messageClient else { return false }
+        return try db.int(
+            "SELECT 1 FROM message WHERE id = ? AND client_id = ? AND state = ?", [message, client, StoredMessageState.unsent.rawValue]
+        ) != nil
+    }
+
+    /// A message unsent on its way that the server does not have: its words never go. Its client id
+    /// stays in `replay`, as `performUnsend` keeps it. A message with its `seq` stays: `item` is
+    /// then a copy for someone it left out.
+    private nonisolated static func dropUnsent(_ item: OutboxItem, in db: Database) throws {
+        guard let message = item.messageID, try isUnsent(item, in: db) else { return }
+        try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+        guard try db.int("SELECT 1 FROM message WHERE id = ? AND seq IS NULL", [message]) != nil else { return }
+        try db.execute(
+            sql: """
+                INSERT OR IGNORE INTO replay (sender_account, sender_device, client_id, sent_at)
+                SELECT account_id, device_id, ?, ? FROM account WHERE id = 1
+                """,
+            arguments: [item.clientID.bytes, Int64(item.createdAt)]
+        )
+        try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [message])
+        try relist(item.conversationRow, in: db)
+    }
+
+    enum StoredBundle: Sendable { case stored, gone, changed, unsent, failed }
 
     /// `.gone` when the item is no longer in the outbox, `.changed` when it is still ready but
-    /// holds other content than it was sealed from.
+    /// holds other content than it was sealed from, `.unsent` when its message was unsent meanwhile.
     private func storeBundle(_ item: OutboxItem, _ data: Data) async -> StoredBundle {
         guard let store else { return .gone }
         let stored = await store.attempt("messages.storeBundle") { db -> StoredBundle in
+            if try Self.isUnsent(item, in: db) { return .unsent }
             // Content that changed during the seal is never sealed from the old: it is read again.
             try db.execute(
                 sql: "UPDATE outbox SET bundle = ?, state = 2 WHERE (state = 2 OR (state = 1 AND (? IS NULL OR content = ?))) AND \(OutboxItem.row)",
@@ -795,14 +837,18 @@ extension MessagesEngine {
         let needsProof = acceptNeedsProof()
         let ownAccount = own?.account
         let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false)
+        var cleared = [ForgetTarget]()
         switch outcome {
         case .sent(let seq, let serverAt, let excluded):
             // 0: an `id_reused` answer, which does not say when the server took it.
             let known = serverAt != 0
             let at = known ? serverAt : now
+            let keys = item.kind == .message ? accountDataKeys() : nil
             // Marked sent only with everything that follows from the answer, in one transaction.
-            guard let removedEdit = await store.attempt("messages.settleSent", { db -> ID16? in
+            guard let settled = await store.attempt("messages.settleSent", { db -> (removedEdit: ID16?, cleared: [ForgetTarget], chatGone: Bool) in
                 var removedLinkClient: ID16?
+                // Set when another device deleted the chat with this message in it.
+                var clearedThrough: UInt64?
                 let message = try item.message(in: db)
                 if let message, item.kind == .message {
                     if item.content.audience == .account, let to = item.content.toAccount.flatMap(ID16.init(uuidString:)) {
@@ -910,7 +956,11 @@ extension MessagesEngine {
                     )
                     try Self.bumpConversation(item.conversationRow, seq: seq, unread: false, in: db)
                     try Self.keepSentAttachments(message: message, in: db)
-                    // Unsent while it was on its way: the unsend follows it now.
+                    if let through = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [item.conversationRow]), Int64(seq) <= through {
+                        clearedThrough = UInt64(through)
+                    }
+                    // Unsent while it was on its way: the unsend follows it now, under no message
+                    // when that one goes with its deleted chat below.
                     if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ?", [message, StoredMessageState.unsent.rawValue]) != nil {
                         var content = OutboxContent(
                             body: BodyEncoder.unsend(target: item.clientID, targetSeq: seq), envelopeClass: EnvelopeClass.control.rawValue,
@@ -920,7 +970,7 @@ extension MessagesEngine {
                         content.countdownChange = item.content.countdownStart.map { .init(key: $0.key, unsend: true) }
                         try Self.enqueue(
                             content, kind: .unsend, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: item.conversationRow,
-                            messageID: message, nowMs: now, in: db
+                            messageID: clearedThrough == nil ? message : nil, nowMs: now, in: db
                         )
                     }
                 }
@@ -952,9 +1002,17 @@ extension MessagesEngine {
                         arguments: [item.clientID.bytes, state, Int64(now), known ? Int64(serverAt) : nil]
                     )
                 }
-                return removedLinkClient
+                guard let clearedThrough else { return (removedLinkClient, [], false) }
+                let cleared = try Self.applyClear(item.conversationRow, server: item.conversation, through: clearedThrough, late: true, in: db)
+                    // Not one still on its way: it is newer than the delete and stays.
+                    .filter { $0.seq != nil }
+                try Self.noteForget(cleared, keys: keys, in: db)
+                let state = try db.int("SELECT state FROM conversation WHERE id = ?", [item.conversationRow])
+                return (removedLinkClient, cleared, state == StoredConversationState.deleted.rawValue)
             }) else { return false }
-            if let removed = removedEdit {
+            cleared = settled.cleared
+            if settled.chatGone { dropUnsavedDraft(conversationID: item.conversation.uuidString, through: .max) }
+            if let removed = settled.removedEdit {
                 emit(.messagesCommitted(
                     conversationIDs: [item.conversation.uuidString],
                     removedMessages: Self.removedMessageUUIDs([item.conversation: [removed]])
@@ -1002,6 +1060,7 @@ extension MessagesEngine {
             }
         case .waitForKey(let excluded):
             guard await store.attempt("messages.waitForKey", { db -> Void in
+                try Self.dropUnsent(item, in: db)
                 try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                 if let actionLc = item.countdownActionLc {
                     try CountdownActionStore.resetActionInFlightToQueued(
@@ -1020,6 +1079,8 @@ extension MessagesEngine {
             // goes again now.
             let acceptedMeanwhile = acceptsWhileSending.remove(item.conversation) != nil
             guard await store.attempt("messages.waitForAccept", { db -> Void in
+                // Held, it would go when the accept comes.
+                try Self.dropUnsent(item, in: db)
                 if let actionLc = item.countdownActionLc {
                     try CountdownActionStore.resetActionInFlightToQueued(
                         accountTag: accountTag,
@@ -1067,6 +1128,8 @@ extension MessagesEngine {
             } else {
                 guard await markFailed(item, error: why) else { return false }
             }
+        case .unsent:
+            guard await store.attempt("messages.dropUnsent", { db -> Void in try Self.dropUnsent(item, in: db) }) != nil else { return false }
         case .notStored:
             if let actionLc = item.countdownActionLc {
                 let reset = await resetCountdownActionInFlight(item, actionLc: actionLc)
@@ -1084,6 +1147,7 @@ extension MessagesEngine {
             }
             changed = false
         }
+        if !cleared.isEmpty { await finishLateClear(cleared, conversation: item.conversation) }
         if changed {
             await publishAll()
             emit(.messagesChanged(conversationID: item.conversation.uuidString))
@@ -1092,6 +1156,18 @@ extension MessagesEngine {
             notifyCountdownDrained()
         }
         return true
+    }
+
+    /// What follows the transaction that removed a message with its deleted chat.
+    private func finishLateClear(_ cleared: [ForgetTarget], conversation: ID16) async {
+        emit(.messagesCommitted(
+            conversationIDs: [conversation.uuidString], removedMessages: Self.removedMessageUUIDs([conversation: cleared.map(\.client)])
+        ))
+        notifyCountdownDeleteConversation()
+        Task { await self.flushHistory() }
+        await sweepAttachmentFiles()
+        // The App Group holds only what the store names now.
+        await writeTrustSnapshotIfNeeded(force: true)
     }
 
     /// A failure the next connect tries again by itself (`requeueUnanswered`): not final.
@@ -1202,12 +1278,7 @@ extension MessagesEngine {
                 // Unsent while it was on its way, and refused: nothing is left to keep. With no
                 // answer the server may hold it: the bundle stays, goes again on the next connect
                 // (`requeueUnanswered`), and the unsend follows its `seq`.
-                if error != "no_answer",
-                   try db.int("SELECT 1 FROM message WHERE id = ? AND state = ? AND seq IS NULL", [message, StoredMessageState.unsent.rawValue]) != nil {
-                    try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
-                    try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [message])
-                    try Self.relist(item.conversationRow, in: db)
-                }
+                if error != "no_answer" { try Self.dropUnsent(item, in: db) }
             }
         } != nil
     }

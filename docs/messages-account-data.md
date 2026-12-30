@@ -86,7 +86,8 @@ change whose candidate key matches.
 record's `cleared` and the deleting phone's `sync` message. Both run the same step: when
 `through_seq` is above the conversation's `cleared_seq`, the messages through it go, and the chat
 leaves the list when nothing past them is left (`last_seq <= cleared_seq`) and no message of this
-device is still on its way there. Whichever comes first, the other then changes nothing; a new
+device is still on its way there. A message on its way whose answer gives it a `seq` at or below
+`cleared_seq` goes then, by the same step (storage S6.15). Whichever comes first, the other then changes nothing; a new
 phone gets the same from the record. The delete's id (`delete_id` in the sync, `cleared_by` in the
 record) tells a device that the two are one delete: the Plain Team help log on it is erased once
 per delete, never twice for one, and two deletes with the same cutoff stay two (review r28,

@@ -992,13 +992,17 @@ Accepted limits:
   was deleted) the answer changes nothing (R3). Only an outbox item of kind `message` ever sets
   a message's `seq`, `sort_key` or delivery state. An item whose `content` was emptied (its
   target was unsent while it was `sealed`, S6.6) cannot be resealed: on an answer that would
-  reseal it, it is deleted. A message in state 4 keeps it in every row
+  reseal it or hold it, it is deleted, and so is its message row while that has no `seq` (nobody
+  has it; its key stays, R4). The same holds for `rate_limited` and `clock_ahead`, which would send
+  the same bytes later: all of these prove the server never took the id (messages-api.md §5 looks
+  for an earlier send first). No answer proves nothing: the same bytes go again, then the unsend.
+  A message in state 4 keeps it in every row
   below: where the table says failed or sent, an unsent message only loses its outbox row, and
   it has no Retry (I4). Every outcome below runs in one transaction.
 
   | Answer | Kind `message` | Kinds `edit`, `reaction`, `unsend`, `receipt`, `control` |
   |---|---|---|
-  | accepted, with `seq` | `seq` and `sort_key` set when unset, `message.state` sent unless 4; outbox row deleted; outgoing attachments `sent` and installed (S12.4). When the answer's `seq` is at or below `cleared_seq`, the message row is deleted instead (R4's gate) | an edit or reaction is **not** applied by the answer: the answer only proves acceptance, and answers do not arrive in `seq` order. The outbox row becomes `accepted` (state 5) and stays, only as the pending drawing, until its own envelope is ingested from the queue (S6.18); other kinds: outbox row deleted |
+  | accepted, with `seq` | `seq` and `sort_key` set when unset, `message.state` sent unless 4; outbox row deleted; outgoing attachments `sent` and installed (S12.4). When the answer's `seq` is at or below `cleared_seq`, the message goes instead (R4's gate) as the delete would have taken it, and the chat too when nothing past the delete is left; the unsend of one in state 4 is still queued, without a message row | an edit or reaction is **not** applied by the answer: the answer only proves acceptance, and answers do not arrive in `seq` order. The outbox row becomes `accepted` (state 5) and stays, only as the pending drawing, until its own envelope is ingested from the queue (S6.18); other kinds: outbox row deleted |
   | `id_reused` (D7, D13) | as accepted, with the answer's `seq`: a bundle from this device with this id is committed. It cannot happen in an honest flow (protocol §14) and is logged | outbox row deleted |
   | stale membership, stale prekey, changed device list | back to `ready`, bundle cleared, resealed at once | same |
   | definitive refusal (blocked, not a member, too large) | outbox `failed`; message failed ("Not Delivered", Retry) | outbox row deleted. A refused edit or reaction changed nothing durable, so nothing is reverted; the pending drawing goes. An unsend stays erased on this device and the UI says it could not be unsent for everyone (string: D11) |
@@ -1312,8 +1316,8 @@ and the session token are this-device-only Keychain items.
     envelope went with the old queue: the pending drawing goes, the effect may be missing on this
     phone, and it is never sent again; limit L4); deletes
     every other outbox item; for one of kind `message`, its message is marked failed ("Not
-    Delivered", Retry with a new client id), except a message already unsent, which stays in
-    state 4 with no Retry (I4). An item of another kind (an edit, reaction, unsend, receipt or
+    Delivered", Retry with a new client id), except a message already unsent, which goes
+    with its item: its words are never sealed again (S6.15). An item of another kind (an edit, reaction, unsend, receipt or
     control not yet answered) is dropped and changes nothing stored: its target keeps its
     state, and the pending drawing goes. Why not resend them: the old bundles are signed by the old device key,
     and the server's duplicate key includes the sender device. Accepted limit: if such a message

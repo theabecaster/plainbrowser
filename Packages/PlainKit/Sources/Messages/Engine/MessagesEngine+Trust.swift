@@ -438,12 +438,12 @@ extension MessagesEngine {
     }
 
     /// For a row that must not be decided without the pins: a fetch that failed for a reason that
-    /// may pass throws, so the row is tried again. An account the server refuses stays without a
-    /// pin.
+    /// may pass, or a stored pin that cannot be read now, throws, so the row is tried again. An
+    /// account the server refuses stays without a pin.
     func requirePins(_ accounts: some Sequence<ID16>) async throws(APIError) {
         var missing: [ID16] = []
-        for account in Set(accounts).sorted() where await pin(of: account) == nil {
-            missing.append(account)
+        for account in Set(accounts).sorted() {
+            do { if try await storedPin(of: account) == nil { missing.append(account) } } catch { throw .notStored }
         }
         try await readLists(of: missing)
     }

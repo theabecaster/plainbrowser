@@ -4,8 +4,13 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
+extension MessagesEngine {
+    /// As after a relaunch: every pin is read from the store again.
+    fileprivate func forgetPinsForTest() { scope?.trust = TrustCache() }
+}
+
 /// Whose key signs a commit row (messages-protocol.md §10 rules 1, 2 and 4): the actor's list is
-/// asked for when it is missing, and the pin of the moment counts.
+/// asked for when it is missing, the pin of the moment counts, and what cannot be read now waits.
 @Suite(.serialized, .timeLimit(.minutes(3))) struct CommitRowTrustTests {
     /// A group Ben made with Ana. Ben is closed, his queue empty.
     private struct Group {
@@ -147,5 +152,26 @@ import Testing
         await ana2.engine.setActive(false)
         await ana2.probe.stop()
         await g.pair.stop()
+    }
+
+    // MARK: A store that cannot be read
+
+    /// Ana's pin is stored and cannot be read now, and the server refuses her list: Ben's new group
+    /// comes once the store reads again.
+    @Test func aNewGroupWaitsForAPinTheStoreCannotRead() async throws {
+        let pair = try await Pair.make()
+        try await pair.ben.engine.closeForTest()
+        #expect(await pair.ben.engine.drainQueue())
+        let id = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID])
+        let group = try #require(ID16(uuidString: id)), ana = try await own(pair.ana).account
+        await pair.server.refuse("GET /v1/accounts/\(ana.uuidString)/devices", times: 1000, status: 404, code: "not_found")
+        let store = try #require(await pair.ben.engine.store)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE contact_list RENAME TO away") }
+        await pair.ben.engine.forgetPinsForTest()
+        #expect(await pair.ben.engine.drainQueue() == false)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE away RENAME TO contact_list") }
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(await pair.ben.engine.chain(of: group)?.receiveState.version == 1)
+        await pair.stop()
     }
 }

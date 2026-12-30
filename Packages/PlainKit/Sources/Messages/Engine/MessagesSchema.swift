@@ -422,8 +422,7 @@ CREATE TRIGGER trust_conversation_ad AFTER DELETE ON conversation BEGIN
 END;
 """
 
-    /// Lookup indexes for unresolved replies, conversation and `seq`, `client_id`, reactions and
-    /// card URLs (migration `perf_message_indexes`).
+    /// For unresolved replies, conversation and `seq`, `client_id`, reactions and card URLs.
     static let perfMessageIndexes = """
 CREATE INDEX IF NOT EXISTS message_on_unresolved_reply ON message(conversation_id, reply_to_author_id, reply_to_client_id) WHERE reply_to_id IS NULL AND reply_to_client_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS message_on_conversation_author_seq ON message(conversation_id, author_id, seq);

@@ -1,11 +1,9 @@
 import Foundation
 
-// The catch-up a mention row's tap waits for.
 extension MessagesEngine {
-    /// Reads what the server has now: the queue to its head (the card itself, an unsend, a block
-    /// row), the block list, the settings record (Hide Media) and the history log (hidden marks).
-    /// Each is a pass that began after the tap and ended in full: false when this device has no
-    /// session, or any failed or stopped short (the tap then opens the chat).
+    /// Reads what the server has now: the queue to its head, the block list, the settings record
+    /// (Hide Media) and the history log (hidden marks). False when there is no session, or any pass
+    /// failed or stopped short (the tap then opens the chat).
     func commentMentionCatchUp() async -> Bool {
         await boot()
         return await withSession(orElse: false) {

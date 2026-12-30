@@ -11,11 +11,10 @@ struct UploadProgress: Sendable {
         case done
     }
 
-    /// Where each item begins, and how much of the message's bar it has.
     private var starts: [Double] = []
     private var shares: [Double] = []
 
-    /// - Parameter sizes: each item's bytes, in the order they go.
+    /// - Parameter sizes: bytes, in the order the items go.
     init(sizes: [Int64]) {
         let total = Double(sizes.reduce(0) { $0 + max(0, $1) })
         let least = min(FixedChoices.messagesItemLeastShare, 1 / Double(max(1, sizes.count)))
@@ -30,7 +29,7 @@ struct UploadProgress: Sendable {
         }
     }
 
-    /// The share of an item's way that making it smaller takes. A file goes as it is.
+    /// A file goes as it is.
     static func preparingShare(_ kind: StoredAttachmentKind) -> Double {
         switch kind {
         case .video: FixedChoices.messagesVideoPreparingShare
@@ -39,13 +38,13 @@ struct UploadProgress: Sendable {
         }
     }
 
-    /// The message's fraction with item `index` at `step`, every item before it done.
+    /// Every item before `index` is done.
     func fraction(item index: Int, kind: StoredAttachmentKind, _ step: Step) -> Double {
         guard starts.indices.contains(index) else { return 0 }
         return starts[index] + shares[index] * Self.within(kind, step)
     }
 
-    /// An item's own way, 0 to 1. One already prepared (a retry) starts after that part.
+    /// 0 to 1. One already prepared (a retry) starts after that part.
     static func within(_ kind: StoredAttachmentKind, _ step: Step) -> Double {
         let preparing = preparingShare(kind)
         let sealed = preparing + (1 - preparing) * FixedChoices.messagesSealingShare

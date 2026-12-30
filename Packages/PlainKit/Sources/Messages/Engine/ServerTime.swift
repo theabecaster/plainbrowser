@@ -3,12 +3,10 @@ import Foundation
 import MessagesCore
 
 /// Server time on this phone, for countdowns: every response's `Date` header is a sample on the
-/// continuous clock (`ServerClock`). One per process; the app, the NSE and the Share extension each
-/// learn their own.
+/// continuous clock (`ServerClock`). One per process.
 ///
-/// Countdown effects read `sampledNowMs(wallMs:)` and `serverMinusWallMs(wallMs:)`: nil before the
-/// first sample of this boot session (never the wall clock), never going back within one boot
-/// session, reset when it changes.
+/// `sampledNowMs` and `serverMinusWallMs` are nil before the first sample of this boot session
+/// (never the wall clock) and never go back within one.
 public final class ServerTime: @unchecked Sendable {
     private struct SampleState {
         var serverMs: UInt64
@@ -31,8 +29,7 @@ public final class ServerTime: @unchecked Sendable {
     /// The continuous clock, ns: it runs through sleep and never jumps with the wall clock.
     public static var continuousNs: UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC) }
 
-    /// Kernel boot time in whole seconds (`sysctl kern.boottime`): the same across process crashes,
-    /// new after a reboot.
+    /// Whole seconds: the same across process crashes, new after a reboot.
     public static let kernelBootSession: Int64 = {
         var tv = timeval()
         var size = MemoryLayout<timeval>.size
@@ -41,7 +38,6 @@ public final class ServerTime: @unchecked Sendable {
         return Int64(max(0, tv.tv_sec))
     }()
 
-    /// Legacy boot session helper as unsigned seconds.
     static let boot: UInt64 = UInt64(max(0, kernelBootSession))
 
     public init(
@@ -52,7 +48,7 @@ public final class ServerTime: @unchecked Sendable {
         self.bootSource = bootSession
     }
 
-    /// This boot session's id (`kernelBootSession`, or a test's source).
+    /// Or a test's source.
     public var bootSession: Int64 { bootSource() }
 
     /// Called outside the internal lock on every valid sample. Register off the main thread, so the
@@ -62,8 +58,6 @@ public final class ServerTime: @unchecked Sendable {
         set { lock.withLock { onSampleHandler = newValue } }
     }
 
-    /// Adds an observer, called as `onSample` is. Register off the main thread, so the main actor
-    /// never takes `ServerTime`'s lock.
     @discardableResult
     public func addSampleObserver(_ handler: @escaping @Sendable () -> Void) -> UUID {
         let id = UUID()
@@ -71,7 +65,6 @@ public final class ServerTime: @unchecked Sendable {
         return id
     }
 
-    /// Removes an observer added by `addSampleObserver(_:)`.
     public func removeSampleObserver(_ id: UUID) {
         lock.withLock { _ = sampleObservers.removeValue(forKey: id) }
     }
@@ -84,7 +77,6 @@ public final class ServerTime: @unchecked Sendable {
         observe(serverMs: ms)
     }
 
-    /// Records a server time (ms) against the continuous clock and boot session now.
     public func observe(serverMs: UInt64) {
         let nowNs = continuousSource()
         let boot = bootSource()
@@ -113,8 +105,7 @@ public final class ServerTime: @unchecked Sendable {
         }
     }
 
-    /// Server time in ms, never going back within a boot session. Nil before the first sample of
-    /// this boot session: no wall-clock fallback.
+    /// Never goes back within a boot session. Nil before its first sample: no wall-clock fallback.
     public func sampledNowMs(wallMs: UInt64 = 0) -> UInt64? {
         _ = wallMs
         let nowNs = continuousSource()
@@ -137,13 +128,13 @@ public final class ServerTime: @unchecked Sendable {
         }
     }
 
-    /// `sampledNowMs(wallMs:) - wallMs` in ms; nil before the first sample of this boot session.
+    /// Nil before the first sample of this boot session.
     public func serverMinusWallMs(wallMs: UInt64) -> Int64? {
         guard let serverNow = sampledNowMs(wallMs: wallMs) else { return nil }
         return Int64(clamping: serverNow) &- Int64(clamping: wallMs)
     }
 
-    /// Server now, ms; `wallMs` until a sample from this boot came.
+    /// `wallMs` until a sample from this boot came.
     public func now(wallMs: UInt64) -> UInt64 {
         let nowNs = continuousSource()
         let boot = UInt64(max(0, bootSource()))
@@ -151,7 +142,6 @@ public final class ServerTime: @unchecked Sendable {
         return c.now(continuousNs: nowNs, boot: boot, wallMs: wallMs)
     }
 
-    /// A server instant on this phone's wall clock.
     public func wallTime(ofServer serverMs: UInt64, wallMs: UInt64) -> UInt64 {
         let nowNs = continuousSource()
         let boot = UInt64(max(0, bootSource()))
@@ -171,7 +161,6 @@ public final class ServerTime: @unchecked Sendable {
     }
 }
 
-/// The app's `CountdownClockLike`, over `ServerTime`.
 public final class SystemCountdownClock: CountdownClockLike, Sendable {
     private let serverTime: ServerTime
     private let wallNow: @Sendable () -> UInt64

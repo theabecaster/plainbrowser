@@ -7,9 +7,8 @@ import MessagesCore
 import UniformTypeIdentifiers
 
 /// Makes a picked photo or video into what is sent (protocol §9 `media`), without its location or
-/// any other metadata: a photo downscaled to `FixedChoices.messagesPhotoMaxPixels` and written
-/// again as JPEG (PNG when it has transparency); a video compressed to H.264 MP4. Runs off the main
-/// thread and off the engine's actor (callers use a detached task): nothing here touches the store.
+/// any other metadata. Runs off the main thread and off the engine's actor (callers use a detached
+/// task).
 enum MediaPreparer {
     struct Prepared: Sendable, Equatable {
         var file: URL
@@ -17,7 +16,7 @@ enum MediaPreparer {
         var width: Int
         var height: Int
         var durationMs: UInt64?
-        /// The inline stand-in, ≤ 2,048 bytes of JPEG.
+        /// At most 2,048 bytes of JPEG.
         var thumb: Data?
         var byteSize: Int
     }
@@ -29,9 +28,9 @@ enum MediaPreparer {
         case tooLarge
     }
 
-    /// Whether an export stopped for a reason that passes, so the same file is worth another try:
-    /// iOS took the encoder away (Plain left the screen, a call), its media services restarted, or
-    /// memory was short. Anything else is the file's own fault and would fail again.
+    /// Whether an export stopped for a reason that passes: iOS took the encoder away (Plain left
+    /// the screen, a call), its media services restarted, or memory was short. Anything else is the
+    /// file's own fault and would fail again.
     static func isInterruption(_ error: any Error) -> Bool {
         let error = error as NSError
         // operationInterrupted, sessionWasInterrupted, mediaServicesWereReset, outOfMemory
@@ -45,8 +44,7 @@ enum MediaPreparer {
         try preparePhoto(source, into: directory, beforeCreateDestination: nil, afterCreateDestination: nil)
     }
 
-    /// Test seam: called right before the destination file is made (the pixels are in memory) and
-    /// right after it is finished.
+    /// Test seam: called right before the destination file is made and right after it is finished.
     static func preparePhoto(
         _ source: URL, into directory: URL,
         beforeCreateDestination: (@Sendable () -> Void)?,
@@ -59,7 +57,7 @@ enum MediaPreparer {
               let h = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, w > 0, h > 0
         else { throw Failure.unreadable }
         let longSide = min(max(w, h), FixedChoices.messagesPhotoMaxPixels)
-        // The thumbnail call applies the orientation, so the pixels are upright and need no tag.
+        // Applies the orientation, so the pixels are upright and need no tag.
         let options = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: longSide, kCGImageSourceShouldCacheImmediately: true,
@@ -89,7 +87,7 @@ enum MediaPreparer {
         )
     }
 
-    /// The protocol's inline stand-in: a tiny JPEG of at most 2,048 bytes.
+    /// At most 2,048 bytes.
     static func thumb(of image: CGImage) -> Data? {
         for side in [FixedChoices.messagesCardThumbPixels, 24, 16] {
             let scale = Double(side) / Double(max(image.width, image.height))
@@ -112,9 +110,7 @@ enum MediaPreparer {
     // MARK: Videos
 
     /// Compressed at 720p when that fits the server's 100 MiB, else once at the size and bitrate
-    /// the length leaves room for (`VideoFit`). Too large only when a finished file is, or when no
-    /// bitrate that still looks right would fit; every other failure keeps its own error.
-    /// - Parameter progress: how far the export is, 0 to 1, a few times a second.
+    /// the length leaves room for (`VideoFit`). `progress`: 0 to 1, a few times a second.
     static func prepareVideo(
         _ source: URL, into directory: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async throws -> Prepared {
@@ -224,7 +220,7 @@ enum MediaPreparer {
 
     // MARK: Files
 
-    /// A file's MIME type from its name, as the protocol writes it (lowercase `type/subtype`).
+    /// Lowercase `type/subtype`, as the protocol writes it.
     static func mimeType(forName name: String, given: String?) -> String {
         if let given, FileRef.isMIMETypeString(given.lowercased()) { return given.lowercased() }
         let ext = (name as NSString).pathExtension
@@ -232,14 +228,13 @@ enum MediaPreparer {
         return "application/octet-stream"
     }
 
-    /// A name a recipient can show and save as it is (protocol §9 `file`).
     static func fileName(_ raw: String) -> String {
         var name = MessageText.sanitized(raw).map { "/\\:\n".contains($0) ? "-" : $0 }.reduce(into: "") { $0.append($1) }
         name = name.trimmingCharacters(in: .whitespaces)
         while name.hasPrefix(".") { name.removeFirst() }
         if name.unicodeScalars.count > MessagesRules.maxFileNameScalars {
             // The extension is kept: the other phone knows by it what opens the file. One that
-            // leaves no room for a name before it does not count: the whole name is cut.
+            // leaves no room for a name before it does not count.
             let ext = (name as NSString).pathExtension
             let room = MessagesRules.maxFileNameScalars - ext.unicodeScalars.count - 1
             let end = ext.isEmpty || room < 1 ? "" : "." + ext

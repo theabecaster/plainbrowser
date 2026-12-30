@@ -3,16 +3,15 @@ import MessagesCore
 import PlainSQLite
 import Synchronization
 
-/// Identifies one `AccountSession` of one `MessagesEngine` instance.
 struct SessionKey: Sendable, Hashable {
     let engine: UUID
     let generation: UInt64
 }
 
-/// Thrown inside a `SessionStore` closure when the session's lease has been revoked.
+/// Thrown inside a `SessionStore` closure when the lease has been revoked.
 struct StoreRetired: Error {}
 
-/// Revocable gate checked inside every `SessionStore` database closure.
+/// Checked inside every `SessionStore` database closure.
 final class StoreLease: Sendable {
     private let open = Mutex(true)
 
@@ -21,7 +20,7 @@ final class StoreLease: Sendable {
     func revoke() { open.withLock { $0 = false } }
 }
 
-/// A `MessagesStore` gated by a per-session lease checked inside each database closure.
+/// Gated by a per-session lease checked inside each database closure.
 struct SessionStore: Sendable {
     let base: MessagesStore
     let lease: StoreLease
@@ -49,7 +48,7 @@ struct SessionStore: Sendable {
         }
     }
 
-    /// A write whose failure is reported (`WriteFailures`, under `site`) and then passed up.
+    /// A failure is reported (`WriteFailures`, under `site`) and then passed up.
     func write<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
         let lease = self.lease
         return try await base.write(site) { db in
@@ -58,7 +57,7 @@ struct SessionStore: Sendable {
         }
     }
 
-    /// A best-effort write: nil when it failed, and the failure is reported under `site`.
+    /// Nil when it failed; the failure is reported under `site`.
     @discardableResult
     func attempt<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> T? {
         let lease = self.lease
@@ -68,7 +67,7 @@ struct SessionStore: Sendable {
         }
     }
 
-    /// `attempt`, but a failure comes back as the error (reported under `site` as well).
+    /// The failure comes back as the error, reported under `site` as well.
     func attemptReporting<T: Sendable>(_ site: StaticString, _ body: @escaping @Sendable (Database) throws -> T) async -> Result<T, any Error> {
         let lease = self.lease
         return await base.attemptReporting(site) { db in
@@ -96,8 +95,7 @@ struct SessionStore: Sendable {
 }
 
 /// The sends in flight before their database rows commit: decides, under one lock, between a cancel
-/// on the engine actor and the commit claim inside SQLite's write transaction. One per
-/// `AccountSession`, so registering a send allocates nothing of its own.
+/// on the engine actor and the commit claim inside SQLite's write transaction.
 final class PendingAdmissions: Sendable {
     enum State: Equatable, Sendable {
         case pending
@@ -115,42 +113,40 @@ final class PendingAdmissions: Sendable {
     private struct Storage: Sendable {
         var nextToken: UInt64 = 0
         var entries: [ID16: Entry] = [:]
-        /// Delete or Undo Send that came before its send registered (the service's save task had
-        /// not reached the engine). The send that registers next under that id starts cancelled.
-        /// Kept `earlyCancelLife` at most, and `earlyCancelLimit` of them.
+        /// A Delete or Undo Send that came before its send registered: the send that registers next
+        /// under that id starts cancelled.
         var early: [ID16: (conversation: ID16, at: UInt64)] = [:]
     }
 
-    /// How long an early cancel waits for its send, ns: usually a turn or two; a minute covers a
-    /// slow boot (the send registers before it waits for boot).
+    /// ns. Usually a turn or two; a minute covers a slow boot (the send registers before it waits
+    /// for boot).
     static let earlyCancelLife: UInt64 = 60_000_000_000
     static let earlyCancelLimit = 32
 
     private let storage = Mutex(Storage())
 
-    /// Zero-allocation value handle identifying one registered admission.
     struct Handle: Sendable {
         let table: PendingAdmissions
         let client: ID16
         let conversation: ID16
         let token: UInt64
 
-        /// True only when cancellation won before commit was claimed (or the entry was retired).
+        /// The cancel won before the commit was claimed (or the entry was retired).
         var isCancelled: Bool { table.isCancelled(client, token: token) }
 
-        /// `claimCommit()` won: this admission is `.committing` or `.committed`.
+        /// This admission is `.committing` or `.committed`.
         var hasClaimedCommit: Bool { table.hasClaimedCommit(client, token: token) }
 
-        /// Called in the database transaction, just before the rows are written: `.pending` to
-        /// `.committing`. False if a cancel already won, so the transaction rolls back.
+        /// Called in the database transaction, just before the rows are written. False if a cancel
+        /// already won, so the transaction rolls back.
         func claimCommit() -> Bool { table.claimCommit(client, token: token) }
 
-        /// `.committing` to `.committed`, after the commit. Returns whether an Undo or Delete came
-        /// after `claimCommit()` (it runs through the committed-message path).
+        /// After the commit. Returns whether an Undo or Delete came after `claimCommit()` (it runs
+        /// through the committed-message path).
         @discardableResult
         func finishCommit() -> Bool { table.finishCommit(client, token: token) }
 
-        /// Removes this admission entry when the send finishes or exits early.
+        /// When the send finishes or exits early.
         func unregister() { table.unregister(client, token: token) }
     }
 
@@ -160,7 +156,6 @@ final class PendingAdmissions: Sendable {
         storage.withLock { $0.entries.values.filter { $0.state == .cancelled }.count }
     }
 
-    /// Synchronously registers an in-flight send before its first suspension point.
     func register(client: ID16, conversation: ID16) -> Handle {
         let token = storage.withLock { s -> UInt64 in
             s.nextToken &+= 1
@@ -193,12 +188,9 @@ final class PendingAdmissions: Sendable {
         }
     }
 
-    /// Cancels a registered send in `conversation` before it commits. True only when a cancel won
-    /// before the writer claimed the commit. False when there is no such send, or the writer is
-    /// already `.committing` or `.committed`: Undo or Delete then takes the committed-message path.
-    ///
-    /// With no entry the message may be stored already, or not registered yet: the cancel is
-    /// remembered for a send of that id that registers soon after.
+    /// True only when the cancel won before the writer claimed the commit; otherwise Undo or Delete
+    /// takes the committed-message path. With no entry the message may be stored already or not
+    /// registered yet, so the cancel is remembered for a send of that id that registers soon after.
     func cancel(client: ID16, conversation: ID16) -> Bool {
         storage.withLock { s in
             guard var entry = s.entries[client] else {
@@ -259,7 +251,6 @@ final class PendingAdmissions: Sendable {
         }
     }
 
-    /// Cancels every pending admission and clears the table when the session retires.
     func retireAll() {
         storage.withLock { s in
             for (client, var entry) in s.entries where entry.state == .pending {
@@ -273,26 +264,25 @@ final class PendingAdmissions: Sendable {
 }
 
 /// All per-account state of `MessagesEngine`, replaced as a whole on sign-in, erase, session end
-/// and account switch. Not `Sendable`: created, held and retired only by the engine actor.
+/// and account switch. Not `Sendable`: only the engine actor holds it.
 final class AccountSession {
     let key: SessionKey
     private(set) var live = true
 
     var stored: StoredSession?
     var token: String?
-    /// The account status asks, numbered, and the newest whose answer applied: an older answer
-    /// arriving after it says nothing (two asks at once can land in either order), while an answer
-    /// is never lost to a newer ask that failed.
+    /// Status asks are numbered, with the newest whose answer applied: an older answer arriving
+    /// after it says nothing, while an answer is never lost to a newer ask that failed.
     var statusAsks = 0
     var statusApplied = 0
 
-    /// Why a session is asking `/v1/account/status` to resolve a revocation.
+    /// Why `/v1/account/status` is asked.
     enum Trigger: Equatable, Sendable {
         case bare401
         case revokedStream
     }
 
-    /// Status-resolution state for this session (design §6, C2/A4).
+    /// Whether the server may have ended this session.
     enum Revocation: Equatable, Sendable {
         case none
         case asking(seq: UInt64, failures: Int, Trigger)
@@ -313,8 +303,8 @@ final class AccountSession {
         }
     }
 
-    /// What one revocation ask came to, with the obligation it already scheduled a retry for (an
-    /// inconclusive failure) or found `.confirmedActive`.
+    /// With the obligation it already scheduled a retry for (an inconclusive failure) or found
+    /// `.confirmedActive`.
     struct RevocationTaskResult: Equatable, Sendable {
         let outcome: MessagesEngine.RevocationOutcome
         let scheduledRetryForSeq: UInt64?
@@ -331,28 +321,25 @@ final class AccountSession {
         }
     }
 
-    /// Monotonic sequence number for revocation obligations on this session (C2/A4).
+    /// Numbers the revocation obligations of this session.
     var revocationSeq: UInt64 = 0
-    /// The newest obligation settled by a live HTTP 200 stream connect or an applied status.
+    /// The newest obligation settled by a live stream connect or an applied status.
     var revocationClearedThrough: UInt64 = 0
-    /// The newest obligation proven live by an HTTP 200 stream connect of the current run.
+    /// The newest obligation proven live by a stream connect of the current run.
     var streamConfirmedThrough: UInt64 = 0
     var revocation: Revocation = .none
     var revocationTask: (seq: UInt64, task: Task<RevocationTaskResult, Never>)?
     var revocationRetry: (seq: UInt64, task: Task<Void, Never>)?
     var store: SessionStore?
-    /// Stores opened during boot or enrollment, before one is installed on `store`; closed on
-    /// retire.
+    /// Opened during boot or enrollment, before one is installed on `store`; closed on retire.
     var provisionalStores: [MessagesStore] = []
     var deviceKey: DeviceKey?
     var own: OwnIdentity?
-    /// The session file generation last written for this signed-in session (`writeSessionFile`).
     var sharedGeneration: UInt64?
 
     // Protocol state, cached from the store.
-    /// The pins. Read anywhere; only `MessagesEngine+TrustDecide.swift` changes one.
+    /// Only `MessagesEngine+TrustDecide.swift` changes one.
     var trust = TrustCache()
-    /// A decision about pins is under way, and the ones waiting for their turn.
     var isDecidingTrust = false
     var trustTurns: [CheckedContinuation<Void, Never>] = []
     /// The newest settings record from the server, until the store has it.
@@ -363,20 +350,19 @@ final class AccountSession {
     // Writes the disk refused, tried again later (`MessagesEngine+OwedWrites`).
     /// The last draft of a conversation, until the store has it.
     var unsavedDrafts: [String: MessagesEngine.UnsavedDraft] = [:]
-    /// Counts draft writes, and names each conversation's newest: a failed one is kept only while
-    /// nothing newer came.
+    /// Names each conversation's newest draft write: a failed one is kept only while nothing newer
+    /// came.
     var draftWrites = 0
     var newestDraftWrite = NewestWrites<String>()
     /// Sends and replies under way that take a conversation's draft: no retry writes it meanwhile.
     var draftsTaken: [String: Int] = [:]
     /// Counts the times Read Receipts was turned off (`silencePendingReads`).
     var readsSilenced = 0
-    /// Announcements running, and how many times one came to be owed: one that ends well clears the
-    /// debt only when none was added while it ran.
+    /// How many times an announcement came to be owed: one that ends well clears the debt only when
+    /// none was added while it ran.
     var profileAnnouncing = 0
     var profileDebts = 0
-    /// Profile photos uploaded for a conversation whose write then failed, so the next try does not
-    /// upload again.
+    /// Uploaded for a conversation whose write then failed, so the next try does not upload again.
     var profilePhotoUploaded: [ID16: (hash: Bytes32, uploaded: MessagesEngine.Uploaded)] = [:]
     var owedWritesRetry: Task<Void, Never>?
     var owedWriteTries = 0
@@ -384,73 +370,63 @@ final class AccountSession {
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 
-    // Loops.
     var streamTask: Task<Void, Never>?
     /// Which `runStream` owns `streamTask`: a cancelled run that ends after a new one started never
     /// clears the new one's handle or connection state.
     var streamRun = 0
     var outboxTask: Task<Void, Never>?
     var outboxWake: AsyncStream<Void>.Continuation?
-    /// A run of `flushReports` is under way: a reconnect does not start a second.
+    /// A reconnect does not start a second `flushReports`.
     var flushingReports = false
-    /// Reports being posted now, by id: the sheet's send and a flush never post the same one.
+    /// The sheet's send and a flush never post the same report.
     var reportsInFlight: Set<ID16> = []
     var visibleTask: Task<Void, Never>?
-    /// The conversations on screen (two windows, a pane and a held notice), the last shown last.
+    /// Two windows, a pane and a held notice; the last shown last.
     var visibleConversations: [ID16] = []
-    /// The newest word on each conversation's place on screen (`setVisible`): an older one that
-    /// comes after it changes nothing.
+    /// An older `setVisible` that comes after a newer one changes nothing.
     var visibleOrder: [ID16: Int] = [:]
     /// Conversations whose read the disk refused: marked again while they show.
     var readOwed: Set<ID16> = []
-    /// What the extensions' last snapshot was made from (its trust generation, the conversations'
-    /// order, the blocks); nil writes the next one whatever it holds.
+    /// What the extensions' last snapshot was made from; nil writes the next one whatever it holds.
     var snapshotInputs: SnapshotInputs?
     /// The queue batch being processed; the next waits for it.
     var processGate: Task<Void, Never>?
-    /// Delivered receipts waiting for the end of a queue batch: (conversation, sender) to client ids.
+    /// Waiting for the end of a queue batch: (conversation, sender) to client ids.
     var pendingDelivered: [ID16: [ID16: [ID16]]] = [:]
-    /// Read receipts for messages that landed in the conversation on screen, flushed with the
-    /// delivered ones: (conversation, sender) to client ids.
+    /// For messages that landed in the conversation on screen, flushed with the delivered ones.
     var pendingRead: [ID16: [ID16: [MessagesEngine.ReadTarget]]] = [:]
-    /// One outbox drain at a time: the active loop's and a background send's never interleave.
+    /// The active loop's drain and a background send's never interleave.
     var draining = false
     var drainAgain = false
-    /// A send's answer could not be stored: the outbox rests for `messagesWriteRetryDelay` before
-    /// it looks again, for every caller, so one item is never posted again and again while writes
-    /// fail.
+    /// A send's answer could not be stored: the outbox rests for `messagesWriteRetryDelay`, for
+    /// every caller, so one item is never posted again and again while writes fail.
     var outboxResting = false
-    /// The backed-off retry for a countdown action held by a failed store write
-    /// (`checkCountdownDispatch`, `markCountdownActionInFlight`).
+    /// For a countdown action held by a failed store write.
     var countdownHoldRetryTask: Task<Void, Never>?
     var countdownHoldRetryAttempts = 0
     var countdownHoldRetryRun = 0
-    /// A failed write held a countdown action: true until the action leaves `.queued` (in flight,
-    /// dropped, or confirmed absent on a clean drain that did not skip) or the session retires.
-    /// Keeps the retry when dispatch is not possible for a moment (`active`, `outboxResting`,
+    /// True until the held countdown action leaves `.queued` or the session retires. Keeps the
+    /// retry when dispatch is not possible for a moment (`active`, `outboxResting`,
     /// `skipCountdownActions`, a gate).
     var countdownHoldRetryOwed = false
-    /// The push token and environment the server last confirmed; nil until it does, so a failed
-    /// upload is tried again on the next connect.
+    /// What the server last confirmed; nil until it does, so a failed upload is tried again on the
+    /// next connect.
     var pushSentKey: String?
 
     // Photos, videos and files (`MessagesEngine+Media`).
-    /// Uploads running, by message row; downloads running, by attachment row.
+    /// Uploads by message row; downloads by attachment row.
     var uploadTasks: [Int64: Task<Void, Never>] = [:]
     var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]
-    /// Messages whose card picture is being fetched now (`downloadCardImage`), so a resume never
-    /// fetches one twice.
+    /// Messages whose card picture is being fetched now, so a resume never fetches one twice.
     var cardImageLoads: Set<Int64> = []
-    /// Card pictures waiting for another try after a passing failure, by message row: the tries so
-    /// far and the wait's task (nil: waiting for the network or Plain to come back). The one owner
+    /// Card pictures waiting for another try after a passing failure, by message row. The one owner
     /// of their retries (`scheduleCardImageRetry`).
     var cardImageRetries: [Int64: CardImageRetry] = [:]
-    /// When the last connect tried the waiting card pictures (`retryWaitingCardImages`).
     var cardImageConnectTryAt: UInt64 = 0
     /// Attachment rows waiting for a download slot, in order (S12.3: at most 3 at once).
     var loadQueue: [Int64] = []
-    /// Large videos that load only because their chat is open, by attachment row, with that chat:
-    /// they stop when it is left (`syncOpenChatLoads`).
+    /// Large videos that load only because their chat is open: they stop when it is left
+    /// (`syncOpenChatLoads`).
     var openChatLoads: [Int64: ID16] = [:]
     /// Of those, the ones told to stop whose task has not ended yet: none starts again before.
     var stoppingLoads: Set<Int64> = []
@@ -461,31 +437,28 @@ final class AccountSession {
     /// The next retry's wake, when one is set.
     var transferWake: Task<Void, Never>?
     var transferWakeAt: UInt64 = .max
-    /// The last fraction sent for each message, so progress is sent only when it moves.
+    /// By message, so progress is sent only when it moves.
     var transferShown: [String: Double] = [:]
     /// Sends staging or committing their rows, by message client id.
     let pendingAdmissions = PendingAdmissions()
-    /// This session's staging folder (`scratch/staging-<generation>`), made when first needed,
-    /// removed on retire.
+    /// Made when first needed, removed on retire.
     var stagingFolder: URL?
-    /// Rows a previous run left mid-transfer were reset (once a launch).
     var transfersRecovered = false
 
     // Share profile.
     var liveCodes: [(n: String, issued: ContinuousClock.Instant)] = []
-    /// People Nearby's meet codes for this phone's published ids: recognized, never consumed
-    /// (several people nearby may add the same phone).
+    /// Meet codes for this phone's published People Nearby ids: recognized, never consumed (several
+    /// people nearby may add the same phone).
     var nearbyCodes: [(n: String, issued: ContinuousClock.Instant)] = []
 
-    // The profile's photo, read once from its file (`MessagesEngine+Profile`).
     var profilePhoto: Data?
     var profilePhotoLoaded = false
     var profileSyncing = false
-    /// `syncAccountData` passes under way (tests wait for them to end: `closeForTest`).
+    /// Tests wait for these to end (`closeForTest`).
     var accountDataSyncs = 0
-    /// `didConnect` passes under way (as `accountDataSyncs`).
+    /// As `accountDataSyncs`.
     var connectWorks = 0
-    /// A read asked for while one was running: it runs again after (a `profile` event).
+    /// A read asked for while one was running: it runs again after.
     var profileAgain = false
     /// When the profile was last read from the server.
     var profileReadAt: UInt64?
@@ -497,21 +470,19 @@ final class AccountSession {
     /// Of those, the ones a message of this account's goes with (`sendProfileIfNeeded`).
     var photoUploadsWithMessage: Set<ID16> = []
     var photoUploading = false
-    /// Friends' photos being fetched now, by attachment id.
     var photoFetches: Set<ID16> = []
-    /// Groups whose photo this device is sending again right now (`repeatGroupPhoto`).
+    /// Groups whose photo this device is sending again now (`repeatGroupPhoto`).
     var groupPhotoRepeats: Set<String> = []
-    /// This device's changes to a group's photo or name being waited on now (`groupChangeLanded`),
-    /// and the ones the server refused.
+    /// This device's changes to a group's photo or name being waited on (`groupChangeLanded`), and
+    /// the ones the server refused.
     var groupChangesWaiting: Set<ID16> = []
     var groupChangesRefused: Set<ID16> = []
     /// Attachments this device uploaded for a group's photo, with the picture each holds. Only
     /// these are taken from this device's own file when their change comes back; another member's
-    /// ref is downloaded and opened, so one that does not hold the picture is never kept. An entry
-    /// leaves when its change lands, is refused, or was never queued.
+    /// ref is downloaded and opened, so one that does not hold the picture is never kept.
     var groupPhotoUploads: [ID16: Bytes32] = [:]
-    /// `publishAll` (its pump): the newest call's number, the newest call a finished round covered,
-    /// the task running rounds, and the waiting calls with the number each waits for.
+    /// `publishAll`'s pump: the newest call's number, the newest call a finished round covered, the
+    /// task running rounds, and the waiting calls.
     var publishRequested: UInt64 = 0
     var publishCovered: UInt64 = 0
     var publishPump: Task<Void, Never>?
@@ -524,42 +495,39 @@ final class AccountSession {
     // Account data (docs/messages-account-data.md): the keys, the settings record as last applied,
     // and the loops that keep the settings and the history log in step.
     var dataKeys: AccountData.Keys?
-    /// This account's key, kept so applying messages does not ask the Keychain each time. Dropped
-    /// on key change, join, replace, sign-out, account switch and reset.
+    /// Kept so applying messages does not ask the Keychain each time. Dropped on key change, join,
+    /// replace, sign-out, account switch and reset.
     var cachedAccountKey: (account: ID16, key: AccountKey)?
-    /// This device's private prekeys, kept so opening envelopes does not ask the Keychain each
-    /// time. Dropped on prekey deletion, rotation, sign-out, account switch and reset.
+    /// Kept so opening envelopes does not ask the Keychain each time. Dropped on prekey deletion,
+    /// rotation, sign-out, account switch and reset.
     var prekeyCache: [ID16: PrekeyPrivate] = [:]
     var lastSettings: [String: Any]?
-    /// The store's reaction-uses revision of the quick rows last published
-    /// (`MessagesEngine.emitQuickReactions`).
+    /// The store's reaction-uses revision of the quick rows last published.
     var quickReactionsRevision: UInt64 = 0
-    /// The newest gallery pin time this session gave (`MessagesEngine.nextGalleryPinMs`).
     var lastGalleryPinMs: UInt64 = 0
     var settingsSyncing = false
     var settingsAgain = false
-    /// Settings passes started, and the calls waiting for a pass that began after them
-    /// (`syncSettings`), each told whether that pass read the record.
+    /// Passes started, and the calls waiting for a pass that began after them (`syncSettings`).
     var settingsPasses: UInt64 = 0
     var settingsWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
-    /// A reapply of the last record asked for (`reapplySettings`), and the calls waiting for it.
+    /// A reapply of the last record asked for, and the calls waiting for it.
     var settingsReapply = false
     var reapplyWaiters: [CheckedContinuation<Void, Never>] = []
     var historyFlushing = false
     var historyFlushAgain = false
     var historyFlushForceAgain = false
     var historyFlushSessionLeftoversAgain = false
-    /// Flush passes started, and the calls waiting for a pass to end (`flushHistory`).
+    /// Passes started, and the calls waiting for one to end (`flushHistory`).
     var historyFlushPasses: UInt64 = 0
     var historyFlushWaiters: [(pass: UInt64, done: CheckedContinuation<Void, Never>)] = []
     var historyReading = false
     var historyReadAgain = false
-    /// Read passes started, and the calls waiting for a pass to end (`readHistory`).
+    /// Passes started, and the calls waiting for one to end (`readHistory`).
     var historyReadPasses: UInt64 = 0
     var historyReadWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
-    /// Failed history writes in a row, and whether this session gave up on them (`HistoryRetry`).
+    /// Failed history writes in a row.
     var historyRetry = HistoryRetry()
-    /// History reads the server refused as too many, and the one retry waiting (`HistoryReadLimit`).
+    /// History reads the server refused as too many.
     var historyReadLimit = HistoryReadLimit()
     /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
     var historyFlushScheduled = false
@@ -567,79 +535,74 @@ final class AccountSession {
     var historyRefreshed: Set<ID16> = []
 
     // Sign-in and enrollment in progress.
-    /// The one enrollment running; a second resume waits for it instead of starting another.
+    /// A second resume waits for it instead of starting another.
     var enrollTask: Task<Void, any Error>?
     var setupStep: MessagesSetupStep = .publishing
-    /// The account key the server's list is signed by and this phone lacks, while it asks: what
-    /// `keyWatch` looks for in the Keychain.
+    /// The account key the server's list is signed by and this phone lacks: what `keyWatch` looks
+    /// for.
     var keyWanted: (account: ID16, key: Bytes32)?
-    /// Looks for `keyWanted` as long as the ask is on screen, so a key that iCloud Keychain brings
-    /// late finishes setup by itself.
+    /// Looks for `keyWanted` while the ask is on screen, so a key that iCloud Keychain brings late
+    /// finishes setup by itself.
     var keyWatch: Task<Void, Never>?
-    /// The next try of a setup the network stopped (`scheduleEnrollRetry`).
+    /// The next try of a setup the network stopped.
     var enrollRetry: Task<Void, Never>?
-    /// Use Another Device's state (MessagesEngine+Join.swift).
+    /// Use Another Device (MessagesEngine+Join.swift).
     var joins = JoinEngineState()
     /// Delete Account is running on this phone.
     var deletingAccount = false
-    /// Counts block changes (Block, Unblock, a `block` row): a block list read meanwhile is read
-    /// again (`syncBlocks`).
+    /// Counts block changes: a block list read meanwhile is read again (`syncBlocks`).
     var blockChanges = 0
-    /// Block or Unblock calls under way: a list read during one may be older than its change.
+    /// A list read during a Block or Unblock call may be older than its change.
     var blocksInFlight = 0
     /// Blocks of Plain Team under way on this phone: a body to it the server answers meanwhile may
     /// have been dropped by the block, so it is settled as refused (`settle`).
     var teamBlocksInFlight = 0
-    /// The block list sync running (`syncBlocks`). One at a time: an older list applied after a
-    /// newer sync saved the restore mark would delete a block that went back up. A sync asked for
-    /// meanwhile (`blocksSyncAgain`) runs when it ends.
+    /// One sync at a time: an older list applied after a newer sync saved the restore mark would
+    /// delete a block that went back up. One asked for meanwhile runs when it ends.
     var blocksSync: Task<Bool, Never>?
     var blocksSyncAgain = false
-    /// The session file holds `blocksSyncOwed` as it is now: the last write of it held.
+    /// The last write of `blocksSyncOwed` to the session file held.
     var blocksOwedSaved = true
     var blocksRetry: Task<Void, Never>?
-    /// The prekey upkeep is running: one at a time (a second would take the first's new keys for
-    /// orphans).
+    /// One at a time: a second would take the first's new keys for orphans.
     var prekeyUpkeep = false
-    /// The last share-profile check, held until its `add` (share-profile §3 "Staging").
+    /// The last share-profile check, held until its `add`.
     var staged: [String: MessagesEngine.StagedCheck] = [:]
-    /// The checks an Add is acting on: a second tap does not act twice.
+    /// A second tap does not act twice.
     var addsUnderWay: Set<String> = []
     /// Conversations whose `request_accepted` row landed while `createDM` asked the server about
     /// them: the accept wins over the "Requested" mark that the answer would set.
     var acceptsWhileCreating: Set<ID16> = []
     /// DMs whose `request_accepted` came while one of their items was being sent: a
-    /// `request_pending` that item gets was given before the accept, so it goes again at once
-    /// instead of waiting for an accept that already came.
+    /// `request_pending` that item gets was given before the accept, so it goes again at once.
     var acceptsWhileSending: Set<ID16> = []
-    /// How many `request_accepted` rows each DM got this run. A photo's or file's reserve refused
-    /// `request_pending` compares the count from before it asked: an accept that came meanwhile is
-    /// newer than the refusal, so the upload asks again instead of waiting.
+    /// `request_accepted` rows per DM this run. A reserve refused `request_pending` compares the
+    /// count from before it asked: an accept that came meanwhile is newer than the refusal, so the
+    /// upload asks again instead of waiting.
     var acceptCounts: [ID16: Int] = [:]
-    /// The connect's request recheck is running (`recheckRequests`): one at a time. A connect
-    /// meanwhile sets `requestRecheckAgain`, and one more pass follows.
+    /// One `recheckRequests` at a time. A connect meanwhile sets `requestRecheckAgain`, and one
+    /// more pass follows.
     var requestRecheckRunning = false
     var requestRecheckAgain = false
-    /// Where the next recheck's window of waiting DMs starts (newest first): each connect looks at
-    /// the next ones, so a request older than the window is reached in turn.
+    /// Where the next recheck's window of waiting DMs starts (newest first), so a request older
+    /// than the window is reached in turn.
     var requestRecheckOffset = 0
     /// One pass of `sendOwedAccepts` at a time.
     var owedAcceptsRunning = false
     /// Accounts whose earlier device lists this run fetched to check an old commit (`chain(of:)`),
-    /// and the fetches on their way, which a second caller waits for.
+    /// and the fetches a second caller waits for.
     var listHistoryDone: Set<ID16> = []
     var listHistoryFetches: [ID16: Task<Bool, Never>] = [:]
 
-    // Typing indicators (`MessagesEngine+Typing`). Memory only: nothing about typing is stored.
     /// What this device last told each conversation about its own typing.
     var typingOut: [ID16: TypingOut] = [:]
     /// Who is typing in each conversation, by account.
     var typingIn: [ID16: [ID16: TypingIn]] = [:]
-    /// The newest signal's time from each device in each conversation: an older or repeated one is
-    /// dropped (typing has no replay record).
+    /// By device and conversation: an older or repeated signal is dropped (typing has no replay
+    /// record).
     var typingSeen: [TypingSource: UInt64] = [:]
     var typingExpiry: Task<Void, Never>?
-    /// Which expiry task is the current one: one that was cancelled never clears its successor.
+    /// A cancelled expiry task never clears its successor.
     var typingExpiryRun = 0
     /// When a sender's device list was last read for a typing signal from a device not known.
     var typingListReads: [ID16: UInt64] = [:]
@@ -648,33 +611,30 @@ final class AccountSession {
     var typingEndedInBatch: [(conversation: ID16, account: ID16)] = []
 
     // Comment mentions (`MessagesEngine+CommentMentions`).
-    /// Posts of a comment under way now, by comment id: a reconcile never asks about one.
+    /// By comment id: a reconcile never asks about one.
     var commentPostsInFlight: [String: Int] = [:]
-    /// Deletes within the window under way now, by comment id: a settle never repeats one.
+    /// By comment id: a settle never repeats one.
     var commentDeletesInFlight: Set<String> = []
-    /// The one Delete of each comment under way (a sheet's or the upkeep's), by comment id: another
-    /// tap of Delete joins it, and the upkeep leaves it alone, so two requests never settle one row
-    /// against each other.
+    /// The one Delete of each comment under way: another tap of Delete joins it, and the upkeep
+    /// leaves it alone, so two requests never settle one row against each other.
     var commentDeleteTasks: [String: (run: Int, task: Task<CommentDeleteOutcome, Never>)] = [:]
     var commentDeleteRun = 0
-    /// The latest publication of the pending Deletes: an older read that comes back later, or one
-    /// begun before a Sign Out, is never emitted.
+    /// The latest publication of the pending Deletes: an older read, or one begun before a Sign
+    /// Out, is never emitted.
     var commentsDeletingGeneration = 0
     /// The pending Deletes last published, with the store they were read from.
     var commentsDeletingKnown: (store: MessagesStore, ids: Set<UUID>)?
     /// The last read of the pending Deletes failed: the upkeep reads and publishes them again.
     var commentsDeletingStale = false
     var commentUpkeepTask: Task<Void, Never>?
-    /// Which armed upkeep is the current one: one that was cancelled never clears its successor.
+    /// A cancelled upkeep never clears its successor.
     var commentUpkeepRun = 0
-    /// The upkeep was asked for while one was armed: an armed check that read before that step's
-    /// write looks again once it is done.
+    /// The upkeep was asked for while one was armed: it looks again once that step is done.
     var commentUpkeepRecheck = false
-    /// A late card's take-back that the store could not record as owed (its reopen and its unsends
-    /// both failed): the upkeep stays armed for it.
+    /// A late card's take-back that the store could not record as owed: the upkeep stays armed for
+    /// it.
     var commentLateTakeBackOwed = false
-    /// Take-back passes running, by comment key, with whether another was asked meanwhile (it runs
-    /// after, never beside).
+    /// By comment key, with whether another was asked meanwhile (it runs after, never beside).
     var commentTakeBacksRunning: [String: Bool] = [:]
     /// A late-card scan is running, and whether another was asked meanwhile.
     var commentLateScanRunning = false
@@ -702,8 +662,8 @@ final class AccountSession {
         guard live else { throw MessagesError.notSignedIn }
     }
 
-    /// Ends this session: cancels its tasks, resumes every waiter once, revokes its store lease,
-    /// closes provisional stores and clears credentials. Does not close `store.base`.
+    /// Cancels its tasks, resumes every waiter once, revokes its store lease, closes provisional
+    /// stores and clears credentials. Does not close `store.base`.
     func retire() {
         live = false
 
@@ -805,10 +765,8 @@ final class AccountSession {
     }
 }
 
-/// A card picture's retries after passing failures (`MessagesEngine.scheduleCardImageRetry`). For
-/// one picture (its server id: an edit's new picture starts over): the tries so far, the earliest
-/// next try (a 429's Retry-After holds even across a connect) and the wait's task (nil: waiting for
-/// the next connect).
+/// For one picture (its server id: an edit's new picture starts over). A 429's Retry-After holds
+/// even across a connect.
 struct CardImageRetry {
     var serverID: String
     var attempts: Int

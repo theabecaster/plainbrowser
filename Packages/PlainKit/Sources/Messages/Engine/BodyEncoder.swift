@@ -2,24 +2,24 @@ import Foundation
 import MessagesCore
 
 /// The bodies this device sends (docs/messages-protocol.md §9), as UTF-8 JSON. `Body.parse` in
-/// MessagesCore is the reader; a test round-trips every kind through both.
+/// MessagesCore is the reader.
 enum BodyEncoder {
     /// NFC, with the controls the protocol strips (§9 "JSON rules").
     static func clean(_ s: String) -> String { MessageText.sanitized(s.precomposedStringWithCanonicalMapping) }
 
     static func json(_ object: [String: Any]) -> Data {
-        // Keys sorted so the same content gives the same bytes; the signature covers the bytes.
+        // Sorted, so the same content gives the same bytes: the signature covers them.
         (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
     }
 
     /// `typing` (§9): class `ephemeral` only, never stored.
     static func typing(on: Bool) -> Data { json(["t": "typing", "on": on]) }
 
-    /// `mentions`: the ids an old build pings by `@handle`. `ranges`: `mention_ranges`, counted in
-    /// `text` as given, so pass text already cleaned when there are ranges (`MentionedText`).
+    /// `mentions`: the ids an old build pings by `@handle`. `ranges` count in `text` as given, so
+    /// pass text already cleaned (`MentionedText`).
     static func text(_ text: String, mentions: [ID16] = [], ranges: [MentionRange] = [], countdown: CountdownBody.Countdown? = nil, change: CountdownBody.Change? = nil) -> Data {
         var o: [String: Any] = ["t": "text", "text": clean(text)]
-        // A change carries no mentions (chat-timer-plan §13.1).
+        // A change carries no mentions.
         if !mentions.isEmpty, change == nil { o["mentions"] = mentions.map(\.uuidString) }
         if change == nil { put(ranges, into: &o) }
         if let countdown { o[CountdownBody.member] = countdownMember(countdown) }
@@ -34,39 +34,38 @@ enum BodyEncoder {
         return json(o)
     }
 
-    /// The `countdown` member (chat-timer-plan §5.1, §14 T25).
+    /// The `countdown` member (protocol §9).
     static func countdownMember(_ c: CountdownBody.Countdown) -> [String: Any] {
         var o: [String: Any] = ["duration_s": NSNumber(value: c.durationS)]
         if let line = c.line { o["line"] = NSNumber(value: line) }
         return o
     }
 
-    /// `mention_ranges` (design §4.1), only beside a text they count.
+    /// Only beside the text they count.
     private static func put(_ ranges: [MentionRange], into o: inout [String: Any]) {
         guard !ranges.isEmpty, o["text"] != nil else { return }
         o[MessageMentions.member] = MessageMentions.json(ranges)
     }
 
-    /// The ids of `ranges`, unique, in order of first range: who gets `ping`.
+    /// Who gets `ping`: unique, in order of first range.
     static func ids(_ ranges: [MentionRange]) -> [ID16] {
         var seen = Set<ID16>()
         return ranges.compactMap { seen.insert($0.account).inserted ? $0.account : nil }
     }
 
-    /// The most a card's picture ref adds to its body: a 2,048-byte thumbnail as base64 (2,732) and
-    /// the ref's other members, rounded up.
+    /// A 2,048-byte thumbnail as base64 (2,732) and the ref's other members, rounded up.
     static let cardPictureReserve = 3_200
 
-    /// A `text` body's `mentions`: only the accounts whose `@handle` the text spells under a range,
-    /// the only ones a build without mention ranges can ping.
+    /// Only the accounts whose `@handle` the text spells under a range: the only ones a build
+    /// without mention ranges can ping.
     static func handleIDs(_ ranges: [MentionRange], in text: String) -> [ID16] {
         let ns = text as NSString
         return ids(ranges.filter { ns.substring(with: $0.nsRange).hasPrefix("@") })
     }
 
     /// A body within the protocol's 15,000 bytes: typed `@handle`s go first, then picked names from
-    /// the end, until it fits. Returns the body and the ranges kept, in order. Mentions never push
-    /// a body over the limit; one over it with none is returned as it is.
+    /// the end, until it fits. One over the limit with no mentions is returned as it is.
+    ///
     /// - Parameter reserve: bytes to keep free for what is added after (a card's picture ref).
     static func fitting(
         _ ranges: [MentionRange], text: String, reserve: Int = 0, _ make: ([MentionRange]) -> Data
@@ -90,9 +89,8 @@ enum BodyEncoder {
         var handle: String?
         var video: Bool?
         var durationMs: UInt64?
-        /// The picture's attachment ref, as the JSON object of protocol §9 ("Attachment ref").
         var imageRef: Data?
-        /// A mention card (comment mentions, design §2.1): `mention` with its `page`, when kept.
+        /// A mention card: `mention` with its `page`, when kept.
         var mention: CardMention?
     }
 
@@ -127,7 +125,7 @@ enum BodyEncoder {
         return json(o)
     }
 
-    /// `media`: 1 to 10 attachment refs (their JSON members) and an optional caption.
+    /// 1 to 10 attachment refs (their JSON members) and an optional caption.
     static func media(_ items: [[String: Any]], text: String?, ranges: [MentionRange] = []) -> Data {
         var o: [String: Any] = ["t": "media", "items": items]
         if let text, !text.isEmpty { o["text"] = clean(text) }
@@ -135,7 +133,7 @@ enum BodyEncoder {
         return json(o)
     }
 
-    /// `file`: one file ref (its JSON members, `name` included) and an optional caption.
+    /// One file ref (its JSON members, `name` included) and an optional caption.
     static func file(_ file: [String: Any], text: String?, ranges: [MentionRange] = []) -> Data {
         var o: [String: Any] = ["t": "file", "file": file]
         if let text, !text.isEmpty { o["text"] = clean(text) }
@@ -143,10 +141,8 @@ enum BodyEncoder {
         return json(o)
     }
 
-    /// A copy of a message's body with its text replaced (an edit that reaches a copy still on its
-    /// way): a `media` or `file` body keeps its items and takes the new caption; anything else
-    /// becomes the text. The ranges are replaced with it: old ranges never outlive the text they
-    /// counted.
+    /// For an edit that reaches a copy still on its way: a `media` or `file` body keeps its items
+    /// and takes the new caption. The ranges are replaced with it, since they count in the text.
     static func replacingText(in body: Data, with text: String, mentions: [ID16], ranges: [MentionRange] = []) -> Data {
         guard var o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let t = o["t"] as? String, t == "media" || t == "file"
         else { return Self.text(text, mentions: mentions, ranges: ranges) }
@@ -162,7 +158,7 @@ enum BodyEncoder {
         return json(o)
     }
 
-    /// An edit carries the new text's ranges; none means the new text has none.
+    /// No ranges means the new text has none.
     static func editText(target: ID16, text: String, ranges: [MentionRange] = []) -> Data {
         var o: [String: Any] = ["t": "edit", "target": target.uuidString, "mode": "text", "text": clean(text)]
         put(ranges, into: &o)
@@ -173,20 +169,18 @@ enum BodyEncoder {
         json(["t": "unsend", "target": target.uuidString, "target_seq": NSNumber(value: targetSeq)])
     }
 
-    /// `seq`: a group's `read`, the reader's position (protocol §9 `receipt`, group-seen).
+    /// `seq`: a group's `read`, the reader's position (protocol §9 `receipt`).
     static func receipt(_ state: Body.ReceiptState, targets: [ID16], seq: UInt64? = nil) -> Data {
         var o: [String: Any] = ["t": "receipt", "state": state.rawValue, "targets": targets.map(\.uuidString)]
         if let seq { o["seq"] = NSNumber(value: seq) }
         return json(o)
     }
 
-    /// What a `profile` says about the photo (protocol §9 `profile`).
     enum ProfilePhoto: Equatable, Sendable {
-        /// The photo's attachment ref, as the JSON object of protocol §9 ("Attachment ref").
         case photo(Data)
-        /// No photo: friends drop the one they show (`no_avatar`).
+        /// Friends drop the one they show (`no_avatar`).
         case none
-        /// Nothing about it: a photo that could not go yet stays as friends have it.
+        /// A photo that could not go yet stays as friends have it.
         case unchanged
     }
 
@@ -200,8 +194,8 @@ enum BodyEncoder {
         return json(o)
     }
 
-    /// `commit` is the hash of the commit the name describes: the envelope's own membership hash.
-    /// `of`: the `seq` of the name this only says again (a repeat); nil for a new name.
+    /// `commit` is the envelope's own membership hash. `of`: the `seq` of the name this only
+    /// repeats; nil for a new name.
     static func groupMeta(commit: Bytes32, name: String, of: UInt64? = nil) -> Data {
         var o: [String: Any] = [
             "t": "group_meta", "commit": Base64URL.encode(commit.raw), "name": String(String.UnicodeScalarView(clean(name).unicodeScalars.prefix(64))),
@@ -210,10 +204,9 @@ enum BodyEncoder {
         return json(o)
     }
 
-    /// The group's photo (`ref`: an attachment ref's JSON; `hash`: the SHA-256 of the picture's
-    /// bytes), or with `ref` nil that it has none. No `name`, so the name stays (protocol §9
-    /// `group_meta`). `of`: the `seq` of the change this only says again (a repeat); nil for a
-    /// change.
+    /// `ref`: an attachment ref's JSON, nil for no photo; `hash`: the SHA-256 of the picture's
+    /// bytes. No `name`, so the name stays (protocol §9 `group_meta`). `of`: the `seq` of the
+    /// change this only repeats; nil for a change.
     static func groupPhoto(commit: Bytes32, ref: Data?, hash: Bytes32?, of: UInt64? = nil) -> Data {
         var o: [String: Any] = ["t": "group_meta", "commit": Base64URL.encode(commit.raw)]
         if let of { o["of"] = of }
@@ -226,8 +219,7 @@ enum BodyEncoder {
         return json(o)
     }
 
-    /// An ask for the group's photo (protocol §9 `group_meta`, `want_photo`), as an old build sends
-    /// it. Kept only for the tests that prove it is ignored.
+    /// An old build's ask for the group's photo. Only for the tests that prove it is ignored.
     static func groupPhotoWanted(commit: Bytes32) -> Data {
         json(["t": "group_meta", "commit": Base64URL.encode(commit.raw), "want_photo": true])
     }
@@ -243,11 +235,9 @@ enum BodyEncoder {
         ])
     }
 
-    /// "@ana scanned your code." A kind MessagesCore does not parse: class `message`, `notify`
-    /// `none`, shown as nothing.
+    /// "@ana scanned your code." Class `message`, `notify` `none`, shown as nothing.
     static func met(n: String) -> Data { json(["t": "met", "n": n]) }
 
-    /// The `n` of a `met` body, read from the raw bytes; nil for anything else.
     static func metNonce(_ body: Data) -> String? {
         guard let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], o["t"] as? String == "met",
               let n = o["n"] as? String, n.utf8.count == 22

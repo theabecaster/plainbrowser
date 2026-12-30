@@ -2,8 +2,8 @@ import AVFoundation
 import BrowserCore
 import Foundation
 
-/// Writes a video again at a given bitrate (`VideoFit`): H.264 and AAC in an MP4, standard colors,
-/// at most 30 frames a second, with none of the source's metadata.
+/// Writes a video again at a given bitrate (`VideoFit`): H.264 and AAC in an MP4, at most 30 frames
+/// a second, with none of the source's metadata.
 @available(macOS 26.0, *)
 enum VideoShrinker {
     static func shrink(
@@ -49,7 +49,7 @@ enum VideoShrinker {
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 2,
             AVEncoderBitRateKey: FixedChoices.messagesVideoSoundBitrate,
         ])
-        // Never sent without its sound by surprise: one that can't be read or written says so.
+        // A sound that can't be read or written is an error, never a silent video.
         if let sound, !reader.canAdd(sound) || !writer.canAdd(voice) { throw MediaPreparer.Failure.unreadable }
         let heard: Source? = if let sound { reader.outputProvider(for: sound) } else { nil }
         let written: AVAssetWriterInput.SampleBufferReceiver? = if sound != nil { writer.inputReceiver(for: voice) } else { nil }
@@ -60,8 +60,8 @@ enum VideoShrinker {
         do {
             // Both at once: the writer weaves them, and waits for the one that is behind. So each
             // ends its own input however it stops (`copy`), or the other would wait for samples
-            // that never come. Nothing else stops them: neither the reader nor the writer may be
-            // cancelled while one of them is in it.
+            // that never come. Neither the reader nor the writer may be cancelled while one of them
+            // is in it.
             async let pictures: Void = copy(shown, to: drawn, length: length, progress: progress)
             if let heard, let written { try await copy(heard, to: written) }
             try await pictures
@@ -89,7 +89,7 @@ enum VideoShrinker {
         while let sample = try await source.next() {
             try Task.checkCancellation()
             let time = CMTimeGetSeconds(sample.presentationTimeStamp)
-            // 60 frames a second at a long video's bitrate only halve what each one gets.
+            // At a long video's bitrate, 60 frames a second only halve what each one gets.
             if let next, time < next - 0.004 { continue }
             next = max(next ?? time, time - 1 / 30) + 1 / 30
             try await target.append(sample)

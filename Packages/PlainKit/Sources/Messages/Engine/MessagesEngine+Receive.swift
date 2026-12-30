@@ -1611,7 +1611,8 @@ extension MessagesEngine {
                 // Stored, as a gap filled for a held envelope is: a commit that took this account
                 // out of the group is acted on now, not only when its own row comes.
                 let moved = c, account = own.account, leavingKeys = accountDataKeys(), at = nowMs, sessionKey = s.key
-                await writeStore.attempt("messages.saveFilledChain") { db -> Void in try self.saveChain(moved, in: db, nowMs: at, own: account, keys: leavingKeys, sessionKey: sessionKey) }
+                // Not stored, the message waits: it would move the queue past them.
+                try await writeStore.write("messages.saveFilledChain") { db in try self.saveChain(moved, in: db, nowMs: at, own: account, keys: leavingKeys, sessionKey: sessionKey) }
                 guard s.live else { return nil }
                 chain = c
                 s.chains[conversation] = c

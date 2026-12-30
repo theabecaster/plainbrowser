@@ -145,6 +145,7 @@ when its fix lands.
 
 - **Comments on other sites:** a list that leads people to sites that have comments. After 1.1, designed with the owner.
   Its name must say "other sites".
+- **Plain Team's welcome in Spanish** for people whose Plain is in Spanish, from the app itself.
 - **Background uploads:** a background `URLSession` for Messages uploads, so a large one goes on after iOS ends the
   app's extra time.
 

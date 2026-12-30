@@ -160,6 +160,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var tapback: ChatTapbackView?
     var reactionsCard: ChatReactionsCard?
     var quickLookFile: URL?
+    private weak var quickLook: QLPreviewController?
+    private var quickLookMessage: UUID?
     /// The item a tap asked for, which opens once it is here; `began` once its load was seen.
     private var openWhenHere: (message: UUID, index: Int, began: Bool)?
     private var openingFile: UUID?
@@ -756,7 +758,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         super.viewWillAppear(animated)
         header.crossfade(with: transitionCoordinator, appearing: true)
         isInNavigation = true
-        awayScene = nil
+        // A sheet closed as Plain went to the background brings the chat back with nobody there to read it.
+        let scene = shownWindow?.windowScene
+        awayScene = scene?.activationState == .background ? scene : nil
+        isUnderSheet = false
         updateVisibility()
         reloadDraft()
         // Its key and the kill switch are read again when the chat shows.
@@ -785,6 +790,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        lastWindow = view.window
         // Not only once it is gone: an item could come in while the chat slides away.
         composer.endWaitingSend()
         openWhenHere = nil
@@ -801,6 +807,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         endMenuDrop()
         releaseRows(heldBy: menuHold)
         isInNavigation = false
+        let leaves = isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true
+        isUnderSheet = !leaves && presentedViewController != nil
         updateVisibility()
         // Even if the screen was already hidden: no finger holds the history off screen, and no row stays
         // frozen.
@@ -815,7 +823,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if isSurfaceShown || draftTask != nil { saveDraftNow() }
         // The first-time line shows once per account.
         endCountdownIntro()
-        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true { endLease() }
+        if leaves { endLease() }
     }
 
     /// Whether Messages itself is on screen: the shell hides it under a post's tab or a page without
@@ -860,6 +868,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private var isInNavigation = false
+    /// Something full screen (Quick Look, the camera) took the chat off screen: nobody left it, so the
+    /// visit goes on, though the chat reads nothing.
+    private(set) var isUnderSheet = false
+    /// UIKit takes the chat out of its window under a full-screen sheet.
+    private weak var lastWindow: UIWindow?
+    var shownWindow: UIWindow? { viewIfLoaded?.window ?? (isUnderSheet ? lastWindow : nil) }
     /// The window went to the background: with two, the other keeps Plain active, and nobody reads this
     /// one.
     private var isWindowAway: Bool { awayScene != nil && awayScene === viewIfLoaded?.window?.windowScene }
@@ -872,8 +886,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     #endif
 
     private var isInPlace: Bool {
-        !hasLeftNavigation && viewIfLoaded?.window != nil
-            && ((parent as? UINavigationController).map { $0.topViewController === self } ?? true)
+        isInStack && viewIfLoaded?.window != nil
+    }
+
+    private var isInStack: Bool {
+        !hasLeftNavigation && ((parent as? UINavigationController).map { $0.topViewController === self } ?? true)
     }
 
     /// On screen by UIKit's word and in fact: a screen UIKit never told it left, in no window or not
@@ -897,6 +914,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         super.didMove(toParent: parent)
         hasLeftNavigation = parent == nil
         placeMoved()
+        endVisitIfLeft()
     }
 
     /// A fold or a turn may take the screen out and put it back in one pass: leaving counts only once
@@ -924,7 +942,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private func updateVisibility() {
         let visible = isInNavigation && isSurfaceShown
-        guard visible != isVisible else { return }
+        // Left while under a sheet, it was out of sight already.
+        guard visible != isVisible else { return endVisitIfLeft() }
         isVisible = visible
         tellVisible()
         // Off screen a scroll is over, and UIKit may never report its end. Where it rests decides the
@@ -941,10 +960,16 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             setOffset(offset(for: glide))
             glideEnded(glide)
         }
-        if !visible { endHiddenVisit("leave") }
+        endVisitIfLeft()
         #if DEBUG
         publishHiddenState()
         #endif
+    }
+
+    private func endVisitIfLeft() {
+        guard !isVisible, !(isUnderSheet && isSurfaceShown && isInStack) else { return }
+        endHiddenVisit("leave")
+        isUnderSheet = false
     }
 
     override func viewDidLayoutSubviews() {
@@ -1111,7 +1136,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // The conversation is gone (deleted, left): back to the list.
             latestCountdowns = []
             stopCountdownTicker()
-            if viewIfLoaded?.window != nil { host?.conversationGoBack(self) }
+            if isUnderSheet {
+                // Its messages are gone too, so the visit can't say which were hidden.
+                revoke(hiddenVisit.sentHere, animated: false)
+                endHiddenVisit("leave")
+            }
+            if shownWindow != nil { host?.conversationGoBack(self) }
             return
         }
         titleButton.show(summary, animated: viewIfLoaded?.window != nil, helpLine: team?.label)
@@ -5090,9 +5120,21 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "quicklook")
         noteOpened(message)
         quickLookFile = url
-        let preview = QLPreviewController()
+        let preview = QLPreviewController(), id = message.id
         preview.dataSource = self
-        present(preview, animated: true)
+        quickLook = preview
+        quickLookMessage = id
+        present(preview, animated: true) { [weak self] in
+            // Covered while it opened: UIKit drops a dismissal asked for during the opening.
+            guard let self, !self.openedHidden.contains(id) else { return }
+            self.closeQuickLook(of: [id])
+        }
+    }
+
+    /// From its own presenter: a chat that was left has no sheet of its own any more.
+    func closeQuickLook(of messages: Set<UUID>) {
+        guard let quickLookMessage, messages.contains(quickLookMessage) else { return }
+        quickLook?.presentingViewController?.dismiss(animated: false)
     }
 
     private func openStack(_ id: UUID) {

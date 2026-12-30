@@ -1123,13 +1123,13 @@ public final class MessagesFixtureModel: MessagesUIModel {
                 self.transfers[message] = Double(step) / 8
             }
             guard let self else { return }
-            self.transfers[message] = nil
-            set(.ready)
-            // A file needs its bytes: the made-up world writes one.
+            // A file needs its bytes, as the service has them before it says ready: the made-up world writes one.
             if let file = self.history[conversation]?.first(where: { $0.id == message })?.file, file.file == nil {
                 let url = await Task.detached { FixtureMedia.document(named: file.name) }.value
                 self.change(message, in: conversation) { $0.file?.file = url }
             }
+            self.transfers[message] = nil
+            set(.ready)
         }
     }
 
@@ -2505,12 +2505,14 @@ extension MessagesFixtureModel {
         edited.editHistory = ["See you at 8", "See you at 8:30 at the trailhead"]
         var uploading = mine("", at(1), .sending) { [item($0, 0, .photo, aspect: 0.75)] }
         uploading.canUnsend = true
+        // `-PlainMessagesRemotePDF` (UI tests): the received PDF is not on this phone yet.
+        let pdf: ChatMedia.State = ProcessInfo.processInfo.arguments.contains("-PlainMessagesRemotePDF") ? .remote : .ready
         let messages: [ChatMessage] = [
             theirs("Trail this morning", at(240)) { [item($0, 0, .photo, aspect: 1.5)] },
             mine("", at(236)) { id in (0..<4).map { item(id, $0, .photo, aspect: [0.75, 1.33, 1, 0.8][$0]) } },
             mine("The view from the top", at(236)),
             theirs("", at(200)) { [item($0, 0, .video, aspect: 16.0 / 9.0, seconds: 34)] },
-            theirs("", at(190), file: ChatFile(name: "Trail map.pdf", mimeType: "application/pdf", byteSize: 2_480_000)),
+            theirs("", at(190), file: ChatFile(name: "Trail map.pdf", mimeType: "application/pdf", byteSize: 2_480_000, state: pdf)),
             theirs("Results from Saturday", at(185), file: ChatFile(name: "Race results.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", byteSize: 48_200, state: .remote)),
             theirs("", at(180)) { [item($0, 0, .video, aspect: 0.5625, state: .remote, seconds: 62)] },
             theirs("", at(150)) { [item($0, 0, .photo, aspect: 1, state: .unavailable)] },

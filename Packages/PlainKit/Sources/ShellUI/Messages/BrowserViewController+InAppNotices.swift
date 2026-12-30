@@ -6,20 +6,16 @@ import Messages
 import PerfSignposts
 import UIKit
 
-/// The card for a push that arrives while Plain is in front (docs/research/in-app-notices.md), in
-/// one window. The rules are `InAppNoticeRules`'; this shows, times and removes the card. Nothing
-/// here exists while no notice shows: no view, no timer.
+/// The card for a push that arrives while Plain is in front, in one window: shows, times and removes it. The rules are
+/// `InAppNoticeRules`'. No view and no timer exist while no notice shows.
 final class InAppNoticeUIState {
     var queue = InAppNoticeQueue(limit: FixedChoices.inAppNoticeWaiting)
     var card: InAppNoticeCard?
-    /// Falling, thrown or fading: still on the screen, with their words.
     var leaving: [InAppNoticeCard] = []
     /// The screen it is on keeps it: a sheet that takes it along leaves nothing behind here.
     weak var held: InAppNoticeHeld?
-    /// Looks at the screen under the card and ends its time; only while a notice shows or waits.
     var watch: Task<Void, Never>?
-    /// The bottom of what hung under the top bar as the card came: it lies under that for all its
-    /// stay, so it never jumps when the other goes.
+    /// The bottom of what hung under the top bar as the card came: kept for all its stay, so it never jumps when that goes.
     var hangsUnder: CGFloat = 0
     var isTouched = false
     /// The time left to read it, counted only while nothing holds it.
@@ -32,23 +28,18 @@ final class InAppNoticeUIState {
     var wasUnread = false
     var hooks: InAppNoticeHooks?
     let haptics = HapticFigurePlayer()
-    /// The card's arrival: its picture, then its turn to be felt and heard.
     var speech: Task<Void, Never>?
     var hasSpoken = false
     /// The last notice being made ready: they show in the order they came.
     var preparing: Task<Void, Never>?
-    /// Goes up as the window leaves the screen: what was being made ready then stays away.
     var visit = 0
 }
 
-/// What the app answers for a notice.
 @MainActor
 public struct InAppNoticeHooks {
     /// A tap: what a tap on the notification does, in this window.
     public var open: (InAppNotice, _ sceneID: String?) -> Void
-    /// Whether it still may show, and still has something to say.
     public var standing: (InAppNotice) -> InAppNoticeRules.Standing
-    /// The chat is on screen, in any window.
     public var isOnScreen: (String) -> Bool
 
     public init(
@@ -96,8 +87,8 @@ extension BrowserViewController {
 
     // MARK: The screen
 
-    /// The window now shows private tabs, or is recorded: a card with someone's words is off the
-    /// screen in the same turn, not at the next look, and without a fade.
+    /// The window now shows private tabs, or is recorded: a card with someone's words is off the screen in the same turn,
+    /// without a fade.
     func inAppNoticeScreenChanged() {
         let ui = inAppNoticeUI
         // Asked as the scene comes forward too, before the view is made: never the one to make it.
@@ -121,7 +112,6 @@ extension BrowserViewController {
         for card in cards { card.removeFromSuperview() }
     }
 
-    /// For the log: the form, and what of the screen decided it.
     private func whyInAppNotice(_ notice: InAppNotice, cardFrame: CGRect? = nil) -> String {
         #if DEBUG
         guard let screen = inAppNoticeScreen(notice, cardFrame: cardFrame) else { return "nothing (no window)" }
@@ -151,10 +141,8 @@ extension BrowserViewController {
         screen.isCaptured = window.traitCollection.sceneCaptureState == .active
         screen.showsChat = notice.conversation.map { inAppNoticeUI.hooks?.isOnScreen($0) == true } ?? false
         let list = messagesShowsInPane ? (isMessagesOpen ? sidePaneUI.controller?.messages : nil) : (isMessagesSurfaceOpen ? messagesUI.surface : nil)
-        // A list in the pane is put away while the switcher shows.
         screen.showsList = !isShowingGallery && list?.isListShownAlone == true
-        // An address or a search being typed has the screen to itself; any other field keeps its
-        // caret clear.
+        // An address being typed has the screen to itself; any other field keeps its caret clear.
         if isEditingAddress {
             screen.mustWait = true
         } else if let cardFrame, let caret = Self.caret(in: window) {
@@ -163,7 +151,6 @@ extension BrowserViewController {
         return screen
     }
 
-    /// The caret (or the selection's end) of whatever is being typed in, a page's field included.
     private static func caret(in window: UIWindow) -> CGRect? {
         guard let field = window.inAppNoticeFirstResponder as? (UIView & UITextInput), let range = field.selectedTextRange else { return nil }
         let rect = field.caretRect(for: range.end)
@@ -171,13 +158,11 @@ extension BrowserViewController {
         return field.convert(rect, to: window)
     }
 
-    /// Under the clock and, where the chrome is on top, under its band: the page's own strip, so
-    /// it never covers a control, the Dynamic Island or the Duo's clock corner.
+    /// The page's own strip, under the clock and any top chrome, so it never covers a control, the Dynamic Island or the Duo's
+    /// clock corner.
     func placeInAppNotice(_ card: InAppNoticeCard, in window: UIWindow) -> CGRect {
         var safe = window.bounds.inset(by: window.safeAreaInsets)
-        // In the middle of the page, as all that floats over it (`TopBarLayout.overlayCenter`):
-        // beside a side pane, a sidebar or the Duo's side bar, of what is left for the page. The
-        // switcher has the whole window.
+        // In the middle of the page (`TopBarLayout.overlayCenter`). The switcher has the whole window.
         if !isMessagesSurfaceOpen, !isShowingGallery {
             let page = chromeOnTop ? view.convert(duo.chromeLane.layoutFrame, to: window) : panes.view.convert(panes.view.bounds, to: window)
             let area = page.intersection(safe)
@@ -187,9 +172,8 @@ extension BrowserViewController {
         if chromeOnTop, !isMessagesSurfaceOpen { top = max(top, view.convert(CGPoint(x: 0, y: duo.top.bandHeight.constant), to: window).y + Spacing.s) }
         let width = min(safe.width - 2 * Spacing.s, CGFloat(FixedChoices.inAppNoticeMaxWidth))
         let height = card.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        // The page's question about its appearance is read and answered first (seen on the open
-        // Duo in dark, 2026-12-23: the card lay over its words). At the largest text there may be
-        // no room under it.
+        // The page's question about its appearance is read and answered first. At the largest text there may be no room
+        // under it.
         if inAppNoticeUI.card == nil { inAppNoticeUI.hangsUnder = darkPagesQuestionBottom(in: window) }
         let under = inAppNoticeUI.hangsUnder + Spacing.s
         if inAppNoticeUI.hangsUnder > top, under + height < safe.maxY { top = under }
@@ -221,7 +205,6 @@ extension BrowserViewController {
         guard let card = ui.card, let window = view.window else { return }
         let form = inAppNoticeForm(notice)
         ui.wasUnread = false
-        // Its words may no longer show here.
         guard form == ui.form else { return tickInAppNotice(0) }
         card.show(inAppNoticeContent(notice, form: form))
         let frame = placeInAppNotice(card, in: window)
@@ -231,8 +214,7 @@ extension BrowserViewController {
             card.layoutIfNeeded()
         }
         ui.left = Self.readingTime(notice)
-        // Heard as the first one was; until that one is spoken, it is the newer words' turn.
-        // The words of the one just heard are not a second one.
+        // Until the first one is spoken, it is the newer words' turn.
         if ui.hasSpoken, !notice.isLate { announceInAppNotice(card) }
         Signposts.signposter.emitEvent(Signposts.inAppNotice, "update")
     }
@@ -241,7 +223,6 @@ extension BrowserViewController {
         if form == .neutral { return .init(title: "", body: notice.neutralBody ?? "", chat: nil) }
         let isRequest = notice.push.kind == .request
         let chat = isRequest ? nil : notice.conversation.flatMap(UUID.init(uuidString:)).flatMap { messagesModel?.summary($0) }
-        // A claim's tap opens the site's comments, so it has their symbol.
         let symbol = isRequest ? "person.fill.badge.plus" : notice.push.site != nil ? "text.bubble" : "message.fill"
         return .init(title: notice.title, body: notice.body, chat: chat, symbol: symbol)
     }
@@ -254,7 +235,6 @@ extension BrowserViewController {
     private func tickInAppNotice(_ step: TimeInterval) {
         let ui = inAppNoticeUI
         guard let notice = ui.queue.shown, let window = view.window else { return endInAppNotices(.atOnce, why: "screen") }
-        // Read, unsent or muted somewhere else: the card has nothing left to say.
         let standing = ui.hooks?.standing(notice) ?? .unread
         if standing != .unread { InAppNoticeLog.say("look at \(notice.push.logName): \(standing)") }
         switch standing {
@@ -288,7 +268,6 @@ extension BrowserViewController {
                 ui.form = form
                 card.show(inAppNoticeContent(notice, form: form))
             } else if !ui.isTouched, card.bounds.size != place.size || card.center != CGPoint(x: place.midX, y: place.midY) {
-                // A turn, a fold, a pane: where it belongs now.
                 card.bounds.size = place.size
                 card.center = CGPoint(x: place.midX, y: place.midY)
                 card.moved()
@@ -350,7 +329,6 @@ extension BrowserViewController {
         tickInAppNotice(0)
         if ui.card !== card { InAppNoticeLog.say("NOT SHOWN \(notice.push.logName): its card went as its picture was drawn") }
         guard ui.card === card else { return }
-        // Its time starts now, not with the drawing of its picture.
         ui.left = Self.readingTime(notice)
         ui.shownFor = 0
         card.onArrive = { [weak self, weak card] press, began in
@@ -369,13 +347,12 @@ extension BrowserViewController {
         Signposts.signposter.emitEvent(Signposts.inAppNotice, "show")
     }
 
-    /// What is felt and spoken as a card arrives, in one place: a toast that is speaking has its
-    /// moment first (docs/state-rules.md, "The in-app notice"), and by then the press is over, so
-    /// one light tap stands for it.
+    /// A toast that is speaking has its moment first (docs/state-rules.md, "The in-app notice"); by then the press is over, so one
+    /// light tap stands for it.
     private func speakInAppNotice(_ card: InAppNoticeCard, notice: InAppNotice, press: HapticFigure?, began: CFTimeInterval) {
         let ui = inAppNoticeUI
         guard ui.card === card else { return }
-        // Felt only when its push would have been heard: the first of a run, never each one.
+        // Only the first of a run, never each one.
         guard ToastView.speaksUntil > .now else {
             if notice.push.sounds {
                 if let press { ui.haptics.play(press, in: card, from: began) } else { Haptic.tap.play(in: card) }
@@ -403,7 +380,6 @@ extension BrowserViewController {
         ))
     }
 
-    /// The card goes, and the next chat's comes.
     private func leaveInAppNotice(_ how: InAppNoticeCard.Leaving, why: StaticString) {
         let ui = inAppNoticeUI
         InAppNoticeLog.say("leaves \(ui.queue.shown?.push.logName ?? "-"): \(how) (\(why)), a card up \(ui.card != nil), shown \(String(format: "%.2f", ui.shownFor)) s")
@@ -441,8 +417,7 @@ extension BrowserViewController {
         inAppNoticeUI.hooks?.open(notice, view.window?.windowScene?.session.persistentIdentifier)
     }
 
-    /// Held or pulled down: the chat itself, grown out of the card. A notice with no chat (a
-    /// request, a row Plain wrote) opens as a tap does.
+    /// Held or pulled down: the chat itself, grown out of the card. A notice with no chat opens as a tap does.
     private func liftInAppNotice() {
         let ui = inAppNoticeUI
         guard let notice = ui.queue.shown, let card = ui.card, let model = messagesModel, notice.push.kind != .request,
@@ -450,7 +425,7 @@ extension BrowserViewController {
               let window = view.window, let messages = makeMessagesController(style: .held)
         else { return openInAppNotice() }
         let held = InAppNoticeHeld(messages: messages, model: model, conversation: id, from: card.frame, isPrivate: showsPrivateContent)
-        // A link or a post leaves the held chat for the page, as it does from Messages.
+        // A link or a post leaves the held chat for the page.
         let open: (URL) -> Void = { [weak self, weak held] url in
             guard let self else { return }
             let ticket = self.sidePaneUI.ticket()
@@ -463,7 +438,6 @@ extension BrowserViewController {
         }
         held.onClosed = { [weak ui] in ui?.held = nil }
         ui.held = held
-        // Its own reply field takes the keyboard when it is tapped; the page's goes down now.
         window.endEditing(true)
         guard held.show(over: self) else {
             ui.held = nil
@@ -474,7 +448,6 @@ extension BrowserViewController {
 }
 
 private extension UIView {
-    /// Looked for only while a card shows or waits.
     var inAppNoticeFirstResponder: UIResponder? {
         if isFirstResponder { return self }
         for view in subviews where !view.isHidden {
@@ -486,9 +459,8 @@ private extension UIView {
 
 #if DEBUG
 extension BrowserViewController {
-    /// `-PlainInAppNotices` with `-PlainMessagesDesign`: a UI test posts
-    /// "dev.plain.inAppNotice.<n>" (Darwin) and the n-th push of `InAppNoticeTestHook` arrives;
-    /// 99 takes the card away, 98 shows a toast.
+    /// `-PlainInAppNotices` with `-PlainMessagesDesign`: a UI test posts "dev.plain.inAppNotice.<n>" (Darwin) and the n-th push
+    /// of `InAppNoticeTestHook` arrives; 99 takes the card away, 98 shows a toast.
     func startInAppNoticeTestsIfAsked() {
         let arguments = ProcessInfo.processInfo.arguments
         guard TestIsolation.isActive, arguments.contains("-PlainInAppNotices") else { return }
@@ -519,8 +491,6 @@ extension BrowserViewController {
 private enum InAppNoticeTestHook {
     static weak var browser: BrowserViewController?
 
-    /// One push of each kind, in the words the notification extension gives it
-    /// (`NotificationComposer`): the chat's title among the made-up ones, and the row's body.
     enum Kind { case message, request, neutral, site, late }
     static let pushes: [(chat: String, body: String, kind: Kind)] = [
         ("Ana Reyes", "Are you at the station yet?", .message),

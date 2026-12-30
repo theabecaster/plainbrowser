@@ -5,27 +5,22 @@ import UIKit
 /// Completions that must run, for animations UIKit runs through its SwiftUI bridge
 /// (`UIView.animate(_:changes:completion:)`, `Motion.animate(_:)` with an `Animation`).
 ///
-/// The bridge has more than once never called its completion: the Share extension's card left
-/// and the extension never closed; a hidden button's fade never ended; the start screen's fade at
-/// a return after a long time stayed open (docs/decisions.md, "UI test idle stalls" and "Bridged
-/// completions"). A completion that closes, removes a view, ends a session or an extension,
-/// saves, calls back, resets state or gives input back is wrapped in `ensured`: it runs when the
-/// bridge calls it back, or at the curve's end plus `ensuredMargin` if the bridge never does,
-/// whichever comes first, and only once. The motion itself is the bridge's, unchanged.
+/// The bridge sometimes never calls its completion (docs/decisions.md, "Bridged completions"). One
+/// that closes, removes a view, ends a session, saves, calls back, resets state or gives input back
+/// is wrapped in `ensured`: it runs at the bridge's call, or at the curve's end plus `ensuredMargin`,
+/// and only once.
 ///
-/// `scripts/lib/bridged_completion_lint.py` fails on a bridged animation whose completion is not
-/// `ensured(...)`, unless a `// cosmetic completion: <reason>` comment says nothing depends on it.
+/// `scripts/lib/bridged_completion_lint.py` fails on a bridged completion that is not `ensured(...)`,
+/// unless a `// cosmetic completion: <reason>` comment says nothing depends on it.
 extension Motion {
-    /// How long past the curve's own end the fallback waits for the bridge's call. The bridge
-    /// calls back by the spring's settling time (`DesignSystemTests.MotionEnsuredTests`), so the
-    /// fallback never cuts into an animation still drawing.
+    /// How long past the curve's own end the fallback waits. The bridge calls back by the spring's
+    /// settling time, so the fallback never cuts into an animation still drawing.
     public static let ensuredMargin: TimeInterval = 0.25
 
-    /// `work` as a completion that always runs once: at the bridge's call, or `duration` plus
-    /// `ensuredMargin` after this call if the bridge never calls. Pass it straight as the
-    /// animation's `completion:`, so its clock starts with the animation.
-    /// - Parameter duration: when the animation is at rest: its delay plus its curve's length
-    ///   (a spring's `settlingDuration`).
+    /// `work` as a completion that always runs once. Pass it straight as the animation's `completion:`,
+    /// so its clock starts with the animation.
+    /// - Parameter duration: when the animation is at rest: its delay plus its curve's length (a spring's
+    ///   `settlingDuration`).
     public static func ensured(within duration: TimeInterval, _ work: @escaping () -> Void) -> () -> Void {
         let once = EnsuredCompletion(work)
         DispatchQueue.main.asyncAfter(deadline: .now() + ensuredWait(within: duration)) {
@@ -34,7 +29,6 @@ extension Motion {
         return { MainActor.assumeIsolated { once.run(missed: false) } }
     }
 
-    /// How long `ensured(within:)` waits for the bridge before it runs the work itself.
     static func ensuredWait(within duration: TimeInterval) -> TimeInterval {
         var wait = max(0, duration) + ensuredMargin
         #if DEBUG
@@ -52,14 +46,12 @@ extension Motion {
         ensured(within: delay + spring.settlingDuration, work)
     }
 
-    /// How many ensured completions the bridge never called, run at their deadline instead. Tests
-    /// read it.
+    /// Completions the bridge never called, run at their deadline instead (tests).
     @_spi(Testing) public private(set) static var ensuredMissed = 0
 
     fileprivate static func noteMissed() { ensuredMissed += 1 }
 }
 
-/// Runs its work once, whichever caller comes first.
 private final class EnsuredCompletion {
     private var work: (() -> Void)?
 

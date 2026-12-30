@@ -3,18 +3,16 @@ import QuartzCore
 import UIKit
 
 extension Motion {
-    /// The turn to another profile's cards: half a second at most, so it reads as paper and is over before
-    /// the next thing done; the new cards take taps from the first frame, so nobody waits for it.
+    /// The turn to another profile's cards; the new cards take taps from the first frame.
     public static let paperDuration: TimeInterval = 0.5
 
-    /// The cards' turn: a `step` of the wheel (radians) carries one list off and the next one in;
-    /// the `eye` stands twice the longer side away, so cards lean without bulging; `stepBack`
-    /// keeps the wheel's edge behind the screen; `fade` has each list gone before it reaches the
-    /// side, so two lists never lie over each other.
+    /// The cards' turn: a `step` of the wheel (radians) carries one list off and the next one in; the
+    /// `eye` stands twice the longer side away; `stepBack` keeps the wheel's edge behind the screen;
+    /// `fade` has each list gone before it reaches the side, so two lists never lie over each other.
     static let cardsTurn = (step: CGFloat(1.1), eye: CGFloat(2), stepBack: CGFloat(0.06), fade: CGFloat(1.4))
 
-    /// Whether a change may move as paper. Reduce Motion, Low Power Mode and a hot phone keep the
-    /// crossfade, as does anything changed while the private shield is leaving.
+    /// Whether a change may move as paper: not under Reduce Motion, in Low Power Mode, on a hot phone, or
+    /// while the private shield is leaving, which keep the crossfade.
     public static var playsPaper: Bool {
         #if DEBUG
         if let debugPlaysPaper { return debugPlaysPaper }
@@ -25,21 +23,21 @@ extension Motion {
     }
 
     #if DEBUG
-    /// Tests: a test can turn on neither Low Power Mode nor heat, and a test Mac may be hot.
+    /// Tests can turn on neither Low Power Mode nor heat, and a test Mac may be hot.
     static var debugPlaysPaper: Bool?
     #endif
 }
 
-/// One paper figure at a time: private's ink and the cards' turn say what changed, so the frame
-/// that opens for frameless mode never starts beside one, and goes when one starts.
+/// One paper figure at a time: the frame that opens for frameless mode never starts beside one, and
+/// goes when one starts.
 @MainActor
 public protocol PaperFigure: UIView {
     /// Another figure starts: no paper of this one is drawn any more. What moves with it goes on.
     func yieldPaper()
 }
 
-/// Paper that moves on a screen of its own (the start screen's parts going under and coming up).
-/// It never waits for a figure: a figure goes for it.
+/// Paper that moves on a screen of its own (the start screen's parts). It never waits for a figure: a
+/// figure goes for it.
 @MainActor
 public protocol PaperMover: AnyObject {
     /// On its way, or bound to start.
@@ -54,21 +52,19 @@ public enum PaperStage {
     /// The launch splash, for as long as it lives: Plain's start is a paper figure too.
     public static weak var opening: AnyObject?
 
-    /// Whether `figure` may draw its paper now; false while the ink or a turn is on screen, the start
-    /// screen's paper moves, or Plain is still opening.
+    /// Whether `figure` may draw its paper now.
     public static func take(_ figure: PaperFigure) -> Bool {
         guard motion?.superview == nil, mover?.isPaperMoving != true, opening == nil else { return false }
         self.figure = figure
         return true
     }
 
-    /// `motion` starts to move over the screen, for as long as it is in it: the cards' turn, private's ink.
+    /// `motion` starts to move over the screen, for as long as it is in it.
     public static func take(motion: UIView) {
         self.motion = motion
         clear()
     }
 
-    /// `mover` starts to move.
     public static func take(_ mover: PaperMover) {
         self.mover = mover
         clear()
@@ -80,15 +76,13 @@ public enum PaperStage {
     }
 }
 
-/// A picture of what was there, moving as paper over what is there now: `CardsTurn` (another profile's
-/// cards). Core Animation only:
-/// transforms and opacities sampled once and run by the render server, so a busy main thread
-/// never holds a frame. The live views under it are already the new ones and take every touch.
+/// A picture of what was there, moving as paper over what is there now. Core Animation only, so a
+/// busy main thread never holds a frame. The live views under it are already the new ones and take
+/// every touch.
 ///
-/// One number says where a change is, its `share`: 0 at one end, 1 at the other. The way back runs
-/// the same poses from 1 to 0, and a change caught midway starts from the share on screen.
+/// Its `share` says where a change is, 0 to 1. The way back runs the same poses from 1 to 0, and a
+/// change caught midway starts from the share on screen.
 public class PaperMotion: UIView {
-    /// Carries the share, so a change that takes over can read where this one is.
     private let probe = CALayer()
     private let starts = StartListener()
     private var shares: [CGFloat] = []
@@ -109,12 +103,11 @@ public class PaperMotion: UIView {
     /// Where the change is on screen now; its start while it has not been drawn yet.
     public var shareOnScreen: CGFloat { probe.presentation().map { $0.position.x / 1000 } ?? start }
 
-    /// Plays from `start` to `end`; a shorter way takes less time. `finished` never runs for a
-    /// motion that was removed (`removeFromSuperview`) before its end.
+    /// Plays from `start` to `end`; a shorter way takes less time. `finished` never runs for a motion
+    /// removed before its end.
     public func play(from start: CGFloat, to end: CGFloat, finished: @escaping () -> Void) {
         self.start = start
         self.end = end
-        // Turned back before it was drawn: nothing to show.
         guard abs(end - start) > 0.001 else {
             removeFromSuperview()
             return finished()
@@ -135,8 +128,8 @@ public class PaperMotion: UIView {
         CATransaction.commit()
     }
 
-    /// Runs `body` as the motion's first frame goes to the screen, with the media clock's time of any
-    /// of its moments: the work of the change comes before it, so the call to `play` is too early.
+    /// Runs `body` as the motion's first frame goes to the screen, with the media clock's time of any of
+    /// its moments: the work of the change comes before it, so the call to `play` is too early.
     public func onStart(_ body: @escaping @MainActor (_ time: (TimeInterval) -> CFTimeInterval) -> Void) {
         starts.bodies.append { [weak self] in
             guard let self, superview != nil else { return }
@@ -172,7 +165,7 @@ public class PaperMotion: UIView {
 
     static func key(_ keyPath: String) -> String { "paperMotion." + keyPath }
 
-    /// Off at once under the finger, a soft landing: the bezier (0.4, 0.1, 0.35, 1).
+    /// The bezier (0.4, 0.1, 0.35, 1).
     static func eased(_ time: CGFloat) -> CGFloat {
         func bezier(_ u: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGFloat {
             let v = 1 - u
@@ -189,8 +182,8 @@ public class PaperMotion: UIView {
     }
 }
 
-/// Another profile's cards, among equals: both lists lie on one wheel, and it turns sideways a
-/// step. Share 0 is the profile earlier in the menu's order, 1 the later one.
+/// Another profile's cards: both lists lie on one wheel, and it turns sideways a step. Share 0 is the
+/// profile earlier in the menu's order.
 public final class CardsTurn: PaperMotion {
     private let picture: UIView
     private weak var incoming: UIView?
@@ -212,7 +205,6 @@ public final class CardsTurn: PaperMotion {
         play(from: share ?? (forward ? 0 : 1), to: forward ? 1 : 0, finished: finished)
     }
 
-    /// Half the way: both lists as far from the middle.
     public var middle: TimeInterval? { time(passing: CGFloat(0.5)) }
 
     override public func willMove(toSuperview newSuperview: UIView?) {
@@ -225,8 +217,8 @@ public final class CardsTurn: PaperMotion {
 
     override func pose() {
         guard let incoming, let host = incoming.superview else { return }
-        // Core Animation sorts siblings by depth: what is under the cards goes far back while they
-        // turn, or half a card falls behind it.
+        // Core Animation sorts siblings by depth: what is under the cards goes far back while they turn, or
+        // half a card falls behind it.
         for view in host.subviews.prefix(while: { $0 !== incoming }) {
             sunk.append((view, view.layer.zPosition))
             view.layer.zPosition = -20000

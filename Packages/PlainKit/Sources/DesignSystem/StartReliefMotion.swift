@@ -1,8 +1,7 @@
 import Foundation
 
 /// The start screen going into the paper as the search sheet opens, and pressed up out of it as the
-/// sheet leaves: when each part moves, and how it looks on the way. No UIKit, so the whole motion is
-/// tested on macOS.
+/// sheet leaves. No UIKit, so the whole motion is tested on macOS.
 ///
 /// Each part has one number, its **share**: 0 under the paper, 1 at rest. One pose belongs to each
 /// share, the same both ways, so a change of mind runs on from what is on screen.
@@ -22,14 +21,13 @@ package nonisolated enum StartReliefMotion {
         package var sinks: TimeInterval, under: TimeInterval
     }
 
-    /// A shape's way up, from its own start: the blank imprint stands, the color breaks through it,
-    /// is all there, and the shape lies flat.
+    /// A shape's way up, from its own start: the blank imprint stands, the color breaks through it, is
+    /// all there, and the shape lies flat.
     package static let printed = 0.085, breaks = 0.075, colored = 0.185, rests = 0.275
     /// The color's crest is half through: what the hand may feel.
     package static let crest = 0.130
 
-    /// Going under is quicker than coming up: the sheet comes from below and is over the shortcuts
-    /// 0.06 s after the tap and over the mark at 0.12 s.
+    /// Going under is quicker than coming up: the sheet comes from below and soon covers the parts.
     package static func clock(_ part: Part) -> Clock {
         switch part {
         case .mark: Clock(rises: 0.030, up: rests, sinks: 0.012, under: 0.11)
@@ -40,8 +38,8 @@ package nonisolated enum StartReliefMotion {
         }
     }
 
-    /// The one tap of each way (owner, 2026-12-22): the shortcuts' color half gone, and the last
-    /// shape breaking through. Seconds from the motion's start.
+    /// The one tap of each way: the shortcuts' color half gone, and the last shape breaking through.
+    /// Seconds from the motion's start.
     package static let goingFelt = clock(.shortcuts).under * (1 - crest / rests)
     package static let comingFelt = clock(.shortcuts).rises + crest
 
@@ -87,7 +85,6 @@ package nonisolated enum StartReliefMotion {
         return ramp(cover * (1 + soft) - (1 - rank), 0, soft)
     }
 
-    /// The words that fade by themselves.
     package static func fade(_ share: Double) -> Double { ramp(share, 0, 1) }
 
     package static func ramp(_ x: Double, _ from: Double, _ to: Double) -> Double {
@@ -105,15 +102,15 @@ package nonisolated enum StartReliefMotion {
         package var ends: TimeInterval { begins + length }
 
         package func share(at time: TimeInterval) -> Double {
-            // Exactly the end at the end: rounding must not leave a part a hair short of it.
+            // Rounding must not leave a part a hair short of the end.
             guard length > 0, time < ends else { return to }
             return from + (to - from) * min(max((time - begins) / length, 0), 1)
         }
 
         package static func resting(_ share: Double) -> Leg { Leg(from: share, to: share, begins: 0, length: 0) }
 
-        /// `part` leaving `share` at `start`. Part of the way takes that part of the time, and of the
-        /// wait for its turn: a motion turned back answers at once.
+        /// `part` leaving `share` at `start`. Part of the way takes that part of the time, and of the wait
+        /// for its turn: a motion turned back answers at once.
         package init(_ part: Part, up: Bool, from share: Double, start: TimeInterval) {
             let clock = StartReliefMotion.clock(part)
             let way = up ? 1 - share : share
@@ -133,8 +130,7 @@ package nonisolated enum StartReliefMotion {
 
     // MARK: Ways
 
-    /// A part's legs, one after the other: what it does now, and what it is already bound to do (a
-    /// new tab's start screen is still coming up when it is told to go under the sheet).
+    /// A part's legs, one after the other: what it does now, and what it is already bound to do.
     package struct Way: Equatable {
         /// `leg` holds from `since` until the next one's.
         package struct Stretch: Equatable {
@@ -152,8 +148,8 @@ package nonisolated enum StartReliefMotion {
 
         package var leg: Leg { stretches[stretches.count - 1].leg }
 
-        /// The part leaves for one of its ends at `start`, from where it is then. What was planned
-        /// after that is off, and so is what `now` has left behind.
+        /// The part leaves for one of its ends at `start`, from where it is then. What was planned after that
+        /// is off.
         package mutating func turn(_ part: Part, up: Bool, at start: TimeInterval, now: TimeInterval) {
             let from = share(at: start)
             stretches.removeAll { $0.since >= start }

@@ -6,18 +6,12 @@ import QuartzCore
 import SwiftUI
 #endif
 
-/// The sun in the mark's dawn (Brand/identity.md), the one recipe every drawing of it uses: the
-/// app icons (Brand/tools/gen_icon.py computes the same stops), the splash, the intro's dawn and
-/// mark, the start screen's and the tab cards' mark, and the search widget.
+/// The sun in the mark's dawn (Brand/identity.md), the one recipe every drawing of it uses;
+/// Brand/tools/gen_icon.py computes the same stops for the app icons.
 ///
-/// A real low sun, not a glossy ball (owner, 2026-12-05: "looks too computer generated"): a warm
-/// disc, centred, with no off-centre hot spot; a little deeper and redder toward its rim (limb
-/// darkening, as a sun at the horizon looks); an edge that melts into a soft coral corona; and a
-/// wide, low haze that lights the sky along the horizon.
-///
-/// It is two radial gradients and nothing else: the disc with its corona, and the haze, an
-/// ellipse wider than it is tall. Each renderer draws them its own way (Core Graphics, a
-/// `CAGradientLayer`, SwiftUI, SVG) from the same stops, so the sun costs what the old one did.
+/// A real low sun, not a glossy ball: a warm disc with no off-centre hot spot, deeper and redder
+/// toward its rim, a soft coral corona, and a wide, low haze along the horizon. Two radial gradients:
+/// the disc with its corona, and the haze.
 public nonisolated enum SunArt {
     /// An sRGB color, so the recipe runs off the main thread and outside UIKit.
     public struct RGBA: Equatable, Sendable {
@@ -37,8 +31,8 @@ public nonisolated enum SunArt {
 
         /// `color` in sRGB (black if it cannot be converted).
         public init(_ color: CGColor) {
-            // A `UIColor` made of red, green and blue is in sRGB already (the extended one holds the same
-            // numbers from 0 to 1). The first conversion of a process takes 4 ms, before the first frame.
+            // A `UIColor` made of red, green and blue is in sRGB already. The first conversion of a process takes
+            // 4 ms, before the first frame.
             let name = color.colorSpace?.name
             if name == CGColorSpace.sRGB || name == CGColorSpace.extendedSRGB, let c = color.components, c.count == 4,
                c.allSatisfy({ (0...1).contains($0) }) {
@@ -71,9 +65,8 @@ public nonisolated enum SunArt {
         public var color: RGBA
     }
 
-    /// The sun's three colors (the icon's): its core's warm white, its body, and its deep rim.
-    /// `glow` scales the corona and the haze (1 for a dawn, less for Night's pale moon and the
-    /// tinted icon).
+    /// The sun's three colors: its core, its body and its rim. `glow` scales the corona and the haze (1
+    /// for a dawn).
     public struct Colors: Equatable, Sendable {
         public var core, middle, edge: RGBA
         public var glow: CGFloat
@@ -85,8 +78,7 @@ public nonisolated enum SunArt {
             self.glow = glow
         }
 
-        /// From the first three of `colors` (core, middle, edge); two colors use their mix as the
-        /// middle.
+        /// From the first three of `colors` (core, middle, edge); two colors use their mix as the middle.
         public init(_ colors: [CGColor], glow: CGFloat = 1) {
             let c = colors.map(RGBA.init)
             let core = c.first ?? RGBA(hex: 0xFFF8E8), edge = c.last ?? RGBA(hex: 0xFF5A4C)
@@ -107,7 +99,7 @@ public nonisolated enum SunArt {
     static let discSamples: [CGFloat] = [0, 0.35, 0.6, 0.78, 0.9, 0.97, 0.99]
     /// The edge and the corona: (share of the disc's radius, opacity).
     static let corona: [(CGFloat, CGFloat)] = [(1.0, 0.9), (1.03, 0.39), (1.1, 0.23), (1.3, 0.125), (1.6, 0.055), (1.95, 0.017), (reach, 0)]
-    /// The haze's falloff: (share of its radius, opacity), a soft bell rather than a straight ramp.
+    /// The haze's falloff: (share of its radius, opacity).
     static let hazeFalloff: [(CGFloat, CGFloat)] = [(0, 1.0), (0.15, 0.8), (0.35, 0.45), (0.6, 0.17), (0.82, 0.05), (1, 0)]
 
     /// The disc and its corona, centre out, as shares of `reach` times the disc's radius.
@@ -134,13 +126,11 @@ public nonisolated enum SunArt {
         return hazeFalloff.map { Stop(location: $0.0, color: color.alpha($0.1 * colors.glow)) }
     }
 
-    /// The square the disc and its corona fill.
     public static func sunRect(center: CGPoint, radius: CGFloat) -> CGRect {
         let r = radius * reach
         return CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)
     }
 
-    /// The box of the haze's ellipse.
     public static func hazeRect(center: CGPoint, radius: CGFloat) -> CGRect {
         let w = radius * hazeReach * hazeAspect.width, h = radius * hazeReach * hazeAspect.height
         return CGRect(x: center.x - w, y: center.y - h, width: 2 * w, height: 2 * h)
@@ -148,7 +138,6 @@ public nonisolated enum SunArt {
 
     // MARK: Core Graphics
 
-    /// Draws the haze, then the disc and its corona, centred on `center`.
     public static func draw(in ctx: CGContext, center: CGPoint, radius: CGFloat, colors: Colors, haze: Bool = true) {
         if haze, let gradient = gradient(hazeStops(colors)) {
             let box = hazeRect(center: center, radius: radius)
@@ -171,8 +160,7 @@ public nonisolated enum SunArt {
 
 #if canImport(QuartzCore)
 public extension CAGradientLayer {
-    /// Paints this layer with one of `SunArt`'s gradients, filling its bounds: a square for the
-    /// sun (`SunArt.sunRect`), the haze's box for the haze (`SunArt.hazeRect`).
+    /// Paints this layer with one of `SunArt`'s gradients, filling its bounds (`sunRect` or `hazeRect`).
     nonisolated func paint(_ stops: [SunArt.Stop]) {
         type = .radial
         startPoint = CGPoint(x: 0.5, y: 0.5)
@@ -185,12 +173,10 @@ public extension CAGradientLayer {
 
 #if canImport(SwiftUI)
 public extension SunArt {
-    /// The disc and its corona for SwiftUI, around a sun of `radius` at the centre of its frame.
     static func swiftUISun(_ colors: Colors, radius: CGFloat) -> RadialGradient {
         RadialGradient(stops: sunStops(colors).map(\.swiftUI), center: .center, startRadius: 0, endRadius: radius * reach)
     }
 
-    /// The haze for SwiftUI, filling a frame of `hazeRect`'s size.
     static func swiftUIHaze(_ colors: Colors) -> EllipticalGradient {
         EllipticalGradient(stops: hazeStops(colors).map(\.swiftUI), center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
     }

@@ -1,12 +1,11 @@
 #if canImport(UIKit)
 import UIKit
 
-/// The one way to make Liquid Glass (docs/ui-reference.md): only on floating controls, never glass
-/// on glass. Under Reduce Transparency the system swaps the glass for an opaque material itself.
+/// The one way to make Liquid Glass (docs/ui-reference.md): only on floating controls, never glass on
+/// glass. Under Reduce Transparency the system swaps in an opaque material itself.
 ///
-/// Floating controls that sit together go in one `makeContainer` view, so the system renders their
-/// glass as one surface: they tint as one and merge where they meet. Glass carries its own depth,
-/// so there is no extra layer shadow.
+/// Floating controls that sit together go in one `makeContainer` view, so they tint as one and merge
+/// where they meet.
 public enum Glass {
     public enum Shape {
         case capsule
@@ -31,11 +30,10 @@ public enum Glass {
         return view
     }
 
-    /// Private's lift and the line at the edge of a floating control. Its glass is black, and over a black
-    /// page it and the system's own rim cannot be seen: these make the bar one object there. One static
-    /// layer under the control's content; outside private it is hidden.
-    /// - Parameter framed: the glass and all in it are placed by their frames, none by a layout: the line
-    ///   goes along by its mask then, and lays nothing out as the glass is resized with a scroll.
+    /// Private's lift and the line at the edge of a floating control: over a black page its black glass
+    /// and the system's own rim cannot be seen. Hidden outside private.
+    /// - Parameter framed: the glass is placed by its frame: the line goes along by its mask, and lays
+    ///   nothing out as the glass is resized with a scroll.
     public static func setPrivateEdge(_ isPrivate: Bool, on glass: UIVisualEffectView, framed: Bool = false) {
         let shown = glass.contentView.subviews.lazy.compactMap { $0 as? GlassEdge }.first
         guard isPrivate else {
@@ -49,8 +47,8 @@ public enum Glass {
         let edge = GlassEdge(frame: glass.contentView.bounds)
         edge.cornerConfiguration = glass.cornerConfiguration
         glass.contentView.insertSubview(edge, at: 0)
-        // Beside content in a layout it needs constraints: made before the glass had its width, a mask
-        // kept the difference, and the line stood short of the address capsule's end.
+        // Beside content in a layout it needs constraints: a mask made before the glass had its width leaves
+        // the line short of the capsule's end.
         guard !framed else { return }
         edge.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -66,9 +64,8 @@ public enum Glass {
         for case let edge as GlassEdge in glass.contentView.subviews { edge.alpha = alpha }
     }
 
-    /// A container that renders the glass views inside its `contentView` as one combined surface
-    /// (`UIGlassContainerEffect`). Controls go anywhere inside `contentView`; the container itself
-    /// takes no touches, so it can cover the whole screen and let the page under it scroll.
+    /// A container that renders the glass views inside its `contentView` as one surface. It takes no
+    /// touches itself, so it can cover the whole screen.
     /// - Parameter spacing: how close two glass shapes come before they start to merge.
     public static func makeContainer(spacing: CGFloat) -> UIVisualEffectView {
         let effect = UIGlassContainerEffect()
@@ -77,7 +74,6 @@ public enum Glass {
     }
 }
 
-/// See `Glass.setPrivateEdge`.
 final class GlassEdge: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)

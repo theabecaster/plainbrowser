@@ -2,16 +2,14 @@
 import QuartzCore
 import UIKit
 
-/// Plays a `SpringDriver`'s motion in the render server, so a stall on the main thread (the
-/// keyboard starting takes several frames of it) neither freezes nor skips any of it.
+/// Plays a `SpringDriver`'s motion in the render server, so a stall on the main thread neither
+/// freezes nor skips any of it.
 ///
-/// The caller places its views for a value as it would for a finger; this reads what that sets on
-/// `layers` at samples of the spring's own curve and hands the result over as keyframes. The driver
-/// stays the clock and the truth: whoever takes the motion over asks it where it is
-/// (`SpringDriver.catchUp`), ends this and places that value.
+/// The caller places its views for a value as it would for a finger; this samples that along the
+/// spring's curve and hands it over as keyframes. The driver stays the clock: whoever takes the
+/// motion over asks it where it is (`SpringDriver.catchUp`), ends this and places that value.
 ///
-/// Transform, opacity, position, bounds, corner radius and shadow path of the given layers only. The views are left placed at
-/// the end of the motion.
+/// Transform, opacity, position, bounds, corner radius and shadow path of the given layers only.
 public final class RenderedMotion {
     private struct Look: Equatable {
         var transform: CATransform3D
@@ -60,13 +58,12 @@ public final class RenderedMotion {
     private static func key(_ path: String) -> String { "plain.rendered.\(path)" }
 
     private var playing: [CALayer] = []
-    /// Whether layers still carry this motion's keyframes.
     public var isOn: Bool { !playing.isEmpty }
 
     public init() {}
 
-    /// Where `layer` is drawn in its superlayer while a motion plays it, nil when none does: its
-    /// own frame is the motion's end then, and a touch means what is seen.
+    /// Where `layer` is drawn in its superlayer while a motion plays it, nil when none does: its own
+    /// frame is the motion's end then.
     public static func drawnFrame(of layer: CALayer) -> CGRect? { drawn(layer)?.frame }
 
     /// `layer` as it is drawn now while a motion plays it, nil when none does.
@@ -75,12 +72,11 @@ public final class RenderedMotion {
         return layer.presentation()
     }
 
-    /// Hands `curve` (`SpringDriver.curve`) to the render server from `start`, in media time.
-    /// `place` sets the views for a value; `settle` leaves them as the motion ends.
+    /// Hands `curve` (`SpringDriver.curve`) to the render server from `start`, in media time. `place`
+    /// sets the views for a value; `settle` leaves them as the motion ends.
     ///
-    /// `sized` are those of `layers` whose place and size need a layout, set by `size`. They follow the
-    /// value in a straight line, so they are laid out at the two ends only and not at every sample:
-    /// that would hold the main thread for a frame before the motion starts.
+    /// `sized` are those of `layers` whose place and size need a layout, set by `size`: laid out at the
+    /// two ends only, since every sample would hold the main thread for a frame.
     public func play(
         _ layers: [CALayer], sized: [CALayer] = [], along curve: [SpringDriver.CurvePoint], from start: CFTimeInterval,
         place: (CGFloat) -> Void, size: (CGFloat) -> Void = { _ in }, settle: () -> Void
@@ -134,8 +130,7 @@ public final class RenderedMotion {
         }
     }
 
-    /// Starts the keyframes with `other`, an animation on `layer` that belongs to the same motion and
-    /// that UIKit gave its own start: at the same moment, or with it at the coming commit.
+    /// Starts the keyframes with `other`, an animation of the same motion that UIKit gave its own start.
     public func start(with other: CAAnimation, of layer: CALayer) {
         let start = other.beginTime == 0 ? 0 : layer.convertTime(other.beginTime, to: nil)
         for layer in playing {

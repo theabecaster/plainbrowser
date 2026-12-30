@@ -2,12 +2,12 @@ import Foundation
 import PlainTestSupport
 import Testing
 
-/// The countdown model's gate: every property holds in every state the explorer reaches, from
-/// each seed, in each scenario, both ways for device check C14 (f). A failure prints the shortest
+/// The countdown model's gate: every property holds in every state the explorer reaches, from each
+/// seed, in each scenario, whether device check C14 (f) holds or not. A failure prints the shortest
 /// trace that reached it. See Model/World.swift.
 struct ExplorerTests {
-    /// Scenarios narrow the alphabet so the bounded search goes deep where it matters; the
-    /// random walks use every event.
+    /// Scenarios narrow the alphabet so the bounded search goes deep where it matters; the random
+    /// walks use every event.
     static func scenarios() -> [(String, Config)] {
         var out: [(String, Config)] = []
         for lateStart in [true, false] {
@@ -88,48 +88,39 @@ struct ExplorerTests {
             .map { ("\($0.0)\($0.1.tierB && !$0.1.lateStartGetsStoredEnd ? " (C14 f fails)" : "")", $0.1) }
     }
 
-    /// Four caps (docs/testing.md, "The countdown model"), chosen only by PLAIN_COUNTDOWN_MODEL,
-    /// never by PLAIN_SLOW_TESTS: quick by default, in tiers 1 and 2 and in tier 3's package run
-    /// (ExplorerTests about 20 s, DifferentialTests about 11 s alone); smoke (`smoke`, about
-    /// 4 minutes) by hand; full (`full`, about an hour) as its own build job of `check.sh --all`
-    /// on test Mac 2 (the full walk counts run only under `check.sh --all`); slow (`slow`, hours)
-    /// only by hand.
+    /// Chosen only by PLAIN_COUNTDOWN_MODEL, never by PLAIN_SLOW_TESTS (docs/testing.md, "The
+    /// countdown model"): quick by default, about 20 s; smoke, about 4 minutes; full, about an
+    /// hour, a build job of `check.sh --all`; slow, hours, by hand only.
     enum Cap: Sendable { case quick, smoke, full, slow }
 
     struct CapLimits: Sendable {
-        /// Deepest iterative-deepening search level.
         let maxDepth: Int
-        /// State cap per depth of iterative-deepening search.
+        /// State cap per search depth.
         let maxStates: Int
         /// Every seed of every scenario is searched completely at least this deep.
         let minDepth: Int
-        /// Walk-count multiplier applied to the `full` walk count.
+        /// `walkNumerator / walkDenominator` scales the `full` walk count.
         let walkNumerator: Int
-        /// Walk-count divisor applied to the `full` walk count (result is at least 1).
         let walkDenominator: Int
-        /// Random walks per seed for `coverage()` (`quick` uses a smaller count and relies on
-        /// deterministic prefixes for rare multi-step orderings).
+        /// Random walks per seed for `coverage()`. `quick` leaves rare orderings to the fixed
+        /// prefixes.
         let coverageWalks: Int
-        /// Extra divisor applied at `quick` to the L7/L8 and R5 walk counts (1 for other caps).
+        /// Extra divisor at `quick` for the walk counts of L7, L8 and R5.
         let secondaryWalkDivisor: Int
     }
 
-    /// Unset (default): tiers 1 and 2, and tier 3's package run.
     static let quickLimits = CapLimits(
         maxDepth: 10, maxStates: 10_000, minDepth: 3, walkNumerator: 1, walkDenominator: 50,
         coverageWalks: 150, secondaryWalkDivisor: 2
     )
-    /// `PLAIN_COUNTDOWN_MODEL=smoke`: by hand (about 4 minutes).
     static let smokeLimits = CapLimits(
         maxDepth: 10, maxStates: 150_000, minDepth: 4, walkNumerator: 1, walkDenominator: 10,
         coverageWalks: 3_000, secondaryWalkDivisor: 1
     )
-    /// `PLAIN_COUNTDOWN_MODEL=full`: `check.sh --all` build job on test Mac 2 (about an hour).
     static let fullLimits = CapLimits(
         maxDepth: 10, maxStates: 2_000_000, minDepth: 6, walkNumerator: 1, walkDenominator: 1,
         coverageWalks: 30_000, secondaryWalkDivisor: 1
     )
-    /// `PLAIN_COUNTDOWN_MODEL=slow`: by hand only (hours).
     static let slowLimits = CapLimits(
         maxDepth: 12, maxStates: 8_000_000, minDepth: 7, walkNumerator: 5, walkDenominator: 1,
         coverageWalks: 150_000, secondaryWalkDivisor: 1
@@ -149,11 +140,8 @@ struct ExplorerTests {
     }
     static let maxDepth = limits.maxDepth
     static let maxStates = limits.maxStates
-    /// Every seed of every scenario is searched completely at least this deep.
     static let minDepth = limits.minDepth
-    /// Random walks per seed, scaled from the `full` walk count (at least 1).
     static func walks(_ full: Int) -> Int { max(1, (full * limits.walkNumerator) / limits.walkDenominator) }
-    /// Random walks per seed for R5 and L7/L8 (halved at `quick`, unchanged at higher caps).
     static func secondaryWalks(_ full: Int) -> Int { max(1, walks(full) / limits.secondaryWalkDivisor) }
 
     @Test("bounded exhaustive search: every property holds", arguments: 0..<10)
@@ -194,12 +182,10 @@ struct ExplorerTests {
         }
     }
 
-    /// Owner, 2026-12-11: "after a Can't, no countdown card may appear on that person's Lock
-    /// Screen". The property `noCardAfterCant` on three designs, from every seed, the bounded
-    /// search and random walks: 0, round 4 as it was (it must fail); 1, design (b) with local
-    /// cards only (tier A: it must hold); 2, design (b) with the server's push-to-start (tier B: it
-    /// must hold with R5's bound, owner-accepted 2026-12-11: a pushed card that lands after the
-    /// Can't is ended by the first finished pass of Plain).
+    /// After a Can't, no countdown card may appear on that person's Lock Screen
+    /// (`noCardAfterCant`). 0: a design without the rule, which must fail. 1: local cards only,
+    /// which must hold. 2: with the server's push-to-start, which must hold within R5's bound: a
+    /// pushed card that lands after the Can't is ended by Plain's first finished pass.
     @Test("R5: no card after Can't, three designs", arguments: 0..<3)
     func noCardAfterCant(_ variant: Int) {
         var cfg = Config()
@@ -236,20 +222,16 @@ struct ExplorerTests {
         }
     }
 
-    /// L7 and L8 (round 8, lead 2026-12-11): a modified sender's client whose server part
-    /// disagrees with the encrypted part: changes with no server part (an extension the server
-    /// never sees, a cancel or a replacement while its channel keeps running), or another end
-    /// (later, earlier). The smallest population that shows the class, beside the main scenarios.
-    /// Pushed cards show only the server's contents (`pushedTimeFromServer`, `phonesConverge`
-    /// against the row); the bubble, reminder and local card follow the encrypted fold; Plain ends
-    /// the pushed card when the fold stops it (`cardOnlyWhileKept`), the channel running or not.
+    /// L7 and L8: a modified sender's client, whose server part disagrees with the encrypted part:
+    /// changes the server never sees, or another end. Pushed cards show only the server's contents;
+    /// the bubble, reminder and local card follow the encrypted fold; Plain ends the pushed card
+    /// when the fold stops it (`cardOnlyWhileKept`), whether the channel runs or not.
     static func modifiedScenarios() -> [(String, Config)] {
         [("changes without a server part", Modified.encryptedOnlyChanges),
          ("server end later", .serverEnd(1)), ("server end earlier", .serverEnd(-1))].map { name, m in
             var cfg = Config()
             cfg.modified = m
             cfg.families = [.tick, .sender, .deliver, .start, .content, .tap, .appStep, .fast, .fire, .crash, .launch]
-            // Same-sender replacement is back (owner, 2026-12-15).
             cfg.senderEvents = m == .encryptedOnlyChanges ? [.extend, .cancel, .replace] : [.extend, .cancel]
             cfg.tapValues = [.inn, .cant]
             cfg.individualDelivery = false
@@ -284,9 +266,8 @@ struct ExplorerTests {
         var hits = Set<String>()
         let walkCount = Self.limits.coverageWalks
         for (_, cfg) in Self.scenarios() {
-            // The scenario's own alphabet reaches deep rows; every family reaches the rest.
-            // Two random seeds per start, so a rare ordering (R5's waiting tap) is reached by the
-            // walks, not by one seed's luck (round 10).
+            // The scenario's own alphabet reaches deep rows; every family reaches the rest. Two
+            // random seeds per start, so a rare ordering does not depend on one seed's luck.
             for (seedName, seed, prefix) in Explorer.seeds(cfg) {
                 for rng: UInt64 in [11, 101] {
                     let r = Explorer.walks("coverage", cfg, from: seed, prefix: prefix, walks: walkCount, length: 60,
@@ -308,30 +289,21 @@ struct ExplorerTests {
                 hits.formUnion(r.coverage.hits)
             }
         }
-        // Short deterministic prefixes for rare multi-step orderings so coverage stays complete
-        // even at the `quick` cap without weakening any assertion.
         hits.formUnion(Self.deterministicCoveragePrefixes())
-        // Every tag reached, so a restructure can show it kept them all (round 10).
+        // Printed so a restructure can show it kept every tag.
         print("coverage reached: " + hits.sorted().joined(separator: " "))
-        // Round 8: the orderings Codex round 7 found unreachable are reached.
         let missing = (Rules.branches + ["G11.leaveCutAtStore", "signOut.journalTapLost", "13.7.readCrossesZero",
                                              "13.3.dueWindow", "13.7.rowActionAnsweredNothing", "13.4.startRetriedAtForeground",
                                              "13.7.readOlderThanTap", "R5.tapWaitsForStart", "R5.waitingTapTaken",
-                                             // Round 11: the obligations, the timeout's attempt, the account's settings.
                                              "13.4.unmatchedOwesRead", "13.7.timeoutLeavesNewerTap", "G11.blockCutAtStore",
                                              "account.blockSynced", "account.hideSynced", "account.muteSynced",
-                                             // Round 12: a read before S's send is accepted.
                                              "read.beforeAccept"])
             .filter { !hits.contains($0) }
         #expect(missing.isEmpty, "never reached: \(missing)")
     }
 
-    /// Short deterministic prefixes driven by `Explorer.drive` for rare multi-step orderings so
-    /// `coverage()` never depends on random-walk luck at `quick`: R5's waiting tap, refused card
-    /// start retried at foreground, read timeout leaving a newer tap and crossing zero, unmatched
-    /// card read before accept, due window / read older than tap / delivered-row action answering
-    /// nothing, pushed card ending a local card (13.4#3), account setting syncs, sign-out losing a
-    /// queued journal tap, and dead app crossing zero with a live card (13.4#13).
+    /// Fixed prefixes for rare multi-step orderings, so `coverage()` never depends on random-walk
+    /// luck at `quick`.
     private static func deterministicCoveragePrefixes() -> Set<String> {
         var cov = Coverage()
 
@@ -459,10 +431,10 @@ struct ExplorerTests {
         return cov.hits
     }
 
-    /// Round 11 (Codex round 10): a read's timeout covers only the taps its own read began after.
-    /// The end is 3. At 2 a Can't starts a read; S extends the end to 5 and this phone has not
-    /// stored it; at 3 the person taps In; the older read times out. The In must wait for a read
-    /// of its own, which brings the +5, so it counts: never judged against the end of 3.
+    /// A read's timeout covers only the taps its own read began after. The end is 3. At 2 a Can't
+    /// starts a read; S extends the end to 5, not stored on this phone yet; at 3 the person taps
+    /// In; the older read times out. The In must wait for its own read, which brings the 5, so it
+    /// counts.
     @Test("a timed-out read never validates a tap made after it began")
     func timeoutBelongsToItsRead() {
         var cfg = Self.scenarios()[0].1
@@ -495,10 +467,9 @@ struct ExplorerTests {
         #expect(done.alwaysFailures(cfg).isEmpty && done.eventualFailures(cfg).isEmpty)
     }
 
-    /// Round 12 (Codex round 11, class 1): an obligation never waits on a fact that does not bear
-    /// on it. Another countdown's card sits on R's phone and S's send fails: a read still runs (it
-    /// returns no event) and ends the card (row 8). With the read the card owes taken away (the
-    /// reducer's `seenLc` cleared), `unmatchedCardEnds` fails.
+    /// An obligation never waits on a fact that does not bear on it. Another countdown's card sits
+    /// on R's phone and S's send fails: a read still runs and ends the card (row 8). Without the
+    /// read the card owes (`seenLc` cleared), `unmatchedCardEnds` fails.
     @Test("an unmatched card ends when S's send failed")
     func strayEndsWhenSendFails() {
         guard var cfg = Self.scenarios().first(where: { $0.1.senderPhone })?.1 else {
@@ -515,7 +486,6 @@ struct ExplorerTests {
         w.apply(.deliverStray(0), all, &cov)
         if !w.phones[0].unlocked { w.apply(.unlock(0), all, &cov) }
         if w.phones[0].app != .foreground { w.apply(.launch(0), all, &cov) }
-        // Plain sees the card (its pass), no read yet.
         while w.enabled(all).contains(.appStep(0)) { w.apply(.appStep(0), all, &cov) }
         #expect(w.phones[0].cards.contains { $0.stray && $0.traceSeenLc != nil }, "Plain never saw the card")
         #expect(w.readOwed(0, cfg), "no read is owed for the card")
@@ -531,10 +501,9 @@ struct ExplorerTests {
         #expect(broken.quiescentFailures(0, cfg).contains { $0.property == "unmatchedCardEnds" })
     }
 
-    /// Round 12 (Codex round 11, class 2): the properties read facts written at events, never a
-    /// decision of the reducer. From a held countdown with an In, a reminder and a card: a reducer
-    /// that decides the card gone with nothing taken away, or the reminder consumed with no cause,
-    /// fails `cardWhileStartable`, `reminderWhileWanted` and `consumedStaysConsumed`.
+    /// The properties read facts written at events, never a decision of the reducer. A reducer that
+    /// decides the card gone with nothing taken away, or the reminder consumed with no cause, fails
+    /// `cardWhileStartable`, `reminderWhileWanted` and `consumedStaysConsumed`.
     @Test("a reducer's own decision never excuses a property")
     func ghostFactsNotDecisions() {
         var cfg = Self.scenarios()[0].1
@@ -555,11 +524,9 @@ struct ExplorerTests {
         #expect(consumed.alwaysFailures(cfg).contains { $0.property == "consumedStaysConsumed" })
     }
 
-    /// Round 12b (lead): the stop's exemptions in `stopActsAtOnce` and `noCardAfterCant` are
-    /// facts written at events, never the reducer's stop intents. From a held countdown with an
-    /// In, a reminder and a card, a Can't, then Plain suspended: a reducer that makes the stop's
-    /// removal and ends passes; one that skips the removal, or the card's end, keeps its own stop
-    /// intent open (the exemption of round 11) and still fails the property.
+    /// The stop's exemptions in `stopActsAtOnce` and `noCardAfterCant` are facts written at events,
+    /// never the reducer's stop intents. A reducer that skips the removal, or the card's end, keeps
+    /// its own intent open and must still fail.
     @Test("a stop's exemptions are facts written at events")
     func stopExemptionsFromEvents() {
         var cfg = Self.scenarios()[0].1

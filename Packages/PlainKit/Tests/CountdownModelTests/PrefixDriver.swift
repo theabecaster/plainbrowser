@@ -1,7 +1,6 @@
 import Testing
 
 extension Explorer {
-    /// One target step in a deterministic prefix driven by `Explorer.drive`.
     struct Goal: Sendable {
         let name: String
         let match: @Sendable (World, Ev) -> Bool
@@ -11,31 +10,21 @@ extension Explorer {
             self.match = match
         }
 
-        /// Matches an exact event once it becomes enabled.
         static func event(_ ev: Ev) -> Goal {
             Goal(ev.description) { _, candidate in candidate == ev }
         }
     }
 
-    /// Hook passed to `Explorer.drive` / `Explorer.settlePhone` callers before and after each
-    /// applied event (both helper steps and goal steps).
+    /// Runs before and after each applied event, helper steps and goal steps alike.
     enum DriveHook {
         case before(World, Ev)
         case after(World, Ev)
     }
 
-    /// Stated, deterministic preference order for "time/system" events taken while waiting for a
-    /// goal event to become enabled:
-    ///   0. Due reminder fires (`.fire`, `.sFire`) — mandatory in `World.enabled` whenever due.
-    ///   1. Queued OS/ActivityKit/NSE call completions (`.nApply`, `.aApply`, `.nseApply`).
-    ///   2. NSE progress (`.nseStep`, `.nseDeadline`).
-    ///   3. Fast path and waiting-tap intake (`.fastStep`, `.fastDeadline`, `.takeTap`).
-    ///   4. Serial queue steps (`.appStep`, `.sStep`).
-    ///   5. In-flight queue read completion (`.queueRead`).
-    ///   6. Starting an owed queue read (`.readStart`, `.sRead`).
-    ///   7. Advancing server time (`.tick`).
-    /// Pushes, outbox dispatches, taps, sender changes, and failure/fault events are never taken
-    /// automatically, so a prefix only triggers them when named as a goal.
+    /// The order in which time and system events are taken while a goal event is not enabled yet.
+    /// Due fires come first because `World.enabled` requires them; time moves last. Pushes, outbox
+    /// dispatches, taps, sender changes and faults are never taken automatically: a prefix names
+    /// them as goals.
     static func systemEventRank(_ e: Ev) -> Int? {
         switch e {
         case .fire, .sFire: 0
@@ -50,9 +39,7 @@ extension Explorer {
         }
     }
 
-    /// Stated, deterministic preference order for settling one phone's instant and OS work after
-    /// a prefix's goals complete (no new reads and no ticks; due fires still run first because
-    /// `World.enabled` requires them).
+    /// The order for settling one phone after a prefix's goals: no new reads and no ticks.
     static func settleEventRank(_ e: Ev, phone p: Int) -> Int? {
         switch e {
         case .fire, .sFire: 0
@@ -64,14 +51,11 @@ extension Explorer {
         }
     }
 
-    /// Drives `world` through `goals` in order, reusing `World.enabled(_:)` and
-    /// `World.apply(_:_:_:)`. For each goal, takes the first enabled event matching the goal
-    /// predicate; if none matches, takes the highest-priority enabled time/system event
-    /// (`systemEventRank`) up to `maxStepsPerGoal` steps. Records an `Issue` naming the prefix,
-    /// the goal, and the enabled list if a goal cannot proceed or exceeds `maxStepsPerGoal`.
+    /// Drives `world` through `goals` in order. For each, takes the first enabled event that
+    /// matches; if none does, the next system event (`systemEventRank`), up to `maxStepsPerGoal`.
+    /// Records an `Issue` when a goal cannot proceed.
     ///
-    /// Returning `false` from `observe` stops the drive early (for example after a differential
-    /// mismatch or property failure).
+    /// Returning `false` from `observe` stops the drive early.
     @discardableResult
     static func drive(
         _ world: inout World,
@@ -119,8 +103,6 @@ extension Explorer {
         return true
     }
 
-    /// Settles one phone's instant and OS work (`settleEventRank`) up to `maxSteps`, recording an
-    /// `Issue` if it does not converge within the bound.
     @discardableResult
     static func settlePhone(
         _ world: inout World,

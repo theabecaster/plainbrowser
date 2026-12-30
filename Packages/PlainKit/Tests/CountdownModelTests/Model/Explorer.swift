@@ -1,7 +1,6 @@
-// The explorer: every interleaving of the enabled events from a seed state to a bounded depth
-// (depth-first, states deduplicated by fingerprint, deepened one level at a time until a state
-// cap), and long random walks over every family.
-// Every reachable state is checked; a failure keeps the shortest trace that reached it.
+// The explorer: every interleaving of the enabled events from a seed state to a bounded depth, and
+// long random walks over every family. Every reachable state is checked; a failure keeps the
+// shortest trace that reached it.
 
 struct Report: Sendable, CustomStringConvertible {
     var name = ""
@@ -34,7 +33,7 @@ struct Report: Sendable, CustomStringConvertible {
     }
 }
 
-/// A small deterministic generator (SplitMix64), so every walk can be replayed from its seed.
+/// SplitMix64, so every walk can be replayed from its seed.
 struct SplitMix: Sendable {
     var state: UInt64
     mutating func next() -> UInt64 {
@@ -48,7 +47,6 @@ struct SplitMix: Sendable {
 }
 
 enum Explorer {
-    /// Checks every property on `w`; true when one failed.
     @discardableResult
     static func check(_ w: World, _ cfg: Config, _ trace: [Ev], eventual: Bool, into r: inout Report) -> Bool {
         var failed = false
@@ -67,8 +65,8 @@ enum Explorer {
         return failed
     }
 
-    /// Seed states, each reached by a fixed prefix, so the bounded search starts where the
-    /// interesting interleavings are. The budgets count from the seed.
+    /// Each seed is reached by a fixed prefix, so the bounded search starts where the interesting
+    /// interleavings are. The budgets count from the seed.
     static func seeds(_ cfg: Config) -> [(String, World, [Ev])] {
         var out: [(String, World, [Ev])] = []
         var cov = Coverage()
@@ -97,8 +95,8 @@ enum Explorer {
         return out
     }
 
-    /// Depth-bounded search over every interleaving: a state is expanded again only when reached
-    /// by a shorter trace, so every state within `depth` events of the seed is checked.
+    /// Depth-bounded search over every interleaving. A state is expanded again only when reached by
+    /// a shorter trace, so every state within `depth` events of the seed is checked.
     static func search(_ name: String, _ cfg: Config, from seed: World, prefix: [Ev], depth: Int, maxStates: Int,
                        eventualEvery: Int = 31) -> Report {
         var r = Report(name: name)
@@ -117,8 +115,8 @@ enum Explorer {
                 if best[x] == nil { r.states += 1 }
                 best[x] = d
                 path.append(e)
-                // Completion checks on a sample of states (every `eventualEvery`-th new one, by
-                // arrival order, so a run is repeatable); the safety checks run on every state.
+                // The completion checks run on every `eventualEvery`-th new state, by arrival
+                // order, so a run is repeatable; the safety checks run on every state.
                 let failed = check(x, cfg, prefix + path, eventual: r.states % eventualEvery == 0, into: &r)
                 if !failed && d < depth { visit(x) }
                 path.removeLast()
@@ -130,9 +128,9 @@ enum Explorer {
         return r
     }
 
-    /// Iterative deepening: searches depth 1, 2, ... up to `maxDepth`, each to completion, and
-    /// stops at the first depth whose search hits `maxStates` (or finds a failure). The report is
-    /// the deepest complete search, so "every interleaving to depth n" is exact.
+    /// Searches depth 1, 2, ... up to `maxDepth`, each to completion, and stops at the first that
+    /// hits `maxStates` or a failure. The report is the deepest complete search, so "every
+    /// interleaving to depth n" is exact.
     static func deepen(_ name: String, _ cfg: Config, from seed: World, prefix: [Ev], maxDepth: Int,
                        maxStates: Int) -> Report {
         var last: Report?

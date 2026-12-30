@@ -1,7 +1,7 @@
-// The plan's state tables, row by row, against the model: each row is a branch of the reducer
-// (its coverage tag), a property, or stated as outside the model with the reason. The tests
-// check that every row of §13.3 and §13.4 in the plan is listed here and that the explorer
-// reached every modeled row.
+// The countdown's state tables, row by row: each row is a branch of the reducer (its coverage tag),
+// a property, or stated as outside the model with the reason. The tests check that every row of
+// §13.3 and §13.4 of docs/research/chat-timer-plan.md is listed here and that the explorer reached
+// every modeled row.
 
 enum Rules {
     enum How: Sendable {

@@ -9,8 +9,8 @@ import UIKit
 /// lifted tab is the tab's plate alone, in its own rounded shape, on a solid fill of the list's own
 /// ground, so it reads as one object above any page.
 ///
-/// Once the tab moves, the finger holds a picture of it without its close button. The × is hidden for
-/// that one drawing only; the cell on screen keeps it.
+/// Once the tab moves, the finger holds a picture of it without its close button. The × is hidden
+/// for that one drawing only; the cell on screen keeps it.
 enum TabDragPreview {
     /// `plate` in the cell's coordinates; `ground`, the list's, resolved for `traits`.
     static func parameters(plate: CGRect, ground: UIColor, traits: UITraitCollection) -> UIDragPreviewParameters {
@@ -22,9 +22,9 @@ enum TabDragPreview {
     }
 
     /// The preview of an opaque plate with a ring: cut a little past the ring
-    /// (`FixedChoices.liftedTabRingRoom`) on a clear ground. UIKit cuts a lifted view to its own rounding
-    /// of the visible path, not the layer's, so a cut on the ring's outer edge thins the ring around each
-    /// corner into a second edge.
+    /// (`FixedChoices.liftedTabRingRoom`) on a clear ground. UIKit cuts a lifted view to its own
+    /// rounding of the visible path, not the layer's, so a cut on the ring's outer edge thins the
+    /// ring around each corner into a second edge.
     static func parameters(ringedPlate plate: CGRect) -> UIDragPreviewParameters {
         let parameters = UIDragPreviewParameters()
         let room = CGFloat(FixedChoices.liftedTabRingRoom)
@@ -33,21 +33,22 @@ enum TabDragPreview {
         return parameters
     }
 
-    /// From the layout when the cell is off screen (a drop after the list scrolled), so the preview never
-    /// falls back to UIKit's whole rectangle.
+    /// From the layout when the cell is off screen (a drop after the list scrolled), so the preview
+    /// never falls back to UIKit's whole rectangle.
     static func cell(_ collectionView: UICollectionView, _ indexPath: IndexPath) -> (CGRect, UITraitCollection)? {
         if let cell = collectionView.cellForItem(at: indexPath) { return (cell.bounds, cell.traitCollection) }
         guard let attributes = collectionView.layoutAttributesForItem(at: indexPath) else { return nil }
         return (CGRect(origin: .zero, size: attributes.size), collectionView.traitCollection)
     }
 
-    /// The tab as the finger holds it once it moves (`UIDragItem.previewProvider`, which UIKit asks for
-    /// after the lift). Drawn at `itemsForBeginning`, while the cell is on screen; the close button is
-    /// hidden only for that drawing, inside one transaction, so the screen never shows it gone.
+    /// The tab as the finger holds it once it moves (`UIDragItem.previewProvider`, which UIKit asks
+    /// for after the lift). Drawn at `itemsForBeginning`, while the cell is on screen; the close
+    /// button is hidden only for that drawing, inside one transaction, so the screen never shows it
+    /// gone.
     ///
-    /// A cell with a `landingIcon` also gets a picture of that icon alone: armed over a tab to combine,
-    /// the held tab becomes its icon, which then lands in the split's (`TabStripCombine`). A drag's
-    /// preview is a picture UIKit takes, so a change mid-flight has to be a new preview.
+    /// A cell with a `landingIcon` also gets a picture of that icon alone: armed over a tab to
+    /// combine, the held tab becomes its icon, which then lands in the split's (`TabStripCombine`).
+    /// A drag's preview is a picture UIKit takes, so a change mid-flight has to be a new preview.
     static func held(_ cell: UICollectionViewCell?, _ parameters: UIDragPreviewParameters?) -> HeldTab? {
         guard let cell, let parameters, cell.bounds.width > 0, cell.bounds.height > 0 else { return nil }
         let closes = (cell as? TabDragHeldCell)?.closeControls ?? []
@@ -92,7 +93,8 @@ struct HeldTab {
 /// A strip or sidebar cell with close buttons, which the tab held in a drag leaves out.
 protocol TabDragHeldCell: UICollectionViewCell {
     var closeControls: [UIView] { get }
-    /// The site icon that carries a combine's landing on its own; nil draws the held tab as one picture.
+    /// The site icon that carries a combine's landing on its own; nil draws the held tab as one
+    /// picture.
     var landingIcon: UIView? { get }
 }
 
@@ -131,8 +133,8 @@ extension TabStripViewController {
         liftedTab(at: indexPath).flatMap { TabDragPreview.targeted(collectionView.cellForItem(at: indexPath), $0) }
     }
 
-    /// 30 pt high in the middle of the 44 pt cell. The strip is drawn dark while private; its ground is
-    /// then Coal.
+    /// 30 pt high in the middle of the 44 pt cell. The strip is drawn dark while private; its
+    /// ground is then Coal.
     private func liftedTab(at indexPath: IndexPath) -> UIDragPreviewParameters? {
         guard let (bounds, traits) = TabDragPreview.cell(collectionView, indexPath) else { return nil }
         let plate = bounds.insetBy(dx: 0, dy: max(0, (bounds.height - Self.tabHeight) / 2))
@@ -175,8 +177,8 @@ extension SideTabsViewController {
         liftedTab(at: indexPath).flatMap { TabDragPreview.targeted(collectionView.cellForItem(at: indexPath), $0) }
     }
 
-    /// The row's selection mark, as wide as the sidebar shows the row, so a rail lifts the tile's square
-    /// and Expanded the whole row.
+    /// The row's selection mark, as wide as the sidebar shows the row, so a rail lifts the tile's
+    /// square and Expanded the whole row.
     private func liftedTab(at indexPath: IndexPath) -> UIDragPreviewParameters? {
         guard let (bounds, traits) = TabDragPreview.cell(collectionView, indexPath) else { return nil }
         let plate = SideTabMetrics.placed(

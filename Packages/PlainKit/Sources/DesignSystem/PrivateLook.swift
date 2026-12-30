@@ -3,8 +3,8 @@ import UIKit
 
 /// Whether what a view belongs to is private: the accent and its steps follow it (`Palette`). Set
 /// with `setPrivateLook` where the surface turns private. A view that resolves one of those colors
-/// for a layer watches this trait beside light and dark: in the dark app, going private changes only
-/// this one.
+/// for a layer watches this trait beside light and dark: in the dark app, going private changes
+/// only this one.
 public nonisolated struct PrivateLook: UITraitDefinition {
     public static let defaultValue = false
     public static let affectsColorAppearance = true

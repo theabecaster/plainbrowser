@@ -7,20 +7,20 @@ import UIKit
 ///
 /// The bridge sometimes never calls its completion (docs/decisions.md, "Bridged completions"). One
 /// that closes, removes a view, ends a session, saves, calls back, resets state or gives input back
-/// is wrapped in `ensured`: it runs at the bridge's call, or at the curve's end plus `ensuredMargin`,
-/// and only once.
+/// is wrapped in `ensured`: it runs at the bridge's call, or at the curve's end plus
+/// `ensuredMargin`, and only once.
 ///
-/// `scripts/lib/bridged_completion_lint.py` fails on a bridged completion that is not `ensured(...)`,
-/// unless a `// cosmetic completion: <reason>` comment says nothing depends on it.
+/// `scripts/lib/bridged_completion_lint.py` fails on a bridged completion that is not
+/// `ensured(...)`, unless a `// cosmetic completion: <reason>` comment says nothing depends on it.
 extension Motion {
     /// How long past the curve's own end the fallback waits. The bridge calls back by the spring's
     /// settling time, so the fallback never cuts into an animation still drawing.
     public static let ensuredMargin: TimeInterval = 0.25
 
-    /// `work` as a completion that always runs once. Pass it straight as the animation's `completion:`,
-    /// so its clock starts with the animation.
-    /// - Parameter duration: when the animation is at rest: its delay plus its curve's length (a spring's
-    ///   `settlingDuration`).
+    /// `work` as a completion that always runs once. Pass it straight as the animation's
+    /// `completion:`, so its clock starts with the animation.
+    /// - Parameter duration: when the animation is at rest: its delay plus its curve's length (a
+    ///   spring's `settlingDuration`).
     public static func ensured(within duration: TimeInterval, _ work: @escaping () -> Void) -> () -> Void {
         let once = EnsuredCompletion(work)
         DispatchQueue.main.asyncAfter(deadline: .now() + ensuredWait(within: duration)) {

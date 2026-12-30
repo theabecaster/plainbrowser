@@ -15,8 +15,8 @@ extension Signposts {
     /// Event: Post View took the place of a post's page in a tab (message: the platform, and
     /// "over" a page the link was tapped on or "new" in an empty tab).
     public static let postViewShow: StaticString = "postView.show"
-    /// Interval: Post View decided until its embed shows the post, so it can be played with one tap, or
-    /// the real page takes its place (message at the end: "shown", "unavailable", "left").
+    /// Interval: Post View decided until its embed shows the post, so it can be played with one
+    /// tap, or the real page takes its place (message at the end: "shown", "unavailable", "left").
     public static let postViewPlayable: StaticString = "postView.playable"
     /// Event: a link tapped inside the embed went to the very post on screen; Post View stayed
     /// and its Show Website drew the eye.

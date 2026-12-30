@@ -13,7 +13,8 @@ public enum TranslationState: Sendable, Equatable {
     case translated
 }
 
-/// Provided by the shell (Apple's Translation framework on the device), which the engine never sees.
+/// Provided by the shell (Apple's Translation framework on the device), which the engine never
+/// sees.
 public protocol PageTranslator: AnyObject {
     /// The language to translate a page in `language` into, or nil when the user reads it or the
     /// device can't translate it. Called once per page.

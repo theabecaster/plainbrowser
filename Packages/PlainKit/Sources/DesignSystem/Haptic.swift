@@ -7,7 +7,8 @@ import UIKit
 #endif
 
 /// Plain's haptic language (docs/ui-reference.md, "Haptics"). A haptic marks a moment, never a tap
-/// whose result is on screen. UIKit's generators already respect System Haptics: there is no switch.
+/// whose result is on screen. UIKit's generators already respect System Haptics: there is no
+/// switch.
 public enum Haptic: String, Sendable, CaseIterable {
     /// The tick: a value or state changed in place, or a gesture crossed back over its threshold.
     case selection
@@ -33,8 +34,8 @@ public enum Haptic: String, Sendable, CaseIterable {
 // MARK: - Gates (throttle, suppression, recorder, signpost): platform-free, so `swift test` runs them
 
 extension Haptic {
-    /// The timing from `FixedChoices`, set once at connect. The defaults equal those values, and a test
-    /// keeps them so.
+    /// The timing from `FixedChoices`, set once at connect. The defaults equal those values, and a
+    /// test keeps them so.
     public struct Timing: Sendable, Equatable {
         /// Two haptics closer than this are one event: the first, synced to the visual, wins.
         public var minimumGap: TimeInterval
@@ -55,8 +56,9 @@ extension Haptic {
         set { Gate.recorder = newValue }
     }
 
-    /// A second listener beside `recorder`, for something that makes room for UI haptics. Remove it with
-    /// the token it returned, so a stale owner's cleanup never removes a newer owner's observer.
+    /// A second listener beside `recorder`, for something that makes room for UI haptics. Remove it
+    /// with the token it returned, so a stale owner's cleanup never removes a newer owner's
+    /// observer.
     public struct ObserverToken: Sendable, Equatable {
         fileprivate let id: Int
     }
@@ -72,8 +74,8 @@ extension Haptic {
         if Gate.observer?.id == token.id { Gate.observer = nil }
     }
 
-    /// Runs `body` with every haptic suppressed: key commands, the threshold paths of VoiceOver custom
-    /// actions, state restoration. Nests.
+    /// Runs `body` with every haptic suppressed: key commands, the threshold paths of VoiceOver
+    /// custom actions, state restoration. Nests.
     public static func withoutFeedback<T>(_ body: () throws -> T) rethrows -> T {
         Gate.suppression += 1
         defer { Gate.suppression -= 1 }
@@ -94,8 +96,8 @@ extension Haptic {
         Gate.lastNothingThere = -.infinity
     }
 
-    /// The platform-free half of a play: suppression, the throttle (first wins), then the recorder and
-    /// the signpost. true when the generator should fire.
+    /// The platform-free half of a play: suppression, the throttle (first wins), then the recorder
+    /// and the signpost. true when the generator should fire.
     func admit() -> Bool {
         guard Gate.suppression == 0 else { return false }
         let now = Gate.now()
@@ -143,9 +145,9 @@ struct PrepareFlag: Sendable {
     mutating func fired() { preparedAt = nil }
 }
 
-/// The both-ways threshold rule (docs/ui-reference.md, "Haptics", rule 4): crossing into the outcome
-/// gives `.threshold`, falling back out by more than the hysteresis gives `.selection`. `value` grows
-/// toward the outcome; feed it what is on screen, after the rubber band.
+/// The both-ways threshold rule (docs/ui-reference.md, "Haptics", rule 4): crossing into the
+/// outcome gives `.threshold`, falling back out by more than the hysteresis gives `.selection`.
+/// `value` grows toward the outcome; feed it what is on screen, after the rubber band.
 public struct ThresholdLatch: Sendable {
     public var threshold: CGFloat
     public var hysteresis: CGFloat
@@ -182,8 +184,9 @@ public struct ThresholdLatch: Sendable {
 // The app's only: the widget extension links DesignSystem and has no `UIApplication`.
 @available(iOSApplicationExtension, unavailable)
 extension Haptic {
-    /// Plays on the window that holds `view`, located at `point` in `view`'s space (Apple Pencil Pro,
-    /// haptic trackpads). No view: the foreground key window. Plays nothing while the app is not active.
+    /// Plays on the window that holds `view`, located at `point` in `view`'s space (Apple Pencil
+    /// Pro, haptic trackpads). No view: the foreground key window. Plays nothing while the app is
+    /// not active.
     public func play(in view: UIView? = nil, at point: CGPoint? = nil) {
         #if DEBUG
         Self.asked?(self, view)
@@ -237,8 +240,8 @@ extension Haptic {
 
 // An app extension's outcome (the share sheet), which has no `UIApplication`: available there.
 extension Haptic {
-    /// Plays `success` or `failed` on `view`'s window, while that window's scene is in front. Other kinds
-    /// do nothing.
+    /// Plays `success` or `failed` on `view`'s window, while that window's scene is in front. Other
+    /// kinds do nothing.
     public func playOutcome(in view: UIView) {
         guard self == .success || self == .failed, let window = view.window,
               window.windowScene?.activationState == .foregroundActive, admit() else { return }
@@ -246,7 +249,8 @@ extension Haptic {
     }
 }
 
-/// A window's generators, made on first use. Kept weakly by window, so a closed window lets them go.
+/// A window's generators, made on first use. Kept weakly by window, so a closed window lets them
+/// go.
 @MainActor
 private final class WindowGenerators {
     private static let table = NSMapTable<UIWindow, WindowGenerators>.weakToStrongObjects()

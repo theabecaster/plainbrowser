@@ -5,16 +5,16 @@ import os
 import PerfSignposts
 import UIKit
 
-/// Side tabs: the window's tabs in a sidebar (docs/decisions.md, "Duo inner screen: the sidebar"), a
-/// rail of site icons that widens to show titles.
+/// Side tabs: the window's tabs in a sidebar (docs/decisions.md, "Duo inner screen: the sidebar"),
+/// a rail of site icons that widens to show titles.
 ///
 /// The content is always laid out at the expanded width and the host sizes the view: at the rail's
 /// width the view clips it to the tiles, so resizing moves one edge and never lays the rows out
 /// again. The host owns the width: a horizontal drag reports through `onResize`, the bottom row
 /// through `onToggleTitles`.
 ///
-/// While private the whole column is Coal, drawn dark. The mode changes in the tab switcher or from a
-/// menu; the sidebar has no switch of its own.
+/// While private the whole column is Coal, drawn dark. The mode changes in the tab switcher or from
+/// a menu; the sidebar has no switch of its own.
 public final class SideTabsViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout,
     UICollectionViewDragDelegate, UICollectionViewDropDelegate, UIGestureRecognizerDelegate {
     public enum ResizePhase {
@@ -22,8 +22,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     }
 
     let dataSource: any SideTabsDataSource
-    /// The drag's phase, the finger's travel since it began and its velocity (points per second, positive
-    /// widens).
+    /// The drag's phase, the finger's travel since it began and its velocity (points per second,
+    /// positive widens).
     public var onResize: ((ResizePhase, CGFloat, CGFloat) -> Void)?
 
     private(set) var collectionView: UICollectionView!
@@ -67,8 +67,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private(set) var showsPrivate = false
     /// How many reloads swapped the whole list for the other mode's (tests).
     private(set) var modeSwaps = 0
-    /// A token per close, so a second close retargets the first and an earlier completion never ends the
-    /// newer close's interval.
+    /// A token per close, so a second close retargets the first and an earlier completion never
+    /// ends the newer close's interval.
     private struct CloseMotion {
         let id: UInt64
         let state: OSSignpostIntervalState
@@ -80,8 +80,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private static let regularSection = 0
 
     /// How much of the rows the host shows now (the sidebar's width). Set inside an animation, the
-    /// selection mark and the titles follow the sidebar's spring. Sets frames and opacities on the rows
-    /// on screen; nothing is laid out again.
+    /// selection mark and the titles follow the sidebar's spring. Sets frames and opacities on the
+    /// rows on screen; nothing is laid out again.
     public var visibleWidth: CGFloat = SidebarState.rail.width {
         didSet {
             guard visibleWidth != oldValue, isViewLoaded else { return }
@@ -124,8 +124,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         didSet { view.layer.shadowOpacity = floats ? 0.18 : 0 }
     }
 
-    /// At rest the shadow takes a path, so a scroll of the list does not redraw it. On its way it has
-    /// none and follows the moving edge.
+    /// At rest the shadow takes a path, so a scroll of the list does not redraw it. On its way it
+    /// has none and follows the moving edge.
     public func restShadow() {
         view.layer.shadowPath = floats ? UIBezierPath(rect: view.bounds).cgPath : nil
     }
@@ -146,10 +146,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private var contentUnderSafeArea: NSLayoutConstraint!
     private var contentFromTop: NSLayoutConstraint!
 
-    /// Where the first row is centered, from this view's top, or nil for just under the safe area. The
-    /// column runs from the screen's top edge; beside an empty status zone its first row sits on the top
-    /// bar's row. `controlsInset`: how much lower the tabs start, past an iPad window's controls
-    /// (`WindowControls.topInset`).
+    /// Where the first row is centered, from this view's top, or nil for just under the safe area.
+    /// The column runs from the screen's top edge; beside an empty status zone its first row sits
+    /// on the top bar's row. `controlsInset`: how much lower the tabs start, past an iPad window's
+    /// controls (`WindowControls.topInset`).
     public func setFirstRowCenter(_ center: CGFloat?, controlsInset: CGFloat = 0) {
         loadViewIfNeeded()
         if contentUnderSafeArea.constant != controlsInset { contentUnderSafeArea.constant = controlsInset }
@@ -287,8 +287,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         contentUnderSafeArea = content.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
         contentFromTop = content.topAnchor.constraint(equalTo: view.topAnchor)
         NSLayoutConstraint.activate([
-            // The column runs to the screen's top edge; the tabs start under the safe area or on the top bar's
-            // row (`setFirstRowCenter`).
+            // The column runs to the screen's top edge; the tabs start under the safe area or on
+            // the top bar's row (`setFirstRowCenter`).
             contentUnderSafeArea,
             content.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             content.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -440,8 +440,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
                 self.diffable.apply(snapshot, animatingDifferences: false)
             }, completion: onDone)
         } else if animated, structural {
-            // The rows move as `SideTabsFlowLayout` says, all on one Core Animation spring: never UIKit's
-            // SwiftUI-animation bridge around a diffable apply.
+            // The rows move as `SideTabsFlowLayout` says, all on one Core Animation spring: never
+            // UIKit's SwiftUI-animation bridge around a diffable apply.
             Motion.animate(spring: Motion.contentSpring, changes: {
                 self.diffable.apply(snapshot, animatingDifferences: true, completion: onDone)
             })
@@ -457,7 +457,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     /// Since the focus moved, or the list was built.
     private var needsFocusScroll = true
 
-    /// A row already in view stays where it is, so picking a tab never moves the list under the finger.
+    /// A row already in view stays where it is, so picking a tab never moves the list under the
+    /// finger.
     private func scrollFocusedIntoViewIfNeeded(animated: Bool) {
         guard needsFocusScroll, collectionView.bounds.height > 0, let focusedID,
               let indexPath = diffable.indexPath(for: focusedID) else { return }
@@ -561,8 +562,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
         // One drop for the landing, however many moves the transaction holds.
         if !moves.isEmpty { Haptic.drop.play(in: view) }
-        // The store may keep pinned tabs first: show its order. Only after the reorder has been committed: a
-        // snapshot applied inside the handler raises in UIKit.
+        // The store may keep pinned tabs first: show its order. Only after the reorder has been
+        // committed: a snapshot applied inside the handler raises in UIKit.
         DispatchQueue.main.async { [weak self] in self?.reloadTabs() }
     }
 

@@ -39,8 +39,8 @@ public struct TabGalleryItem: Hashable, Sendable, Identifiable {
         return host ?? String(localized: "New Tab")
     }
 
-    /// The title for a narrow tab: without the site's name when the title ends with it ("Web browser -
-    /// Wikipedia" reads "Web browser"), since the tile already shows the site.
+    /// The title for a narrow tab: without the site's name when the title ends with it ("Web
+    /// browser - Wikipedia" reads "Web browser"), since the tile already shows the site.
     public var compactTitle: String {
         let full = displayTitle
         guard let site = Self.siteName(of: host) else { return full }
@@ -53,8 +53,8 @@ public struct TabGalleryItem: Hashable, Sendable, Identifiable {
         return full
     }
 
-    /// "wikipedia" for en.wikipedia.org, "bbc" for bbc.co.uk. Nil when the host has no name before its
-    /// suffix.
+    /// "wikipedia" for en.wikipedia.org, "bbc" for bbc.co.uk. Nil when the host has no name before
+    /// its suffix.
     static func siteName(of host: String?) -> String? {
         guard let host else { return nil }
         var labels = host.lowercased().split(separator: ".").map(String.init)
@@ -82,8 +82,8 @@ public enum GalleryEmptySpaceExit: Equatable {
     case nothing
 }
 
-/// What the gallery needs from the tabs. The gallery never owns tab state: it reads it from here and
-/// sends every change back here.
+/// What the gallery needs from the tabs. The gallery never owns tab state: it reads it from here
+/// and sends every change back here.
 ///
 /// After calling an action the gallery reads `tabs` again, so an action must update the list before
 /// it returns. Changes that start elsewhere reach the gallery through
@@ -96,25 +96,25 @@ public protocol TabGalleryDataSource: AnyObject {
     var canOpenInOtherPane: Bool { get }
     var canReopenClosedTab: Bool { get }
 
-    /// Full size: the gallery downsamples and decodes it off the main thread. `nil` when there is none
-    /// yet.
+    /// Full size: the gallery downsamples and decodes it off the main thread. `nil` when there is
+    /// none yet.
     func thumbnail(for id: UUID) async -> UIImage?
     func favicon(for id: UUID) async -> UIImage?
     /// For `pixelSize` pixels square. Defaults to `favicon(for:)`.
     func favicon(for id: UUID, pixelSize: Int) async -> UIImage?
-    /// With how the icon sits on its ground. Defaults to `favicon(for:pixelSize:)` as a colored shape (no
-    /// plate).
+    /// With how the icon sits on its ground. Defaults to `favicon(for:pixelSize:)` as a colored
+    /// shape (no plate).
     func siteIcon(for id: UUID, pixelSize: Int) async -> SiteIcon?
 
     /// The shell runs the open transition.
     func selectTab(_ id: UUID)
     func closeTab(_ id: UUID)
     func closeAllTabs()
-    /// The rest of the list; a split's partner and pinned tabs stay. Empty: the card's menu has no Close
-    /// Other Tabs.
+    /// The rest of the list; a split's partner and pinned tabs stay. Empty: the card's menu has no
+    /// Close Other Tabs.
     func closeOthersTargets(keeping id: UUID) -> [UUID]
-    /// Already confirmed (`CloseOthersPrompt`): only `targets`, the tabs the menu counted. Returns the
-    /// tabs the Reopen offer brings back (0: nothing to offer).
+    /// Already confirmed (`CloseOthersPrompt`): only `targets`, the tabs the menu counted. Returns
+    /// the tabs the Reopen offer brings back (0: nothing to offer).
     @discardableResult func closeOtherTabs(keeping id: UUID, targets: [UUID]) -> Int
     /// Moves `id` so it sits at `index` in `tabs` after the move.
     func moveTab(_ id: UUID, to index: Int)
@@ -131,8 +131,8 @@ public protocol TabGalleryDataSource: AnyObject {
     /// The private side is locked: the shell has the system ask, and runs `act` after a yes. False: it is
     /// open, and nothing was asked.
     func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool
-    /// The shell runs `change`, which puts the other list on screen, under its own motion over the whole
-    /// window. False: it does not and changed nothing; the gallery crossfades.
+    /// The shell runs `change`, which puts the other list on screen, under its own motion over the
+    /// whole window. False: it does not and changed nothing; the gallery crossfades.
     func pourList(toPrivate: Bool, _ change: () -> Void) -> Bool
     /// Cheap: called on every reload.
     func cardCount(private isPrivate: Bool) -> Int
@@ -142,8 +142,8 @@ public protocol TabGalleryDataSource: AnyObject {
     var canSearchTabs: Bool { get }
     /// The shell presents the Search Tabs sheet over the switcher, for the shown list.
     func searchTabs()
-    /// How many tabs of the shown list the archive passes moved since the switcher last said so, clearing
-    /// it: the notice shows once per pass.
+    /// How many tabs of the shown list the archive passes moved since the switcher last said so,
+    /// clearing it: the notice shows once per pass.
     func takeArchiveNotice() -> Int
     /// Done with no card of the tab on screen in the list: the shell goes back to that tab.
     func returnToPage()
@@ -162,24 +162,24 @@ public protocol TabGalleryDataSource: AnyObject {
     var hasOtherDevices: Bool { get }
     /// Nil for the default.
     var emptyListText: String? { get }
-    /// The shown list holds only the empty tab Plain made where its last tab closed (docs/state-rules.md,
-    /// principle 1): the gallery leaves as for an empty list.
+    /// The shown list holds only the empty tab Plain made where its last tab closed
+    /// (docs/state-rules.md, principle 1): the gallery leaves as for an empty list.
     var listHoldsOnlyFallback: Bool { get }
     /// The tab on screen is that empty tab: it has no card, but Done still goes back to its screen.
     var selectedIsListFallback: Bool { get }
-    /// The list shown is another profile's than the window's: when it empties, the gallery stays on it,
-    /// with its own Reopen, instead of leaving for the page.
+    /// The list shown is another profile's than the window's: when it empties, the gallery stays on
+    /// it, with its own Reopen, instead of leaving for the page.
     var staysOnEmptyList: Bool { get }
 
-    /// Each split is one card in the grid. Empty where a split can't show: a phone lists its two tabs as
-    /// two cards.
+    /// Each split is one card in the grid. Empty where a split can't show: a phone lists its two
+    /// tabs as two cards.
     var splits: [TabListSplit] { get }
     /// Both tabs go, as one close.
     func closeSplit(_ id: UUID)
     func separateSplit(_ id: UUID)
     func swapSplit(_ id: UUID)
-    /// The two tabs move together, so the left one sits at `index` among the list without the split's
-    /// two.
+    /// The two tabs move together, so the left one sits at `index` among the list without the
+    /// split's two.
     func moveSplit(_ id: UUID, to index: Int)
 }
 

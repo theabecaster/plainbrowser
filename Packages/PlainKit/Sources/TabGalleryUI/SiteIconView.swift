@@ -8,11 +8,11 @@ import WebEngine
 /// it has none.
 ///
 /// The icon is drawn in its own shape, with no tile behind it (docs/decisions.md, "Site icons in
-/// their own shape"). Only a one-tone mark that would vanish on this view's ground gets a small plate
-/// in the opposite tone (`SiteIconBacking`).
+/// their own shape"). Only a one-tone mark that would vanish on this view's ground gets a small
+/// plate in the opposite tone (`SiteIconBacking`).
 ///
-/// An icon already in memory is assigned in the same pass as the row, so a row never shows its letter
-/// first; one that has to be read fades in over the letter.
+/// An icon already in memory is assigned in the same pass as the row, so a row never shows its
+/// letter first; one that has to be read fades in over the letter.
 final class SiteIconView: UIView {
     private let plate = UIView()
     private let imageView = UIImageView()
@@ -23,8 +23,8 @@ final class SiteIconView: UIView {
 
     /// A new site or a new revision of its icon starts a load.
     private struct Shown: Equatable {
-        /// Another tab's row never keeps this one's icon (another profile's tab on the same site has its
-        /// own).
+        /// Another tab's row never keeps this one's icon (another profile's tab on the same site
+        /// has its own).
         var tab: UUID
         var site: String?
         var revision: Int
@@ -171,8 +171,8 @@ final class SiteIconView: UIView {
         }
     }
 
-    /// What is behind the icon on this view's ground: nothing, a contrast plate for a one-tone mark that
-    /// would vanish, or the letter's faint plate.
+    /// What is behind the icon on this view's ground: nothing, a contrast plate for a one-tone mark
+    /// that would vanish, or the letter's faint plate.
     private func applyGround() {
         let onDark = traitCollection.userInterfaceStyle == .dark
         var fill: UIColor?

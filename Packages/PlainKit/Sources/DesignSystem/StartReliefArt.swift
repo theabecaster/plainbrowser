@@ -82,7 +82,8 @@ package nonisolated enum StartReliefArt {
         )
     }
 
-    /// A part's two pictures. The lit edge is its own picture because it has to leave as the color comes:
+    /// A part's two pictures. The lit edge is its own picture because it has to leave as the color
+    /// comes:
     /// a sheen that suits bare paper is too much on blue.
     package struct Pictures: @unchecked Sendable {
         package var frame: CGRect
@@ -248,8 +249,8 @@ package nonisolated enum StartReliefArt {
         return out
     }
 
-    /// The paper's own grain as heights: the tile the sheet is drawn with, so a lit fibre is one that is
-    /// seen.
+    /// The paper's own grain as heights: the tile the sheet is drawn with, so a lit fibre is one
+    /// that is seen.
     private struct Grain {
         private let heights: [Float]
         private static var side: Int { PaperTexture.side }
@@ -298,9 +299,10 @@ package nonisolated enum StartReliefArt {
         return (image, file != nil)
     }
 
-    /// The same bytes in a nameless file, read through memory: iOS may let these pages go and read them
-    /// back, so the pictures do not count as Plain's memory (5 MB at 3x). The file loses its name before
-    /// anything is written, so none is left behind. Nil where it cannot be written (a full disk).
+    /// The same bytes in a nameless file, read through memory: iOS may let these pages go and read
+    /// them back, so the pictures do not count as Plain's memory (5 MB at 3x). The file loses its
+    /// name before anything is written, so none is left behind. Nil where it cannot be written (a
+    /// full disk).
     package static func onDisk(_ bytes: [UInt8], in folder: String = NSTemporaryDirectory()) -> CGDataProvider? {
         guard !bytes.isEmpty else { return nil }
         var name = Array((folder + "/relief.XXXXXX").utf8CString)
@@ -309,8 +311,8 @@ package nonisolated enum StartReliefArt {
         defer { close(file) }
         guard unlink(name) == 0 else { return nil }
         #if os(iOS)
-        // Class C, until the first unlock after a restart: a page read back while the phone is locked must
-        // never fail, that would end Plain.
+        // Class C, until the first unlock after a restart: a page read back while the phone is
+        // locked must never fail, that would end Plain.
         let untilFirstUnlock: Int32 = 3
         guard onSimulator || (fcntl(file, F_SETPROTECTIONCLASS, untilFirstUnlock) == 0 && fcntl(file, F_GETPROTECTIONCLASS) == untilFirstUnlock)
         else { return nil }

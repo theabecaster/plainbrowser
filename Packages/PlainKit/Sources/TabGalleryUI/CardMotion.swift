@@ -3,12 +3,12 @@ import DesignSystem
 import SwiftUI
 import UIKit
 
-/// The gallery's frame-by-frame motion: cards sliding into a gap or out of the way, new cards growing
-/// in, and the scroll position easing back after the content shrank.
+/// The gallery's frame-by-frame motion: cards sliding into a gap or out of the way, new cards
+/// growing in, and the scroll position easing back after the content shrank.
 ///
-/// Every value is a displacement that springs to zero. A new change adds to what is still moving and
-/// keeps its velocity, so a second close or a scroll during the motion never jumps. Only transforms
-/// and positions change, never a layout pass.
+/// Every value is a displacement that springs to zero. A new change adds to what is still moving
+/// and keeps its velocity, so a second close or a scroll during the motion never jumps. Only
+/// transforms and positions change, never a layout pass.
 @MainActor
 final class CardMotion {
     private struct Value {
@@ -60,8 +60,8 @@ final class CardMotion {
         appear[id] = Value(value: -1)
     }
 
-    /// The scroll offset jumped by `delta` points (the content got shorter): the cards stay put, then
-    /// ease to the new offset.
+    /// The scroll offset jumped by `delta` points (the content got shorter): the cards stay put,
+    /// then ease to the new offset.
     func shiftScroll(by delta: CGFloat) {
         shift.value += delta
     }

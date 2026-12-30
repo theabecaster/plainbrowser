@@ -215,7 +215,8 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         // Cleared since the load began: whatever the read brings is gone, so a failed read is not
         // tried again.
         guard clears == clearsAtStart else { return }
-        // After every write queued before it, so it never reads rows a clear already asked to remove.
+        // After every write queued before it, so it never reads rows a clear already asked to
+        // remove.
         await persisting?.value
         let entries = try await store.entries()
         let existing = await Self.fileNumbers(entries.map { directory.appending(path: $0.fileName) })

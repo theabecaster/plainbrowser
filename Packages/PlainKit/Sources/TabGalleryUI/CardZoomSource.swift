@@ -22,8 +22,8 @@ public protocol CardZoomSource: AnyObject {
     var transitionContent: [UIView] { get }
     /// Holds the cards still (no scroll) while a run measures and lands on one.
     func setTransitionLock(_ locked: Bool)
-    /// Leaves the floating controls undrawn until the page has moved: they are clear then, and drawing
-    /// them would hold the first frame up.
+    /// Leaves the floating controls undrawn until the page has moved: they are clear then, and
+    /// drawing them would hold the first frame up.
     func setControlsHeld(_ held: Bool)
     /// The cards' title rows, 0...1.
     func setHeaderFade(_ fade: CGFloat)

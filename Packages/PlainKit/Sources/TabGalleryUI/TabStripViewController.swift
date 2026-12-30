@@ -29,8 +29,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     var combineDirection: CGFloat = 0
     var separatePinch: SidebarSeparatePinch?
     var separatePinchGate: SeparatePinchGate?
-    /// The next reload shows the entry holding `tab` in `old`'s place in one cross-fade: a combine or a
-    /// separate in place.
+    /// The next reload shows the entry holding `tab` in `old`'s place in one cross-fade: a combine
+    /// or a separate in place.
     var crossfadeEntry: (old: UUID, tab: UUID)?
     /// Tabs the entries stand for: a split counts two.
     private var tabCount = 0
@@ -40,8 +40,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private var flow: StripFlowLayout!
     /// Holds the tabs and fades the edge a scrolled tab leaves under.
     private let fade = UIView()
-    /// A view, so a width change that animates moves the mask with the row; a bare layer's frame is at
-    /// its end in the first frame and cuts the tabs there.
+    /// A view, so a width change that animates moves the mask with the row; a bare layer's frame is
+    /// at its end in the first frame and cuts the tabs there.
     private let fadeMaskView = StripMaskView()
     private var fadeMask: CAGradientLayer { fadeMaskView.gradient }
     private var fadedEdges: (leading: Bool, trailing: Bool) = (false, false) {
@@ -69,8 +69,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private var hasShownTabs = false
     /// The next reload configures every tab again, changed or not (a new text size).
     private var reconfiguresAll = false
-    /// Reloads asked for and applied, for tests and the strip's perf check: one action asks twice (the
-    /// strip's own handler and the shell's tabs-changed pass).
+    /// Reloads asked for and applied, for tests and the strip's perf check: one action asks twice
+    /// (the strip's own handler and the shell's tabs-changed pass).
     private(set) var reloadRequests = 0 {
         didSet { showReloadCounts() }
     }
@@ -91,8 +91,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     }
     #endif
 
-    /// Debug builds: the counts and the faded edges on the strip's view, for the UI tests. The view is a
-    /// container, not an accessibility element, so VoiceOver never reads it.
+    /// Debug builds: the counts and the faded edges on the strip's view, for the UI tests. The view
+    /// is a container, not an accessibility element, so VoiceOver never reads it.
     private func showReloadCounts() {
         #if DEBUG
         let edges = [fadedEdges.leading ? "leading" : nil, fadedEdges.trailing ? "trailing" : nil].compactMap { $0 }
@@ -103,11 +103,12 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private let moreLeading = UILabel()
     private let moreTrailing = UILabel()
     private(set) var hiddenCounts = (leading: 0, trailing: 0)
-    /// `tabPrefix[i]` entries come before entry `i`; the last one is the total. A split is one entry.
+    /// `tabPrefix[i]` entries come before entry `i`; the last one is the total. A split is one
+    /// entry.
     private var tabPrefix: [Int] = [0]
 
-    /// The tabs' width held after a close by ×, so the next tab slides under the finger (`holdWidths`);
-    /// nil while the tabs share the row.
+    /// The tabs' width held after a close by ×, so the next tab slides under the finger
+    /// (`holdWidths`); nil while the tabs share the row.
     private(set) var heldItemWidth: CGFloat?
     private var holdRelease: DispatchWorkItem?
     /// Ends the hold at a touch outside the row, on the window.
@@ -116,8 +117,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private var pointerInside = false
     /// The row's width the tabs' share was last worked out for.
     private var sharedWidth: CGFloat = 0
-    /// A token per close, so a second close retargets the first and an earlier completion never ends the
-    /// newer close's interval.
+    /// A token per close, so a second close retargets the first and an earlier completion never
+    /// ends the newer close's interval.
     private struct CloseMotion {
         let id: UInt64
         let state: OSSignpostIntervalState
@@ -126,8 +127,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private var closeMotion: CloseMotion?
     private var nextCloseMotionID: UInt64 = 0
 
-    /// The band behind the row is Coal while private (`TopBand.setPrivate`); the tabs resolve their dark
-    /// colors on it.
+    /// The band behind the row is Coal while private (`TopBand.setPrivate`); the tabs resolve their
+    /// dark colors on it.
     public func setPrivate(_ isPrivate: Bool) {
         loadViewIfNeeded()
         view.setPrivateLook(isPrivate)
@@ -227,8 +228,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         view.registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { [weak self] (_: UIView, _) in self?.applyCountFont() }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: TabStripViewController, previous) in
             strip.applyCountFont()
-            // The first text size the strip learns (it joined a window) is no change: a reload in that layout
-            // pass held the tabs' widths.
+            // The first text size the strip learns (it joined a window) is no change: a reload in
+            // that layout pass held the tabs' widths.
             guard previous.preferredContentSizeCategory != .unspecified else { return }
             // A reload of the same tabs would otherwise skip the new text size.
             strip.hasShownTabs = false
@@ -277,12 +278,13 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             // A held width belongs to the order it was held in.
             releaseHold(animated: false)
             if !moves.isEmpty { Haptic.drop.play(in: view) }
-            // The list now shows the dragged order: the reload below compares with that, so a move the store
-            // refused is put back.
+            // The list now shows the dragged order: the reload below compares with that, so a move
+            // the store refused is put back.
             shownOrder = transaction.finalSnapshot.itemIdentifiers
             updateDividers()
             tabPrefix = shownOrder.reduce(into: [0]) { prefix, _ in prefix.append(prefix[prefix.count - 1] + 1) }
-            // After the reorder has been committed: a snapshot applied inside this handler raises in UIKit.
+            // After the reorder has been committed: a snapshot applied inside this handler raises
+            // in UIKit.
             DispatchQueue.main.async { [weak self] in self?.reloadTabs() }
         }
         installSeparatePinch()
@@ -305,8 +307,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         updateOverflowCue()
         updateDividers()
         updateEdgeIcons()
-        // The first layout with tabs: a strip built while the twentieth tab is on screen shows it, not the
-        // first.
+        // The first layout with tabs: a strip built while the twentieth tab is on screen shows it,
+        // not the first.
         if needsFocusScroll, collectionView.bounds.width > 0, let focusedID, let indexPath = diffable.indexPath(for: focusedID) {
             needsFocusScroll = false
             collectionView.layoutIfNeeded()
@@ -320,7 +322,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         updateEdgeIcons()
     }
 
-    /// The row comes to rest with a whole entry at its leading edge: a cut plate reads as a broken tab.
+    /// The row comes to rest with a whole entry at its leading edge: a cut plate reads as a broken
+    /// tab.
     public func scrollViewWillEndDragging(
         _ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>
     ) {
@@ -329,9 +332,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         targetContentOffset.pointee.x = snapped(targetContentOffset.pointee.x, to: stops)
     }
 
-    /// The offsets that put an entry's start at the row's leading edge; empty where the row fits. Left to
-    /// right only: in right to left the leading edge is the physical right, which these offsets don't
-    /// measure from.
+    /// The offsets that put an entry's start at the row's leading edge; empty where the row fits.
+    /// Left to right only: in right to left the leading edge is the physical right, which these
+    /// offsets don't measure from.
     private var snapStops: [CGFloat] {
         guard view.effectiveUserInterfaceLayoutDirection == .leftToRight,
               collectionView.contentSize.width > collectionView.bounds.width + 1 else { return [] }
@@ -347,8 +350,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         return min(max(nearest, 0), maxX)
     }
 
-    /// The end of the scroll range on an entry's offset too, so the row can rest with an entry whole at
-    /// either end.
+    /// The end of the scroll range on an entry's offset too, so the row can rest with an entry
+    /// whole at either end.
     private func updateSnapInset() {
         var extra: CGFloat = 0
         let stops = snapStops
@@ -383,8 +386,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let edges = (leading: offset > 1, trailing: offset + width < collectionView.contentSize.width - 1)
         guard force || edges != fadedEdges else { return }
         fadedEdges = edges
-        // Clear first under the "+N" chip, then fading in: a cut tab's tile beside the chip reads as one
-        // cluster.
+        // Clear first under the "+N" chip, then fading in: a cut tab's tile beside the chip reads
+        // as one cluster.
         let room = min(0.25, Self.countRoom / width)
         let stop = min(0.5, room + Self.fadeLength / width)
         let clear = UIColor.clear.cgColor
@@ -398,8 +401,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         CATransaction.commit()
     }
 
-    /// Each icon fades on its own as it nears a faded edge, gone before it reaches the clear room, so no
-    /// sliver of it stands beside the "+N" chip. Per scroll frame: a few rects for the cells in view.
+    /// Each icon fades on its own as it nears a faded edge, gone before it reaches the clear room,
+    /// so no sliver of it stands beside the "+N" chip. Per scroll frame: a few rects for the cells
+    /// in view.
     private func updateEdgeIcons() {
         guard let collectionView else { return }
         for case let cell as StripDividing in collectionView.visibleCells { applyEdgeFade(to: cell) }
@@ -411,8 +415,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         cell.setEdgeFade(Self.edgeFade(icon: icon, width: fade.bounds.width, left: fadedEdges.leading, right: fadedEdges.trailing))
     }
 
-    /// How much of an icon at `icon` (in the strip's coordinates) shows: none while any of it is in the
-    /// clear room under a chip, all once it is a fade's length clear of that room, linear between.
+    /// How much of an icon at `icon` (in the strip's coordinates) shows: none while any of it is in
+    /// the clear room under a chip, all once it is a fade's length clear of that room, linear
+    /// between.
     static func edgeFade(icon: CGRect, width: CGFloat, left: Bool, right: Bool) -> CGFloat {
         var alpha: CGFloat = 1
         if left { alpha = min(alpha, (icon.minX - countRoom) / fadeLength) }
@@ -437,9 +442,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private func updateOverflowCue() {
         guard collectionView.bounds.width > 0, tabPrefix.count > 1,
               collectionView.contentSize.width > collectionView.bounds.width + 1 else { return setHiddenCounts((0, 0)) }
-        // Arithmetic, not the layout: this also runs in scrolls the collection view makes inside its own
-        // layout pass, where asking the layout held the tabs at their old widths. Every entry is one width,
-        // so entry `j` starts `j` steps in.
+        // Arithmetic, not the layout: this also runs in scrolls the collection view makes inside
+        // its own layout pass, where asking the layout held the tabs at their old widths. Every
+        // entry is one width, so entry `j` starts `j` steps in.
         let step = flow.itemSize.width + Self.tabGap
         guard step > 0 else { return }
         let start = Self.sectionInset.left
@@ -486,14 +491,14 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         }
     }
 
-    /// From the strip's view, not the tabs': the tabs' view is laid out a pass later, so its bounds are
-    /// still the old ones when the row has just changed width.
+    /// From the strip's view, not the tabs': the tabs' view is laid out a pass later, so its bounds
+    /// are still the old ones when the row has just changed width.
     private var laneWidth: CGFloat {
         view.bounds.width - (Self.sectionInset.left + Self.sectionInset.right)
     }
 
-    /// The whole row's width in equal units, never under `FixedChoices.tabStripItemWidth`, past which the
-    /// row scrolls. No widest: one tab spans the row.
+    /// The whole row's width in equal units, never under `FixedChoices.tabStripItemWidth`, past
+    /// which the row scrolls. No widest: one tab spans the row.
     static func itemWidth(lane: CGFloat, tabs: Int) -> CGFloat {
         let count = CGFloat(max(1, tabs))
         let share = (lane - (count - 1) * tabGap) / count
@@ -509,15 +514,15 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let size = CGSize(width: width, height: Self.touchHeight)
         guard flow.itemSize != size else { return }
         flow.itemSize = size
-        // The flow layout caches the delegate's sizes: a new width with no change of tabs asks for them
-        // again.
+        // The flow layout caches the delegate's sizes: a new width with no change of tabs asks for
+        // them again.
         let context = UICollectionViewFlowLayoutInvalidationContext()
         context.invalidateFlowLayoutDelegateMetrics = true
         flow.invalidateLayout(with: context)
     }
 
-    /// Every entry is one width, a split too, so every entry boundary stays on a whole step (`snapStops`,
-    /// `updateOverflowCue`).
+    /// Every entry is one width, a split too, so every entry boundary stays on a whole step
+    /// (`snapStops`, `updateOverflowCue`).
     public func collectionView(
         _ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
@@ -526,8 +531,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
 
     // MARK: Width hold after a close
 
-    /// A close by × keeps the tabs' width, so the next × is where the last one was. Not for the trailing
-    /// entry or a split's half: no × would stay under the finger, so those share the row at once.
+    /// A close by × keeps the tabs' width, so the next × is where the last one was. Not for the
+    /// trailing entry or a split's half: no × would stay under the finger, so those share the row
+    /// at once.
     private func closeHolding(_ id: UUID) {
         guard let index = shownOrder.firstIndex(of: id), index < shownOrder.count - 1, case .tab = items[id] else {
             return close(id)
@@ -536,8 +542,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         scheduleHoldRelease()
         watchForOutsideTouch()
         close(id, holding: true)
-        // The store may hand the screen to the closed tab's opener rather than its neighbour: then no × is
-        // under the finger.
+        // The store may hand the screen to the closed tab's opener rather than its neighbour: then
+        // no × is under the finger.
         if shownOrder.indices.contains(index), focusedID != shownOrder[index] { releaseHold(animated: true) }
     }
 
@@ -552,8 +558,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         if parent == nil { releaseHold(animated: false) }
     }
 
-    /// `FixedChoices.tabStripCloseHold` after the last ×, unless a pointer is over the row: then when it
-    /// leaves.
+    /// `FixedChoices.tabStripCloseHold` after the last ×, unless a pointer is over the row: then
+    /// when it leaves.
     private func scheduleHoldRelease() {
         holdRelease?.cancel()
         let release = DispatchWorkItem { [weak self] in
@@ -634,8 +640,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         )
     }
 
-    /// Reads the tabs again and shows what changed; the focused tab scrolls into view when the focus
-    /// moved. A change of mode swaps the whole list in one crossfade.
+    /// Reads the tabs again and shows what changed; the focused tab scrolls into view when the
+    /// focus moved. A change of mode swaps the whole list in one crossfade.
     public func reloadTabs() {
         reloadTabs(completion: nil)
     }
@@ -655,8 +661,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let focused = focusedTab.flatMap { tab in shown.first { $0.contains(tab) }?.id }
         let other = dataSource.otherPaneTabID
         let order = shown.map(\.id)
-        // One action reaches the strip twice (its own handler, then the shell's tabs-changed pass): the
-        // second finds nothing new.
+        // One action reaches the strip twice (its own handler, then the shell's tabs-changed pass):
+        // the second finds nothing new.
         if hasShownTabs, !modeChanged, order == shownOrder, next == items, focusedTab == focusedTabID, other == otherID {
             Signposts.signposter.emitEvent(Signposts.tabListReload, "strip.skip")
             completion?()
@@ -692,7 +698,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         focusedTabID = focusedTab
         otherID = other
         if countChanged {
-            // A held width was for the tabs that were; the row shares out again in this change's own spring.
+            // A held width was for the tabs that were; the row shares out again in this change's
+            // own spring.
             if opened { releaseHold(animated: false) }
             updateItemWidth()
         }
@@ -729,8 +736,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             diffable.apply(snapshot, animatingDifferences: animateDiff) { [weak self] in
                 defer { if callCompletionInApply { onDone?() } }
                 guard let self else { return }
-                // From the tabs as they now stand: the last layout pass still saw the closing tab, and a strip shrunk
-                // to one tab would keep the trailing fade.
+                // From the tabs as they now stand: the last layout pass still saw the closing tab,
+                // and a strip shrunk to one tab would keep the trailing fade.
                 updateFade(force: false)
                 updateOverflowCue()
                 updateDividers()
@@ -747,10 +754,10 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             // Reduce Motion: the diff applies at once inside the crossfade.
             Motion.crossfade(fade, changes: apply, completion: onDone)
         } else if animated, structural {
-            // The closing cell's own content fades ahead of the spring (`closingContentFade`). The diff runs
-            // inside `Motion.animate(spring:)`, the classic Core Animation path, NOT UIKit's SwiftUI-animation
-            // bridge, which leaves the collection view stuck in its update so later width changes (the hold's
-            // release, a rotation) never lay out.
+            // The closing cell's own content fades ahead of the spring (`closingContentFade`). The
+            // diff runs inside `Motion.animate(spring:)`, the classic Core Animation path, NOT
+            // UIKit's SwiftUI-animation bridge, which leaves the collection view stuck in its
+            // update so later width changes (the hold's release, a rotation) never lay out.
             fadeOutLeaving(from: old, to: order)
             Motion.animate(spring: Motion.contentSpring, changes: apply)
         } else {
@@ -758,8 +765,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         }
     }
 
-    /// Fades each closing cell's content and its divider, so the tab is gone before its neighbour slides
-    /// into its slot. Leaves the cell's own `alpha` and `transform` to
+    /// Fades each closing cell's content and its divider, so the tab is gone before its neighbour
+    /// slides into its slot. Leaves the cell's own `alpha` and `transform` to
     /// `StripFlowLayout.disappearingAttributes`.
     private func fadeOutLeaving(from old: NSDiffableDataSourceSnapshot<Int, UUID>, to newOrder: [UUID]) {
         let leaving = Set(old.itemIdentifiers).subtracting(newOrder)
@@ -864,7 +871,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         Signposts.signposter.endInterval(Signposts.tabCloseMotion, current.state)
     }
 
-    /// Ends `token`'s interval when the animated apply finishes. If the store already reloaded the strip
+    /// Ends `token`'s interval when the animated apply finishes. If the store already reloaded the
+    /// strip
     /// synchronously during the close, that apply owns `token`'s completion.
     private func finishCloseReload(_ token: UInt64, completion: (() -> Void)? = nil) {
         if closeMotion?.id == token, closeMotion?.attachedToApply == true {
@@ -877,7 +885,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         }
     }
 
-    /// Unless `holding` (a close by ×), the tabs share the row again at once, in the close's own spring.
+    /// Unless `holding` (a close by ×), the tabs share the row again at once, in the close's own
+    /// spring.
     private func close(_ id: UUID, holding: Bool = false, completion: (() -> Void)? = nil) {
         if !holding { releaseHold(animated: false) }
         let token = beginCloseMotion()
@@ -1045,9 +1054,9 @@ final class StripMaskView: UIView {
     var gradient: CAGradientLayer { layer as! CAGradientLayer }
 }
 
-/// A tab opened grows in from no width at its place, and a tab closed shrinks to `Motion.closeScale`
-/// and fades behind its neighbours while they slide over its place (docs/ui-motion.md §3). Under
-/// Reduce Motion a closing tab fades only.
+/// A tab opened grows in from no width at its place, and a tab closed shrinks to
+/// `Motion.closeScale` and fades behind its neighbours while they slide over its place
+/// (docs/ui-motion.md §3). Under Reduce Motion a closing tab fades only.
 final class StripFlowLayout: UICollectionViewFlowLayout {
     private var inserted: Set<IndexPath> = []
     private var deleted: Set<IndexPath> = []
@@ -1084,8 +1093,8 @@ final class StripFlowLayout: UICollectionViewFlowLayout {
         )
     }
 
-    /// A deleted entry (not `replaced`) keeps its frame, fades to zero and sits behind its neighbours;
-    /// unless `reducedMotion`, it also shrinks.
+    /// A deleted entry (not `replaced`) keeps its frame, fades to zero and sits behind its
+    /// neighbours; unless `reducedMotion`, it also shrinks.
     func disappearingAttributes(
         for itemIndexPath: IndexPath, base attributes: UICollectionViewLayoutAttributes?,
         isDeleted: Bool, reducedMotion: Bool
@@ -1141,8 +1150,8 @@ protocol StripDividing: UICollectionViewCell {
 
 /// What the row's tab and split cells draw alike.
 enum StripLook {
-    /// The tabs are fixed-height chrome, so their words and glyphs stop at the largest non-accessibility
-    /// size (docs/ui-reference.md).
+    /// The tabs are fixed-height chrome, so their words and glyphs stop at the largest
+    /// non-accessibility size (docs/ui-reference.md).
     static let largestText = UIContentSizeCategory.extraExtraExtraLarge
 
     /// At the app's text size (or `traits`'), no larger than `largestText`.
@@ -1164,8 +1173,8 @@ enum StripLook {
             : UIColor(white: 0, alpha: FixedChoices.tabStripFlatTitleInk.light)
     }
 
-    /// The plates' edge color (`Palette.tabPlateEdge`: 0A2133 light, FFF6E6 dark, F4F4F4 private) at a
-    /// stronger opacity (`FixedChoices.tabListHairlineInk`).
+    /// The plates' edge color (`Palette.tabPlateEdge`: 0A2133 light, FFF6E6 dark, F4F4F4 private)
+    /// at a stronger opacity (`FixedChoices.tabListHairlineInk`).
     static let hairline = UIColor { @Sendable traits in
         traits[PrivateLook.self] ? UIColor(white: 244 / 255, alpha: FixedChoices.tabListHairlineInk.dark)
             : traits.userInterfaceStyle == .dark
@@ -1244,8 +1253,8 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        // The divider sits in the gap, outside the cell; the tab's own content clips to it, so a tab growing
-        // in from no width shows nothing past its edge.
+        // The divider sits in the gap, outside the cell; the tab's own content clips to it, so a
+        // tab growing in from no width shows nothing past its edge.
         addSubview(divider)
         contentView.clipsToBounds = true
         highlight.layer.cornerRadius = Radius.large
@@ -1314,8 +1323,8 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
             self.applyPlate(focused: isFocused, otherPane: isInOtherPane)
             self.closeButton.alpha = isFocused ? 1 : 0
         }
-        // The close button fades in only: the tab left hides it below, and a hidden layer never ends an
-        // animation.
+        // The close button fades in only: the tab left hides it below, and a hidden layer never
+        // ends an animation.
         if sameTab, isFocused != isOnScreen, window != nil {
             Motion.fade([highlight.layer], on: Motion.quickSpring) {
                 Motion.fade([closeButton.layer], on: Motion.quickSpring, animated: isFocused, changes: changes)
@@ -1345,8 +1354,8 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         setNeedsLayout()
     }
 
-    /// The tab on screen and a tab armed to combine get the solid ringed card. The split's other pane's
-    /// tab keeps a veil with a quiet outline; every other tab is flat on the band.
+    /// The tab on screen and a tab armed to combine get the solid ringed card. The split's other
+    /// pane's tab keeps a veil with a quiet outline; every other tab is flat on the band.
     private func applyPlate(focused: Bool, otherPane: Bool) {
         let lifted = focused || isCombineArmed
         highlight.backgroundColor = lifted ? StripLook.plateFill(private: isPrivate) : (otherPane ? flatPressPlate : .clear)
@@ -1372,8 +1381,8 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
     /// Where the dragged tab lands when it combines, in the cell's coordinates.
     private(set) var joinSlotFrame: CGRect = .zero
 
-    /// A dragged tab is onto this one and will combine on release: the tab previews the split's entry it
-    /// becomes, as `SideTabCell.setCombineArmed`. Under Reduce Motion it cross-fades.
+    /// A dragged tab is onto this one and will combine on release: the tab previews the split's
+    /// entry it becomes, as `SideTabCell.setCombineArmed`. Under Reduce Motion it cross-fades.
     func setCombineArmed(_ armed: Bool) {
         guard armed != isCombineArmed else { return }
         isCombineArmed = armed
@@ -1398,8 +1407,8 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         closeButton.frame = CGRect(x: bounds.width - closeWidth, y: 0, width: closeWidth, height: bounds.height)
         let joinedWidth = SplitStripCell.tileSize * 2 + SplitIcons.joint
         let tileWidth = isCombineArmed ? joinedWidth : Self.tileSize
-        // The title's text for the room it has once the group starts at the leading edge, then the group is
-        // centered around what it shows.
+        // The title's text for the room it has once the group starts at the leading edge, then the
+        // group is centered around what it shows.
         titleBinding.fit(
             animated: false,
             room: StripTabContent.titleRoom(in: CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height), closeWidth: closeWidth, tile: tileWidth)
@@ -1462,8 +1471,8 @@ enum StripTabContent {
         )
     }
 
-    /// The widest a title can be in a tab of `area`. A title that fits this shows whole, centered or not;
-    /// the short title is chosen against it.
+    /// The widest a title can be in a tab of `area`. A title that fits this shows whole, centered
+    /// or not; the short title is chosen against it.
     static func titleRoom(in area: CGRect, closeWidth: CGFloat, tile: CGFloat) -> CGFloat {
         let pad = Spacing.s
         return max(0, area.width - pad - tile - pad - max(closeWidth, pad))

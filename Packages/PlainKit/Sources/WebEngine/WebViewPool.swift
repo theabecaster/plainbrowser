@@ -62,7 +62,8 @@ public final class WebViewPool {
     /// A trait override, not `overrideUserInterfaceStyle`: a web view outside a window resolves
     /// only overrides set this way.
     ///
-    /// A site whose page appearance is Dark or Light gets that style instead, on its web view alone.
+    /// A site whose page appearance is Dark or Light gets that style instead, on its web view
+    /// alone.
     @discardableResult
     func applyInterfaceStyle(to webView: WKWebView, site: String? = nil, isPrivate: Bool = false) -> Bool {
         let style = pageStyle(site: site, isPrivate: isPrivate)
@@ -181,7 +182,8 @@ public final class WebViewPool {
     /// rules are released when they are.
     var hiddenWebViews: [ObjectIdentifier: WKUserContentController] = [:]
     private var useClock: UInt64 = 0
-    /// Tests on a loaded simulator raise it: a cap that runs out leaves the menu without image items.
+    /// Tests on a loaded simulator raise it: a cap that runs out leaves the menu without image
+    /// items.
     var pressedElementTimeout = EngineChoices.pressedElementTimeout
     /// A test holds it still, so a burst is one burst however slowly a loaded simulator delivers
     /// its asks.
@@ -251,7 +253,8 @@ public final class WebViewPool {
     ///     temporary folder in an isolated test run.
     ///   - downloads: the app's one coordinator, shared by every window's pool, so each window's
     ///     Downloads lists the same files; nil makes one for this pool.
-    ///   - iconDatabases: where each profile's site icons are stored; nil keeps icons in memory only.
+    ///   - iconDatabases: where each profile's site icons are stored; nil keeps icons in memory
+    ///     only.
     ///   - iconNotices: where Clear History and Data posts the site icons' pair: `.default` in the
     ///     app, a test's own center.
     ///   - allowsSyntheticPresses: whether presses a page dispatched itself count for the link
@@ -2777,7 +2780,8 @@ extension WebViewPool {
             pageGroundWatch = nil
         }
 
-        /// The page's ground as WebKit has it now, while its colors changed in place; nil otherwise.
+        /// The page's ground as WebKit has it now, while its colors changed in place; nil
+        /// otherwise.
         private func refreshStatusGround() {
             tab?.set(\.statusGround, isAppearanceChangedWhileShown ? webView.underPageBackgroundColor : nil)
         }

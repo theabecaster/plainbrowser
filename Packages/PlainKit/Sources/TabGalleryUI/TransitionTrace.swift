@@ -5,8 +5,8 @@ import UIKit
 
 /// A frame-by-frame record of the page moving between its frame and its card, for motion
 /// measurements. On only with `-PlainGalleryTrace` in an isolated test run (or by a package test):
-/// each run's table is the value of a hidden accessibility element (`plainGalleryTrace`), so nothing
-/// is written on the phone.
+/// each run's table is the value of a hidden accessibility element (`plainGalleryTrace`), so
+/// nothing is written on the phone.
 @MainActor
 enum TransitionTrace {
     static let argument = "-PlainGalleryTrace"

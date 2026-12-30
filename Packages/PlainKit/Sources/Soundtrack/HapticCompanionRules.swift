@@ -76,7 +76,8 @@ struct HapticCompanionRules: Sendable {
         case play(HapticSegment)
         /// Applied to the playing pattern and to every later one before it starts.
         case mute(Bool)
-        /// The music's fade, on the sound's curve, for what plays now (new patterns carry their own).
+        /// The music's fade, on the sound's curve, for what plays now (new patterns carry their
+        /// own).
         case level(HapticEnvelope)
         case stopPlayer
         case stopEngine
@@ -108,9 +109,9 @@ struct HapticCompanionRules: Sendable {
     private var glyphToken = 0
     private var duckUntil = -Double.infinity
     private var rebuildPending = false
-    /// The touches handed to the engine in the last `introHapticsDutyWindow`: when each is felt (host
-    /// seconds, so a change of the route's latency cannot move them) and how long a pluck sounds (0: a
-    /// tap).
+    /// The touches handed to the engine in the last `introHapticsDutyWindow`: when each is felt
+    /// (host seconds, so a change of the route's latency cannot move them) and how long a pluck
+    /// sounds (0: a tap).
     private var handedOver: [(host: Double, length: Double)] = []
     private var hasPlayer = false
     private var endingToken = 0
@@ -307,8 +308,8 @@ struct HapticCompanionRules: Sendable {
         case let .scene(generation, scene, atBeat):
             guard phase == .live, let timeline, timeline.generation == generation else { return [] }
             let nowBeat = Self.beat(heardAt: now, in: timeline)
-            // A scene that has begun to sound goes out as the new one comes in; one that never began is just
-            // replaced.
+            // A scene that has begun to sound goes out as the new one comes in; one that never
+            // began is just replaced.
             if let current = arrangement.current, current.startBeat <= nowBeat || arrangement.outgoing == nil {
                 arrangement.outgoing = current
             }
@@ -371,7 +372,8 @@ struct HapticCompanionRules: Sendable {
             inactive = false
             // Any other stop may be followed by a new `started`.
             let ends = reason == .ended || phase == .resolving
-            // Where the sound fades, the feel fades with it; where the sound is cut, so is the feel.
+            // Where the sound fades, the feel fades with it; where the sound is cut, so is the
+            // feel.
             if phase == .live, hasPlayer, isReady, let fade = Self.fadeOut(for: reason) {
                 if ends { phase = .ended }
                 rebuildPending = false
@@ -496,8 +498,8 @@ struct HapticCompanionRules: Sendable {
         let from = Self.beat(heardAt: start, in: timeline)
         // The outgoing scene is over once the new one has begun.
         if let current = arrangement.current, current.startBeat <= from { arrangement.outgoing = nil }
-        // What is felt before this pattern starts stays as handed over. Kept in host time and read through
-        // the timeline as it is now, so the spacing and the duty hold across the swap.
+        // What is felt before this pattern starts stays as handed over. Kept in host time and read
+        // through the timeline as it is now, so the spacing and the duty hold across the swap.
         let history = handedOver.filter { $0.host < start && $0.host > start - FixedChoices.introHapticsDutyWindow }
         let notes = score.touches(arrangement, from: from, history: history.map { (Self.beat(heardAt: $0.host, in: timeline), $0.length) })
         guard !notes.isEmpty || hasPlayer else { return [] }
@@ -514,13 +516,14 @@ struct HapticCompanionRules: Sendable {
                 SoundtrackTrace.log(String(format: "haptic %@ beat %.3f scheduled %.4f audio %.4f diff %.1f ms", "\(note.voice)", note.beat, felt, heard, (felt - heard) * 1000))
             }
         }
-        // The scene plays on: a fresh pattern from the next loop's start, never later than the refresh.
+        // The scene plays on: a fresh pattern from the next loop's start, never later than the
+        // refresh.
         guard !notes.isEmpty else { return [play] }
         return [play, .wake(.refresh(revision), after: Self.refreshDelay(now: now, timeline: timeline))]
     }
 
-    /// Seconds until a fresh pattern is made: a lead before the next loop boundary, so every loop starts
-    /// from the clock.
+    /// Seconds until a fresh pattern is made: a lead before the next loop boundary, so every loop
+    /// starts from the clock.
     static func refreshDelay(now: Double, timeline: SoundtrackTimeline) -> Double {
         let loop = Double(timeline.loopBeats)
         var boundary = (beat(heardAt: now, in: timeline) / loop).rounded(.down) * loop + loop

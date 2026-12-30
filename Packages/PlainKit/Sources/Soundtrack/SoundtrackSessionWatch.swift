@@ -34,8 +34,8 @@ enum SoundtrackTrace {
 }
 
 enum HapticTiming {
-    /// Seconds added to every touch's time: minus the Taptic Engine's own delay, plus an offset to compare
-    /// variants on the device (Debug builds, `-PlainIntroHapticsOffsetMs <n>`).
+    /// Seconds added to every touch's time: minus the Taptic Engine's own delay, plus an offset to
+    /// compare variants on the device (Debug builds, `-PlainIntroHapticsOffsetMs <n>`).
     static let touchOffset: Double = -FixedChoices.introHapticsTapticLatency + debugOffset
 
     static let debugOffset: Double = {

@@ -20,8 +20,8 @@ final class LiftGestureRecognizer: UIGestureRecognizer {
 
     var translation: CGPoint { CGPoint(x: current.x - start.x, y: current.y - start.y) }
 
-    /// Over the last `velocityWindow`, in points per second; zero when the finger has stopped for longer
-    /// than that.
+    /// Over the last `velocityWindow`, in points per second; zero when the finger has stopped for
+    /// longer than that.
     var velocity: CGPoint {
         guard let last = samples.last, let first = samples.first(where: { last.time - $0.time <= Self.velocityWindow }),
               last.time > first.time else { return .zero }

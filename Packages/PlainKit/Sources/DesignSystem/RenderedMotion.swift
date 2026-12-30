@@ -62,8 +62,8 @@ public final class RenderedMotion {
 
     public init() {}
 
-    /// Where `layer` is drawn in its superlayer while a motion plays it, nil when none does: its own
-    /// frame is the motion's end then.
+    /// Where `layer` is drawn in its superlayer while a motion plays it, nil when none does: its
+    /// own frame is the motion's end then.
     public static func drawnFrame(of layer: CALayer) -> CGRect? { drawn(layer)?.frame }
 
     /// `layer` as it is drawn now while a motion plays it, nil when none does.
@@ -72,11 +72,11 @@ public final class RenderedMotion {
         return layer.presentation()
     }
 
-    /// Hands `curve` (`SpringDriver.curve`) to the render server from `start`, in media time. `place`
-    /// sets the views for a value; `settle` leaves them as the motion ends.
+    /// Hands `curve` (`SpringDriver.curve`) to the render server from `start`, in media time.
+    /// `place` sets the views for a value; `settle` leaves them as the motion ends.
     ///
-    /// `sized` are those of `layers` whose place and size need a layout, set by `size`: laid out at the
-    /// two ends only, since every sample would hold the main thread for a frame.
+    /// `sized` are those of `layers` whose place and size need a layout, set by `size`: laid out at
+    /// the two ends only, since every sample would hold the main thread for a frame.
     public func play(
         _ layers: [CALayer], sized: [CALayer] = [], along curve: [SpringDriver.CurvePoint], from start: CFTimeInterval,
         place: (CGFloat) -> Void, size: (CGFloat) -> Void = { _ in }, settle: () -> Void
@@ -130,7 +130,8 @@ public final class RenderedMotion {
         }
     }
 
-    /// Starts the keyframes with `other`, an animation of the same motion that UIKit gave its own start.
+    /// Starts the keyframes with `other`, an animation of the same motion that UIKit gave its own
+    /// start.
     public func start(with other: CAAnimation, of layer: CALayer) {
         let start = other.beginTime == 0 ? 0 : layer.convertTime(other.beginTime, to: nil)
         for layer in playing {

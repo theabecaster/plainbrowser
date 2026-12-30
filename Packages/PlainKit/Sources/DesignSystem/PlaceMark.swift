@@ -2,25 +2,25 @@
 import SwiftUI
 import UIKit
 
-/// The arrival mark of a place a Plain Team card opened (docs/ui-motion.md, "A pulse on the thing the
-/// screen jumped to"): the target comes into view, then pulses once with the selection tint. Under
-/// Reduce Motion the tint alone. VoiceOver moves to the target. The tint takes no touches, and a
-/// second mark starts from what is on screen.
+/// The arrival mark of a place a Plain Team card opened (docs/ui-motion.md, "A pulse on the thing
+/// the screen jumped to"): the target comes into view, then pulses once with the selection tint.
+/// Under Reduce Motion the tint alone. VoiceOver moves to the target. The tint takes no touches,
+/// and a second mark starts from what is on screen.
 @MainActor
 public enum PlaceMark {
     #if DEBUG
-    /// Debug builds' UI tests: each mark leaves a probe on its target's window (`probeIdentifier`, value
-    /// the place's id, label the target's identifier).
+    /// Debug builds' UI tests: each mark leaves a probe on its target's window (`probeIdentifier`,
+    /// value the place's id, label the target's identifier).
     public static var leavesProbe = false
     public static let probeIdentifier = "helpPlace.mark"
-    /// The probe's label: this, then the target's identifier. Never the bare identifier: a UI test's
-    /// lookup by identifier also matches labels and would find the probe.
+    /// The probe's label: this, then the target's identifier. Never the bare identifier: a UI
+    /// test's lookup by identifier also matches labels and would find the probe.
     public static let probeTargetPrefix = "target:"
-    /// Debug builds' frame strips (`-PlainAnimationSpeed`): how many times slower the window's animations
-    /// run.
+    /// Debug builds' frame strips (`-PlainAnimationSpeed`): how many times slower the window's
+    /// animations run.
     public static var debugSlowdown: Double = 1
-    /// Debug builds (`-PlainHelpPlaceHold <s>`): how long a target in view waits before its pulse, so a
-    /// test can see it unmarked.
+    /// Debug builds (`-PlainHelpPlaceHold <s>`): how long a target in view waits before its pulse,
+    /// so a test can see it unmarked.
     public static var debugHold: Double = 0
     #else
     /// Release: no probes, nothing slowed, nothing held.
@@ -38,9 +38,9 @@ public enum PlaceMark {
 
     public static var tint: UIColor { Palette.pressed }
 
-    /// Brings `target` into view, then pulses it. `marked` runs as the pulse begins with `true`, or with
-    /// `false` and no pulse when the target is not in a window or `wanted` says the mark is no longer
-    /// asked for (a newer Open).
+    /// Brings `target` into view, then pulses it. `marked` runs as the pulse begins with `true`, or
+    /// with `false` and no pulse when the target is not in a window or `wanted` says the mark is no
+    /// longer asked for (a newer Open).
     /// - Parameter scales: false for a target too wide to grow: the tint alone.
     public static func show(
         _ target: UIView, place id: String, scales: Bool = true, wanted: @escaping () -> Bool = { true },
@@ -54,8 +54,8 @@ public enum PlaceMark {
     }
 
     /// Brings `target` into view in its nearest scroll view (at once under Reduce Motion), then
-    /// `done(true)`; `done(false)` when it is not in a window, `wanted` turned false, or it is still not
-    /// in view after the scroll.
+    /// `done(true)`; `done(false)` when it is not in a window, `wanted` turned false, or it is
+    /// still not in view after the scroll.
     public static func reveal(_ target: UIView, wanted: @escaping () -> Bool = { true }, done: @escaping (Bool) -> Void) {
         guard target.window != nil, wanted() else { return done(false) }
         guard let scroll = enclosingScroll(of: target), let offset = offset(revealing: target, in: scroll) else {
@@ -68,8 +68,8 @@ public enum PlaceMark {
         })
     }
 
-    /// In a window, shown by itself and every view it sits in, and at least half of it, across and down,
-    /// inside every clipping view around it.
+    /// In a window, shown by itself and every view it sits in, and at least half of it, across and
+    /// down, inside every clipping view around it.
     public static func isVisible(_ target: UIView) -> Bool {
         guard let window = target.window, !target.bounds.isEmpty else { return false }
         var visible = target.convert(target.bounds, to: window)
@@ -85,15 +85,15 @@ public enum PlaceMark {
         return !visible.isNull && visible.width >= whole.width / 2 && visible.height >= whole.height / 2
     }
 
-    /// Whether a target is wider than `fraction` of its scroll view (else its window): it would grow past
-    /// its card's margins.
+    /// Whether a target is wider than `fraction` of its scroll view (else its window): it would
+    /// grow past its card's margins.
     public static func isTooWideToGrow(_ target: UIView, fraction: Double) -> Bool {
         let container = enclosingScroll(of: target)?.bounds.width ?? target.window?.bounds.width ?? 0
         return container <= 0 || target.bounds.width >= container * fraction
     }
 
-    /// A pulse playing on a target: its wash and the transform it rests at. A second pulse keeps the
-    /// first's rest, so it never takes the grown size for the rest.
+    /// A pulse playing on a target: its wash and the transform it rests at. A second pulse keeps
+    /// the first's rest, so it never takes the grown size for the rest.
     private struct Playing {
         let rest: CGAffineTransform
         let wash: UIView
@@ -175,15 +175,15 @@ public enum PlaceMark {
     public enum MenuMark: Sendable {
         /// The item carries the accent.
         case marked
-        /// The menu shows, without the item or with no glyph to carry the mark: the caller pulses the control
-        /// instead.
+        /// The menu shows, without the item or with no glyph to carry the mark: the caller pulses
+        /// the control instead.
         case shownWithoutItem
         /// No menu shows (it never opened, or it was closed).
         case notShown
     }
 
-    /// Marks `identifier` in the menu `control` shows now: its glyph in the accent while the menu is
-    /// open. UIKit draws menus, so the accent is the only mark an item can carry.
+    /// Marks `identifier` in the menu `control` shows now: its glyph in the accent while the menu
+    /// is open. UIKit draws menus, so the accent is the only mark an item can carry.
     @discardableResult
     public static func markMenuItem(_ identifier: String, of control: UIControl, place id: String) -> MenuMark {
         guard let interaction = control.contextMenuInteraction else { return .notShown }
@@ -215,8 +215,8 @@ public enum PlaceMark {
         return true
     }
 
-    /// `menu` with the item `identifier` accented, and the item's title: nil when the item is not there
-    /// or has no glyph.
+    /// `menu` with the item `identifier` accented, and the item's title: nil when the item is not
+    /// there or has no glyph.
     static func marking(_ identifier: String, in menu: UIMenu) -> (UIMenu, String?) {
         var found: String?
         let children = menu.children.map { element -> UIMenuElement in
@@ -295,8 +295,8 @@ public enum PlaceMark {
     }
 
     /// The probe's value: the place's id, then after `#` how the mark looked ("tint+scale", "tint",
-    /// "accent", "screen") and, once it played out, "rested:" before it ("unrested:" if it stayed grown
-    /// or washed).
+    /// "accent", "screen") and, once it played out, "rested:" before it ("unrested:" if it stayed
+    /// grown or washed).
     private static func leaveProbe(beside view: UIView, place id: String, target: String?, look: String, rested: Bool = false) {
         #if DEBUG
         // On the window itself: a menu or a modal surface hides its siblings from accessibility.

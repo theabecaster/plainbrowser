@@ -4,8 +4,8 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// The gallery's floating bar, in three pieces of glass: the gallery menu, the Private | Tabs switch
-/// on the bar's middle, New Tab and Done. Every control has one place in every state
+/// The gallery's floating bar, in three pieces of glass: the gallery menu, the Private | Tabs
+/// switch on the bar's middle, New Tab and Done. Every control has one place in every state
 /// (docs/decisions.md, "The switcher's bar stands still"): one the state rules leave out goes with
 /// its glass, and nothing else moves.
 final class GalleryBottomBar: UIView {
@@ -22,8 +22,8 @@ final class GalleryBottomBar: UIView {
         }
     }
 
-    /// One piece of the bar: its glass, and the paper ground under it, without which the cards' titles
-    /// and close buttons show through the clear glass.
+    /// One piece of the bar: its glass, and the paper ground under it, without which the cards'
+    /// titles and close buttons show through the clear glass.
     private struct Piece {
         let glass = Glass.makeView(shape: .capsule, tint: Palette.glassTintOnPaper)
         let scrim = ChromeScrim(
@@ -100,8 +100,8 @@ final class GalleryBottomBar: UIView {
         doneButton.accessibilityLabel = String(localized: "Done")
         doneButton.accessibilityIdentifier = "galleryDone"
 
-        // The label color (white on the always-dark gallery), so the glyphs read as active on the dark glass;
-        // Done keeps the accent as the bar's one main action.
+        // The label color (white on the always-dark gallery), so the glyphs read as active on the
+        // dark glass; Done keeps the accent as the bar's one main action.
         for button in [menuButton, newTabButton] { button.tintColor = Palette.textPrimary }
         doneButton.tintColor = Palette.accentOnGlass
         for button in [menuButton, newTabButton, doneButton] {
@@ -121,8 +121,8 @@ final class GalleryBottomBar: UIView {
 
     private var glyphSize: CGFloat = 0
 
-    /// The glyphs grow with the text as far as the page's bar's do (`ButtonBar`): past it "+" and the
-    /// check mark meet. A size, not a text style: the style's symbols grow past the bar's cap.
+    /// The glyphs grow with the text as far as the page's bar's do (`ButtonBar`): past it "+" and
+    /// the check mark meet. A size, not a text style: the style's symbols grow past the bar's cap.
     private func applyGlyphSize() {
         let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: traitCollection)
         let size = min(max(scaled.rounded(), 17), 21)
@@ -146,8 +146,9 @@ final class GalleryBottomBar: UIView {
     }
 
     /// After `setShown`: a control leaving fades where it stands, then one arriving fades in at its
-    /// place, as the trailing glass takes the width of what it holds (`layout` lays the bar out in its
-    /// parent). When `canAnimate` says a finger is on the gallery by then, everything lands at once.
+    /// place, as the trailing glass takes the width of what it holds (`layout` lays the bar out in
+    /// its parent). When `canAnimate` says a finger is on the gallery by then, everything lands at
+    /// once.
     func animateRowChange(animated: Bool, canAnimate: @escaping () -> Bool, layout: @escaping () -> Void) {
         rowGeneration += 1
         let generation = rowGeneration
@@ -219,8 +220,8 @@ final class GalleryBottomBar: UIView {
 
     private var rowGeneration = 0
 
-    /// Only the controls that show: one left out is hidden, yet stays in the accessibility tree inside
-    /// the glass.
+    /// Only the controls that show: one left out is hidden, yet stays in the accessibility tree
+    /// inside the glass.
     override var accessibilityElements: [Any]? {
         get { [menuButton, modeSwitch, newTabButton, doneButton].filter { !$0.isHidden } }
         set {}
@@ -255,9 +256,9 @@ final class GalleryBottomBar: UIView {
         return changed
     }
 
-    /// What gives way, in order, when the bar is wider than its room: the counts, then the switch's text
-    /// size. Where the switch still has no room on the bar's middle, it stands as near to it as the
-    /// trailing piece lets it, in every state.
+    /// What gives way, in order, when the bar is wider than its room: the counts, then the switch's
+    /// text size. Where the switch still has no room on the bar's middle, it stands as near to it
+    /// as the trailing piece lets it, in every state.
     enum Form: Int, CaseIterable {
         case counts, plain, small, plainAside, smallAside, smallestAside, tightestAside
         var showsCounts: Bool { self == .counts }
@@ -335,9 +336,9 @@ final class GalleryBottomBar: UIView {
     }
 }
 
-/// The switcher's two lists as one two-state control: each side named, with its count, the side shown
-/// on a filled capsule. It is the one visible mode control on every screen: the wide screens' strip
-/// and sidebar have none.
+/// The switcher's two lists as one two-state control: each side named, with its count, the side
+/// shown on a filled capsule. It is the one visible mode control on every screen: the wide screens'
+/// strip and sidebar have none.
 final class GalleryModeSwitch: UIView {
     /// The list of private tabs, which Spanish says in the plural ("Privadas"), not the one tab's
     /// "Private" of the pill.
@@ -540,8 +541,8 @@ final class GalleryPageDots: UIView {
     }
 }
 
-/// Shown only when the gallery opens with no tabs. After the last tab closes, the shell goes straight
-/// to the search field instead.
+/// Shown only when the gallery opens with no tabs. After the last tab closes, the shell goes
+/// straight to the search field instead.
 final class GalleryEmptyView: UIView {
     let label = UILabel()
     let button = UIButton(type: .system)
@@ -620,8 +621,8 @@ extension UIFont {
     }
 }
 
-/// A button whose menu reports its opening and its end to `MenuPresence`, so what pops up on its own
-/// waits while the menu is open.
+/// A button whose menu reports its opening and its end to `MenuPresence`, so what pops up on its
+/// own waits while the menu is open.
 final class MenuReportingButton: UIButton {
     var onMenuGone: (() -> Void)?
     private(set) var isMenuOpen = false

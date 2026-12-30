@@ -199,8 +199,8 @@ struct HapticScore: Sendable {
 
     // MARK: A scene's felt life
 
-    /// The scene's touches from `from` (inclusive) to `until`, in beats from the transport's start, for
-    /// at most `introHapticsPatternLength` seconds.
+    /// The scene's touches from `from` (inclusive) to `until`, in beats from the transport's start,
+    /// for at most `introHapticsPatternLength` seconds.
     func life(_ span: HapticSpan, from: Double, until: Double = .infinity) -> [HapticNote] {
         guard let voices = scenes[span.scene], !FixedChoices.introHapticsQuietScenes.contains(span.scene),
               voices.bass || voices.rhythm || voices.strums else { return [] }
@@ -240,8 +240,9 @@ struct HapticScore: Sendable {
     }
 
     /// Everything felt from `from` on.
-    /// - Parameter history: the touches already handed to the engine before `from` (each one's beat and
-    ///   how long it sounds), so the rules on spacing and duty also hold across a swap of patterns.
+    /// - Parameter history: the touches already handed to the engine before `from` (each one's beat
+    ///   and how long it sounds), so the rules on spacing and duty also hold across a swap of
+    ///   patterns.
     func touches(_ arrangement: HapticArrangement, from: Double, history: [(beat: Double, length: Double)] = []) -> [HapticNote] {
         var notes: [HapticNote] = []
         guard let current = arrangement.current else { return [] }
@@ -256,8 +257,8 @@ struct HapticScore: Sendable {
         return withinDuty(merge(notes, carry: history.last), history: history)
     }
 
-    /// Drops touches where the motor would otherwise be on for more than `introHapticsMaxDuty` of any
-    /// window, the lowest voice first.
+    /// Drops touches where the motor would otherwise be on for more than `introHapticsMaxDuty` of
+    /// any window, the lowest voice first.
     func withinDuty(_ notes: [HapticNote], history: [(beat: Double, length: Double)] = []) -> [HapticNote] {
         typealias Interval = (start: Double, end: Double)
         let window = FixedChoices.introHapticsDutyWindow, budget = FixedChoices.introHapticsMaxDuty * window
@@ -272,8 +273,8 @@ struct HapticScore: Sendable {
         for voice in [HapticNote.Voice.ending, .stinger, .bass, .rhythm] {
             for note in notes where note.voice == voice {
                 let candidate = interval(note)
-                // The windows it could fill: those ending at its own end or at a kept touch's end within a window of
-                // it.
+                // The windows it could fill: those ending at its own end or at a kept touch's end
+                // within a window of it.
                 let ends = [candidate.end] + kept.map(\.end).filter { $0 > candidate.end && $0 < candidate.start + window }
                 if ends.allSatisfy({ on(kept, from: $0 - window, to: $0) + on([candidate], from: $0 - window, to: $0) <= budget + 1e-9 }) {
                     kept.append(candidate)
@@ -284,8 +285,8 @@ struct HapticScore: Sendable {
         return result.sorted { ($0.beat, $0.voice) < ($1.beat, $1.voice) }
     }
 
-    /// Drops any touch that would start under `introHapticsMinimumGap` after the one before it, or while
-    /// that one still sounds. At a clash the higher voice stays.
+    /// Drops any touch that would start under `introHapticsMinimumGap` after the one before it, or
+    /// while that one still sounds. At a clash the higher voice stays.
     func merge(_ notes: [HapticNote], carry: (beat: Double, length: Double)? = nil) -> [HapticNote] {
         let sorted = notes.sorted { ($0.beat, $0.voice) < ($1.beat, $1.voice) }
         let gap = FixedChoices.introHapticsMinimumGap
@@ -354,8 +355,8 @@ struct HapticEnvelope: Sendable, Equatable {
         HapticEnvelope(from: value(atHost: now), to: target, startHost: now, length: seconds)
     }
 
-    /// The level from `host` on, as control points for Core Haptics' intensity control: empty at full
-    /// level. At most 9 points (the engine takes 16).
+    /// The level from `host` on, as control points for Core Haptics' intensity control: empty at
+    /// full level. At most 9 points (the engine takes 16).
     func points(fromHost host: Double) -> [HapticPattern.LevelPoint] {
         if host >= endHost { return to >= 1 ? [] : [.init(time: 0, value: to)] }
         let first = max(host, startHost)
@@ -369,8 +370,8 @@ struct HapticEnvelope: Sendable, Equatable {
     }
 }
 
-/// A pattern for the haptic engine, with times in seconds from its start. Its dictionary and JSON are
-/// AHAP, so a golden file opens in any AHAP previewer.
+/// A pattern for the haptic engine, with times in seconds from its start. Its dictionary and JSON
+/// are AHAP, so a golden file opens in any AHAP previewer.
 struct HapticPattern: Sendable, Equatable {
     struct Touch: Sendable, Equatable {
         var time: Double
@@ -407,7 +408,8 @@ struct HapticPattern: Sendable, Equatable {
         }
     }
 
-    /// The touches at or after `seconds`, with time 0 moved there: a late start drops what has passed.
+    /// The touches at or after `seconds`, with time 0 moved there: a late start drops what has
+    /// passed.
     func dropping(before seconds: Double) -> HapticPattern {
         guard seconds > 0 else { return self }
         return HapticPattern(

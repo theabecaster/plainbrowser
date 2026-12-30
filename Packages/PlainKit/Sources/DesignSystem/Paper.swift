@@ -3,26 +3,26 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// The Paper background with its fine paper texture (`PaperTexture`): UIKit views call `apply(to:)`,
-/// SwiftUI screens put `PaperBackground()` behind their content.
+/// The Paper background with its fine paper texture (`PaperTexture`): UIKit views call
+/// `apply(to:)`, SwiftUI screens put `PaperBackground()` behind their content.
 ///
 /// The texture is an opaque tile drawn by Core Animation as a pattern in the layer's background
-/// color: no blending, no offscreen pass. Each tile is generated once, off the main thread, the first
-/// time an appearance needs it (256 KB, in a file for all but the first). Until then, and under
-/// Increase Contrast or Reduce Transparency, the surface is the flat `Palette.background`, which the
-/// texture averages to.
+/// color: no blending, no offscreen pass. Each tile is generated once, off the main thread, the
+/// first time an appearance needs it (256 KB, in a file for all but the first). Until then, and
+/// under Increase Contrast or Reduce Transparency, the surface is the flat `Palette.background`,
+/// which the texture averages to.
 ///
 /// Never put it on web content and never animate it.
 public enum Paper {
-    /// The textured Paper color. Prefer `apply(to:)`, which also refreshes the view when its tile is
-    /// ready or Reduce Transparency changes.
+    /// The textured Paper color. Prefer `apply(to:)`, which also refreshes the view when its tile
+    /// is ready or Reduce Transparency changes.
     public static var background: UIColor { Surfaces.shared.current }
 
     /// The ground of what is private: textured Coal, flat in a light app.
     public static var privateBackground: UIColor { Surfaces.shared.currentPrivate }
 
-    /// Made outside the main actor: Swift checks a main-actor provider on entry, before the thread guard
-    /// below could run, and traps.
+    /// Made outside the main actor: Swift checks a main-actor provider on entry, before the thread
+    /// guard below could run, and traps.
     nonisolated static func makeDynamicColor(private isPrivate: Bool = false) -> UIColor {
         UIColor { @Sendable traits in
             // UIKit resolves views' colors on the main thread; anywhere else, the flat color.
@@ -37,8 +37,8 @@ public enum Paper {
         view.backgroundColor = isPrivate ? privateBackground : background
     }
 
-    /// Paper for these traits: the textured pattern, or the flat color. Starts making the tile when it is
-    /// missing.
+    /// Paper for these traits: the textured pattern, or the flat color. Starts making the tile when
+    /// it is missing.
     public static func resolved(for traits: UITraitCollection, private isPrivate: Bool = false) -> UIColor {
         let flat = flat(for: traits, private: isPrivate)
         guard let sheet = sheet(for: traits, private: isPrivate) else { return flat }
@@ -84,8 +84,8 @@ public enum Paper {
     }
 }
 
-/// Paper behind a SwiftUI screen: a UIKit view with `Paper.apply`, so SwiftUI draws the same tile the
-/// same way.
+/// Paper behind a SwiftUI screen: a UIKit view with `Paper.apply`, so SwiftUI draws the same tile
+/// the same way.
 public struct PaperBackground: UIViewRepresentable {
     private let isPrivate: Bool
 
@@ -101,15 +101,15 @@ public struct PaperBackground: UIViewRepresentable {
     public func updateUIView(_ view: UIView, context: Context) {}
 }
 
-/// The views showing Paper, so they pick up a finished tile and follow Reduce Transparency, which is
-/// a setting, not a trait.
+/// The views showing Paper, so they pick up a finished tile and follow Reduce Transparency, which
+/// is a setting, not a trait.
 @MainActor
 final class Surfaces {
     static let shared = Surfaces()
 
     private let views = NSHashTable<UIView>.weakObjects()
-    /// The dynamic color the views were given. A refresh swaps in a new one, so UIKit resolves it again,
-    /// only on views that still show the old one.
+    /// The dynamic color the views were given. A refresh swaps in a new one, so UIKit resolves it
+    /// again, only on views that still show the old one.
     private(set) var current = Paper.makeDynamicColor()
     private(set) var currentPrivate = Paper.makeDynamicColor(private: true)
     private(set) var reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
@@ -187,8 +187,8 @@ private final class Tiles {
     }
 
     private func make(_ sheet: PaperTexture.Sheet) {
-        // The launch's own sheet writes nothing. The others are made ahead for screens most launches never
-        // show: they wait in a file, outside Plain's memory.
+        // The launch's own sheet writes nothing. The others are made ahead for screens most
+        // launches never show: they wait in a file, outside Plain's memory.
         let isFirst = pending.isEmpty
         guard pending.insert(sheet).inserted else { return }
         Task.detached(priority: .userInitiated) {
@@ -199,7 +199,8 @@ private final class Tiles {
                 guard let image else { return }
                 Tiles.shared.images[sheet] = image
                 Surfaces.shared.refresh()
-                // Until Core Animation's commit (its observer's order is 2,000,000) the screen still shows them flat.
+                // Until Core Animation's commit (its observer's order is 2,000,000) the screen
+                // still shows them flat.
                 let committed = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_000_001) { _, _ in
                     MainActor.assumeIsolated { _ = Tiles.shared.shown.insert(sheet) }
                 }

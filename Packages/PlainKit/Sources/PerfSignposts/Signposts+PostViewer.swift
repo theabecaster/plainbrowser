@@ -8,9 +8,9 @@ extension Signposts {
     public static let postViewerOpen: StaticString = "postViewer.open"
     /// Interval: the tap on a card, until the moving viewer first moves (dead time).
     public static let postViewerOpenFirstFrame: StaticString = "postViewer.open.firstFrame"
-    /// Interval: a card tapped, until its post can be watched: the page's load ended, or the platform's
-    /// embed shows the post. Message at the end: "page", "frame", "warm", "failed", or "left" (closed or
-    /// opened as a tab first).
+    /// Interval: a card tapped, until its post can be watched: the page's load ended, or the
+    /// platform's embed shows the post. Message at the end: "page", "frame", "warm", "failed", or
+    /// "left" (closed or opened as a tab first).
     public static let postViewerReady: StaticString = "postViewer.ready"
     /// Interval: Close or a swipe down, until the viewer rests in its card.
     public static let postViewerClose: StaticString = "postViewer.close"

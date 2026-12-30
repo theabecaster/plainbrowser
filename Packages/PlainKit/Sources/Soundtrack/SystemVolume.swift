@@ -27,7 +27,8 @@ public final class SystemVolume {
     }
     /// Runs on every change of `level`, the first reading included.
     @ObservationIgnored var onChange: ((SystemVolume) -> Void)?
-    /// The device's volume is at zero. False until known, so the glyph never flashes Off at a run's start.
+    /// The device's volume is at zero. False until known, so the glyph never flashes Off at a run's
+    /// start.
     public var isSilent: Bool { level.map { $0 <= FixedChoices.introHapticsSilentVolume } ?? false }
     /// The glyph shows its own slider, since a simulator cannot draw the system's.
     public var isFake: Bool { source.isFake }
@@ -77,7 +78,8 @@ public final class SystemVolume {
     /// The session's `outputVolume`, observed with KVO (Apple: key-value observable).
     nonisolated static let live = Source { report in
         #if os(iOS)
-        // The change's own value: the session is never read again here, whatever thread KVO calls on.
+        // The change's own value: the session is never read again here, whatever thread KVO calls
+        // on.
         let observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.initial, .new]) { _, change in
             if let level = change.newValue { report(level) }
         }

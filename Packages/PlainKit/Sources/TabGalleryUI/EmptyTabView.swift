@@ -12,8 +12,8 @@ public final class EmptyTabView: UIView {
         didSet { applyOffer() }
     }
 
-    /// An offer the start screen makes in place of its sentence and main button. The shell decides when
-    /// one shows.
+    /// An offer the start screen makes in place of its sentence and main button. The shell decides
+    /// when one shows.
     public struct Offer {
         public let message: String
         public let buttonTitle: String
@@ -51,8 +51,8 @@ public final class EmptyTabView: UIView {
         if animated, isOnScreen { Motion.crossfade(self, changes: changes) } else { changes() }
     }
 
-    /// An empty private tab: the screen is drawn dark on Coal, and "Private" with the private mark heads
-    /// the sentence (docs/decisions.md, "Private mode you can't miss").
+    /// An empty private tab: the screen is drawn dark on Coal, and "Private" with the private mark
+    /// heads the sentence (docs/decisions.md, "Private mode you can't miss").
     public private(set) var isPrivate = false
 
     public func setPrivate(_ isPrivate: Bool) {
@@ -65,8 +65,8 @@ public final class EmptyTabView: UIView {
         applyGlow()
     }
 
-    /// The screen's flat ground for what continues beside it (`VerticalBarGround`). Nil on Paper, whose
-    /// texture the column's own veil already is.
+    /// The screen's flat ground for what continues beside it (`VerticalBarGround`). Nil on Paper,
+    /// whose texture the column's own veil already is.
     public var groundColor: UIColor? {
         isPrivate ? Palette.privateBackground.resolvedColor(with: PrivateLook.traits) : nil
     }
@@ -78,8 +78,8 @@ public final class EmptyTabView: UIView {
     public var onAction: (() -> Void)?
     public var onPressShortcut: ((_ id: String) -> Void)?
 
-    /// The main button and the shortcuts step aside, even when a hardware keyboard keeps the software one
-    /// down.
+    /// The main button and the shortcuts step aside, even when a hardware keyboard keeps the
+    /// software one down.
     public var isSearchFieldActive = false {
         didSet {
             guard isSearchFieldActive != oldValue else { return }
@@ -157,7 +157,8 @@ public final class EmptyTabView: UIView {
     private var chromeBottom: NSLayoutConstraint!
     private var restingEdges: [NSLayoutConstraint] = []
     /// The keyboard covers the screen's foot, read from where it is on each layout. Never kept from
-    /// `keyboardWillShow` and `keyboardWillHide`: on iPhone Duo a show can come with no hide after it.
+    /// `keyboardWillShow` and `keyboardWillHide`: on iPhone Duo a show can come with no hide after
+    /// it.
     private var keyboardCovers = false
     /// The region's bottom at its resting place, whatever the keyboard does (`holdsPlace`).
     private var restingReserve: NSLayoutConstraint?
@@ -165,13 +166,13 @@ public final class EmptyTabView: UIView {
     private let keyboardFollower = UIView()
     private lazy var relief = StartRelief(host: self, content: stack)
     private lazy var reliefHaptics = HapticFigurePlayer()
-    /// The paper has the column (`takeImprint`): the opacities are the relief's, and the column keeps its
-    /// place.
+    /// The paper has the column (`takeImprint`): the opacities are the relief's, and the column
+    /// keeps its place.
     public private(set) var isImprinted = false
     /// What waited for the paper waits no more.
     public var onPaperLost: (() -> Void)?
-    /// A finger pulls the search sheet off this screen, which is whole under it, until the sheet covers
-    /// it again, the keyboard is gone too or the field opens anew.
+    /// A finger pulls the search sheet off this screen, which is whole under it, until the sheet
+    /// covers it again, the keyboard is gone too or the field opens anew.
     public private(set) var stands = false
     /// Blank paper, about to be made or on the way (`takeImprint(blank:)`).
     private var isMaking = false
@@ -195,7 +196,8 @@ public final class EmptyTabView: UIView {
     static let offerSentenceLimit = UIContentSizeCategory.accessibilityLarge
     static let offerButtonLimit = UIContentSizeCategory.accessibilityMedium
 
-    /// Trailing of the column's center, so the close button's edge lines up with the 320 pt sentence's.
+    /// Trailing of the column's center, so the close button's edge lines up with the 320 pt
+    /// sentence's.
     static let offerCloseOffset: CGFloat = 160 - Metrics.tapTarget / 2
 
     override public convenience init(frame: CGRect) {
@@ -280,8 +282,8 @@ public final class EmptyTabView: UIView {
         addLayoutGuide(region)
 
         let centered = stack.centerYAnchor.constraint(equalTo: region.centerYAnchor)
-        // Where the height is short the mark gives way first, then the centering; the words and the buttons
-        // (750) never do.
+        // Where the height is short the mark gives way first, then the centering; the words and the
+        // buttons (750) never do.
         centered.priority = UILayoutPriority(700)
         let markWidth = mark.widthAnchor.constraint(equalToConstant: Self.markSize)
         markWidth.priority = UILayoutPriority(740)
@@ -344,7 +346,8 @@ public final class EmptyTabView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Replaces the shortcuts under the main button: only the ones that apply (docs/state-rules.md).
+    /// Replaces the shortcuts under the main button: only the ones that apply
+    /// (docs/state-rules.md).
     public func setShortcuts(_ shortcuts: [Shortcut]) {
         loseImprint()
         shortcutRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -399,8 +402,8 @@ public final class EmptyTabView: UIView {
         }
     }
 
-    /// Steps the mark, the sentence and the shortcuts back while suggestions take the space, or brings
-    /// them back. Receded, they take no touches.
+    /// Steps the mark, the sentence and the shortcuts back while suggestions take the space, or
+    /// brings them back. Receded, they take no touches.
     public func setReceded(_ receded: Bool, animated: Bool) {
         guard receded != isReceded else { return }
         isReceded = receded
@@ -421,8 +424,8 @@ public final class EmptyTabView: UIView {
         Motion.animate(Motion.even(Motion.reflowSpring), crossfading: self, changes: changes)
     }
 
-    /// Only the ground shows: search comes with a change of mode, and the mark and the buttons on their
-    /// way into the paper would ghost through its ink.
+    /// Only the ground shows: search comes with a change of mode, and the mark and the buttons on
+    /// their way into the paper would ghost through its ink.
     public var isBare = false {
         didSet {
             guard isBare != oldValue else { return }
@@ -460,8 +463,8 @@ public final class EmptyTabView: UIView {
         followKeyboard()
         if laidOutSize != bounds.size {
             laidOutSize = bounds.size
-            // A fold or a rotation: the motion ends where it was going, since its pictures lie where the parts
-            // were.
+            // A fold or a rotation: the motion ends where it was going, since its pictures lie
+            // where the parts were.
             endPaperMotion()
             loseImprint()
         }
@@ -493,7 +496,8 @@ public final class EmptyTabView: UIView {
         CATransaction.commit()
     }
 
-    /// Clear down to `glowLocations[0]` of the height, then rising to the glow color at the bottom edge.
+    /// Clear down to `glowLocations[0]` of the height, then rising to the glow color at the bottom
+    /// edge.
     /// The shell carries it under the system's vertical bar.
     public static let glowLocations: [NSNumber] = [0.35, 1]
 
@@ -504,8 +508,8 @@ public final class EmptyTabView: UIView {
 
     private func applyOffer() {
         label.text = offer?.message ?? message
-        // An offer's sentence and button both have to clear the bar on the smallest phone at the largest
-        // sizes.
+        // An offer's sentence and button both have to clear the bar on the smallest phone at the
+        // largest sizes.
         label.maximumContentSizeCategory = offer == nil ? nil : Self.offerSentenceLimit
         button.maximumContentSizeCategory = offer == nil ? nil : Self.offerButtonLimit
         button.accessibilityIdentifier = offer?.buttonID ?? "emptyTabAction"
@@ -514,8 +518,8 @@ public final class EmptyTabView: UIView {
         applyButton()
     }
 
-    /// The buttons show only while the keyboard is down: with it up, the field is the action. A hardware
-    /// keyboard's shortcuts bar is far lower than a keyboard and covers nothing.
+    /// The buttons show only while the keyboard is down: with it up, the field is the action. A
+    /// hardware keyboard's shortcuts bar is far lower than a keyboard and covers nothing.
     private func followKeyboard() {
         guard !isRestingCopy else { return }
         // Out of a window the guide says nothing.
@@ -543,9 +547,9 @@ public final class EmptyTabView: UIView {
             self.button.alpha = hidden ? 0 : 1
             self.shortcutRow.alpha = aside ? 0 : 1
         }
-        // Every start screen hears the keyboard, the ones off screen too. UIKit's animation, started outside
-        // a window, never reports its stop, and XCUITest waits for that stop before every step
-        // (docs/decisions.md, "UI test idle stalls").
+        // Every start screen hears the keyboard, the ones off screen too. UIKit's animation,
+        // started outside a window, never reports its stop, and XCUITest waits for that stop before
+        // every step (docs/decisions.md, "UI test idle stalls").
         if isOnScreen { Motion.animate(Motion.quick, changes: changes) } else { changes() }
     }
 
@@ -573,8 +577,8 @@ extension EmptyTabView {
     /// The smallest mark whose imprint still reads as one.
     static let smallestImprint: CGFloat = 80
 
-    /// The start screen as `StartRelief` presses it, laid out as it is now. Nil where it plays the plain
-    /// motion instead.
+    /// The start screen as `StartRelief` presses it, laid out as it is now. Nil where it plays the
+    /// plain motion instead.
     func reliefScene() -> StartRelief.Scene? {
         let traits = traitCollection
         guard offer == nil, buttonTitle != nil, mark.isUpright, mark.bounds.width >= Self.smallestImprint,
@@ -631,8 +635,8 @@ extension EmptyTabView {
             }
             return ink.cgImage.map { StartReliefArt.Part(frame: box, stamps: [.ink($0)], wall: .symbols) }
         }
-        // The words alone: a view of the button's that holds its symbol too would keep the color back until
-        // the captions' turn.
+        // The words alone: a view of the button's that holds its symbol too would keep the color
+        // back until the captions' turn.
         let captions = items.compactMap { $0.titleLabel?.layer }
         return (
             StartRelief.Shape(art: art, tracks: symbols.map { .color($0.0.layer, rank: 0.9) }), box,
@@ -656,8 +660,8 @@ extension EmptyTabView {
         }
     }
 
-    /// For the background: the pictures stay where they take none of Plain's memory. False when they went
-    /// and have to be made again.
+    /// For the background: the pictures stay where they take none of Plain's memory. False when
+    /// they went and have to be made again.
     public func restImprints() -> Bool {
         guard !isRestingCopy, relief.isOnDisk else {
             dropImprints()
@@ -675,8 +679,8 @@ extension EmptyTabView {
     }
 
     /// The search sheet is about to open over the resting start screen: from here the column is the
-    /// paper's, and `sink(at:)` presses it in. False where the plain motion plays. `blank`: a new tab,
-    /// whose start screen is made here (`make(at:)`): blank paper until then.
+    /// paper's, and `sink(at:)` presses it in. False where the plain motion plays. `blank`: a new
+    /// tab, whose start screen is made here (`make(at:)`): blank paper until then.
     @discardableResult
     public func takeImprint(blank: Bool = false) -> Bool {
         // A new tab's, blank or on its way up: its own already.
@@ -700,13 +704,13 @@ extension EmptyTabView {
         return true
     }
 
-    /// Under the paper as the sheet comes, from `start` (media time). Asked again with another start, the
-    /// last one counts.
+    /// Under the paper as the sheet comes, from `start` (media time). Asked again with another
+    /// start, the last one counts.
     public func sink(at start: TimeInterval) {
         guard isImprinted, !stands else { return }
         guard !isHidden else { return sinkAtOnce() }
-        // A start screen just made has been felt; its going under is the sheet's. What it has not said yet is
-        // off.
+        // A start screen just made has been felt; its going under is the sheet's. What it has not
+        // said yet is off.
         if isMaking, let madeFelt, start < madeFelt { reliefHaptics.cancel() }
         relief.play(up: false, from: start)
         guard !isMaking, sinkFeels else { return }
@@ -761,9 +765,9 @@ extension EmptyTabView {
         endImprintIfFree()
     }
 
-    /// A finger takes the sheet: the start screen is whole and at rest from here, and nothing is felt
-    /// later. The top of the mark can show over an open sheet (the Duo's outer screen), so the change is
-    /// a short crossfade.
+    /// A finger takes the sheet: the start screen is whole and at rest from here, and nothing is
+    /// felt later. The top of the mark can show over an open sheet (the Duo's outer screen), so the
+    /// change is a short crossfade.
     public func stand() {
         guard !stands, !isHidden else { return }
         stands = true
@@ -809,8 +813,8 @@ extension EmptyTabView {
             settleAtOnce(up: true)
             return true
         }
-        // Turned, folded or dressed otherwise since: these are not its pictures any more. The wish for less
-        // motion may also have come while the sheet was open.
+        // Turned, folded or dressed otherwise since: these are not its pictures any more. The wish
+        // for less motion may also have come while the sheet was open.
         guard Self.imprintPlays, let scene = reliefScene(), scene.key == relief.key else {
             loseImprint()
             UIView.performWithoutAnimation { stack.alpha = 0 }
@@ -848,8 +852,8 @@ extension EmptyTabView {
         holdsPlace(false)
     }
 
-    /// An imprint can't slide over the paper: the column stays where it rests while the keyboard comes
-    /// and goes.
+    /// An imprint can't slide over the paper: the column stays where it rests while the keyboard
+    /// comes and goes.
     private func holdsPlace(_ holds: Bool) {
         guard let restingReserve, restingReserve.isActive != holds else { return }
         if holds {

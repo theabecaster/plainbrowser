@@ -3,18 +3,19 @@ import DesignSystem
 import UIKit
 import WebEngine
 
-/// The face of a tab with a page and no picture yet: the site's icon, the page's title and the host.
+/// The face of a tab with a page and no picture yet: the site's icon, the page's title and the
+/// host.
 /// The switcher's card shows it, and so does the page zooming out of that card, so the card never
 /// turns into an empty sheet on its way.
 ///
-/// Text sizes follow the card's width, not Dynamic Type: the face is a picture of a page. It draws no
-/// ground of its own: `applyPaper(to:)` puts it on the mode's paper.
+/// Text sizes follow the card's width, not Dynamic Type: the face is a picture of a page. It draws
+/// no ground of its own: `applyPaper(to:)` puts it on the mode's paper.
 final class SiteFaceView: UIView {
     private let icon = SiteIconView(side: TabGalleryMetrics.siteIconSide, iconSide: TabGalleryMetrics.siteIconGlyphSide)
     private let title = UILabel()
     private let host = UILabel()
-    /// The share of the face, from its leading edge, the words keep to: what shows of a cascade card next
-    /// to the focus.
+    /// The share of the face, from its leading edge, the words keep to: what shows of a cascade
+    /// card next to the focus.
     private var column: CGFloat = 1
     /// Its text is drawn for the size it is shown at.
     private var magnification: CGFloat = 1
@@ -84,7 +85,8 @@ final class SiteFaceView: UIView {
         host.frame = CGRect(x: inset, y: title.frame.maxY + Spacing.xs, width: textWidth, height: hostHeight)
     }
 
-    /// `scale` times as large, from its top left corner at `origin`, with its text drawn for that size.
+    /// `scale` times as large, from its top left corner at `origin`, with its text drawn for that
+    /// size.
     func magnify(_ scale: CGFloat, from origin: CGPoint) {
         magnification = scale
         layer.anchorPoint = .zero
@@ -109,8 +111,8 @@ final class SiteFaceView: UIView {
         subviews.forEach(apply)
     }
 
-    /// The appearance pages have in `view`'s window: the window's own style, else the system's; never the
-    /// switcher's, which is always dark.
+    /// The appearance pages have in `view`'s window: the window's own style, else the system's;
+    /// never the switcher's, which is always dark.
     static func pageStyle(around view: UIView) -> UIUserInterfaceStyle {
         let chosen = view.window?.overrideUserInterfaceStyle ?? .unspecified
         guard chosen == .unspecified else { return chosen }

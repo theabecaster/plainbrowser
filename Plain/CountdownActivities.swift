@@ -19,8 +19,8 @@ enum CountdownActivities {
     /// runner's updates. Nil before Messages starts.
     fileprivate static var activityKit: SystemActivityKit?
 
-    /// Sent with the push token too, so a choice made while Plain was not running reaches the server at
-    /// the next launch.
+    /// Sent with the push token too, so a choice made while Plain was not running reaches the
+    /// server at the next launch.
     private static func sendActivityToken(_ service: MessagesService) {
         if !ActivityAuthorizationInfo().areActivitiesEnabled {
             service.registerActivityToken(nil)
@@ -59,8 +59,8 @@ enum CountdownActivities {
             }
         }
 
-        // Under a background task, so pushed cards end on the first pass even when Plain wakes in the
-        // background.
+        // Under a background task, so pushed cards end on the first pass even when Plain wakes in
+        // the background.
         eventsTask?.cancel()
         nonisolated(unsafe) let stream = activityKit.events()
         eventsTask = Task.detached(priority: .utility) {
@@ -112,12 +112,13 @@ enum CountdownActivities {
         }
     }
 
-    /// A launch in the background while a countdown card is up (its push-to-start wakes Plain): Messages
-    /// starts, so the launch pass writes the card's record and redraws it. The launch can come before its
-    /// card is listed, so this waits up to `CountdownChoices.backgroundCardWaitSeconds`.
+    /// A launch in the background while a countdown card is up (its push-to-start wakes Plain):
+    /// Messages starts, so the launch pass writes the card's record and redraws it. The launch can
+    /// come before its card is listed, so this waits up to
+    /// `CountdownChoices.backgroundCardWaitSeconds`.
     ///
-    /// Asked off the main thread: every start looks like a background one here, and the first question to
-    /// ActivityKit would hold the window back.
+    /// Asked off the main thread: every start looks like a background one here, and the first
+    /// question to ActivityKit would hold the window back.
     static func startMessagesForACard(
         isUp: @escaping @Sendable () -> Bool = { !Activity<CountdownActivityAttributes>.activities.isEmpty },
         appears: @escaping @Sendable () async -> Bool = {
@@ -138,8 +139,8 @@ enum CountdownActivities {
         }
     }
 
-    /// Why a card's answer stopped before it was taken. A signpost, not a log line: countdown sources
-    /// never log, and no key, tag or words are in the event.
+    /// Why a card's answer stopped before it was taken. A signpost, not a log line: countdown
+    /// sources never log, and no key, tag or words are in the event.
     private static func dropped(_ reason: StaticString, _ state: String) {
         Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswerDropped, "\(String(describing: reason), privacy: .public) (\(state, privacy: .public))")
     }
@@ -164,7 +165,8 @@ enum CountdownActivities {
             #endif
             taken = await take(key: key, raw: raw, accountTag: accountTag)
             guard let taken else { return .refused }
-            // The card may not show the answer yet: it keeps waiting through the send and the last pass.
+            // The card may not show the answer yet: it keeps waiting through the send and the last
+            // pass.
             if !taken.settled {
                 await finish(taken)
                 finished = true

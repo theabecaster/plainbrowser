@@ -55,8 +55,8 @@ public enum TabListEntry: Hashable, Sendable, Identifiable {
 }
 
 public enum TabListEntries {
-    /// Folds a list's tabs into entries: a split whose two tabs are both listed is one entry at the place
-    /// of the first of them.
+    /// Folds a list's tabs into entries: a split whose two tabs are both listed is one entry at the
+    /// place of the first of them.
     public static func make(tabs: [TabGalleryItem], splits: [TabListSplit]) -> [TabListEntry] {
         guard !splits.isEmpty else { return tabs.map(TabListEntry.tab) }
         var byID: [UUID: TabGalleryItem] = [:]
@@ -83,9 +83,10 @@ public enum TabListEntries {
     }
 
     /// Where a moved entry lands in `tabs` once its own tabs are out of it, as
-    /// `TabStore.move(_:to:among:)` takes it: just before the first tab of the entry that will follow it.
-    /// By the neighbour's identity, not by counting tabs: a split's halves may stand apart in the list (a
-    /// pinned half).
+    /// `TabStore.move(_:to:among:)` takes it: just before the first tab of the entry that will
+    /// follow it.
+    /// By the neighbour's identity, not by counting tabs: a split's halves may stand apart in the
+    /// list (a pinned half).
     public static func tabIndex(forEntry id: UUID, movedTo index: Int, in entries: [TabListEntry], tabs: [UUID]) -> Int {
         let moved = Set(entries.first { $0.id == id }?.tabs.map(\.id) ?? [])
         let rest = tabs.filter { !moved.contains($0) }

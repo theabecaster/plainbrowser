@@ -12,8 +12,8 @@ final class ThumbnailPipeline {
         let revision: Int
         /// A new card width prepares a new copy.
         let pixelWidth: Int
-        /// The tallest part kept, as height over width in thousandths (0 keeps all): a card shows only the
-        /// top of its page.
+        /// The tallest part kept, as height over width in thousandths (0 keeps all): a card shows
+        /// only the top of its page.
         let maxAspectPermille: Int
         let kind: Kind
     }
@@ -57,8 +57,8 @@ final class ThumbnailPipeline {
         cache.removeAllObjects()
     }
 
-    /// Downsamples to `pixelWidth` and keeps the top `maxAspectPermille` of it. Drawing into an image
-    /// renderer leaves a decoded bitmap.
+    /// Downsamples to `pixelWidth` and keeps the top `maxAspectPermille` of it. Drawing into an
+    /// image renderer leaves a decoded bitmap.
     @concurrent private nonisolated static func prepare(
         _ image: UIImage, pixelWidth: Int, maxAspectPermille: Int, opaque: Bool
     ) async -> UIImage? {

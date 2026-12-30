@@ -3,9 +3,9 @@ import PerfSignposts
 import FeatureUI
 import UIKit
 
-/// Debug's `-PlainHardwareProbe` (`scripts/phone-check.sh`): a label over every screen that the phone
-/// check's UI tests read to prove the hardware answered (`HardwareProbe.line`). It also starts and
-/// stops one haptic engine at launch.
+/// Debug's `-PlainHardwareProbe` (`scripts/phone-check.sh`): a label over every screen that the
+/// phone check's UI tests read to prove the hardware answered (`HardwareProbe.line`). It also
+/// starts and stops one haptic engine at launch.
 enum HardwareProbeWindow {
     private static var window: UIWindow?
     private static var timer: Timer?

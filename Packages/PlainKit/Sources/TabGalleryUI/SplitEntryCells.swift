@@ -35,8 +35,8 @@ enum SplitEntryLook {
         return button
     }
 
-    /// The half without the focus steps back while the split is on screen. In dark the step is smaller: a
-    /// dimmed tile's letter fades into a dark plate much sooner.
+    /// The half without the focus steps back while the split is on screen. In dark the step is
+    /// smaller: a dimmed tile's letter fades into a dark plate much sooner.
     static func alpha(half: Int, of split: TabListSplit, dark: Bool) -> CGFloat {
         guard split.isOnScreen, split.focused != half else { return 1 }
         return dark ? FixedChoices.splitEntryUnfocusedAlphaDark : FixedChoices.splitEntryUnfocusedAlpha
@@ -106,8 +106,8 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
 
     private let highlight = UIView()
     private let leadingDivider = StripLook.makeDivider()
-    /// Parked, a small plate under the two icons ties them into one mark. On screen the entry's own plate
-    /// holds them.
+    /// Parked, a small plate under the two icons ties them into one mark. On screen the entry's own
+    /// plate holds them.
     private let iconPlate = UIView()
     private let icons = SplitIcons(side: SplitStripCell.tileSize, iconSide: SplitStripCell.iconSize)
     private let title = UILabel()
@@ -125,8 +125,8 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        // The divider sits in the gap, outside the cell; the entry's own content clips to it, so an entry
-        // growing in from no width shows nothing past its edge.
+        // The divider sits in the gap, outside the cell; the entry's own content clips to it, so an
+        // entry growing in from no width shows nothing past its edge.
         addSubview(leadingDivider)
         contentView.clipsToBounds = true
         highlight.layer.cornerRadius = Radius.large
@@ -159,8 +159,8 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         setEdgeFade(1)
     }
 
-    /// A pinch spreading the entry apart (`TabStripCombine`): the two icons part by `spread` points. 0
-    /// puts them back.
+    /// A pinch spreading the entry apart (`TabStripCombine`): the two icons part by `spread`
+    /// points. 0 puts them back.
     func setSeparation(_ spread: CGFloat) {
         icons.setParting(spread)
         let progress = min(1, max(0, spread / CGFloat(FixedChoices.sidebarSeparateTravel)))
@@ -169,7 +169,8 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         applyIconPlateAlpha()
     }
 
-    /// How far a pinch has parted the icons (0 to 1), and how much of them the row's cut edge leaves.
+    /// How far a pinch has parted the icons (0 to 1), and how much of them the row's cut edge
+    /// leaves.
     private var parting: CGFloat = 0
     private var edgeFade: CGFloat = 1
 
@@ -231,8 +232,8 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
     /// A tap on the entry focuses the half used last.
     func takeTouchedHalf() -> Int? { nil }
 
-    /// As a tab's tile and title (`StripTabContent`), the joined icons standing for the tile; mirrored in
-    /// right to left.
+    /// As a tab's tile and title (`StripTabContent`), the joined icons standing for the tile;
+    /// mirrored in right to left.
     static func contentFrames(
         in bounds: CGRect, closeWidth: CGFloat, titleWidth: CGFloat, rightToLeft: Bool
     ) -> (icons: CGRect, title: CGRect) {
@@ -256,8 +257,8 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         StripTabContent.titleRoom(in: bounds, closeWidth: closeWidth, tile: tileSize * 2 + SplitIcons.joint)
     }
 
-    /// Where the right icon of an entry of `bounds` showing `focused`'s title stands: a combine's drop
-    /// lands there before the entry's cell has laid out.
+    /// Where the right icon of an entry of `bounds` showing `focused`'s title stands: a combine's
+    /// drop lands there before the entry's cell has laid out.
     static func rightIconFrame(
         in bounds: CGRect, focused: TabGalleryItem?, shortTitles: ShortTitles?, onScreen: Bool, rightToLeft: Bool
     ) -> CGRect {
@@ -348,9 +349,9 @@ final class SplitIcons: UIView {
     /// The two tiles' frames as they show now, transforms included.
     var tileFrames: [CGRect] { tiles.map(\.frame) }
 
-    /// A pinch spreading the split apart: at `progress` 1 the right icon stands on the row below, in a
-    /// tab's tile place, and the left one in its row's; past 1 the right one keeps going. 0 puts both
-    /// back.
+    /// A pinch spreading the split apart: at `progress` 1 the right icon stands on the row below,
+    /// in a tab's tile place, and the left one in its row's; past 1 the right one keeps going. 0
+    /// puts both back.
     func setSeparation(_ progress: CGFloat, rowHeight: CGFloat) {
         let step = (side + Self.joint) / 2
         let along = min(max(progress, 0), 1)
@@ -375,9 +376,9 @@ protocol SideRowWidthFollowing: AnyObject {
 
 extension SideTabCell: SideRowWidthFollowing {}
 
-/// A split in the sidebar: one row, as tall as any row, built as the strip's split. As `SideTabCell`,
-/// the row is as wide as the titled sidebar and the sidebar clips it, so the rail shows the joined
-/// icons alone.
+/// A split in the sidebar: one row, as tall as any row, built as the strip's split. As
+/// `SideTabCell`, the row is as wide as the titled sidebar and the sidebar clips it, so the rail
+/// shows the joined icons alone.
 final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragHeldCell {
     static let reuseID = "SplitSideCell"
     var actions: SplitEntryActions?
@@ -393,8 +394,8 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
     private(set) var isSeparateArmed = false
     /// Where the right tab's row will be once the pinch lets go: an outline on the row below.
     private let partedPlate = CAShapeLayer()
-    /// Two icons and their joint stand inside the rail's plate with room around them, so the plate shows
-    /// as the row's.
+    /// Two icons and their joint stand inside the rail's plate with room around them, so the plate
+    /// shows as the row's.
     static let tileSize: CGFloat = 18
     static let iconSize: CGFloat = 14
 
@@ -453,8 +454,8 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
         layer.zPosition = separation > 0 || isSeparateArmed ? 1 : 0
     }
 
-    /// Armed, the plate's outline parts onto the row below, where the right tab's own row will stand. A
-    /// fade only, so Reduce Motion keeps it.
+    /// Armed, the plate's outline parts onto the row below, where the right tab's own row will
+    /// stand. A fade only, so Reduce Motion keeps it.
     func setSeparateArmed(_ armed: Bool) {
         guard armed != isSeparateArmed else { return }
         isSeparateArmed = armed
@@ -500,7 +501,8 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
             mark.backgroundColor = isPrivate ? Palette.coalLifted : Palette.pressed
             mark.layer.borderWidth = TabPlateEdge.onScreen
         } else {
-            // A plate that holds the two icons together, so the pair reads as one row in the rail too.
+            // A plate that holds the two icons together, so the pair reads as one row in the rail
+            // too.
             mark.backgroundColor = isPrivate ? Palette.privateTabPlate : Palette.tabPlate
             mark.layer.borderWidth = TabPlateEdge.hairline
         }

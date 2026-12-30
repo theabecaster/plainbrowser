@@ -4,10 +4,11 @@ import Messages
 import PlainShared
 import UIKit
 
-/// Debug-only device proof for 0xdead10cc (docs/decisions.md, "No file lock across a suspension"): in
-/// the background it holds the App Group's countdown locks for 8 s each, longer than iOS's grace.
-/// `-PlainSuspendLockProbe assert`: through `SharedFileLock` (no kill). `raw`: with no assertion (iOS
-/// kills the app). `bench`: lock and unlock timings to `tmp/suspend-bench.txt`.
+/// Debug-only device proof for 0xdead10cc (docs/decisions.md, "No file lock across a suspension"):
+/// in the background it holds the App Group's countdown locks for 8 s each, longer than iOS's
+/// grace.
+/// `-PlainSuspendLockProbe assert`: through `SharedFileLock` (no kill). `raw`: with no assertion
+/// (iOS kills the app). `bench`: lock and unlock timings to `tmp/suspend-bench.txt`.
 @MainActor
 enum SuspendLockProbe {
     static let argument = "-PlainSuspendLockProbe"
@@ -22,7 +23,8 @@ enum SuspendLockProbe {
         if arguments[index + 1] == "bench" {
             DispatchQueue.global(qos: .userInitiated).async { bench(label: "foreground", rounds: 300) }
             NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-                // Without a background task iOS suspends the bench at the first wait between cold rounds.
+                // Without a background task iOS suspends the bench at the first wait between cold
+                // rounds.
                 let task = UIApplication.shared.beginBackgroundTask(withName: "Plain lock bench")
                 DispatchQueue.global(qos: .userInitiated).async {
                     bench(label: "background", rounds: 20)

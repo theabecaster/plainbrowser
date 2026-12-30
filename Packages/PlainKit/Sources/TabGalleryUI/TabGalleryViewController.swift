@@ -32,15 +32,16 @@ public final class TabGalleryViewController: UIViewController {
 
     /// The shell goes straight to the search field, with no empty screen in between.
     public var onLastTabClosed: (() -> Void)?
-    /// Opened over something that covers the page (a side pane with the whole width): Done and the empty
-    /// space go back to it, with no zoom into the page. Set by the shell each time the switcher opens.
+    /// Opened over something that covers the page (a side pane with the whole width): Done and the
+    /// empty space go back to it, with no zoom into the page. Set by the shell each time the
+    /// switcher opens.
     public var leavesToWhatItCovered = false
 
     private(set) var scrollView: GalleryScrollView!
     private(set) var order: [UUID] = []
     private var items: [UUID: TabGalleryItem] = [:]
-    /// Its index (in the grid, past any hole a split card leaves), or its place in a reorder that is
-    /// being dragged.
+    /// Its index (in the grid, past any hole a split card leaves), or its place in a reorder that
+    /// is being dragged.
     private var slots: [UUID: Int] = [:]
     /// Nil for the hole before a split card that would not fit its row.
     private var slotOrder: [UUID?] = []
@@ -70,19 +71,19 @@ public final class TabGalleryViewController: UIViewController {
     private var dragStartOffset: CGFloat = 0
     /// Where the scroll is heading after a release, so a release with no speed still snaps.
     private var snapTarget: CGFloat?
-    /// The tab being dragged, and its index among the other tabs if it landed now. For a split card, `id`
-    /// is its left half.
+    /// The tab being dragged, and its index among the other tabs if it landed now. For a split
+    /// card, `id` is its left half.
     var reorder: (id: UUID, slot: Int)?
-    /// The tabs the drag lifted. A drag whose card changes under it (its split separated, a fold to the
-    /// cascade) is cancelled rather than dropping a different pair or half of one.
+    /// The tabs the drag lifted. A drag whose card changes under it (its split separated, a fold to
+    /// the cascade) is cancelled rather than dropping a different pair or half of one.
     var reorderCarried: [UUID] = []
     var autoScroll: AutoScroller?
     /// Hidden until its preview lands.
     private var liftedID: UUID?
     private let backdrop = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialDark))
     /// Clips the cards on the side of the system's vertical bar (the Duo's outer screen), where the
-    /// cascade's next card would run under the bar and its status icons. Every other side runs to the
-    /// screen's edge.
+    /// cascade's next card would run under the bar and its status icons. Every other side runs to
+    /// the screen's edge.
     private let cardClip = UIView()
     /// Nil before the first list is drawn.
     private var isShowingPrivate: Bool?
@@ -107,8 +108,8 @@ public final class TabGalleryViewController: UIViewController {
     private var scrollInterval: OSSignpostIntervalState?
     private var didFocusSelection = false
 
-    /// How much of the page's top a floating bar covers (the Duo's inner top bar); thumbnails leave it
-    /// out. Set by the shell before the gallery shows.
+    /// How much of the page's top a floating bar covers (the Duo's inner top bar); thumbnails leave
+    /// it out. Set by the shell before the gallery shows.
     public var pageTopInset: CGFloat = 0 {
         didSet { if pageTopInset != oldValue, isViewLoaded { view.setNeedsLayout() } }
     }
@@ -149,8 +150,8 @@ public final class TabGalleryViewController: UIViewController {
 
     override public func loadView() {
         let root = UIView()
-        // The cards float over the page they came from, blurred and dimmed. Always dark: the titles and the
-        // bar read the same in either appearance.
+        // The cards float over the page they came from, blurred and dimmed. Always dark: the titles
+        // and the bar read the same in either appearance.
         root.backgroundColor = .clear
         root.overrideUserInterfaceStyle = .dark
         // Past the pill's cap, titles and the bar would crowd the cards.
@@ -176,8 +177,8 @@ public final class TabGalleryViewController: UIViewController {
         scroll.delaysContentTouches = false
         scroll.accessibilityIdentifier = "tabGallery"
         scroll.accessibilityProvider = self
-        // Nothing passes under the top, and the system's edge effect drew a line across the cards' picture as
-        // they turn to another profile's.
+        // Nothing passes under the top, and the system's edge effect drew a line across the cards'
+        // picture as they turn to another profile's.
         scroll.topEdgeEffect.isHidden = true
         cardClip.clipsToBounds = true
         root.addSubview(cardClip)
@@ -242,8 +243,8 @@ public final class TabGalleryViewController: UIViewController {
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         dropCardsTurn()
-        // Leaving the window stops a departing card's update link: finish any close flight now, so the card
-        // retires and `gallery.cardClose` ends.
+        // Leaving the window stops a departing card's update link: finish any close flight now, so
+        // the card retires and `gallery.cardClose` ends.
         finishClosing()
     }
 
@@ -258,9 +259,9 @@ public final class TabGalleryViewController: UIViewController {
         for entry in Array(departing.values) { entry.card.finishFlight() }
     }
 
-    /// Gets a kept (or a new) gallery ready to show: the current tabs, no leftover toast, drag or motion,
-    /// the selected tab in focus. The shell keeps one gallery for the app's life, so its cards and
-    /// decoded pictures are there on the first frame.
+    /// Gets a kept (or a new) gallery ready to show: the current tabs, no leftover toast, drag or
+    /// motion, the selected tab in focus. The shell keeps one gallery for the app's life, so its
+    /// cards and decoded pictures are there on the first frame.
     public func prepareToShow() {
         loadViewIfNeeded()
         if reorder != nil { cancelReorder() }
@@ -298,13 +299,14 @@ public final class TabGalleryViewController: UIViewController {
             dropCardsTurn()
             cardClip.frame = clip
         }
-        // Size and center, not the frame: the transitions zoom the scroll view with a transform, and a layout
-        // pass mid-zoom must not undo it.
+        // Size and center, not the frame: the transitions zoom the scroll view with a transform,
+        // and a layout pass mid-zoom must not undo it.
         if scrollView.bounds.size != bounds.size { scrollView.bounds.size = bounds.size }
         let center = CGPoint(x: bounds.midX - clip.minX, y: bounds.midY)
         if scrollView.center != center { scrollView.center = center }
 
-        // Centered on the safe area: on the Duo's outer screen the system's vertical bar takes one side.
+        // Centered on the safe area: on the Duo's outer screen the system's vertical bar takes one
+        // side.
         let midX = (safe.left + (bounds.width - safe.right)) / 2
         let barSize = bottomBar.fit(width: bounds.width - safe.left - safe.right - Spacing.m * 2)
         let barBottom = bounds.height - max(safe.bottom, Spacing.l)
@@ -312,8 +314,8 @@ public final class TabGalleryViewController: UIViewController {
             x: (midX - barSize.width / 2).rounded(), y: barBottom - barSize.height,
             width: barSize.width, height: barSize.height
         )
-        // In the middle of the margin between the cards and the bar, so nothing moves when a second page
-        // appears.
+        // In the middle of the margin between the cards and the bar, so nothing moves when a second
+        // page appears.
         let dotsSize = pageDots.sizeThatFits(bounds.size)
         pageDots.frame = CGRect(
             x: (midX - dotsSize.width / 2).rounded(),
@@ -344,8 +346,8 @@ public final class TabGalleryViewController: UIViewController {
             bottomChrome: max(0, bounds.height - safe.bottom - bottomBar.frame.minY),
             // Reserved for a private list too, so the cards never jump when the switcher hides.
             topChrome: dataSource.profileCount > 1 ? GalleryProfileButton.reserve : 0,
-            // A zoom measured the cards where they are: what the tab count decides waits for its end
-            // (`setTransitionLock`).
+            // A zoom measured the cards where they are: what the tab count decides waits for its
+            // end (`setTransitionLock`).
             centeredRow: isTransitionLocked ? metrics.centeredRow : (slotCount == 1 ? 1 : 0),
             pageTopInset: pageTopInset,
             occludedTop: occludedTop(within: clip),
@@ -360,9 +362,9 @@ public final class TabGalleryViewController: UIViewController {
         updatePageDots()
     }
 
-    /// The bottom edge of the sensor regions over the cards' area (`UIView.occlusions`): the camera of
-    /// the Duo's outer screen sits below the safe area's top. Bounded, so an unexpected region can never
-    /// squeeze the cards.
+    /// The bottom edge of the sensor regions over the cards' area (`UIView.occlusions`): the camera
+    /// of the Duo's outer screen sits below the safe area's top. Bounded, so an unexpected region
+    /// can never squeeze the cards.
     private func occludedTop(within clip: CGRect) -> CGFloat {
         let bounds = view.bounds
         var top: CGFloat = 0
@@ -384,7 +386,8 @@ public final class TabGalleryViewController: UIViewController {
         let anchor = metrics.width > 0 ? focusedSlot() : nil
         let oldThumbnail = CGSize(width: metrics.cardWidth, height: metrics.thumbnailHeight)
         metrics = next
-        // Split cards follow a new width or style (the cascade has none), before anything is placed.
+        // Split cards follow a new width or style (the cascade has none), before anything is
+        // placed.
         let previousPairs = pairs
         pairs = splitHalves(in: order, style: next.style)
         slots = restingSlots()
@@ -436,8 +439,8 @@ public final class TabGalleryViewController: UIViewController {
 
     // MARK: Placing cards
 
-    /// Places every card that shows. Runs on every scroll frame: position, transform, z order, a title's
-    /// alpha and a mask width only.
+    /// Places every card that shows. Runs on every scroll frame: position, transform, z order, a
+    /// title's alpha and a mask width only.
     func layoutCards() {
         guard metrics.width > 0, isViewLoaded else { return }
         let offset = scrollView.contentOffset.x + motion.scrollShift
@@ -499,7 +502,8 @@ public final class TabGalleryViewController: UIViewController {
             }
         }
         if reorder != nil || motion.hasMovingCards {
-            // Cards moving between places, and every card in a reorder: their slot can be far from their index.
+            // Cards moving between places, and every card in a reorder: their slot can be far from
+            // their index.
             motion.forEachMovingCard { id, _ in place(id) }
             if let reorder { reorderGroup(reorder.id).forEach(place) }
         }
@@ -559,7 +563,8 @@ public final class TabGalleryViewController: UIViewController {
 
     // MARK: Data
 
-    /// Reads the tabs again and applies the difference. Call it when tabs change outside the gallery.
+    /// Reads the tabs again and applies the difference. Call it when tabs change outside the
+    /// gallery.
     public func reloadTabs(animated: Bool) {
         reloadTabs(animated: animated, completion: nil)
     }
@@ -577,9 +582,10 @@ public final class TabGalleryViewController: UIViewController {
         var next = metrics
         let previousPairs = pairs
         pairs = splitHalves(in: order, style: next.style)
-        // What the card count decides in the grid: a lone card centered, a few cards on a wide screen larger
-        // and centered. Such a change moves every card at once, so it crossfades. A zoom under way measured
-        // the cards where they are, so these wait for its end (`setTransitionLock`).
+        // What the card count decides in the grid: a lone card centered, a few cards on a wide
+        // screen larger and centered. Such a change moves every card at once, so it crossfades. A
+        // zoom under way measured the cards where they are, so these wait for its end
+        // (`setTransitionLock`).
         let entryCount = order.count - pairs.count / 2
         if !isTransitionLocked {
             next.centeredRow = entryCount == 1 ? 1 : 0
@@ -637,14 +643,14 @@ public final class TabGalleryViewController: UIViewController {
                 }
             }
             if oldOffset > maxOffset {
-                // The content got shorter under the scroll position: the cards stay where they are and ease into the
-                // new resting place.
+                // The content got shorter under the scroll position: the cards stay where they are
+                // and ease into the new resting place.
                 scroll(to: maxOffset, animated: false)
                 motion.shiftScroll(by: oldOffset - maxOffset)
             }
         } else {
-            // Only a change of order lands at once; a new title or selection leaves running motion alone (a card
-            // tapped mid-reflow opens from where it is on screen).
+            // Only a change of order lands at once; a new title or selection leaves running motion
+            // alone (a card tapped mid-reflow opens from where it is on screen).
             if previousSlots != nextSlots { motion.reset() }
             if oldOffset > maxOffset { scroll(to: maxOffset, animated: false) }
         }
@@ -674,8 +680,8 @@ public final class TabGalleryViewController: UIViewController {
         updatePageDots()
     }
 
-    /// Rises off the screen, then goes back to the pool. While it flies it keeps its place on screen,
-    /// even when the scroll offset moves under it.
+    /// Rises off the screen, then goes back to the pool. While it flies it keeps its place on
+    /// screen, even when the scroll offset moves under it.
     private func depart(_ card: TabCardView, animated: Bool, completion: (() -> Void)? = nil) {
         releaseHeldCard(card)
         guard animated else {
@@ -744,8 +750,8 @@ public final class TabGalleryViewController: UIViewController {
                 guard let self else { return false }
                 return !isTouching && view.window != nil && !view.isHidden
             }
-            // A list that lands without motion brings its whole row with it: controls of two lists drawn over
-            // each other cannot be read.
+            // A list that lands without motion brings its whole row with it: controls of two lists
+            // drawn over each other cannot be read.
             bottomBar.animateRowChange(animated: UIView.areAnimationsEnabled && atRest(), canAnimate: atRest) { [weak self] in
                 guard let self else { return }
                 view.setNeedsLayout()
@@ -854,8 +860,8 @@ public final class TabGalleryViewController: UIViewController {
     /// Keeps the icon's style beside it: the pipeline holds only images.
     private func loadIcon(_ key: ThumbnailPipeline.Key, for id: UUID, from source: any TabGalleryDataSource) async -> UIImage? {
         guard let icon = await source.siteIcon(for: id, pixelSize: key.pixelWidth) else { return nil }
-        // Past the limit the table starts over: a style is only read with an image the pipeline still holds;
-        // a missing one draws no plate.
+        // Past the limit the table starts over: a style is only read with an image the pipeline
+        // still holds; a missing one draws no plate.
         if iconStyles.count >= FixedChoices.galleryIconStyleLimit { iconStyles.removeAll(keepingCapacity: true) }
         iconStyles[key] = icon.style
         return icon.image
@@ -895,8 +901,8 @@ public final class TabGalleryViewController: UIViewController {
         reloadTabs(animated: false)
     }
 
-    /// Done, or the empty space: back to the tab on screen, by its card when it has one here, or to what
-    /// the gallery covered (`leavesToWhatItCovered`).
+    /// Done, or the empty space: back to the tab on screen, by its card when it has one here, or to
+    /// what the gallery covered (`leavesToWhatItCovered`).
     private func done() {
         guard !leavesToWhatItCovered, let selectedID, items[selectedID] != nil else { return dataSource.returnToPage() }
         open(selectedID)
@@ -908,8 +914,8 @@ public final class TabGalleryViewController: UIViewController {
         dataSource.newTab()
     }
 
-    /// That list comes as the ink pours over the window or drains (`pourList`), or in a crossfade. The
-    /// side already shown does nothing.
+    /// That list comes as the ink pours over the window or drains (`pourList`), or in a crossfade.
+    /// The side already shown does nothing.
     func showPrivate(_ isPrivate: Bool) {
         guard isPrivate != dataSource.isShowingPrivateTabs else { return }
         if isPrivate, dataSource.unlocksFirst(then: { [weak self] in self?.showPrivate(true) }) { return }
@@ -922,9 +928,9 @@ public final class TabGalleryViewController: UIViewController {
         showArchiveNotice(animated: true)
     }
 
-    /// The shell changed which list the data source shows. `tick: false` where the caller already played
-    /// a haptic, so it never fires twice. `turning`: the cards turn sideways to another profile's list
-    /// (`CardsTurn`).
+    /// The shell changed which list the data source shows. `tick: false` where the caller already
+    /// played a haptic, so it never fires twice. `turning`: the cards turn sideways to another
+    /// profile's list (`CardsTurn`).
     public func showList(tick: Bool = true, turning step: ProfileStep? = nil) {
         toast.hide(animated: true)
         // The turn's one tick comes as it passes its middle; the crossfade's with the crossfade.
@@ -957,8 +963,9 @@ public final class TabGalleryViewController: UIViewController {
         if !dataSource.pourList(toPrivate: dataSource.isShowingPrivateTabs, { reloadTabs(animated: false) }) { reloadTabs(animated: false) }
     }
 
-    /// `parts`, and what stands over the cards, fade to what they show next. Plain layer fades: inside a
-    /// `UIView.transition` the new cards' own layout animates too, and their pictures grow.
+    /// `parts`, and what stands over the cards, fade to what they show next. Plain layer fades:
+    /// inside a `UIView.transition` the new cards' own layout animates too, and their pictures
+    /// grow.
     private func fadeInPlace(_ parts: [UIView] = []) {
         for part in parts + [profileButton, emptyView, pageDots] {
             let fade = CATransition()
@@ -967,8 +974,8 @@ public final class TabGalleryViewController: UIViewController {
         }
     }
 
-    /// The shell's ink, on the cards and under the bar: they come up evenly once the window is full of
-    /// it.
+    /// The shell's ink, on the cards and under the bar: they come up evenly once the window is full
+    /// of it.
     public func coverCards(with ink: UIView) {
         ink.frame = cardClip.frame
         ink.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -985,9 +992,9 @@ public final class TabGalleryViewController: UIViewController {
         layoutCards()
     }
 
-    /// The other profile's cards come in from the side, live from the first frame, as a picture of the
-    /// ones left goes off (`CardsTurn`). Chosen back midway, it turns back from where it is; a third
-    /// profile midway ends the first turn. False: the caller crossfades.
+    /// The other profile's cards come in from the side, live from the first frame, as a picture of
+    /// the ones left goes off (`CardsTurn`). Chosen back midway, it turns back from where it is; a
+    /// third profile midway ends the first turn. False: the caller crossfades.
     private func turnToList(_ step: ProfileStep, tick: Bool) -> Bool {
         guard Motion.playsPaper, view.window != nil,
               let cards = pressedPicture() ?? cardClip.snapshotView(afterScreenUpdates: false) else {
@@ -1022,8 +1029,9 @@ public final class TabGalleryViewController: UIViewController {
         }
     }
 
-    /// The press on the profiles' menu takes the picture of the cards, the turn's one real cost, here and
-    /// not at the choice. It goes with the menu, and as soon as a card shows something else.
+    /// The press on the profiles' menu takes the picture of the cards, the turn's one real cost,
+    /// here and not at the choice. It goes with the menu, and as soon as a card shows something
+    /// else.
     func pictureCards() {
         guard Motion.playsPaper, cardsTurn == nil, !dataSource.isShowingPrivateTabs, view.window != nil,
               !motion.hasMovingCards, departing.isEmpty,
@@ -1031,8 +1039,8 @@ public final class TabGalleryViewController: UIViewController {
         cardsPicture = (picture, scrollView.contentOffset, cardClip.bounds.size)
     }
 
-    /// The system also cancels a press as its menu lifts, and the menu reports itself only then: looked
-    /// at after that, no menu, no picture.
+    /// The system also cancels a press as its menu lifts, and the menu reports itself only then:
+    /// looked at after that, no menu, no picture.
     private func dropPictureWithoutMenu() {
         guard let pressed = cardsPicture?.view else { return }
         Task { [weak self] in
@@ -1057,8 +1065,8 @@ public final class TabGalleryViewController: UIViewController {
         turningStep = nil
     }
 
-    /// The `gallery.cardClose` interval, until both the reflow and every departing card's flight have
-    /// finished.
+    /// The `gallery.cardClose` interval, until both the reflow and every departing card's flight
+    /// have finished.
     private func beginCardClose(state: OSSignpostIntervalState) -> (enter: () -> Void, leave: () -> Void) {
         pendingCardCloses += 1
         var remaining = 1
@@ -1087,7 +1095,8 @@ public final class TabGalleryViewController: UIViewController {
             close.enter()
             depart(card, animated: true, completion: close.leave)
         }
-        // Read before the close: private tabs never come back, and an empty tab has nothing to bring back.
+        // Read before the close: private tabs never come back, and an empty tab has nothing to
+        // bring back.
         let offersReopen = GalleryRules(galleryState).reopenToastAfterClose(cardHasPage: items[id]?.url != nil)
         dataSource.closeTab(id)
         if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
@@ -1126,7 +1135,8 @@ public final class TabGalleryViewController: UIViewController {
         if offersReopen { showReopenToast() } else { toast.hide(animated: true) }
     }
 
-    /// A split the data source names whose left half is right before its right half. Only in the grid.
+    /// A split the data source names whose left half is right before its right half. Only in the
+    /// grid.
     private func splitHalves(in order: [UUID], style: TabGalleryMetrics.Style) -> [UUID: SplitHalf] {
         guard style == .grid, FixedChoices.switcherSplitIsOneCard else { return [:] }
         let splits = dataSource.splits
@@ -1178,8 +1188,8 @@ public final class TabGalleryViewController: UIViewController {
         toast.show(notice, animated: animated)
     }
 
-    /// `count`: the tabs the last close took. The shell calls it too, when it switched lists after the
-    /// last card of the other one closed.
+    /// `count`: the tabs the last close took. The shell calls it too, when it switched lists after
+    /// the last card of the other one closed.
     public func showReopenToast(count: Int = 1) {
         toast.show(Toast(
             "", button: Toast.Button(CloseOthersWording.reopen(count: count), symbol: "arrow.uturn.backward", identifier: "reopenTab"),
@@ -1192,15 +1202,16 @@ public final class TabGalleryViewController: UIViewController {
         toast.hide(animated: true)
     }
 
-    /// Another profile's list stays, with its own Reopen: leaving would show the window's page and offer
-    /// a Reopen there that belongs to that profile. Any other list leaves (`leaveEmpty`).
+    /// Another profile's list stays, with its own Reopen: leaving would show the window's page and
+    /// offer a Reopen there that belongs to that profile. Any other list leaves (`leaveEmpty`).
     private func listEmptied(offersReopen: Bool) {
         guard dataSource.staysOnEmptyList, dataSource.tabs.isEmpty else { return leaveEmpty() }
         emptyView.isHidden = false
         if offersReopen { showReopenToast() } else { toast.hide(animated: true) }
     }
 
-    /// The shell takes over (search, or the other list); the empty state never shows on the way out.
+    /// The shell takes over (search, or the other list); the empty state never shows on the way
+    /// out.
     private func leaveEmpty() {
         isLeavingEmpty = true
         emptyView.isHidden = true
@@ -1319,8 +1330,8 @@ public final class TabGalleryViewController: UIViewController {
     }
 
     /// Gets the tab's card on screen and placed before a transition measures it.
-    /// - Parameter revealFully: bring the card to its resting place. False when the user just tapped a
-    ///   card, which must not jump.
+    /// - Parameter revealFully: bring the card to its resting place. False when the user just
+    ///   tapped a card, which must not jump.
     public func prepareForTransition(to id: UUID, revealFully: Bool = true) {
         loadViewIfNeeded()
         view.layoutIfNeeded()
@@ -1343,8 +1354,8 @@ public final class TabGalleryViewController: UIViewController {
 
     public func shownPicture(for id: UUID) -> UIImage? { cards[id]?.picture }
 
-    /// The face of `id`'s card when it has no picture, for a page of `size` zooming out of the card;
-    /// `top` is where a picture would start. Nil for a tab with no page.
+    /// The face of `id`'s card when it has no picture, for a page of `size` zooming out of the
+    /// card; `top` is where a picture would start. Nil for a tab with no page.
     public func siteFace(for id: UUID, size: CGSize, top: CGFloat) -> UIView? {
         guard let item = items[id], item.url != nil else { return nil }
         let card = cardSize(for: id)
@@ -1366,7 +1377,8 @@ public final class TabGalleryViewController: UIViewController {
     public func isSplitCard(_ id: UUID) -> Bool { pairs[id] != nil }
     func splitPartner(of id: UUID) -> UUID? { pairs[id]?.partner }
 
-    /// Hides the preview of `id`'s card (both halves of a split) while a transition stands in for it.
+    /// Hides the preview of `id`'s card (both halves of a split) while a transition stands in for
+    /// it.
     /// `nil` shows them all.
     public func setThumbnailHidden(for id: UUID?) {
         hiddenThumbnailID = id
@@ -1379,8 +1391,8 @@ public final class TabGalleryViewController: UIViewController {
     /// Only in the grid: in the cascade the tab on screen is the one in the middle.
     var selectionRingWidth: CGFloat { metrics.style == .grid ? TabCardView.selectionWidth : 0 }
 
-    /// 0...1: a transition fades the title rows while the cards are zoomed in, so they never cross the
-    /// status bar.
+    /// 0...1: a transition fades the title rows while the cards are zoomed in, so they never cross
+    /// the status bar.
     private(set) var headerFade: CGFloat = 1
 
     public func setHeaderFade(_ fade: CGFloat) {
@@ -1405,8 +1417,8 @@ public final class TabGalleryViewController: UIViewController {
 
     /// Out of the scroll view for a transition's run.
     private var heldCards: [UUID: TabCardView] = [:]
-    /// A transition is running: the cards hold still, so the card the page lands on stays where the run
-    /// measured it.
+    /// A transition is running: the cards hold still, so the card the page lands on stays where the
+    /// run measured it.
     private var isTransitionLocked = false
 
     public func setControlsHeld(_ held: Bool) {
@@ -1416,14 +1428,15 @@ public final class TabGalleryViewController: UIViewController {
     public func setTransitionLock(_ locked: Bool) {
         isTransitionLocked = locked
         if scrollView.isScrollEnabled == locked { scrollView.isScrollEnabled = !locked }
-        // A tab count that changed mid-run left the grid as the run measured it: now it takes its new shape.
+        // A tab count that changed mid-run left the grid as the run measured it: now it takes its
+        // new shape.
         if !locked, metrics.tabCount != slotCount || metrics.centeredRow != (slotCount == 1 ? 1 : 0) {
             reloadTabs(animated: true)
         }
     }
 
-    /// Moves the cards later than `id`'s into `clip`, a view over the moving page that shares the scroll
-    /// view's content coordinates, so each card keeps its center.
+    /// Moves the cards later than `id`'s into `clip`, a view over the moving page that shares the
+    /// scroll view's content coordinates, so each card keeps its center.
     /// - Returns: the cards moved.
     public func holdLaterCards(above id: UUID, in clip: UIView) -> [UIView] {
         guard metrics.style == .cascade, let slot = slots[id] else { return [] }
@@ -1440,8 +1453,8 @@ public final class TabGalleryViewController: UIViewController {
         return moved
     }
 
-    /// A held card whose tab leaves the list goes back to the scroll view at once: the transition moves
-    /// only cards still in its clip, and no other tab reuses it meanwhile.
+    /// A held card whose tab leaves the list goes back to the scroll view at once: the transition
+    /// moves only cards still in its clip, and no other tab reuses it meanwhile.
     private func releaseHeldCard(_ card: TabCardView) {
         guard let entry = heldCards.first(where: { $0.value === card }) else { return }
         heldCards[entry.key] = nil
@@ -1478,8 +1491,8 @@ public final class TabGalleryViewController: UIViewController {
         cards[id]?.restingEdge ?? (0, nil)
     }
 
-    /// The card a run's moving page covers leaves its edge to the page (`TabCardView.setEdgeHidden`). Nil
-    /// gives every card its own edge back.
+    /// The card a run's moving page covers leaves its edge to the page
+    /// (`TabCardView.setEdgeHidden`). Nil gives every card its own edge back.
     public func setTransitionEdgeHidden(for id: UUID?) {
         edgeHiddenID = id
         let partner = id.flatMap { pairs[$0]?.partner }
@@ -1505,8 +1518,8 @@ public final class TabGalleryViewController: UIViewController {
         card.body.alpha = hidden ? 0 : 1
     }
 
-    /// The tabs a drag of `id`'s card carries, in list order: a split card's two halves, else the tab
-    /// alone.
+    /// The tabs a drag of `id`'s card carries, in list order: a split card's two halves, else the
+    /// tab alone.
     func reorderGroup(_ id: UUID) -> [UUID] {
         guard let half = pairs[id] else { return [id] }
         return half.isLeft ? [id, half.partner] : [half.partner, id]
@@ -1526,7 +1539,8 @@ public final class TabGalleryViewController: UIViewController {
         return liftedID == id || pairs[id]?.partner == liftedID
     }
 
-    /// The split card's two previews as one picture: a drag preview is one view. Nil for a lone card.
+    /// The split card's two previews as one picture: a drag preview is one view. Nil for a lone
+    /// card.
     func splitDragPreview(for id: UUID) -> UITargetedDragPreview? {
         let group = reorderGroup(id)
         guard group.count == 2, let left = cards[group[0]], let right = cards[group[1]] else { return nil }
@@ -1536,7 +1550,8 @@ public final class TabGalleryViewController: UIViewController {
         picture.isUserInteractionEnabled = false
         let path = UIBezierPath()
         for (card, frame) in zip([left, right], frames) {
-            // Drawn from the layers: under the lift's menu a screen snapshot of the cards comes out black.
+            // Drawn from the layers: under the lift's menu a screen snapshot of the cards comes out
+            // black.
             let container = card.thumbnailContainer
             let format = UIGraphicsImageRendererFormat(for: container.traitCollection)
             let image = UIGraphicsImageRenderer(bounds: container.bounds, format: format).image { context in
@@ -1671,9 +1686,9 @@ extension TabGalleryViewController: UIScrollViewDelegate {
             projected: natural, current: dragStartOffset, velocity: velocity.x, count: slotCount
         )
         snapTarget = target
-        // A flick that would run past the first or last card keeps the system's target, so the stack runs
-        // into its rubber band. Moving the target onto the end card makes the scroll view brake to a stop
-        // there instead.
+        // A flick that would run past the first or last card keeps the system's target, so the
+        // stack runs into its rubber band. Moving the target onto the end card makes the scroll
+        // view brake to a stop there instead.
         let maxOffset = metrics.maxOffset(for: slotCount)
         if (natural <= 0 && target == 0) || (natural >= maxOffset && target == maxOffset) { return }
         targetContentOffset.pointee.x = target
@@ -1755,8 +1770,9 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         MenuPresence.ended(configuration, after: animator)
     }
 
-    /// A cascade card partly under its neighbours comes to rest in the middle as its menu lifts, so its
-    /// preview lands back on a whole card. A second press or a scroll joins the motion mid-flight.
+    /// A cascade card partly under its neighbours comes to rest in the middle as its menu lifts, so
+    /// its preview lands back on a whole card. A second press or a scroll joins the motion
+    /// mid-flight.
     private func revealForMenu(_ id: UUID) {
         guard metrics.style == .cascade, !isTransitionLocked, reorder == nil, let slot = slots[id] else { return }
         let rest = min(metrics.restingOffset(for: slot), metrics.maxOffset(for: slotCount))
@@ -1853,8 +1869,8 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         return UIMenu(children: top + [UIMenu(options: .displayInline, children: [close] + [others].compactMap { $0 })])
     }
 
-    /// A split partner's and a pinned tab's cards stay. One Reopen offer names the count; private gets
-    /// none, as nothing comes back.
+    /// A split partner's and a pinned tab's cards stay. One Reopen offer names the count; private
+    /// gets none, as nothing comes back.
     private func closeOtherTabs(keeping id: UUID, targets: [UUID]) {
         let before = Set(items.keys)
         let reopens = dataSource.closeOtherTabs(keeping: id, targets: targets)
@@ -1893,12 +1909,12 @@ final class GalleryScrollView: UIScrollView {
         return super.gestureRecognizerShouldBegin(gesture)
     }
 
-    /// A card's × is a control, which a scroll view never cancels by default: a sideways drag that starts
-    /// on it must still scroll.
+    /// A card's × is a control, which a scroll view never cancels by default: a sideways drag that
+    /// starts on it must still scroll.
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
 
-    /// Cards overlap in the cascade: the one with the highest z takes the touch, whatever the order of
-    /// the subviews.
+    /// Cards overlap in the cascade: the one with the highest z takes the touch, whatever the order
+    /// of the subviews.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
         var best: (z: CGFloat, view: UIView)?

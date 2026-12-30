@@ -2,8 +2,8 @@ import CoreGraphics
 import SwiftUI
 
 /// A finger's release into the switcher or back to the page: three springs on one clock that carry
-/// the pose (`SwitcherSwipe.Pose`) from where the finger left it to an end. The transition samples it
-/// once a frame, so a turn-around starts from the place and the pace on screen.
+/// the pose (`SwitcherSwipe.Pose`) from where the finger left it to an end. The transition samples
+/// it once a frame, so a turn-around starts from the place and the pace on screen.
 struct SwitcherSettle {
     let spring: Spring
     /// On the display link's clock.

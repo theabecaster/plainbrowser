@@ -5,9 +5,9 @@ import os
 import PerfSignposts
 import UIKit
 
-// The sidebar's split gestures: a tab dragged onto the middle of another tab's row becomes one split
-// with it; a pinch apart on a split's row separates it. The row's menu and VoiceOver's actions stay
-// the always-there ways.
+// The sidebar's split gestures: a tab dragged onto the middle of another tab's row becomes one
+// split with it; a pinch apart on a split's row separates it. The row's menu and VoiceOver's
+// actions stay the always-there ways.
 
 /// The row a dragged tab is onto: armed once the finger has rested there
 /// (`FixedChoices.sidebarCombineDwell`), refused when the two can't be one split.
@@ -29,8 +29,8 @@ struct SidebarSeparatePinch {
 extension SideTabsViewController {
     // MARK: Combine: a tab dragged onto another's row
 
-    /// The proposal while the dragged tab is onto a row's middle: a move into that row, whose rows hold
-    /// still, or no drop on a row it can't pair with. Nil between rows: the reorder decides.
+    /// The proposal while the dragged tab is onto a row's middle: a move into that row, whose rows
+    /// hold still, or no drop on a row it can't pair with. Nil between rows: the reorder decides.
     func combineProposal(for session: any UIDropSession, dragged id: UUID) -> UICollectionViewDropProposal? {
         let point = session.location(in: collectionView)
         guard let indexPath = collectionView.indexPathForItem(at: point), let rowID = diffable.itemIdentifier(for: indexPath),
@@ -99,8 +99,8 @@ extension SideTabsViewController {
         (collectionView.cellForItem(at: indexPath) as? SideTabCell)?.setCombineArmed(false)
     }
 
-    /// An armed row becomes one split with the dragged tab. Before the row armed, nothing changes and the
-    /// row flies back to its place.
+    /// An armed row becomes one split with the dragged tab. Before the row armed, nothing changes
+    /// and the row flies back to its place.
     func performCombine(_ coordinator: any UICollectionViewDropCoordinator, dragged id: UUID) {
         guard let target = combineTarget, target.isArmed, !target.isRefused,
               case .tab(let targetTab) = items[target.id], case .tab(let draggedTab) = items[id],
@@ -113,8 +113,9 @@ extension SideTabsViewController {
         target.timer?.invalidate()
         combineTarget = nil
         let gapY = diffable.indexPath(for: id).flatMap { collectionView.layoutAttributesForItem(at: $0) }?.frame.minY
-        // The armed row already shows the split's joined icons, so the split's row takes its place with no
-        // fade (the host reloads the list as the split shows); only the rows under the dragged one move.
+        // The armed row already shows the split's joined icons, so the split's row takes its place
+        // with no fade (the host reloads the list as the split shows); only the rows under the
+        // dragged one move.
         let moves = gapY != nil && !Motion.prefersCrossfade
         rowsMoveThemselves = moves
         let combined = dataSource.combine(draggedTab.id, onto: targetTab.id)
@@ -135,8 +136,8 @@ extension SideTabsViewController {
 
     // MARK: VoiceOver: Split With…
 
-    /// VoiceOver's and Switch Control's way to the drag onto a row. The pick keeps its place on the left,
-    /// and `id` joins it, focused.
+    /// VoiceOver's and Switch Control's way to the drag onto a row. The pick keeps its place on the
+    /// left, and `id` joins it, focused.
     func offerSplitWith(_ id: UUID) {
         let candidates = dataSource.combineCandidates(for: id).compactMap { candidate -> TabGalleryItem? in
             if case .tab(let item) = items[candidate] { return item }
@@ -168,8 +169,8 @@ extension SideTabsViewController {
 
     // MARK: Separate: a pinch apart on a split's row
 
-    /// Separates the split whose row the pinch spread, handing its two icons to the two rows: one picture
-    /// of each tab the whole way, no fade. Under Reduce Motion the list cross-fades.
+    /// Separates the split whose row the pinch spread, handing its two icons to the two rows: one
+    /// picture of each tab the whole way, no fade. Under Reduce Motion the list cross-fades.
     private func separate(_ split: UUID, from cell: SplitSideCell?) {
         guard case .split(_, let left, let right) = items[split] else { return }
         let icons = cell.map { $0.iconFrames(in: collectionView) }
@@ -243,8 +244,8 @@ extension SideTabsViewController {
                 split: row.id, startSpan: Self.span(of: pinch),
                 interval: signposter.beginInterval(Signposts.sidebarSeparatePinch, id: signposter.makeSignpostID())
             )
-            // Two fingers held on a row would also lift it for a drag (and its menu): neither takes the touches
-            // from the pinch.
+            // Two fingers held on a row would also lift it for a drag (and its menu): neither takes
+            // the touches from the pinch.
             collectionView.isScrollEnabled = false
             collectionView.dragInteractionEnabled = false
             Haptic.threshold.prepare(in: collectionView)
@@ -306,7 +307,8 @@ final class SeparatePinchGate: NSObject, UIGestureRecognizerDelegate {
         return MainActor.assumeIsolated { mayBegin(pinch) }
     }
 
-    /// The list's own recognizers may hold the touches too; the pinch turns scrolling off once it begins.
+    /// The list's own recognizers may hold the touches too; the pinch turns scrolling off once it
+    /// begins.
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
     ) -> Bool {

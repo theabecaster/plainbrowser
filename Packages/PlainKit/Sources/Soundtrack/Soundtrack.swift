@@ -6,9 +6,9 @@ import PerfSignposts
 import UIKit
 #endif
 
-/// The intro's background music. A screen begins a run, moves it to a cue on each slide and ends it;
-/// the UI never waits for the music. This is only the main actor's face of it; everything audible
-/// happens off the main thread (`SoundtrackPlayer`).
+/// The intro's background music. A screen begins a run, moves it to a cue on each slide and ends
+/// it; the UI never waits for the music. This is only the main actor's face of it; everything
+/// audible happens off the main thread (`SoundtrackPlayer`).
 @MainActor
 @Observable
 public final class Soundtrack {
@@ -98,8 +98,8 @@ public final class Soundtrack {
         return .off
     }
 
-    /// Opens the music's files off the main thread, so the first note needs no disk. Call it once the
-    /// first frame is on screen; `begin` does it if it was not called.
+    /// Opens the music's files off the main thread, so the first note needs no disk. Call it once
+    /// the first frame is on screen; `begin` does it if it was not called.
     public func prepare() {
         send(.prepare)
     }
@@ -114,7 +114,8 @@ public final class Soundtrack {
         return run
     }
 
-    /// Whatever is sounding goes at once, a ringing end included: a link (or another command) arrived.
+    /// Whatever is sounding goes at once, a ringing end included: a link (or another command)
+    /// arrived.
     public func cut() {
         messages?.yield(.event(.cutAll))
     }
@@ -183,8 +184,8 @@ public final class Soundtrack {
 /// One presentation's music.
 ///
 /// End it once: `.resolve` or `.fade` for the user's own exits, `.cut` for a link arriving or the
-/// scene going away. After a resolve or a fade the ring-out belongs to the soundtrack, so the screen
-/// may go away at once. A run released without being ended is cut.
+/// scene going away. After a resolve or a fade the ring-out belongs to the soundtrack, so the
+/// screen may go away at once. A run released without being ended is cut.
 @MainActor
 public final class SoundtrackRun {
     let id: Int

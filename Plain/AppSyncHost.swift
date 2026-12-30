@@ -67,8 +67,8 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
         }
     }
 
-    /// Clear History's wording follows sync, and the other devices' tabs, held back until the account was
-    /// known, are read again.
+    /// Clear History's wording follows sync, and the other devices' tabs, held back until the
+    /// account was known, are read again.
     func syncRunning(_ running: Bool) async {
         await MainActor.run {
             CloudSyncStatus.isOn = running

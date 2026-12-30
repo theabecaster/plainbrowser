@@ -21,19 +21,19 @@ final class CardDrag: NSObject, UIGestureRecognizerDelegate {
     /// The body's vertical offset on screen, in the card's coordinates (negative is up).
     private let driver = SpringDriver(spring: Motion.cardReturnSpring, restDistance: CGFloat(Signposts.visualSettle))
     /// Where the card was when the finger caught it, as finger travel (a card below its place is
-    /// rubber-banded), and the finger's travel when the lift began (the direction lock's few points, paid
-    /// back over `CardSwipe.takeUp` so the card does not jump).
+    /// rubber-banded), and the finger's travel when the lift began (the direction lock's few
+    /// points, paid back over `CardSwipe.takeUp` so the card does not jump).
     private var startOffset: CGFloat = 0
     private var takeUp: CGFloat = 0
     /// The last release's velocity in pt/s (negative up), for a throw that follows it.
     private var releaseVelocity: CGFloat = 0
     /// Nil while at rest, under a finger, or springing back, so those keep full size and opacity.
     private var closeFlight: (start: CGFloat, target: CGFloat)?
-    /// Held so `finishFlight()` can end the flight if the card leaves the window before its update link
-    /// settles.
+    /// Held so `finishFlight()` can end the flight if the card leaves the window before its update
+    /// link settles.
     private var closeCompletion: (() -> Void)?
-    /// The close line, measured up: `.threshold` lifting past it, `.selection` dragging back under it
-    /// (docs/ui-reference.md, "Haptics", rule 4). The close itself plays `.close`.
+    /// The close line, measured up: `.threshold` lifting past it, `.selection` dragging back under
+    /// it (docs/ui-reference.md, "Haptics", rule 4). The close itself plays `.close`.
     private var closeLatch = ThresholdLatch(threshold: .infinity, hysteresis: FixedChoices.hapticThresholdHysteresis)
 
     init(body: UIView, closeHeight: @escaping () -> CGFloat) {
@@ -41,7 +41,8 @@ final class CardDrag: NSObject, UIGestureRecognizerDelegate {
         self.closeHeight = closeHeight
         super.init()
         lift.delegate = self
-        // Measured in the body's own coordinates, the finger would seem to move as the body follows it.
+        // Measured in the body's own coordinates, the finger would seem to move as the body follows
+        // it.
         lift.space = body.superview
         lift.addTarget(self, action: #selector(handle(_:)))
         body.addGestureRecognizer(lift)

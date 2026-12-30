@@ -6,17 +6,18 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// The animator between a page and its card. Not the system `.zoom` transition: tabs are re-parented
-/// web views, not pushed view controllers.
+/// The animator between a page and its card. Not the system `.zoom` transition: tabs are
+/// re-parented web views, not pushed view controllers.
 ///
-/// The shell puts the gallery's view in `container` (laid out at its final size) with the page above
-/// it, hides the live page and hands over a snapshot of it. The transition moves that snapshot and
-/// calls `completion` with where it ended; at `.page` the shell swaps the live web view back in.
+/// The shell puts the gallery's view in `container` (laid out at its final size) with the page
+/// above it, hides the live page and hands over a snapshot of it. The transition moves that
+/// snapshot and calls `completion` with where it ended; at `.page` the shell swaps the live web
+/// view back in.
 ///
-/// The stacking order is the resting one for the whole run: the page moves over its own card and the
-/// cards before it, and the cascade's later cards are held above it, so none jumps over it on the
-/// last frame. The card stays under the page; its edge is the page's for the run. Nothing lays out
-/// mid-flight.
+/// The stacking order is the resting one for the whole run: the page moves over its own card and
+/// the cards before it, and the cascade's later cards are held above it, so none jumps over it on
+/// the last frame. The card stays under the page; its edge is the page's for the run. Nothing lays
+/// out mid-flight.
 ///
 /// Every run is interruptible: `reverse()` retargets from where the snapshot is on screen and keeps
 /// its velocity. Under Reduce Motion it is a crossfade.
@@ -48,13 +49,13 @@ public final class TabGalleryTransition {
     private let wrapper = UIView()
     /// Read once: a run never switches between moving and crossfading half way.
     private let crossfades: Bool
-    /// The moving page fades into the card over the last stretch, where a card's picture is not the page
-    /// (Debug, Messages proofs).
+    /// The moving page fades into the card over the last stretch, where a card's picture is not the
+    /// page (Debug, Messages proofs).
     private var fadesIntoCard = false
     /// The card preview's edge, which the page draws as it lands.
     private let edgeWidth: CGFloat
-    /// The cascade's later cards, held above the moving page in a view that clips them where the gallery
-    /// clips its cards.
+    /// The cascade's later cards, held above the moving page in a view that clips them where the
+    /// gallery clips its cards.
     private var held: [HeldCard] = []
     private var heldClip: UIView?
     private let completion: (End) -> Void
@@ -66,14 +67,15 @@ public final class TabGalleryTransition {
     private let firstFrameName: StaticString
     private var firstFrameState: OSSignpostIntervalState?
     private var startShown: CGRect?
-    /// A spring is running to an end, so the watch looks for its rest (else only for the first move).
+    /// A spring is running to an end, so the watch looks for its rest (else only for the first
+    /// move).
     private var isSettling = false
     /// Samples the moving page each frame, to end the run when the motion has visibly settled
     /// (`visualSettle`) rather than at the spring's long tail.
     private var settleWatch: CADisplayLink?
     private var lastShown: CGRect?
-    /// How far a finger has moved the page off its path; springs back to zero as the transition runs to
-    /// an end.
+    /// How far a finger has moved the page off its path; springs back to zero as the transition
+    /// runs to an end.
     private var offset: CGPoint = .zero
     private var lastProgress: CGFloat = 0
     /// The progress last laid out: where a release's springs start.
@@ -86,8 +88,8 @@ public final class TabGalleryTransition {
     private var lastStep: CGRect?
     /// The time the frame being drawn will show, from the display link's last tick.
     private var frameTime: CFTimeInterval = 0
-    /// The progress on screen in every frame of a finger's release (and at its end), for chrome that
-    /// follows the page. Nil leaves the chrome to its own animation.
+    /// The progress on screen in every frame of a finger's release (and at its end), for chrome
+    /// that follows the page. Nil leaves the chrome to its own animation.
     public var onProgress: ((CGFloat) -> Void)?
     /// The release reports `onProgress` every frame. False under Reduce Motion and for a touch that
     /// lifted before it moved anything: there the chrome animates itself.
@@ -99,11 +101,11 @@ public final class TabGalleryTransition {
     /// The run turned around mid-flight. The shell starts its bar's handoff here, with the page.
     /// `staggered`: no finger drives the run, so the bars hand over apart in time.
     public var onReverse: ((_ end: End, _ staggered: Bool) -> Void)?
-    /// For a run no finger drives (the phone bar's taught swipe up): a tap on the moving page goes to the
-    /// page, so it never opens the switcher the user did not ask for.
+    /// For a run no finger drives (the phone bar's taught swipe up): a tap on the moving page goes
+    /// to the page, so it never opens the switcher the user did not ask for.
     public var onTapWhileMoving: (() -> Void)?
-    /// True once the page moved, false when the run ended (or crossfades) without it moving; nil while
-    /// still waiting.
+    /// True once the page moved, false when the run ended (or crossfades) without it moving; nil
+    /// while still waiting.
     private(set) var firstFrameMoved: Bool?
 
     /// Where a later card rests, and where it waits beside the full-size page, both in `heldClip`'s
@@ -116,8 +118,8 @@ public final class TabGalleryTransition {
         let asideTransform: CGAffineTransform
     }
 
-    /// `container` holds both the gallery and the page. `snapshot` is sized like `pageFrame`, which is in
-    /// `container`. The run heads to the end other than `start`.
+    /// `container` holds both the gallery and the page. `snapshot` is sized like `pageFrame`, which
+    /// is in `container`. The run heads to the end other than `start`.
     public convenience init(
         tabID: UUID, gallery: TabGalleryViewController, container: UIView, snapshot: UIView,
         pageFrame: CGRect, contentTop: CGFloat = 0, from start: End, interval: OSSignpostIntervalState? = nil,
@@ -131,8 +133,8 @@ public final class TabGalleryTransition {
         )
     }
 
-    /// The same zoom from another screen's card. `fades`: the page fades instead of moving, as under
-    /// Reduce Motion (the card is gone).
+    /// The same zoom from another screen's card. `fades`: the page fades instead of moving, as
+    /// under Reduce Motion (the card is gone).
     public convenience init(
         itemID: UUID, source: any CardZoomSource, container: UIView, snapshot: UIView,
         pageFrame: CGRect, contentTop: CGFloat = 0, from start: End, fades: Bool,
@@ -149,8 +151,8 @@ public final class TabGalleryTransition {
         if fadesIntoCard, !crossfades { wrapper.alpha = Self.cardFade(progress(of: start)) }
     }
 
-    /// The moving page's opacity when it fades into the card: whole for the first quarter, gone just
-    /// before landing.
+    /// The moving page's opacity when it fades into the card: whole for the first quarter, gone
+    /// just before landing.
     private static func cardFade(_ progress: CGFloat) -> CGFloat {
         let t = min(max((progress - 0.25) / 0.7, 0), 1)
         return 1 - t * t * (3 - 2 * t)
@@ -173,8 +175,8 @@ public final class TabGalleryTransition {
         self.completion = completion
         destination = start == .page ? .gallery : .page
         signpostName = signposts?.run ?? (start == .page ? Signposts.galleryShow : Signposts.galleryOpenTab)
-        // The shell may have begun the interval already, at the tap, so the gallery's set-up before the first
-        // frame is inside it.
+        // The shell may have begun the interval already, at the tap, so the gallery's set-up before
+        // the first frame is inside it.
         signpostState = interval ?? Signposts.signposter.beginInterval(signpostName)
         firstFrameName = signposts?.firstFrame
             ?? (start == .page ? Signposts.galleryShowFirstFrame : Signposts.galleryOpenTabFirstFrame)
@@ -183,12 +185,14 @@ public final class TabGalleryTransition {
         gallery.prepareForTransition(to: tabID, revealFully: start == .page)
         cardFrame = gallery.thumbnailFrame(for: tabID, in: container)
             ?? CGRect(x: pageFrame.midX - 1, y: pageFrame.midY - 1, width: 2, height: 2)
-        // The card stays under the moving page, so nothing about it appears or vanishes in one frame.
+        // The card stays under the moving page, so nothing about it appears or vanishes in one
+        // frame.
         gallery.setThumbnailHidden(for: nil)
         let border = gallery.thumbnailBorder(for: tabID)
         edgeWidth = border.width
         self.crossfades = crossfades
-        // Drawn by both, the card's edge shows through the page's antialiased edge as a flickering border:
+        // Drawn by both, the card's edge shows through the page's antialiased edge as a flickering
+        // border:
         // the page owns it for the run, and the card takes it back in `complete`.
         if !crossfades { gallery.setTransitionEdgeHidden(for: tabID) }
 
@@ -227,8 +231,8 @@ public final class TabGalleryTransition {
         animate(to: destination)
     }
 
-    /// Puts what moves under `sibling`, a view of the same container: the shell's side pane, which leaves
-    /// and comes back over the page.
+    /// Puts what moves under `sibling`, a view of the same container: the shell's side pane, which
+    /// leaves and comes back over the page.
     public func moveBelow(_ sibling: UIView) {
         guard !isFinished, sibling.superview === container else { return }
         container.insertSubview(wrapper, belowSubview: sibling)
@@ -269,7 +273,8 @@ public final class TabGalleryTransition {
     /// An update older than this says nothing about the finger's pace at the release.
     private static let paceAge: CFTimeInterval = 0.1
 
-    /// Follows a finger that drags the page up from the bar. `translation` is in points, negative upward.
+    /// Follows a finger that drags the page up from the bar. `translation` is in points, negative
+    /// upward.
     /// - Returns: the progress shown, 0 (the page) to 1 (the card), for chrome that fades along.
     @discardableResult
     public func track(translation: CGPoint) -> CGFloat {
@@ -292,13 +297,13 @@ public final class TabGalleryTransition {
         return pose.progress
     }
 
-    /// Ends a `track(translation:)` run where `SwitcherSwipe.opensGallery` says, at the pace the finger
-    /// gave the page.
+    /// Ends a `track(translation:)` run where `SwitcherSwipe.opensGallery` says, at the pace the
+    /// finger gave the page.
     /// - Returns: where it is heading.
     @discardableResult
     public func release(velocity: CGPoint) -> End {
-        // A finger that rested before lifting has no pace: the recognizer still reports the speed of its last
-        // move.
+        // A finger that rested before lifting has no pace: the recognizer still reports the speed
+        // of its last move.
         let velocity = lastTrack > 0 && CACurrentMediaTime() - lastTrack > Self.paceAge ? .zero : velocity
         let end: End = SwitcherSwipe.opensGallery(
             progress: lastProgress, velocityY: velocity.y, pageHeight: pageFrame.height
@@ -311,8 +316,8 @@ public final class TabGalleryTransition {
         return end
     }
 
-    /// Ends at once at `end`, wherever it was heading: a touch takes the screen from a run no finger
-    /// drives.
+    /// Ends at once at `end`, wherever it was heading: a touch takes the screen from a run no
+    /// finger drives.
     public func land(at end: End) {
         guard !isFinished else { return }
         generation += 1
@@ -361,8 +366,8 @@ public final class TabGalleryTransition {
         } else {
             animateRing(toward: end)
             lastProgress = progress(of: end)
-            // A button or a tap hands the bars over apart in time: one leaves before the other is readable. Each
-            // opacity has one animation, never two on one value.
+            // A button or a tap hands the bars over apart in time: one leaves before the other is
+            // readable. Each opacity has one animation, never two on one value.
             let changes = {
                 self.offset = .zero
                 self.apply(progress: self.progress(of: end), crossfade: false, setsRing: false, setsControls: false, setsBackdrop: end == .gallery)
@@ -380,13 +385,13 @@ public final class TabGalleryTransition {
             UIView.animate(end == .page ? Motion.galleryChromeLeave : Motion.galleryChromeArrive) {
                 for view in controls { view.alpha = alpha }
             }
-            // The backdrop leaves on its own clock: inside the zoom's spring the live page read as a second copy
-            // of its text beside the landing card.
+            // The backdrop leaves on its own clock: inside the zoom's spring the live page read as
+            // a second copy of its text beside the landing card.
             if end == .page {
                 UIView.animate(Motion.galleryBackdropLeave) { self.gallery.setBackdropFade(0) }
             }
-            // The run ends when the motion is visibly over, not when Core Animation finishes the spring's
-            // sub-point tail.
+            // The run ends when the motion is visibly over, not when Core Animation finishes the
+            // spring's sub-point tail.
             watchSettle()
         }
     }
@@ -401,10 +406,11 @@ public final class TabGalleryTransition {
     private func startSettle(toward end: End, pace: SwitcherSwipe.Pose?) {
         let now = CACurrentMediaTime()
         let running = settle.map { (pose: $0.pose(at: settleClock), pace: $0.velocity(at: settleClock)) }
-        // A release starts now, or at the last frame's time when that is already past: a display link's
-        // callback can run after the frame time it names, and springs started at "now" stand still for their
-        // first frame. Never more than a frame back, or they would jump after a stall. A turn-around starts
-        // at the time its pose was set for, else the page moves on by part of a frame twice.
+        // A release starts now, or at the last frame's time when that is already past: a display
+        // link's callback can run after the frame time it names, and springs started at "now" stand
+        // still for their first frame. Never more than a frame back, or they would jump after a
+        // stall. A turn-around starts at the time its pose was set for, else the page moves on by
+        // part of a frame twice.
         let start = running == nil ? max(min(now, frameTime), now - frameLength) : settleStep
         settle = SwitcherSettle(
             spring: Motion.galleryZoomSpring, start: start,
@@ -416,8 +422,8 @@ public final class TabGalleryTransition {
         settleClock = start
         lastStep = nil
         startWatch()
-        // The display link already ran in this turn: the frame being drawn shows the springs' first step, not
-        // the finger's last place once more.
+        // The display link already ran in this turn: the frame being drawn shows the springs' first
+        // step, not the finger's last place once more.
         if frameTime > settleStep { stepSettle(to: frameTime) }
     }
 
@@ -459,25 +465,27 @@ public final class TabGalleryTransition {
 
     // MARK: The cards above the page
 
-    /// For the run, the cascade's later cards leave the scroll view for a clip view over the moving page,
-    /// at the same place on screen, and go back at the end. Each moves from beside the full-size page to
-    /// where it rests, on the zoom's spring.
+    /// For the run, the cascade's later cards leave the scroll view for a clip view over the moving
+    /// page, at the same place on screen, and go back at the end. Each moves from beside the
+    /// full-size page to where it rests, on the zoom's spring.
     private func holdLaterCards() {
         let stack = gallery.transitionHost
         guard gallery.transitionStacksCards, let cardsView = stack.superview else { return }
         let clip = PassThroughView(frame: cardsView.convert(cardsView.bounds, to: container))
-        // The clip shares the scroll view's content coordinates, so a held card keeps its center: the zoom's
-        // spring, which UIKit runs to its end even past `removeAllAnimations()`, then means the same place in
-        // either view, and nothing jumps when the card goes back.
+        // The clip shares the scroll view's content coordinates, so a held card keeps its center:
+        // the zoom's spring, which UIKit runs to its end even past `removeAllAnimations()`, then
+        // means the same place in either view, and nothing jumps when the card goes back.
         clip.bounds.origin = CGPoint(x: stack.bounds.minX - stack.frame.minX, y: stack.bounds.minY - stack.frame.minY)
         clip.clipsToBounds = true
-        // The gallery's traits (always dark, its text cap): in the page's appearance every held card resolves
-        // its colors again on the tap's turn and, in light mode, loses its hairline until it goes back.
+        // The gallery's traits (always dark, its text cap): in the page's appearance every held
+        // card resolves its colors again on the tap's turn and, in light mode, loses its hairline
+        // until it goes back.
         clip.overrideUserInterfaceStyle = gallery.transitionView.overrideUserInterfaceStyle
         clip.maximumContentSizeCategory = gallery.transitionView.maximumContentSizeCategory
         container.addSubview(clip)
         heldClip = clip
-        // The stack's zoom at the page end: where each card shows at full size, in the clip's coordinates.
+        // The stack's zoom at the page end: where each card shows at full size, in the clip's
+        // coordinates.
         let full = zoomTransform(for: stack, progress: 0)
         let stackCenter = stack.center
         let contentMid = CGPoint(x: stack.bounds.midX, y: stack.bounds.midY)
@@ -508,8 +516,9 @@ public final class TabGalleryTransition {
 
     // MARK: Signpost
 
-    /// Ends the run once the page is visibly at rest: the spring creeps over its last half point for
-    /// several hundred milliseconds more, with the live page (or the gallery's touches) waiting on it.
+    /// Ends the run once the page is visibly at rest: the spring creeps over its last half point
+    /// for several hundred milliseconds more, with the live page (or the gallery's touches) waiting
+    /// on it.
     private func watchSettle() {
         lastShown = nil
         isSettling = true
@@ -545,8 +554,8 @@ public final class TabGalleryTransition {
             endFirstFrame()
             gallery.setControlsHeld(false)
         }
-        // The link keeps ticking rather than pausing: a paused link never reaches its weak target's clean-up
-        // if the run is dropped without ending.
+        // The link keeps ticking rather than pausing: a paused link never reaches its weak target's
+        // clean-up if the run is dropped without ending.
         guard isSettling else { return }
         defer { lastShown = shown }
         guard let last = lastShown else { return }
@@ -568,7 +577,8 @@ public final class TabGalleryTransition {
         )
     }
 
-    /// The motion is visibly over: the layers stop at their model values, a jump the eye cannot see. The
+    /// The motion is visibly over: the layers stop at their model values, a jump the eye cannot
+    /// see. The
     /// spring's own completion, later, is ignored.
     private func landAtRest() {
         guard !isFinished else { return endSignpost() }
@@ -582,8 +592,8 @@ public final class TabGalleryTransition {
         max(abs(a.minX - b.minX), abs(a.minY - b.minY), abs(a.maxX - b.maxX), abs(a.maxY - b.maxY))
     }
 
-    /// A run that ends (or fades, under Reduce Motion) without the page moving ends with "none", so a
-    /// trace can leave it out; a moved end has no message, as XCTOSSignpostMetric needs.
+    /// A run that ends (or fades, under Reduce Motion) without the page moving ends with "none", so
+    /// a trace can leave it out; a moved end has no message, as XCTOSSignpostMetric needs.
     private func endFirstFrame(moved: Bool = true) {
         guard let state = firstFrameState else { return }
         firstFrameState = nil
@@ -607,8 +617,8 @@ public final class TabGalleryTransition {
         Signposts.signposter.endInterval(signpostName, signpostState)
     }
 
-    /// 0 = page, 1 = card. Under Reduce Motion `progress` is the page's opacity instead, and nothing
-    /// moves.
+    /// 0 = page, 1 = card. Under Reduce Motion `progress` is the page's opacity instead, and
+    /// nothing moves.
     private func apply(progress: CGFloat, crossfade: Bool, setsRing: Bool = true, setsControls: Bool = true, setsBackdrop: Bool = true) {
         let content = gallery.transitionContent
         if crossfade {
@@ -633,8 +643,8 @@ public final class TabGalleryTransition {
         let t = min(max(progress, 0), 1)
         // The wrapper's own lengths are drawn at its scale: divided by it, they show as given.
         wrapper.layer.cornerRadius = lerp(0, Radius.large, t) / scale
-        // Only over the last stretch, so a page on its way to full screen never reads as a tile. A spring
-        // would interpolate the width over the whole run, so `animateRing` times it then.
+        // Only over the last stretch, so a page on its way to full screen never reads as a tile. A
+        // spring would interpolate the width over the whole run, so `animateRing` times it then.
         if setsRing {
             wrapper.layer.removeAnimation(forKey: Self.ringKey)
             wrapper.layer.borderWidth = edgeWidth * max(0, (t - 0.7) / 0.3) / scale
@@ -657,15 +667,15 @@ public final class TabGalleryTransition {
             )
         }
         gallery.setTransitionShadowFade(t, for: tabID)
-        // Over the second half, after the page's bar has faded out: two sets of controls never share the
-        // bottom of the screen.
+        // Over the second half, after the page's bar has faded out: two sets of controls never
+        // share the bottom of the screen.
         if setsControls { for view in content.dropFirst() { view.alpha = min(1, max(0, (progress - 0.5) * 2)) } }
         // Titles stay out of the status bar while the cards are zoomed in or lifted.
         let zoomFade = min(1, max(0, (progress - 0.6) / 0.4))
         let liftFade = min(1, max(0, 1 + offset.y / Self.liftFadeDistance))
         gallery.setHeaderFade(zoomFade * liftFade)
-        // Over the third of the way nearest the page: no dark edge is left beside a page that has landed, and
-        // the page under never shows through for long.
+        // Over the third of the way nearest the page: no dark edge is left beside a page that has
+        // landed, and the page under never shows through for long.
         if setsBackdrop { gallery.setBackdropFade(t * 3) }
     }
 
@@ -674,9 +684,9 @@ public final class TabGalleryTransition {
     /// Lifted this far above its resting place, a card's title is gone.
     private static let liftFadeDistance: CGFloat = 60
 
-    /// The whole gallery zooms with the card: at the page end the cards are scaled up around it so that
-    /// it covers the page. Scale and position follow the same interpolation as the moving page, so the
-    /// card stays exactly beneath it.
+    /// The whole gallery zooms with the card: at the page end the cards are scaled up around it so
+    /// that it covers the page. Scale and position follow the same interpolation as the moving
+    /// page, so the card stays exactly beneath it.
     private func zoomTransform(for cards: UIView, progress: CGFloat) -> CGAffineTransform {
         guard cardFrame.width > 1, let parent = cards.superview else { return .identity }
         let full = pageFrame.width / cardFrame.width
@@ -712,12 +722,13 @@ public final class TabGalleryTransition {
         layer.add(animation, forKey: Self.ringKey)
     }
 
-    /// Puts the moving page at `frame` on screen, pinned to the top. The strip a floating bar covers
-    /// slides out of the top with the progress, so the page lands showing what the thumbnail shows.
+    /// Puts the moving page at `frame` on screen, pinned to the top. The strip a floating bar
+    /// covers slides out of the top with the progress, so the page lands showing what the thumbnail
+    /// shows.
     ///
-    /// One transform scales the wrapper and the snapshot together: springs move a transform and a frame
-    /// on frames of their own, and a snapshot scaled apart shows the wrapper's paper as a line down one
-    /// edge.
+    /// One transform scales the wrapper and the snapshot together: springs move a transform and a
+    /// frame on frames of their own, and a snapshot scaled apart shows the wrapper's paper as a
+    /// line down one edge.
     /// - Returns: the scale.
     @discardableResult
     private func setFrame(_ frame: CGRect, progress: CGFloat) -> CGFloat {
@@ -734,19 +745,20 @@ public final class TabGalleryTransition {
         pageFrame.width > 0 ? max(frame.width, 1) / pageFrame.width : 1
     }
 
-    /// Ends the run where it is heading. UIKit runs a spring given as a SwiftUI `Animation` itself, with
-    /// no Core Animation keys, and `removeAllAnimations()` leaves it heading for its old target; so
-    /// everything is stopped where it shows (`stopSpringsWhereShown`), then set to its end value.
-    /// - Parameter atRest: the run came to rest on its own, so the gallery's bar finishes its delayed
-    ///   fade.
+    /// Ends the run where it is heading. UIKit runs a spring given as a SwiftUI `Animation` itself,
+    /// with no Core Animation keys, and `removeAllAnimations()` leaves it heading for its old
+    /// target; so everything is stopped where it shows (`stopSpringsWhereShown`), then set to its
+    /// end value.
+    /// - Parameter atRest: the run came to rest on its own, so the gallery's bar finishes its
+    ///   delayed fade.
     private func complete(at end: End, atRest: Bool = false) {
         isFinished = true
         settle = nil
         wrapper.layer.removeAllAnimations()
         wrapper.removeFromSuperview()
         let heldNow = held.filter { $0.card.superview === heldClip }
-        // The gallery's bar still fading in is heading for the end value already; stopping it here would set
-        // it to full in one frame. A run cut short stops everything.
+        // The gallery's bar still fading in is heading for the end value already; stopping it here
+        // would set it to full in one frame. A run cut short stops everything.
         let content = gallery.transitionContent
         let stopped = atRest && controlsArrive && end == .gallery ? Array(content.prefix(1)) : content
         for view in stopped { view.stopSpringsWhereShown() }
@@ -783,14 +795,16 @@ public final class TabGalleryTransition {
 }
 
 extension UIView {
-    /// Stops any spring moving this view's center, transform or alpha, where it shows now. UIKit runs a
-    /// spring given as a SwiftUI `Animation` itself, so `removeAllAnimations()`,
+    /// Stops any spring moving this view's center, transform or alpha, where it shows now. UIKit
+    /// runs a spring given as a SwiftUI `Animation` itself, so `removeAllAnimations()`,
     /// `performWithoutAnimation` or a zero-duration block leave it running toward its old target; a
-    /// zero-length SwiftUI animation that changes the value replaces it. Plain sets after this are final.
+    /// zero-length SwiftUI animation that changes the value replaces it. Plain sets after this are
+    /// final.
     func stopSpringsWhereShown() {
         guard let shown = layer.presentation() else { return }
         let center = shown.position, transform = shown.affineTransform(), alpha = CGFloat(shown.opacity)
-        // This ends a Core Animation spring; a SwiftUI-driven one outlives it and is replaced below.
+        // This ends a Core Animation spring; a SwiftUI-driven one outlives it and is replaced
+        // below.
         layer.removeAllAnimations()
         guard center != self.center || transform != self.transform || abs(alpha - self.alpha) > 0.0001 else { return }
         UIView.animate(Animation.linear(duration: 0)) {

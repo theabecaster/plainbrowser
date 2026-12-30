@@ -25,15 +25,15 @@ enum SideTabMetrics {
         return CGRect(x: 0, y: 0, width: width, height: height).insetBy(dx: markInset.width, dy: markInset.height)
     }
 
-    /// How far the titles and close buttons have come in: together once there is room for a few words,
-    /// not as clipped fragments behind the edge, and gone before the rail closes over them.
+    /// How far the titles and close buttons have come in: together once there is room for a few
+    /// words, not as clipped fragments behind the edge, and gone before the rail closes over them.
     static func titleAlpha(visibleWidth: CGFloat) -> CGFloat {
         let progress = (visibleWidth - rail) / max(1, expanded - rail)
         return min(max((progress - 0.35) / 0.45, 0), 1)
     }
 
-    /// `frame`, laid out from a row's left end, placed for the writing direction. In right-to-left the
-    /// sidebar stands on the right and its rail shows the rows' right end, so each row mirrors.
+    /// `frame`, laid out from a row's left end, placed for the writing direction. In right-to-left
+    /// the sidebar stands on the right and its rail shows the rows' right end, so each row mirrors.
     static func placed(_ frame: CGRect, inRowWidth width: CGFloat, rightToLeft: Bool) -> CGRect {
         guard rightToLeft else { return frame }
         return CGRect(x: width - frame.maxX, y: frame.minY, width: frame.width, height: frame.height)
@@ -82,8 +82,8 @@ enum TabCellWords {
     private static let privateFormat = String(localized: "Private, \(slot)")
 }
 
-/// One tab in the sidebar. The cell is always as wide as the expanded sidebar; the sidebar clips it,
-/// so the rail shows the tile alone and a resize never lays a cell out again.
+/// One tab in the sidebar. The cell is always as wide as the expanded sidebar; the sidebar clips
+/// it, so the rail shows the tile alone and a resize never lays a cell out again.
 final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     static let reuseID = "SideTabCell"
 
@@ -214,8 +214,8 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
 
     // MARK: Combine (a dragged tab onto this row)
 
-    /// The tile's place and size as the left half of a split's joined icons (`SplitSideCell`), and the
-    /// dragged tab's slot beside it.
+    /// The tile's place and size as the left half of a split's joined icons (`SplitSideCell`), and
+    /// the dragged tab's slot beside it.
     static func joinedTileFrames(rowHeight: CGFloat) -> (left: CGRect, right: CGRect) {
         let side = SplitSideCell.tileSize
         let width = side * 2 + SplitIcons.joint
@@ -237,8 +237,8 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
             .scaledBy(x: scale, y: scale)
     }
 
-    /// In right-to-left the pair stands at the row's right end, still the left pane's icon first, as the
-    /// panes.
+    /// In right-to-left the pair stands at the row's right end, still the left pane's icon first,
+    /// as the panes.
     private var placedJoinedFrames: (left: CGRect, right: CGRect) {
         let frames = Self.joinedTileFrames(rowHeight: bounds.height)
         let pair = frames.left.union(frames.right)
@@ -249,7 +249,8 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     /// Where the dragged tab lands in this row when it combines, in the cell's coordinates.
     var joinSlotFrame: CGRect { placedJoinedFrames.right }
 
-    /// A dragged tab is onto this row and will combine on release: the row previews the split it becomes.
+    /// A dragged tab is onto this row and will combine on release: the row previews the split it
+    /// becomes.
     /// Under Reduce Motion it cross-fades.
     func setCombineArmed(_ armed: Bool) {
         guard armed != isCombineArmed else { return }
@@ -281,8 +282,8 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     private func applyMark() {
         switch markState {
         case .none:
-            // In the rail its tile is its shape; with titles, the row gets a plate of its own (`setVisibleWidth`
-            // fades it in).
+            // In the rail its tile is its shape; with titles, the row gets a plate of its own
+            // (`setVisibleWidth` fades it in).
             mark.backgroundColor = isPrivate ? Palette.privateTabPlate : Palette.tabPlate
             mark.layer.borderWidth = TabPlateEdge.hairline
             mark.alpha = SideTabMetrics.titleAlpha(visibleWidth: visibleWidth)
@@ -320,8 +321,8 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         closeButton.isUserInteractionEnabled = alpha > 0.5
     }
 
-    /// The row's tile, which shows in the rail too: the row is as wide as the titled sidebar, so its
-    /// middle is under the page while the rail clips it, and a touch there went to the page.
+    /// The row's tile, which shows in the rail too: the row is as wide as the titled sidebar, so
+    /// its middle is under the page while the rail clips it, and a touch there went to the page.
     override var accessibilityActivationPoint: CGPoint {
         get {
             let tile = sideRowPlaced(SideTabMetrics.tileFrame(rowHeight: bounds.height))
@@ -383,8 +384,8 @@ final class SideActionRow: UIControl {
         symbol.contentMode = .center
         symbol.tintColor = prominent ? Palette.accentOnPaper : Palette.inkSecondary
         symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: prominent ? .medium : .small)
-        // Capped, so an accessibility size never runs the glyph out of its tile (the Large Content Viewer
-        // shows it big on a long press).
+        // Capped, so an accessibility size never runs the glyph out of its tile (the Large Content
+        // Viewer shows it big on a long press).
         symbol.maximumContentSizeCategory = .extraExtraExtraLarge
         tile.addSubview(symbol)
         label.font = UIFont.preferredFont(forTextStyle: .subheadline)

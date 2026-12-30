@@ -10,7 +10,8 @@ import SwiftUI
 /// Brand/tools/gen_icon.py computes the same stops for the app icons.
 ///
 /// A real low sun, not a glossy ball: a warm disc with no off-centre hot spot, deeper and redder
-/// toward its rim, a soft coral corona, and a wide, low haze along the horizon. Two radial gradients:
+/// toward its rim, a soft coral corona, and a wide, low haze along the horizon. Two radial
+/// gradients:
 /// the disc with its corona, and the haze.
 public nonisolated enum SunArt {
     /// An sRGB color, so the recipe runs off the main thread and outside UIKit.
@@ -31,8 +32,8 @@ public nonisolated enum SunArt {
 
         /// `color` in sRGB (black if it cannot be converted).
         public init(_ color: CGColor) {
-            // A `UIColor` made of red, green and blue is in sRGB already. The first conversion of a process takes
-            // 4 ms, before the first frame.
+            // A `UIColor` made of red, green and blue is in sRGB already. The first conversion of a
+            // process takes 4 ms, before the first frame.
             let name = color.colorSpace?.name
             if name == CGColorSpace.sRGB || name == CGColorSpace.extendedSRGB, let c = color.components, c.count == 4,
                c.allSatisfy({ (0...1).contains($0) }) {
@@ -65,8 +66,8 @@ public nonisolated enum SunArt {
         public var color: RGBA
     }
 
-    /// The sun's three colors: its core, its body and its rim. `glow` scales the corona and the haze (1
-    /// for a dawn).
+    /// The sun's three colors: its core, its body and its rim. `glow` scales the corona and the
+    /// haze (1 for a dawn).
     public struct Colors: Equatable, Sendable {
         public var core, middle, edge: RGBA
         public var glow: CGFloat
@@ -78,7 +79,8 @@ public nonisolated enum SunArt {
             self.glow = glow
         }
 
-        /// From the first three of `colors` (core, middle, edge); two colors use their mix as the middle.
+        /// From the first three of `colors` (core, middle, edge); two colors use their mix as the
+        /// middle.
         public init(_ colors: [CGColor], glow: CGFloat = 1) {
             let c = colors.map(RGBA.init)
             let core = c.first ?? RGBA(hex: 0xFFF8E8), edge = c.last ?? RGBA(hex: 0xFF5A4C)
@@ -160,7 +162,8 @@ public nonisolated enum SunArt {
 
 #if canImport(QuartzCore)
 public extension CAGradientLayer {
-    /// Paints this layer with one of `SunArt`'s gradients, filling its bounds (`sunRect` or `hazeRect`).
+    /// Paints this layer with one of `SunArt`'s gradients, filling its bounds (`sunRect` or
+    /// `hazeRect`).
     nonisolated func paint(_ stops: [SunArt.Stop]) {
         type = .radial
         startPoint = CGPoint(x: 0.5, y: 0.5)

@@ -3,7 +3,8 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// Drag a card to a new place: long-press it (its menu opens), then move. The gallery scrolls on its
+/// Drag a card to a new place: long-press it (its menu opens), then move. The gallery scrolls on
+/// its
 /// own near the edges.
 extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteractionDelegate {
     private func dragCard(_ interaction: UIDragInteraction) -> (UUID, TabCardView)? {
@@ -12,8 +13,8 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 
     public func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
-        // A split card drags as one, by either half: the drag carries its left half, and its right half rides
-        // along.
+        // A split card drags as one, by either half: the drag carries its left half, and its right
+        // half rides along.
         guard let (id, _) = dragCard(interaction), let lead = reorderGroup(id).first, let item = tabItem(lead) else { return [] }
         let provider = item.url.map { NSItemProvider(object: $0 as NSURL) } ?? NSItemProvider()
         let dragItem = UIDragItem(itemProvider: provider)
@@ -129,7 +130,8 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
 
     // MARK: Moving cards out of the way
 
-    /// The card whose uncovered part is under the finger in the cascade, the nearest card in the grid.
+    /// The card whose uncovered part is under the finger in the cascade, the nearest card in the
+    /// grid.
     func slot(at location: CGPoint) -> Int? {
         let count = slotCount
         guard count > 0, metrics.width > 0 else { return nil }
@@ -157,7 +159,8 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
 
     private func moveReorder(toward location: CGPoint) {
         guard let current = reorder, let slot = slot(at: location) else { return }
-        // The slot is a card's place: a tab lands before a split's left half, never between its halves.
+        // The slot is a card's place: a tab lands before a split's left half, never between its
+        // halves.
         let carried = reorderGroup(current.id)
         let others = order.filter { !carried.contains($0) }
         let otherSlots = slotMap(others)

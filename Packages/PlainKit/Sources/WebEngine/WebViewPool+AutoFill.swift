@@ -230,7 +230,8 @@ extension WebViewPool {
             guard let key = body["key"] as? String, key.utf16.count <= 16, let reports = body["fields"] as? [[String: Any]],
                   reports.count <= FixedChoices.autoFillFieldsRead else { return }
             let fields = reports.enumerated().compactMap { AutoFillField(report: $1, index: $0) }
-            // A field the engine can't read: the snapshot's numbers would no longer be the script's.
+            // A field the engine can't read: the snapshot's numbers would no longer be the
+            // script's.
             guard fields.count == reports.count else { return }
             let isFocus = kind == "focus"
             let focused = body["focused"] as? Int ?? -1

@@ -17,22 +17,22 @@ public nonisolated enum PaperTexture {
         case day, night, coal
     }
 
-    /// The tile's side in pixels: wide enough that the eye finds no repeat, small enough that a tile is
-    /// 256 KB.
+    /// The tile's side in pixels: wide enough that the eye finds no repeat, small enough that a
+    /// tile is 256 KB.
     public static let side = 256
 
     /// The recipe for one sheet. Amplitudes are in 8-bit levels of the base color.
     struct Recipe {
-        /// The flat color under the texture. Equal to `Palette.background` for this appearance, so the
-        /// surface averages to the launch screen's color.
+        /// The flat color under the texture. Equal to `Palette.background` for this appearance, so
+        /// the surface averages to the launch screen's color.
         var base: (r: Double, g: Double, b: Double)
         /// How much each channel moves per level.
         var channel: (r: Double, g: Double, b: Double)
         /// Standard deviation of the formation and the tooth, in levels.
         var formation: Double
         var tooth: Double
-        /// Fibres per tile (a square number, so the jittered grid they start on is full) and their strength
-        /// range in levels. Negative darkens.
+        /// Fibres per tile (a square number, so the jittered grid they start on is full) and their
+        /// strength range in levels. Negative darkens.
         var fibres: Int
         var fibreStrength: ClosedRange<Double>
         /// The share of fibres that go the other way (lighter on day paper, darker at night).
@@ -46,8 +46,8 @@ public nonisolated enum PaperTexture {
             base: (10, 33, 51), channel: (0.75, 0.9, 1.0),
             formation: 0.28, tooth: 1.1, fibres: 529, fibreStrength: 1.98 ... 4.25, fibreContrary: 0.25
         )
-        /// `Palette.coal`. Stronger than night paper, since a step is seen less on black; more strands of
-        /// nearly one strength, since a bright one is found again one tile over.
+        /// `Palette.coal`. Stronger than night paper, since a step is seen less on black; more
+        /// strands of nearly one strength, since a bright one is found again one tile over.
         static let coal = Recipe(
             base: (18, 18, 18), channel: (1, 1, 1),
             formation: 0.2, tooth: 1.7, fibres: 676, fibreStrength: 3.2 ... 5.2, fibreContrary: 0.2
@@ -62,8 +62,8 @@ public nonisolated enum PaperTexture {
         }
     }
 
-    /// The tile, opaque RGB, `side` × `side` pixels. Call it off the main thread. `inFile`: its bytes lie
-    /// in a nameless file (`StartReliefArt.onDisk`), outside Plain's memory.
+    /// The tile, opaque RGB, `side` × `side` pixels. Call it off the main thread. `inFile`: its
+    /// bytes lie in a nameless file (`StartReliefArt.onDisk`), outside Plain's memory.
     public static func makeImage(_ sheet: Sheet, dyed base: (r: Double, g: Double, b: Double)? = nil, inFile: Bool = false) -> CGImage? {
         let bytes = pixels(sheet, dyed: base)
         guard let provider = (inFile ? StartReliefArt.onDisk(bytes) : nil) ?? CGDataProvider(data: Data(bytes) as CFData) else { return nil }
@@ -75,7 +75,8 @@ public nonisolated enum PaperTexture {
         )
     }
 
-    /// The tile's pixels, RGBX, row by row. `dyed`: the same paper on another colour (8-bit levels).
+    /// The tile's pixels, RGBX, row by row. `dyed`: the same paper on another colour (8-bit
+    /// levels).
     public static func pixels(_ sheet: Sheet, dyed base: (r: Double, g: Double, b: Double)? = nil) -> [UInt8] {
         var recipe = Recipe.of(sheet)
         if let base { recipe.base = base }
@@ -149,8 +150,8 @@ public nonisolated enum PaperTexture {
     private static func fibreField(_ recipe: Recipe, _ random: inout SplitMix) -> [Double] {
         let n = side
         var field = [Double](repeating: 0, count: n * n)
-        // A jittered grid, not random starts: even spacing leaves no cluster for the eye to find again one
-        // tile over.
+        // A jittered grid, not random starts: even spacing leaves no cluster for the eye to find
+        // again one tile over.
         let grid = Int(Double(recipe.fibres).squareRoot().rounded(.up))
         let cell = Double(n) / Double(grid)
         for index in 0 ..< recipe.fibres {
@@ -174,9 +175,9 @@ public nonisolated enum PaperTexture {
                 travelled += 0.5
             }
         }
-        // A high pass: where strands gather, the field has a soft cloud that repeats with the tile and shows
-        // as a grid of faint blotches. It also centers the field, so the sheet still averages to the base
-        // color.
+        // A high pass: where strands gather, the field has a soft cloud that repeats with the tile
+        // and shows as a grid of faint blotches. It also centers the field, so the sheet still
+        // averages to the base color.
         let cloud = boxBlur(boxBlur(field, radius: 12), radius: 12)
         return zip(field, cloud).map { $0 - $1 }
     }

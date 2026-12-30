@@ -9,8 +9,8 @@ import UIKit
 /// XCUITest's typing reaches a simulator as hardware key events, so every `typeText` attaches a
 /// hardware keyboard and detaches it again. When the detach lands inside the software keyboard's
 /// minimize, its animation state is freed with a start that never stopped, and XCUITest waits 60 s
-/// before every later step (docs/decisions.md, "UI test idle stalls"). No simulator setting turns the
-/// minimize off, so UIKit's private questions answer NO here, on its own class and on the
+/// before every later step (docs/decisions.md, "UI test idle stalls"). No simulator setting turns
+/// the minimize off, so UIKit's private questions answer NO here, on its own class and on the
 /// accessibility one XCUITest loads later.
 @MainActor
 enum TestKeyboard {
@@ -26,8 +26,8 @@ enum TestKeyboard {
     static func keepSoftwareKeyboardIfTesting() {
         guard TestIsolation.isActive, observers.isEmpty else { return }
         patch()
-        // Accessibility installs its own version of the method once its bundle loads, after launch: put ours
-        // back whenever a keyboard is about to show or the app becomes active.
+        // Accessibility installs its own version of the method once its bundle loads, after launch:
+        // put ours back whenever a keyboard is about to show or the app becomes active.
         for name in [UIResponder.keyboardWillShowNotification, UIApplication.didBecomeActiveNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { patch() }

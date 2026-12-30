@@ -78,8 +78,8 @@ enum CountdownActivityProbe {
         }
     }
 
-    /// Under the app's record lock. A file that exists and cannot be read is left alone (false), so a
-    /// real card's record is never lost.
+    /// Under the app's record lock. A file that exists and cannot be read is left alone (false), so
+    /// a real card's record is never lost.
     private static func updateRecords(_ file: URL, _ change: (inout [String: CountdownActivityRecord]) -> Void) -> Bool {
         guard let lockURL = SystemCountdownRecordStore.defaultLockURL(for: file) else { return false }
         try? FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -117,8 +117,8 @@ enum CountdownActivityProbe {
         return arguments[index + 1]
     }
 
-    /// Ends any probe card, then starts cards in one look, each with an App Group record so it draws as a
-    /// real one does.
+    /// Ends any probe card, then starts cards in one look, each with an App Group record so it
+    /// draws as a real one does.
     private static func runShow(style requested: String) async -> String {
         _ = await runEnd()
         // Answers left from an earlier run would make `answers` pass without a tap.
@@ -134,7 +134,8 @@ enum CountdownActivityProbe {
         if parts.count == 2, let folder = AppGroup.realContainerURLForProbe {
             let file = folder.appending(path: CountdownCardIconFile.name)
             let backup = folder.appending(path: CountdownCardIconFile.name + ".probe")
-            // The word that was there is kept once, for `end`; without a kept copy the probe changes nothing.
+            // The word that was there is kept once, for `end`; without a kept copy the probe
+            // changes nothing.
             var kept: Bool
             switch probeRead(backup) {
             case .data: kept = true
@@ -185,16 +186,16 @@ enum CountdownActivityProbe {
         // The first countdown this account can answer: its headline says who started it.
         case "first": [Card(label: "Rocket League at 9", short: nil, sender: "Ana", mine: false, going: [], answer: nil, seconds: 18 * 60 + 42, zero: false)]
         case "now": [Card(label: "I'm on", short: nil, sender: "Ana", mine: false, going: [], answer: "late", seconds: 1, zero: true)]
-        // Just above a digit boundary, so it ticks across it: the digits must stay whole at the island's
-        // trailing edge.
+        // Just above a digit boundary, so it ticks across it: the digits must stay whole at the
+        // island's trailing edge.
         case "tenmin": [Card(label: "On in 10", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 10 * 60 + 8, zero: false, photo: 0.58)]
         case "hour": [Card(label: "On in an hour", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 3600 + 8, zero: false, photo: 0.58)]
         case "hundredmin": [Card(label: "Later", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 100 * 60 + 8, zero: false, photo: 0.58)]
         case "two": [answer, mine]
         default: [answer]
         }
-        // The widget extension reads the group's real folder: the probe adds its own records there and never
-        // replaces a real one.
+        // The widget extension reads the group's real folder: the probe adds its own records there
+        // and never replaces a real one.
         guard let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") else {
             return "phase=show style=\(style) error=noAppGroup done"
         }
@@ -229,7 +230,8 @@ enum CountdownActivityProbe {
                 accountTag: accountTag, goingNames: card.words ? card.going : [], isMine: card.mine, shortLabel: card.words ? card.short : nil,
                 face: face
             )
-            // Only the probe's own entry changes, so a real card's record is never lost or brought back.
+            // Only the probe's own entry changes, so a real card's record is never lost or brought
+            // back.
             guard updateRecords(file, { $0[key] = record }) else { return "phase=show style=\(style) error=recordWrite done" }
             let stamp = Int64(ceil(now)) + 60
             let request = CountdownActivityStartRequest(
@@ -252,8 +254,9 @@ enum CountdownActivityProbe {
         AppGroup.realContainerURLForProbe?.appending(path: "countdown-probe-answers.txt")
     }
 
-    /// How a probe card's answers are taken: "<seconds>:<taken|refused>". A file, because the card's
-    /// button may run in a process launched without the probe's arguments. Absent: taken at once.
+    /// How a probe card's answers are taken: "<seconds>:<taken|refused>". A file, because the
+    /// card's button may run in a process launched without the probe's arguments. Absent: taken at
+    /// once.
     private static var answerModeFile: URL? {
         AppGroup.realContainerURLForProbe?.appending(path: "countdown-probe-answer-mode.txt")
     }

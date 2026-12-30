@@ -1,8 +1,8 @@
 #if canImport(UIKit)
 import UIKit
 
-/// The brand's art colors (Brand/identity.md). Only the mark and the intro use these; the rest of the
-/// app takes its colors from `Palette`.
+/// The brand's art colors (Brand/identity.md). Only the mark and the intro use these; the rest of
+/// the app takes its colors from `Palette`.
 public enum BrandArt {
     // MARK: The mark (the icon's Dawn colorway)
 

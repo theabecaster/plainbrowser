@@ -14,7 +14,8 @@ enum HapticOutputReport: Sendable, Equatable {
     case stopped(Int)
 }
 
-/// The Taptic Engine, or a recorder (tests, the simulator). Made and used only on the player's queue.
+/// The Taptic Engine, or a recorder (tests, the simulator). Made and used only on the player's
+/// queue.
 protocol HapticOutput: AnyObject {
     func startEngine(generation: Int, report: @escaping @Sendable (HapticOutputReport) -> Void)
     /// Starts the pattern at its time and stops the one before it at the same instant.
@@ -146,11 +147,11 @@ final class CoreHapticsOutput: HapticOutput {
     private let log: (@Sendable (String) -> Void)?
     private var engine: CHHapticEngine?
     private var player: (any CHHapticAdvancedPatternPlayer)?
-    /// Replaced patterns that play on until their stop time (the engine's clock): still muted and stopped
-    /// with the rest.
+    /// Replaced patterns that play on until their stop time (the engine's clock): still muted and
+    /// stopped with the rest.
     private var retiring: [(player: any CHHapticAdvancedPatternPlayer, until: Double)] = []
-    /// After a late swap (the engine's clock): no new touch before this, because the old pattern played
-    /// past the planned swap.
+    /// After a late swap (the engine's clock): no new touch before this, because the old pattern
+    /// played past the planned swap.
     private var clearUntil = -Double.infinity
     private var muted = false
 
@@ -209,12 +210,12 @@ final class CoreHapticsOutput: HapticOutput {
             // A late swap a moment ago still keeps its room.
             var pattern = HapticPattern(touches: segment.pattern.touches.filter { start + $0.time >= clearUntil }, level: segment.pattern.level)
             var new = try pattern.touches.isEmpty ? nil : engine.makeAdvancedPlayer(with: pattern.coreHapticsPattern())
-            // Read just before it is submitted. If its moment has passed, what is late is dropped and the rest
-            // keeps its time.
+            // Read just before it is submitted. If its moment has passed, what is late is dropped
+            // and the rest keeps its time.
             let late = engine.currentTime - start
             if late > 0 {
-                // The old pattern played on past the planned swap, and its last touches are not in the rules'
-                // history.
+                // The old pattern played on past the planned swap, and its last touches are not in
+                // the rules' history.
                 clearUntil = start + late + FixedChoices.introHapticsMaxContinuous
                 pattern = HapticPattern(touches: pattern.touches.filter { start + $0.time >= clearUntil }, level: pattern.level).dropping(before: late)
                 start += late

@@ -1,9 +1,9 @@
 import ShellUI
 import UIKit
 
-/// Runs a tab switch's waiting key hand-off before a hardware key is dispatched (`KeyHandoff`). UIKit
-/// fixes a key's responder as the application dispatches it: in a window's `sendEvent` the key could
-/// reach the page the switch took off screen.
+/// Runs a tab switch's waiting key hand-off before a hardware key is dispatched (`KeyHandoff`).
+/// UIKit fixes a key's responder as the application dispatches it: in a window's `sendEvent` the
+/// key could reach the page the switch took off screen.
 final class PlainApplication: UIApplication {
     override func sendEvent(_ event: UIEvent) {
         if event.type == .presses || event is UIPressesEvent { KeyHandoff.settleBeforeKey() }

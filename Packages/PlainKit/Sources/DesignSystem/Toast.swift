@@ -32,8 +32,8 @@ public struct Toast {
     /// The message; empty where the button says it all (the switcher's "Reopen Tab").
     public var text: String
     /// The thing `text` names ("notes.zip" in "notes.zip downloaded"): a line of its own where the
-    /// sentence takes more than one. `text` is one localized sentence, so a language puts the name where
-    /// its grammar wants it.
+    /// sentence takes more than one. `text` is one localized sentence, so a language puts the name
+    /// where its grammar wants it.
     public var name: String?
     /// Said in place of `text` where that takes more than two lines.
     public var shorter: String?
@@ -75,15 +75,15 @@ public struct Toast {
         self.action = action
     }
 
-    /// A sentence that also stands in running text, as a toast says it: one sentence has no full stop,
-    /// two keep theirs. For fixed wording, not for a line that may end with a name.
+    /// A sentence that also stands in running text, as a toast says it: one sentence has no full
+    /// stop, two keep theirs. For fixed wording, not for a line that may end with a name.
     public static func line(_ sentence: String) -> String {
         guard sentence.hasSuffix("."), !sentence.dropLast().contains(where: { ".?!".contains($0) }) else { return sentence }
         return String(sentence.dropLast())
     }
 
-    /// The lines of `sentence` in `room`: whole where it fits on one; else the words before `name`, the
-    /// name, cut in its middle to fit, and the words after it.
+    /// The lines of `sentence` in `room`: whole where it fits on one; else the words before `name`,
+    /// the name, cut in its middle to fit, and the words after it.
     static func lines(name: String, sentence: String, room: CGFloat, width: (String) -> CGFloat) -> [String] {
         guard room > 0, width(sentence) > room, let range = sentence.range(of: name) else { return [sentence] }
         let before = sentence[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
@@ -136,8 +136,8 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     private var isPrivate = false
 
     public var willShow: (() -> Void)?
-    /// Runs as a toast starts to show and once it is gone, so the host ties the place to the keyboard
-    /// only meanwhile.
+    /// Runs as a toast starts to show and once it is gone, so the host ties the place to the
+    /// keyboard only meanwhile.
     public var placementChanged: (() -> Void)?
     /// Runs once a toast is gone and its place is free (not after `hide`): what waits may come.
     public var didLeave: (() -> Void)?
@@ -283,8 +283,8 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         present(toast, animated: animated)
     }
 
-    /// Until when a toast, or a message's card at the top, is felt and heard. They may show together, but
-    /// the later one waits for this with its haptic and its announcement.
+    /// Until when a toast, or a message's card at the top, is felt and heard. They may show
+    /// together, but the later one waits for this with its haptic and its announcement.
     public static var speaksUntil = ContinuousClock.now
 
     public static func speech(of text: String) -> Duration {
@@ -495,8 +495,8 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: Touches
 
-    /// Only the paper. As it leaves it still holds its place, so a tap meant for it never lands on the
-    /// page.
+    /// Only the paper. As it leaves it still holds its place, so a tap meant for it never lands on
+    /// the page.
     public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         switch phase {
         case .hidden: false

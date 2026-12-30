@@ -7,8 +7,8 @@ public enum UnreadMark {
     public static let color = UIColor.systemRed
 }
 
-/// A red dot on a glyph: something unread behind it. It takes no touches and no VoiceOver focus: the
-/// control it sits on says the count in words.
+/// A red dot on a glyph: something unread behind it. It takes no touches and no VoiceOver focus:
+/// the control it sits on says the count in words.
 public final class UnreadDot: UIView {
     public init(diameter: CGFloat) {
         super.init(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
@@ -52,8 +52,8 @@ public final class UnreadDot: UIView {
 
 /// A count, as an app icon's badge: digits on a circle, a capsule from two digits on.
 ///
-/// The digits are drawn as shapes: a label centers the line's box, not the ink, and text is moved to
-/// a whole pixel as it is drawn.
+/// The digits are drawn as shapes: a label centers the line's box, not the ink, and text is moved
+/// to a whole pixel as it is drawn.
 public final class UnreadCountBadge: UIView {
     private var digits: CGPath?
     private var size = CGSize.zero

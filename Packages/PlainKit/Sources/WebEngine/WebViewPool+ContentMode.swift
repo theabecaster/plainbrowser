@@ -141,7 +141,8 @@ final class ContentModeSwitch: NSObject {
     private(set) var userScrolled = false
     private weak var watchedPan: UIPanGestureRecognizer?
 
-    /// A finger on the uncovered page means the user moved on, and the late restore must not yank it.
+    /// A finger on the uncovered page means the user moved on, and the late restore must not yank
+    /// it.
     func watchUserScrolling(_ scrollView: UIScrollView) {
         isUncovered = true
         scrollView.panGestureRecognizer.addTarget(self, action: #selector(userPanned))
@@ -251,7 +252,8 @@ extension WebViewPool {
         }
     }
 
-    /// `mayHold`: false while frameless puts the page back itself: one change of size has one keeper.
+    /// `mayHold`: false while frameless puts the page back itself: one change of size has one
+    /// keeper.
     private func readPlace(of slot: Slot, mayHold: Bool) {
         let webView = slot.webView
         guard let url = webView.url, url.scheme == "http" || url.scheme == "https", !webView.isLoading else { return }

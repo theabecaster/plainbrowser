@@ -19,8 +19,8 @@ public final class ChromeScrim: UIView {
 
     /// Drawn this far inside the glass edge, so the softening stays under the glass's own rim.
     private let inset: CGFloat
-    /// The inner screen's top band turns this ground off (`setScrimShown`), so the lighter glass shows
-    /// its refraction there.
+    /// The inner screen's top band turns this ground off (`setScrimShown`), so the lighter glass
+    /// shows its refraction there.
     private let opacity: (light: CGFloat, dark: CGFloat)
 
     /// - Parameters:

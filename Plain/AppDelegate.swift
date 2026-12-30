@@ -12,20 +12,21 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         SceneState.destroyTestSessions()
         // A notification can launch Plain.
         MessagesLaunchReceiver.install { AppServices.shared.startMessages() }
-        // The entry points show from the first frame; the service is made after it (`startMessages`).
+        // The entry points show from the first frame; the service is made after it
+        // (`startMessages`).
         MessagesEntry.isOffered = true
         MessagesEntry.makeService = { _ = AppServices.shared.startMessages() }
         MessagesBackgroundRefresh.register()
-        // A countdown card's button can launch Plain in the background: its intent starts Messages if nothing
-        // has.
+        // A countdown card's button can launch Plain in the background: its intent starts Messages
+        // if nothing has.
         CountdownActivityActions.answer = { key, answer, accountTag in
             await CountdownActivities.answer(key: key, raw: answer, accountTag: accountTag)
         }
         CountdownActivityActions.tappedDuringWait = { key, accountTag in
             await CountdownActivities.tappedDuringWait(key: key, accountTag: accountTag)
         }
-        // Woken in the background with a countdown card up (its push-to-start): Messages starts now,
-        // so the card gets its words and photo while Plain stays closed.
+        // Woken in the background with a countdown card up (its push-to-start): Messages starts
+        // now, so the card gets its words and photo while Plain stays closed.
         if application.applicationState == .background, !TestIsolation.isActive {
             CountdownActivities.startMessagesForACard { _ = AppServices.shared.startMessages() }
         }
@@ -47,8 +48,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         UISceneConfiguration(name: "Default", sessionRole: connectingSceneSession.role)
     }
 
-    /// The token for Messages' pushes. A failure needs nothing: messages still arrive over the event
-    /// stream while Plain is open, and the next launch asks again.
+    /// The token for Messages' pushes. A failure needs nothing: messages still arrive over the
+    /// event stream while Plain is open, and the next launch asks again.
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         MessagesNotifications.didRegister(token: deviceToken)
     }

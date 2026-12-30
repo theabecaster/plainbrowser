@@ -7,9 +7,9 @@ import UIKit
 import CoreHaptics
 #endif
 
-/// The intro's music, felt: haptics made from the soundtrack's own notes. It follows the soundtrack's
-/// clock and its answer (`IntroSound`), so the music button turns both off and on together, and it
-/// steps aside for Plain's UI haptics.
+/// The intro's music, felt: haptics made from the soundtrack's own notes. It follows the
+/// soundtrack's clock and its answer (`IntroSound`), so the music button turns both off and on
+/// together, and it steps aside for Plain's UI haptics.
 ///
 /// This is only the main actor's face of it; everything felt happens off the main thread
 /// (`HapticCompanionPlayer`). A screen calls `begin` beside `Soundtrack.begin` and `end` beside
@@ -18,8 +18,8 @@ import CoreHaptics
 public final class HapticCompanion {
     public static let shared = HapticCompanion(mode: launchMode(arguments: ProcessInfo.processInfo.arguments), soundtrack: .shared, backend: nil)
 
-    /// Off, running with a recorder instead of an engine (UI tests), on, or on with a log of every engine
-    /// call.
+    /// Off, running with a recorder instead of an engine (UI tests), on, or on with a log of every
+    /// engine call.
     public enum Mode: Sendable, Equatable { case off, fake, live, liveLog }
 
     /// What the recorder or the engine did, one line each (`fake` and `liveLog` only).
@@ -53,8 +53,8 @@ public final class HapticCompanion {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
-    /// Off in isolated test runs, unless `-PlainIntroHaptics fake` asks for a recorder in place of the
-    /// engine, or `-PlainIntroHaptics live-log` for the real engine with a log.
+    /// Off in isolated test runs, unless `-PlainIntroHaptics fake` asks for a recorder in place of
+    /// the engine, or `-PlainIntroHaptics live-log` for the real engine with a log.
     public nonisolated static func launchMode(arguments: [String]) -> Mode {
         guard FixedChoices.introHapticsEnabled else { return .off }
         guard TestIsolation.mode(for: arguments) != .off else { return .live }
@@ -68,8 +68,8 @@ public final class HapticCompanion {
 
     // MARK: A run of music
 
-    /// Finds out, off the main thread, whether this device can play. Call it once the first frame is on
-    /// screen.
+    /// Finds out, off the main thread, whether this device can play. Call it once the first frame
+    /// is on screen.
     public func prepare() {
         send(.prepare)
     }
@@ -88,8 +88,8 @@ public final class HapticCompanion {
 
     /// Call it beside `SoundtrackRun.end`, with the same ending. What plays stops at once; after a
     /// resolve one pluck lands on the ending's chord, which `.cut` retires too.
-    /// - Parameter run: the token `begin` gave. An older run's end does nothing. nil: whatever run there
-    ///   is.
+    /// - Parameter run: the token `begin` gave. An older run's end does nothing. nil: whatever run
+    ///   there is.
     public func end(_ ending: SoundtrackEnding, run token: Int? = nil) {
         if let token, token != run { return }
         messages?.yield(.event(.end(ending)))
@@ -100,8 +100,8 @@ public final class HapticCompanion {
         observers = []
     }
 
-    /// The music is quiet for a moment, so the UI haptic is felt alone. The UI haptic is never delayed
-    /// for it.
+    /// The music is quiet for a moment, so the UI haptic is felt alone. The UI haptic is never
+    /// delayed for it.
     public func uiHapticPlayed() {
         messages?.yield(.event(.uiHaptic(at: HostClock.seconds(forTicks: HostClock.now))))
     }
@@ -163,8 +163,9 @@ public final class HapticCompanion {
         return continuation
     }
 
-    /// The keyboard plays its own key haptics, which Plain cannot observe: quiet while it is up. Only
-    /// during the run: the keyboard that rises as the intro ends must not swallow the ending's pluck.
+    /// The keyboard plays its own key haptics, which Plain cannot observe: quiet while it is up.
+    /// Only during the run: the keyboard that rises as the intro ends must not swallow the ending's
+    /// pluck.
     private func observeKeyboard() {
         #if canImport(UIKit)
         guard observers.isEmpty else { return }

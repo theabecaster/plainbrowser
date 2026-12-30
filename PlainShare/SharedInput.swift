@@ -34,7 +34,8 @@ enum SharedInput {
             content.url = url
             content.text = nil
         }
-        // Text the host gives with a link is its title or a copy of the address, not the user's note.
+        // Text the host gives with a link is its title or a copy of the address, not the user's
+        // note.
         if content.url != nil {
             if content.title == nil, let text = content.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
                text != content.url?.absoluteString, !text.contains("://") {
@@ -55,8 +56,8 @@ enum SharedInput {
 
     /// Nil when it is too large to read here or no image.
     private static func picture(_ provider: NSItemProvider) async -> Data? {
-        // As a file, decoded on the provider's own queue (it is gone when the handler returns), so the whole
-        // picture is never in the extension's memory.
+        // As a file, decoded on the provider's own queue (it is gone when the handler returns), so
+        // the whole picture is never in the extension's memory.
         await withCheckedContinuation { done in
             _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { file, _ in
                 done.resume(returning: file.flatMap {

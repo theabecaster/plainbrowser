@@ -6,7 +6,8 @@ extension Signposts {
     public static let messagesReactionsCard: StaticString = "messages.reactions.card"
     /// From the tap on the reactions to the card's first frame, its people read (interval).
     public static let messagesReactionsOpen: StaticString = "messages.reactions.open"
-    /// A filter of the reactions' card was picked: All or one emoji (event, with the count it shows).
+    /// A filter of the reactions' card was picked: All or one emoji (event, with the count it
+    /// shows).
     public static let messagesReactionsFilter: StaticString = "messages.reactions.filter"
     /// From a tap on the quick reactions' emoji button to the emoji keyboard on screen (interval).
     public static let messagesReactPicker: StaticString = "messages.react.picker"

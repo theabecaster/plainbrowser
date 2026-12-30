@@ -25,8 +25,8 @@ public enum MainThreadQuiet {
             + Double(afterTouch.components.attoseconds) / 1e18
     }
 
-    /// Returns once `isQuiet(afterTouch:)`, or after `longest` at most, so the work never waits forever
-    /// on an unreleased hold or on endless scrolling.
+    /// Returns once `isQuiet(afterTouch:)`, or after `longest` at most, so the work never waits
+    /// forever on an unreleased hold or on endless scrolling.
     public static func wait(afterTouch: Duration, longest: Duration) async {
         let deadline = ContinuousClock.now + longest
         while !isQuiet(afterTouch: afterTouch), ContinuousClock.now < deadline {

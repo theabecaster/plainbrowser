@@ -28,8 +28,8 @@ extension Signposts {
     public static let messagesGalleryAction: StaticString = "messages.gallery.action"
     /// Show in Chat (event).
     public static let messagesGalleryShowInChat: StaticString = "messages.gallery.showInChat"
-    /// Interval: an action on an item held at the gate (a tap during a read again), to when it runs or is
-    /// refused: the wait the user feels.
+    /// Interval: an action on an item held at the gate (a tap during a read again), to when it runs
+    /// or is refused: the wait the user feels.
     public static let messagesGalleryGateHold: StaticString = "messages.gallery.gateHold"
     /// Interval: a read again landing, on the main thread: the visit told, the list worked out and
     /// applied. Past one frame it drops a scroll frame.

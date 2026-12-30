@@ -45,7 +45,8 @@ final class LayeredHiddenItemsStore: HiddenItemsStore {
     }
 }
 
-/// How picking looks and moves, from the shell's design values: the engine doesn't see DesignSystem.
+/// How picking looks and moves, from the shell's design values: the engine doesn't see
+/// DesignSystem.
 public struct HiddenItemsLook: Sendable {
     public var accent: UIColor
     /// Seconds.

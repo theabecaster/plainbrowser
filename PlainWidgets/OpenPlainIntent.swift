@@ -1,8 +1,8 @@
 import AppIntents
 import PlainShared
 
-// Compiled into both the app and the widget extension (project.yml): a control's action opens the app
-// only when its intent belongs to both targets.
+// Compiled into both the app and the widget extension (project.yml): a control's action opens the
+// app only when its intent belongs to both targets.
 
 nonisolated enum PlainScreen: String, AppEnum {
     case search

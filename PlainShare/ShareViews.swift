@@ -285,8 +285,8 @@ final class TargetCell: UICollectionViewCell {
         traits()
     }
 
-    /// While a send is in flight or waits for a choice the picks are fixed: VoiceOver says the face is
-    /// dimmed, and still who it is and whether it was picked.
+    /// While a send is in flight or waits for a choice the picks are fixed: VoiceOver says the face
+    /// is dimmed, and still who it is and whether it was picked.
     func setLocked(_ locked: Bool) {
         self.locked = locked
         traits()

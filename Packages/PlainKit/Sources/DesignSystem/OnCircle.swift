@@ -50,8 +50,8 @@ public final class OnCircle: UIView {
             onGlyph.preferredSymbolConfiguration = symbolConfiguration
         }
     }
-    /// The filled glyph's size in the disc against the outline's: under 1 for a wide glyph that would
-    /// come too close to the edge.
+    /// The filled glyph's size in the disc against the outline's: under 1 for a wide glyph that
+    /// would come too close to the edge.
     public var onScale: CGFloat = 1 { didSet { if onScale != oldValue { stand() } } }
     /// Moves the filled glyph onto an outline the button draws, where their boxes differ.
     public var glyphOffset: CGFloat = 0 { didSet { if glyphOffset != oldValue { setNeedsLayout() } } }
@@ -94,8 +94,8 @@ public final class OnCircle: UIView {
 
     @objc private func motionSettingChanged() { settle() }
 
-    /// The system's bar takes its items out and puts them back when it ranks them again, and a layer out
-    /// of a window loses its animations: the turn goes on from where it was.
+    /// The system's bar takes its items out and puts them back when it ranks them again, and a
+    /// layer out of a window loses its animations: the turn goes on from where it was.
     public override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil, let turning, CACurrentMediaTime() < turning.began + turning.lasts else { return }
@@ -188,8 +188,8 @@ public final class OnCircle: UIView {
         feeling?.cancel()
         pendingHaptic = nil
         let moves = animated && window != nil && UIView.areAnimationsEnabled
-        // One transaction for where the turn ends and the way there: `stand`'s own would go to the screen at
-        // once and show the outline for a frame or two.
+        // One transaction for where the turn ends and the way there: `stand`'s own would go to the
+        // screen at once and show the outline for a frame or two.
         CATransaction.begin()
         defer { CATransaction.commit() }
         let isTurning = circle.animation(forKey: "bounds") != nil
@@ -238,8 +238,8 @@ public final class OnCircle: UIView {
         guard onScale != 1 else { return }
         // The layers' own scale never changes: on, the outline is wholly masked; off, the filled one.
         let scales = Self.values(from: startScale, to: isOn ? onScale : 1)
-        // Not on the image view itself: by either key path a turn is then drawn times the scale it already
-        // has, and jumps at both ends (iOS 27.2).
+        // Not on the image view itself: by either key path a turn is then drawn times the scale it
+        // already has, and jumps at both ends (iOS 27.2).
         for (layer, values) in [(onGlyphHost.layer, scales.map { $0 / onScale }), (offLook.layer, scales), (ringHost, scales.map { 1 / $0 })] {
             add("transform", values.map { NSValue(caTransform3D: CATransform3DMakeScale($0, $0, 1)) }, to: layer, as: "turnScale")
         }

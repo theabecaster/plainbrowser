@@ -174,7 +174,8 @@ public final class FaviconService {
 
     // MARK: Fetching
 
-    /// The site's icon is fetched unless one is stored and fresh, or the site was asked not long ago.
+    /// The site's icon is fetched unless one is stored and fresh, or the site was asked not long
+    /// ago.
     func pageDidFinish(_ webView: WKWebView, tab: Tab) {
         // During Clear History and Data nothing is fetched: the site is asked on its next load.
         guard clearing == 0, let page = webView.url, let site = FaviconRules.siteKey(for: page) else { return }
@@ -225,7 +226,8 @@ public final class FaviconService {
         let candidates = await Self.reportedIcons(in: webView, page: page)
         let data = await Self.fetch(FaviconRules.ranked(candidates, page: page), page: page)
         signposter.endInterval(Signposts.faviconFetch, interval, "\(data == nil ? "none" : "stored")")
-        // Cleared, forgotten or replaced meanwhile: an icon fetched before that is not kept after it.
+        // Cleared, forgotten or replaced meanwhile: an icon fetched before that is not kept after
+        // it.
         guard isCurrent(number, for: key) else { return }
         guard let data else {
             // A failed refresh keeps the icon there was.

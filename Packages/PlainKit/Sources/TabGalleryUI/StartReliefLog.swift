@@ -4,8 +4,8 @@ import UIKit
 
 /// `-PlainReliefLog`, in an isolated UI test run only: what the screen really drew of the last four
 /// motions into and out of the paper, in a hidden element: `"<count> under first=1.00 last=0.00
-/// between=5 left=0;up …"`. `between` counts frames drawn on the way, `left` the animations still on
-/// the layer once it is over.
+/// between=5 left=0;up …"`. `between` counts frames drawn on the way,
+/// `left` the animations still on the layer once it is over.
 @MainActor
 final class StartReliefLog {
     static let shared = ProcessInfo.processInfo.arguments.contains("-PlainReliefLog") && TestIsolation.isActive ? StartReliefLog() : nil
@@ -35,8 +35,8 @@ final class StartReliefLog {
         self.layer = layer
         self.up = up
         self.isOver = isOver
-        // The keyboard's arrival can hold this thread past the first frames, which the render server draws
-        // all the same.
+        // The keyboard's arrival can hold this thread past the first frames, which the render
+        // server draws all the same.
         drawn = [layer.presentation()?.opacity ?? layer.opacity]
         framesOver = 0
         guard link == nil else { return }

@@ -8,8 +8,8 @@ import UIKit
 // Update intros in the app. The rules and the state machine are FeatureUI's (`UpdateIntroRules`,
 // `UpdateIntroAttempt`); this places the window, holds the keyboard and gives focus back.
 extension SceneDelegate: UpdateIntroHost {
-    /// Before the first frame, from values in memory: the browser takes a second keyboard hold, which
-    /// stays until the attempt ends.
+    /// Before the first frame, from values in memory: the browser takes a second keyboard hold,
+    /// which stays until the attempt ends.
     func beginUpdateIntroAttempt(browser: BrowserViewController, window: BrowserWindow) {
         guard let current = UpdateIntros.current else { return }
         let override = UpdateIntroOverride.from(ProcessInfo.processInfo.arguments)
@@ -28,16 +28,17 @@ extension SceneDelegate: UpdateIntroHost {
         )
         guard UpdateIntroAttempt.shared.begin(current, followers: followers, override: override, host: self) else { return }
         browser.holdLaunchKeyboard(.updateIntro)
-        // Now, off the main thread, so its answer is in by the splash's end even on the slow first launch
-        // after an update.
+        // Now, off the main thread, so its answer is in by the splash's end even on the slow first
+        // launch after an update.
         wirePackagesProbe()
         UpdateIntroAttempt.shared.startCheck()
         // What a touch or a key during the splash started decides whether it still shows.
         window.watchesLaunchInput = true
     }
 
-    /// The attempt hears of the splash's end once the scene is active and, when a touch reached the app
-    /// during the fade, once every finger is up and what the touch started has had a moment to show.
+    /// The attempt hears of the splash's end once the scene is active and, when a touch reached the
+    /// app during the fade, once every finger is up and what the touch started has had a moment to
+    /// show.
     func updateIntroSplashEnded(_ ending: String) {
         guard UpdateIntroAttempt.shared.phase == .pending else { return }
         guard ending != "left" else { return UpdateIntroAttempt.shared.splashEnded(ending) }
@@ -118,9 +119,11 @@ extension SceneDelegate: UpdateIntroHost {
 
     func updateIntroBlocker() -> String? {
         guard window?.windowScene?.activationState == .foregroundActive else { return "inactive" }
-        // Onboarding marks every declared intro; this holds even if an attempt began in another scene first.
+        // Onboarding marks every declared intro; this holds even if an attempt began in another
+        // scene first.
         if IntroGate.wasSeenThisLaunch { return "onboarded" }
-        // A return to Plain: anything over the browser, or words being typed, waits for the next return.
+        // A return to Plain: anything over the browser, or words being typed, waits for the next
+        // return.
         if UpdateIntroAttempt.shared.isResuming {
             if let browserWindow = window as? BrowserWindow {
                 if browserWindow.hasBeenPressed { return "keys" }
@@ -131,8 +134,8 @@ extension SceneDelegate: UpdateIntroHost {
                   newWindowRequest == nil else { return "busy" }
             return nil
         }
-        // A key reached the app, or a finger is still down: the person is at work. A touch that lifted counts
-        // only for what it started (`busy`).
+        // A key reached the app, or a finger is still down: the person is at work. A touch that
+        // lifted counts only for what it started (`busy`).
         if let browserWindow = window as? BrowserWindow {
             if browserWindow.hasBeenPressed { return "keys" }
             if browserWindow.isTouching || browserWindow.fingersDown { return "touching" }
@@ -158,8 +161,8 @@ extension SceneDelegate: UpdateIntroHost {
 
     func presentUpdateIntro(_ intro: UpdateIntro, slides: [UpdateIntroSlide], generation: Int) {
         (window as? BrowserWindow)?.watchesLaunchInput = false
-        // The keyboard draws above every window: after a late check or on a return to Plain it is up, and
-        // goes down under the intro.
+        // The keyboard draws above every window: after a late check or on a return to Plain it is
+        // up, and goes down under the intro.
         if !UpdateIntroAttempt.shared.holdsKeyboard { browser?.holdKeyboardForLateUpdateIntro() }
         guard let windowScene = window?.windowScene else { return }
         let controller = IntroViewController(update: intro, slides: UpdateIntros.presentedSlides(slides))

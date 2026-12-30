@@ -72,8 +72,8 @@ enum SoundtrackMath {
         return x * x * (3 - 2 * x)
     }
 
-    /// An equal-power fade at progress `t` (0 to 1): a rise follows a sine, so it is heard early; a fall
-    /// follows a cosine, so it leaves gently.
+    /// An equal-power fade at progress `t` (0 to 1): a rise follows a sine, so it is heard early; a
+    /// fall follows a cosine, so it leaves gently.
     static func equalPower(from: Double, to: Double, _ t: Double) -> Double {
         let x = min(1, max(0, t))
         if to >= from { return from + (to - from) * sin(x * .pi / 2) }
@@ -82,7 +82,8 @@ enum SoundtrackMath {
 }
 
 struct SoundtrackRamp: Sendable, Equatable {
-    /// A scene's mix moves on a smoothstep; a fade (in, out, a mute, a return) on an equal-power curve.
+    /// A scene's mix moves on a smoothstep; a fade (in, out, a mute, a return) on an equal-power
+    /// curve.
     enum Curve: Sendable, Equatable { case smooth, equalPower }
 
     var from: Double

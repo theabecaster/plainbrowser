@@ -18,7 +18,8 @@ public enum CloseOthersPrompt {
         return action
     }
 
-    /// Closes at once when it would close one tab; with more, asks first with the count, from `source`.
+    /// Closes at once when it would close one tab; with more, asks first with the count, from
+    /// `source`.
     /// The haptic comes with the destructive choice, never with the question.
     public static func confirm(
         count: Int, isPrivate: Bool, from presenter: UIViewController, source: UIView?, sourceItem: (any UIPopoverPresentationControllerSourceItem)? = nil,

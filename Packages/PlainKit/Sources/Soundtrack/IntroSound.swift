@@ -1,8 +1,8 @@
 import BrowserCore
 import Foundation
 
-/// The music button's choice, for the music and the haptic music together: held for the app's session
-/// only and never saved.
+/// The music button's choice, for the music and the haptic music together: held for the app's
+/// session only and never saved.
 public enum SoundtrackMusic: String, Sendable, Equatable {
     /// Heard, also over audio another app is reported to play.
     case on
@@ -10,8 +10,8 @@ public enum SoundtrackMusic: String, Sendable, Equatable {
 }
 
 /// What an intro sounds, feels and shows right now. `decide` is the only place that says so: the
-/// music, the haptic music, the opening's taps and the music button keep no state of their own about
-/// it.
+/// music, the haptic music, the opening's taps and the music button keep no state of their own
+/// about it.
 public struct IntroSound: Sendable, Equatable {
     public enum Sound: Sendable, Equatable {
         case none
@@ -26,8 +26,8 @@ public struct IntroSound: Sendable, Equatable {
         case volumeOff
     }
 
-    /// Why the haptic music is not felt, and unless it is `volume` or `resting`, why the music is not
-    /// heard.
+    /// Why the haptic music is not felt, and unless it is `volume` or `resting`, why the music is
+    /// not heard.
     public enum Reason: String, Sendable {
         /// A page, a chat's video, Listen to Page or dictation has the sound.
         case pageAudio

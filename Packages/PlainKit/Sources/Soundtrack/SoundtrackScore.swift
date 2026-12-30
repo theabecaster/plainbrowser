@@ -6,7 +6,8 @@ public enum SoundtrackCue: Sendable, Hashable {
     case splash, promise, inside, icon, blocking, browseForMe, defaultBrowser
     /// Messages: its step and Passport's offer, typing a handle, the print.
     case messages, passportHandle, passportPrint
-    /// Slide `slide` (from 0) of an update intro with `of` slides, on a ladder of five scenes (`updateRung`).
+    /// Slide `slide` (from 0) of an update intro with `of` slides, on a ladder of five scenes
+    /// (`updateRung`).
     case update(slide: Int, of: Int)
 
     /// The scene's name in score.json.
@@ -26,8 +27,8 @@ public enum SoundtrackCue: Sendable, Hashable {
         }
     }
 
-    /// The rung (1 to 5) of an update intro's slide: the first is always the lowest and the last the
-    /// highest; past five slides neighbors share a rung. One slide alone plays rung 4.
+    /// The rung (1 to 5) of an update intro's slide: the first is always the lowest and the last
+    /// the highest; past five slides neighbors share a rung. One slide alone plays rung 4.
     public static func updateRung(slide: Int, of count: Int) -> Int {
         guard count > 1 else { return 4 }
         let position = Double(min(max(slide, 0), count - 1)) / Double(count - 1)

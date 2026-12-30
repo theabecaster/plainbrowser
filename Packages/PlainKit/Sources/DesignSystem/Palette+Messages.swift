@@ -10,7 +10,8 @@ extension Palette {
     public static let messageOwnTextSecondary = UIColor(
         light: UIColor(rgb: 0xFFF6E6, alpha: 0.74), dark: UIColor(rgb: 0x0A2133, alpha: 0.72)
     )
-    /// Something that did not go and can be tried again: Coral, deepened by day to keep 4.5:1 on paper.
+    /// Something that did not go and can be tried again: Coral, deepened by day to keep 4.5:1 on
+    /// paper.
     public static let messageFailed = UIColor(light: UIColor(rgb: 0xC2362C), dark: UIColor(rgb: 0xFF8A7C))
     /// Washes for avatars with no picture: the ink initial reads 7:1 or more on each.
     public static let avatarWashes: [UIColor] = [

@@ -127,7 +127,8 @@ public final class Tab: Identifiable {
     public internal(set) var statusGround: UIColor?
     /// Nil until recognized (`PageTranslation`), or when it can't be told.
     public internal(set) var pageLanguage: Locale.Language?
-    /// Set only when the page is in a language the user doesn't read and the device can translate it.
+    /// Set only when the page is in a language the user doesn't read and the device can translate
+    /// it.
     public internal(set) var translationTarget: Locale.Language?
     /// Package tracking codes on the page (strong forms only), found when its language is checked;
     /// never in a private tab.
@@ -157,7 +158,8 @@ public final class Tab: Identifiable {
     /// slot, so a slot discarded meanwhile keeps it.
     @ObservationIgnored var postViewVisited: String?
 
-    /// The pool never discards such a tab, and the shell must not archive or close it automatically.
+    /// The pool never discards such a tab, and the shell must not archive or close it
+    /// automatically.
     public var isBusy: Bool {
         isPlayingMedia || isInPictureInPicture || isFullscreen || isCapturingMedia
             || (pool?.downloads.hasActiveDownload(fromTab: id) ?? false)

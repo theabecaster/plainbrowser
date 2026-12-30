@@ -64,8 +64,8 @@ nonisolated public struct OKLab: Sendable, Equatable {
         return [c.red, c.green, c.blue].allSatisfy { $0 >= -0.0001 && $0 <= 1.0001 }
     }
 
-    /// The same lightness and hue with as much of its chroma as sRGB can show; clamping each channel
-    /// would change both.
+    /// The same lightness and hue with as much of its chroma as sRGB can show; clamping each
+    /// channel would change both.
     public var intoGamut: OKLab {
         guard !isInGamut else { return self }
         var low = 0.0, high = 1.0
@@ -115,8 +115,8 @@ nonisolated public struct ColorCycle: Sendable, Equatable {
         }
     }
 
-    /// Where in the loop the pull is: `turns` times the square of how far it has come, so the colors
-    /// change faster the nearer the pull is to its threshold.
+    /// Where in the loop the pull is: `turns` times the square of how far it has come, so the
+    /// colors change faster the nearer the pull is to its threshold.
     public static func phase(fraction: Double, turns: Double) -> Double {
         let clamped = min(max(fraction, 0), 1)
         return turns * clamped * clamped

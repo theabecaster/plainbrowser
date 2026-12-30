@@ -4,9 +4,9 @@ import QuartzCore
 import UIKit
 #endif
 
-/// Two or three taps tied to a signature motion's own moments (docs/ui-reference.md, "Haptics", rule
-/// 1). They answer a person's touch, so the system's generators play them and System Haptics rules
-/// them, not Core Haptics as in the splash's and the intro's `HapticCue`.
+/// Two or three taps tied to a signature motion's own moments (docs/ui-reference.md, "Haptics",
+/// rule 1). They answer a person's touch, so the system's generators play them and System Haptics
+/// rules them, not Core Haptics as in the splash's and the intro's `HapticCue`.
 public struct HapticFigure: Sendable, Equatable {
     public enum Style: Sendable { case soft, light, medium, rigid }
 
@@ -35,7 +35,8 @@ public struct HapticFigure: Sendable, Equatable {
         self.taps = taps
     }
 
-    /// At most `mostTaps`, in order, each `gap` or more after the one before, within a generator's range.
+    /// At most `mostTaps`, in order, each `gap` or more after the one before, within a generator's
+    /// range.
     public func keepsLimits(gap: TimeInterval = Haptic.Timing().minimumGap) -> Bool {
         taps.count <= Self.mostTaps
             && taps.allSatisfy { $0.time >= 0 && (0...1).contains($0.intensity) }
@@ -66,9 +67,9 @@ public final class HapticFigurePlayer {
         for style in styles { Haptic.prepareFigure(style, in: view) }
     }
 
-    /// Plays `figure` with its time 0 at `begin` (`CACurrentMediaTime()`'s clock) and cancels one still
-    /// playing. A caller that waits for its motion's first frame asks `Haptic.isSuppressed` before the
-    /// wait.
+    /// Plays `figure` with its time 0 at `begin` (`CACurrentMediaTime()`'s clock) and cancels one
+    /// still playing. A caller that waits for its motion's first frame asks `Haptic.isSuppressed`
+    /// before the wait.
     public func play(_ figure: HapticFigure, in view: UIView?, from begin: CFTimeInterval) {
         cancel()
         guard !Haptic.isSuppressed, !figure.taps.isEmpty else { return }

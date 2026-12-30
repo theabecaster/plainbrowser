@@ -47,8 +47,8 @@ struct SoundtrackRules: Sendable {
         case interrupted(Bool)
         /// A call began (it rings, or is dialled) or the last one ended.
         case call(Bool)
-        /// `due`: the look that comes `soundtrackLook` after a silence began: another app still reported is
-        /// believed, and a failed engine is tried again.
+        /// `due`: the look that comes `soundtrackLook` after a silence began: another app still
+        /// reported is believed, and a failed engine is tried again.
         case look(otherAudio: Bool, pageSound: Bool, due: Bool)
         case routeLost
         /// The engine or a file failed for this transport.
@@ -142,8 +142,8 @@ struct SoundtrackRules: Sendable {
             if value { readings.interrupted = false }
         case let .active(value):
             readings.active = value
-            // Active again (a lock and unlock that kept Plain in memory, Siri gone). A call says itself when it
-            // is over.
+            // Active again (a lock and unlock that kept Plain in memory, Siri gone). A call says
+            // itself when it is over.
             if value { readings.interrupted = false }
         case let .interrupted(value):
             readings.interrupted = value
@@ -162,8 +162,8 @@ struct SoundtrackRules: Sendable {
             }
             if due {
                 readings.failed = false
-                // Its end is not always reported: in front, with no call and nothing else heard, the start is tried
-                // again. The session refuses it while it is still taken.
+                // Its end is not always reported: in front, with no call and nothing else heard,
+                // the start is tried again. The session refuses it while it is still taken.
                 if readings.active, readings.foreground, !readings.call, !otherAudio { readings.interrupted = false }
             }
         case .routeLost:

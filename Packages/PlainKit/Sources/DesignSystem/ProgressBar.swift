@@ -4,12 +4,12 @@ import UIKit
 /// Plain's progress bar (Brand/identity.md): the page's load along the URL pill's bottom edge or,
 /// with a `track`, a transfer's.
 ///
-/// Progress moves a full-width gradient with a transform, so an update never relayouts. Each move is
-/// a Core Animation spring: a SwiftUI `Animation` cut by the next load never reports its stop, and
-/// UIKit keeps it as running.
+/// Progress moves a full-width gradient with a transform, so an update never relayouts. Each move
+/// is a Core Animation spring: a SwiftUI `Animation` cut by the next load never reports its stop,
+/// and UIKit keeps it as running.
 public final class ProgressBar: UIView {
-    /// How the bar moves by itself while nothing is reported: checked every `interval` seconds, once
-    /// `quiet` seconds passed without a report, each time `step` of the way to `ceiling`.
+    /// How the bar moves by itself while nothing is reported: checked every `interval` seconds,
+    /// once `quiet` seconds passed without a report, each time `step` of the way to `ceiling`.
     public struct Creep: Sendable {
         public var interval: TimeInterval
         public var quiet: TimeInterval
@@ -28,8 +28,8 @@ public final class ProgressBar: UIView {
     public private(set) var progress: Double = 0
     /// Bumped by every new load, so a fade from the previous load cannot hide this one.
     private var generation = 0
-    /// Moves the bar while the engine reports nothing, so a page that waits on its server never looks
-    /// stuck.
+    /// Moves the bar while the engine reports nothing, so a page that waits on its server never
+    /// looks stuck.
     private var creepTimer: Timer?
     private var lastReport = Date.distantPast
 
@@ -98,8 +98,8 @@ public final class ProgressBar: UIView {
         }
     }
 
-    /// Starts a new load, cancelling the previous one's fill and fade. A bar without a track shows with
-    /// its first progress.
+    /// Starts a new load, cancelling the previous one's fill and fade. A bar without a track shows
+    /// with its first progress.
     public func begin() {
         reset()
         if hasTrack { alpha = 1 }
@@ -131,8 +131,8 @@ public final class ProgressBar: UIView {
         applyProgress()
     }
 
-    /// Eases toward the creep's ceiling while the engine is quiet; its next report only ever moves the
-    /// bar further.
+    /// Eases toward the creep's ceiling while the engine is quiet; its next report only ever moves
+    /// the bar further.
     private func startCreep(_ creep: Creep) {
         guard creepTimer == nil else { return }
         let timer = Timer(timeInterval: creep.interval, repeats: true) { [weak self] _ in

@@ -189,7 +189,8 @@ nonisolated enum NavigationRules {
 
     /// Safe to write: no path separators, no leading dots, not empty.
     static func sanitizedFilename(_ name: String) -> String {
-        // One path component: no folder separator, and no control character (a line break or a NUL).
+        // One path component: no folder separator, and no control character (a line break or a
+        // NUL).
         let cleaned = String(String.UnicodeScalarView(name.unicodeScalars.map {
             CharacterSet.controlCharacters.contains($0) ? "_" : $0
         }))

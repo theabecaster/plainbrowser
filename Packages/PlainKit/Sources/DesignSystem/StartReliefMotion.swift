@@ -21,8 +21,8 @@ package nonisolated enum StartReliefMotion {
         package var sinks: TimeInterval, under: TimeInterval
     }
 
-    /// A shape's way up, from its own start: the blank imprint stands, the color breaks through it, is
-    /// all there, and the shape lies flat.
+    /// A shape's way up, from its own start: the blank imprint stands, the color breaks through it,
+    /// is all there, and the shape lies flat.
     package static let printed = 0.085, breaks = 0.075, colored = 0.185, rests = 0.275
     /// The color's crest is half through: what the hand may feel.
     package static let crest = 0.130
@@ -38,7 +38,8 @@ package nonisolated enum StartReliefMotion {
         }
     }
 
-    /// The one tap of each way: the shortcuts' color half gone, and the last shape breaking through.
+    /// The one tap of each way: the shortcuts' color half gone, and the last shape breaking
+    /// through.
     /// Seconds from the motion's start.
     package static let goingFelt = clock(.shortcuts).under * (1 - crest / rests)
     package static let comingFelt = clock(.shortcuts).rises + crest
@@ -109,8 +110,8 @@ package nonisolated enum StartReliefMotion {
 
         package static func resting(_ share: Double) -> Leg { Leg(from: share, to: share, begins: 0, length: 0) }
 
-        /// `part` leaving `share` at `start`. Part of the way takes that part of the time, and of the wait
-        /// for its turn: a motion turned back answers at once.
+        /// `part` leaving `share` at `start`. Part of the way takes that part of the time, and of
+        /// the wait for its turn: a motion turned back answers at once.
         package init(_ part: Part, up: Bool, from share: Double, start: TimeInterval) {
             let clock = StartReliefMotion.clock(part)
             let way = up ? 1 - share : share
@@ -148,8 +149,8 @@ package nonisolated enum StartReliefMotion {
 
         package var leg: Leg { stretches[stretches.count - 1].leg }
 
-        /// The part leaves for one of its ends at `start`, from where it is then. What was planned after that
-        /// is off.
+        /// The part leaves for one of its ends at `start`, from where it is then. What was planned
+        /// after that is off.
         package mutating func turn(_ part: Part, up: Bool, at start: TimeInterval, now: TimeInterval) {
             let from = share(at: start)
             stretches.removeAll { $0.since >= start }

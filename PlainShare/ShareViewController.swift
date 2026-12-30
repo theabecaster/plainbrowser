@@ -12,19 +12,19 @@ import UniformTypeIdentifiers
 /// "Plain" in every app's share sheet: sends a link into a Plain chat, or keeps it in Read Later or
 /// Favorites, signed in or not (docs/decisions.md, "Share sheet: a card sized to its content").
 ///
-/// iOS gives a share extension's sheet only its large detent (Apple, developer forums 694643), so the
-/// extension is presented over the full screen and draws the card, its dim, the swipe down and the
-/// tap outside itself.
+/// iOS gives a share extension's sheet only its large detent (Apple, developer forums 694643), so
+/// the extension is presented over the full screen and draws the card, its dim, the swipe down and
+/// the tap outside itself.
 ///
-/// Plain never opens: what could not be sent can go to the app's outbox, and a kept link is a record
-/// in the App Group (`ShareSaveInbox`).
+/// Plain never opens: what could not be sent can go to the app's outbox, and a kept link is a
+/// record in the App Group (`ShareSaveInbox`).
 final class ShareViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UITextFieldDelegate {
     private enum Phase: Equatable { case loading, signedOut, ended(MessagesSessionFile.Ended), ready, done }
     /// Signed in and still setting Messages up: the signed-out line says to finish.
     private var isSettingUp = false
 
-    /// Nil when the extension is not signed with the App Group and the shared Keychain, which shows as
-    /// signed out. A test sets it, with `input`, before the view loads.
+    /// Nil when the extension is not signed with the App Group and the shared Keychain, which shows
+    /// as signed out. A test sets it, with `input`, before the view loads.
     var source: (any ShareSource)? = MessagesSharedEnvironment.current().map {
         ShareSession(environment: $0, secrets: KeychainSecretStore.make(configuration: $0.keychain, process: .appExtension))
     }
@@ -61,11 +61,12 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private let header = UIView()
     let cancelButton = UIButton(configuration: .plain())
     let sendButton = PlateButton(configuration: .filled())
-    /// After a send that did not go: Try Again, or Send Later from Plain when another try cannot work.
+    /// After a send that did not go: Try Again, or Send Later from Plain when another try cannot
+    /// work.
     let retryButton = UIButton(configuration: .filled())
     let laterButton = UIButton(configuration: .plain())
-    /// Something was not sent and its record is kept. The picks and the note are fixed meanwhile: they
-    /// are what the kept records hold.
+    /// Something was not sent and its record is kept. The picks and the note are fixed meanwhile:
+    /// they are what the kept records hold.
     private(set) var notSent: (retry: Bool, later: Bool)?
     private let titleLabel = UILabel()
     private let preview = LinkPreviewView()
@@ -74,8 +75,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// The grid: section 0 holds the link and the search field, section 1 the conversations.
     private(set) lazy var grid = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
     let noMatch = UILabel()
-    /// The card's foot, above the keyboard: the two saves, or the note and Send, or what to do about a
-    /// send that did not go.
+    /// The card's foot, above the keyboard: the two saves, or the note and Send, or what to do
+    /// about a send that did not go.
     let composer = UIView()
     private let footStack = UIStackView()
     let noteRow = UIView()
@@ -229,9 +230,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         noMatch.numberOfLines = 0
         noMatch.isHidden = true
 
-        // The link and the search field scroll with the faces, so Cancel and Send stay reachable at large
-        // text with the keyboard up. The search bar draws its field 8 pt inside its own edges: a holder pulls
-        // it out, in line with the faces.
+        // The link and the search field scroll with the faces, so Cancel and Send stay reachable at
+        // large text with the keyboard up. The search bar draws its field 8 pt inside its own
+        // edges: a holder pulls it out, in line with the faces.
         search.translatesAutoresizingMaskIntoConstraints = false
         searchHolder.addSubview(search)
         NSLayoutConstraint.activate([
@@ -270,8 +271,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
         status.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(status)
-        // Under the foot's buttons' compression resistance (750): when the room runs out the body gives way
-        // and scrolls, never Try Again or Send.
+        // Under the foot's buttons' compression resistance (750): when the room runs out the body
+        // gives way and scrolls, never Try Again or Send.
         bodyHeight = grid.heightAnchor.constraint(equalToConstant: ShareChoices.bodyAtOpen).withPriority(.defaultHigh - 50)
         NSLayoutConstraint.activate([
             grid.topAnchor.constraint(equalTo: header.bottomAnchor),
@@ -318,16 +319,16 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         savesRow.spacing = Spacing.s
         savesRow.distribution = .fillEqually
         savesRow.isHidden = true
-        // Their words stop growing at the largest standard size, so the people keep the card; a long press
-        // shows each large.
+        // Their words stop growing at the largest standard size, so the people keep the card; a
+        // long press shows each large.
         savesRow.maximumContentSizeCategory = .extraExtraExtraLarge
         for (button, place) in [(readLaterButton, ShareSave.Place.readingList), (favoriteButton, .favorites)] {
             LargeContent.show(button, title: Self.saveTitle(place), image: button.configuration?.image)
         }
     }
 
-    /// One under the other at the accessibility sizes, where "Add to Favorites" would break inside a
-    /// word.
+    /// One under the other at the accessibility sizes, where "Add to Favorites" would break inside
+    /// a word.
     private func layoutSaves() {
         savesRow.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
     }
@@ -343,8 +344,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         composer.addSubview(line)
         buildSaves()
 
-        // The placeholder is the field's only sign that it is a field: the secondary ink, not the fainter
-        // system placeholder.
+        // The placeholder is the field's only sign that it is a field: the secondary ink, not the
+        // fainter system placeholder.
         note.attributedPlaceholder = NSAttributedString(
             string: String(localized: "Add a message…"), attributes: [.foregroundColor: Palette.textSecondary]
         )
@@ -513,8 +514,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             let accessible = environment.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
             let width = environment.container.effectiveContentSize.width - 2 * Spacing.l
             let columns = ShareGrid.columns(width: width, accessible: accessible, narrowest: ShareGrid.Card.minColumnWidth)
-            // The gap between faces is each item's own inset, so the outer faces sit on the margins less half a
-            // gap.
+            // The gap between faces is each item's own inset, so the outer faces sit on the margins
+            // less half a gap.
             let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(columns)), heightDimension: .estimated(96)))
             item.contentInsets = .init(top: 0, leading: Spacing.xs, bottom: 0, trailing: Spacing.xs)
             let row = NSCollectionLayoutGroup.horizontal(
@@ -537,8 +538,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             searchHolder.isHidden = !wantsSearch
             grid.collectionViewLayout.invalidateLayout()
         }
-        // The grid's laid-out content gives the body's height, which can change it again: a few passes settle
-        // it here, so the card has its height from its first frame.
+        // The grid's laid-out content gives the body's height, which can change it again: a few
+        // passes settle it here, so the card has its height from its first frame.
         guard fitting < ShareChoices.fitPasses, fitBody() else { return }
         fitting += 1
         view.layoutIfNeeded()
@@ -549,7 +550,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        // Until its content is laid out the card waits below the screen. A slow load does not hold it back.
+        // Until its content is laid out the card waits below the screen. A slow load does not hold
+        // it back.
         guard !arrived, moves else { return }
         card.transform = CGAffineTransform(translationX: 0, y: view.bounds.height)
         dim.alpha = 0
@@ -559,8 +561,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// While the search field is in use the card takes all the room it has, so the faces are not squeezed
-    /// above the keyboard. Returns whether the height changed.
+    /// While the search field is in use the card takes all the room it has, so the faces are not
+    /// squeezed above the keyboard. Returns whether the height changed.
     @discardableResult
     private func fitBody() -> Bool {
         guard view.bounds.height > 0 else { return false }
@@ -571,7 +573,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             let width = status.bounds.width > 0 ? status.bounds.width : card.readableContentGuide.layoutFrame.width
             wanted = status.fittingHeight(width: width) + 2 * Spacing.xl
         } else {
-            // The grid is laid out after this view's own pass: until then its content has no height.
+            // The grid is laid out after this view's own pass: until then its content has no
+            // height.
             grid.layoutIfNeeded()
             wanted = grid.collectionViewLayout.collectionViewContentSize.height
         }
@@ -639,8 +642,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         if Motion.prefersCrossfade {
             UIView.animate(withDuration: Motion.crossfadeDuration, animations: gone) { _ in self.close(done) }
         } else {
-            // Not the SwiftUI animation: its completion sometimes never comes, and without it the extension never
-            // ends. A UIKit spring's comes when it ends or is cut short.
+            // Not the SwiftUI animation: its completion sometimes never comes, and without it the
+            // extension never ends. A UIKit spring's comes when it ends or is cut short.
             UIView.animate(
                 springDuration: Motion.surfaceLeaveSpring.duration, bounce: Motion.surfaceLeaveSpring.bounce,
                 initialSpringVelocity: 0, delay: 0, options: [.beginFromCurrentState], animations: gone
@@ -832,7 +835,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             // Every chat left the list: the failure is the whole story.
             status.show(.init(symbol: "exclamationmark.circle", text: notice.label.text ?? "", action: nil))
         case .ready:
-            // Plain has not written its list yet, or they have no friends yet: the line covers both.
+            // Plain has not written its list yet, or they have no friends yet: the line covers
+            // both.
             status.show(.init(symbol: Glyph.messages.rawValue, text: Self.noOneYet, action: nil))
         case .done:
             break
@@ -845,8 +849,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private func cancel() {
         closing = true
         guard notSent != nil, let source else { return leave(false) }
-        // The sheet closes only once the records are gone: the extension may be ended the moment it closes,
-        // and a record still there would go to Plain.
+        // The sheet closes only once the records are gone: the extension may be ended the moment it
+        // closes, and a record still there would go to Plain.
         view.isUserInteractionEnabled = false
         sendTask = Task { [weak self] in
             await Task.detached(priority: .userInitiated) { source.discardKept() }.value
@@ -879,7 +883,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let targets = self.picked
         let outgoing = message
         sendTask = Task { [weak self] in
-            // Which end stopped the send is read here too, off the main thread, so the sheet shows it once.
+            // Which end stopped the send is read here too, off the main thread, so the sheet shows
+            // it once.
             let (result, state) = await Task.detached(priority: .userInitiated) { () -> (ShareResult, ShareSession.State?) in
                 let result = await source.send(outgoing, to: targets)
                 return (result, result.isSignedOut ? source.state() : nil)
@@ -890,9 +895,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// The outcome of one Send. A pick whose record is kept can be tried again or handed to Plain; one
-    /// that could not be saved stays picked; a gone chat leaves the list; the sent ones are never sent
-    /// again.
+    /// The outcome of one Send. A pick whose record is kept can be tried again or handed to Plain;
+    /// one that could not be saved stays picked; a gone chat leaves the list; the sent ones are
+    /// never sent again.
     private func show(_ result: ShareResult, state: ShareSession.State? = nil) {
         if result.failed.isEmpty { return sent() }
         if result.isSignedOut {
@@ -914,9 +919,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let gone = Set(result.failed.filter { $0.reason == .conversationGone }.map(\.target.id))
         let kept = result.failed.filter(\.reason.keepsRecord)
         picks = SharePicks(result.failed.filter { $0.reason == .notSaved || $0.reason.keepsRecord }.map(\.target.id))
-        // Another try can work when the cause may pass; a refused request or a key to check only Plain can
-        // settle. Send Later is offered only when every pick still waiting has its record: one without would
-        // be left behind under "Saved".
+        // Another try can work when the cause may pass; a refused request or a key to check only
+        // Plain can settle. Send Later is offered only when every pick still waiting has its
+        // record: one without would be left behind under "Saved".
         let later = !picks.isEmpty && picks.ids.allSatisfy(result.kept.contains)
         notSent = kept.isEmpty ? nil : (
             retry: !later || result.failed.contains { [.offline, .needsPlain, .notSaved].contains($0.reason) }, later: later
@@ -999,8 +1004,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private var sending = false
     private var saving = false
 
-    /// The record is written durably, Plain is told, and the sheet closes. A record that could not be
-    /// written leaves nothing.
+    /// The record is written durably, Plain is told, and the sheet closes. A record that could not
+    /// be written leaves nothing.
     func save(to place: ShareSave.Place) {
         guard let saves, let url = content.url, canSave, !sending, notSent == nil, picks.isEmpty else { return }
         Signposts.signposter.emitEvent(Signposts.shareSave, "\(place.rawValue)")
@@ -1050,8 +1055,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         button.isUserInteractionEnabled = false
         button.accessibilityTraits.insert(.selected)
         other.isEnabled = false
-        // Side by side, the other goes; one under the other, it fades in its place, so the card keeps its
-        // height.
+        // Side by side, the other goes; one under the other, it fades in its place, so the card
+        // keeps its height.
         let stacked = savesRow.axis == .vertical
         let change = {
             if stacked { other.alpha = 0 } else { other.isHidden = true }
@@ -1071,8 +1076,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// Says what happened, once, and closes. It never promises a delivery time. `hold`: how long it stays
-    /// (ms), and under VoiceOver.
+    /// Says what happened, once, and closes. It never promises a delivery time. `hold`: how long it
+    /// stays (ms), and under VoiceOver.
     private func finish(symbol: String, text: String, tinted: Bool = true, quiet: Bool = false, hold custom: (Int, Int)? = nil) {
         phase = .done
         view.endEditing(true)
@@ -1131,8 +1136,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         name.flatMap { avatars.object(forKey: $0 as NSString) }
     }
 
-    /// One at a time and straight to the grid's size, so a fast scroll never holds more than one photo's
-    /// bytes at once. A file whose name is not its hash is not shown.
+    /// One at a time and straight to the grid's size, so a fast scroll never holds more than one
+    /// photo's bytes at once. A file whose name is not its hash is not shown.
     private func loadAvatar(_ name: String) {
         guard let source, !loadingAvatars.contains(name) else { return }
         loadingAvatars.insert(name)
@@ -1258,8 +1263,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     /// The note was cut once: the line under it stays while the note shows.
     private var noteWasCut = false
 
-    /// A link that is not https and a shared text go in the same text as the note and are kept whole; an
-    /// https link goes as its card, and the note has a message to itself.
+    /// A link that is not https and a shared text go in the same text as the note and are kept
+    /// whole; an https link goes as its card, and the note has a message to itself.
     var noteRoom: Int {
         if let url = content.url {
             return url.scheme?.lowercased() == "https" ? MessagesRules.maxTextScalars : MessagesNote.room(beside: url.absoluteString)
@@ -1354,12 +1359,14 @@ enum ShareChoices {
     static let bodyMinimum: CGFloat = 96
     /// The search field shows once the faces pass this many rows: up to it, every face is in sight.
     static let rowsBeforeSearch = 3
-    /// Past this share of the card's height, or faster than `dragFlick` (pt/s), a swipe down closes it.
+    /// Past this share of the card's height, or faster than `dragFlick` (pt/s), a swipe down closes
+    /// it.
     static let dragCommit: CGFloat = 0.28
     static let dragFlick: CGFloat = 500
     /// The card rises with what it has if its content takes longer than this to read.
     static let arriveAtLatestMs = 350
-    /// The grid measures the faces a taller body shows, which can change its content's height once more.
+    /// The grid measures the faces a taller body shows, which can change its content's height once
+    /// more.
     static let fitPasses = 3
     static let countSide: CGFloat = 18
     static let countFont: CGFloat = 11

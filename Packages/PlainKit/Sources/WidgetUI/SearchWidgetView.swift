@@ -4,7 +4,8 @@ import PlainShared
 import SwiftUI
 import WidgetKit
 
-/// In the tinted and clear Home Screen styles (`.accented`) the same shapes are outlines in the tint.
+/// In the tinted and clear Home Screen styles (`.accented`) the same shapes are outlines in the
+/// tint.
 public struct SearchWidgetView: View {
     let entry: SearchEntry
     @Environment(\.widgetFamily) private var family
@@ -155,15 +156,16 @@ struct DawnWindow: View {
         GeometryReader { geometry in
             let size = geometry.size
             let horizon = size.height * 0.8
-            // The rim drops about an eighth of the window's height at the edges, so a wide window never
-            // shows sky under the planet's corners.
+            // The rim drops about an eighth of the window's height at the edges, so a wide window
+            // never shows sky under the planet's corners.
             let planet = CGSize(width: size.width * 2.4, height: size.height * 2.64)
             // A wide, shallow window gets a larger sun, so it still reads as a dawn.
             let sun = min(size.width * 0.5, size.height * 0.62)
             ZStack {
                 if mode == .fullColor {
                     LinearGradient(colors: BrandArt.dawnSky.map(Color.init), startPoint: .top, endPoint: .bottom)
-                    // The sun is large for its window, so its haze is dimmed to keep the sky blue above the horizon.
+                    // The sun is large for its window, so its haze is dimmed to keep the sky blue
+                    // above the horizon.
                     let haze = SunArt.hazeRect(center: .zero, radius: sun / 2)
                     Rectangle()
                         .fill(SunArt.swiftUIHaze(BrandArt.sunColors))

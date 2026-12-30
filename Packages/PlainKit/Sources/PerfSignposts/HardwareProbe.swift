@@ -2,8 +2,8 @@ import Foundation
 import Synchronization
 
 /// What the phone's hardware answered, for `scripts/phone-check.sh` (docs/testing.md, "The phone
-/// check"): a simulator has no motion, no haptic engine and no camera, so a test there can pass while
-/// a phone fails. Counted in Debug builds only; shown under `-PlainHardwareProbe`.
+/// check"): a simulator has no motion, no haptic engine and no camera, so a test there can pass
+/// while a phone fails. Counted in Debug builds only; shown under `-PlainHardwareProbe`.
 public enum HardwareProbe {
     /// Device-motion samples delivered (the Passport card's tilt).
     public static let motionSamples = Atomic<Int>(0)

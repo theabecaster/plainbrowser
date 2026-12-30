@@ -16,11 +16,11 @@ extension AppServices {
         { work.cancel() }
     }
 
-    /// The app's `MessagesService`, made the first time it is asked for, after the first frame. Making it
-    /// reads no disk, Keychain or network, and the engine starts off the main thread.
+    /// The app's `MessagesService`, made the first time it is asked for, after the first frame.
+    /// Making it reads no disk, Keychain or network, and the engine starts off the main thread.
     ///
-    /// Plain Dev and Debug builds talk to the dev server, the TestFlight and App Store app to production
-    /// (`FixedChoices.MessagesServer`, by bundle id).
+    /// Plain Dev and Debug builds talk to the dev server, the TestFlight and App Store app to
+    /// production (`FixedChoices.MessagesServer`, by bundle id).
     @discardableResult
     func startMessages() -> MessagesService {
         if let messages { return messages }
@@ -71,8 +71,8 @@ extension AppServices {
         }
         // A sign-in in this process counts for the update intro at once.
         MessagesUpdateEligibility.probe = .live(service: { service })
-        // A mention row's tap: a new tab on the page with Site Comments at the comment, after a fresh
-        // catch-up and the check; else the chat.
+        // A mention row's tap: a new tab on the page with Site Comments at the comment, after a
+        // fresh catch-up and the check; else the chat.
         let route = CommentMentionRoute(.live(
             service: service,
             window: { [weak self] sceneID in self?.commentMentionBrowser(sceneID: sceneID) },
@@ -137,8 +137,8 @@ extension AppServices {
         watchNoticesAccount(service: service, notices: notices)
         PassportNotifications.onAuthorized = { MessagesPush.registerIfAuthorized() }
         PassportNotificationsAsk.shared.start()
-        // The originating browser and its side-pane ticket are captured when the action starts: with another
-        // window in front by the end, the pane step is dropped.
+        // The originating browser and its side-pane ticket are captured when the action starts:
+        // with another window in front by the end, the pane step is dropped.
         let prepareMessagesAfterSign: () -> (@MainActor () -> Void) = { [weak self] in
             BrowserViewController.preparePassportSignDelivery(
                 frontBrowser: { [weak self] in self?.frontBrowser },
@@ -183,7 +183,8 @@ extension AppServices {
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 service.setActive(false)
-                // What is being sent goes on for the short time iOS gives; the rest starts again when Plain is back.
+                // What is being sent goes on for the short time iOS gives; the rest starts again
+                // when Plain is back.
                 let sends = Task { await service.mediaSendsEnd() }
                 let time = BackgroundWork.begin("Plain.sendMedia", onExpire: Self.expiration(cancelling: sends))
                 Task {
@@ -256,12 +257,13 @@ extension AppServices {
         openFromNotification(conversationID, messageID: messageID, service: service, target: target, sameAccount: sameAccount)
     }
 
-    /// A notification's tap, or a Messages link from a Live Activity. On a cold launch it waits for the
-    /// window, the account and the conversation, then closes any sheet and shows the chat, or the list
-    /// when `conversation` is nil. A wait that runs out opens Messages where it can, never nothing.
+    /// A notification's tap, or a Messages link from a Live Activity. On a cold launch it waits for
+    /// the window, the account and the conversation, then closes any sheet and shows the chat, or
+    /// the list when `conversation` is nil. A wait that runs out opens Messages where it can, never
+    /// nothing.
     ///
-    /// The receiving browser and its side-pane ticket are captured when the notification is handled; only
-    /// a cold launch with no browser takes the first window that appears.
+    /// The receiving browser and its side-pane ticket are captured when the notification is
+    /// handled; only a cold launch with no browser takes the first window that appears.
     private func openFromNotification(
         _ conversation: String?, messageID: String? = nil, service: MessagesService, target: NotificationTargetBinder.PendingTarget,
         sameAccount: (@MainActor () async -> Bool)? = nil
@@ -304,8 +306,8 @@ extension AppServices {
             // Not signed in: Messages' chip takes the person to the Passport.
             let knownID = accountHolds ? matchedConversationID() : nil
             let revealMessageID = knownID != nil ? messageID : nil
-            // Never a fresh ticket after the lookup: only the one from receipt, or from the first browser's
-            // registration.
+            // Never a fresh ticket after the lookup: only the one from receipt, or from the first
+            // browser's registration.
             switch target.delivery(
                 for: browser, unboundDoor: "notification.unbound", otherWindowDoor: "notification.otherWindow"
             ) {
@@ -321,8 +323,8 @@ extension AppServices {
         }
     }
 
-    /// A friend request's tap: Messages, then Add Friends over it, once the window and the account are
-    /// ready.
+    /// A friend request's tap: Messages, then Add Friends over it, once the window and the account
+    /// are ready.
     private func openRequestsFromNotification(
         service: MessagesService, target: NotificationTargetBinder.PendingTarget
     ) {
@@ -422,7 +424,8 @@ extension AppServices {
         commentMentionCandidates().candidates.map { $0.window as any CommentMentionWindow }
     }
 
-    /// The tapped scene's browser, else the most recently activated scene's, else the front-window order.
+    /// The tapped scene's browser, else the most recently activated scene's, else the front-window
+    /// order.
     /// Nil when a connected target scene's browser is not built yet, so the route waits for it.
     private func commentMentionBrowser(sceneID: String?) -> BrowserViewController? {
         let (candidates, connectedSceneIDs) = commentMentionCandidates()
@@ -436,7 +439,8 @@ extension AppServices {
 
     // MARK: Notices
 
-    /// Reads Notices with any session of the account, banned too, and offers the one toast of this open.
+    /// Reads Notices with any session of the account, banned too, and offers the one toast of this
+    /// open.
     private func checkNotices(service: MessagesService, activation: Bool = false) {
         guard let notices else { return }
         // A new open allows one toast again; an account change inside an open does not.
@@ -448,9 +452,9 @@ extension AppServices {
         offerOpenToast(force: true)
     }
 
-    /// The one toast-offer path for this open: reads the list fresh, then asks the window to claim and
-    /// show the toast. A page-free retry (`isRetry`) claims only after a successful read; if the read
-    /// fails, `retryOwed` stays set for a later free moment in this open.
+    /// The one toast-offer path for this open: reads the list fresh, then asks the window to claim
+    /// and show the toast. A page-free retry (`isRetry`) claims only after a successful read; if
+    /// the read fails, `retryOwed` stays set for a later free moment in this open.
     private func offerOpenToast(in browser: BrowserViewController? = nil, force: Bool = false, isRetry: Bool = false) {
         guard let service = messages, let notices, Self.canOfferNotices(for: service) else { return }
         if !force, noticeOffer != nil { return }
@@ -501,8 +505,8 @@ extension AppServices {
         #endif
     }
 
-    /// The account update's tap: Notices on the Passport, or the Passport alone without Notices on this
-    /// server.
+    /// The account update's tap: Notices on the Passport, or the Passport alone without Notices on
+    /// this server.
     private func openNoticesFromNotification(service: MessagesService) {
         // From the tap on, no toast in this open, even one its later activation claims.
         notices?.notificationTapped(active: UIApplication.shared.applicationState == .active)
@@ -545,8 +549,8 @@ extension AppServices {
         }
     }
 
-    /// The browser whose window hosts `presenter`: a Passport link needs that window's ticket, not the
-    /// front window's.
+    /// The browser whose window hosts `presenter`: a Passport link needs that window's ticket, not
+    /// the front window's.
     private func browser(for presenter: UIViewController?) -> BrowserViewController? {
         PresenterBrowserLookup.browser(for: presenter, among: browsers.allObjects) { scene in
             (scene.delegate as? SceneDelegate)?.browser
@@ -605,7 +609,8 @@ enum MessagesBackgroundRefresh {
             MainActor.assumeIsolated {
                 schedule()
                 let service = AppServices.shared.startMessages()
-                // A fresh start runs its launch pass already; this one is for a Plain that was running.
+                // A fresh start runs its launch pass already; this one is for a Plain that was
+                // running.
                 CountdownActivities.boundedPass(launch: false)
                 let work = Task { await service.backgroundRefresh() }
                 task.expirationHandler = AppServices.expiration(cancelling: work)
@@ -617,10 +622,10 @@ enum MessagesBackgroundRefresh {
         }
     }
 
-    /// The next wake: a day from now, or sooner when a countdown card's record is over before that (the
-    /// wake's pass deletes it, as the privacy policy says). Each request replaces the last, so every call
-    /// reads the records, off the main thread. `forCards`: asks only when a record is over before the
-    /// daily wake.
+    /// The next wake: a day from now, or sooner when a countdown card's record is over before that
+    /// (the wake's pass deletes it, as the privacy policy says). Each request replaces the last, so
+    /// every call reads the records, off the main thread. `forCards`: asks only when a record is
+    /// over before the daily wake.
     static func schedule(forCards: Bool = false) {
         let identifier = identifier
         Task.detached(priority: .utility) {

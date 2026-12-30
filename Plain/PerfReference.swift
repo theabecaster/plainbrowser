@@ -2,9 +2,9 @@ import BrowserCore
 import PerfSignposts
 import UIKit
 
-/// The perf reference (`-PlainPerfReference`, isolated test runs only): a bare UIKit screen measured
-/// by the same signposts as Plain's launch and focus. It is the floor UIKit and the system keyboard
-/// set on a device.
+/// The perf reference (`-PlainPerfReference`, isolated test runs only): a bare UIKit screen
+/// measured by the same signposts as Plain's launch and focus. It is the floor UIKit and the system
+/// keyboard set on a device.
 enum PerfReference {
     static let argument = "-PlainPerfReference"
     /// The field stays unfocused at launch: the floor for a launch that opens on the last tab.

@@ -3,12 +3,13 @@ import BrowserCore
 import ObjectiveC
 import UIKit
 
-/// Isolated UI test runs in Debug builds: a UIKit animation state that UIKit frees before it reports
-/// its stop still reports it to XCUITest.
+/// Isolated UI test runs in Debug builds: a UIKit animation state that UIKit frees before it
+/// reports its stop still reports it to XCUITest.
 ///
-/// XCUITest counts `-[UIViewAnimationState animationDidStart:]` against `animationDidStop:finished:`
-/// and acts only when the two match. UIKit sometimes frees a state without calling its stop, and then
-/// every later step waits 60 s (docs/decisions.md, "UI test idle stalls").
+/// XCUITest counts `-[UIViewAnimationState animationDidStart:]` against
+/// `animationDidStop:finished:` and acts only when the two match. UIKit sometimes frees a state
+/// without calling its stop, and then every later step waits 60 s (docs/decisions.md, "UI test idle
+/// stalls").
 ///
 /// Hooks installed before `UIApplicationMain` give every state that starts a `Ledger` of its open
 /// starts. A freed state's open starts move from `liveOpen` to `phantom`. Synthetic stops are
@@ -27,8 +28,8 @@ enum TestAnimationIdle {
     private static var phantom = 0
     private static var flushScheduled = false
     private static var installed = false
-    /// Only then has the ledger seen every start; a late install suppresses synthetic stops for the whole
-    /// run.
+    /// Only then has the ledger seen every start; a late install suppresses synthetic stops for the
+    /// whole run.
     private static var installedBeforeLaunch = false
     private static var loggedNotifier = false
 
@@ -38,8 +39,8 @@ enum TestAnimationIdle {
         deinit {
             let open = open
             guard open > 0 else { return }
-            // On a later turn: a state released inside a wrapped `animationDidStart:` would otherwise run before
-            // XCTest's wrapper has counted the start.
+            // On a later turn: a state released inside a wrapped `animationDidStart:` would
+            // otherwise run before XCTest's wrapper has counted the start.
             DispatchQueue.main.async { TestAnimationIdle.didFree(open: open) }
         }
     }

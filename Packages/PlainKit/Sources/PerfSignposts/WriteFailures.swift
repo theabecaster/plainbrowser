@@ -5,8 +5,9 @@ import Synchronization
 /// The one place a failed database write is made visible (disk full, an I/O error, a lock held too
 /// long, corruption). Every write site either passes its error up or reports it here.
 ///
-/// Privacy: only the site's name (a constant in the code) and the error's domain and code are logged,
-/// never a value, a statement or a message's words. SQLite's errors carry their extended result code.
+/// Privacy: only the site's name (a constant in the code) and the error's domain and code are
+/// logged, never a value, a statement or a message's words. SQLite's errors carry their extended
+/// result code.
 ///
 /// See them: Console, subsystem `dev.abrahamgonzalez.plainbrowser`, category `writeFailure`; or the
 /// `db.writeFailed` event in Instruments' os_signpost track.

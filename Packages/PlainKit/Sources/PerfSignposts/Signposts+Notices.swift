@@ -7,8 +7,8 @@ extension Signposts {
     public static let noticesAppeal: StaticString = "notices.appeal"
     /// The list read from the server (each activation with a session, at most every 30 s).
     public static let noticesLoad: StaticString = "notices.load"
-    /// A notice's toast shown, after the server agreed to its acknowledgment (a claim of this open, or one
-    /// owed from an earlier open).
+    /// A notice's toast shown, after the server agreed to its acknowledgment (a claim of this open,
+    /// or one owed from an earlier open).
     public static let noticesToast: StaticString = "notices.toast"
     /// Appeal (or "Ask for a Review") opened its field in place.
     public static let noticesAppealOpen: StaticString = "notices.appeal.open"

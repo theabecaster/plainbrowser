@@ -27,8 +27,8 @@ public nonisolated enum MarkGeometry {
 
     /// Where the fold's colors lie, from the crease (0) to the free edge (1).
     public static let foldStops: [CGFloat] = [0, 0.18, 0.6, 1]
-    /// The flap's contact shadow: a soft one under the lift and a tight one at the edge. Offsets and
-    /// Gaussian deviations in the icon's units.
+    /// The flap's contact shadow: a soft one under the lift and a tight one at the edge. Offsets
+    /// and Gaussian deviations in the icon's units.
     public static let foldShadows: [(dx: CGFloat, dy: CGFloat, deviation: CGFloat, opacity: Double)] = [
         (3, 10, 12, 0.28), (1, 3, 2.5, 0.36),
     ]

@@ -1,9 +1,9 @@
 import AVFAudio
 import Foundation
 
-/// The audio: one engine, a player per stem and four one-shot voices, all started on the same sample
-/// so their player times are one clock (48 kHz frames, frame 0 = beat 0). Not thread-safe: one owner,
-/// one queue.
+/// The audio: one engine, a player per stem and four one-shot voices, all started on the same
+/// sample so their player times are one clock (48 kHz frames, frame 0 = beat 0). Not thread-safe:
+/// one owner, one queue.
 final class SoundtrackGraph {
     enum Source {
         /// The loop inside a file: streamed from disk, never whole in memory.
@@ -113,8 +113,8 @@ final class SoundtrackGraph {
         #endif
     }
 
-    /// Starts the engine and every player on one sample, `lead` seconds after the loops are queued, or
-    /// (offline, nil) at the first rendered frame. Returns that moment's host time: beat 0.
+    /// Starts the engine and every player on one sample, `lead` seconds after the loops are queued,
+    /// or (offline, nil) at the first rendered frame. Returns that moment's host time: beat 0.
     @discardableResult
     func start(lead: Double?) throws -> UInt64 {
         applyLevels(at: 0)
@@ -166,9 +166,9 @@ final class SoundtrackGraph {
         voiceStarts[voice.rawValue] = frame
     }
 
-    /// A ringing stinger fades over `frames`; one that has not started is taken off its player, because a
-    /// player that starts to sound after its volume changed plays its first few milliseconds at the old
-    /// volume.
+    /// A ringing stinger fades over `frames`; one that has not started is taken off its player,
+    /// because a player that starts to sound after its volume changed plays its first few
+    /// milliseconds at the old volume.
     func clearStingers(at frame: Int64, over frames: Int64) {
         stingerLevel.move(to: 0, at: frame, over: frames)
         for voice in [Voice.stingerA, .stingerB] where voiceStarts[voice.rawValue] > frame {

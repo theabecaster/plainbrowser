@@ -11,8 +11,8 @@ extension TabStripViewController {
     // MARK: Combine: a tab dragged onto another's middle
 
     /// The proposal while the dragged tab is onto a tab's middle half: a move into that tab, whose
-    /// neighbours hold still, or no drop on an entry it can't pair with. Nil between tabs: the reorder
-    /// decides.
+    /// neighbours hold still, or no drop on an entry it can't pair with. Nil between tabs: the
+    /// reorder decides.
     func combineProposal(for session: any UIDropSession, dragged id: UUID) -> UICollectionViewDropProposal? {
         let point = session.location(in: collectionView)
         guard let indexPath = collectionView.indexPathForItem(at: point), let entryID = diffable.itemIdentifier(for: indexPath),
@@ -23,9 +23,9 @@ extension TabStripViewController {
         }
         if let last = combineLastX, abs(point.x - last) > 0.5 { combineDirection = point.x > last ? 1 : -1 }
         combineLastX = point.x
-        // The quarter the finger came in by holds the tab still: a reorder there slides the tab out from
-        // under the finger before it reaches the middle (a horizontal row's insert point is the tab's own
-        // index, so the tab jumps past). The far quarter reorders past it.
+        // The quarter the finger came in by holds the tab still: a reorder there slides the tab out
+        // from under the finger before it reaches the middle (a horizontal row's insert point is
+        // the tab's own index, so the tab jumps past). The far quarter reorders past it.
         if entryID != id, dataSource.canOpenInOtherPane, combineTarget?.id != entryID,
            Self.isNearQuarter(x: point.x, of: cell.frame, direction: combineDirection) {
             clearCombineTarget()
@@ -96,8 +96,8 @@ extension TabStripViewController {
         combineTarget = target
     }
 
-    /// Armed, the held tab becomes its site icon alone (UIKit morphs the lifted picture into the new
-    /// one), so the icon lands in the split's icon slot; disarmed, the whole tab again.
+    /// Armed, the held tab becomes its site icon alone (UIKit morphs the lifted picture into the
+    /// new one), so the icon lands in the split's icon slot; disarmed, the whole tab again.
     private func setHeldAsIcon(_ icon: Bool) {
         guard let held = heldLanding, let iconPreview = held.icon,
               let item = combineSession?.localDragSession?.items.first else { return }
@@ -129,9 +129,9 @@ extension TabStripViewController {
         (collectionView.cellForItem(at: indexPath) as? TabStripCell)?.setCombineArmed(false)
     }
 
-    /// An armed tab becomes one split with the dragged one: it keeps its place as the left pane, and the
-    /// dragged tab joins as the right, focused (`TabStore.pair`). Before the tab armed nothing changes
-    /// and the dragged tab flies back.
+    /// An armed tab becomes one split with the dragged one: it keeps its place as the left pane,
+    /// and the dragged tab joins as the right, focused (`TabStore.pair`). Before the tab armed
+    /// nothing changes and the dragged tab flies back.
     func performCombine(_ coordinator: any UICollectionViewDropCoordinator, dragged id: UUID) {
         guard let target = combineTarget, target.isArmed, !target.isRefused,
               case .tab(let targetTab) = items[target.id], case .tab(let draggedTab) = items[id],
@@ -153,8 +153,8 @@ extension TabStripViewController {
             Haptic.nothingThere.play(in: view)
             return
         }
-        // Into the split's right icon where the entry now stands: the dragged tab's place closed, so the
-        // entry may have moved and widened.
+        // Into the split's right icon where the entry now stands: the dragged tab's place closed,
+        // so the entry may have moved and widened.
         if drop.previewSize.width > 0, let split = items.values.first(where: { $0.contains(draggedTab.id) }),
            let splitPath = diffable.indexPath(for: split.id), let frame = collectionView.layoutAttributesForItem(at: splitPath)?.frame {
             let icon = SplitStripCell.rightIconFrame(
@@ -173,8 +173,8 @@ extension TabStripViewController {
 
     // MARK: Separate: a pinch apart on a split's entry
 
-    /// The split's left tab takes the entry's place in one cross-fade and the right one comes in beside
-    /// it.
+    /// The split's left tab takes the entry's place in one cross-fade and the right one comes in
+    /// beside it.
     func separateInPlace(_ split: UUID) {
         guard case .split(_, let left, _) = items[split] else { return }
         crossfadeEntry = (old: split, tab: left.id)
@@ -220,8 +220,8 @@ extension TabStripViewController {
                 split: id, startSpan: Self.span(of: pinch),
                 interval: signposter.beginInterval(Signposts.stripSeparatePinch, id: signposter.makeSignpostID())
             )
-            // Two fingers held past the lift's wait would also lift the entry for a drag; the row would scroll
-            // under them.
+            // Two fingers held past the lift's wait would also lift the entry for a drag; the row
+            // would scroll under them.
             collectionView.isScrollEnabled = false
             collectionView.dragInteractionEnabled = false
             Haptic.threshold.prepare(in: collectionView)

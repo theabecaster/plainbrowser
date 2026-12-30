@@ -11,16 +11,18 @@ extension Signposts {
     /// activity (message: how many rows moved), or the move waited for a scroll or swipe to end.
     public static let messagesListReorder: StaticString = "messages.listReorder"
     /// Event: a pinned chat held and moved among the pinned: "lift", then "moved" (dropped in a new
-    /// place), "home" (dropped where it was) or "cancel" (let go away from the grid); "voiceOver" for a
-    /// VoiceOver Move Before or Move After.
+    /// place), "home" (dropped where it was) or "cancel" (let go away from the grid); "voiceOver"
+    /// for a VoiceOver Move Before or Move After.
     public static let messagesPinReorder: StaticString = "messages.pinReorder"
-    /// Interval: a pinned chat carried, from the lift until it has landed in its place or back home.
+    /// Interval: a pinned chat carried, from the lift until it has landed in its place or back
+    /// home.
     public static let messagesPinCarry: StaticString = "messages.pinCarry"
     /// Event: Messages closed (Done, or the pane left its section).
     public static let messagesClose: StaticString = "messages.close"
     /// Event: an entry point to Messages tapped ("pill", "start"); the open's own interval follows.
     public static let messagesEntry: StaticString = "messages.entry"
-    /// Event: a link from a thread opened beside the pane, which made way for it ("narrowed", "arrival").
+    /// Event: a link from a thread opened beside the pane, which made way for it ("narrowed",
+    /// "arrival").
     public static let messagesLinkBeside: StaticString = "messages.linkBeside"
     /// Interval: a row tapped, until the conversation's bubbles have drawn.
     public static let messagesOpenConversation: StaticString = "messages.openConversation"
@@ -29,8 +31,8 @@ extension Signposts {
     /// Interval: one window of a conversation measured off the main thread (message: the count),
     /// or a send's tail measured on the main thread ("tail N").
     public static let messagesMeasure: StaticString = "messages.measure"
-    /// Interval: measured rows shown on the main thread (message: the row count): the diff, the layout's
-    /// heights, the cells.
+    /// Interval: measured rows shown on the main thread (message: the row count): the diff, the
+    /// layout's heights, the cells.
     public static let messagesApply: StaticString = "messages.apply"
     /// Interval: an earlier page asked for near the top of a conversation, until its rows show.
     public static let messagesLoadEarlier: StaticString = "messages.loadEarlier"
@@ -134,7 +136,8 @@ extension Signposts {
     /// Interval: the conversation scrolled in the media scroll test (UI tests read it).
     public static let messagesMediaScroll: StaticString = "messages.mediaScroll"
 
-    // The card builder (`Messages.CardBuilder`). The names start with `proof` because the proof screens'
+    // The card builder (`Messages.CardBuilder`). The names start with `proof` because the proof
+    // screens'
     // drivers and their results read them.
     /// Interval: one card build, fetches and image included (message: host).
     public static let proofCardBuild: StaticString = "proof.cardBuild"

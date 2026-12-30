@@ -6,12 +6,12 @@ import UIKit
 #endif
 
 /// Plain's glyphs: one symbol for each meaning, and one meaning for each symbol (docs/ui-motion.md,
-/// "Glyphs"). A raw value is an SF Symbol's name, or one of Plain's own (`plain.`, Symbols.xcassets);
-/// Swift refuses two cases with the same one.
+/// "Glyphs"). A raw value is an SF Symbol's name, or one of Plain's own (`plain.`,
+/// Symbols.xcassets); Swift refuses two cases with the same one.
 ///
-/// Outline for an action; `.fill` for a state shown on content. An action and the state it leaves are
-/// two cases (`mute` and `muted`). A symbol only one screen uses may stay a literal; one a second
-/// screen needs comes here first.
+/// Outline for an action; `.fill` for a state shown on content. An action and the state it leaves
+/// are two cases (`mute` and `muted`). A symbol only one screen uses may stay a literal; one a
+/// second screen needs comes here first.
 public enum Glyph: String, CaseIterable, Sendable {
     // MARK: Plain's identity marks (the shell's; listed so nothing else takes them)
 
@@ -145,7 +145,8 @@ public enum Glyph: String, CaseIterable, Sendable {
     /// Listen to Page: the page sheet's row, and the pill's glyph while the voice is paused. Not
     /// `speaker.wave.2`: that is the intro's music.
     case listen = "headphones"
-    /// The pill's Listen glyph while the voice speaks: differs from paused in shape as well as color.
+    /// The pill's Listen glyph while the voice speaks: differs from paused in shape as well as
+    /// color.
     case listenPlaying = "headphones.circle.fill"
 
     // MARK: AutoFill
@@ -159,8 +160,8 @@ public enum Glyph: String, CaseIterable, Sendable {
 
     // MARK: Notices (moderation notices and appeals)
 
-    /// The Passport's Notices row. Not `bell` (notifications), and not a warning sign: most entries are
-    /// answers, reversals or a report's outcome.
+    /// The Passport's Notices row. Not `bell` (notifications), and not a warning sign: most entries
+    /// are answers, reversals or a report's outcome.
     case notices = "envelope.open"
     /// A decision reversed: the comment or the account is back.
     case reversed = "checkmark.circle"

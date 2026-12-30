@@ -8,8 +8,8 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     private var deliver: ((UNNotificationContent) -> Void)?
     private var fallback: UNNotificationContent?
     private var work: Task<Void, Never>?
-    /// This request's countdown record gate, closed at the hand-back on either path: no record write,
-    /// and no hold of its lock, after it (SharedFileLock).
+    /// This request's countdown record gate, closed at the hand-back on either path: no record
+    /// write, and no hold of its lock, after it (SharedFileLock).
     private var gate: CountdownWriteGate?
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
@@ -27,7 +27,8 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         }
     }
 
-    /// About 30 seconds have passed (a slow fetch): the generic row, passive and silent for a message.
+    /// About 30 seconds have passed (a slow fetch): the generic row, passive and silent for a
+    /// message.
     override func serviceExtensionTimeWillExpire() {
         work?.cancel()
         finish(nil)

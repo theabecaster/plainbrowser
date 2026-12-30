@@ -14,8 +14,8 @@ public struct HapticCue: Sendable, Equatable {
         public var time: Double
         public var intensity: Double
         public var sharpness: Double
-        /// Seconds of a tail under the tap, full at once and dying away: a thump instead of a click. 0: the
-        /// tap alone.
+        /// Seconds of a tail under the tap, full at once and dying away: a thump instead of a
+        /// click. 0: the tap alone.
         public var body: Double
 
         public init(time: Double, intensity: Double, sharpness: Double, body: Double = 0) {
@@ -44,9 +44,9 @@ public struct HapticCue: Sendable, Equatable {
         return pattern.dropping(before: late)
     }
 
-    /// Whether the cue keeps the haptic music's limits: taps at least `introHapticsMinimumGap` apart (and
-    /// `after` before the first), never over another's body, and the motor on for at most
-    /// `introHapticsMaxDuty` of `introHapticsDutyWindow`.
+    /// Whether the cue keeps the haptic music's limits: taps at least `introHapticsMinimumGap`
+    /// apart (and `after` before the first), never over another's body, and the motor on for at
+    /// most `introHapticsMaxDuty` of `introHapticsDutyWindow`.
     public func keepsLimits(after previous: Double? = nil) -> Bool {
         let times = taps.map(\.time)
         guard times == times.sorted() else { return false }
@@ -92,8 +92,8 @@ public final class HapticCuePlayer: @unchecked Sendable {
     private var generation = 0
     #endif
     private var stopped = false
-    /// Set at once, on the caller's thread, so a cue behind an engine that is slow to start never plays
-    /// after a stop.
+    /// Set at once, on the caller's thread, so a cue behind an engine that is slow to start never
+    /// plays after a stop.
     private let cancelled = Atomic(false)
     /// Every cue asked for, with its start on the host clock: a new engine gets what is left.
     private var asked: [(cue: HapticCue, host: Double)] = []
@@ -131,10 +131,10 @@ public final class HapticCuePlayer: @unchecked Sendable {
 
     private init() {}
 
-    /// Plays `cue` with its time 0 at `host` (seconds on `CACurrentMediaTime()`'s clock). Taps whose
-    /// moment has passed are dropped, never played late.
-    /// - Parameter last: the engine is released once this cue has played. Until then it is kept (or until
-    ///   `stop`).
+    /// Plays `cue` with its time 0 at `host` (seconds on `CACurrentMediaTime()`'s clock). Taps
+    /// whose moment has passed are dropped, never played late.
+    /// - Parameter last: the engine is released once this cue has played. Until then it is kept (or
+    ///   until `stop`).
     public func play(_ cue: HapticCue, atHost host: Double, last: Bool = true) {
         queue.async { [self] in
             guard !stopped else { return }
@@ -176,7 +176,8 @@ public final class HapticCuePlayer: @unchecked Sendable {
     }
 
     #if os(iOS)
-    /// Whether the haptic engine answers (`HardwareProbe`). False where there is no haptic hardware.
+    /// Whether the haptic engine answers (`HardwareProbe`). False where there is no haptic
+    /// hardware.
     public nonisolated static func probeEngineStart() -> Bool {
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics,
               let engine = try? CHHapticEngine(audioSession: nil) else { return false }
@@ -252,8 +253,8 @@ public final class HapticCuePlayer: @unchecked Sendable {
         }
         let start = host + (HapticClock.offset(samples) ?? 0)
         do {
-            // Making the player takes time. Past its start, Core Haptics would play it at once and every tap
-            // late: it is made again from what is left.
+            // Making the player takes time. Past its start, Core Haptics would play it at once and
+            // every tap late: it is made again from what is left.
             while !cancelled.load(ordering: .acquiring) {
                 let late = engine.currentTime + FixedChoices.introHapticsLead - start
                 let pattern = cue.left(late: late), begin = start + max(late, 0)

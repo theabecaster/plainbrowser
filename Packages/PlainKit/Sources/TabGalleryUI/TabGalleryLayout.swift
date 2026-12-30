@@ -12,8 +12,8 @@ public enum TabGalleryLayout {
     }
 }
 
-/// Where a card sits in the app-switcher cascade, by its position relative to the focused card (`r =
-/// index - scroll position`, in cards). Distances are in card widths.
+/// Where a card sits in the app-switcher cascade, by its position relative to the focused card
+/// (`r = index - scroll position`, in cards). Distances are in card widths.
 ///
 /// Later tabs lie on top. Cards to the left bunch up and shrink a little; the card to the right
 /// covers the focused card's right edge. The slope matches at r = 0, so a card never changes speed
@@ -51,7 +51,8 @@ enum CascadeCurve {
 
 /// The gallery's geometry as plain values, free of UIKit so `swift test` checks it on macOS.
 ///
-/// Compact width: the app-switcher cascade, one row that scrolls sideways. Regular width: pages of an
+/// Compact width: the app-switcher cascade, one row that scrolls sideways. Regular width: pages of
+/// an
 /// even-column grid that also scroll sideways, so swiping up closes a card everywhere. Every size
 /// comes from the gallery's bounds, so a scroll never measures anything.
 struct TabGalleryMetrics: Equatable {
@@ -73,13 +74,13 @@ struct TabGalleryMetrics: Equatable {
     var bottomChrome: CGFloat = 0
     /// Room the profile switcher takes, under the safe area.
     var topChrome: CGFloat = 0
-    /// In the grid, this many slots sit in one row centered on the screen; 0 fills the grid from its top
-    /// left.
+    /// In the grid, this many slots sit in one row centered on the screen; 0 fills the grid from
+    /// its top left.
     var centeredRow = 0
     /// The page's top that a floating bar covers; thumbnails leave it out (`pageAspect`).
     var pageTopInset: CGFloat = 0
-    /// The bottom edge of a sensor under the safe area's top (the camera on the Duo's outer screen): the
-    /// cascade starts under it. 0 with none, and in the grid.
+    /// The bottom edge of a sensor under the safe area's top (the camera on the Duo's outer
+    /// screen): the cascade starts under it. 0 with none, and in the grid.
     var occludedTop: CGFloat = 0
     /// A wide grid with few tabs shows them larger and centered (`isSparse`).
     var tabCount = 0
@@ -94,8 +95,8 @@ struct TabGalleryMetrics: Equatable {
     /// Leaves room for a one-tone mark's plate.
     static let faviconGlyphSide: CGFloat = 16
     static let headerGap: CGFloat = 8
-    /// The site's icon on a card with no picture yet (`SiteFaceView`). Decoded once at this size; the
-    /// title row's 20 pt icon shows the same image.
+    /// The site's icon on a card with no picture yet (`SiteFaceView`). Decoded once at this size;
+    /// the title row's 20 pt icon shows the same image.
     static let siteIconSide: CGFloat = 32
     /// Leaves room for a one-tone mark's plate.
     static let siteIconGlyphSide: CGFloat = 26
@@ -110,15 +111,15 @@ struct TabGalleryMetrics: Equatable {
     static let siteInset: ClosedRange<CGFloat> = 12...24
     /// The icon's distance from the card's top: a share of its height, between one and two margins.
     static let siteTopHeightShare: CGFloat = 0.12
-    /// The narrowest the site's words run, as a share of the card: where less shows, they run on under
-    /// the edge rather than wrap a letter a line.
+    /// The narrowest the site's words run, as a share of the card: where less shows, they run on
+    /// under the edge rather than wrap a letter a line.
     static let siteColumnMinShare: CGFloat = 0.45
     /// The × on a card: a plate this wide inside a `Metrics.tapTarget` hit area.
     static let closePlateSide: CGFloat = 24
     static let closeGlyphSize: CGFloat = 10
     static let closeInset: CGFloat = 2
-    /// A card shows its × while at least this much of it is uncovered: the focused cascade card has the
-    /// next card over its trailing 22%, and still needs a close target.
+    /// A card shows its × while at least this much of it is uncovered: the focused cascade card has
+    /// the next card over its trailing 22%, and still needs a close target.
     static let closeMinimumShownFraction: CGFloat = 0.5
     static let maxGridRows = 3
 
@@ -134,15 +135,15 @@ struct TabGalleryMetrics: Equatable {
         (max(Self.faviconSize, titleLineHeight) + Self.headerGap).rounded(.up)
     }
 
-    /// The page's own shape, beside a vertical bar where there is one. Thumbnails are pictures of that
-    /// area, so a card of this shape shows the whole picture.
+    /// The page's own shape, beside a vertical bar where there is one. Thumbnails are pictures of
+    /// that area, so a card of this shape shows the whole picture.
     var pageAspect: CGFloat {
         guard width > 0 else { return 1 }
         return max(1, height - safeTop - pageTopInset) / contentWidth
     }
 
-    /// Height over width. In the cascade a card is the whole page, so the zoom into it is one continuous
-    /// scale.
+    /// Height over width. In the cascade a card is the whole page, so the zoom into it is one
+    /// continuous scale.
     var thumbnailAspect: CGFloat {
         guard width > 0 else { return 1 }
         switch style {
@@ -165,8 +166,8 @@ struct TabGalleryMetrics: Equatable {
         }
     }
 
-    /// A wide grid (four columns) with only a few tabs shows them as the narrow grid would, larger and
-    /// centered (`FixedChoices.tabGallerySparseCount`).
+    /// A wide grid (four columns) with only a few tabs shows them as the narrow grid would, larger
+    /// and centered (`FixedChoices.tabGallerySparseCount`).
     var isSparse: Bool {
         guard style == .grid, (1...FixedChoices.tabGallerySparseCount).contains(tabCount) else { return false }
         let wide = TabGalleryLayout.columnCount(forWidth: contentWidth)
@@ -188,14 +189,14 @@ struct TabGalleryMetrics: Equatable {
         CGSize(width: cardWidth, height: headerHeight + thumbnailHeight)
     }
 
-    /// Scroll distance per card in the cascade: what the next card travels to reach the focus, so the
-    /// focused card follows the finger on average.
+    /// Scroll distance per card in the cascade: what the next card travels to reach the focus, so
+    /// the focused card follows the finger on average.
     var cascadeStep: CGFloat {
         max(1, (CascadeCurve.rightOffset * cardWidth).rounded())
     }
 
-    /// How much of its width a card next to the focus shows in the cascade: the screen's edge cuts the
-    /// rest, so a never-shown card's words keep to this column. The whole card in the grid.
+    /// How much of its width a card next to the focus shows in the cascade: the screen's edge cuts
+    /// the rest, so a never-shown card's words keep to this column. The whole card in the grid.
     var siteColumnShare: CGFloat {
         guard style == .cascade, cardWidth > 1 else { return 1 }
         let left = focusPoint.x + (CascadeCurve.rightOffset - 0.5) * cardWidth
@@ -215,8 +216,8 @@ struct TabGalleryMetrics: Equatable {
     /// Even, so the middle gap stays on the Duo's fold.
     var columns: Int {
         let wide = TabGalleryLayout.columnCount(forWidth: contentWidth)
-        // Fewer, wider cards when the wide count would leave titles unreadable (the Duo's inner screen in
-        // portrait).
+        // Fewer, wider cards when the wide count would leave titles unreadable (the Duo's inner
+        // screen in portrait).
         if wide > FixedChoices.tabGalleryColumns.narrow, gridCardWidth(columns: wide) < Self.minGridCardWidth {
             return FixedChoices.tabGalleryColumns.narrow
         }
@@ -279,8 +280,8 @@ struct TabGalleryMetrics: Equatable {
 
     // MARK: Split cards (docs/research/tab-model-2026-11-30.md, section 6.1)
 
-    /// Each card's slot. A split's right half (`rightHalves`, by index; its left half is the card before
-    /// it) shares its left half's slot: a split is one card, one unit wide.
+    /// Each card's slot. A split's right half (`rightHalves`, by index; its left half is the card
+    /// before it) shares its left half's slot: a split is one card, one unit wide.
     static func entrySlots(count: Int, rightHalves: Set<Int>) -> [Int] {
         var slots: [Int] = []
         slots.reserveCapacity(max(0, count))
@@ -292,8 +293,8 @@ struct TabGalleryMetrics: Equatable {
         return slots
     }
 
-    /// Half a card's width less half the seam (`FixedChoices.switcherSplitSeam`), so each pane shows at
-    /// the scale of a whole page on any other card.
+    /// Half a card's width less half the seam (`FixedChoices.switcherSplitSeam`), so each pane
+    /// shows at the scale of a whole page on any other card.
     var splitHalfWidth: CGFloat {
         max(1, ((cardWidth - CGFloat(FixedChoices.switcherSplitSeam)) / 2).rounded(.down))
     }
@@ -377,9 +378,9 @@ struct TabGalleryMetrics: Equatable {
         }
     }
 
-    /// Where a scroll released at `velocity` (points per millisecond, UIScrollView's unit) rests: the
-    /// system's projected stop, rounded to the nearest card or page. A clear flick always moves at least
-    /// one.
+    /// Where a scroll released at `velocity` (points per millisecond, UIScrollView's unit) rests:
+    /// the system's projected stop, rounded to the nearest card or page. A clear flick always moves
+    /// at least one.
     func snappedOffset(projected: CGFloat, current: CGFloat, velocity: CGFloat, count: Int) -> CGFloat {
         let unit = snapUnit
         let last = CGFloat(stopCount(for: count) - 1)
@@ -425,15 +426,15 @@ enum CardSwipe {
     static let keepVelocity: CGFloat = 300
     /// UIScrollView's rubber-band constant.
     static let rubberBand: CGFloat = 0.55
-    /// tan 30°: a drag within 60° of straight up lifts the card; flatter, the gallery scrolls. Thumbs
-    /// swipe up in an arc, so an even split (45°) sent many lifts to the scroll. Down stays at 45°: it
-    /// only rubber-bands.
+    /// tan 30°: a drag within 60° of straight up lifts the card; flatter, the gallery scrolls.
+    /// Thumbs swipe up in an arc, so an even split (45°) sent many lifts to the scroll. Down stays
+    /// at 45°: it only rubber-bands.
     static let liftSlope: CGFloat = 0.577
-    /// The finger's travel before its direction decides between a lift and a scroll: under the scroll
-    /// view's own ~10 pt, so a lift starts first.
+    /// The finger's travel before its direction decides between a lift and a scroll: under the
+    /// scroll view's own ~10 pt, so a lift starts first.
     static let lockDistance: CGFloat = 6
-    /// The card pays the locking travel back over this much more finger travel, so it neither jumps on
-    /// the first frame nor stays behind the finger.
+    /// The card pays the locking travel back over this much more finger travel, so it neither jumps
+    /// on the first frame nor stays behind the finger.
     static let takeUp: CGFloat = 12
 
     /// `direction`: a velocity or a travel.
@@ -460,8 +461,8 @@ enum CardSwipe {
         return (1 - 1 / (translation * rubberBand / cardHeight + 1)) * cardHeight
     }
 
-    /// The inverse of `offset(translation:cardHeight:)`: a card caught while it springs back is picked up
-    /// from where it is on screen.
+    /// The inverse of `offset(translation:cardHeight:)`: a card caught while it springs back is
+    /// picked up from where it is on screen.
     static func translation(forOffset offset: CGFloat, cardHeight: CGFloat) -> CGFloat {
         guard offset > 0, cardHeight > 0 else { return offset }
         let fraction = min(offset / cardHeight, 0.999)
@@ -469,9 +470,9 @@ enum CardSwipe {
     }
 }
 
-/// The swipe up from the address bar into the gallery, modeled on the home-indicator swipe. The page
-/// shrinks with the finger's travel, reaches its card's size a little under halfway up, and resists
-/// past that.
+/// The swipe up from the address bar into the gallery, modeled on the home-indicator swipe. The
+/// page shrinks with the finger's travel, reaches its card's size a little under halfway up, and
+/// resists past that.
 enum SwitcherSwipe {
     /// The page is card-sized after the finger travels this share of the page's height.
     static let travel: CGFloat = 0.4
@@ -484,9 +485,10 @@ enum SwitcherSwipe {
     static let backTravel: CGFloat = 40
     static var flickSpeed: CGFloat { CGFloat(FixedChoices.galleryFlickSpeed) }
 
-    /// 0 (the page) to 1 (the card) for a finger `translationY` points down (negative is up). 1:1 up to
-    /// the card's size, then it eases off toward `overshoot` from that same slope: a bend there reads as
-    /// a catch under the finger. Below the start it resists at once, as a scroll view at its end.
+    /// 0 (the page) to 1 (the card) for a finger `translationY` points down (negative is up). 1:1
+    /// up to the card's size, then it eases off toward `overshoot` from that same slope: a bend
+    /// there reads as a catch under the finger. Below the start it resists at once, as a scroll
+    /// view at its end.
     static func progress(translationY: CGFloat, pageHeight: CGFloat) -> CGFloat {
         let raw = -translationY / max(1, pageHeight * travel)
         if raw <= 0 { return max(-0.05, raw * 0.1) }
@@ -494,8 +496,8 @@ enum SwitcherSwipe {
         return 1 + resist(raw - 1, limit: overshoot)
     }
 
-    /// `distance` past a line shows as at most `limit`, starting at the finger's own pace (slope 1 at 0),
-    /// so there is no bend where it begins.
+    /// `distance` past a line shows as at most `limit`, starting at the finger's own pace (slope 1
+    /// at 0), so there is no bend where it begins.
     static func resist(_ distance: CGFloat, limit: CGFloat) -> CGFloat {
         guard distance > 0, limit > 0 else { return 0 }
         return limit * (1 - 1 / (distance / limit + 1))
@@ -507,9 +509,9 @@ enum SwitcherSwipe {
         var offset: CGPoint
     }
 
-    /// The pose for a finger at `translation` (points, negative up): the page's bottom edge stays under
-    /// the finger. Past its own top edge it resists, by `topOvershoot` at most, so its heading never
-    /// slides under the clock. A pure function of the finger.
+    /// The pose for a finger at `translation` (points, negative up): the page's bottom edge stays
+    /// under the finger. Past its own top edge it resists, by `topOvershoot` at most, so its
+    /// heading never slides under the clock. A pure function of the finger.
     static func pose(translation: CGPoint, page: CGRect, card: CGRect, topOvershoot: CGFloat) -> Pose {
         let progress = progress(translationY: translation.y, pageHeight: page.height)
         let bottom = page.maxY + (card.maxY - page.maxY) * progress
@@ -522,8 +524,9 @@ enum SwitcherSwipe {
         return Pose(progress: progress, offset: offset)
     }
 
-    /// How fast the pose changes for a finger moving at `velocity` (points per second), so the release's
-    /// springs start at the pace the page had. Measured over a 240th of a second of the finger's travel.
+    /// How fast the pose changes for a finger moving at `velocity` (points per second), so the
+    /// release's springs start at the pace the page had. Measured over a 240th of a second of the
+    /// finger's travel.
     static func poseVelocity(
         translation: CGPoint, velocity: CGPoint, page: CGRect, card: CGRect, topOvershoot: CGFloat
     ) -> Pose {
@@ -539,8 +542,8 @@ enum SwitcherSwipe {
         )
     }
 
-    /// Whether a release at `velocityY` (pt/s, negative up) lands in the gallery: any clear flick up
-    /// does, a release moving down never does, else the projection must pass `commit`.
+    /// Whether a release at `velocityY` (pt/s, negative up) lands in the gallery: any clear flick
+    /// up does, a release moving down never does, else the projection must pass `commit`.
     static func opensGallery(progress: CGFloat, velocityY: CGFloat, pageHeight: CGFloat) -> Bool {
         if velocityY < -flickSpeed { return true }
         if velocityY > flickSpeed / 2 { return false }
@@ -549,9 +552,9 @@ enum SwitcherSwipe {
     }
 }
 
-/// The swipe up's first points, before the gallery exists: the same pose the swipe uses once it runs,
-/// so the hand-over to the real transition moves nothing. The card is only estimated: this early its
-/// size barely changes the page's.
+/// The swipe up's first points, before the gallery exists: the same pose the swipe uses once it
+/// runs, so the hand-over to the real transition moves nothing. The card is only estimated: this
+/// early its size barely changes the page's.
 public enum SwitcherPreview {
     /// The cascade's card: two thirds of the page's width (`TabGalleryMetrics`).
     public static func estimatedCard(for page: CGRect) -> CGRect {

@@ -2,8 +2,8 @@ import BrowserCore
 import CoreGraphics
 import Foundation
 
-// The side tabs sidebar's states and drag rules as plain values, free of UIKit so `swift test` checks
-// them on macOS.
+// The side tabs sidebar's states and drag rules as plain values, free of UIKit so `swift test`
+// checks them on macOS.
 
 /// Rail shows favicons only; Expanded shows favicons and titles.
 public enum SidebarState: String, Sendable, CaseIterable, Comparable {
@@ -37,8 +37,8 @@ public struct SidebarDrag: Equatable, Sendable {
     /// The widest state the sidebar may rest in now.
     public var widest: SidebarState
 
-    /// How far ahead the release velocity projects, in seconds: a flick reaches the next state, a slow
-    /// release stays where the finger left it.
+    /// How far ahead the release velocity projects, in seconds: a flick reaches the next state, a
+    /// slow release stays where the finger left it.
     public static let projection: CGFloat = 0.18
     /// Past the widest state the edge moves at this fraction of the finger.
     public static let rubberBand: CGFloat = 0.25
@@ -83,8 +83,9 @@ public enum SidebarCombine {
     public static let combineHysteresis = CGFloat(FixedChoices.sidePaneSnapTickHysteresis)
 
     /// What the finger at `y` (in the list's content) means over the row at `row`: its middle band
-    /// (`FixedChoices.sidebarCombineBand`) is onto it, the rest is between rows. `splitsShow`: a split
-    /// can show here; `isDragged`: the row is the dragged one's own; `pairs`: neither row is a split.
+    /// (`FixedChoices.sidebarCombineBand`) is onto it, the rest is between rows. `splitsShow`: a
+    /// split can show here; `isDragged`: the row is the dragged one's own; `pairs`: neither row is
+    /// a split.
     /// `isHeld`: the finger is already onto this row, and stays onto it until it leaves the band by
     /// `combineHysteresis`.
     public static func intent(
@@ -99,16 +100,16 @@ public enum SidebarCombine {
         return pairs ? .combine(row: row) : .refuse(row: row)
     }
 
-    /// How far apart a split's two icons stand while a pinch spreads them by `travel` points: with the
-    /// fingers until the pinch arms, then rubber-banding.
+    /// How far apart a split's two icons stand while a pinch spreads them by `travel` points: with
+    /// the fingers until the pinch arms, then rubber-banding.
     public static func spread(travel: CGFloat) -> CGFloat {
         let arm = CGFloat(FixedChoices.sidebarSeparateTravel)
         let travel = max(0, travel)
         return travel <= arm ? travel : arm + (travel - arm) / 3
     }
 
-    /// Arms at `sidebarSeparateTravel` and disarms `hapticThresholdHysteresis` back, so fingers resting
-    /// on the line never chatter.
+    /// Arms at `sidebarSeparateTravel` and disarms `hapticThresholdHysteresis` back, so fingers
+    /// resting on the line never chatter.
     public static func separateArmed(travel: CGFloat, wasArmed: Bool) -> Bool {
         let arm = CGFloat(FixedChoices.sidebarSeparateTravel)
         return wasArmed ? travel > arm - FixedChoices.hapticThresholdHysteresis : travel >= arm

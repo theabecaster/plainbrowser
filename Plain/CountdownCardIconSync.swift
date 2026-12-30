@@ -5,8 +5,8 @@ import PlainShared
 import UIKit
 
 /// The chosen app icon, for the countdown card's colors: written to the App Group off the main
-/// thread. A change redraws every card Plain started; a card the server started takes the new colors
-/// at its next push.
+/// thread. A change redraws every card Plain started; a card the server started takes the new
+/// colors at its next push.
 @MainActor
 enum CountdownCardIconSync {
     private static var observer: (any NSObjectProtocol)?

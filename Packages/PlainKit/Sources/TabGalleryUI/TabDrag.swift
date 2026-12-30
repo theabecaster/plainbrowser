@@ -19,9 +19,9 @@ public enum TabDrag {
         let item = UIDragItem(itemProvider: provider)
         item.localObject = id
         // The page area arms its drop target for this drag and lets go when the drag is over
-        // (`sessionDidEnd`). The mark is the fallback: UIKit releases the item a moment after the session's
-        // end, wherever the drag ended, and the mark goes with it. A second end for the same drag does
-        // nothing.
+        // (`sessionDidEnd`). The mark is the fallback: UIKit releases the item a moment after the
+        // session's end, wherever the drag ended, and the mark goes with it. A second end for the
+        // same drag does nothing.
         let drag = UUID()
         NotificationCenter.default.post(name: didBegin, object: nil, userInfo: [tabKey: id, dragKey: drag])
         objc_setAssociatedObject(item, &endMarkKey, EndMark(drag: drag), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -30,8 +30,8 @@ public enum TabDrag {
 
     /// `tabKey` holds the tab's id.
     public static let didBegin = Notification.Name("plain.tabDrag.didBegin")
-    /// Posted on the main queue. `dragKey` holds the same token as its `didBegin`, so a late end never
-    /// ends a newer drag.
+    /// Posted on the main queue. `dragKey` holds the same token as its `didBegin`, so a late end
+    /// never ends a newer drag.
     public static let didEnd = Notification.Name("plain.tabDrag.didEnd")
     public static let tabKey = "tab"
     public static let dragKey = "drag"

@@ -6,8 +6,8 @@ import UIKit
 /// `-PlainIdleProbe` (Debug builds only): finds what keeps the app from going idle.
 ///
 /// XCUITest waits up to 60 s before each action until UIKit's `-[UIViewAnimationState
-/// animationDidStart:]` and `animationDidStop:finished:` match. A Core Animation added by hand is not
-/// in that count.
+/// animationDidStart:]` and
+/// `animationDidStop:finished:` match. A Core Animation added by hand is not in that count.
 ///
 /// Once a second the probe writes to `tmp/plain-idle-probe.log` in the app's container what has
 /// lasted 2 s or more, repeated every 10 s:
@@ -35,8 +35,8 @@ enum IdleProbe {
         DisplayLinkLedger.install()
         UpdateLinkLedger.install()
         write("=== launch pid \(ProcessInfo.processInfo.processIdentifier)")
-        // A hardware keyboard coming or going moves the software keyboard, which can leave UIKit animation
-        // states open.
+        // A hardware keyboard coming or going moves the software keyboard, which can leave UIKit
+        // animation states open.
         NotificationCenter.default.addObserver(forName: nil, object: nil, queue: nil) { note in
             let name = note.name.rawValue
             guard name.localizedCaseInsensitiveContains("hardwarekeyboard") else { return }
@@ -55,8 +55,8 @@ enum IdleProbe {
         write("t=\(fmt(CACurrentMediaTime())) \(line)")
     }
 
-    /// Since when XCTest's own counter has said an animation is in progress (`+[XCTAnimationsIdleNotifier
-    /// isAnimationInProgress]`).
+    /// Since when XCTest's own counter has said an animation is in progress
+    /// (`+[XCTAnimationsIdleNotifier isAnimationInProgress]`).
     private static var busySince: TimeInterval?
     private static var busyReported: TimeInterval = 0
 
@@ -204,7 +204,8 @@ enum IdleProbe {
 
 // MARK: - UIKit animation states (what XCUITest counts)
 
-/// Each `UIViewAnimationState` from its first `animationDidStart:` until its starts and stops match.
+/// Each `UIViewAnimationState` from its first `animationDidStart:` until its starts and stops
+/// match.
 /// UIKit starts and stops a block that changed nothing with a nil animation; XCUITest counts those,
 /// so they count here.
 @MainActor
@@ -227,7 +228,8 @@ enum ViewAnimationLedger {
     private static var unmatchedStops = 0
     private static let historyLimit = 12
 
-    /// Wraps both callbacks with blocks: the class is private, so no Swift method can be swapped in.
+    /// Wraps both callbacks with blocks: the class is private, so no Swift method can be swapped
+    /// in.
     /// XCTest wraps them again when its session starts; both wrappers call through.
     nonisolated static func install() {
         guard let state = NSClassFromString("UIViewAnimationState") else { return }
@@ -377,7 +379,8 @@ enum AnimatorLedger {
 
     private static var records: [Record] = []
 
-    /// Swaps `startAnimation` and `pauseAnimation`: an init swap would break ARC's rules for init methods.
+    /// Swaps `startAnimation` and `pauseAnimation`: an init swap would break ARC's rules for init
+    /// methods.
     static func install() {
         let pairs = [
             (#selector(UIViewPropertyAnimator.startAnimation as (UIViewPropertyAnimator) -> () -> Void),

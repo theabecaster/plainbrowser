@@ -5,8 +5,8 @@ import UIKit
 
 /// The start screen's parts going into the paper and coming out of it (`StartReliefMotion`), played
 /// by Core Animation: prepared pictures of the light (`StartReliefArt`) over the live views, only
-/// opacities moving. Every value on the layers is the motion's end, so a motion that is taken off, or
-/// never played, leaves the screen as it should be.
+/// opacities moving. Every value on the layers is the motion's end, so a motion that is taken off,
+/// or never played, leaves the screen as it should be.
 @MainActor
 final class StartRelief: PaperMover {
     typealias Part = StartReliefMotion.Part
@@ -88,9 +88,9 @@ final class StartRelief: PaperMover {
 
     func isReady(for scene: Scene) -> Bool { made[scene.isPrivate]?.key == scene.key }
 
-    /// Makes the pictures `scene` needs, off the main thread, unless they are here or on their way. The
-    /// caller asks at idle, never while a motion plays. `placing`: the host shows this scene, so its
-    /// layers go in now, clear, and not on the tap.
+    /// Makes the pictures `scene` needs, off the main thread, unless they are here or on their way.
+    /// The caller asks at idle, never while a motion plays. `placing`: the host shows this scene,
+    /// so its layers go in now, clear, and not on the tap.
     func prepare(_ scene: Scene, placing: Bool = true, completion: (() -> Void)? = nil) {
         let kind = scene.isPrivate
         guard scene.key != made[kind]?.key, scene.key != making[kind]?.key else { return }
@@ -230,8 +230,8 @@ final class StartRelief: PaperMover {
     /// Every part is under the paper and none is on its way.
     var isUnder: Bool { !ways.isEmpty && !isPlaying && ways.values.allSatisfy { $0.leg.to == 0 } }
 
-    /// Sends every part up or under at `start` (media time), from where it is then. A motion under way
-    /// plays on until that moment.
+    /// Sends every part up or under at `start` (media time), from where it is then. A motion under
+    /// way plays on until that moment.
     func play(up: Bool, from start: TimeInterval) {
         guard key != nil else { return }
         PaperStage.take(self)

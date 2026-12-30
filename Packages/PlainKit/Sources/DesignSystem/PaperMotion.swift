@@ -6,13 +6,14 @@ extension Motion {
     /// The turn to another profile's cards; the new cards take taps from the first frame.
     public static let paperDuration: TimeInterval = 0.5
 
-    /// The cards' turn: a `step` of the wheel (radians) carries one list off and the next one in; the
-    /// `eye` stands twice the longer side away; `stepBack` keeps the wheel's edge behind the screen;
-    /// `fade` has each list gone before it reaches the side, so two lists never lie over each other.
+    /// The cards' turn: a `step` of the wheel (radians) carries one list off and the next one in;
+    /// the `eye` stands twice the longer side away; `stepBack` keeps the wheel's edge behind the
+    /// screen; `fade` has each list gone before it reaches the side, so two lists never lie over
+    /// each other.
     static let cardsTurn = (step: CGFloat(1.1), eye: CGFloat(2), stepBack: CGFloat(0.06), fade: CGFloat(1.4))
 
-    /// Whether a change may move as paper: not under Reduce Motion, in Low Power Mode, on a hot phone, or
-    /// while the private shield is leaving, which keep the crossfade.
+    /// Whether a change may move as paper: not under Reduce Motion, in Low Power Mode, on a hot
+    /// phone, or while the private shield is leaving, which keep the crossfade.
     public static var playsPaper: Bool {
         #if DEBUG
         if let debugPlaysPaper { return debugPlaysPaper }
@@ -36,8 +37,8 @@ public protocol PaperFigure: UIView {
     func yieldPaper()
 }
 
-/// Paper that moves on a screen of its own (the start screen's parts). It never waits for a figure: a
-/// figure goes for it.
+/// Paper that moves on a screen of its own (the start screen's parts). It never waits for a figure:
+/// a figure goes for it.
 @MainActor
 public protocol PaperMover: AnyObject {
     /// On its way, or bound to start.
@@ -103,8 +104,8 @@ public class PaperMotion: UIView {
     /// Where the change is on screen now; its start while it has not been drawn yet.
     public var shareOnScreen: CGFloat { probe.presentation().map { $0.position.x / 1000 } ?? start }
 
-    /// Plays from `start` to `end`; a shorter way takes less time. `finished` never runs for a motion
-    /// removed before its end.
+    /// Plays from `start` to `end`; a shorter way takes less time. `finished` never runs for a
+    /// motion removed before its end.
     public func play(from start: CGFloat, to end: CGFloat, finished: @escaping () -> Void) {
         self.start = start
         self.end = end
@@ -128,8 +129,9 @@ public class PaperMotion: UIView {
         CATransaction.commit()
     }
 
-    /// Runs `body` as the motion's first frame goes to the screen, with the media clock's time of any of
-    /// its moments: the work of the change comes before it, so the call to `play` is too early.
+    /// Runs `body` as the motion's first frame goes to the screen, with the media clock's time of
+    /// any of its moments: the work of the change comes before it, so the call to `play` is too
+    /// early.
     public func onStart(_ body: @escaping @MainActor (_ time: (TimeInterval) -> CFTimeInterval) -> Void) {
         starts.bodies.append { [weak self] in
             guard let self, superview != nil else { return }
@@ -182,8 +184,8 @@ public class PaperMotion: UIView {
     }
 }
 
-/// Another profile's cards: both lists lie on one wheel, and it turns sideways a step. Share 0 is the
-/// profile earlier in the menu's order.
+/// Another profile's cards: both lists lie on one wheel, and it turns sideways a step. Share 0 is
+/// the profile earlier in the menu's order.
 public final class CardsTurn: PaperMotion {
     private let picture: UIView
     private weak var incoming: UIView?
@@ -217,8 +219,8 @@ public final class CardsTurn: PaperMotion {
 
     override func pose() {
         guard let incoming, let host = incoming.superview else { return }
-        // Core Animation sorts siblings by depth: what is under the cards goes far back while they turn, or
-        // half a card falls behind it.
+        // Core Animation sorts siblings by depth: what is under the cards goes far back while they
+        // turn, or half a card falls behind it.
         for view in host.subviews.prefix(while: { $0 !== incoming }) {
             sunk.append((view, view.layer.zPosition))
             view.layer.zPosition = -20000

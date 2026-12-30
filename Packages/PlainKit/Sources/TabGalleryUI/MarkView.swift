@@ -119,8 +119,8 @@ public final class MarkView: UIView {
         CATransaction.commit()
     }
 
-    /// The geometry in the icon's own units (a 600 x 620 box: ring radius 300, band 90, the stem one band
-    /// wide down the left), scaled to fit `size`.
+    /// The geometry in the icon's own units (a 600 x 620 box: ring radius 300, band 90, the stem
+    /// one band wide down the left), scaled to fit `size`.
     private func buildLayers(in size: CGSize) {
         let box = MarkGeometry.box
         let unit = min(size.width / box.width, size.height / box.height)
@@ -301,8 +301,8 @@ extension MarkView {
     /// Standing as drawn: a mark a finger has turned has no imprint of itself.
     var isUpright: Bool { angle == 0 && link == nil }
 
-    /// What the mark presses into the paper, in its own points: the window low with the dawn in it, the
-    /// ring over it, the fold highest.
+    /// What the mark presses into the paper, in its own points: the window low with the dawn in it,
+    /// the ring over it, the fold highest.
     var reliefStamps: [StartReliefArt.Stamp] {
         guard let cut = paper.path, let window = dawnMask.path, let hill = planetMask.path, let flap = foldMask.path else { return [] }
         func placed(_ path: CGPath, _ origin: CGPoint) -> CGPath {
@@ -329,8 +329,8 @@ extension MarkView {
         ]
     }
 
-    /// The mark's colors in the order they come through: the fold, the ring, then the dawn from its hill
-    /// up. The shadows come last, as the mark lies flat.
+    /// The mark's colors in the order they come through: the fold, the ring, then the dawn from its
+    /// hill up. The shadows come last, as the mark lies flat.
     var reliefTracks: [StartRelief.Track] {
         if isPrivate {
             return [

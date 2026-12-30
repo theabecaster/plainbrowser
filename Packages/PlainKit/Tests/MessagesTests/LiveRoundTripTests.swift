@@ -12,8 +12,7 @@ struct LiveRoundTripTests {
     static let url = ProcessInfo.processInfo.environment["PLAIN_MESSAGES_TEST_URL"].flatMap(URL.init(string:))
     static let secret = ProcessInfo.processInfo.environment["PLAIN_DEV_AUTH_SECRET"]
 
-    /// Typing over the real server: "typing" shows on the other phone, "stopped" ends it (after
-    /// the gap, so the server's limit never refuses it), and a message takes the bubble's place.
+    /// "Stopped" goes after the gap, so the server's limit never refuses it.
     @Test(.enabled(if: url != nil && secret != nil))
     func typingReachesTheOtherPhone() async throws {
         let url = try #require(Self.url), secret = try #require(Self.secret)
@@ -38,7 +37,6 @@ struct LiveRoundTripTests {
         let conversation = try await ana.engine.openConversation(withAccount: found.id)
         _ = await ana.send("Hi Ben", in: conversation)
         try await eventually("Ben's request", seconds: 20) { await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming } }
-        // A request: nothing is sent either way.
         await ana.engine.setTyping(true, conversationID: conversation)
         await ben.engine.setTyping(true, conversationID: conversation)
         try await Task.sleep(for: .seconds(2))
@@ -46,9 +44,8 @@ struct LiveRoundTripTests {
         #expect(await ana.probe.typingEvents.isEmpty)
         await ana.engine.setTyping(false, conversationID: conversation)
         await ben.engine.setTyping(false, conversationID: conversation)
-        // A refused signal holds the next keystroke off for the gap (TypingRules): in the app the
-        // next keystroke after it asks again. Here one call stands for the typing, so the gap
-        // ends before it; without this wait a fast accept made the call a no-op.
+        // A refused signal holds the next keystroke off for the gap (TypingRules). One call stands
+        // for the typing here, so without this wait a fast accept makes it a no-op.
         let refusedAt = ContinuousClock.now
 
         try await ben.engine.accept(requestID: conversation)
@@ -70,7 +67,6 @@ struct LiveRoundTripTests {
         _ = await ben.send("Hi Ana", in: conversation)
         try await eventually("Ben's message", seconds: 20) { await ana.texts(in: conversation).last == "Hi Ana" }
         try await eventually("the bubble left with it", seconds: 5) { await ana.probe.typing[conversation] == nil }
-        // Nothing was counted or kept for the signals.
         #expect(await ben.texts(in: conversation) == ["Hi Ben", "Hi Ana"])
         await ana.engine.setActive(false)
         await ben.engine.setActive(false)
@@ -81,7 +77,7 @@ struct LiveRoundTripTests {
     @Test(.enabled(if: url != nil && secret != nil))
     func twoAccountsTalk() async throws {
         let url = try #require(Self.url), secret = try #require(Self.secret)
-        // Fresh names per run: a..z and digits only (the dev sign-in's rule), and valid handles.
+        // Fresh per run: a..z and digits only (the dev sign-in's rule), and valid handles.
         let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
         let ana = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
         let ben = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret)
@@ -100,12 +96,11 @@ struct LiveRoundTripTests {
             return a == .connected && b == .connected
         }
 
-        // Ana finds Ben by handle and writes: Ben sees a request.
         let found = try await ana.engine.lookUp(handle: "mcben\(run)")
         #expect(found.id == (await ben.accountID))
         let conversation = try await ana.engine.openConversation(withAccount: found.id)
         let first = await ana.send("Hi Ben", in: conversation)
-        // Accepted: sent, or already past it (a local server can deliver it before a poll sees "sent").
+        // Sent, or already past it: a local server can deliver it before a poll sees "sent".
         try await eventually("Ana's message accepted", seconds: 20) {
             await [.sent, .delivered, .read].contains(ana.item("Hi Ben", in: conversation)?.delivery)
         }
@@ -114,11 +109,9 @@ struct LiveRoundTripTests {
         try await eventually("the request's preview") { await ben.probe.requests.first?.preview == "Hi Ben" }
         #expect(await ben.probe.requests.first?.from.handle == "mcana\(run)")
 
-        // A second message before the accept is held: "Waiting for Ben to accept."
         _ = await ana.send("Are you there?", in: conversation)
         try await eventually("held until accept", seconds: 20) { await ana.item("Are you there?", in: conversation)?.delivery == .waitingForAccept }
 
-        // Ben accepts: the held message goes, and Ben can answer.
         try await ben.engine.accept(requestID: conversation)
         try await eventually("released after accept", seconds: 30) { await ben.texts(in: conversation) == ["Hi Ben", "Are you there?"] }
         try await eventually("Ben's list", seconds: 10) { await ben.probe.conversations.contains { $0.id == conversation } }
@@ -129,13 +122,11 @@ struct LiveRoundTripTests {
         #expect(quoted?.reply?.text == "Hi Ben")
         try await eventually("Ana's unread count") { await ana.probe.conversations.first { $0.id == conversation }?.unreadCount == 1 }
 
-        // Delivered, then read.
         try await eventually("delivered", seconds: 20) { (await ben.item("Yes!", in: conversation)?.delivery ?? .sending) >= .delivered }
         await ana.engine.markRead(conversationID: conversation)
         try await eventually("read", seconds: 20) { await ben.item("Yes!", in: conversation)?.delivery == .read }
         try await eventually("Ana read it") { await ana.probe.conversations.first { $0.id == conversation }?.unreadCount == 0 }
 
-        // Reaction, edit, unsend.
         try await ana.engine.react(emoji: "👍", messageID: reply, conversationID: conversation)
         try await eventually("reaction", seconds: 20) { await ben.item("Yes!", in: conversation)?.reactions.first?.emoji == "👍" }
         try await ben.engine.edit(messageID: reply, conversationID: conversation, text: "Yes, here!")
@@ -148,8 +139,6 @@ struct LiveRoundTripTests {
         await ben.engine.setActive(false)
     }
 
-    /// A group on the real server: created with a name, received as a request, accepted, read
-    /// and answered; then add, promote, rename, remove and leave.
     @Test(.enabled(if: url != nil && secret != nil))
     func groupLifecycle() async throws {
         let url = try #require(Self.url), secret = try #require(Self.secret)
@@ -157,9 +146,8 @@ struct LiveRoundTripTests {
         try await Self.groupLifecycle(run: run) { await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret) }
     }
 
-    /// The same group lifecycle on the scripted server, in every normal run: the live test is
-    /// skipped there, so an engine change that alters what a group shows (its notice lines, the
-    /// request) would otherwise break only the live run.
+    /// The live test is skipped in a normal run, so this one catches an engine change that alters
+    /// what a group shows.
     @Test func groupLifecycleOnTheFakeServer() async throws {
         let server = FakeServer()
         try await Self.groupLifecycle(run: "f") { await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x") }
@@ -183,7 +171,6 @@ struct LiveRoundTripTests {
         #expect(await ana.probe.conversations.first { $0.id == group }?.isAdmin == true)
         _ = await ana.send("Who is in?", in: group)
 
-        // Ben has not accepted Ana: the group is a request from her, with its name.
         try await eventually("Ben's group request", seconds: 20) {
             await ben.probe.requests.contains { $0.id == group && $0.isGroup && $0.from.id == anaID && $0.direction == .incoming }
         }
@@ -193,23 +180,21 @@ struct LiveRoundTripTests {
             return c?.kind == .group && c?.title == "Saturday" && c?.memberCount == 3
         }
         try await eventually("Ben reads it", seconds: 20) { await ben.said(in: group) == ["Who is in?"] }
-        // The group's own lines come first: they are not messages (`said` leaves them out).
+        // The group's own lines come first; `said` leaves them out.
         #expect(await ben.texts(in: group).prefix(2) == ["<notice:created>", "<notice:renamed(Optional(\"Saturday\"))>"])
         #expect(await ben.item("Who is in?", in: group)?.sender.handle == "mgana\(run)")
         _ = await ben.send("Me", in: group)
         try await eventually("Ana gets Ben's answer", seconds: 20) { await ana.said(in: group) == ["Who is in?", "Me"] }
 
-        // Cara accepts too and sees both messages, each from its sender.
         try await eventually("Cara's request", seconds: 20) { await cara.probe.requests.contains { $0.id == group } }
         try await cara.engine.accept(requestID: group)
         try await eventually("Cara reads both", seconds: 20) { await cara.said(in: group) == ["Who is in?", "Me"] }
         #expect(await cara.item("Me", in: group)?.sender.handle == "mgben\(run)")
         #expect(Set(await cara.engine.members(conversationID: group).map(\.id)) == [anaID, benID, caraID])
 
-        // Only an admin changes who is in the group (its name and photo are any member's).
+        // Its name and photo are any member's.
         await #expect(throws: MessagesError.notAllowed) { try await ben.engine.changeGroup(conversationID: group, change: .add([danID])) }
 
-        // Add Dan, make Ben an admin, rename.
         try await ana.engine.changeGroup(conversationID: group, change: .add([danID]))
         try await eventually("Dan is added", seconds: 20) { await dan.probe.requests.contains { $0.id == group } }
         try await dan.engine.accept(requestID: group)
@@ -227,7 +212,7 @@ struct LiveRoundTripTests {
         }
         #expect(await ana.probe.conversations.first { $0.id == group }?.memberCount == 4)
 
-        // Ben removes Cara: she keeps the history, read-only, and gets nothing new.
+        // She keeps the history, read-only.
         try await ben.engine.changeGroup(conversationID: group, change: .remove([caraID]))
         try await eventually("Cara is out", seconds: 20) { await cara.probe.conversations.first { $0.id == group }?.isReadOnly == true }
         _ = await ana.send("After Cara", in: group)
@@ -237,7 +222,6 @@ struct LiveRoundTripTests {
         }
         #expect(await cara.said(in: group).last == "Hello all")
 
-        // Ana leaves: the group goes from her device, and the others see three become two.
         try await ana.engine.changeGroup(conversationID: group, change: .leave)
         try await eventually("gone for Ana", seconds: 20) { await ana.probe.conversations.first { $0.id == group } == nil }
         try await eventually("two remain", seconds: 20) {
@@ -249,8 +233,6 @@ struct LiveRoundTripTests {
         for p in all { await p.engine.setActive(false) }
     }
 
-    /// A reinstall without the account key (a wiped Keychain): the same account signs in again
-    /// and replaces its identity.
     @Test(.enabled(if: url != nil && secret != nil))
     func reinstallWithoutTheAccountKey() async throws {
         let url = try #require(Self.url), secret = try #require(Self.secret)
@@ -267,16 +249,15 @@ struct LiveRoundTripTests {
         try await second.engine.signOut()
     }
 
-    /// B3 on the live path, without the dev sign-in route (which grants a re-authentication by
-    /// itself and hid the bug): a second phone without the account key signs in by email, waits
-    /// for iCloud Keychain, is asked, and sets Messages up again under its sign-in's own fresh
-    /// grant. The first phone learns why its session ended. Only the code is read from the dev
-    /// server, in place of a mailbox.
+    /// Without the dev sign-in route, which grants a re-authentication by itself: a second phone
+    /// without the account key signs in by email and sets Messages up again under its sign-in's own
+    /// fresh grant. The code is read from the dev server, in place of a mailbox.
     @Test(.enabled(if: url != nil && secret != nil))
     func newPhoneWithoutTheKeyOnTheLivePath() async throws {
         let url = try #require(Self.url), secret = try #require(Self.secret)
         let run = String(UInt64(Date().timeIntervalSince1970 * 1000) % 100_000_000, radix: 36)
-        // The dev mailer (Resend) refuses example.com with a 422; resend.dev is its test domain and takes any tag.
+        // The dev mailer (Resend) refuses example.com with a 422; resend.dev is its test domain and
+        // takes any tag.
         let email = "delivered+mk\(run)@resend.dev"
         let first = await TestDevice.make(transport: URLSessionTransport(), baseURL: url, secret: secret, keyWait: 1)
         try await Self.pacing { try await first.engine.emailSignInStart(email: email) }
@@ -306,9 +287,7 @@ struct LiveRoundTripTests {
         try await second.engine.signOut()
     }
 
-    /// Add Friends' Add (docs/research/add-friends-redesign.md §3.2): Add sends no message, and
-    /// still reaches the other person as a request; the adder sees it as sent ("Requested"), and
-    /// Accept makes them friends both ways.
+    /// The adder sees it as sent ("Requested"), and Accept makes them friends both ways.
     @Test(.enabled(if: url != nil && secret != nil))
     func anAddWithNoMessageIsARequest() async throws {
         let url = try #require(Self.url), secret = try #require(Self.secret)
@@ -328,11 +307,9 @@ struct LiveRoundTripTests {
         let check = try await ana.engine.check(handle: "afben\(run)", k: nil, scanned: false)
         #expect(check.state == .new)
         let conversation = try await ana.engine.add(check, n: nil)
-        // Ben: a request from Ana, with no message in it.
         try await eventually("Ben's request", seconds: 20) {
             await ben.probe.requests.contains { $0.id == conversation && $0.direction == .incoming && $0.from.id == anaID }
         }
-        // Ana: sent, waiting for Ben; not a friend yet.
         try await eventually("Ana's sent request", seconds: 20) {
             await ana.probe.requests.contains { $0.id == conversation && $0.direction == .outgoing && $0.from.id == benID }
         }
@@ -349,9 +326,8 @@ struct LiveRoundTripTests {
         try await ben.engine.signOut()
     }
 
-    /// Owner feedback 2026-12-07: Ana adds Ben by username and Ben accepts; each then shows the
-    /// other's name, with no message written. Before the accept, Ana knows only Ben's handle and
-    /// Ben only Ana's. A rename after it reaches the friend.
+    /// With no message written. Before the accept, each knows only the other's handle. A rename
+    /// after it reaches the friend.
     @Test(.enabled(if: url != nil && secret != nil))
     func anAcceptedAddShowsNamesBothWays() async throws {
         let url = try #require(Self.url), secret = try #require(Self.secret)
@@ -395,7 +371,6 @@ struct LiveRoundTripTests {
         try await ben.engine.signOut()
     }
 
-    /// The name `d` keeps for `account` (nil: none came).
     static func name(_ d: TestDevice, of account: String) async -> String? {
         let store = await d.engine.store
         return (try? await store?.read { db in
@@ -403,8 +378,8 @@ struct LiveRoundTripTests {
         }) ?? nil
     }
 
-    /// The server's per-address limits (the whole suite signs in from one address): a refused
-    /// call is sent again after the time the server names, at most twice.
+    /// The whole suite signs in from one address, which the server limits: a refused call is sent
+    /// again after the time the server names, at most twice.
     static func pacing<T>(_ call: () async throws -> T) async throws -> T {
         for _ in 0..<2 {
             do { return try await call() } catch MessagesError.rateLimited(let after) {

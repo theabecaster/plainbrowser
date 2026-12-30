@@ -3,8 +3,8 @@ import Foundation
 @testable import Messages
 import Testing
 
-/// Site Comments' client (docs/research/site-comments.md, sections 5, 11 and 14, "Privacy"),
-/// against the wire fixtures the server's tests read too (docs/messages-fixtures/comment-*.json).
+/// Site Comments' client, against the wire fixtures the server's tests read too
+/// (docs/messages-fixtures/comment-*.json).
 @Suite(.serialized) struct SiteCommentsClientTests {
     // MARK: Support
 
@@ -17,7 +17,6 @@ import Testing
         try Data(contentsOf: fixtures.appendingPathComponent(name))
     }
 
-    /// Answers the client's read session, and keeps what it was sent.
     final class Stub: URLProtocol, @unchecked Sendable {
         struct Seen: Sendable {
             let path: String
@@ -68,7 +67,7 @@ import Testing
         }
     }
 
-    /// Messages' session, standing in: it counts what goes through the signed-in path.
+    /// Stands in for Messages' session: counts what goes through the signed-in path.
     final class Session: SiteCommentsSession, @unchecked Sendable {
         let apiBaseURL = URL(string: "https://api.example.test")!
         let clientHeader = "ios/1/1"
@@ -97,7 +96,6 @@ import Testing
     private static func id(_ n: Int) -> UUID { UUID(uuidString: String(format: "0193b000-0000-7000-8000-%012x", n))! }
     private static func account(_ n: Int) -> String { String(format: "0193a1b2-0000-4000-8000-%012x", n) }
 
-    /// An index of `authors` older comments, one author each, newest first.
     private static func index(host: String, authors: [Int]) -> String {
         var data = Data()
         for (offset, author) in authors.enumerated() {
@@ -221,7 +219,6 @@ import Testing
             #expect(request.body["host"] as? String == "sentinel-host.example.com")
         }
         #expect(requests[0].body["cursor"] as? String == "abc")
-        // Nothing went through Messages' signed-in session.
         #expect(session.requests.isEmpty)
     }
 
@@ -255,7 +252,6 @@ import Testing
         #expect(body["reply_to"] as? String == Self.account(2))
         #expect(body["body"] as? String == "hello")
         #expect(sent[4].url?.path == "/v1/comments/\(Self.id(1).uuidString.lowercased())")
-        // No write used the read session.
         #expect(Stub.requests.isEmpty)
     }
 
@@ -293,7 +289,6 @@ import Testing
             #expect(picked.count == 8)
             if tags.count == 1 { #expect(picked.contains(friend)) }
         }
-        // A friend's newest comment is the one asked for.
         let first = try #require(CommentFriends.tag(host: host, accountID: Self.account(1)))
         let ids = try #require(CommentFriends.lookup(index: entries, friendTags: [first], using: &random))
         #expect(ids.contains(Self.id(1_000)))
@@ -318,7 +313,6 @@ import Testing
                     "index": body["cursor"] == nil ? index : "", "next": "n1",
                 ]))
             case "/v1/comments/get":
-                // The server answers every live comment asked for: a friend's and strangers'.
                 let ids = body["ids"] as? [String] ?? []
                 return (200, Self.json(["comments": ids.map { id in
                     let n = Int(id.suffix(12), radix: 16)!
@@ -342,11 +336,9 @@ import Testing
             if viewer.friends.isEmpty {
                 #expect(page.items.count == 2)
             } else {
-                // The friend's older comment joined the first batch; no filler did.
                 #expect(page.items.count == 3)
                 #expect(page.items.contains { $0.comment.authorID == friend })
             }
-            // A later page never looks up.
             _ = try await feed.page(host: host, cursor: "n1")
             #expect(Stub.requests.filter { $0.path == "/v1/comments/get" }.count == 1)
         }
@@ -375,7 +367,6 @@ import Testing
         await likes.set(true, comment: Self.id(1), account: me)
         let page = try await feed.page(host: "nytimes.com", cursor: nil)
         #expect(page.isReadOnly)
-        // The friend's comment of 10 hours ago is first; the blocked account's is gone.
         #expect(page.items.map(\.comment.id) == [Self.id(600), Self.id(1), Self.id(3)])
         #expect(page.items[1].isLiked && !page.items[1].isOwn)
         #expect(page.items[2].isOwn && !page.items[2].isLiked)
@@ -405,9 +396,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: other) }
         await late.use(directory: other)
         #expect(await CommentLikes(directory: other).liked(for: "z") == [Self.id(9)])
-        // A new instance reads the file.
         #expect(await CommentLikes(directory: directory).liked(for: "a") == [Self.id(1)])
-        // Another account, or none: erased, on disk too.
         #expect(await CommentLikes(directory: directory).liked(for: "b").isEmpty)
         #expect(await CommentLikes(directory: directory).liked(for: "a").isEmpty)
         await likes.set(true, comment: Self.id(3), account: "a")
@@ -419,7 +408,6 @@ import Testing
 
     // MARK: Hearts follow the account (FE-136)
 
-    /// `GET /v1/comments/liked` goes signed in, names no host, and pages with `cursor`.
     @Test func theLikedListGoesSignedInAndPages() async throws {
         Stub.reset { _, _ in (500, Data()) }
         let session = Session()
@@ -442,8 +430,7 @@ import Testing
         #expect(Stub.requests.isEmpty)
     }
 
-    /// A new phone or a reinstall fills the account's hearts from the server; the old phone-only
-    /// list is replaced, newest like kept last.
+    /// The old phone-only list is replaced, newest like kept last.
     @Test func aRefreshReplacesThePhonesHeartsWithTheAccounts() async {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("plain-comments-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -458,8 +445,7 @@ import Testing
         #expect(await likes.isStale(for: "b", interval: 3600))
     }
 
-    /// A tap answered while the pages came is kept as answered; a failed refresh changes nothing;
-    /// a sign-out while the pages came keeps nothing.
+    /// A failed refresh changes nothing, and a sign-out while the pages came keeps nothing.
     @Test func aRefreshNeverLosesATapAnsweredMeanwhile() async {
         let likes = CommentLikes(directory: nil)
         await likes.set(true, comment: Self.id(5), account: "a")
@@ -482,8 +468,8 @@ import Testing
 
     // MARK: Site claims
 
-    /// The pinned comment comes first and once, the first page says what the owner can do, and
-    /// every read says this build shows the hidden list.
+    /// The first page says what the owner can do, and every read says this build shows the hidden
+    /// list.
     @Test func thePinnedCommentLeadsItsPageOnce() async throws {
         let pinned = Self.comment(3, author: Self.account(3))
         let page = Self.json([
@@ -499,8 +485,8 @@ import Testing
         #expect(Stub.requests.first?.body["site_tools"] as? Bool == true)
     }
 
-    /// The answer of the server released with 1.0, recorded from its own code for a read that
-    /// sends `site_tools`: the thread as before, and no word of claims.
+    /// The answer of the server released with 1.0, recorded for a read that sends `site_tools`: the
+    /// thread, and no word of claims.
     @Test func aServerWithoutClaimsReadsAsBefore() async throws {
         let recorded = #"{"comments":[{"id":"01a240ed-6b18-7c84-8d80-45d29c36c6fb","author":"#
             + #"{"account_id":"2e993c80-b6fa-4d5b-a4e9-a494d0f65a10","handle":"ana"},"body":"First comment","#
@@ -514,7 +500,7 @@ import Testing
         #expect(!page.hasSiteTools && !page.isClaimed && page.hiddenCount == 0 && !page.items[0].isPinned)
     }
 
-    /// The hidden list: a hidden comment by itself, hidden replies under the comment they answer.
+    /// A hidden comment stands by itself.
     @Test func hiddenRepliesComeUnderTheirComment() async throws {
         var root = Self.comment(1, author: Self.account(1)), first = Self.comment(2, author: Self.account(2)), second = first
         let parent = Self.comment(5, author: Self.account(5))

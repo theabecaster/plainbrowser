@@ -3,8 +3,7 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// Profiles: the list in the main database (with sync marks), and a profile's own database
-/// (in memory, as tests and isolated runs open it) with its own favorites and history.
+/// A profile's own database is in memory here, as tests and isolated runs open it.
 @Suite struct ProfilesScenarios {
     func profiles() async throws {
         let run = try ScenarioRun("Profiles")
@@ -47,8 +46,7 @@ import Testing
         try profileRun.finish()
     }
 
-    /// A profile's database on disk: its folder, listing and removal (no SQL to capture beyond
-    /// opening; the transcript-free part of `ProfileDataLocation`).
+    /// On disk: no SQL to capture beyond opening.
     @Test func profileFolders() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "plain-s0-profiles-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }

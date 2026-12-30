@@ -7,12 +7,11 @@ import SQLite3
 import Synchronization
 import Testing
 
-/// Direct regression tests exercising the actual batched queue, history, and concurrent ShareSend
-/// paths (without installing hooks that disable batching).
+/// The batched queue, history and concurrent ShareSend paths, with no hooks that would disable
+/// batching.
 @Suite(.serialized) struct BatchRegressionTests {
     private static let base = URL(string: "https://fake.invalid")!
 
-    /// A one-shot thread-safe async gate used to pause a retry task deterministically without sleeps.
     private final class AsyncGate: Sendable {
         private let state = Mutex<(open: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
 
@@ -42,9 +41,8 @@ import Testing
         }
     }
 
-    /// Transport wrapper that injects `.offline` on one member's `/devices` fetch and
-    /// `session_invalid` (`.ended(.signInAgain)`) on a second member's `/devices` fetch while
-    /// forwarding all other requests to `FakeServer`.
+    /// Answers one member's `/devices` fetch with `.offline` and a second one's with
+    /// `session_invalid`; forwards all else to `FakeServer`.
     private actor ConcurrentShareFailureTransport: MessagesTransport {
         let backing: FakeServer
         let offlinePath: String
@@ -103,9 +101,8 @@ import Testing
         return d
     }
 
-    /// Blocking #1: When a history batch precedes an unsend (individual op) and the batch's
-    /// `store.write` transaction throws and rolls back, `history.cursor` must NOT advance past the
-    /// rolled-back batch, and the subsequent retry must restore every batched message and the unsend.
+    /// A history batch before an unsend throws and rolls back: `history.cursor` must not pass it,
+    /// and the retry restores every message and the unsend.
     @Test func historyBatchRollbackBeforeUnsendPreservesCursorAndRetriesCleanly() async throws {
         let server = FakeServer()
         let clock = TestClock()
@@ -156,7 +153,8 @@ import Testing
             return sawOne && sawTwo && sawUnsendAfter
         }
 
-        // Hold history pages while ana2 signs in and learns the conversation so one/two batch as envelopes.
+        // Hold history pages while ana2 signs in and learns the conversation, so one and two batch
+        // as envelopes.
         await server.holdAnswers("/v1/history/records")
         let retryGate = AsyncGate()
         let shouldFail = Mutex(true)
@@ -193,7 +191,6 @@ import Testing
         #expect(cursorAfterFail == 0, "history.cursor advanced past rolled-back batch")
         #expect(await ana2.texts(in: chat).isEmpty, "rolled-back batch left messages in store")
 
-        // Heal and let the scheduled retry run from cursor 0.
         shouldFail.withLock { $0 = false }
         retryGate.open()
         try await eventually("retry restored one, two, and unsent three") {
@@ -214,9 +211,8 @@ import Testing
         await ben.probe.stop()
     }
 
-    /// Blocking #2 + Polish (deduplicated `.messagesCommitted`): When a batched queue write rolls
-    /// back, `s.chains` is invalidated, `replay` and `queue_committed` stay rolled back, and retry
-    /// admits every row cleanly while emitting `.messagesCommitted` once per batched conversation.
+    /// `replay` and `queue_committed` stay rolled back too, and the retry emits
+    /// `.messagesCommitted` once per conversation.
     @Test func queueBatchRollbackInvalidatesChainsAndRetryAdmitsRows() async throws {
         let pair = try await Pair.make()
         let convID = try #require(ID16(uuidString: pair.conversation))
@@ -266,7 +262,6 @@ import Testing
         #expect(committedAfterFail == committedBefore)
         #expect(replayAfterFail == replayBefore)
 
-        // Count `.messagesCommitted` notifications for the conversation during the retrying batch.
         let committedNotifications = Mutex(0)
         let sawChanged = Mutex(false)
         let events = pair.ben.engine.events()
@@ -301,8 +296,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Blocking #2: An early exit mid-staging (before `flushBatch` ever executes) must not leave a
-    /// speculative `lastRowSeq` in `s.chains` on a surviving session, so retry admits every row.
+    /// An early exit before `flushBatch` must not leave a speculative `lastRowSeq` in `s.chains`.
     @Test func queueBatchAbandonmentBeforeFlushInvalidatesChainsAndRetryAdmitsRows() async throws {
         let pair = try await Pair.make()
         let convID = try #require(ID16(uuidString: pair.conversation))
@@ -323,8 +317,8 @@ import Testing
         await benEngine.setQueueBatchAfterStageForTest { stagedCount in
             if stagedCount == 1, !abandoned.withLock({ $0 }) {
                 abandoned.withLock { $0 = true }
-                // Simulate a session token change on the surviving session right after staging row 1,
-                // forcing the early exit in `processNow` that bypasses `flushBatch`.
+                // A token change right after row 1 is staged forces the early exit in `processNow`
+                // that bypasses `flushBatch`.
                 await benEngine.setTokenForTest("rotated-token-mid-stage")
             }
         }
@@ -338,7 +332,7 @@ import Testing
             "abandoned queue batch left speculative lastRowSeq in memory"
         )
 
-        // Restore the session token and retry: a1 must NOT be rejected as old.
+        // a1 must not be rejected as old.
         await benEngine.setQueueBatchAfterStageForTest(nil)
         await benEngine.setTokenForTest(realToken)
         let retryOK = await benEngine.drainQueue()
@@ -349,9 +343,8 @@ import Testing
         await pair.stop()
     }
 
-    /// Blocking #4: When a parked edit is released by its target message inside a batch and a newer
-    /// edit follows in the SAME batch, the parked edit runs immediately inline before the newer edit
-    /// so `message_edit` preserves the exact intermediate edit history and `edit_count`.
+    /// The parked edit runs inline before the newer one, so `message_edit` and `edit_count` keep
+    /// the intermediate edit.
     @Test func parkedEditReleasedInsideBatchPrecedesNewerEditInSameBatch() async throws {
         let server = FakeServer()
         let clock = TestClock()
@@ -403,8 +396,7 @@ import Testing
             return false
         }
 
-        // Reorder history so edit1 arrives first (parks), then target v0 (releases edit1), then
-        // edit2 — all in the same single history batch transaction.
+        // In one history batch: edit1 (parks), then its target v0 (releases edit1), then edit2.
         let found = foundRecords.withLock { $0 }
         let m = try #require(found.msg)
         let e1 = try #require(found.edit1)
@@ -461,8 +453,7 @@ import Testing
         await ben.probe.stop()
     }
 
-    /// Blocking #3: A database read error during history preload must propagate and stop the pass
-    /// instead of treating `knownConversations` as empty and diverting records into `history_inbox`.
+    /// The read error must stop the pass, not count as no known conversations.
     @Test func historyPreloadReadFailureDoesNotDivertToInboxOrAdvanceCursor() async throws {
         let server = FakeServer()
         let clock = TestClock()
@@ -523,9 +514,8 @@ import Testing
         await ben.probe.stop()
     }
 
-    /// Blocking #5: During concurrent ShareSend member device fetches, if an earlier concurrent
-    /// member returns `.offline` while a later concurrent member returns `.ended` (`session_invalid`),
-    /// the session-ending outcome must take precedence so session-end handling and marks always run.
+    /// One member answers `.offline` and a later one `.ended`: the session's end must still be
+    /// handled.
     @Test func concurrentShareSendPrioritizesSessionEndOverOfflineMember() async throws {
         let files = ShareSnapshotTests.folder()
         defer { try? FileManager.default.removeItem(at: files.root.deletingLastPathComponent()) }
@@ -564,8 +554,8 @@ import Testing
         let conversation = try #require(snapshot.conversation(groupUUID))
         let members = conversation.members.map(\.account)
         #expect(members.count == 3)
-        // `ShareSender.seal` fetches `members[0]` first, then fetches `members[1]` (concurrent
-        // index 0) and `members[2]` (concurrent index 1) concurrently.
+        // `ShareSender.seal` fetches `members[0]` first, then `members[1]` and `members[2]`
+        // concurrently.
         let transport = ConcurrentShareFailureTransport(
             backing: server,
             offlineMember: members[1],

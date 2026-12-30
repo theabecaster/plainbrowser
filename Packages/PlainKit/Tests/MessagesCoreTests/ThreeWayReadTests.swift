@@ -5,8 +5,6 @@ import Security
 #endif
 import Testing
 
-/// Unit tests for the single file (`FileRead`) and Keychain (`SecretRead`) three-way read
-/// primitives and their test-only fault seams.
 @Suite(.serialized) struct ThreeWayReadTests {
     private struct SamplePayload: Codable, Equatable, Sendable {
         let name: String
@@ -15,8 +13,7 @@ import Testing
 
     private struct SampleDecodeError: Error {}
 
-    /// Minimal store that throws a configured error on `read(_:)` to verify `errSecItemNotFound`
-    /// vs other Keychain errors directly.
+    /// Tells `errSecItemNotFound` from other Keychain errors.
     private struct ThrowingSecretStore: SecretStore {
         let error: any Error
         func read(_ item: SecretItem) throws -> Data? { throw error }
@@ -122,10 +119,9 @@ import Testing
         if case .unreadable = FileRead.decode(SamplePayload.self, at: fileURL) {} else {
             Issue.record("expected .unreadable on 2nd faulted decode")
         }
-        // 3rd access succeeds once the 2-read fault count drains.
         #expect(try FileRead.decode(SamplePayload.self, at: fileURL).valueOrAbsent() == payload)
 
-        // Unbounded fault holds until cleared, and blocks `removeIfPresent` without deleting the file.
+        // An unbounded fault blocks `removeIfPresent` without deleting the file.
         FileRead.FaultSeam.fail(fileURL)
         #expect(throws: FileRead.InjectedFaultError.self) {
             _ = try FileRead.exists(at: fileURL)
@@ -153,7 +149,6 @@ import Testing
             Issue.record("expected .unreadable for custom decoder failure")
         }
 
-        // 5. Direct removal: removes existing file and treats already-missing file as removed.
         try FileRead.removeIfPresent(at: fileURL)
         if case .absent = FileRead.stat(at: fileURL) {} else { Issue.record("expected .absent after removal") }
         try FileRead.removeIfPresent(at: fileURL)
@@ -210,7 +205,6 @@ import Testing
         if case .unreadable = store.readThreeWay(item) {} else {
             Issue.record("expected .unreadable on 2nd faulted secret read")
         }
-        // 3rd read succeeds once count drains.
         #expect(try store.readThreeWay(item).valueOrAbsent() == seed)
 
         SecretRead.FaultSeam.fail(item)
@@ -251,9 +245,8 @@ import Testing
     }
 
     #if canImport(Security)
-    /// Round 6 Q1 (i): `KeychainSecretStore` decode paths must throw (becoming `.unreadable` in
-    /// `SecretRead`, never `.absent`) on unexpected successful result types, wrong byte lengths,
-    /// or malformed matching item names; only `errSecItemNotFound` becomes `.absent`.
+    /// Only `errSecItemNotFound` is `.absent`: an unexpected result type, a wrong length or a
+    /// malformed item name is `.unreadable`.
     @Test(.timeLimit(.minutes(2)))
     func keychainAdapterDecodeFailuresReturnUnreadableNotAbsent() throws {
         let config = KeychainConfiguration(

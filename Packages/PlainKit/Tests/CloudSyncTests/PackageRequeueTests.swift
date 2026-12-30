@@ -6,29 +6,28 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// Packages saved before iCloud's Production schema had the `Package` type: each save was refused
-/// for good and dropped. The migration `v20.requeuePackages` queues them once more, and never at
-/// the cost of what another device did meanwhile.
+/// Packages saved before iCloud's Production schema had the `Package` type were refused and
+/// dropped. The migration `v20.requeuePackages` queues them once more, never at the cost of what
+/// another device did meanwhile.
 @Suite struct PackageRequeueTests {
     private static let migration = "v20.requeuePackages"
     let server = FakeServer()
     private let key = "1Z999AA10123456784"
     private var entity: SyncEntity { SyncEntity(.package, key) }
-    /// When the tests' first save was made; whole seconds, as the database keeps milliseconds.
+    /// Whole seconds, as the database keeps milliseconds.
     private let day = Date(timeIntervalSince1970: 1_797_000_000)
 
     private func save(_ name: String, at date: Date? = nil, on device: FakeDevice) async throws {
         try await device.database.savePackage(key: key, code: key, carrier: .ups, name: name, at: date ?? day)
     }
 
-    /// Every send waiting on `device` is refused, as Production refuses a type it does not hold.
+    /// Refuses every send waiting on `device`, as Production refuses a type it does not hold.
     private func refuse(_ device: FakeDevice) async {
         await device.coordinator.pushOutbox(deviceNow: true)
         await device.transport.failSends(device.coordinator, with: .invalidArguments)
     }
 
-    /// The first launch of the build with the migration: the database as the build before left it
-    /// (the migration not applied), opened again.
+    /// The first launch with the migration: the database as the build before left it, opened again.
     private func update(_ device: FakeDevice) async throws {
         try await forgetMigration(device)
         try AppDatabase.migrator.migrate(device.database.writer)
@@ -55,7 +54,6 @@ import Testing
         await b.start()
         try await save("Shoes", on: a)
         await refuse(a)
-        // What the build before did: nothing waits, and nothing ever sends it.
         #expect(try await a.database.pendingSyncChange(entity) == nil)
         await a.send(to: server)
         #expect(serverNames.isEmpty)
@@ -68,12 +66,10 @@ import Testing
         #expect(try await names(b) == ["Shoes"])
         #expect(try await a.database.syncOutbox().isEmpty)
 
-        // Opened again: nothing is marked and nothing goes.
         try AppDatabase.migrator.migrate(a.database.writer)
         #expect(try await a.database.syncOutbox().isEmpty)
     }
 
-    /// The marks are in the database: a quit before the send leaves them for the next launch.
     @Test func aQuitBeforeTheSendKeepsTheMark() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "PackageRequeue-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -84,7 +80,6 @@ import Testing
         await refuse(a)
         try await forgetMigration(a)
 
-        // The updated build opens the file, and quits before sync starts.
         #expect(try await AppDatabase.open(at: file).pendingSyncChange(entity) != nil)
 
         let again = try FakeDevice("A", server: server, database: try await AppDatabase.open(at: file))
@@ -94,8 +89,7 @@ import Testing
         #expect(try await again.database.syncOutbox().isEmpty)
     }
 
-    /// Both devices saved the code and both were refused: one record and one package remain, the
-    /// one saved later (the names swapped too, so a tie broken by fingerprint would fail one case).
+    /// The names are swapped too, so a tie broken by fingerprint would fail one case.
     @Test(arguments: [("Shoes", "Boots"), ("Boots", "Shoes")])
     func thePackageSavedOnTwoDevicesBecomesTheLaterOne(older: String, newer: String) async throws {
         let a = try FakeDevice("A", server: server)
@@ -134,8 +128,8 @@ import Testing
         #expect(try await names(a).isEmpty)
     }
 
-    /// The package reached iCloud and both devices; B deleted it while A was away. A's update must
-    /// not mark it: a marked package survives the fetched deletion and goes up again.
+    /// A's update must not mark the package: a marked one survives the fetched deletion and goes up
+    /// again.
     @Test func aPackageDeletedOnAnotherDeviceStaysDeleted() async throws {
         let a = try FakeDevice("A", server: server)
         let b = try FakeDevice("B", server: server)
@@ -159,8 +153,8 @@ import Testing
         #expect(try await names(b).isEmpty)
     }
 
-    /// B saved the same code and its save reached iCloud: its version wins, whichever device's
-    /// record name is kept and whether A sends or fetches first.
+    /// B's save reached iCloud: its version wins, whichever record name is kept and whether A sends
+    /// or fetches first.
     @Test(arguments: [true, false])
     func anotherDevicesNewerVersionWins(sendsFirst: Bool) async throws {
         let a = try FakeDevice("A", server: server)
@@ -185,7 +179,6 @@ import Testing
         #expect(try await b.database.syncOutbox().isEmpty)
     }
 
-    /// What this device had before a switch of iCloud account never goes to the new one.
     @Test func aPackageKeptFromAnotherAccountIsNotMarked() async throws {
         let a = try FakeDevice("A", server: server)
         try await save("Shoes", on: a)

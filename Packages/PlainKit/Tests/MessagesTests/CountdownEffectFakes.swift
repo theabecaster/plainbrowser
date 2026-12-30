@@ -4,8 +4,7 @@ import MessagesCore
 import PlainShared
 import Testing
 
-// Deterministic, controllable test fakes for the four effect ports and store-facts source
-// (plan §3.3). Compiles and runs on macOS in `MessagesTests` with zero wall-clock sleeps.
+// Deterministic fakes for the countdown effects' ports and store facts. No wall-clock sleeps.
 
 private extension Array {
     mutating func moveElement(from source: Int, to destination: Int) -> Bool {
@@ -18,7 +17,6 @@ private extension Array {
 private final class Locked<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value
-    /// The fakes' calls of the test that made this one (`awaitBounded` reads them).
     private let progress = FakeProgress.forCurrentTest()
     init(_ value: Value) { self.value = value }
     func withLock<R>(_ body: (inout Value) throws -> R) rethrows -> R {
@@ -28,17 +26,16 @@ private final class Locked<Value>: @unchecked Sendable {
     }
 }
 
-/// How many times the countdown fakes made by one test were called: the runner's work going on.
-/// `awaitBounded` fails a wait only when its operation stalls (no fake was called for its bound),
-/// never because a loaded Mac makes a long operation take longer: a pass with failing stores took
-/// over 10 s in a full parallel run (FLAKY in the merge gates of 2026-12-15) while every step went on.
+/// How often the countdown fakes made by one test were called. `awaitBounded` fails a wait only
+/// when no fake was called for its bound, so a loaded Mac that makes a long operation slower does
+/// not fail it.
 final class FakeProgress: @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var byTest: [String: FakeProgress] = [:]
     private let lock = NSLock()
     private var calls = 0
 
-    /// The current test's (shared by its parameterized cases), made on first use; nil outside a test.
+    /// Shared by the test's parameterized cases, made on first use; nil outside a test.
     static func forCurrentTest() -> FakeProgress? {
         guard let test = Test.current else { return nil }
         let key = "\(test.id)"
@@ -49,7 +46,6 @@ final class FakeProgress: @unchecked Sendable {
         return made
     }
 
-    /// The current test's, only if its fakes were made already.
     static func existingForCurrentTest() -> FakeProgress? {
         guard let test = Test.current else { return nil }
         lock.lock(); defer { lock.unlock() }
@@ -139,8 +135,8 @@ private final class CancelableVoidContinuation: @unchecked Sendable {
     }
 }
 
-/// Shared FIFO controllable call queue for `FakeNotificationCenter` and `FakeActivityKit`:
-/// supports deferring async/sync calls, applying by index, reordering, dropping, and crash orphaning.
+/// The calls waiting on a fake system: they can be deferred, applied by index, reordered, dropped,
+/// or orphaned by a crash.
 final class FakeCallQueue<Call: Sendable>: @unchecked Sendable {
     private struct Entry { var id: UUID = UUID(); var call: Call; var run: @Sendable () -> Void; var fail: (@Sendable (any Error) -> Void)? }
     private struct State {
@@ -236,7 +232,7 @@ final class FakeCallQueue<Call: Sendable>: @unchecked Sendable {
         if let error { entry.fail?(error) }; return true
     }
 
-    /// Fails suspended continuations; `removingEntries: false` simulates process death while leaving calls in OS.
+    /// `removingEntries: false` is a process death: the calls stay in the OS.
     func failAll(removingEntries: Bool, error: any Error) {
         let fails = state.withLock { s -> [@Sendable (any Error) -> Void] in
             if removingEntries { defer { s.entries.removeAll() }; return s.entries.compactMap(\.fail) }
@@ -263,7 +259,6 @@ extension HasFakeCallQueue {
     @discardableResult func reorderCall(from source: Int, to destination: Int) -> Bool { calls.reorder(from: source, to: destination) }
 }
 
-/// Deterministic clock fake implementing `CountdownClockLike` (G2 unsampled/sampled per boot).
 final class FakeClock: CountdownClockLike, @unchecked Sendable {
     private struct State {
         var trueServerNowMs: UInt64, sampled: Bool, skewMs: Int64, highWaterMarkMs: UInt64, wallOffsetMs: Int64, boot: Int64
@@ -310,7 +305,6 @@ final class FakeClock: CountdownClockLike, @unchecked Sendable {
     }
 }
 
-/// Deterministic App Group record store fake implementing `CountdownRecordStoreLike`.
 final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
     enum FakeError: Error, Equatable, Sendable { case signOutDeleteFailed, writeFailed }
     typealias BeforeUpdateHook = @Sendable () async -> Void
@@ -387,7 +381,7 @@ final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
                 if s.failWrites { throw FakeError.writeFailed }
             }
             if s.failDeletes, nextRecords.count < beforeRecords.count {
-                // Simulate failed filesystem delete/overwrite keeping deleted keys on disk.
+                // A failed delete or overwrite keeps the deleted keys on disk.
                 for (key, value) in beforeRecords where nextRecords[key] == nil {
                     nextRecords[key] = value
                 }
@@ -431,7 +425,6 @@ final class FakeRecordStore: CountdownRecordStoreLike, @unchecked Sendable {
     }
 }
 
-/// Deterministic notification center fake implementing `NotificationCenterLike`.
 final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @unchecked Sendable {
     enum FakeError: Error, Equatable, Sendable { case addFailed, orphaned }
     enum QueuedCallKind: Equatable, Sendable { case add(CountdownReminderPayload), removePending([String]), removeDelivered([String]) }
@@ -491,7 +484,6 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     func setSettings(_ newSettings: CountdownNotificationSettings) { state.withLock { $0.settings = newSettings } }
     func settings() async -> CountdownNotificationSettings {
         state.withLock { s in
-            // A queued value is answered once, in order: a setting that changes between two reads.
             if !s.settingsQueue.isEmpty { s.settings = s.settingsQueue.removeFirst() }
             return s.settings
         }
@@ -642,7 +634,6 @@ final class FakeNotificationCenter: NotificationCenterLike, HasFakeCallQueue, @u
     func hiddenRingsSnapshot() -> [CountdownDeliveredRowSnapshot] { state.withLock { $0.hiddenRings } }
 }
 
-/// Deterministic ActivityKit fake implementing `ActivityKitLike`.
 final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Sendable {
     enum FakeError: Error, Equatable, Sendable { case startFailed, updateFailed, endFailed, orphaned }
     enum QueuedCall: Sendable { case start, update, end }
@@ -826,7 +817,6 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
         let wallNow = clock.wallNowMs()
         withLockedEmission { s in
             var events: [CountdownActivityEvent] = []
-            // A channel is the countdown its cards started for (`attributes.c`), whatever they show.
             for (id, existing) in s.cardsByID where existing.isPushed && existing.startKey == key && content.stamp >= existing.appliedStamp {
                 if end {
                     s.cardsByID.removeValue(forKey: id)
@@ -896,8 +886,7 @@ final class FakeActivityKit: ActivityKitLike, HasFakeCallQueue, @unchecked Senda
     }
 }
 
-/// Deterministic store-facts fake implementing `CountdownFactsSource` backed by a real
-/// `CountdownIntakeJournal` and `CountdownOrder`.
+/// Backed by a real `CountdownIntakeJournal` and `CountdownOrder`.
 final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     typealias AnswerHandler = @Sendable (CountdownAnswer?, String, Bool, inout CountdownFactsSnapshot) -> CountdownAnswerOutcome
     typealias BeforeAnswerHook = @Sendable (CountdownAnswer?, String, Bool) async -> Void
@@ -1120,15 +1109,13 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
             return true
         }
         guard failThisRead else { return snap }
-        // A failed store read, as `EngineCountdownFacts` reports it: no local rows, flagged.
         var failed = snap
         failed.localByKey = [:]
         failed.storeReadFailed = true
         return failed
     }
 
-    /// The next `count` `snapshot()` calls report a failed store read (no local rows,
-    /// `storeReadFailed`) without changing the live state.
+    /// The next `count` `snapshot()` calls report a failed store read; the live state stays.
     func failNextSnapshotReads(_ count: Int) { state.withLock { $0.failedReadsLeft = max(0, count) } }
 
     func saveLocalState(
@@ -1264,8 +1251,8 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         return entry
     }
 
-    /// Appends a `.cut` entry to `journal` while keeping `snapshot.nextLc` and `journal`'s lc
-    /// floor synchronized, mirroring `MessagesEngine.recordBlockCut` / `recordImmediateLeaveCut`.
+    /// Mirrors `MessagesEngine.recordBlockCut` and `recordImmediateLeaveCut`: `snapshot.nextLc` and
+    /// the journal's floor move together.
     @discardableResult
     func appendJournalCut(
         accountTag: String,
@@ -1292,8 +1279,8 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
         return entry
     }
 
-    /// Mirrors `MessagesEngine.drainQueue()` reaching head: allocates a fresh `readLc` from the
-    /// unified monotonic `nextLc` / journal floor and advances `readLc`, `fullReadLc`, and `nextLc`.
+    /// Mirrors `MessagesEngine.drainQueue()` reaching the head: takes a fresh `readLc` and advances
+    /// `fullReadLc` and `nextLc`.
     @discardableResult
     func completeFullQueueDrain() async -> Int64 {
         let (tag, floor) = state.withLock { s -> (String?, Int64) in
@@ -1675,8 +1662,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     func setBeforeAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.beforeAnswerHook = hook } }
     func setAfterAnswerHook(_ hook: BeforeAnswerHook?) { state.withLock { $0.afterAnswerHook = hook } }
     func setOnSaveLocalHook(_ hook: OnSaveLocalHook?) { state.withLock { $0.onSaveLocalHook = hook } }
-    /// Runs `hook` once against the live snapshot state at the start of the `onCall`-th subsequent
-    /// `snapshot()` call (1-based: `onCall == 1` runs on the very next `snapshot()`).
+    /// Runs `hook` once, at the start of the `onCall`-th `snapshot()` from now (1 is the next).
     func setOneShotSnapshotHook(onCall: Int = 1, _ hook: SnapshotMutationHook?) {
         state.withLock { s in
             if let hook {
@@ -1691,9 +1677,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     func setCatchUpHandler(_ handler: CatchUpHandler?) { state.withLock { $0.customCatchUpHandler = handler } }
     func setBeforeCatchUpHook(_ hook: BeforeCatchUpHook?) { state.withLock { $0.beforeCatchUpHook = hook } }
     func setBeforeTapCatchUpHook(_ hook: BeforeTapCatchUpHook?) { state.withLock { $0.beforeTapCatchUpHook = hook } }
-    /// Mirrors process relaunch with durable L3b watermarks: `readLc`, `fullReadLc`, `nextLc`,
-    /// and persisted `seenLcByCardID` survive relaunch untouched (no launch reset needed because
-    /// `lc` values are durable).
+    /// `lc` values are durable, so every watermark survives a relaunch.
     func simulateRelaunch() {
         let sync: (String?, Int64) = state.withLock { s in
             let maxSeen = s.snapshot.localByKey.values.flatMap { $0.seenLcByCardID.values }.max() ?? 0
@@ -1746,8 +1730,7 @@ final class FakeFactsSource: CountdownFactsSource, @unchecked Sendable {
     func setLocalState(_ local: CountdownLocalState, for key: String) { state.withLock { $0.snapshot.localByKey[key] = local } }
 }
 
-/// Complete deterministic test harness wiring `CountdownEffectsRunner` to all 5 fakes and
-/// supporting simulated process crash + relaunch.
+/// `CountdownEffectsRunner` wired to all the fakes, with a simulated crash and relaunch.
 final class FakeCountdownEnvironment: @unchecked Sendable {
     let clock: FakeClock, recordStore: FakeRecordStore, notifications: FakeNotificationCenter
     let activityKit: FakeActivityKit, facts: FakeFactsSource, config: CountdownEffectsConfig
@@ -1848,18 +1831,14 @@ private final class BoundedAwaitGate<T: Sendable>: @unchecked Sendable {
     }
 }
 
-/// Awaits `operation` with a hang guard by racing two unstructured tasks (`operation` and a
-/// timer) against a single shared continuation (`BoundedAwaitGate`), cancelling whichever side
-/// loses without waiting for an operation that ignores cancellation. If the operation stalls for
-/// the bound, reports a timeout naming `label` (recording a test failure via `Issue.record` unless
-/// `onTimeout` is supplied) and returns `nil` instead of hanging. A stall is time with no call to
-/// this test's countdown fakes (`FakeProgress`); a test that made none has a plain deadline. A
-/// spin that keeps calling them meets the suite's time limit, which cancels the wait.
+/// Awaits `operation` with a hang guard: if it stalls for the bound, records a failure naming
+/// `label` (or calls `onTimeout`) and returns nil, without waiting for an operation that ignores
+/// cancellation. A stall is time with no call to this test's countdown fakes; a test that made none
+/// has a plain deadline. A spin that keeps calling them meets the suite's time limit.
 @discardableResult
 func awaitBounded<T: Sendable>(
     _ label: String,
-    // 10 s default: generous enough that normal async hops never flake on a loaded test Mac,
-    // while failing fast with the stuck await's label well under the 1-minute suite time limit.
+    // Long enough for a loaded Mac, well under the suites' 1-minute limit.
     seconds: Double = 10,
     fileID: String = #fileID,
     line: Int = #line,
@@ -1883,8 +1862,8 @@ func awaitBounded<T: Sendable>(
         var quietSince = ContinuousClock.now
         do {
             while true {
-                // The hang guard's look (not a timing guess): with no fakes, one look at the bound;
-                // with them, a look a quarter-bound apart, the bound restarting at each call seen.
+                // With no fakes, one look at the bound; with them, a look every quarter bound, the
+                // bound restarting at each call seen.
                 let now = ContinuousClock.now
                 let remaining = bound - quietSince.duration(to: now)
                 if remaining <= .zero {
@@ -1898,7 +1877,6 @@ func awaitBounded<T: Sendable>(
                 }
             }
         } catch {
-            // Cancelled before the bound elapsed.
         }
     }
     let outcome = await withTaskCancellationHandler {

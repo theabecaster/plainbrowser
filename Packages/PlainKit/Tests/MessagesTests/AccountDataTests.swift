@@ -32,7 +32,6 @@ import Testing
         try await eventually("connected") { await d.probe.connection == .connected }
     }
 
-    /// A first phone of a new account, online.
     private func signUp(_ name: String) async throws -> TestDevice {
         let d = await device()
         try await d.signUp(name: name, handle: name)
@@ -40,7 +39,7 @@ import Testing
         return d
     }
 
-    /// Another phone of the account (the account key came through iCloud Keychain), online.
+    /// The account key came through iCloud Keychain.
     private func phone(of first: TestDevice, name: String, now: (@Sendable () -> UInt64)? = nil) async throws -> TestDevice {
         let secrets = InMemorySecretStore()
         let account = try #require(ID16(uuidString: await first.accountID))
@@ -56,7 +55,7 @@ import Testing
         return d
     }
 
-    /// A reinstall: this phone's own items and files are gone; the account key stays.
+    /// This phone's own items and files are gone; the account key stays.
     private func reinstall(_ d: TestDevice, name: String) async throws -> TestDevice {
         await d.engine.setActive(false)
         await d.probe.stop()
@@ -64,8 +63,8 @@ import Testing
         return try await signIn(d.secrets, name: name)
     }
 
-    /// What a conversation shows, line by line: id, author, words, edits, reactions; with
-    /// `delivery`, the own messages' Sent, Delivered or Read too.
+    /// Line by line: id, author, words, edits, reactions; with `delivery`, the own messages' Sent,
+    /// Delivered or Read too.
     private func transcript(_ d: TestDevice, _ conversation: String, delivery: Bool = false) async -> [String] {
         await d.engine.messages(conversationID: conversation, limit: 500).items.filter { !$0.isKeyChangeRow }.map { item in
             let words = switch item.content {
@@ -95,13 +94,12 @@ import Testing
         return try await a.engine.openConversation(withAccount: friend.id)
     }
 
-    /// The history records a phone parked until its sender's pin moves (review N7).
+    /// The history records a phone parked until its sender's pin moves.
     private func parked(_ d: TestDevice) async -> Int {
         let store = await d.engine.store
         return Int((try? await store?.read { db in try db.int("SELECT count(*) FROM history_wait") ?? 0 }) ?? 0)
     }
 
-    /// Records a phone accepted and has not sent up yet.
     private func unsent(_ d: TestDevice) async -> Int {
         let store = await d.engine.store
         return Int((try? await store?.read { db in try db.int("SELECT count(*) FROM history_out") ?? 0 }) ?? 0)
@@ -120,9 +118,8 @@ import Testing
 
     // MARK: Settings (protocol §9B)
 
-    /// Pins, "marked unread", Read Receipts and deleted chats belong to the account: the other
-    /// phone follows at once and a new phone gets them back. Read Receipts stay Off on a new phone
-    /// until it has read the account's choice.
+    /// Pins, "marked unread", Read Receipts and deleted chats. Read Receipts stay Off on a new
+    /// phone until it has read the account's choice.
     @Test func settingsFollowTheAccount() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -133,17 +130,14 @@ import Testing
         let ana2 = try await phone(of: ana1, name: "ana")
         try await eventually("ana2 has the chat") { await ana2.probe.conversations.contains { $0.id == chat } }
 
-        // Pin on one phone: the other shows it.
         await ana1.engine.setPinned(true, conversationID: chat)
         try await eventually("pinned on ana2") { await ana2.probe.conversations.first { $0.id == chat }?.isPinned == true }
         await ana2.engine.setMarkedUnread(true, conversationID: chat)
         try await eventually("marked on ana1") { await ana1.probe.conversations.first { $0.id == chat }?.isMarkedUnread == true }
-        // Read Receipts Off on ana2: ana1 follows; nothing stays queued.
         try await ana2.engine.setReadReceipts(false)
         try await eventually("receipts off on ana1") { await ana1.engine.readReceipts() == false }
 
-        // A new phone: the same choices before anything else; its receipts were Off until it
-        // read them.
+        // The new phone's receipts were Off until it read the record.
         let ana3 = try await phone(of: ana1, name: "ana")
         try await eventually("ana3 restored") {
             let row = await ana3.probe.conversations.first { $0.id == chat }
@@ -156,14 +150,12 @@ import Testing
         await ana3.engine.markRead(conversationID: chat)
         try await eventually("unmarked on ana1") { await ana1.probe.conversations.first { $0.id == chat }?.isMarkedUnread == false }
 
-        // Read Receipts back On on one phone: on for all, and now in force.
         try await ana1.engine.setReadReceipts(true)
         try await eventually("receipts on for all") {
             let a = await ana2.engine.readReceiptsOn(), b = await ana3.engine.readReceiptsOn()
             return a && b
         }
 
-        // Deleting the chat on one phone deletes it on the others, and a new phone keeps it gone.
         try await ana2.engine.deleteConversation(conversationID: chat)
         try await eventually("gone on ana1") { await ana1.probe.conversations.contains { $0.id == chat } == false }
         try await eventually("gone on ana3") { await ana3.probe.conversations.contains { $0.id == chat } == false }
@@ -171,16 +163,14 @@ import Testing
         try await eventually("ana4 settled") { await ana4.engine.readReceiptsOn() }
         #expect(await ana4.probe.conversations.contains { $0.id == chat } == false)
         #expect(await ana4.texts(in: chat).isEmpty)
-        // A new message brings it back, without what was deleted.
         _ = await ben.send("still there?", in: chat)
         try await eventually("back on ana4") { await ana4.texts(in: chat) == ["still there?"] }
         try await eventually("back on ana1") { await ana1.texts(in: chat) == ["still there?"] }
         await stop(ana1, ana2, ana3, ana4, ben)
     }
 
-    /// The countdown's one-time moment (owner, 2026-12-16, countdown-answers-clear) is the
-    /// account's: due on every phone until one of them has it, then had on all of them and on a
-    /// new one; it never comes back, and an older build's record keeps it (unknown members stay).
+    /// Due on every phone until one of them has it, then had on all, new ones included. It never
+    /// comes back, and an older build's record keeps it (unknown members stay).
     @Test func aOneTimeMomentFollowsTheAccount() async throws {
         let topic = FixedChoices.messagesCountdownIntroTopic
         let ana1 = try await signUp("ana")
@@ -192,21 +182,18 @@ import Testing
         try await eventually("had on ana2") { await ana2.engine.isTaught(topic) }
         let ana3 = try await phone(of: ana1, name: "ana")
         try await eventually("had on a new phone") { await ana3.engine.isTaught(topic) }
-        // Another setting written later keeps it: the topics only ever add up.
         try await ana2.engine.setReadReceipts(false)
         try await eventually("receipts off on ana1") { await ana1.engine.readReceipts() == false }
         #expect(await ana1.engine.isTaught(topic))
         #expect(await ana3.engine.isTaught("another-topic") == false)
-        // The record itself still holds it after that write: a phone added now reads it from the
-        // server (Codex r1: not only the phones' own mirrors).
+        // A phone added now reads it from the server, not from the phones' own mirrors.
         let ana4 = try await phone(of: ana1, name: "ana")
         try await eventually("ana4 settled") { await ana4.engine.readReceipts() == false }
         try await eventually("had on a phone added after another write") { await ana4.engine.isTaught(topic) }
         await stop(ana1, ana2, ana3, ana4)
     }
 
-    /// The quick reactions learn the emoji the person reacts with, on every phone of the account
-    /// and on a new one (any-emoji-reactions): the uses ride the settings record, sealed.
+    /// The uses ride the settings record, sealed.
     @Test func reactionUsesFollowTheAccount() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -224,7 +211,6 @@ import Testing
         try await ana2.engine.react(emoji: "👩🏽‍🚀", messageID: id, conversationID: chat)
         try await eventually("ana1 learns the second") { await ana1.engine.quickReactions().row.contains("👩🏽‍🚀") }
         #expect(await ana1.engine.quickReactions().row.contains("🦖"), "both phones' uses kept")
-        // Text is refused, here as on every recipient.
         await #expect(throws: (any Error).self) { try await ana1.engine.react(emoji: "ok", messageID: id, conversationID: chat) }
         let ana3 = try await phone(of: ana1, name: "ana")
         try await eventually("a new phone has them") {
@@ -234,7 +220,6 @@ import Testing
         await stop(ana1, ana2, ana3, ben)
     }
 
-    /// The record's merge: a topic is added once, never removed, and other members stay.
     @Test func taughtMergesIntoTheRecord() {
         var record: [String: Any] = ["taught": ["older"], "future_member": 7]
         MessagesEngine.apply(.taught("countdown-answers"), to: &record)
@@ -243,11 +228,9 @@ import Testing
         #expect(record["future_member"] as? Int == 7)
     }
 
-    /// A deleted chat leaves the other phone's list when the deleting phone's `sync` message gets
-    /// there before the settings record does (the record is held back here), and stays gone once
-    /// the record follows.
-    /// Hidden messages (docs/state-rules.md, "Messages: hidden messages"): Hide Media and the
-    /// marks are the account's, on every phone of it, and never the other person's.
+    /// The deleting phone's `sync` message gets there before the settings record, which is held
+    /// back here. Hide Media and the marks are the account's, never the other person's
+    /// (docs/state-rules.md, "Messages: hidden messages").
     @Test func hiddenMessagesFollowTheAccount() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -263,7 +246,6 @@ import Testing
             let item = await ana2.engine.messages(conversationID: chat, limit: 50).items.first { $0.id == hello }
             return row?.hidesMedia == true && item?.isHidden == true
         }
-        // Unhide on one phone: the other follows.
         await ana2.engine.setHidden(false, messageID: hello, conversationID: chat)
         await ana2.engine.setHidesMedia(false, conversationID: chat)
         try await eventually("ana1 follows") {
@@ -300,7 +282,6 @@ import Testing
         }) ?? nil) ?? [:]
     }
 
-    /// The pins in the order the gallery shows them, oldest first.
     private func galleryPinOrder(_ d: TestDevice) async -> [String] {
         let store = await d.engine.store
         return ((try? await store?.read { db in
@@ -313,8 +294,7 @@ import Testing
         return ((try? await store?.read { db in try db.engineValue("settings.pending") }) ?? nil) != nil
     }
 
-    /// Opens an account's settings record from the server (or falls back to the device's cached
-    /// `settings.record` JSON), returning the serialized JSON bytes if present.
+    /// From the server, or the device's cached `settings.record` JSON.
     private func settingsRecordData(_ d: TestDevice, account: String) async throws -> Data? {
         if let blob = await server.settings[account]?.blob {
             let keys = try #require(await d.engine.accountDataKeys())
@@ -328,7 +308,6 @@ import Testing
         return (try? await store?.read { db in try db.engineValue("settings.record") }) ?? nil
     }
 
-    /// The `gallery_pins` carried in an account's own settings record, empty when none exist.
     private func recordGalleryPins(_ d: TestDevice, account: String) async throws -> [String: [String]] {
         guard let data = try await settingsRecordData(d, account: account) else { return [:] }
         let record = MessagesEngine.settingsJSON(data)
@@ -352,9 +331,8 @@ import Testing
         return id
     }
 
-    /// Two phones pin at once while the record is held: one write loses the race, reads the
-    /// record again and goes on top (a conflict), so both pins are the account's, on both phones
-    /// and on a new one (the pins outlive a reinstall through the account, review code-9).
+    /// Two phones pin at once while the record is held: one write loses the race, reads the record
+    /// again and goes on top.
     @Test func galleryPinsFollowTheAccountThroughAConflict() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -370,14 +348,11 @@ import Testing
         }
         let ka = try galleryKey(a), kb = try galleryKey(b)
 
-        // The writes alone are held: each phone reads the record first, and a held read counted
-        // as a waiting write let one phone write after the other had landed, with no conflict
-        // (FLAKY in the merge gate of 2026-12-15).
+        // Only the writes are held: with reads held too, one phone could write after the other had
+        // landed, with no conflict, and the test turned flaky.
         await server.hold("PUT /v1/account/settings")
         #expect(await ana1.engine.setGalleryPinned(true, key: ka, conversationID: chat))
         #expect(await ana2.engine.setGalleryPinned(true, key: kb, conversationID: chat))
-        // Both phones' writes are under way on the same record (review indep-8): one of them
-        // loses the race when they go.
         try await eventually("both writes wait at the server") { await server.waitingCount("PUT /v1/account/settings") == 2 }
         let conflictsBefore = await server.settingsConflicts["ana"] ?? 0
         await server.release("PUT /v1/account/settings")
@@ -388,18 +363,14 @@ import Testing
             return settled && one == [ka: 0, kb: 0] && two == [ka: 0, kb: 0]
         }
         #expect((await server.settingsConflicts["ana"] ?? 0) > conflictsBefore, "one write met a conflict, and recovered")
-        // Pins are personal to Ana's account: Ben received neither pin.
         await ben.engine.syncSettings()
         #expect(await galleryPins(ben).isEmpty)
         #expect(try await recordGalleryPins(ben, account: "ben").isEmpty)
         #expect(await ben.engine.galleryPinned(.files, conversationID: chat, includeHidden: true).isEmpty)
-        // Unpin on one phone: gone from the other.
         #expect(await ana2.engine.setGalleryPinned(false, key: ka, conversationID: chat))
         try await eventually("unpinned on ana1") { await galleryPins(ana1) == [kb: 0] }
-        // A new phone of the account (a reinstall) gets the pin back from the record.
         let ana3 = try await phone(of: ana1, name: "ana")
         try await eventually("ana3 restored") { await galleryPins(ana3) == [kb: 0] }
-        // After unpin and restore, Ben still has no gallery pins.
         await ben.engine.syncSettings()
         #expect(await galleryPins(ben).isEmpty)
         #expect(try await recordGalleryPins(ben, account: "ben").isEmpty)
@@ -407,10 +378,9 @@ import Testing
         await stop(ana1, ana2, ana3, ben)
     }
 
-    /// A pin past the record's limit stays on this phone (`local_only`). The order of a pin and an
-    /// unpin made while the record is held decides: a pin made while full stays this phone's own
-    /// though an unpin after it frees a place; an unpin first makes room, and the pin after it
-    /// is the account's.
+    /// A pin past the record's limit is `local_only`. The order decides: a pin made while full
+    /// stays this phone's own though an unpin after it frees a place; an unpin first makes room,
+    /// and the pin after it is the account's.
     @Test func aPinPastTheLimitStaysOnThisPhoneInTheOrderItWasMade() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -423,7 +393,7 @@ import Testing
             await ben.engine.galleryPage(.files, conversationID: chat, after: nil, includeHidden: true).items.count == 4
         }
         let ana2 = try await phone(of: ana1, name: "ana")
-        // The record full: pins of messages not here (kept, waiting for them).
+        // Pins of messages not here (kept, waiting for them).
         let full = (0..<FixedChoices.messagesGalleryPinsSynced).map { MessagesEngine.galleryKey(message: .random(), attachment: Int64($0 % 3)) }
         #expect(await ana1.engine.noteSettings(full.map { MessagesEngine.SettingsOp.galleryPin(chat, $0, true) }))
         try await eventually("ana2 has the full record") {
@@ -433,7 +403,6 @@ import Testing
         }
         let kx = try galleryKey(x), ky = try galleryKey(y)
 
-        // Pin while full, then unpin one: the pin stays this phone's own.
         await server.hold("/v1/account/settings")
         #expect(await ana1.engine.setGalleryPinned(true, key: kx, conversationID: chat))
         #expect(await ana1.engine.setGalleryPinned(false, key: full[0], conversationID: chat))
@@ -443,7 +412,6 @@ import Testing
         #expect(await galleryPins(ana1)[kx] == 1, "kept on this phone only")
         #expect(await galleryPins(ana2)[kx] == nil, "not the account's")
 
-        // Unpin first, then pin: the place freed takes it, on the account.
         await server.hold("/v1/account/settings")
         #expect(await ana1.engine.setGalleryPinned(false, key: full[1], conversationID: chat))
         #expect(await ana1.engine.setGalleryPinned(true, key: ky, conversationID: chat))
@@ -454,8 +422,7 @@ import Testing
         }
         #expect(await galleryPins(ana1)[ky] == 0)
 
-        // Two pins while full, kept together: both this phone's own, in the order they were
-        // made, after the one kept before (review code-10).
+        // Two pins while full: both this phone's own, in the order they were made.
         let kz = try galleryKey(z), kw = try galleryKey(w)
         // The record full again (ky took full[1]'s place; full[0]'s is free).
         let filler = MessagesEngine.galleryKey(message: .random(), attachment: 0)
@@ -477,8 +444,7 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// A pin of a message unsent before the pin is written takes no place: nothing kept, nothing
-    /// sent (review code-9: the message is read again inside the pin's own write).
+    /// The message is read again inside the pin's own write.
     @Test func aPinOfAnUnsentMessageTakesNoPlace() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -496,9 +462,8 @@ import Testing
         await stop(ana1, ben)
     }
 
-    /// 200 link pins across 200 chats with long keys stay within the serialized byte budget:
-    /// overflow stays local-only, the settings record seals without `tooLarge`, and later
-    /// unrelated settings still sync (review round 1, 3.6).
+    /// Overflow stays local-only, the settings record seals without `tooLarge`, and later settings
+    /// still sync.
     @Test func galleryPinByteBudgetKeepsOverflowLocalAndSyncsOtherSettings() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -508,8 +473,7 @@ import Testing
         let ana2 = try await phone(of: ana1, name: "ana")
         try await eventually("ana2 has the chat") { await ana2.probe.conversations.contains { $0.id == chat } }
 
-        // 200 long link keys spread across 200 distinct chats (~123 KB total with timestamps if all
-        // synced, exceeding AccountData.settingsMaxBlobBytes).
+        // About 123 KB if all synced, over AccountData.settingsMaxBlobBytes.
         let baseMs = await ana1.engine.nowMs
         let suffix = String(repeating: "a", count: 240)
         let pairs: [(chat: String, key: String, at: UInt64)] = (0..<FixedChoices.messagesGalleryPinsSynced).map { i in
@@ -532,17 +496,14 @@ import Testing
         try await eventually("ana2 mirrored the synced subset") {
             await galleryPins(ana2) == synced
         }
-        // An unrelated setting written afterward still syncs cleanly.
         try await ana1.engine.setReadReceipts(false)
         try await eventually("read receipts synced to ana2") { await ana2.engine.readReceipts() == false }
         #expect(await settingsPending(ana1) == false)
         await stop(ana1, ana2, ben)
     }
 
-    /// Pin budget accounts for the complete serialized record (review round 2, 3.3): 500 hidden
-    /// marks across 150 chats, 300 trust entries and 153 link pins across 153 chats still write
-    /// cleanly, unrelated settings still sync, pins past the record's remaining room stay
-    /// local-only, and no pins are lost.
+    /// The budget counts the whole serialized record: hidden marks and trust entries too, not only
+    /// pins.
     @Test func galleryPinBudgetAccountsForFullRecordWithMarksAndTrust() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -583,16 +544,14 @@ import Testing
         try await eventually("ana2 mirrored the synced subset", seconds: 30) {
             await galleryPins(ana2) == synced
         }
-        // Unrelated settings still sync cleanly after the full-record write.
         try await ana1.engine.setReadReceipts(false)
         try await eventually("read receipts synced to ana2") { await ana2.engine.readReceipts() == false }
         #expect(await settingsPending(ana1) == false)
         await stop(ana1, ana2, ben)
     }
 
-    /// When other settings grow after gallery pins were already synced and sealing would exceed
-    /// the record limit, the write path moves the newest synced gallery pins to `local_only` until
-    /// the record seals instead of skipping the write (review round 2, 3.3).
+    /// When sealing would exceed the record limit, the write moves the newest synced pins to
+    /// `local_only` instead of being skipped.
     @Test func growingOtherSettingsMovesNewestSyncedPinsLocalInsteadOfSkipping() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -602,7 +561,6 @@ import Testing
         let ana2 = try await phone(of: ana1, name: "ana")
         try await eventually("ana2 has the chat") { await ana2.probe.conversations.contains { $0.id == chat } }
 
-        // First sync 153 link pins across 153 chats cleanly while the record has room.
         let baseMs = await ana1.engine.nowMs
         let pinPairs: [(chat: String, key: String, at: UInt64)] = (0..<153).map { i in
             (ID16.random().uuidString, MessagesEngine.galleryKey(message: .random(), link: "https://example.com/\(i)"), baseMs + UInt64(i))
@@ -614,7 +572,7 @@ import Testing
             return !pending && pins2.count == pinPairs.count
         }
 
-        // Now grow unrelated settings past the 64 KiB limit: newest synced pins move local-only.
+        // Past the 64 KiB limit, the newest synced pins move local-only.
         let markChats = (0..<150).map { _ in ID16.random().uuidString }
         let markOps: [MessagesEngine.SettingsOp] = (0..<FixedChoices.messagesHiddenSyncedMarks).map { i in
             .hideMessage(markChats[i % markChats.count], ID16.random().uuidString, true)
@@ -651,12 +609,10 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// Evicted synced gallery pins are stored `local_only` (with their `pinned_at`) before the
-    /// PUT leaves, so a PUT accepted by the server whose response is lost never loses those pins
-    /// when a later sync adopts the smaller record (review round 3, 3.1).
+    /// Evicted pins are stored `local_only` (with their `pinned_at`) before the PUT leaves, so
+    /// losing the server's response never loses them.
     @Test func evictedPinsAreKeptHereBeforeTheWriteLeaves() async throws {
         let ana1 = try await signUp("ana")
-        // First sync 153 link pins across 153 chats with distinct timestamps while the record has room.
         let baseMs = await ana1.engine.nowMs
         let pinPairs: [(chat: String, key: String, at: UInt64)] = (0..<153).map { i in
             (ID16.random().uuidString, MessagesEngine.galleryKey(message: .random(), link: "https://example.com/\(i)"), baseMs + UInt64(i))
@@ -668,13 +624,12 @@ import Testing
             let pins = await galleryPins(ana1)
             return !pending && pins.count == pinPairs.count && pins.values.allSatisfy { $0 == 0 }
         }
-        // Close loops so no unrelated connect/stream sync consumes the lost answer.
+        // No unrelated sync may consume the lost answer.
         try await ana1.engine.closeForTest()
 
         let revisionBefore = try #require(await server.settings["ana"]?.revision)
         await server.loseAnswer("PUT /v1/account/settings", times: 1)
 
-        // Grow unrelated settings past the 64 KiB limit so the write evicts the newest synced pins.
         let markChats = (0..<150).map { _ in ID16.random().uuidString }
         let markOps: [MessagesEngine.SettingsOp] = (0..<FixedChoices.messagesHiddenSyncedMarks).map { i in
             .hideMessage(markChats[i % markChats.count], ID16.random().uuidString, true)
@@ -690,23 +645,20 @@ import Testing
             return rev == revisionBefore + 1 && left == 0 && !syncing
         }
 
-        // The server accepted the smaller record, while the client lost the response and still
-        // holds the pending operations.
         let serverPinsAfterLostPUT = try await recordGalleryPins(ana1, account: "ana")
         let serverPinKeys = Set(serverPinsAfterLostPUT.values.joined())
         let evictedKeys = Set(pinPairs.map(\.key)).subtracting(serverPinKeys)
         #expect(!serverPinKeys.isEmpty && !evictedKeys.isEmpty, "write evicted some synced pins from the server record")
         #expect(await settingsPending(ana1) == true, "pending ops remain queued after lost PUT response")
 
-        // The evicted pins were already persisted `local_only` with their times before the PUT left.
         let beforeAdopt = await galleryPinRows(ana1)
         for key in evictedKeys {
             #expect(beforeAdopt[key]?.localOnly == 1, "evicted pin must be local_only before PUT leaves")
             #expect(beforeAdopt[key]?.pinnedAt == expectedTimes[key])
         }
 
-        // Next sync adopts the smaller record (writing idempotent pending ops on top, then a read
-        // pass too): every evicted pin stays on this phone as `local_only` with its `pinned_at`.
+        // The next sync adopts the smaller record, and every evicted pin stays here with its
+        // `pinned_at`.
         await ana1.engine.syncSettings()
         #expect(await settingsPending(ana1) == false)
         await ana1.engine.syncSettings()
@@ -724,18 +676,14 @@ import Testing
         await stop(ana1)
     }
 
-    /// Sign-out leftovers never evict previously synced gallery pins from the server record
-    /// (there is no local database left to keep displaced pins): unrelated leftovers that cannot
-    /// seal with the record's synced pins skip the write, and leftovers that include pin adds
-    /// drop only those pin adds so unrelated settings still land without removing any pin that
-    /// was in the record as read (review round 3, 3.2).
+    /// No local database is left to keep displaced pins. Leftovers that cannot seal with the
+    /// record's synced pins skip the write; leftovers with pin adds drop only those adds.
     @Test func aLeftoverWriteAtSignOutNeverDropsSyncedPins() async throws {
         let server = self.server
         let ana1 = try await signUp("ana")
         let ana2 = try await phone(of: ana1, name: "ana")
 
-        // Fill the settings record right near the 64 KiB limit with synced long-key gallery pins
-        // (~104 pins, leaving less than one pin's worth of room).
+        // Near the 64 KiB limit: about 104 pins, with less than one pin's worth of room.
         let baseMs = await ana1.engine.nowMs
         let suffix = String(repeating: "a", count: 240)
         let pairs: [(chat: String, key: String, at: UInt64)] = (0..<FixedChoices.messagesGalleryPinsSynced).map { i in
@@ -758,8 +706,8 @@ import Testing
         try await ana1.engine.closeForTest()
         try await ana2.engine.closeForTest()
 
-        // Part 1: ana2 goes offline, queues unrelated settings whose write would exceed 64 KiB
-        // with the synced pins, and signs out.
+        // Part 1: ana2 queues unrelated settings offline that would exceed 64 KiB with the synced
+        // pins, and signs out.
         let failOffline: @Sendable (Int) async -> Void = { times in
             await server.fail("/v1/account/settings", times: times)
             await server.fail("/v1/accounts", times: times)
@@ -790,7 +738,6 @@ import Testing
         let savedLeft2 = try await ana2.engine.readLeftovers(pendingID2)
         #expect(savedLeft2?.settings.isEmpty == false, "leftover settings were saved for sign-out flush")
 
-        // Back online: flush ana2's leftovers. The server record must still hold every synced pin.
         await failOffline(0)
         let readsBefore1 = await server.count("GET /v1/account/settings")
         await ana2.engine.retryPendingSignOut()
@@ -801,10 +748,8 @@ import Testing
         let syncedAfter1 = try await recordGalleryPins(ana1, account: "ana")
         #expect(syncedAfter1 == syncedBefore, "leftover write at sign-out must never drop previously synced pins")
 
-        // Part 2: free one pin slot (~911 bytes free), enroll ana3, and queue a leftover pin add
-        // (older than every synced pin) alongside unrelated settings that fit only without the pin
-        // add. Flushing leftovers drops only the pin add, writes the unrelated settings, and keeps
-        // every previously synced pin intact.
+        // Part 2: with one pin's room (about 911 bytes), a leftover pin add waits beside settings
+        // that fit only without it. Only the pin add is dropped.
         let (freedChat, freedItems) = try #require(syncedBefore.first)
         let freedKey = try #require(freedItems.first)
         #expect(await ana1.engine.noteSettings([.galleryPin(freedChat, freedKey, false)]))
@@ -865,9 +810,7 @@ import Testing
         await stop(ana1, ana2, ana3)
     }
 
-    /// An attachment pin is refused when the message has no matching media or file attachment at
-    /// that position (plain text, card message, out-of-range position, malformed suffix; review
-    /// round 1, 3.7).
+    /// Plain text, a card, an out-of-range position, a malformed suffix.
     @Test func anAttachmentPinOfAMissingAttachmentIsRefused() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -891,7 +834,6 @@ import Testing
         #expect(await galleryPins(ana1).isEmpty)
         #expect(await settingsPending(ana1) == false)
 
-        // The real attachment at position 0 is accepted.
         let validKey = try galleryKey(fileMsg)
         #expect(await ana1.engine.setGalleryPinned(true, key: validKey, conversationID: chat) == true)
         try await eventually("valid pin settled") {
@@ -902,8 +844,7 @@ import Testing
         await stop(ana1, ben)
     }
 
-    /// After reaching the cap, a newer synced pin made after freeing a slot sorts ahead of an
-    /// older local-only pin in the gallery's pinned order across sync rounds (review round 1, 3.8).
+    /// The newer pin takes a slot freed after the cap was reached.
     @Test func aNewerSyncedPinSortsAheadOfAnOlderLocalOnlyPin() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -914,7 +855,6 @@ import Testing
             await ben.engine.galleryPage(.files, conversationID: chat, after: nil, includeHidden: true).items.count == 2
         }
 
-        // Fill the synced cap.
         let full = (0..<FixedChoices.messagesGalleryPinsSynced).map {
             MessagesEngine.galleryKey(message: .random(), attachment: Int64($0 % 3))
         }
@@ -925,7 +865,6 @@ import Testing
             return !pending && pins.count == full.count
         }
 
-        // Pin `older` at cap: becomes local-only.
         let kOlder = try galleryKey(older), kNewer = try galleryKey(newer)
         #expect(await ana1.engine.setGalleryPinned(true, key: kOlder, conversationID: chat))
         try await eventually("older settled local-only") {
@@ -934,7 +873,6 @@ import Testing
             return !pending && pins[kOlder] == 1
         }
 
-        // Free one slot and pin `newer`: becomes synced.
         #expect(await ana1.engine.setGalleryPinned(false, key: full[0], conversationID: chat))
         try await eventually("slot freed") {
             let pending = await settingsPending(ana1)
@@ -949,19 +887,16 @@ import Testing
         }
         #expect(await galleryPins(ana1)[kOlder] == 1)
 
-        // Gallery's pinned order is newest first (`ORDER BY pinned_at DESC, pinned_order DESC`): newer ahead of older.
         let pinned = await ana1.engine.galleryPinned(.files, conversationID: chat, includeHidden: true).map(\.key)
         #expect(pinned == [kNewer, kOlder], "newer synced pin sorts ahead of older local-only pin")
-        // Order survives another sync round cleanly.
         await ana1.engine.syncSettings()
         let pinnedAfter = await ana1.engine.galleryPinned(.files, conversationID: chat, includeHidden: true).map(\.key)
         #expect(pinnedAfter == [kNewer, kOlder])
         await stop(ana1, ben)
     }
 
-    /// Cross-device chronology (review round 2, 3.4): phone A at the cap pins X (local-only);
-    /// phone B frees a slot and pins Y (synced, newer than X); after A syncs, A's pinned order
-    /// shows Y before X.
+    /// Phone A at the cap pins X (local-only); phone B frees a slot and pins Y (synced, newer):
+    /// after a sync A shows Y before X.
     @Test func aNewerRemoteSyncedPinSortsAheadOfAnOlderLocalOnlyPin() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -977,7 +912,6 @@ import Testing
             await ana2.engine.galleryPage(.files, conversationID: chat, after: nil, includeHidden: true).items.count == 2
         }
 
-        // Fill the synced cap across both phones.
         let fillBase = await ana1.engine.nowMs - 10_000
         let full = (0..<FixedChoices.messagesGalleryPinsSynced).map {
             MessagesEngine.galleryKey(message: .random(), attachment: Int64($0 % 3))
@@ -993,7 +927,6 @@ import Testing
         }
         let kx = try galleryKey(x), ky = try galleryKey(y)
 
-        // Phone A at the cap pins X: stays local-only on A.
         #expect(await ana1.engine.setGalleryPinned(true, key: kx, conversationID: chat))
         try await eventually("A settled X as local-only") {
             let pending = await settingsPending(ana1)
@@ -1002,10 +935,9 @@ import Testing
         }
         #expect(await galleryPins(ana2)[kx] == nil)
 
-        // Advance B's clock so B's pin Y is strictly newer in milliseconds than A's pin X.
+        // B's pin must be strictly newer in milliseconds than A's.
         clockB.advance(1)
 
-        // Phone B unpins one slot and pins Y (synced, newer than X).
         #expect(await ana2.engine.setGalleryPinned(false, key: full[0], conversationID: chat))
         try await eventually("B freed a slot") {
             let pending = await settingsPending(ana2)
@@ -1019,7 +951,6 @@ import Testing
             return !pending && pins[ky] == 0
         }
 
-        // After A syncs, A holds synced Y and local-only X, with Y ahead of X.
         try await eventually("A synced Y and unpin from B") {
             let pins = await galleryPins(ana1)
             return pins[ky] == 0 && pins[full[0]] == nil && pins[kx] == 1
@@ -1064,10 +995,8 @@ import Testing
         }
     }
 
-    /// Account A pins an item, starts unpinning it, and pauses right after its local-only lookup;
-    /// while paused, A signs out and account B signs in on the same engine. When A's unpin
-    /// resumes, the session fence rejects it (`false`) and leaves B's pending settings and
-    /// settings record free of any gallery pin op or key for A's chat.
+    /// A's unpin pauses right after its local-only lookup, while A signs out and B signs in on the
+    /// same engine. The session fence rejects it.
     @Test func galleryUnpinPausedAcrossAccountSwitchDoesNotLeakIntoNextAccount() async throws {
         let phone = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1128,9 +1057,8 @@ import Testing
         await stop(phone, ben)
     }
 
-    /// Account A's pin pauses just before it takes its time; meanwhile A signs out and B signs in
-    /// on the same engine. When A's pin resumes it is refused, and B's pin clock has not moved
-    /// (the clock is the account session's, not the engine's).
+    /// A's pin pauses just before it takes its time, while B signs in on the same engine: the pin
+    /// clock is the account session's, not the engine's.
     @Test func galleryPinPausedAcrossAccountSwitchLeavesTheNextAccountsClock() async throws {
         let phone = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1188,15 +1116,12 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// A server that serves an older settings record (rolled back) does not undo a choice a phone
-    /// already applied.
     @Test func anOlderSettingsRecordIsIgnored() async throws {
         let ana1 = try await signUp("ana")
         let ana2 = try await phone(of: ana1, name: "ana")
         try await eventually("restored") { await ana2.engine.readReceiptsOn() }
         try await ana1.engine.setReadReceipts(false)
         try await eventually("off on ana2") { await ana2.engine.readReceipts() == false }
-        // The server goes back to the record with the switch On, under a newer revision.
         await server.rollBackSettings("ana")
         await ana2.engine.syncSettings()
         #expect(await ana2.engine.readReceipts() == false)
@@ -1205,9 +1130,8 @@ import Testing
 
     // MARK: History (protocol §9C)
 
-    /// A new phone gets the whole conversation from the account's history log: messages from both
-    /// sides, edits, reactions and an unsend. The unsent words leave the server's copy, and the
-    /// server holds no words in the clear.
+    /// Messages from both sides, edits, reactions and an unsend. The unsent words leave the
+    /// server's copy, and the server holds no words in the clear.
     @Test func aNewPhoneGetsTheHistory() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1215,16 +1139,14 @@ import Testing
         let first = await ana1.send("first from ana", in: chat)
         try await eventually("ben has it") { await ben.texts(in: chat).count == 1 }
         _ = await ben.send("hi ana", in: chat)
-        // Ben's reply comes between Ana's two messages: `send` only queues it, and two sends in
-        // flight at once take whichever `seq` the server gives them first (both phones then show
-        // that order). Ana answers once she has it, so the server's order is the one below.
+        // `send` only queues a message, and two sends in flight take whichever `seq` the server
+        // gives them first. Ana answers once she has Ben's reply, so the order is the one below.
         try await eventually("ana1 has ben's reply") { await ana1.texts(in: chat) == ["first from ana", "hi ana"] }
         let gone = await ana1.send("say nothing", in: chat)
         try await eventually("all on ana1") { await ana1.texts(in: chat).count == 3 }
         try await ana1.engine.edit(messageID: first, conversationID: chat, text: "first from ana, edited")
         try await ben.engine.react(emoji: "👍", messageID: first, conversationID: chat)
         try await eventually("ben saw the words") { await ben.texts(in: chat).contains("say nothing") }
-        // An edit's words go with the message they edit.
         try await ana1.engine.edit(messageID: gone, conversationID: chat, text: "say nothing at all")
         try await eventually("ben saw the edit") { await ben.texts(in: chat).contains("say nothing at all") }
         try await eventually("the edit is in the log") { await server.historyCount("ana") >= 6 }
@@ -1240,7 +1162,6 @@ import Testing
         try await eventually("ben settled") { await ben.texts(in: chat) == settled }
         try await eventually("the log has it") { await server.historyCount("ana") >= 6 }
 
-        // Ana read the chat on her first phone: the account's read position covers it.
         await ana1.engine.markRead(conversationID: chat)
         let chatID = try #require(ID16(uuidString: chat))
         try await eventually("the read position is on the server") { await server.accountRead("ana", chatID) > 0 }
@@ -1253,9 +1174,8 @@ import Testing
             throw error
         }
         #expect(await ana2.texts(in: chat) == settled)
-        // Backfilled history the account read is read here too: no badge for old messages.
+        // History the account already read makes no badge here.
         try await eventually("no badge") { await ana2.probe.conversations.first { $0.id == chat }?.unreadCount == 0 }
-        // The server's copies hold no words in the clear, and the unsent ones are forgotten.
         try await eventually("the log forgot the unsent words") {
             let keys = await ana1.engine.accountDataKeys()
             let records = await server.history["ana"] ?? []
@@ -1286,18 +1206,17 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// Two messages in flight at once take the order the server gives them, whoever pressed Send
-    /// first: both sides, and a new phone reading the history log, show that one order.
+    /// Whoever pressed Send first: both sides, and a new phone reading the history log, show the
+    /// server's order.
     @Test func messagesInFlightTogetherTakeTheServersOrder() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
         let chat = try await dm(ana1, with: "ben")
         _ = await ana1.send("first from ana", in: chat)
         try await eventually("ben has it") { await ben.texts(in: chat) == ["first from ana"] }
-        // Ben's receipt is out: his next bundle is his message.
         try await eventually("delivered") { await ana1.item("first from ana", in: chat)?.delivery == .delivered }
-        // Ben presses Send first, but his tries do not reach the server until Ana's message has
-        // its seq.
+        // Ben presses Send first, but his tries do not reach the server until Ana's message has its
+        // seq.
         let tries = await server.count("POST /v1/bundles")
         await server.holdBundles(of: "ben", true)
         _ = await ben.send("hi ana", in: chat)
@@ -1314,8 +1233,7 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// History from before the log existed: a device that stored messages earlier sends them up
-    /// once as snapshots, and a new phone shows them.
+    /// A device that stored messages before the log existed sends them up once as snapshots.
     @Test func historyFromBeforeTheLogComesAlong() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1324,11 +1242,10 @@ import Testing
         try await eventually("ben has it") { await ben.texts(in: chat) == ["old one"] }
         try await ben.engine.react(emoji: "❤️", messageID: try #require(await ben.item("old one", in: chat)?.id), conversationID: chat)
         try await eventually("ana1 has the reaction") { await ana1.item("old one", in: chat)?.reactions.count == 1 }
-        // As if these came before the log: the log forgets them, and the store marks them for
-        // the one-time snapshot.
+        // As if these came before the log.
         try await eventually("uploaded") { await server.historyCount("ana") >= 2 }
-        // The log goes first: a flush already running takes the seeds as soon as they are
-        // written, and a snapshot it sent before the drop would be dropped with the rest.
+        // The log goes first: a flush already running takes the seeds as soon as they are written,
+        // and a snapshot sent before the drop would be dropped with the rest.
         await server.dropHistory("ana")
         let store = try #require(await ana1.engine.store)
         _ = try await store.write { db in
@@ -1342,8 +1259,8 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// The server's daily history budget (N17, api §4C): a read past it answers 429 `quota`. The
-    /// new phone stays signed in and keeps its cursor, and a later read takes up where it stopped.
+    /// The server's daily history budget (api §4C): a read past it answers 429 `quota`. The new
+    /// phone keeps its cursor.
     @Test func historyWaitsOutTheDailyBudget() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1359,15 +1276,13 @@ import Testing
         #expect(await ana2.texts(in: chat).isEmpty)
         #expect(await ana2.probe.account.isReady)
 
-        // The next day (the refusal ends): the next read restores it.
         await server.refuse("GET /v1/history/records", times: 0, status: 429, code: "quota")
         await ana2.engine.readHistory()
         try await eventually("ana2 restored") { await ana2.texts(in: chat) == ["before the budget"] }
         await stop(ana1, ana2, ben)
     }
 
-    /// A friend's new phone learns this account's name: it is sent again when the friend's device
-    /// list grows (M25).
+    /// It is sent again when the friend's device list grows.
     @Test func aFriendsNewPhoneLearnsTheName() async throws {
         let ana = try await signUp("ana")
         try await ana.engine.setProfile(MessagesProfile(name: "Ana Gómez"))
@@ -1378,15 +1293,14 @@ import Testing
         let before = await server.count("POST /v1/bundles")
         let ben2 = try await phone(of: ben1, name: "ben")
         try await eventually("ben2 knows her name") { await ben2.probe.conversations.first { $0.id == chat }?.title == "Ana Gómez" }
-        // Ana sent her name again for the new device.
         try await eventually("a resend") { await server.count("POST /v1/bundles") > before }
         await stop(ana, ben1, ben2)
     }
 
     // MARK: History completeness (review round 2, package 3)
 
-    /// N8: a friend deleted her account and the server removed her keys. Her records in the log
-    /// can never be checked: a new phone skips them and reads on, instead of stopping there.
+    /// The server removed her keys, so her records can never be checked: a new phone skips them and
+    /// reads on.
     @Test func aDeletedAccountsRecordsNeverStopTheLog() async throws {
         let ana1 = try await signUp("ana")
         let cy = try await signUp("cy")
@@ -1411,9 +1325,9 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// N7: a friend added a phone while this one was away past the queue's 30 days. Its records
-    /// are from a device this phone never heard of: it fetches the friend's list and applies
-    /// them. A record from the log never moves the queue's own `ingest_seq`.
+    /// A friend added a phone while this one was away past the queue's 30 days: it fetches the
+    /// friend's list and applies the records. A record from the log never moves the queue's own
+    /// `ingest_seq`.
     @Test func recordsFromADeviceLearnedLaterArrive() async throws {
         let ana1 = try await signUp("ana")
         let ben1 = try await signUp("ben")
@@ -1444,7 +1358,7 @@ import Testing
     }
 
     /// Storage S13.3: an effect parked for a message that never comes is dropped 61 days after it
-    /// was parked (a receipt from the log whose message was unsent, say).
+    /// was parked.
     @Test func parkedEffectsExpire() async throws {
         let ana = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1469,10 +1383,8 @@ import Testing
         }
         await ana.engine.readHistory()
         let left = try await store.read { db in try Int64.fetchAll(db, sql: "SELECT parked_at FROM pending_effect") }
-        // The one parked long ago goes; the one parked now stays, however old its message.
         #expect(left == [now])
 
-        // An unsent message's place is its own record kind, under an id the unsend never forgot.
         let keys = try #require(await ana.engine.accountDataKeys())
         let chatID = try #require(ID16(uuidString: chat))
         let author = ID16.random(), client = ID16.random()
@@ -1489,11 +1401,9 @@ import Testing
 
     // MARK: Convergence (owner, 2026-12-05)
 
-    /// "for the chat history accounts need to sync across devices and ensure it doesn't break
-    /// apart and make conversations incoherent": three phones of Ana and her friend Ben. Sends
-    /// from all four interleave; one phone goes offline and comes back; a phone is added midway
-    /// and another is reinstalled midway. At the end every phone shows the same transcript, in the
-    /// server's order, with the same edits, reactions, unsends and receipts.
+    /// Three phones of Ana and her friend Ben; one phone goes offline and comes back, one is added
+    /// midway and one reinstalled midway. Every phone ends with the same transcript, in the
+    /// server's order, receipts included.
     @Test func threePhonesAndAFriendConverge() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1503,7 +1413,6 @@ import Testing
         try await eventually("ben has a1") { await ben.texts(in: chat).count == 1 }
         ids.append(await ben.send("b1: hi Ana", in: chat))
 
-        // A second phone joins; both of Ana's phones and Ben write at once.
         let ana2 = try await phone(of: ana1, name: "ana")
         ids.append(await ana2.send("a2: from my other phone", in: chat))
         ids.append(await ben.send("b2: nice", in: chat))
@@ -1515,15 +1424,13 @@ import Testing
                 return a == 5 && b == 5
             }
         } catch {
-            // Timed out once in 12 full runs under load (2026-12-15), cause not found: say what
-            // each phone had.
+            // Known to time out rarely under load, cause unknown: say what each phone had.
             Issue.record("ana1: \(await ana1.texts(in: chat)), ana2: \(await ana2.texts(in: chat)), ben: \(await ben.texts(in: chat))")
             throw error
         }
         try await ana2.engine.react(emoji: "😀", messageID: ids[1], conversationID: chat)
         try await ana1.engine.edit(messageID: ids[2], conversationID: chat, text: "a2: from my other phone (edited on the first)")
 
-        // ana2 goes offline; the others keep writing; a third phone joins meanwhile.
         try await eventually("ana2 settled before going") { await ana2.texts(in: chat).count == 5 }
         await ana2.engine.setActive(false)
         ids.append(await ben.send("b3: while you were away", in: chat))
@@ -1539,7 +1446,6 @@ import Testing
         }
         try await ana3.engine.unsend(messageID: unsent, conversationID: chat)
 
-        // ana1 is reinstalled midway; ana2 comes back.
         let ana1b = try await reinstall(ana1, name: "ana")
         try await online(ana2)
         ids.append(await ana2.send("a2: I'm back", in: chat))
@@ -1547,13 +1453,12 @@ import Testing
         ids.append(await ben.send("b5: welcome back", in: chat))
         try await eventually("ana2 has b5") { await ana2.texts(in: chat).contains("b5: welcome back") }
         try await ana2.engine.react(emoji: "👋", messageID: ids[10], conversationID: chat)
-        // Ben reads everything: read receipts go to every phone of Ana.
         try await eventually("ben has everything") { await ben.texts(in: chat).count == 12 }
         await ben.engine.markRead(conversationID: chat)
 
         let phones = [("ana1b", ana1b), ("ana2", ana2), ("ana3", ana3)]
-        // The end state, not the first moment they agree: Ben's read receipts may still be on
-        // their way while every phone shows Delivered alike.
+        // The end state, not the first moment they agree: Ben's read receipts may still be on their
+        // way while every phone shows Delivered alike.
         @Sendable func allRead(_ d: TestDevice) async -> Bool {
             await d.engine.messages(conversationID: chat, limit: 500).items.allSatisfy { item in
                 if case .unsent = item.content { return true }
@@ -1562,7 +1467,8 @@ import Testing
         }
         do {
             try await eventually("Ana's phones agree", seconds: 45) {
-                // Read never goes back: once ana1b shows it, equal transcripts read after show it too.
+                // Read never goes back: once ana1b shows it, equal transcripts read after show it
+                // too.
                 let read = await allRead(ana1b)
                 let a = await transcript(ana1b, chat, delivery: true)
                 let b = await transcript(ana2, chat, delivery: true)
@@ -1576,11 +1482,9 @@ import Testing
             Issue.record("\(error)\(dump)")
             throw error
         }
-        // Ben sees the same messages, edits and reactions (his own view of delivery aside).
         try await eventually("Ben agrees", seconds: 20) {
             await same(ben, ana2, chat)
         }
-        // One canonical order: the server's seq, the same on every phone, with no gaps or repeats.
         let order = await ana3.engine.messages(conversationID: chat, limit: 500).items.map(\.id)
         #expect(Set(order).count == order.count)
         let bensOrder = await ben.engine.messages(conversationID: chat, limit: 500).items.map(\.id)
@@ -1589,7 +1493,6 @@ import Testing
         #expect(expected.contains { $0.contains("a2: from my other phone (edited on the first)") && $0.contains("|e1|") })
         #expect(expected.contains { $0.hasPrefix(unsent) && $0.contains("<unsent>") })
         #expect(expected.contains { $0.hasPrefix(ids[1]) && $0.contains("😀") })
-        // Every own message Ben read shows Read on every phone of Ana.
         for (name, d) in phones {
             let mine = await d.engine.messages(conversationID: chat, limit: 500).items.filter { item in
                 if case .unsent = item.content { return false }
@@ -1600,10 +1503,8 @@ import Testing
         await stop(ana1b, ana2, ana3, ben)
     }
 
-    /// A receipt that reaches a new phone through its queue before the history log brought the
-    /// message it names waits for that message, as one from the log does. The new phone ends on
-    /// Delivered like the others, never on Sent for good (flaky b50: ana2's a1 in
-    /// `convergesThroughOutagesKeyChangesDeletionAndRestore`). Ordered by the fake server, no sleeps.
+    /// It waits for that message, as one from the log does, so the new phone never stays on Sent.
+    /// Ordered by the fake server, no sleeps.
     @Test func aQueueReceiptBeforeItsMessageFromTheLogWaitsForIt() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1618,21 +1519,18 @@ import Testing
             let left = await unsent(ana1), logged = await server.historyCount("ana")
             return left == 0 && logged >= 2
         }
-        // The new phone cannot read the log yet, and a1 reaches it only from there.
         await server.hold("/v1/history/records", of: "ana")
         let ana2 = try await phone(of: ana1, name: "ana")
         let device1 = try #require(await ana1.engine.own?.device)
         let device2 = try #require(await ana2.engine.own?.device)
         let before = Set(await server.envelopeClients(to: device1, from: "ben"))
-        // Ben's queue holds a1, then Ana's new list: one batch, so his receipt is sealed to ana2.
         try await online(ben)
         try await eventually("ana1 shows Delivered") {
             let a1 = await ana1.item("a1: hi Ben", in: chat)?.delivery, a2 = await ana1.item("a2: still there?", in: chat)?.delivery
             return a1 == .delivered && a2 == .delivered
         }
-        // The precondition, for Ben's receipt itself (his profile goes to ana2 too): what Ben sent
-        // ana1 since a1, the receipt among it, also went to ana2, and ana2 took all of it from
-        // its queue while a1 was not there.
+        // The precondition: what Ben sent ana1 since a1, the receipt among it, also went to ana2,
+        // and ana2 took all of it from its queue while a1 was not there.
         let sinceA1 = Set(await server.envelopeClients(to: device1, from: "ben")).subtracting(before)
         #expect(!sinceA1.isEmpty)
         #expect(sinceA1.isSubset(of: Set(await server.envelopeClients(to: device2, from: "ben"))), "Ben's receipt was sealed to ana2")
@@ -1645,7 +1543,6 @@ import Testing
             return sinceA1.isSubset(of: Set(taken.compactMap { ID16($0)?.uuidString }))
         }
         #expect(await ana2.texts(in: chat).isEmpty)
-        // One receipt, parked once for each message it names.
         let store1 = try #require(await ana1.engine.store)
         let sent = try await store1.read { db in
             try Data.fetchAll(db, sql: "SELECT client_id FROM message WHERE body IN (?, ?)", arguments: ["a1: hi Ben", "a2: still there?"])
@@ -1653,7 +1550,6 @@ import Testing
         let parkedTargets = try await store2.read { db in try Data.fetchAll(db, sql: "SELECT target_client_id FROM pending_effect") }
         #expect(sent.count == 2 && parkedTargets.count == 2 && Set(parkedTargets) == Set(sent))
 
-        // The log opens: a1 comes, and the log's copy of the receipt (ana1's upload) after it.
         await server.release("/v1/history/records")
         try await eventually("the receipt is in the log") { await unsent(ana1) == 0 }
         await ana2.engine.readHistory()
@@ -1664,19 +1560,18 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// The owner's rule under the hard cases (review round 2, package 3): one of Ana's phones is
-    /// offline past the queue's 30 days while Ben changes his key and Ana adds a phone; a friend
-    /// deletes her account and the server drops her keys; the server is restored to an earlier
-    /// point; a new phone joins after all of it. Every phone of Ana ends with the same transcript,
-    /// in the server's order, with the same edits, reactions, unsends, receipts and unread count.
+    /// One of Ana's phones is offline past the queue's 30 days while Ben changes his key and Ana
+    /// adds a phone; a friend deletes her account; the server is restored to an earlier point; a
+    /// new phone joins after all of it. Every phone of Ana ends with the same transcript and unread
+    /// count.
     @Test func convergesThroughOutagesKeyChangesDeletionAndRestore() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
         let cy = try await signUp("cy")
         let anaID = await ana1.accountID
-        // Cy: a chat Ana started, then Cy deletes her account and the server removes her keys
-        // (the fake does at once what the server does 90 days later). Her records stay early in
-        // Ana's log, where a new phone meets them first (review N8).
+        // Cy deletes her account and the server removes her keys (the fake does at once what the
+        // server does 90 days later). Her records stay early in Ana's log, where a new phone meets
+        // them first.
         let cyChat = try await dm(ana1, with: "cy")
         _ = await ana1.send("a1: hi Cy", in: cyChat)
         try await eventually("cy has it") { await cy.texts(in: cyChat).count == 1 }
@@ -1703,8 +1598,8 @@ import Testing
         try await eventually("ana2 settled before going") {
             await ana2.texts(in: chat).contains("a2: edited on the first")
         }
-        // Ana has checked Ben's code, so his key change holds for her Accept on every phone (the
-        // owner's policy, 2026-12-06: only verified friends hold); the hold is what parks records.
+        // Only a verified friend's key change is held for Accept, and the hold is what parks
+        // records.
         let benAccount0 = try #require(ID16(uuidString: await ben.accountID))
         let benKey = try #require(try ben.secrets.accountKey(benAccount0)).publicKey
         let scan = try await ana1.engine.check(handle: "ben", k: SafetyNumber.codeFingerprint(accountKey: benKey), scanned: true)
@@ -1714,8 +1609,8 @@ import Testing
             try await eventually("Ben verified on every phone") { await d.engine.accountTrust(benAccount0)?.verified == true }
         }
 
-        // ana2 goes away for longer than the queue keeps rows. Meanwhile Ben writes, then moves
-        // to a new phone with a new key; Ana adds a third phone; everyone keeps writing.
+        // ana2 goes away for longer than the queue keeps rows. Meanwhile Ben moves to a new phone
+        // with a new key and Ana adds a third.
         let ana2Device = try #require(await ana2.engine.own?.device)
         await ana2.engine.setActive(false)
         ids.append(await ben.send("b2: before my new phone", in: chat))
@@ -1728,8 +1623,7 @@ import Testing
         let benID = await benNew.accountID
         let benAccount = try #require(ID16(uuidString: benID))
         // Both phones hold the change before either accepts: an Accept on one reaches the other
-        // through the account's settings and accepts there too, which clears its candidate before
-        // the wait could see it (flaky on loaded Macs, 2026-12-11).
+        // through the account's settings and clears its candidate before the wait could see it.
         for (name, d) in [("ana1", ana1), ("ana3", ana3)] {
             try await eventually("\(name) sees Ben's new key") { await d.engine.pin(of: benAccount)?.candidate != nil }
         }
@@ -1742,7 +1636,6 @@ import Testing
         try await ana3.engine.unsend(messageID: oops, conversationID: chat)
         ids.append(await ana1.send("a1: welcome back Ben", in: chat))
         try await eventually("benNew has it") { await benNew.texts(in: chat).contains("a1: welcome back Ben") }
-        // Ana reads the chat on her third phone: the account's read position moves.
         try await eventually("ana3 has everything so far") { await ana3.texts(in: chat).contains("a1: welcome back Ben") }
         await ana3.engine.markRead(conversationID: chat)
         let chatID = try #require(ID16(uuidString: chat))
@@ -1754,15 +1647,13 @@ import Testing
             return a == 0 && c == 0 && all
         }
 
-        // ana2 returns past the window: its queue is gone. Everything comes from the log: Ana's
-        // third phone (a device it never heard of), Ben's old phone, and Ben's new phone, which
-        // waits for Ana's Accept on this phone too.
+        // ana2 returns past the window: everything comes from the log, records of devices it never
+        // heard of included.
         await server.expireQueue(of: ana2Device)
         try await online(ana2)
-        // Ana accepted Ben's new key on her other phones, and that choice is the account's
-        // (settings `trust`): ana2 follows it once it reads the settings. If it meets Ben's new
-        // phone's records before that, it parks them (review N7) and its own Accept releases them.
-        // Either way it ends with everything.
+        // Ana's Accept is the account's (settings `trust`): ana2 follows it once it reads the
+        // settings. If it meets the records of Ben's new phone before that, it parks them and its
+        // own Accept releases them.
         try await eventually("ana2 has the old and third phones' records", seconds: 20) {
             let t = await ana2.texts(in: chat)
             return t.contains("a3: the third phone") && t.contains("b2: before my new phone")
@@ -1778,8 +1669,8 @@ import Testing
         try await agree(phones, chat, count: 9, "before the restore")
 
         // The server is restored to an earlier point: the log loses its last records, and every
-        // phone signs in again under a new device id. Ana and Ben keep writing; a fourth phone
-        // joins after it all and must get everything, Cy's chat included.
+        // phone signs in again under a new device id. A fourth phone joins after it and must get
+        // everything.
         try await eventually("uploads settled") {
             var n = 0
             for (_, d) in phones { n += await unsent(d) }
@@ -1802,7 +1693,6 @@ import Testing
         try await agree(all, chat, count: 11, "after the restore")
         try await agree(all, cyChat, count: 2, "Cy's chat")
 
-        // One badge for the account: Ben's messages after the read on ana3, on every phone.
         do {
             try await eventually("the same unread count everywhere", seconds: 20) {
                 var counts = [Int?]()
@@ -1825,19 +1715,16 @@ import Testing
 
     // MARK: The same on every device (review round 2, package 5)
 
-    /// A friend's name as a phone shows it.
     private func name(_ d: TestDevice, of account: String) async -> String? {
         guard let id = ID16(uuidString: account) else { return nil }
         return await d.engine.friend(id).name
     }
 
-    /// A group's name as a phone keeps it.
     private func title(_ d: TestDevice, _ conversation: String) async -> String? {
         let store = await d.engine.store
         return (try? await store?.read { db in try String.fetchOne(db, sql: "SELECT title FROM conversation WHERE server_id = ?", arguments: [conversation]) }) ?? nil
     }
 
-    /// The "named the group" lines a phone shows, in order.
     private func renameLines(_ d: TestDevice, _ conversation: String) async -> [String] {
         await d.engine.messages(conversationID: conversation, limit: 500).items.compactMap { item in
             if case .notice(.renamed(let name)) = item.content { name ?? "" } else { nil }
@@ -1848,10 +1735,9 @@ import Testing
         await d.engine.messages(conversationID: conversation, limit: 500).items.first { $0.id == message }?.reactions.map(\.emoji).sorted().joined()
     }
 
-    /// N9: a rename on one phone reaches the account's other phone at once (the server's
-    /// `profile` event), at its next activation when it was away, and, against a server without
-    /// the event, through the rename's own `profile` message. That phone then sends the new
-    /// name to friends, never the old one.
+    /// Through the server's `profile` event, at the next activation when the phone was away, and,
+    /// against a server without the event, through the rename's own `profile` message. That phone
+    /// then sends friends the new name, never the old one.
     @Test func aRenameReachesTheAccountsOtherPhones() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1864,23 +1750,20 @@ import Testing
         let ana2 = try await phone(of: ana1, name: "ana")
         try await eventually("ana2 has the name") { await ana2.probe.profile.name == "Ana" }
 
-        // Online: the event.
         try await ana1.engine.setProfile(MessagesProfile(name: "Ana Two"))
         try await eventually("ana2 renamed by the event") { await ana2.probe.profile.name == "Ana Two" }
 
-        // Away: the next activation reads it.
         await ana2.engine.setActive(false)
         try await ana1.engine.setProfile(MessagesProfile(name: "Ana Three"))
         try await online(ana2)
         try await eventually("ana2 renamed at activation") { await ana2.probe.profile.name == "Ana Three" }
 
-        // No event (an older server), no activation: ana1's `profile` message to the chat
-        // reaches ana2 too, and is its cue to read the profile.
+        // No event (an older server), no activation: ana1's `profile` message to the chat reaches
+        // ana2 too, and is its cue to read the profile.
         await server.sendProfileEvents(false)
         try await ana1.engine.setProfile(MessagesProfile(name: "Ana Four"))
         try await eventually("ana2 renamed by the message") { await ana2.probe.profile.name == "Ana Four" }
 
-        // ana2 writes to someone new: they hear the new name, never an old one.
         let cyChat = try await dm(ana2, with: "cy")
         _ = await ana2.send("hi Cy", in: cyChat)
         try await eventually("cy has it") { await cy.texts(in: cyChat) == ["hi Cy"] }
@@ -1889,9 +1772,9 @@ import Testing
         await stop(ana1, ana2, ben, cy)
     }
 
-    /// Friends' names and group names take the newest, not the one applied last: a new phone
-    /// gets the newest from its queue while the history log still brings older ones. Saying the
-    /// group's name again to someone just added is not a new "named the group" line.
+    /// The newest wins, not the one applied last: a new phone gets the newest from its queue while
+    /// the history log still brings older ones. Saying the group's name again to someone just added
+    /// makes no new line.
     @Test func namesAndGroupNamesKeepTheNewest() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1901,7 +1784,6 @@ import Testing
         try await ben.engine.setProfile(MessagesProfile(name: "Ben 1"))
         let chat = try await dm(ana1, with: "ben")
         _ = await ana1.send("hi", in: chat)
-        // Ben answers: the request is accepted, and his name goes with it.
         try await eventually("ben has it") { await ben.texts(in: chat) == ["hi"] }
         _ = await ben.send("hi Ana", in: chat)
         try await eventually("ana1 knows Ben 1") { await name(ana1, of: benID) == "Ben 1" }
@@ -1916,7 +1798,6 @@ import Testing
             return left == 0 && logged >= 4
         }
 
-        // A new phone whose history read waits: the newest names come first, from its queue.
         await server.hold("/v1/history/records", of: "ana")
         let ana2 = try await phone(of: ana1, name: "ana")
         try await ben.engine.setProfile(MessagesProfile(name: "Ben 3"))
@@ -1930,13 +1811,11 @@ import Testing
         try await eventually("uploads settled") { await unsent(ana2) == 0 }
         #expect(await name(ana2, of: benID) == "Ben 3")
         #expect(await title(ana2, group) == "Trip 3")
-        // The same lines on every phone, in the server's order.
         try await eventually("the same name lines") {
             let a = await renameLines(ana1, group), b = await renameLines(ana2, group)
             return a == ["Trip", "Trip 2", "Trip 3"] && a == b
         }
 
-        // Adding Cy sends her the name: no new line for anyone who had it.
         try await ana1.engine.changeGroup(conversationID: group, change: .add([cyID]))
         try await eventually("cy has the group's name") { await title(cy, group) == "Trip 3" }
         try await eventually("ben's lines settled") { await renameLines(ben, group) == ["Trip", "Trip 2", "Trip 3"] }
@@ -1945,8 +1824,7 @@ import Testing
         await stop(ana1, ana2, ben, cy)
     }
 
-    /// N10, the reinstall half: a chat deleted on one phone stays gone on a reinstalled phone,
-    /// also when the history log refills it before the settings record is read there.
+    /// Also when the history log refills the chat before the settings record is read there.
     @Test func aDeletedChatStaysGoneAfterAReinstall() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1964,7 +1842,6 @@ import Testing
             return a == 0 && b == 0
         }
 
-        // Reinstalled, with the record held back: the log comes first.
         await server.hold("/v1/account/settings", of: "ana")
         let again = try await reinstall(ana2, name: "ana")
         try await Task.sleep(for: .milliseconds(300))
@@ -1975,18 +1852,13 @@ import Testing
             let words = await again.texts(in: chat)
             return !listed && words.isEmpty
         }
-        // A new message brings it back, without what was deleted.
         _ = await ben.send("still there?", in: chat)
         try await eventually("back") { await again.texts(in: chat) == ["still there?"] }
         await stop(ana1, again, ben)
     }
 
-    /// A phone that connects while another phone of the account uploads history still gets it:
-    /// it subscribes, then reads. Here ana2 signs in after the chat; it read the log while its
-    /// stream was not open yet, then ana1's upload of a later message landed and was announced
-    /// only to open streams. Before the fix nothing read the log again until the next connect,
-    /// and ana2 lacked the message (twoPhonesReactingAndEditingAtOnceAgree, batch b59: "ana2 has
-    /// both" timed out).
+    /// A phone subscribes, then reads. ana2 read the log while its stream was not open yet; ana1's
+    /// upload then landed and was announced only to open streams, so ana2 must read the log again.
     @Test func aPhoneConnectingAsAnotherUploadsHistoryGetsIt() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -1995,13 +1867,12 @@ import Testing
         try await eventually("ben has it") { await ben.texts(in: chat) == ["first words"] }
         try await eventually("ana1's history went up") { await server.historyCount("ana") >= 1 }
 
-        // ana1's next uploads wait; ben's message reaches ana1 only (ana2 is not enrolled yet).
+        // ben's message reaches ana1 only (ana2 is not enrolled yet).
         await server.hold("POST /v1/history/records", of: "ana")
         _ = await ben.send("hello", in: chat)
         try await eventually("ana1 has both") { await ana1.texts(in: chat).count == 2 }
         try await eventually("ana1's upload waits") { await server.waitingCount("POST /v1/history/records") >= 1 }
 
-        // ana2 signs in; its stream waits. It reads the log as far as it goes before that.
         await server.hold("GET /v1/events", of: "ana")
         let secrets = InMemorySecretStore()
         let account = try #require(ID16(uuidString: await ana1.accountID))
@@ -2016,7 +1887,6 @@ import Testing
             return texts == ["first words"] && !reading
         }
 
-        // ana1's upload of "hello" lands; its notice reaches only open streams, not ana2's.
         let keys = try #require(await ana1.engine.accountDataKeys())
         await server.release("POST /v1/history/records")
         try await eventually("ana1's uploads landed, hello's too") {
@@ -2028,7 +1898,7 @@ import Testing
         try await eventually("ana2 connected") { await ana2.probe.connection == .connected }
         try await eventually("ana2 has both", seconds: 10) { await ana2.texts(in: chat) == ["first words", "hello"] }
 
-        // A reconnect reads the log again (ana2's own passes): nothing shows twice.
+        // Nothing shows twice.
         await ana2.engine.setActive(false)
         try await eventually("ana2 offline") { await ana2.probe.connection != .connected }
         let passes = await ana2.engine.historyReadPasses
@@ -2041,8 +1911,7 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// A phone whose event stream the server refuses (busy: 503) still reads the history
-    /// log at each queue catch-up: what only the log has (here, past its expired queue) comes.
+    /// The server is busy (503): what only the log has still comes at each queue catch-up.
     @Test func aPhoneWhoseStreamIsRefusedStillReadsTheLog() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2055,7 +1924,6 @@ import Testing
         await ana2.engine.setActive(false)
         try await eventually("ana2 offline") { await ana2.probe.connection != .connected }
 
-        // Ben writes while ana2 is away; ana2's queue expires, so only the log has it.
         _ = await ben.send("hello", in: chat)
         try await eventually("ana1 has it") { await ana1.texts(in: chat).count == 2 }
         try await eventually("uploaded") { await unsent(ana1) == 0 }
@@ -2069,8 +1937,7 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// Two phones of one account react to the same message, and edit the same message, at once:
-    /// every phone ends with the newer one by the server's order (sync minors).
+    /// Every phone ends with the newer one by the server's order.
     @Test func twoPhonesReactingAndEditingAtOnceAgree() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2083,9 +1950,8 @@ import Testing
         let ana2 = try await phone(of: ana1, name: "ana")
         try await eventually("ana2 has both") { await ana2.texts(in: chat).count == 2 }
 
-        // Two rounds: four edits, inside the five a message allows.
+        // Four edits, inside the five a message allows.
         for round in 0..<2 {
-            // Both phones act while their sends wait, then the server takes them in some order.
             await server.holdBundles(of: "ana", true)
             let one = ["👍", "🎉", "🔥"][round], two = ["❤️", "😂", "👀"][round]
             try await ana1.engine.react(emoji: one, messageID: his, conversationID: chat)
@@ -2117,9 +1983,9 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// The server's block list is the account's: a phone that returns under a new session takes
-    /// an unblock made elsewhere, and never blocks the person again. After a server restore, a
-    /// block the server lost goes back up from the phone that holds it (operations 7.5).
+    /// A phone that returns under a new session takes an unblock made elsewhere, and never blocks
+    /// the person again. After a server restore, a block the server lost goes back up from the
+    /// phone that holds it (operations 7.5).
     @Test func blocksFollowTheServersList() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2130,7 +1996,6 @@ import Testing
         try await ana1.engine.setBlocked(true, accountID: benID)
         try await eventually("blocked on ana2") { await ana2.probe.blocked.contains(benID) }
 
-        // ana2 is away and its session ends; meanwhile ana1 unblocks Ben.
         let ana2Device = try #require(await ana2.engine.own?.device)
         await ana2.engine.setActive(false)
         try await ana1.engine.setBlocked(false, accountID: benID)
@@ -2144,7 +2009,6 @@ import Testing
         let benAccount = try #require(ID16(uuidString: benID))
         #expect(await server.blocks["ana"]?.contains(benAccount) != true, "ana2 blocked Ben again")
 
-        // A restore loses a block made after its point: the phone holding it puts it back.
         try await ana1.engine.setBlocked(true, accountID: cyID)
         try await eventually("cy blocked on ana2") { await ana2.probe.blocked.contains(cyID) }
         await server.restore("ana", keepHistory: await server.historyCount("ana"), keepBlocks: [])
@@ -2161,10 +2025,8 @@ import Testing
         await stop(ana1, ana2, ben, cy)
     }
 
-    /// A failed read of this phone's blocks as it comes back from a server restore never costs a
-    /// block: that sync pushes, deletes and marks nothing, and the next one puts the block the
-    /// restore lost back up (operations 7.5). Read as empty, the restore was marked seen and the
-    /// next sync deleted the block here: the blocked person came back unblocked.
+    /// That sync pushes, deletes and marks nothing, and the next one puts the lost block back up
+    /// (operations 7.5). Reading the failure as an empty list would unblock the person.
     @Test func aFailedBlocksReadAfterARestoreKeepsTheBlock() async throws {
         let ana = try await signUp("ana")
         let cy = try await signUp("cy")
@@ -2173,7 +2035,6 @@ import Testing
         try await ana.engine.setBlocked(true, accountID: cyID)
         try await eventually("cy blocked on the server") { await server.blocks["ana"]?.contains(cyAccount) == true }
 
-        // The restore loses the block; the phone's read of its blocks fails as it signs in again.
         await server.restore("ana", keepHistory: await server.historyCount("ana"), keepBlocks: [])
         try await eventually("asks to sign in again") { await ana.probe.account == .signInAgain }
         try await ana.failReads(of: "block")
@@ -2185,15 +2046,13 @@ import Testing
         #expect(await server.count("GET /v1/blocks") > reads, "the list was read")
         #expect(await server.blocks["ana"]?.contains(cyAccount) != true, "nothing pushed on a failed read")
 
-        // Reads work again; the sync's own retry puts the block back up and keeps it here.
         try await ana.healReads(of: "block")
         try await eventually("cy blocked on the server again") { await server.blocks["ana"]?.contains(cyAccount) == true }
         try await eventually("the block holds on the phone, the restore seen") { await blocksHeld(ana, are: [cyID]) }
         await stop(ana, cy)
     }
 
-    /// A block sync that could not finish is kept across a relaunch: the restore's lost block goes
-    /// back up at the next launch's first connect, not only at the next sign-in.
+    /// At the next launch's first connect, not only at the next sign-in.
     @Test func anOwedBlocksSyncGoesAgainAfterARelaunch() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -2207,8 +2066,7 @@ import Testing
         try await ana.engine.setBlocked(true, accountID: cyID)
         try await eventually("cy blocked on the server") { await server.blocks["ana"]?.contains(cyAccount) == true }
 
-        // The restore loses the block; every read of the phone's blocks fails from then on (the
-        // file's table is away, so the pool's readers fail too).
+        // The file's table is moved away, so the pool's readers fail too.
         await server.restore("ana", keepHistory: await server.historyCount("ana"), keepBlocks: [])
         try await eventually("asks to sign in again") { await ana.probe.account == .signInAgain }
         let store = try #require(await ana.engine.store)
@@ -2219,11 +2077,9 @@ import Testing
         try await online(ana)
         #expect(await server.blocks["ana"]?.contains(cyAccount) != true, "nothing pushed on a failed read")
 
-        // Plain is killed before a read works: its store closes, so it can neither read nor push.
         await ana.engine.setActive(false)
         await ana.probe.stop()
         try #require(await ana.engine.store).close()
-        // The file is whole again before the next launch.
         let healer = try MessagesStore.open(directory: folder)
         try await healer.write { db in try db.execute(sql: "ALTER TABLE block_away RENAME TO block") }
         healer.close()
@@ -2236,7 +2092,6 @@ import Testing
         await stop(back, cy)
     }
 
-    /// The phone's database holds exactly these blocks, and has seen the server's restores so far.
     private func blocksHeld(_ d: TestDevice, are ids: [String]) async -> Bool {
         let restores = String(await server.restores)
         guard let store = await d.engine.store else { return false }
@@ -2247,8 +2102,7 @@ import Testing
         return held == true
     }
 
-    /// An owed block sync whose first write to the session file failed is written again, also
-    /// while Plain is away, so a relaunch still sends it.
+    /// Also while Plain is away, so a relaunch still sends it.
     @Test func anOwedBlocksSyncIsWrittenAgainAfterASessionWriteFails() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -2261,8 +2115,7 @@ import Testing
             return (try? JSONDecoder().decode(StoredSession.self, from: data))?.blocksSyncOwed == true
         }
 
-        // The session file cannot be written (a folder stands in its place), and the blocks
-        // cannot be read.
+        // A folder stands in the session file's place, so it cannot be written.
         try FileManager.default.removeItem(at: sessionFile)
         try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
         let store = try #require(await ana.engine.store)
@@ -2272,7 +2125,6 @@ import Testing
         #expect(await ana.engine.blocksSyncOwed, "owed")
         #expect(!owedInFile(), "not in the file yet")
 
-        // Plain goes away; the file can be written again.
         await ana.engine.setActive(false)
         try FileManager.default.removeItem(at: sessionFile)
         try await eventually("the owed sync is in the session file") { owedInFile() }
@@ -2280,8 +2132,7 @@ import Testing
         await stop(ana)
     }
 
-    /// An owed block sync whose session-file write failed while the network was down too is
-    /// written again: the failed list read leaves a retry waiting, not only a failed read here.
+    /// The failed list read leaves a retry waiting, not only a failed read here.
     @Test func anOwedBlocksSyncIsWrittenAgainWhenTheNetworkIsDownToo() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -2294,7 +2145,6 @@ import Testing
             return (try? JSONDecoder().decode(StoredSession.self, from: data))?.blocksSyncOwed == true
         }
 
-        // The session file cannot be written, and the block list cannot be fetched.
         try FileManager.default.removeItem(at: sessionFile)
         try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
         await server.fail("/v1/blocks", times: Int.max, of: "ana")
@@ -2303,15 +2153,12 @@ import Testing
         #expect(await ana.engine.blocksSyncOwed, "owed")
         #expect(!owedInFile(), "not in the file yet")
 
-        // The file can be written again; the network is still down.
         try FileManager.default.removeItem(at: sessionFile)
         try await eventually("the owed sync is in the session file") { owedInFile() }
         await server.fail("/v1/blocks", times: 0, of: "ana")
         await stop(ana)
     }
 
-    /// While the session file cannot be written and the list read hangs, the retries that keep
-    /// writing the flag never queue behind the running sync: once its answer comes, it ends.
     @Test func blocksRetriesNeverPileUpBehindASlowList() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-blocks-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -2321,8 +2168,8 @@ import Testing
         try await online(ana)
         let sessionFile = directory.appending(path: "session.json")
 
-        // The session file cannot be written; the list read fails (the sync is owed, its flag
-        // not written, retries keep coming), then hangs.
+        // The list read fails (the sync is owed, its flag not written, retries keep coming), then
+        // hangs.
         try FileManager.default.removeItem(at: sessionFile)
         try FileManager.default.createDirectory(at: sessionFile.appending(path: "held"), withIntermediateDirectories: true)
         await server.fail("/v1/blocks", times: Int.max, of: "ana")
@@ -2336,7 +2183,6 @@ import Testing
         let waited = sleeps.all.count
         try await eventually("ten more retries came while it hangs") { sleeps.all.count >= waited + 10 }
 
-        // The answer comes: that sync ends, with no pass queued behind it.
         await server.release("/v1/blocks")
         try await eventually("the sync ended") { await ana.engine.blocksSync == nil }
         #expect(await server.count("GET /v1/blocks") == reads, "no pass after it")
@@ -2345,9 +2191,8 @@ import Testing
         await stop(ana)
     }
 
-    /// A block sync's answer is its own: a sync that starts and fails after it ended, before its
-    /// caller resumed, never turns its applied list into a failure (review round 42; a mention
-    /// tap would otherwise open the chat instead of the comment).
+    /// A sync that starts and fails after this one ended, before its caller resumed, never turns
+    /// its applied list into a failure.
     @Test func aBlocksSyncAnswersForItsOwnPassNotALaterOne() async throws {
         let ana = await device()
         try await ana.signUp(name: "ana", handle: "ana")
@@ -2356,7 +2201,6 @@ import Testing
         let engine = ana.engine
         let server = server
         let later = LaterAnswer()
-        // After the first sync ended and before its caller resumes, another starts and fails.
         await engine.setBlocksSyncAfterWait {
             await engine.setBlocksSyncAfterWait(nil)
             await server.fail("/v1/blocks", times: Int.max, of: "ana")
@@ -2374,8 +2218,7 @@ import Testing
         func set(_ answer: Bool) { value = answer }
     }
 
-    /// A settings write and a history upload that failed go again with the next connection, not
-    /// only with the next change (sync minors).
+    /// Not only with the next change.
     @Test func failedWritesGoAgainOnReconnect() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2385,7 +2228,6 @@ import Testing
         let ana2 = try await phone(of: ana1, name: "ana")
         try await eventually("ana2 has it") { await ana2.texts(in: chat) == ["hi"] }
         try await eventually("ana1 settled") { await unsent(ana1) == 0 }
-        // ana2 is away, so each failure below is ana1's.
         await ana2.engine.setActive(false)
 
         await server.fail("/v1/account/settings", times: 1, of: "ana")
@@ -2397,7 +2239,6 @@ import Testing
         try await eventually("the upload failed") { await server.accountFailures["ana"]?["/v1/history/records"] == 0 }
         try await Task.sleep(for: .milliseconds(200))
         #expect(await unsent(ana1) > 0)
-        // ana1's connection drops and comes back: both go.
         await server.dropStreams()
         try await eventually("uploaded") { await unsent(ana1) == 0 }
         try await online(ana2)
@@ -2405,9 +2246,7 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// Sign Out with changes the account has not taken yet (offline): they go up with the
-    /// pending sign-out's session before it ends, so the account's other phones and a new phone
-    /// see them (sync minors).
+    /// The changes go up with the pending sign-out's session before it ends.
     @Test func anOfflineSignOutKeepsWhatWasNotSent() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2419,7 +2258,6 @@ import Testing
         try await eventually("ana1 settled") { await unsent(ana1) == 0 }
         let ana2Device = try #require(await ana2.engine.own?.device)
 
-        // ana2 goes offline, pins the chat and signs out.
         await server.fail("/v1/account/settings", times: 1000)
         await server.fail("/v1/history", times: 1000)
         await server.fail("/v1/devices", times: 1000)
@@ -2429,7 +2267,6 @@ import Testing
         try await eventually("signed out") { await ana2.probe.account == .signedOut }
         #expect(await ana1.probe.conversations.first { $0.id == chat }?.isPinned != true)
 
-        // Back online: the next start sends them, then ends the session.
         await server.fail("/v1/account/settings", times: 0)
         await server.fail("/v1/history", times: 0)
         await server.fail("/v1/devices", times: 0)
@@ -2442,9 +2279,8 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// Sign Out on a network that hangs: the flush waits at most `messagesSignOutFlushWait`, the
-    /// phone is signed out, and what did not go up is sent with the pending sign-out's session
-    /// once the network answers.
+    /// The flush waits at most `messagesSignOutFlushWait`; what did not go up is sent with the
+    /// pending sign-out's session once the network answers.
     @Test func aSignOutNeverHangsOnItsFlush() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2465,7 +2301,7 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// Messages waiting to be seeded go up with Sign Out's last flush even after a busy spell stopped history: otherwise Sign Out erases them and a new phone never gets them.
+    /// Otherwise Sign Out erases them and a new phone never gets them.
     @Test func signOutSeedsHistoryAfterHistoryStopped() async throws {
         let ana = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2489,9 +2325,7 @@ import Testing
         await stop(ana, ben)
     }
 
-    /// Restored messages count as unread only against the account's read position: while the
-    /// position cannot be read, a new phone shows none of its history as unread, and once it is
-    /// read, the same count as the account's other phones (review round 2, r2-history's rule).
+    /// While the position cannot be read, a new phone shows none of its history as unread.
     @Test func restoredUnreadWaitsForTheReadPosition() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2518,8 +2352,8 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// The Read Receipts row shows what is in force: Off on a new phone until it has read the
-    /// account's choice, On at once when the person turns it on there (sync minors).
+    /// Off on a new phone until it has read the account's choice, On at once when the person turns
+    /// it on there.
     @Test func theReadReceiptsRowShowsWhatIsInForce() async throws {
         let ana1 = try await signUp("ana")
         await server.hold("/v1/account/settings", of: "ana")
@@ -2533,8 +2367,7 @@ import Testing
         await stop(ana1, ana2)
     }
 
-    /// A late answer for a session this phone no longer holds never ends the new one (account
-    /// minors: `token:` on every session error).
+    /// `token:` on every session error tells them apart.
     @Test func aLateErrorFromAnOldSessionLeavesTheNewOne() async throws {
         let ana1 = try await signUp("ana")
         let device = try #require(await ana1.engine.own?.device)
@@ -2554,7 +2387,6 @@ import Testing
 
     // MARK: Delete for me (MS-212)
 
-    /// Whether the server's copy of the log still holds `words` in any record a phone can open.
     private func logHolds(_ words: String, of name: String, keys: AccountData.Keys) async -> Bool {
         (await server.history[name] ?? []).contains { r in
             switch keys.openRecord(id: r.id, blob: r.blob) {
@@ -2569,8 +2401,7 @@ import Testing
         }
     }
 
-    /// The ids of records in the server's copy of `name`'s log whose opened envelope text is
-    /// `words` or whose opened snapshot contains `words`.
+    /// Records whose envelope text is `words` or whose snapshot contains `words`.
     private func logRecordIDs(_ words: String, of name: String, keys: AccountData.Keys) async -> [Data] {
         (await server.history[name] ?? []).compactMap { r in
             switch keys.openRecord(id: r.id, blob: r.blob) {
@@ -2585,13 +2416,11 @@ import Testing
         }
     }
 
-    /// How many records in the server's copy of `name`'s log open to `words` (as an envelope's
-    /// text or inside a snapshot).
     private func logCount(_ words: String, of name: String, keys: AccountData.Keys) async -> Int {
         await logRecordIDs(words, of: name, keys: keys).count
     }
 
-    /// The deletion records (kind 4) in the server's copy of the log.
+    /// Deletion records are kind 4.
     private func deletions(of name: String, keys: AccountData.Keys) async -> Int {
         (await server.history[name] ?? []).filter { r in
             if case .record(.deleted) = keys.openRecord(id: r.id, blob: r.blob) { return true }
@@ -2599,9 +2428,8 @@ import Testing
         }.count
     }
 
-    /// A message deleted for me on one phone goes from the account's other phones, stays gone on
-    /// a phone that signs in later and restores the history log, and leaves the server's copy.
-    /// The deletion record carries no words.
+    /// On a phone that restores the history log later too, and in the server's copy. The deletion
+    /// record carries no words.
     @Test func aMessageDeletedForMeStaysGoneOnEveryPhone() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2621,20 +2449,17 @@ import Testing
         try await eventually("the log forgot it") { await logHolds("delete this", of: "ana", keys: keys) == false }
         try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
 
-        // A phone that signs in later restores the history and never shows it.
         let ana3 = try await phone(of: ana1, name: "ana")
         try await eventually("ana3 restored") { await ana3.texts(in: chat) == ["keep this"] }
         try await Task.sleep(for: .milliseconds(300))
         #expect(await ana3.texts(in: chat) == ["keep this"])
         for r in await server.history["ana"] ?? [] { #expect(r.blob.range(of: Data("delete this".utf8)) == nil) }
-        // Ben keeps his copy: delete for me is this account's alone.
         #expect(await ben.texts(in: chat) == ["keep this", "delete this"])
         await stop(ana1, ana2, ana3, ben)
     }
 
-    /// Deleted for me on two phones at once while the log cannot be reached (as if offline):
-    /// each phone hides its own at once, and once the log is back both deletions hold on every
-    /// phone, a new one too.
+    /// The log cannot be reached: each phone hides its own at once, and once the log is back both
+    /// deletions hold on every phone.
     @Test func deletionsWhileOfflineOnTwoPhonesAtOnceBothHold() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2652,7 +2477,6 @@ import Testing
         await server.hold("/v1/history", of: "ana")
         await ana1.engine.deleteLocally(messageID: two, conversationID: chat)
         await ana2.engine.deleteLocally(messageID: three, conversationID: chat)
-        // Both delete the same one too: one record.
         await ana2.engine.deleteLocally(messageID: two, conversationID: chat)
         #expect(await ana1.texts(in: chat) == ["one", "three"])
         #expect(await ana2.texts(in: chat) == ["one"])
@@ -2665,9 +2489,9 @@ import Testing
         await stop(ana1, ana2, ana3, ben)
     }
 
-    /// The deletion comes before the message: the log lost the message's records after the
-    /// deletion was written, and a restored server brings them back behind it. A new phone reads
-    /// the deletion first, never shows the message, and forgets the returned copy again.
+    /// The log lost the message's records after the deletion was written, and a restored server
+    /// brings them back behind it. A new phone reads the deletion first, and forgets the returned
+    /// copy again.
     @Test func aDeletionBeforeTheMessageIsRestoredWins() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2694,9 +2518,8 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// A message the log holds as a snapshot (history from before the log): deleting it forgets
-    /// the snapshot too, and a copy that returns (a server restored to before the forget) neither
-    /// shows on a new phone nor stays in the log.
+    /// Deleting a message the log holds as a snapshot forgets the snapshot too; a copy that a
+    /// restore returns neither shows on a new phone nor stays in the log.
     @Test func aDeletedSnapshotStaysGoneAfterARestore() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2728,9 +2551,8 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// A server restored to before the deletion lost its record: the phone that holds the
-    /// deletion sees the log behind its cursor and sends it up again, so a new phone still never
-    /// shows the message, even though the restore brought its words back.
+    /// The phone that holds the deletion sees the log behind its cursor and sends the lost record
+    /// up again.
     @Test func aRestoredLogGetsItsDeletionsBack() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2746,25 +2568,21 @@ import Testing
 
         await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
         try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
-        // A later message moves ana1's cursor past the restore point.
         _ = await ben.send("after", in: chat)
         try await eventually("ana1 has after") { await ana1.texts(in: chat) == ["keep", "after"] }
         await ana1.engine.readHistory()
 
-        // A trim before the restore: this phone learned a floor. `readHistory` returns at once
-        // when a read is already running (that read then runs once more), so the test waits for
-        // what the phone must have learned, and for its reads to end, before the server changes
-        // again: a read that held a page from before the restore would else write its floor
-        // after the restore, and be seen here before the next read sets it right.
+        // `readHistory` returns at once when a read is already running, which then runs once more.
+        // So wait for what the phone must have learned and for its reads to end: a read that held a
+        // page from before the restore would write its floor after it.
         let store = try #require(await ana1.engine.store)
         let floor: @Sendable () async -> Data? = { (try? await store.read { db in try db.engineValue("history.floor") }) ?? nil }
         await server.trimHistory("ana", through: 1)
         await ana1.engine.readHistory()
         try await eventually("ana1 learned the floor") { await floor() == Data("1".utf8) }
         try await eventually("ana1's reads ended") { await ana1.engine.loopsWorkEnded }
-        // Closed while the server is rolled back and checked: an upload or forget of the open
-        // phone landed between the roll-back and the check (1 of 8 full runs under load,
-        // 2026-12-15). Open again, it reads the restored log.
+        // Closed while the server is rolled back and checked, or an upload or forget of the open
+        // phone could land in between.
         try await ana1.engine.closeForTest()
         await server.rollBackHistory("ana", to: restorePoint)
         #expect(await deletions(of: "ana", keys: keys) == 0)
@@ -2772,7 +2590,6 @@ import Testing
         await ana1.engine.setActive(true)
         await ana1.engine.readHistory()
         try await eventually("the deletion went up again") { await deletions(of: "ana", keys: keys) == 1 }
-        // The restored log's floor is learned again: a trim there sends it up once more.
         try await eventually("the restored log's floor is learned again") {
             let now = await floor()
             return now == nil || now == Data("0".utf8)
@@ -2786,10 +2603,9 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// A server before migration 0027 whose forgotten-id budget is spent answers every forget
-    /// 507 `history_full`. The deletion still holds on every phone, a new one too (the deletion
-    /// record carries it, not the forget), and the refused batch is dropped, so it never holds
-    /// back later forgets: an unsend after it still takes its words off the log.
+    /// A server whose forgotten-id budget is spent answers every forget 507 `history_full`. The
+    /// deletion record still holds the deletion, and the refused batch is dropped, so it never
+    /// holds back later forgets.
     @Test func aFullForgetBudgetNeverBlocksDeletionsOrLaterForgets() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2815,7 +2631,6 @@ import Testing
         let ana3 = try await phone(of: ana1, name: "ana")
         try await eventually("ana3 restored") { await ana3.texts(in: chat) == ["keep"] }
 
-        // The budget works again: a later unsend is not held back behind the refused batch.
         await server.setForgetFull(false)
         let oops = await ana1.send("oops", in: chat)
         try await eventually("the log has oops") { await logHolds("oops", of: "ana", keys: keys) }
@@ -2824,10 +2639,9 @@ import Testing
         await stop(ana1, ana2, ana3, ben)
     }
 
-    /// A phone away when the delete happened (however long: the deletion is in the log, not in
-    /// the queue) follows once it is back. What it uploads before it reads the log (its old copy,
-    /// as a snapshot) is refused by the server, which does not store a forgotten id again, so a
-    /// new phone cannot get it back.
+    /// The deletion is in the log, not in the queue, so it holds however long the phone was away.
+    /// The old copy it uploads before it reads the log is refused: the server does not store a
+    /// forgotten id again.
     @Test func aPhoneAwayDuringTheDeleteFollowsAndCannotBringItBack() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2840,16 +2654,14 @@ import Testing
         try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["keep", "gone"] }
         let keys = try #require(await ana1.engine.accountDataKeys())
 
-        // Away: closed, with a read or upload it had begun ended, so nothing of it reads the
-        // deletion before it is back.
+        // Closed, with any read or upload it had begun ended, so nothing of it reads the deletion
+        // yet.
         try await ana2.engine.closeForTest()
         await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
         try await eventually("the log forgot it") { await logHolds("gone", of: "ana", keys: keys) == false }
         try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
         #expect(await ana2.texts(in: chat) == ["keep", "gone"])
 
-        // Its old copy goes up again before it reads the log: refused while the server remembers
-        // the forgotten id.
         let store = try #require(await ana2.engine.store)
         @Sendable func seed() async throws {
             _ = try await store.write { db in
@@ -2859,10 +2671,8 @@ import Testing
         try await seed()
         await ana2.engine.flushHistory()
         #expect(await logHolds("gone", of: "ana", keys: keys) == false)
-        // Past the server's memory of it (90 days, or not kept at the bound): stored again, and
-        // the phone that sent it forgets it once it reads the deletion. The phone that deleted it
-        // forgets it too as soon as it reads the log (the server tells it of the upload): its
-        // reads wait while the stored copy is checked.
+        // Past the server's memory of it (90 days): stored again, and each phone that reads the log
+        // forgets it once more. The deleting phone's reads wait while the stored copy is checked.
         let reads = "GET /v1/history/records"
         await server.hold(reads, of: "ana")
         await server.expireForgotten("ana")
@@ -2881,9 +2691,8 @@ import Testing
         await stop(ana1, ana2, ana3, ben)
     }
 
-    /// A flush asked while another one waits on the server returns only once a pass that began
-    /// after it ended: what was waiting when it was asked is on the server, not still on its way.
-    /// (It returned at once before: Sign Out then read as left over what that pass was sending.)
+    /// A flush asked while another one waits returns only once a pass that began after it ended;
+    /// otherwise Sign Out would read as left over what the earlier pass was sending.
     @Test func aFlushAskedDuringAnotherReturnsOnlyOnceItsOwnPassSent() async throws {
         let ana = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2893,7 +2702,7 @@ import Testing
         let keys = try #require(await ana.engine.accountDataKeys())
         try await eventually("the log has one") { await logHolds("one", of: "ana", keys: keys) }
         try await eventually("the log has two") { await logHolds("two", of: "ana", keys: keys) }
-        // Closed, with its own work ended: the only flushes are the two below, and no read runs.
+        // Closed, so the only flushes are the two below, and no read runs.
         try await ana.engine.closeForTest()
         let store = try #require(await ana.engine.store)
         @Sendable func seed(_ body: String) async throws {
@@ -2907,13 +2716,11 @@ import Testing
             }) ?? -1)
         }
 
-        // A pass held on its upload.
         #expect(await ana.engine.historyFlushWaiters.isEmpty)
         await server.hold("/v1/history/records", of: "ana")
         try await seed("one")
         let first = Task { await ana.engine.flushHistory() }
         try await eventually("the pass waits on the server") { await server.waitingCount("/v1/history/records") == 1 }
-        // Asked meanwhile: what waits is read the moment the call returns.
         try await seed("two")
         let second = Task { () -> Int in
             await ana.engine.flushHistory()
@@ -2926,9 +2733,8 @@ import Testing
         await stop(ana, ben)
     }
 
-    /// Sign Out while a history upload hangs: it still goes on after `messagesSignOutFlushWait`.
-    /// Its flush joins the pass that hangs (`flushHistory` waits for its own pass), and the wait
-    /// for the flush ends at the deadline, not with the flush.
+    /// The upload still hangs after `messagesSignOutFlushWait`: the wait for the flush ends at the
+    /// deadline, not with the flush.
     @Test func aSignOutNeverHangsOnARunningHistoryUpload() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -2986,9 +2792,8 @@ import Testing
         let seedFailures: SeedFailureCounter
     }
 
-    /// Sets up `ana1`, `ben`, their DM, and `ana2` on a persistent temp folder with `"unseeded"`
-    /// present only on `ana2` (ana's server log dropped, the row queued in `history_seed`, and a
-    /// temp SQLite trigger failing every `DELETE` on `history_seed`).
+    /// `"unseeded"` is present only on `ana2`: ana's server log is dropped, the row is queued in
+    /// `history_seed`, and a temp SQLite trigger fails every `DELETE` on `history_seed`.
     private func makeUnseededSignOutSetup() async throws -> UnseededSignOutSetup {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -3010,8 +2815,8 @@ import Testing
         try await online(ana2)
         try await eventually("ana2 has the message") { await ana2.texts(in: chat) == ["unseeded"] }
 
-        // Stop ana1 and ben from writing to ana's log, then drop the log so the message only
-        // exists on ana2 as if it came before the log existed.
+        // With both stopped, the log can be dropped so the message exists only on ana2, as if it
+        // came before the log.
         try await eventually("in the log") {
             let logged = await logHolds("unseeded", of: "ana", keys: keys)
             let count = await server.historyCount("ana")
@@ -3024,8 +2829,7 @@ import Testing
         await server.dropHistory("ana")
         #expect(await logHolds("unseeded", of: "ana", keys: keys) == false)
 
-        // Queue the message for seeding and fail its seed delete atomically, so no flush can seed
-        // it before Sign Out runs.
+        // Its seed delete fails in the same write, so no flush can seed it before Sign Out runs.
         let store = try #require(await ana2.engine.store)
         let seedFailures = SeedFailureCounter()
         let seeded = try await store.write { db -> Int64 in
@@ -3051,10 +2855,8 @@ import Testing
         )
     }
 
-    /// A message stored before the history log existed must not be lost if seeding it fails during
-    /// Sign Out: if Sign Out erases local messages after `seedHistory` fails quietly and
-    /// `accountDataLeftovers` skips `history_seed`, those messages never reach the log and vanish
-    /// on every new phone.
+    /// Seeding a message from before the log fails during Sign Out: it must go into the leftovers,
+    /// or it would vanish on every new phone.
     @Test func aFailedSeedWriteAtSignOutNeverLosesUnseededMessages() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
@@ -3103,9 +2905,7 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// Unseeded rows kept in a sign-out's leftovers stay bound to the account that signed out:
-    /// when another account signs in on the same phone before uploads work again, the pending
-    /// sign-out sends those sealed rows only to the first account's log and never to the new
+    /// They stay bound to the account that signed out: the pending sign-out sends them only to that
     /// account's log.
     @Test func keptSeedRowsNeverReachAnotherAccountOnThePhone() async throws {
         let setup = try await makeUnseededSignOutSetup()
@@ -3152,9 +2952,6 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// When an account signs back in on the same phone after Sign Out kept unseeded rows as
-    /// leftovers, the pending sign-out uploads the unseeded message to the account's log exactly
-    /// once and the returning phone restores it in the chat.
     @Test func keptSeedRowsGoUpOnceWhenTheAccountSignsBackIn() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
@@ -3210,10 +3007,8 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// When the account is deleted from another phone before a pending sign-out can upload its
-    /// kept `history_seed` leftovers, retrying the pending sign-out clears the pending entry and
-    /// removes its leftover file on disk, and the deleted account's server log never gets the
-    /// unseeded message back.
+    /// Retrying the pending sign-out clears its entry and its leftovers file, and the deleted
+    /// account's log never gets the message back.
     @Test func deletingTheAccountRemovesKeptSeedRows() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
@@ -3234,7 +3029,6 @@ import Testing
         let leftovers = try #require(try await ana2.engine.readLeftovers(signOutID))
         #expect(leftovers.records.count >= 1)
 
-        // Bring ana1 back online (the setup deactivated it) and delete the account from there.
         try await online(ana1)
         try await ana1.engine.deleteAccount()
 
@@ -3253,19 +3047,15 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// When reading `history_seed` fails during Sign Out, Sign Out defers instead of erasing:
-    /// the local store stays intact with the unseeded message and the phone stays quarantined in
-    /// `.loading` rather than `.signedOut`. Once `history_seed` is readable again, foreground
-    /// activation retries the deferred Sign Out, finishes signing out, and uploads the unseeded
-    /// message to the account's log.
+    /// The store stays intact and the phone waits in `.loading`, not `.signedOut`. Once
+    /// `history_seed` is readable, activation finishes the Sign Out.
     @Test func aFailedSeedReadAtSignOutDefersAndKeepsTheRows() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
         let ana1 = setup.ana1, ben = setup.ben, ana2 = setup.ana2
         let keys = setup.keys
 
-        // Drop the delete trigger and rename `history_seed` in one write so both `seedHistory`
-        // and `accountDataLeftovers` fail when reading `history_seed`.
+        // Renaming `history_seed` makes both `seedHistory` and `accountDataLeftovers` fail.
         let store = try #require(await ana2.engine.store)
         try await store.write { db in
             try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
@@ -3291,8 +3081,6 @@ import Testing
         try await openStore.write { db in
             try db.execute(sql: "ALTER TABLE history_seed_held RENAME TO history_seed")
         }
-        // Foreground activation (`setActive(true)`) reconciles with `finishPendingSignOut: true`
-        // and retries the remembered deferred explicit Sign Out via `finishPendingSignOutIntent()`.
         await ana2.engine.setActive(true)
 
         try await eventually("ana2 shows signed out") {
@@ -3311,9 +3099,7 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// Sign-out leftovers with 100 largest-bucket history records exceed the server's 4 MiB upload
-    /// body limit if sent in one request; `flushLeftovers` splits them into batches the server
-    /// accepts so none are dropped.
+    /// 100 largest-bucket records exceed the server's 4 MiB upload limit in one request.
     @Test func largeLeftoversGoUpInBatchesTheServerTakes() async throws {
         let ana = try await signUp("ana")
         let account = try #require(ID16(uuidString: await ana.accountID))
@@ -3350,10 +3136,8 @@ import Testing
         await stop(ana)
     }
 
-    /// When the phone cannot write the sign-out leftovers file (for example on a full disk),
-    /// Sign Out must stop before committing a pending sign-out token or erasing local messages;
-    /// otherwise any unseeded history that failed to upload during Sign Out is deleted locally
-    /// with no leftovers file and lost permanently.
+    /// For example on a full disk. It stops before committing a pending sign-out token or erasing,
+    /// or the unsent history would be lost.
     @Test func aLeftoversFileThatCannotBeWrittenStopsSignOut() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
@@ -3395,10 +3179,8 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// If the phone stops or the Keychain refuses to commit the pending sign-out token after
-    /// leftovers are captured, the next launch must not lose unseeded messages: either the phone
-    /// stays signed in with the message still in its local store, or it is signed out with a
-    /// pending sign-out whose leftovers file still holds the record so retrying uploads it.
+    /// Either the phone stays signed in with the message in its store, or it is signed out with a
+    /// pending sign-out whose leftovers file holds the record.
     @Test func aStopBetweenTheLeftoversAndTheTokenLosesNothing() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
@@ -3424,7 +3206,6 @@ import Testing
             }
         }
 
-        // Simulate the next launch on the same directory and Keychain.
         try await ana2.engine.closeForTest()
         await ana2.probe.stop()
         await ana2.engine.closeStore()
@@ -3461,8 +3242,7 @@ import Testing
         await stop(ana1, relaunched, ben)
     }
 
-    /// A leftovers file left behind by a crashed earlier Sign Out must never push old settings
-    /// over newer ones when the session later signs out with nothing left to send.
+    /// A file left by a crashed earlier Sign Out must never push old settings over newer ones.
     @Test func aStaleLeftoversFileNeverSendsOldSettings() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-stale-leftovers-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -3499,7 +3279,6 @@ import Testing
         try JSONEncoder().encode(stale).write(to: orphanURL, options: [.atomic])
         #expect(try await ana.engine.readLeftovers(sessionTokenID)?.settings == [.pin(chat, true)])
 
-        // A newer, opposite choice reaches the server the normal way before Sign Out.
         await ana.engine.setPinned(false, conversationID: chat)
         await ana.engine.syncSettings()
         try await eventually("unpin reached the server") {
@@ -3514,7 +3293,6 @@ import Testing
 
         let settingsWritesBefore = await server.requests(forAccount: "ana").filter { $0 == "PUT /v1/account/settings" }.count
 
-        // Run the live-session leftovers sender on the stale file before Sign Out.
         await ana.engine.flushHistory()
         try await eventually("live history flush settled") {
             let flushing = await ana.engine.historyFlushing
@@ -3562,10 +3340,8 @@ import Testing
         return MessagesEngine(config)
     }
 
-    /// Damaged-ledger recovery on a phone with a deferred, quarantined Sign Out must capture unsent
-    /// history (`history_out` / `history_seed`) into the pending sign-out's leftovers before erasing
-    /// `messages.sqlite`, so once uploads work again the pending sign-out uploads those rows with
-    /// its own token instead of losing them permanently.
+    /// Recovery must capture `history_out` and `history_seed` into the pending sign-out's leftovers
+    /// before it erases `messages.sqlite`.
     @Test(.timeLimit(.minutes(2)))
     func aDamagedLedgerNeverErasesADeferredSignOutsUnsentHistory() async throws {
         struct RawPendingDeleteRecord: Encodable {
@@ -3591,8 +3367,7 @@ import Testing
         let signOutTokenID = try #require(AccountLifecycle.tokenID(of: rawSession))
         let signOutToken = Base64URL.encode(rawSession)
 
-        // Defer and quarantine Sign Out by making `history_seed` unreadable, as in
-        // `aFailedSeedReadAtSignOutDefersAndKeepsTheRows`.
+        // An unreadable `history_seed` defers the Sign Out.
         let store = try #require(await ana2.engine.store)
         try await store.write { db in
             try db.execute(sql: "DROP TRIGGER IF EXISTS temp.fail_seed")
@@ -3611,8 +3386,6 @@ import Testing
         }
         #expect(kept == 1)
 
-        // Refuse history uploads before making `history_seed` readable again so nothing goes up
-        // before or during damaged-ledger recovery.
         await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
         try await openStore.write { db in
             try db.execute(sql: "ALTER TABLE history_seed_held RENAME TO history_seed")
@@ -3634,8 +3407,7 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: pendingSignOutIntentURL.path))
         #expect(FileManager.default.fileExists(atPath: storeURL.path))
 
-        // Boots 1 and 2: damaged ledger stays unreadable and the deferred Sign Out must not finish
-        // on its own before recovery runs.
+        // Boots 1 and 2: the deferred Sign Out must not finish on its own before recovery runs.
         for attempt in 1...2 {
             let boot = makeRecoveryEngine(secrets: secrets, directory: directory)
             await boot.boot()
@@ -3655,7 +3427,7 @@ import Testing
             try await boot.closeForTest()
         }
 
-        // Boot 3: recovery runs while history uploads are still refused (503).
+        // Boot 3: recovery runs while history uploads are still refused.
         let server = self.server
         let preEraseBox = Mutex(PreEraseState())
         let boot3 = makeRecoveryEngine(secrets: secrets, directory: directory)
@@ -3687,7 +3459,6 @@ import Testing
         #expect(try secrets.read(.signOutToken(signOutTokenID)) == rawSession)
         #expect(await logHolds("unseeded", of: "ana", keys: keys) == false)
 
-        // Allow uploads again and let the pending sign-out run.
         await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
         let probe3 = Probe()
         await probe3.attach(boot3)
@@ -3714,10 +3485,8 @@ import Testing
         await stop(ana1, ben)
     }
 
-    /// A confirmed account switch must capture the previous account's unsent history
-    /// (`history_seed` and `history_out`) into durable leftovers under the old session's token id
-    /// before erasing the old store, so the pending sign-out of the old token later uploads those
-    /// records with the old token and never leaks them to the new account's log.
+    /// Captured under the old session's token id before the old store is erased, so the pending
+    /// sign-out uploads it with the old token, never to the new account's log.
     @Test func aConfirmedSwitchCarriesTheOldAccountsUnsentHistory() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
@@ -3812,10 +3581,7 @@ import Testing
         await stop(ana1, ana2, ben, cat1)
     }
 
-    /// When the leftovers file cannot be written during a confirmed account switch, the switch
-    /// must abort before erasing the previous account's store: the old account stays signed in
-    /// with its unsent messages intact, and once the write fault clears the normal flush uploads
-    /// them to the old account's log.
+    /// The switch aborts before it erases the previous account's store.
     @Test func aSwitchWhoseLeftoversCannotBeSavedKeepsTheOldAccount() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
@@ -3894,11 +3660,8 @@ import Testing
         await stop(ana1, ana2, ben, cat1)
     }
 
-    /// If the app stops right after the erase step of a confirmed account switch (after `.erase`
-    /// removed the old store and session, before `.writeSession` writes the new account), and
-    /// after relaunch the user signs in to another account straight away before any status check
-    /// can run, the old token stays pending with its leftovers and still uploads the old account's
-    /// unsent history with the old token.
+    /// The app stops after `.erase` and before `.writeSession`, and the user signs in to another
+    /// account before any status check runs.
     @Test func aStopRightAfterTheSwitchEraseKeepsTheOldLeftovers() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
@@ -3933,8 +3696,6 @@ import Testing
             try await ana2.engine.signInForDevelopment(name: "cat")
         }
 
-        // Fail `.writeSession` (the Keychain `.session` write) so the switch stops AFTER `.erase`
-        // removed the old store and session, and BEFORE the new account's session is written.
         ana2.secrets.refusesWrite = { item in
             if case .session = item { true } else { false }
         }
@@ -3951,12 +3712,11 @@ import Testing
         #expect(try await ana2.engine.readPendingSignOutIDs().contains(oldTokenID))
         #expect(try await ana2.engine.readLeftovers(oldTokenID)?.records.isEmpty == false)
 
-        // Simulate the app stopping and relaunching on the same directory and Keychain.
         try await ana2.engine.closeForTest()
         await ana2.probe.stop()
         await ana2.engine.closeStore()
 
-        // Fail status checks so signing in to another account cannot rely on `GET /v1/account/status`.
+        // Signing in to another account must not rely on `GET /v1/account/status`.
         await server.fail("/v1/account/status", times: 1_000_000)
 
         let relaunched = await device(ana2.secrets, directory: setup.directory)
@@ -3964,7 +3724,6 @@ import Testing
         #expect(await relaunched.engine.session == nil)
         #expect(try await relaunched.engine.readLeftovers(oldTokenID)?.records.isEmpty == false)
 
-        // Sign in to another account straight away before any status check can run.
         try await relaunched.engine.signInForDevelopment(name: "cat")
         try await eventually("relaunched is cat and ready", seconds: 30) {
             let ready = await relaunched.probe.account.isReady
@@ -3999,10 +3758,8 @@ import Testing
         await stop(ana1, relaunched, ben, cat1)
     }
 
-    /// When reading the previous account's key fails transiently during a confirmed switch,
-    /// `confirmAccountSwitch()` throws `MessagesError.server(code: "keychain")` and keeps the old
-    /// account and its unsent row; once the Keychain read recovers, confirming again completes the
-    /// switch and uploads the row to the old account's log with the old token.
+    /// The previous account's key fails to read during a confirmed switch: the switch throws and
+    /// keeps the old account, and confirming again completes it.
     @Test func aSwitchWaitsForAKeyThatCanStillArrive() async throws {
         final class LogCapture: Sendable {
             private let lines = Mutex<[String]>([])
@@ -4070,8 +3827,6 @@ import Testing
         #expect(try await ana2.engine.readPendingSignOutIDs().isEmpty)
         #expect(capturedLogs.snapshot().isEmpty)
 
-        // Clear the Keychain read failure and confirm again: the switch completes and the row
-        // reaches ana's log with the old token.
         ana2.secrets.refusesRead = nil
         try await ana2.engine.confirmAccountSwitch()
         try await eventually("ana2 is cat and ready", seconds: 30) {
@@ -4102,10 +3857,8 @@ import Testing
         await stop(ana1, ana2, ben, cat1)
     }
 
-    /// When the previous account's key is absent from the device during a confirmed switch, the
-    /// key cannot arrive: `confirmAccountSwitch()` goes ahead without those rows, logs one public
-    /// line with `reason=key_absent`, switches cleanly to the new account, and leaks nothing of
-    /// the old account into the new account's log.
+    /// The key is absent, so it cannot arrive: the switch goes ahead without those rows and logs
+    /// one public line.
     @Test func aSwitchGoesOnWhenTheKeyIsGone() async throws {
         final class LogCapture: Sendable {
             private let lines = Mutex<[String]>([])
@@ -4142,7 +3895,6 @@ import Testing
         #expect(queued == 1)
         #expect(await logHolds("unseeded", of: "ana", keys: keys) == false)
 
-        // Remove ana's account key from ana2's secret store (leaving cat's key intact).
         try ana2.secrets.delete(.accountKey(anaAccount))
         for pub in try ana2.secrets.syncedAccountKeyIDs(anaAccount) {
             try ana2.secrets.delete(.syncedAccountKey(anaAccount, pub))
@@ -4187,11 +3939,9 @@ import Testing
         await stop(ana1, ana2, ben, cat1)
     }
 
-    /// When `session.json`'s `tokenID` cannot be tied to the Keychain `.session` token during a
-    /// confirmed account switch (inventory row T9), the switch must not be blocked forever: it
-    /// skips capturing leftovers, logs one public line (`reason=unproven_token`), switches cleanly
-    /// to the new account, leaves no `signout-*.json` file for the old token, and never uploads
-    /// the old store's unsent `history_out` row to any account's log.
+    /// `session.json`'s `tokenID` cannot be tied to the Keychain `.session` token. The switch must
+    /// not be blocked forever: it captures nothing, logs one public line, and never uploads the old
+    /// store's rows to any account's log.
     @Test func aSwitchWithAnUnprovenSessionFileGoesOnWithoutCapture() async throws {
         final class LogCapture: Sendable {
             private let lines = Mutex<[String]>([])
@@ -4234,7 +3984,6 @@ import Testing
         await cat1.engine.setActive(false)
         try ana.secrets.store(catAccountKey, account: catAccount)
 
-        // Queue an unsent `history_out` row while uploads are refused so it stays local.
         let outText = "unproven-switch-out"
         let nowMs = await ana.engine.nowMs
         let outSnapshot = HistorySnapshot(
@@ -4266,8 +4015,7 @@ import Testing
         let oldTokenID = try #require(AccountLifecycle.tokenID(of: oldRaw))
         let oldToken = Base64URL.encode(oldRaw)
 
-        // Close the engine and rewrite `session.json`'s `tokenID` to a random id (as
-        // ResetProofModelTests does for row T9), then relaunch on the same folder and Keychain.
+        // Rewrites `session.json`'s `tokenID` to a random id.
         try await ana.engine.closeForTest()
         await ana.probe.stop()
         await ana.engine.closeStore()
@@ -4289,7 +4037,6 @@ import Testing
         }
         #expect(stillQueued == 1)
 
-        // Sign in to another account and confirm the switch: it must complete without capture.
         await #expect(throws: MessagesError.differentAccount) {
             try await relaunched.engine.signInForDevelopment(name: "cat")
         }
@@ -4302,7 +4049,6 @@ import Testing
         #expect(try await relaunched.engine.readPendingSignOutIDs().isEmpty)
         #expect(await server.historyUploadAttempts.contains(outID) == false)
 
-        // Re-enable history uploads and settle any ended-token sign-out and live flush work.
         await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
         await relaunched.engine.checkEndedAccount()
         await relaunched.engine.retryPendingSignOut()
@@ -4342,12 +4088,10 @@ import Testing
         await stop(relaunched, ben, cat1)
     }
 
-    /// When a same-account sign-in fails to enroll, its session token is unbound (the server
-    /// refuses history and settings writes from it with 403 `device_required`), yet a later
-    /// confirmed switch to another account must still succeed without dropping the old account's
-    /// unsent history. Those sealed rows must stay on the phone, never upload under the other
-    /// account's token, and go up once the original account signs back in and enrolls a bound
-    /// session here.
+    /// A sign-in that fails to enroll leaves an unbound token: the server refuses its history
+    /// writes with 403 `device_required`. A later switch must still keep the old account's sealed
+    /// rows on the phone, never upload them with the other account's token, and send them once that
+    /// account enrolls here again.
     @Test func aSwitchAfterFailedSameAccountEnrollmentStillCarriesUnsentHistory() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
@@ -4389,7 +4133,6 @@ import Testing
             )
         }
 
-        // Same-account adoption with failing enrollment leaves `store` open and `own == nil`.
         await server.fail("/v1/devices", times: 1_000_000, of: "ana")
         try await ana2.engine.signInForDevelopment(name: "ana")
         #expect(await ana2.engine.session?.accountID == anaAccountID)
@@ -4447,7 +4190,6 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: oldLeftoversURL.path))
         #expect(try await ana2.engine.readLeftovers(oldTokenID) == nil)
 
-        // Relaunch on the same directory and secrets before switching back to ana.
         try await ana2.engine.closeForTest()
         await ana2.probe.stop()
         await ana2.engine.closeStore()
@@ -4498,11 +4240,9 @@ import Testing
         await stop(ana1, relaunched, ben, cat1)
     }
 
-    /// A confirmed account switch is never refused, and still carries the previous account's unsent
-    /// history into per-account later leftovers so it uploads once that account signs back in and
-    /// enrolls here. After a same-account re-sign-in whose enrollment failed, a relaunch boots with
-    /// `session.enrolled == false` and `store == nil` while `messages.sqlite` remains on disk, so
-    /// switching accounts from that closed-store state must succeed without losing either row.
+    /// After a sign-in whose enrollment failed, a relaunch boots with `session.enrolled == false`
+    /// and `store == nil` while `messages.sqlite` stays on disk. A switch from there must lose
+    /// neither row.
     @Test func aSwitchAfterARelaunchWithTheStoreClosedStillCarriesUnsentHistory() async throws {
         let setup = try await makeUnseededSignOutSetup()
         defer { try? FileManager.default.removeItem(at: setup.directory) }
@@ -4544,7 +4284,6 @@ import Testing
             )
         }
 
-        // Same-account adoption with failing enrollment leaves `store` open and `own == nil`.
         await server.fail("/v1/devices", times: 1_000_000, of: "ana")
         try await ana2.engine.signInForDevelopment(name: "ana")
         #expect(await ana2.engine.session?.accountID == anaAccountID)
@@ -4570,8 +4309,7 @@ import Testing
             return keys.recordID(of: try #require(try MessagesEngine.seedRecord(of: messageID, in: db)))
         }
 
-        // Relaunch on the same directory and secrets while `/v1/devices` still fails for ana:
-        // boot does not open `messages.sqlite` when `session.enrolled == false`.
+        // Boot does not open `messages.sqlite` when `session.enrolled == false`.
         try await ana2.engine.closeForTest()
         await ana2.probe.stop()
         await ana2.engine.closeStore()
@@ -4654,9 +4392,6 @@ import Testing
         await stop(ana1, relaunched, ben, cat1)
     }
 
-    /// An existing leftovers file belonging to another account under the signing-out session's
-    /// token id must be dropped (logging one public line) and its records must never reach any
-    /// account's history log.
     @Test func aForeignLeftoversFileUnderSignOutsTokenIsDroppedAndNeverSent() async throws {
         final class LogCapture: Sendable {
             private let lines = Mutex<[String]>([])
@@ -4717,10 +4452,8 @@ import Testing
         await stop(ana, ben)
     }
 
-    /// When damaged-ledger recovery leaves a `liveOwned == true` leftovers file holding a pending
-    /// pin and the user signs out right away before the live sender runs (while uploads and
-    /// settings writes are refused until after Sign Out), `saveLeftovers(merging:)` must keep the
-    /// recovery pin so the pending sign-out uploads it to the server once writes work again.
+    /// Recovery left a `liveOwned` leftovers file with a pending pin, and the user signs out before
+    /// the live sender runs: `saveLeftovers(merging:)` must keep the pin.
     @Test(.timeLimit(.minutes(2)))
     func aSignOutRightAfterDamagedLedgerRecoveryStillSendsKeptPin() async throws {
         struct RawPendingDeleteRecord: Encodable {
@@ -4752,7 +4485,6 @@ import Testing
         }
         #expect(try await ana.engine.readPendingSettings().isEmpty)
 
-        // Refuse uploads and settings writes until after Sign Out.
         await server.refuse("POST /v1/history/records", times: 1_000_000, status: 503, code: "unavailable")
         await server.refuse("PUT /v1/account/settings", times: 1_000_000, status: 503, code: "unavailable")
 
@@ -4786,7 +4518,6 @@ import Testing
             try await boot.closeForTest()
         }
 
-        // Boot 3: recovery captures the pending pin into a `liveOwned` leftovers file before erasing.
         let boot3 = makeRecoveryEngine(secrets: secrets, directory: directory)
         await boot3.boot()
         #expect(await boot3.pendingDeletesUnreadable == false)
@@ -4796,7 +4527,6 @@ import Testing
         #expect(liveLeftovers.liveOwned == true)
         #expect(liveLeftovers.settings.contains(.pin(chat, true)))
 
-        // Sign Out right away before the live sender can run, with uploads and settings writes still refused.
         try await boot3.signOut()
         try await eventually("signed out", seconds: 30) { await boot3.accountState == .signedOut }
         let leaving = await boot3.leavingTask
@@ -4814,7 +4544,6 @@ import Testing
         }
         #expect(!pinnedBeforeRecovery)
 
-        // Allow uploads and settings writes again, then run the pending sign-out.
         await server.refuse("POST /v1/history/records", times: 0, status: 503, code: "unavailable")
         await server.refuse("PUT /v1/account/settings", times: 0, status: 503, code: "unavailable")
         await boot3.retryPendingSignOut()
@@ -4838,10 +4567,8 @@ import Testing
         await stop(ben)
     }
 
-    /// A leftovers file under a pending sign-out token whose vault entry has no proven account
-    /// (`ResetProofVault.unknownAccount`) must never send its records, forgets, settings, or
-    /// profile; it logs `messages.leftovers unproven owner`, keeps the file on disk for the boot
-    /// sweep's rules, and still signs out the token itself.
+    /// The vault entry has no proven account (`ResetProofVault.unknownAccount`): the file stays on
+    /// disk for the boot sweep, and the token itself is still signed out.
     @Test func aLeftoversFileWithAnUnprovenVaultOwnerIsNeverSent() async throws {
         final class LogCapture: Sendable {
             private let lines = Mutex<[String]>([])
@@ -4874,7 +4601,6 @@ import Testing
         ))
         let anaSealed = try anaKeys.sealRecord(anaRecord)
 
-        // Leave Ana's token live on the server without signing it out from `ana`.
         try await ana.engine.closeForTest()
         await ana.probe.stop()
 
@@ -4920,9 +4646,8 @@ import Testing
         await stop(phone, ben)
     }
 
-    /// A phone that read the log with a build before deletion records skipped them as an unknown
-    /// kind and marked them seen. After the upgrade (`m10.deleted-for-me` sets the rescan) it
-    /// reads the log once more for them and deletes the message.
+    /// A build from before deletion records marked them seen without applying them. The upgrade
+    /// (`m10.deleted-for-me`) reads the log once more for them.
     @Test func anUpgradedPhoneAppliesDeletionsItSkippedBefore() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -4938,7 +4663,6 @@ import Testing
         let author = try #require(ID16(uuidString: await ben.accountID))
         let client = try #require(ID16(uuidString: gone))
 
-        // As the older build did: the deletion record seen, never applied.
         await ana2.engine.setActive(false)
         let store = try #require(await ana2.engine.store)
         _ = try await store.write { db in
@@ -4951,7 +4675,6 @@ import Testing
         await ana2.engine.readHistory()
         #expect(await ana2.texts(in: chat) == ["keep", "gone"])
 
-        // The upgrade.
         _ = try await store.write { db in try db.setEngineValue("history.rescan-deletions", Data([1])) }
         await ana2.engine.readHistory()
         try await eventually("ana2 applied it") { await ana2.texts(in: chat) == ["keep"] }
@@ -4960,9 +4683,8 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// The log's trim drops a deletion record while a phone that still holds the message is away.
-    /// A phone of the account that keeps the deletion sees the trim (`floor`) and sends it up
-    /// again, so the away phone still deletes the message when it is back.
+    /// The trim drops the record while a phone that still holds the message is away. A phone that
+    /// keeps the deletion sees the trim (`floor`) and sends it up again.
     @Test func aTrimmedDeletionGoesUpAgain() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -4991,10 +4713,8 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// A server restored to before a deletion loses its record, and every phone signs in again
-    /// under a new device id (its history cursor starts over, so it cannot see the log behind it).
-    /// Each phone sends the deletions it keeps up again on its first read, so the message's words
-    /// that the restore brought back never show on a new phone.
+    /// Every phone signs in again under a new device id, so its history cursor starts over and it
+    /// cannot see the log behind it. Each sends the deletions it keeps up again on its first read.
     @Test func aServerRestoreGetsDeletionsBackFromReturningPhones() async throws {
         let ana1 = try await signUp("ana")
         let ben = try await signUp("ben")
@@ -5010,7 +4730,6 @@ import Testing
 
         await ana1.engine.deleteLocally(messageID: gone, conversationID: chat)
         try await eventually("the deletion is in the log") { await deletions(of: "ana", keys: keys) == 1 }
-        // The restore: the log as it was before the deletion, words and all.
         await server.restore("ana", keepHistory: 0)
         await server.restoreHistory("ana", before.map { ($0.id, $0.blob) })
         #expect(await deletions(of: "ana", keys: keys) == 0)
@@ -5027,10 +4746,8 @@ import Testing
         await stop(ana1, ana2, ben)
     }
 
-    /// Older Plain skips a record kind it does not know (protocol §9C; every shipped reader:
-    /// `HistoryRecord.parse` answers nil, the reader marks the id seen and reads on), so the
-    /// deletion record is invisible to it. A deletion record round-trips, carries no words, fits
-    /// the smallest bucket, and an unknown kind parses to nothing.
+    /// Older builds skip a record kind they do not know (protocol §9C), so a deletion record is
+    /// invisible to them.
     @Test func theDeletionRecordIsSmallAndUnknownKindsAreSkipped() throws {
         let entry = HistoryRecord.deleted(.init(conversation: .random(), seq: 42, at: 1_796_000_000_000, author: .random(), client: .random()))
         let plain = try entry.plaintext()
@@ -5045,7 +4762,6 @@ import Testing
         #expect(keys.recordID(of: entry) != keys.recordID(of: .unsent(d)))
     }
 
-    /// Waits until every phone shows the same `count` lines of `conversation`, receipts included.
     private func agree(_ phones: [(String, TestDevice)], _ conversation: String, count: Int, _ what: String) async throws {
         do {
             try await eventually("Ana's phones agree \(what)", seconds: 45) {

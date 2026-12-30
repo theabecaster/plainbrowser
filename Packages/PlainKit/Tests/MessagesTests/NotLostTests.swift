@@ -5,12 +5,7 @@ import PlainSQLite
 import MessagesCore
 import Testing
 
-/// Nothing lost without notice (docs/research/messages-review-2026-12-06.md, package 2): Read for
-/// what lands on screen, replies from generic notification rows, unsends after no answer, and
-/// the stream's handle, acknowledgements, "visible" signal and badge.
 @Suite(.serialized) struct NotLostTests {
-    /// N2: a message that lands in the conversation on screen is read there, and its sender sees
-    /// Read, not Delivered.
     @Test func readWhileOpenSendsRead() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("first", in: pair.conversation)
@@ -28,14 +23,13 @@ import Testing
         await pair.stop()
     }
 
-    /// N5: a send that gave up for want of an answer may still have reached the server. Unsent
-    /// afterwards, the identical bundle goes again and the unsend follows it.
+    /// It may still have reached the server, so the identical bundle goes again and the unsend
+    /// follows it.
     @Test func unsendAfterGivingUpReachesThem() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("hi", in: pair.conversation)
         try await eventually("Ben has hi") { await pair.ben.texts(in: pair.conversation) == ["hi"] }
         await Self.background(pair.ana)
-        // The server takes every bundle and every answer is lost.
         await pair.server.loseAnswer("/v1/bundles", times: 1_000)
         let id = await pair.ana.send("oops", in: pair.conversation)
         try await eventually("gave up", seconds: 30) {
@@ -52,8 +46,7 @@ import Testing
         await pair.stop()
     }
 
-    /// N5: unsent while on its way, then the send gives up for want of an answer: the bundle is
-    /// kept, goes again on the next connect, and the unsend follows it.
+    /// The bundle is kept and goes again on the next connect, then the unsend.
     @Test func unsendOnTheWayThenNoAnswerReachesThem() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("hi", in: pair.conversation)
@@ -77,10 +70,9 @@ import Testing
         await pair.stop()
     }
 
-    /// N3: a cold launch for a generic "New message" row (no conversation id in it): before the
-    /// list has loaded, a reply finds its conversation by the row's ref, even one whose first
-    /// message came only by push, and is sent. A tap finds its conversation the same way. A row
-    /// no conversation answers to keeps nothing and says so.
+    /// A generic "New message" row has no conversation id. Before the list has loaded, a reply or a
+    /// tap finds the conversation by the row's ref, even one whose first message came only by push.
+    /// A row no conversation answers to keeps nothing and says so.
     @MainActor @Test func genericRowAtColdLaunch() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
@@ -96,7 +88,6 @@ import Testing
         let dm = try await ana.engine.openConversation(withAccount: benID)
         _ = await ana.send("hello", in: dm)
         try await eventually("Ben has it") { await ben.texts(in: dm) == ["hello"] }
-        // Plain is closed; a new group's first message comes only by push.
         await ben.engine.setActive(false)
         await ben.probe.stop()
         let group = try await ana.engine.createGroup(name: "", memberAccountIDs: [benID])
@@ -108,15 +99,14 @@ import Testing
         // The launch iOS makes for the reply: a new engine on the same files, nothing loaded.
         let back = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: benSecrets, directory: directory)
         let service = MessagesService(backend: back.engine)
-        // What the row lookup used to search, at this moment.
         #expect(service.conversations.isEmpty)
         let outcome = await service.replyFromNotification("yes!", conversationID: nil, pushThread: groupThread, originAccount: benID, within: 5)
         #expect(outcome == .sent)
         try await eventually("Ana gets the reply") { await ana.texts(in: group).last == "yes!" }
         #expect(await service.conversationID(forPushThread: dmThread) == dm)
 
-        // Offline, a reply on a row whose chat this phone has not read yet is kept, never lost:
-        // it becomes that chat's draft once a connection brings the chat.
+        // Offline, a reply on a row whose chat this phone has not read yet becomes that chat's
+        // draft once a connection brings the chat.
         let later = try await ana.engine.createGroup(name: "", memberAccountIDs: [benID])
         _ = await ana.send("movie?", in: later)
         let laterThread = PushRef.ref(pushSecret: secret, conversation: try #require(ID16(uuidString: later)))
@@ -132,9 +122,8 @@ import Testing
         await back.probe.stop()
     }
 
-    /// Design §14 [r26, r39]: a notification made for account A (carrying origin A), answered after
-    /// switching the device to account B (who is in the same group), returns `.stale` without
-    /// storing a message, keeping a draft, or sending any request with B's token.
+    /// A notification made for account A, answered after the device switched to account B (in the
+    /// same group): `.stale`, and no request with B's token.
     @MainActor @Test func aReplyFromAnotherAccountsNotificationIsNotSentOrKept() async throws {
         let server = FakeServer()
         let recorder = ReplyRecordingTransport(server)
@@ -174,7 +163,6 @@ import Testing
         let anaSecret = try PushSecret.ensure(in: phone.secrets)
         let anaGroupThread = PushRef.ref(pushSecret: anaSecret, conversation: try #require(ID16(uuidString: group)))
 
-        // Switch this phone from Ana to Ben (who is also in `group`).
         try await within("ana sign out") { try await phone.engine.signOut() }
         try await within("ana leaving") { _ = await phone.engine.leavingTask?.value }
         try await eventually("signed out") { await phone.probe.account == .signedOut }
@@ -222,8 +210,7 @@ import Testing
         }
     }
 
-    /// Design §14 [r39]: a notification reply carrying no origin account is refused with `.stale`
-    /// and stores neither a message nor a draft.
+    /// It carries no origin account: `.stale`.
     @MainActor @Test func aReplyWithoutAnOriginIsNotSent() async throws {
         let pair = try await Pair.make()
         try await pair.ben.engine.closeForTest()
@@ -255,8 +242,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Minor: a stream run cancelled by a trip to the background that ends after the next run
-    /// started leaves that run's handle and connection alone.
+    /// A run cancelled by a trip to the background may end after the next one started.
     @Test func cancelledStreamKeepsTheNewHandle() async throws {
         let pair = try await Pair.make()
         await pair.server.hold("/v1/queue", of: "ana")
@@ -274,8 +260,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Minor: the acknowledgement of the last batch, lost, goes again on the next connect (no new
-    /// row would carry it).
+    /// No new row would carry it.
     @Test func lostLastAckRetriesOnConnect() async throws {
         let pair = try await Pair.make()
         await pair.server.fail("/v1/queue/ack", times: 1_000)
@@ -294,8 +279,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Minor: back from the background with the conversation still on screen, the "visible"
-    /// signal runs again, so the other phone's pushes stay held.
+    /// So the other phone's pushes stay held.
     @Test func visibleSignalAfterForeground() async throws {
         let pair = try await Pair.make()
         _ = await pair.ana.send("hi", in: pair.conversation)
@@ -310,8 +294,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Minor: a muted group raises no badge, except for a mention of this account, which still
-    /// alerts (notifications §5) and so still counts.
+    /// It still alerts (notifications §5), and so still counts.
     @MainActor @Test func mutedGroupMentionCounts() async throws {
         let pair = try await Pair.make()
         let service = MessagesService(backend: pair.ben.engine)
@@ -331,13 +314,12 @@ import Testing
 
     // MARK: Helpers
 
-    /// Plain in the background, as after a launch iOS made for a notification: nothing runs.
+    /// As after a launch iOS made for a notification: nothing runs.
     private static func background(_ device: TestDevice) async {
         await device.engine.setActive(false)
         await device.engine.stopLoops()
     }
 
-    /// The state of the one message item in the outbox, nil when there is none.
     private static func messageOutboxState(_ device: TestDevice) async -> Int64? {
         let store = await device.engine.store
         return (try? await store?.read { db in try db.int("SELECT state FROM outbox WHERE kind = 0") }) ?? nil
@@ -353,7 +335,6 @@ import Testing
     }
 }
 
-/// Wraps `FakeServer` to record HTTP requests and their `Authorization` headers.
 private actor ReplyRecordingTransport: MessagesTransport {
     struct Entry: Sendable {
         let method: String

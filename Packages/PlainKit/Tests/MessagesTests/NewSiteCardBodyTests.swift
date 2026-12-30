@@ -3,8 +3,8 @@ import MessagesCore
 import Testing
 @testable import Messages
 
-/// A card of a site Post View added on 2026-12-08 seals the same members every card always
-/// had: no platform or kind travels, so a build already in TestFlight decodes it as before.
+/// A card seals the same members whatever its site: no platform or kind travels, so older builds
+/// decode it.
 @Suite struct NewSiteCardBodyTests {
     @Test func aNewSitesCardSealsTheSameMembers() throws {
         let members: Set<String> = ["t", "url", "title", "caption", "author", "handle", "video", "duration_ms", "image", "text"]

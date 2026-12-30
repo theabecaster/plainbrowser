@@ -4,10 +4,9 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// Open tabs match the typed text exactly as history does (docs/decisions.md, "Find an open
-/// tab"): `OpenTabSearch`, in memory, against the history query's own FTS5 pattern
-/// (`HistoryQuery`) on a table cut as history's index cuts it (`unicode61 remove_diacritics 2`,
-/// the title and `searchableAddress`).
+/// Open tabs match the typed text exactly as history does (docs/decisions.md, "Find an open tab"):
+/// `OpenTabSearch`, in memory, against the history query's own FTS5 pattern on a table cut as
+/// history's index cuts it.
 @Suite struct OpenTabParityTests {
     static let pages: [(String, String?)] = [
         ("https://github.com/apple/swift", "apple/swift: The Swift Programming Language"),
@@ -55,7 +54,6 @@ import Testing
                     sql: "INSERT INTO t(rowid, title, address) VALUES (?, ?, ?)",
                     arguments: [index + 1, candidate.title, HistoryPlace.searchableAddress(candidate.url)]
                 )
-                // The two keep one address.
                 #expect(HistoryPlace.searchableAddress(candidate.url) == OpenTabSearch.searchableAddress(candidate.url))
             }
         }

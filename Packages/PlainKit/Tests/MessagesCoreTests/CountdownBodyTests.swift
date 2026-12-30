@@ -2,13 +2,13 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// The countdown members of a body (docs/research/chat-timer-plan.md §5.1, §14 T6, T25, L11, S19).
+/// The countdown members of a body (docs/research/chat-timer-plan.md §5.1, §14).
 @Suite struct CountdownBodyTests {
     private let target = ID16(uuidString: "0193a2b4-1c2d-7e3f-8a9b-0c1d2e3f4a5b")!
 
     private func data(_ s: String) -> Data { Data(s.utf8) }
 
-    /// §14 T6: every shape that is not an integer in 60…14,400 makes only the countdown void.
+    /// §14 T6: anything but an integer in 60…14,400 makes only the countdown void.
     @Test func memberShapes() {
         #expect(CountdownBody.countdown(inBody: data(#"{"t":"text","text":"I'm on","countdown":{"duration_s":600}}"#))
             == .init(durationS: 600, line: nil))
@@ -32,17 +32,14 @@ import Testing
         ] {
             #expect(CountdownBody.countdown(inBody: data(bad)) == nil, "\(bad)")
         }
-        // The text itself still parses: the member is unknown to `Body` and never makes it malformed.
         let body = try? Body.parse(data(#"{"t":"text","text":"I'm on","countdown":{"duration_s":"x"}}"#))
         #expect(body == .text(text: "I'm on", mentions: []))
     }
 
-    /// §14 T6: a fraction anywhere is the protocol's own malformed body.
     @Test func fractionIsMalformed() {
         #expect(throws: BodyError.malformed) { _ = try Body.parse(data(#"{"t":"text","text":"x","countdown":{"duration_s":600.5}}"#)) }
     }
 
-    /// §14 S19: a build without countdowns reads the text, its ⏱ line included.
     @Test func oldBuildReadsText() throws {
         let text = "I'm on\n⏱ 10 min"
         let body = try Body.parse(data(#"{"t":"text","text":"I'm on\n⏱ 10 min","countdown":{"duration_s":600,"line":9}}"#))
@@ -59,13 +56,12 @@ import Testing
         #expect(CountdownBody.display("I'm on, really", line: units) == "I'm on, really")
         // A user's own ⏱ line under a countdown without `line`: kept.
         #expect(CountdownBody.display("Go\n⏱ now", line: nil) == "Go\n⏱ now")
-        // Longer than the text: kept.
         #expect(CountdownBody.display("Hi", line: 40) == "Hi")
         // Emoji before the line count in UTF-16, as the sender measured.
         #expect(CountdownBody.display("🎮🎮" + suffix, line: units) == "🎮🎮")
     }
 
-    /// §14 T25: the composer reserves the line inside the 4,000-scalar limit.
+    /// §14 T25: inside the 4,000-scalar limit.
     @Test func textLimitReservesLine() {
         let (suffix, _) = CountdownBody.line("1 hour")
         let room = MessagesRules.maxTextScalars - suffix.unicodeScalars.count
@@ -106,8 +102,7 @@ import Testing
         #expect(CountdownBody.answer(inBody: body("👍", "maybe"), emoji: "👍", remove: false) == nil)
         #expect(CountdownBody.answer(inBody: body("👍", "in", remove: true), emoji: "👍", remove: true) == nil)
         // A plain reaction (no `answer` member, as an older build or a reaction menu sends it)
-        // counts by its emoji: 👍 In, ⏳ Late, 👎 Can't; any other emoji is no answer (owner,
-        // 2026-12-15: a reaction counts as a vote).
+        // counts by its emoji: 👍 In, ⏳ Late, 👎 Can't; any other emoji is no answer.
         func plain(_ emoji: String, remove: Bool = false) -> Data {
             data(#"{"t":"reaction","target":"\#(t)","target_author":"\#(t)","emoji":"\#(emoji)","remove":\#(remove)}"#)
         }
@@ -121,8 +116,8 @@ import Testing
         #expect(CountdownBody.answer(inBody: data(#"{"t":"reaction","target":"\#(t)","target_author":"\#(t)","emoji":"👍","remove":false,"answer":null}"#), emoji: "👍", remove: false) == nil)
     }
 
-    /// §5.1: the key is 16 bytes of base64url, one per (conversation, sender, client id).
-    /// Code review B2 #1: a body with both members starts nothing and changes nothing.
+    /// §5.1: the key is 16 bytes of base64url, one per (conversation, sender, client id). A body
+    /// with both members starts nothing and changes nothing.
     @Test func bothMembersAreNeither() {
         let both = data(#"{"t":"text","text":"x","countdown":{"duration_s":600},"countdown_change":{"target":"0193a2b4-1c2d-7e3f-8a9b-0c1d2e3f4a5b","add_s":300}}"#)
         #expect(CountdownBody.countdown(inBody: both) == nil)

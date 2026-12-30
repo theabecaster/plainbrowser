@@ -2,7 +2,7 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// The `media`, `file` and `group_meta` body fixtures (docs/messages-fixtures) parse as the protocol says.
+/// Against docs/messages-fixtures.
 @Suite struct BodyFixtureTests {
     @Test func mediaAndFileBodies() throws {
         guard case .media(let items, let text) = try Body.parse(try Fixtures.data("body-media.json")) else {
@@ -21,9 +21,8 @@ import Testing
         #expect(!EnvelopeMatrix.allows(kind: .file, envelopeClass: .control, notify: .none))
     }
 
-    /// A group's `read` with the reader's position (protocol §9 `receipt`, group-seen): its
-    /// fixture parses, a DM's receipt without `seq` still does, and a `seq` of 0 or on a
-    /// `delivered` is malformed.
+    /// A DM's receipt without `seq` still parses; a `seq` of 0, or one on a `delivered`, is
+    /// malformed.
     @Test func groupReadReceiptBody() throws {
         guard case .receipt(.read, let targets, 41?) = try Body.parse(try Fixtures.data("body-receipt-group.json")) else {
             Issue.record("not a group read")
@@ -36,20 +35,16 @@ import Testing
         #expect(throws: BodyError.malformed) { try Body.parse(Data(#"{"t":"receipt","state":"read","seq":0,\#(target)}"#.utf8)) }
         #expect(throws: BodyError.malformed) { try Body.parse(Data(#"{"t":"receipt","state":"delivered","seq":4,\#(target)}"#.utf8)) }
         #expect(throws: BodyError.malformed) { try Body.parse(Data(#"{"t":"receipt","state":"read","seq":-4,\#(target)}"#.utf8)) }
-        // Still a control, `notify` none, as every receipt.
         #expect(EnvelopeMatrix.allows(kind: .receipt, envelopeClass: .control, notify: .none))
     }
 
-    /// Why the position rides on `receipt` and is not a kind of its own: a `t` a build does not
-    /// know, sent in class `control`, parses as unknown and the matrix lets it through; builds
-    /// before 2026-12-09 then stored it as a message ("Update Plain to see this message."). This
-    /// build drops it (`GroupSeenTests.anUnknownControlIsDroppedNotShown`).
+    /// Why the position rides on `receipt`: older builds show an unknown `t` in class `control` as
+    /// a message ("Update Plain to see this message.").
     @Test func aKindOfItsOwnWouldReachOlderBuildsAsAnUnknownControl() throws {
         #expect(try Body.parse(Data(#"{"t":"seen","seq":7}"#.utf8)) == .unknown(kind: "seen"))
         #expect(EnvelopeMatrix.allows(kind: nil, envelopeClass: .control, notify: .none))
     }
 
-    /// The `group_meta` fixtures: a name, a photo (no `name`) and a removal (protocol §9).
     @Test func groupNameAndPhotoBodies() throws {
         guard case .groupMeta(let commit, .name("Climbing Saturdays", of: nil)) = try Body.parse(try Fixtures.data("body-group-name.json")) else {
             Issue.record("not a name")
@@ -76,7 +71,6 @@ import Testing
             Issue.record("not a request")
             return
         }
-        // The app's own encoder writes the same members.
         #expect(EnvelopeMatrix.allows(kind: .groupMeta, envelopeClass: .control, notify: .none))
         #expect(!EnvelopeMatrix.allows(kind: .groupMeta, envelopeClass: .message, notify: .normal))
     }

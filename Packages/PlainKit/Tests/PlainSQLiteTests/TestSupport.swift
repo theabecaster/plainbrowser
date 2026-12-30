@@ -4,15 +4,14 @@ import PlainTestSupport
 import Synchronization
 import Testing
 
-/// The two kinds of writer the contract serves: a file pool (WAL, readers) and an in-memory one.
+/// A file pool (WAL, readers) and an in-memory one.
 enum WriterKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
     case memory, pool
     var testDescription: String { rawValue }
 }
 
-/// Every temporary folder the tests make. A folder is removed by its owner's deinit, and whatever
-/// is left when the test process exits (owners still alive then, as `exit()` runs no deinit) is
-/// removed by an `atexit` handler.
+/// Every temporary folder the tests make. Its owner's deinit removes a folder; an `atexit` handler
+/// removes what is left, as `exit()` runs no deinit.
 enum TestFolders {
     private static let live: Mutex<Set<URL>> = {
         atexit { TestFolders.removeAll() }
@@ -37,7 +36,6 @@ enum TestFolders {
     }
 }
 
-/// A writer plus the temporary folder of a pool, removed on deinit.
 final class TestDatabase: Sendable {
     let writer: any DatabaseWriter
     let directory: URL?
@@ -62,7 +60,7 @@ final class TestDatabase: Sendable {
     }
 }
 
-/// A one-shot signal from a database closure (sync, on the connection's queue) to the test.
+/// From a database closure (sync, on the connection's queue) to the test.
 final class Signal: Sendable {
     private let stream: AsyncStream<Void>
     private let continuation: AsyncStream<Void>.Continuation
@@ -78,16 +76,13 @@ final class Signal: Sendable {
     }
 }
 
-/// Collects an observation's values in the background (the shared `StreamCollector`).
 typealias Collector = StreamCollector
 
-/// A read that keeps SQLite busy for tens of seconds unless it is interrupted.
 let endlessCountSQL = """
     WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 300000000) SELECT count(*) FROM c
     """
 
-/// Whether this test process runs under ThreadSanitizer or AddressSanitizer: their runtimes
-/// export these entry points only when loaded.
+/// Their runtimes export these entry points only when loaded.
 enum Sanitizers {
     static let active: Bool = {
         let process = dlopen(nil, RTLD_NOW)

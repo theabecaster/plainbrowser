@@ -4,9 +4,9 @@ import MessagesCore
 import PlainShared
 import Testing
 
-/// L2 step D2a tests: `CountdownActivityAttributes` / `ContentState` wire decoding (`c`, `a`, `o`,
-/// server-time `e`, `z`, `w`), pure bidirectional `CountdownActivityMapping`, runner start-intent
-/// propagation, and the widget's pure wall-end clock-offset helper (plan §5.3, §13.4).
+/// The card's wire decoding (`c`, `a`, `o`, server-time `e`, `z`, `w`), `CountdownActivityMapping`
+/// both ways, the runner's start intent, and the widget's wall-clock end (§5.3 and §13.4 of
+/// docs/research/chat-timer-plan.md).
 @Suite struct CountdownActivityMappingTests {
     private struct PushEnvelope: Decodable {
         struct APS: Decodable {
@@ -51,13 +51,11 @@ import Testing
         #expect(runningSnap.appliedStamp == 1_796_400_000)
         #expect(runningSnap.staleWallMs == 1_796_401_170_000)
 
-        // Reverse write of content always writes explicit `z = 0` and round-trips through JSON.
         let encodedRunning = CountdownActivityMapping.contentState(for: runningSnap.content)
         #expect(encodedRunning == CountdownActivityAttributes.ContentState(e: 1_796_401_200, z: 0, w: 1_796_400_000))
         let roundTrippedRunning = try decoder.decode(CountdownActivityAttributes.ContentState.self, from: try encoder.encode(encodedRunning))
         #expect(roundTrippedRunning == runningState)
 
-        // Zero update payload (`z: 1`).
         let updateZeroGolden = #"{"aps":{"timestamp":1796401200,"event":"update","content-state":{"e":1796401200,"z":1,"w":1796401200},"stale-date":1796401200}}"#
         let zeroEnv = try decoder.decode(PushEnvelope.self, from: Data(updateZeroGolden.utf8))
         let zeroSnap = CountdownActivityMapping.snapshot(
@@ -93,7 +91,7 @@ import Testing
         #expect(payload.state == CountdownActivityAttributes.ContentState(e: 1_796_401_200.5, z: 0, w: 1_796_400_059))
         #expect(payload.staleDate == Date(timeIntervalSince1970: 1_796_401_155))
 
-        // Persist through JSON (simulating ActivityKit storage across process relaunch).
+        // As ActivityKit stores it across a relaunch.
         let decodedAttrs = try decoder.decode(CountdownActivityAttributes.self, from: try encoder.encode(payload.attributes))
         let decodedState = try decoder.decode(CountdownActivityAttributes.ContentState.self, from: try encoder.encode(payload.state))
         let startSnap = CountdownActivityMapping.snapshot(
@@ -108,7 +106,7 @@ import Testing
         #expect(startSnap.appliedStamp == 1_796_400_059)
         #expect(startSnap.staleWallMs == 1_796_401_155_000)
 
-        // Verification update (`w` promoted from `w - 1` to `w`), then +5 extension + zero update.
+        // The verification update (`w - 1` becomes `w`), then a +5 and a zero update.
         let extendedContent = CountdownCardContent(endServerMs: 1_796_401_500_500, zero: true, stamp: 1_796_400_060)
         let extendedState = CountdownActivityMapping.contentState(for: extendedContent)
         #expect(extendedState == CountdownActivityAttributes.ContentState(e: 1_796_401_500.5, z: 1, w: 1_796_400_060))
@@ -137,7 +135,7 @@ import Testing
         #expect(afterRelaunch.staleWallMs == beforeRelaunch.staleWallMs)
         #expect(afterRelaunch.drawn == nil && afterRelaunch.drawnWallMs == nil && afterRelaunch.isStaleAtDraw == false)
 
-        // Dotted intent IDs preserve dots; empty "l." is local with nil parsed intent ID.
+        // Dotted intent IDs keep their dots; an empty "l." is local with no intent ID.
         let dotted = CountdownActivityMapping.snapshot(
             cardID: "a1", attributes: CountdownActivityAttributes(c: "k", a: "t", o: "l.part1.part2"),
             state: CountdownActivityAttributes.ContentState(e: 100, z: 0, w: 10), staleDate: nil
@@ -211,7 +209,6 @@ import Testing
         let stateA = CountdownActivityAttributes.ContentState(e: serverEnd, z: 0, w: 1_796_400_000)
         let stateB = CountdownActivityAttributes.ContentState(e: serverEnd, z: 0, w: 1_796_400_999)
 
-        // No record (nil offset) -> `e` as is.
         #expect(CountdownActivityAttributes.ContentState.wallEndSeconds(serverEndSeconds: serverEnd, offsetSeconds: nil) == serverEnd)
         #expect(stateA.wallEnd(for: nil) == Date(timeIntervalSince1970: serverEnd))
 
@@ -222,32 +219,26 @@ import Testing
             )
         }
 
-        // Offset 0 -> `e` as is.
         #expect(stateA.wallEnd(for: makeRecord(offset: 0)) == Date(timeIntervalSince1970: serverEnd))
 
-        // Positive offset (server 45 s ahead of phone wall clock): wallEnd = e - 45.
         let aheadRecord = makeRecord(offset: 45)
         #expect(CountdownActivityAttributes.ContentState.wallEndSeconds(serverEndSeconds: serverEnd, offsetSeconds: 45) == serverEnd - 45)
         #expect(stateA.wallEnd(for: aheadRecord) == Date(timeIntervalSince1970: serverEnd - 45))
 
-        // Negative offset (server 30 s behind phone wall clock): wallEnd = e + 30.
         let behindRecord = makeRecord(offset: -30)
         #expect(CountdownActivityAttributes.ContentState.wallEndSeconds(serverEndSeconds: serverEnd, offsetSeconds: -30) == serverEnd + 30)
         #expect(stateA.wallEnd(for: behindRecord) == Date(timeIntervalSince1970: serverEnd + 30))
 
-        // Fractional offset preserved accurately.
         #expect(stateA.wallEnd(for: makeRecord(offset: 12.5)) == Date(timeIntervalSince1970: serverEnd - 12.5))
 
         // View never depends on `w`.
         #expect(stateA.wallEnd(for: aheadRecord) == stateB.wallEnd(for: aheadRecord))
 
-        // "Now" check boundary under clock skew:
-        // Server is +60 s ahead of wall -> wallEnd = serverEnd - 60.
-        // At phone wall time `serverEnd - 50`, countdown already reached zero on wall clock.
+        // The server is 60 s ahead of the wall clock: at wall time `serverEnd - 50` the countdown
+        // is over.
         let phoneWallNow = Date(timeIntervalSince1970: serverEnd - 50)
         #expect(stateA.wallEnd(for: makeRecord(offset: 60)) <= phoneWallNow)
-        // Conversely, server is -60 s behind wall -> wallEnd = serverEnd + 60.
-        // At phone wall time `serverEnd + 10`, countdown still has 50 s left on wall clock.
+        // The server is 60 s behind: at wall time `serverEnd + 10` there are still 50 s left.
         let skewedPhoneWallNow = Date(timeIntervalSince1970: serverEnd + 10)
         #expect(stateA.wallEnd(for: makeRecord(offset: -60)) > skewedPhoneWallNow)
     }
@@ -266,7 +257,6 @@ import Testing
         let recordEmpty = makeRecord(accountTag: "")
         let recordNil = makeRecord(accountTag: nil)
 
-        // Exact non-empty match succeeds; every mismatch, empty, or nil fails closed.
         #expect(recordA.matches(cardAccountTag: "acctA") == true)
         #expect(recordA.matches(cardAccountTag: "acctB") == false)
         #expect(recordA.matches(cardAccountTag: "") == false)
@@ -291,7 +281,6 @@ import Testing
     }
 
     @Test func crossAccountCardRendersGenericAndDropsButtonAnswers() async throws {
-        // Account B is signed in and holds a running group countdown on shared key "k1".
         let fold = CountdownEffectsRunnerTests.sampleFold(key: "k1", answer: .going)
         let env = FakeCountdownEnvironment(accountTag: "acctB", serverNowMs: CountdownEffectsRunnerTests.nowMs)
         env.facts.setFold(fold)
@@ -301,13 +290,11 @@ import Testing
         #expect(recordB.accountTag == "acctB")
         let wallNow = env.clock.wallNowMs()
 
-        // Same key: only B's card renders B's record; A's card, empty, and nil render generic (nil).
         #expect(env.recordStore.renderCard(for: "k1", cardAccountTag: "acctB", wallNowMs: wallNow, staleWallMs: nil) == recordB)
         #expect(env.recordStore.renderCard(for: "k1", cardAccountTag: "acctA", wallNowMs: wallNow, staleWallMs: nil) == nil)
         #expect(env.recordStore.renderCard(for: "k1", cardAccountTag: "", wallNowMs: wallNow, staleWallMs: nil) == nil)
         #expect(env.recordStore.renderCard(for: "k1", cardAccountTag: nil, wallNowMs: wallNow, staleWallMs: nil) == nil)
 
-        // Button taps from A's card (or empty/nil tag) are dropped without touching B's state.
         await env.runner.handleCardAnswer(.late, for: "k1", cardAccountTag: "acctA")
         await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: "acctA")
         await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: "")
@@ -321,7 +308,6 @@ import Testing
         #expect(env.notifications.pendingSnapshot().count == 1)
         #expect(env.activityKit.liveSnapshot().count == 1)
 
-        // Matching account B's card tap succeeds and drains into one queued action.
         await env.runner.handleCardAnswer(.late, for: "k1", cardAccountTag: "acctB")
         await env.runner.waitUntilSettled()
         let actionsAfterB = env.facts.actions(for: "k1")
@@ -330,7 +316,6 @@ import Testing
         #expect(actionsAfterB[0].key == "k1")
         #expect(actionsAfterB[0].sentState == .queued)
 
-        // Signed out: even B's card tap is dropped.
         env.facts.mutate { $0.signedInAccountTag = nil }
         await env.runner.handleCardAnswer(.out, for: "k1", cardAccountTag: "acctB")
         await env.runner.waitUntilSettled()

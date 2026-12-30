@@ -3,8 +3,6 @@ import Foundation
 @testable import Messages
 import Testing
 
-/// What the app decides for Notices on its own (design §3, §4, §7): which change gets a toast,
-/// how the appeal's text is counted, and where every entry stands.
 @Suite struct NoticeRulesTests {
     private static let now = Date(timeIntervalSince1970: 1_796_342_400)
 
@@ -39,7 +37,6 @@ import Testing
         #expect(NoticeRules.toastKind(Self.entry(.comment, .removed, state: .closed)) == nil)
         #expect(NoticeRules.toastKind(Self.entry(.unknown("strike"))) == nil)
         #expect(NoticeRules.toastKind(Self.entry(.comment, .unknown("muted"))) == nil)
-        // Even when a server says one deserves it.
         #expect(NoticeRules.toastCandidate([Self.entry(.comment, .hidden), Self.entry(.report, state: .closed, outcome: .noAction)]) == nil)
     }
 
@@ -77,7 +74,6 @@ import Testing
         #expect(NoticeRules.appealFit(String(repeating: "a", count: 1001)) == .tooLong)
         // Counted in Unicode scalars: 1,000 four-byte characters are 4,000 bytes, the byte bound.
         #expect(NoticeRules.appealFit(String(repeating: "😀", count: 1000)) == .fits)
-        // Characters the server drops don't count towards the minimum.
         #expect(NoticeRules.appealFit("12345\u{202E}\u{202E}\u{202E}\u{202E}\u{202E}") == .tooShort)
     }
 
@@ -87,14 +83,12 @@ import Testing
         #expect(NoticeRules.appealCounter(String(repeating: "a", count: 1000)) == 0)
         #expect(NoticeRules.appealCounter(String(repeating: "a", count: 1003)) == -3)
         #expect(NoticeRules.appealCounter(String(repeating: "a", count: 1100)) == -100)
-        // Past limit + 100, counting stops so huge pastes stay bounded (review 133-7).
+        // Past limit + 100 counting stops, so huge pastes stay bounded.
         #expect(NoticeRules.appealCounter(String(repeating: "a", count: 10_000)) == -100)
-        // Trimmed whitespace and dropped scalars still match exact cleaned count up to limit + 100.
         #expect(NoticeRules.appealCounter("  " + String(repeating: "a", count: 900) + "\u{202E}  ") == 100)
         #expect(NoticeRules.appealCounter(String(repeating: "a", count: 899) + "   ") == nil)
         #expect(NoticeRules.appealFit(String(repeating: "a", count: 10_000)) == .tooLong)
-        // Byte limit still triggers .tooLong even with <= 1,000 scalars if > 4,000 UTF-8 bytes cannot happen,
-        // and fits at exactly 1,000 four-byte scalars (4,000 bytes).
+        // 1,000 four-byte scalars are exactly the 4,000-byte limit.
         #expect(NoticeRules.appealFit(" " + String(repeating: "😀", count: 1000) + " ") == .fits)
     }
 
@@ -104,7 +98,6 @@ import Testing
         #expect(NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .reversed, appeal: .reversed)))
         #expect(NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .closed, appeal: .withdrawn)))
 
-        // Impossible combinations are rejected (review 133-3).
         #expect(!NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .active, appeal: .withdrawn)))
         #expect(!NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .active, appeal: .reversed)))
         #expect(!NoticeRules.appealAnswerIsConsistent(Self.entry(.comment, .removed, state: .reversed, appeal: .waiting)))
@@ -123,7 +116,6 @@ import Testing
         #expect(NoticeRules.standing(Self.entry(.comment, .removed, appeal: .waiting)) == .waiting(since: Self.now))
         let upheld = Self.entry(.comment, .removed, appeal: .upheld)
         #expect(NoticeRules.standing(upheld) == .answered(upheld.appeal!))
-        // Window closed, or not shown yet: the support line.
         #expect(NoticeRules.standing(Self.entry(.comment, .removed)) == .support)
         #expect(NoticeRules.standing(Self.entry(.comment, .removed, state: .closed)) == .support)
         #expect(NoticeRules.standing(Self.entry(.comment, .removed, appeal: .withdrawn)) == .support)

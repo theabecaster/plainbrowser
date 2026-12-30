@@ -3,8 +3,6 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// Every per-site choice: permissions, content mode, zoom, blocking, appearance, cookie banners,
-/// hidden items, and Clear History and Data's clearing.
 struct SiteSettingsScenarios {
     func siteSettings() async throws {
         let run = try ScenarioRun("SiteSettings")
@@ -24,7 +22,8 @@ struct SiteSettingsScenarios {
         try await run.step("siteContentModes()") { try await db.siteContentModes() }
         try await run.step("setSitePageZoom(1.25)") { try await db.setSitePageZoom(i.real(1.25), forSite: site) }
         try await run.step("setSitePageZoom(1/3) exact witness") { try await db.setSitePageZoom(i.real(1.0 / 3.0), forSite: other) }
-        // Expands to "1.0": fewer than 15 digits, still ambiguous, witnessed by the stored cell.
+        // Expands to "1.0": fewer than 15 digits, still ambiguous, so the stored cell is the
+        // witness.
         try await run.step("setSitePageZoom(1.0000000000000002) exact witness") {
             try await db.setSitePageZoom(i.real(1.0000000000000002), forSite: site)
         }

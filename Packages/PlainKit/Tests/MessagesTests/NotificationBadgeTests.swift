@@ -1,8 +1,7 @@
 @testable import Messages
 import Testing
 
-/// The app icon's badge (notifications spec §5): the signed-in account's unread messages once the
-/// engine has caught up, nothing at all once no account is on the device.
+/// The app icon's badge (notifications spec §5).
 @Suite struct NotificationBadgeTests {
     static let me = MessagesAccount(id: "a1", handle: "me", memberNumber: 1)
 
@@ -15,8 +14,7 @@ import Testing
     }
 
     @Test func noAccountHereClearsTheBadgeAndTheRows() {
-        // Sign Out and Delete Account (signed out), a session ended elsewhere, a ban: whatever the
-        // connection and whatever count was left.
+        // Whatever the connection and whatever count was left.
         for state: MessagesAccountState in [.signedOut, .signInAgain, .banned] {
             for connection: MessagesConnection in [.offline, .connecting, .connected] {
                 #expect(NotificationBadge.rule(account: state, connection: connection, unread: 1) == .clear)

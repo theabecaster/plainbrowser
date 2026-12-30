@@ -3,10 +3,7 @@ import Foundation
 import Synchronization
 import Testing
 
-/// The step 2 reader pool (design section 2): the waiter state machine, reserved slots, failed
-/// opens, close, memory release and queue hops.
 @Suite struct ReaderPoolTests {
-    /// A native pool in a temporary folder, with the pool's test hooks.
     final class Pool: Sendable {
         let pool: NativeDatabasePool
         let directory: URL
@@ -34,7 +31,6 @@ import Testing
             try await pool.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM t")! }
         }
 
-        /// Starts a read that holds its reader until `release` is signalled.
         func hold(_ release: DispatchSemaphore, started: Signal) -> Task<Int, any Error> {
             let pool = pool
             return Task {
@@ -46,7 +42,7 @@ import Testing
             }
         }
 
-        /// Waits until the pool's state satisfies `condition` (at most 2 s).
+        /// At most 2 s.
         func until(_ condition: @escaping (ReaderPool.Snapshot) -> Bool) async throws {
             let deadline = Date().addingTimeInterval(2)
             while !condition(pool.readers.snapshot) {
@@ -56,9 +52,8 @@ import Testing
         }
     }
 
-    /// Fails `withinSeconds` unless `task` completes in time. A hang guard: a lost wakeup never
-    /// completes, so the bound only says when to give up; a pass returns as soon as the task
-    /// ends. 1 s gave up on a slow CI runner while every task still ended (2026-12-08).
+    /// A hang guard: a lost wakeup never completes, so the bound only says when to give up. A short
+    /// one gives up on a slow CI runner while every task still ends.
     func completes<T: Sendable>(_ task: Task<T, any Error>, withinSeconds seconds: Double = 30) async -> Result<T, any Error>? {
         let box = Mutex<Result<T, any Error>?>(nil)
         let waiter = Task { let result = await task.result; box.withLock { $0 = result } }
@@ -70,8 +65,8 @@ import Testing
 
     // MARK: Release between the two phases of acquire
 
-    /// T1 holds the only reader; T2's hook (between issuing its id and parking) releases T1's
-    /// reader. The re-check at registration must hand it to T2 with no further release.
+    /// T1 holds the only reader; T2's hook (between issuing its id and parking) releases it. The
+    /// re-check at registration must hand it to T2 with no further release.
     @Test func aReleaseBetweenThePhasesIsNotLost() async throws {
         let release = DispatchSemaphore(value: 0)
         let poolBox = Mutex<Pool?>(nil)
@@ -90,7 +85,7 @@ import Testing
         #expect(database.pool.readers.snapshot == .init(idle: 1, inUse: 0, opened: 1, opening: 0, waiters: 0))
     }
 
-    /// The hook frees a slot instead: T1's open fails while T2 is pending, so T2 opens its own.
+    /// T1's open fails while T2 is pending, so T2 opens its own.
     @Test func aSlotFreedBetweenThePhasesIsNotLost() async throws {
         let openStarted = Signal()
         let failOpen = DispatchSemaphore(value: 0)
@@ -122,8 +117,9 @@ import Testing
         #expect(database.pool.readers.snapshot == .init(idle: 1, inUse: 0, opened: 1, opening: 0, waiters: 0))
     }
 
-    /// The hook closes the pool: T2 gets `CancellationError`, exactly once. Close waits for the
-    /// held read, so it runs on its own thread (a global queue started it late under TSan); the hook returns once the pool is marked closed.
+    /// T2 gets `CancellationError`, exactly once. Close waits for the held read, so it runs on its
+    /// own thread (a global queue can start it late under TSan); the hook returns once the pool is
+    /// marked closed.
     @Test func aCloseBetweenThePhasesCancelsTheWaiter() async throws {
         let poolBox = Mutex<Pool?>(nil)
         let database = try Pool(readerCount: 1, afterPendingIssued: { _ in
@@ -146,7 +142,7 @@ import Testing
         #expect(database.pool.readers.snapshot.waiters == 0)
     }
 
-    /// The hook cancels T2 itself: `onCancel` runs while T2 is still pending.
+    /// `onCancel` runs while T2 is still pending.
     @Test func aCancelBetweenThePhasesCancelsTheWaiter() async throws {
         let database = try Pool(readerCount: 1, afterPendingIssued: { _ in
             withUnsafeCurrentTask { $0?.cancel() }
@@ -164,7 +160,7 @@ import Testing
         #expect(try await database.count() == 1)
     }
 
-    /// A parked waiter that is cancelled leaves the queue; the next release goes to the next one.
+    /// The next release goes to the next waiter.
     @Test func cancellingAParkedWaiter() async throws {
         let database = try Pool(readerCount: 1)
         let release = DispatchSemaphore(value: 0)
@@ -184,8 +180,7 @@ import Testing
 
     // MARK: Concurrency
 
-    /// Many concurrent reads on 3 readers, some cancelled: every one resumes exactly once, and
-    /// the pool ends idle with every reader back.
+    /// Every read resumes exactly once, and the pool ends idle with every reader back.
     @Test func racingReadsAndCancels() async throws {
         let database = try Pool(readerCount: 3)
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -215,7 +210,7 @@ import Testing
         #expect(try await database.count() == 1)
     }
 
-    /// A failed open frees its slot for the first parked waiter, which opens its own reader.
+    /// The waiter opens its own reader.
     @Test func aFailedOpenServesTheNextWaiter() async throws {
         let attempts = Mutex(0)
         let firstOpenStarted = Signal()
@@ -268,7 +263,6 @@ import Testing
 
     // MARK: Close joins every retiring handle (Z8)
 
-    /// Pauses the first detached reader between its detach and its actual close.
     final class Gate: Sendable {
         let paused = Signal()
         let resume = DispatchSemaphore(value: 0)
@@ -283,9 +277,8 @@ import Testing
         }
     }
 
-    /// Runs `pool.close()` on its own thread. `done` fires on return; `closedAll` records
-    /// whether every handle was closed by then: no file descriptor of this process still points
-    /// into the database's folder.
+    /// On its own thread. `done` fires on return; `closedAll` records whether every handle was
+    /// closed by then: no file descriptor of this process still points into the database's folder.
     final class Closer: Sendable {
         let done = Signal()
         let returned = Atomic<Bool>(false)
@@ -301,14 +294,13 @@ import Testing
             }
         }
 
-        /// The folder's path as `F_GETPATH` reports it (`/private/var/...`, not `/var/...`).
+        /// As `F_GETPATH` reports it (`/private/var/...`, not `/var/...`).
         static func realPath(_ url: URL) -> String {
             guard let resolved = realpath(url.path, nil) else { return url.path }
             defer { free(resolved) }
             return String(cString: resolved)
         }
 
-        /// Open file descriptors of this process inside `folder` (database, WAL and shm files).
         static func openFiles(in folder: String) -> Int {
             var count = 0
             var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
@@ -322,8 +314,7 @@ import Testing
         var hadClosedAll: Bool { closedAll.load(ordering: .sequentiallyConsistent) }
     }
 
-    /// Close A detaches the idle reader and pauses before closing it; close B must not return
-    /// until A closed it.
+    /// Close A detaches the idle reader and pauses before closing it.
     @Test func concurrentClosesWaitForEachOthersReaders() async throws {
         let gate = Gate()
         let database = try Pool(readerCount: 2, beforeRetiredClose: gate.hook)
@@ -342,7 +333,7 @@ import Testing
         #expect(first.hadClosedAll && second.hadClosedAll)
     }
 
-    /// Memory release detaches the idle reader and pauses before closing it; a close must wait.
+    /// The release detaches the idle reader and pauses before closing it.
     @Test func closeWaitsForAMemoryReleaseInProgress() async throws {
         let gate = Gate()
         let database = try Pool(readerCount: 2, beforeRetiredClose: gate.hook)
@@ -358,17 +349,15 @@ import Testing
         #expect(closer.hadClosedAll)
     }
 
-    /// A close that blocks the only thread a memory release can resume on. The release used to
-    /// leave `retiring` once its task resumed, so the close waited on a thread it held itself (on
-    /// a busy device, the cooperative pool's last free thread). The leave now runs on the
-    /// reader's queue. The release runs on a one-thread executor, and the close is queued on that
-    /// thread right after the release suspends. Two idle readers: the release used to queue the
-    /// second reader's close only once it resumed from the first, on the thread the close holds.
+    /// The close blocks the only thread a memory release can resume on (on a busy device, the
+    /// cooperative pool's last free one), so the release must leave `retiring` on the reader's
+    /// queue, not once its task resumes. The close is queued on a one-thread executor right after
+    /// the release suspends. Two idle readers, as the second one's close must not wait for that
+    /// resume either.
     @available(macOS 15, iOS 18, *)
     @Test func closeOnTheThreadAMemoryReleaseNeedsReturns() async throws {
         let action = Mutex<(@Sendable () -> Void)?>(nil)
         let database = try Pool(readerCount: 2, beforeRetiredClose: { action.withLock { $0.take() }?() })
-        // Open both readers: one held while a second read runs.
         let release = DispatchSemaphore(value: 0)
         let started = Signal()
         let held = database.hold(release, started: started)
@@ -397,10 +386,8 @@ import Testing
         #expect(pool.readers.snapshot == ReaderPool.Snapshot(idle: 0, inUse: 0, opened: 0, opening: 0, waiters: 0))
     }
 
-    /// Pools a failed run left deadlocked, kept alive so no deinit waits on them.
     static let deadlocked = Mutex<[Pool]>([])
 
-    /// Runs every job on one serial queue: one thread that a test can block on purpose.
     @available(macOS 15, iOS 18, *)
     final class OneThreadExecutor: TaskExecutor {
         let queue = DispatchQueue(label: "ReaderPoolTests.executor")
@@ -412,7 +399,6 @@ import Testing
         }
     }
 
-    /// A reader finishes opening after close: close waits until that late handle is closed too.
     @Test func closeWaitsForALateOpenerToCloseItsHandle() async throws {
         let gate = Gate()
         let openGo = DispatchSemaphore(value: 0)
@@ -435,8 +421,7 @@ import Testing
         _ = await read.result
     }
 
-    /// Memory release closes idle readers at once and marks the ones in use; both kinds keep
-    /// working afterwards.
+    /// Idle readers close at once; the ones in use are marked.
     @Test func memoryReleaseThenReuse() async throws {
         let database = try Pool(readerCount: 3)
         let release = DispatchSemaphore(value: 0)

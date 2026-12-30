@@ -4,9 +4,7 @@ import PlainSQLite
 import MessagesCore
 import Testing
 
-/// The conversation's Accept row (docs/decisions.md "Messages: the Accept row"): a friend's key
-/// change shows "Ana's identity changed." where it happened, Accept releases what waited on it,
-/// and the row settles on every device of the account.
+/// The conversation's Accept row (docs/decisions.md "Messages: the Accept row").
 @Suite(.serialized) struct KeyChangeRowTests {
     static let base = Pair.base
 
@@ -14,7 +12,6 @@ import Testing
         (try? await d.engine.store?.read { db in try db.int(sql) ?? 0 }) ?? -1
     }
 
-    /// The key change rows of a conversation, oldest first.
     private func rows(_ d: TestDevice, _ conversation: String) async -> [MessageItem] {
         await d.engine.messages(conversationID: conversation, limit: 200).items.filter(\.isKeyChangeRow)
     }
@@ -23,8 +20,8 @@ import Testing
         await d.probe.conversations.first { $0.id == conversation }
     }
 
-    /// `d` scans Ana's code and adds her: verified, so her next key waits ("hold only verified
-    /// friends"; an unverified friend's goes on quietly, TrustPolicyTests).
+    /// `d` scans Ana's code and adds her: verified, so her next key waits. An unverified friend's
+    /// goes on quietly (TrustPolicyTests).
     private func verifyAna(_ d: TestDevice, _ ana: TestDevice) async throws {
         let account = try #require(ID16(uuidString: await ana.accountID))
         let key = try #require(try ana.secrets.accountKey(account)).publicKey
@@ -33,7 +30,7 @@ import Testing
         try await eventually("verified on the account") { await d.engine.accountTrust(account)?.verified == true }
     }
 
-    /// Another phone of `first`'s account (the account key came through iCloud Keychain), online.
+    /// The account key came through iCloud Keychain.
     private func phone(of first: TestDevice, name: String, server: FakeServer) async throws -> TestDevice {
         let secrets = InMemorySecretStore()
         let account = try #require(ID16(uuidString: await first.accountID))
@@ -45,8 +42,6 @@ import Testing
         return d
     }
 
-    /// A pending change shows one row, after what came before it; the DM says what sending
-    /// waits for; Accept shows the held message, sends the waiting one, and settles the row.
     @Test func acceptOnTheRowReleasesWhatWaited() async throws {
         let server = FakeServer()
         let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
@@ -70,7 +65,6 @@ import Testing
         _ = await ana2.send("new phone", in: conversation)
         try await eventually("held at Ben") { await count(ben, "SELECT count(*) FROM held_envelope") == 1 }
 
-        // One row, waiting, after "hello"; the list knows who it waits on.
         try await eventually("the row") { await rows(ben, conversation).count == 1 }
         let items = await ben.engine.messages(conversationID: conversation, limit: 200).items
         let row = try #require(items.first { $0.isKeyChangeRow })
@@ -80,16 +74,14 @@ import Testing
         #expect(items.firstIndex { $0.isKeyChangeRow } == (items.firstIndex { $0.text == "hello" } ?? -1) + 1)
         try await eventually("the summary names Ana") { await summary(ben, conversation)?.keyChanged.map(\.id) == [anaID] }
 
-        // Ben writes meanwhile: it waits whole (a DM).
+        // It waits whole (a DM).
         _ = await ben.send("while changed", in: conversation)
         try await eventually("Not delivered to ana") { await ben.item("while changed", in: conversation)?.notDeliveredTo == ["ana"] }
 
-        // A second list from the same change adds no second row.
         _ = await ana2.send("still me", in: conversation)
         try await eventually("held twice") { await count(ben, "SELECT count(*) FROM held_envelope") == 2 }
         #expect(await rows(ben, conversation).count == 1)
 
-        // Accept on the row.
         await ben.engine.acceptKeyChange(accountID: anaID, devicesOnly: false)
         try await eventually("the held messages show") {
             let texts = await ben.texts(in: conversation)
@@ -103,7 +95,6 @@ import Testing
         let anaAccount = try #require(ID16(uuidString: anaID))
         #expect(await ben.engine.pin(of: anaAccount)?.state == .tofu)
 
-        // Accept again does nothing more.
         await ben.engine.acceptKeyChange(accountID: anaID, devicesOnly: false)
         #expect(await rows(ben, conversation).count == 1)
         for d in [ben, ana2] {
@@ -112,9 +103,8 @@ import Testing
         }
     }
 
-    /// The account's other phone: it shows the same change waiting, and Accept on one phone
-    /// settles the row and releases the held message on the other (the trust choice in the
-    /// account's settings record, docs/messages-account-data.md §3).
+    /// The trust choice travels in the account's settings record (docs/messages-account-data.md
+    /// §3).
     @Test func acceptOnOnePhoneSettlesTheOther() async throws {
         let server = FakeServer()
         let ana = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
@@ -139,13 +129,11 @@ import Testing
         _ = try await ana2.engine.openConversation(withAccount: await ben1.accountID)
         _ = await ana2.send("new phone", in: conversation)
 
-        // Both phones wait on the change.
         for d in [ben1, ben2] {
             try await eventually("held") { await count(d, "SELECT count(*) FROM held_envelope") == 1 }
             try await eventually("the row waits") { await rows(d, conversation).first?.keyChange?.isPending == true }
         }
 
-        // Accept on ben1: ben2 follows through the account's trust choice.
         await ben1.engine.acceptKeyChange(accountID: anaID, devicesOnly: false)
         try await eventually("ben2's row settles", seconds: 20) { await rows(ben2, conversation).first?.keyChange?.isPending == false }
         try await eventually("ben2 shows the held message") { await ben2.texts(in: conversation).contains("new phone") }
@@ -158,8 +146,8 @@ import Testing
         }
     }
 
-    /// The row survives a relaunch, still waiting. Deleting the conversation keeps a waiting
-    /// row (Accept stays reachable when it comes back), moved to where its history now starts.
+    /// Deleting the conversation keeps a waiting row, moved to where its history now starts: Accept
+    /// stays reachable when it comes back.
     @Test func theRowIsStoredWithItsConversation() async throws {
         let server = FakeServer()
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
@@ -187,8 +175,8 @@ import Testing
         let again = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: benSecrets, directory: directory)
         try await eventually("Ben is back") { await again.probe.account.isReady }
         #expect(await rows(again, conversation).first?.keyChange?.isPending == true)
-        // A row that is missing (stored before rows existed, or a chat that became active since)
-        // comes back the next time the lists are read.
+        // A missing row (stored before rows existed, or a chat that became active since) comes back
+        // the next time the lists are read.
         _ = try await again.engine.store?.write { db in try db.execute(sql: "DELETE FROM key_notice") }
         await again.engine.publishAll()
         try await eventually("the row is back") { await rows(again, conversation).first?.keyChange?.isPending == true }

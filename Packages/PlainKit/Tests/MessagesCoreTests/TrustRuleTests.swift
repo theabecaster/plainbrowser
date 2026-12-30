@@ -12,7 +12,7 @@ private struct Story: Sendable {
     let signed: CheckedSignatures
     private let names: [Bytes32: String]
 
-    /// `full`: also a list more under the second key, which makes far more pins.
+    /// `full`: also one more list under the second key, which makes far more pins.
     init(full: Bool) {
         var ana = TestAccount(1, device: id(0x11))
         var main = [ana.head]
@@ -64,7 +64,6 @@ private struct Story: Sendable {
         if case .lists(let l) = lists { l.map(name).joined(separator: ",") } else { "\(lists)" }
     }
 
-    /// One combination in words, for a failure.
     func tell(_ pin: ContactTrust?, _ event: TrustEvent, _ entry: TrustEntry?, _ again: TrustDecision?) -> String {
         let what: String = switch event {
         case .list(let l, let source, let e): "list \(name(l)) \(source) full \(name(e.full))"
@@ -118,8 +117,7 @@ private struct Shape: Hashable {
     }
 }
 
-/// The rule of docs/research/messages-trust-serial.md §3, over every state it can reach from
-/// nothing, with every event and every entry, against the statements of §3.5.
+/// The trust rule, over every state it can reach from nothing, with every event and every entry.
 @Suite struct TrustRuleTests {
     private static let story = Story(full: ProcessInfo.processInfo.environment["PLAIN_SLOW_TESTS"] == "1")
     private var story: Story { Self.story }
@@ -130,7 +128,8 @@ private struct Shape: Hashable {
         )
     }
 
-    /// Pins an earlier build stored: held without a candidate, and held for a friend nobody checked.
+    /// Pins an earlier build stored: held without a candidate, and held for a friend nobody
+    /// checked.
     private var stored: [ContactTrust?] {
         var bare = try! ContactTrust(firstContact: story.main[0])
         bare.holdAsChanged()
@@ -148,7 +147,6 @@ private struct Shape: Hashable {
         var pins = [Shape: ContactTrust?]()
     }
 
-    /// Every event and entry on one pin.
     private func walk(_ before: ContactTrust?, _ events: [TrustEvent], _ entries: [TrustEntry?]) -> Found {
         var found = Found()
         // A held pin without its candidate is read as held for review.

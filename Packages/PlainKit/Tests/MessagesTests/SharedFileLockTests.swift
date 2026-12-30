@@ -4,13 +4,12 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// 0xdead10cc (owner's crash, TestFlight b81): every App Group `flock` runs under a background
-/// assertion begun before the lock and ended after it, on every path; no assertion, no lock;
-/// at expiry the lock is let go in time; and no `flock` call exists outside `SharedFileLock`.
+/// iOS kills a process suspended while it holds an App Group lock (0xdead10cc): every `flock` runs
+/// under a background assertion begun before the lock and ended after it. No assertion, no lock.
 @Suite(.serialized, .timeLimit(.minutes(1))) struct SharedFileLockTests {
-    /// Records each assertion for locks under `root` (others go to the real port, so suites running
-    /// beside this one are untouched) and checks, at begin and at end, that no lock file under
-    /// `root` is locked (the assertion starts before any lock and ends after every one is let go).
+    /// Records each assertion for locks under `root`; others go to the real port, so suites running
+    /// beside this one are untouched. It checks at begin and at end that no lock file under `root`
+    /// is locked.
     final class RecordingPort: SharedLockAssertionPort, @unchecked Sendable {
         let root: String
         private let mutex = NSLock()
@@ -22,13 +21,13 @@ import Testing
             set { mutex.withLock { _refuse = newValue } }
         }
         let hub = AssertionHub()
-        /// When set, the system's answer comes this long after the ask, from another queue.
+        /// From another queue.
         var startDelay: DispatchTimeInterval? {
             get { mutex.withLock { _startDelay } }
             set { mutex.withLock { _startDelay = newValue } }
         }
         private var _startDelay: DispatchTimeInterval?
-        /// When set, the system's answer waits until `answerStarts()`, never on a clock.
+        /// Never on a clock.
         var manualStart: Bool {
             get { mutex.withLock { _manualStart } }
             set { mutex.withLock { _manualStart = newValue } }
@@ -37,7 +36,6 @@ import Testing
         private var _unanswered: [@Sendable () -> Void] = []
         private var _asks = 0
 
-        /// Answers every start asked so far (manual starts).
         func answerStarts() {
             let answers = mutex.withLock { () -> [@Sendable () -> Void] in
                 defer { _unanswered.removeAll() }
@@ -124,8 +122,7 @@ import Testing
             return URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().path
         }
 
-        /// True when another open file can take the lock now (flock conflicts across open files,
-        /// in one process too).
+        /// flock conflicts across open files, in one process too.
         static func isFree(_ path: String) -> Bool {
             let fd = open(path, O_RDWR | O_CLOEXEC)
             guard fd >= 0 else { return true }
@@ -143,7 +140,6 @@ import Testing
         return dir
     }
 
-    /// Every begin had the file free (taken before the lock), every end too (after it), and they pair.
     private func expectBalanced(_ events: [String], sourceLocation: SourceLocation = #_sourceLocation) {
         #expect(!events.contains("begin-while-locked"), sourceLocation: sourceLocation)
         #expect(!events.contains("end-while-locked"), sourceLocation: sourceLocation)
@@ -206,7 +202,7 @@ import Testing
         }
         _ = flock(holder, LOCK_UN)
         close(holder)
-        // One assertion for the whole wait (begun while the holder had the lock), not one per poll.
+        // Begun while the holder had the lock, not one per poll.
         let events = port.events
         #expect(events.filter { $0.hasPrefix("begin") }.count == 1, "\(events)")
         #expect(events.filter { $0.hasPrefix("end") }.count == 1, "\(events)")
@@ -242,8 +238,7 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: dir.appending(path: "countdowns.json").path))
     }
 
-    /// The record lock dropped at expiry mid-update: the update writes nothing and reports a lock
-    /// timeout (the write stays owed).
+    /// The write stays owed.
     @Test func recordStoreWritesNothingAfterALostLock() async throws {
         let dir = try tempDir("record-lost")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -253,7 +248,8 @@ import Testing
         await SharedFileLock.withAssertionPort(port) {
             await #expect(throws: SystemCountdownRecordStore.WriteError.lockTimedOut) {
                 try await store.update { rev, _ in
-                    // The system's time runs out while the update holds the lock (it returns after the grace).
+                    // The system's time runs out while the update holds the lock (it returns after
+                    // the grace).
                     port.expiries.last?()
                     rev += 1
                 }
@@ -271,14 +267,11 @@ import Testing
         let lock = CountdownEffectLock(lockDirectory: dir)
         struct Boom: Error {}
         try await SharedFileLock.withAssertionPort(port) {
-            // Success.
             let value = try await lock.withLock(key: "a:k", deadlineMs: 2_000) { 7 }
             #expect(value == 7)
-            // Failure inside the hold.
             await #expect(throws: Boom.self) {
                 try await lock.withLock(key: "a:k", deadlineMs: 2_000) { () async throws -> Int in throw Boom() }
             }
-            // Cancellation inside the hold.
             // Cancelled only once the op runs, so under the file lock and its assertion.
             let (inside, insideContinuation) = AsyncStream<Void>.makeStream()
             let task = Task {
@@ -306,8 +299,7 @@ import Testing
 
     // MARK: Expiry
 
-    /// The system says time is out mid-hold: a holder that lets go within the grace keeps its
-    /// lock to the end; one that does not has it dropped, so the process is never suspended with it.
+    /// A holder that lets go within the grace keeps its lock to the end.
     @Test func expiryDropsALockHeldPastTheGrace() async throws {
         let dir = try tempDir("expiry")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -330,7 +322,6 @@ import Testing
             #expect(RecordingPort.isFree(path))
             hold.release()
         }
-        // After expiry, no new lock is taken under that hold's assertion (a fresh try begins anew).
         expectBalanced(port.events)
     }
 
@@ -348,8 +339,7 @@ import Testing
                 return
             }
             let expire = try #require(port.expiries.last)
-            // Either order (expiry first or the release first) must end with the lock let go by its
-            // holder, not dropped.
+            // Either order must end with the lock let go by its holder, not dropped.
             let expiring = Task.detached { expire() }
             hold.release()
             await expiring.value
@@ -358,8 +348,7 @@ import Testing
         expectBalanced(port.events)
     }
 
-    /// Expiry during a wait that never got the lock (another holder has it) drops nothing: the
-    /// other holder keeps its lock, and no lock is taken under the ran-out assertion.
+    /// The other holder keeps its lock, and none is taken under the ran-out assertion.
     @Test func expiryDuringAWaitTouchesNoLock() async throws {
         let dir = try tempDir("expiry-wait")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -386,8 +375,7 @@ import Testing
         }
     }
 
-    /// An effect op whose time runs out mid-op sees `holdIntact` turn false (it then starts no
-    /// new reminder or card), and the file lock is free for the other process.
+    /// It then starts no new reminder or card, and the file lock is free for the other process.
     @Test func effectOpSeesALostLock() async throws {
         let dir = try tempDir("effect-lost")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -407,7 +395,6 @@ import Testing
         expectBalanced(port.events)
     }
 
-    /// The real `ProcessInfo` assertion grants and ends cleanly in a test process.
     @Test func processInfoAssertionGrantsAndEnds() throws {
         let dir = try tempDir("real")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -422,8 +409,7 @@ import Testing
 
     // MARK: One shared assertion
 
-    /// 200 holds at once (each on its own file) share one assertion: one begin, one end, and no
-    /// thread parked per hold (the f9 starvation the per-hold assertion caused).
+    /// Each on its own file: no thread is parked per hold.
     @Test func manyConcurrentHoldsShareOneAssertion() async throws {
         let dir = try tempDir("many")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -432,7 +418,6 @@ import Testing
         defer { for fd in fds { close(fd) } }
         try #require(fds.allSatisfy { $0 >= 0 })
         let first = try await SharedFileLock.withAssertionPort(port) { () async throws -> SharedFileLock.Hold in
-            // One hold open first, so every other joins the running assertion.
             let first = SharedFileLock.begin(fd: fds[0], reason: "test")
             await withTaskGroup(of: Bool.self) { group in
                 for fd in fds.dropFirst() {
@@ -454,8 +439,7 @@ import Testing
         expectBalanced(port.events)
     }
 
-    /// The last release against a new join, over and over: every assertion that began ends once,
-    /// never while a lock is held, and every hold got its lock.
+    /// Every assertion that began ends once, never while a lock is held.
     @Test func lastReleaseAgainstJoin() async throws {
         let dir = try tempDir("race")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -470,7 +454,6 @@ import Testing
                         await Task.detached {
                             for _ in 0..<200 {
                                 let hold = SharedFileLock.begin(fd: fd, reason: "test")
-                                // Another thread's start may be in flight: busy until it answers.
                                 var result = hold.tryLock()
                                 let deadline = ContinuousClock.now + .seconds(5)
                                 while result == .busy, ContinuousClock.now < deadline {
@@ -488,9 +471,9 @@ import Testing
         expectBalanced(port.events)
     }
 
-    /// Expiry against a join and a release after expiry: holds of the expired assertion lose
-    /// their lock and take no new one; a hold begun after it gets a fresh assertion that works;
-    /// an old hold's late release does not end the new one; with no time left, a begin is refused.
+    /// Holds of the expired assertion lose their lock and take no new one. A hold begun after it
+    /// gets a fresh assertion, which an old hold's late release does not end. With no time left, a
+    /// begin is refused.
     @Test func expiryJoinsAndReleases() async throws {
         let dir = try tempDir("expiry-race")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -508,17 +491,14 @@ import Testing
             #expect(old.lostLock)
             #expect(RecordingPort.isFree(a))
             #expect(waiting.tryLock() == .expired)
-            // A fresh assertion for a new hold, while the expired one's holds are still open.
             let fresh = SharedFileLock.begin(fd: fdB, reason: "test")
             #expect(fresh.tryLock() == .locked)
             old.release()
             waiting.release()
             #expect(!RecordingPort.isFree(b))
-            // The expired assertion ended with its last hold; the fresh one still runs.
             #expect(port.events.filter { $0.hasPrefix("end") }.count == 1)
             fresh.release()
             #expect(RecordingPort.isFree(b))
-            // Refusal while another assertion has expired.
             let next = SharedFileLock.begin(fd: fdA, reason: "test")
             let expireNext = try #require(port.expiries.last)
             await Task.detached { expireNext() }.value
@@ -535,8 +515,8 @@ import Testing
         #expect(!port.events.contains("end-while-locked"))
     }
 
-    /// At expiry every hold stops taking locks at once: while A sits out its grace, B (joined,
-    /// polling a free file) gets `.expired`, never `.locked`.
+    /// While A sits out its grace, B (joined, polling a free file) gets `.expired`, never
+    /// `.locked`.
     @Test func expiryStopsEveryHoldBeforeAnyGrace() async throws {
         let dir = try tempDir("two-pass")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -552,12 +532,11 @@ import Testing
             defer { b.release() }
             let expire = try #require(port.expiries.last)
             let expiring = Task.detached { expire() }
-            // The first pass reaches both holds before any grace runs.
             let deadline = ContinuousClock.now + .seconds(5)
             while !(a.isExpired && b.isExpired), ContinuousClock.now < deadline { await Task.yield() }
             try #require(a.isExpired && b.isExpired)
-            // B was stopped before A's grace began (marking is the first pass), so from here on it
-            // can never lock, whether A's grace is still running or not.
+            // Marking is the first pass, so B can never lock from here on, whether A's grace is
+            // still running or not.
             #expect(b.tryLock() == .expired)
             await expiring.value
             #expect(a.lostLock)
@@ -568,9 +547,8 @@ import Testing
 
         // MARK: A start that comes late
 
-    /// 64 async waiters while the system's answer takes 700 ms (inside the start's own bound,
-    /// `sharedLockAssertionStartMs`): nobody is parked on the start, all are served by one
-    /// assertion (the f9 pool starvation on iOS, where the start needs a pool thread).
+    /// The answer takes 700 ms, inside the start's own bound (`sharedLockAssertionStartMs`). Nobody
+    /// is parked on it: on iOS the start itself needs a pool thread.
     @Test func slowStartServesEveryWaiter() async throws {
         let dir = try tempDir("slow-start")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -594,9 +572,8 @@ import Testing
         expectBalanced(port.events)
     }
 
-    /// A slow start never uses up the lock deadline: with a deadline already passed (0 ms), the
-    /// journal and the effect lock still get their lock when the assertion's start answers, however
-    /// late. No clock decides it: each start answers only once its waiter is parked on it.
+    /// With a deadline already passed (0 ms), the lock is still taken when the start answers. No
+    /// clock decides it: each start answers only once its waiter is parked on it.
     @Test func slowStartDoesNotUseUpTheLockDeadline() async throws {
         let dir = try tempDir("short-deadline")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -615,12 +592,10 @@ import Testing
         expectBalanced(port.events)
     }
 
-    /// A wait for a start that ended (cancelled) leaves its deadline timer behind; when that timer
-    /// fires during a later wait of the same hold (or of a new hold at the freed one's address), it
-    /// never ends the later wait: only the start's answer does. The start answers once both the
-    /// timer has fired and the later wait is parked, in either order, so nothing hangs; when the
-    /// timer fires during the later wait, the check runs in the timer's own callback, right after
-    /// the hub has handled it.
+    /// A cancelled wait leaves its deadline timer behind. Firing during a later wait of the same
+    /// hold (or of a new hold at the freed one's address), it must not end that wait. The start
+    /// answers once the timer has fired and the later wait is parked, in either order, so nothing
+    /// hangs.
     @Test func anEndedWaitsTimerNeverEndsALaterWait() async throws {
         final class Gate: @unchecked Sendable {
             let mutex = NSLock()
@@ -675,8 +650,8 @@ import Testing
         expectBalanced(port.events)
     }
 
-    /// A start slower than its own bound: the waiters time out (the work stays owed, as for a busy
-    /// lock), no thread is parked, and the late answer, with nobody left, is ended at once.
+    /// The waiters time out (the work stays owed, as for a busy lock), and the late answer is ended
+    /// at once.
     @Test func startPastItsBoundTimesOutAndEndsLate() async throws {
         let dir = try tempDir("start-past-bound")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -693,8 +668,7 @@ import Testing
         #expect(port.events == ["begin", "end"])
     }
 
-    /// A start that answers after its only waiter gave up is ended at once: nothing leaks, and the
-    /// next hold asks for a fresh one.
+    /// Nothing leaks, and the next hold asks for a fresh one.
     @Test func lateStartWithNobodyLeftEnds() async throws {
         let dir = try tempDir("late-start")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -718,7 +692,6 @@ import Testing
         expectBalanced(port.events)
     }
 
-    /// A refusal still refuses: every hold waiting for that start gets `.expired`, no lock.
     @Test func refusedStartRefusesItsWaiters() async throws {
         let dir = try tempDir("refused-start")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -741,8 +714,7 @@ import Testing
         #expect(port.allFree())
     }
 
-        /// After the last release the assertion lingers: a lock taken within the linger reuses it
-    /// (one start for a burst); once idle past the linger it ends.
+        /// A lock taken within the linger reuses the assertion; once idle past it, it ends.
     @Test func lingerSharesOneStartAcrossABurst() async throws {
         let dir = try tempDir("linger")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -766,8 +738,7 @@ import Testing
 
         // MARK: Source check
 
-    /// No `flock` call outside `SharedFileLock.swift` in the package sources, the app and the
-    /// extensions: every App Group lock goes through the helper (and its assertion).
+    /// In the package sources, the app and the extensions.
     @Test func noFlockOutsideTheHelper() throws {
         let repo = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../../..").standardizedFileURL

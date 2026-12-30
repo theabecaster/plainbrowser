@@ -5,11 +5,10 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// `docs/cloudkit-schema.ckdb` is the CloudKit schema every record Plain sends must fit. A
-/// TestFlight or App Store build saves to the Production environment, which refuses a record type
-/// or field it does not hold (no error shown: the record is dropped). So a new `SyncKind`, record
-/// type or field fails here until the file has it, and the lead deploys it before the build ships
-/// (docs/decisions.md, "iCloud sync", "Schema").
+/// `docs/cloudkit-schema.ckdb` is the CloudKit schema every record Plain sends must fit. TestFlight
+/// and App Store builds save to the Production environment, which silently drops a record with a
+/// type or field it does not hold. A new `SyncKind`, record type or field fails here until the file
+/// has it; deploy it before the build ships (docs/decisions.md, "iCloud sync", "Schema").
 @Suite struct SyncSchemaFileTests {
     static let schemaFile = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().appending(path: "../../../../docs/cloudkit-schema.ckdb").standardizedFileURL
@@ -39,7 +38,7 @@ import Testing
         return types
     }
 
-    /// One payload of each kind with every optional value set, so the record carries every field.
+    /// One payload of each kind with every optional value set.
     static func fullPayload(_ kind: SyncKind) -> SyncPayload {
         let url = URL(string: "https://example.com/a")!
         let date = Date(timeIntervalSince1970: 1_800_000_000)

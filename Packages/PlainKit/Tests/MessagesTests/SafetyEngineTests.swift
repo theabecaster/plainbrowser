@@ -5,10 +5,8 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// Reports on the scripted server (moderation §5.2, §12; review package 4): when a report goes,
-/// when it waits, and when it is dropped.
+/// Reports on the scripted server (moderation §5.2, §12).
 @Suite struct SafetyEngineTests {
-    /// Ana writes to Ben; Ben's copy of it, ready to report.
     private func received(_ pair: Pair) async throws -> (message: MessageItem, ana: String) {
         _ = await pair.ana.send("spam", in: pair.conversation)
         try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["spam"] }
@@ -28,8 +26,6 @@ import Testing
         return try await store.read { db in try Row.fetchAll(db, sql: "SELECT report_id FROM report_outbox").count }
     }
 
-    /// A report made while the network is down goes once the stream is back, not at the next
-    /// launch.
     @Test func aQueuedReportGoesWhenTheStreamComesBack() async throws {
         let pair = try await Pair.make()
         let (message, ana) = try await received(pair)
@@ -42,8 +38,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Over the daily limit from the sheet: the sheet says it did not go, so it is not kept to go
-    /// later.
+    /// The sheet says it did not go.
     @Test func aRateLimitedReportFromTheSheetIsNotKept() async throws {
         let pair = try await Pair.make()
         let (message, ana) = try await received(pair)
@@ -62,8 +57,8 @@ import Testing
         await pair.stop()
     }
 
-    /// Someone's reaction can be reported (App Review 1.2, ugc-report-block): Ben keeps Ana's
-    /// signed reaction, and the report sends it, its emoji the content, as a chosen item.
+    /// Ben keeps Ana's signed reaction, and the report sends it as a chosen item, its emoji the
+    /// content.
     @Test func aReactionIsReportedByItsOwnEnvelope() async throws {
         let pair = try await Pair.make()
         _ = await pair.ben.send("my message", in: pair.conversation)
@@ -77,7 +72,6 @@ import Testing
         try await eventually("Ben keeps Ana's reaction for a report") {
             await pair.ben.engine.reportableReaction(parts, conversationID: pair.conversation) != nil
         }
-        // Another emoji than the one shown, or Ben's own reaction: nothing to report.
         let other = try #require(ReportedReactionID.parse(ReportedReactionID.make(messageID: mine.id, authorID: ben, reactorID: ana, emoji: "👍")))
         #expect(await pair.ben.engine.reportableReaction(other, conversationID: pair.conversation) == nil)
         let own = try #require(ReportedReactionID.parse(ReportedReactionID.make(messageID: mine.id, authorID: ben, reactorID: ben, emoji: "🖕")))
@@ -103,9 +97,8 @@ import Testing
         await pair.stop()
     }
 
-    /// report-gaps: a person from People Nearby with no conversation is reported by what their
-    /// row showed: one account, their username and name, no message, the nil conversation id,
-    /// under the `plain.report.v2` manifest that signs the profile.
+    /// A person from People Nearby with no conversation is reported by what their row showed, with
+    /// the nil conversation id, under the `plain.report.v2` manifest that signs the profile.
     @Test func aProfileIsReportedWithNoMessage() async throws {
         let pair = try await Pair.make()
         let ana = await pair.ana.accountID
@@ -125,7 +118,6 @@ import Testing
         let ben = try #require(ID16(uuidString: await pair.ben.accountID))
         let manifest = try request.manifest(reporterAccount: ben, reporterDevice: ben).encoded()
         #expect(manifest.starts(with: [15] + Array("plain.report.v2".utf8)))
-        // Without a profile, nothing chosen is nothing to send.
         await #expect(throws: MessagesError.self) {
             _ = try await pair.ben.engine.report(
                 conversationID: pair.conversation, category: 4, note: "", reportedAccountIDs: [ana], chosenMessageIDs: [], contextMessageIDs: [],

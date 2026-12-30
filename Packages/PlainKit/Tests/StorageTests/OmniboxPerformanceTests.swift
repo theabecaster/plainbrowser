@@ -5,11 +5,9 @@ import PlainTestSupport
 @testable import Storage
 import Testing
 
-/// Budget from docs/plan.md, section 2: the address bar query on 100k history pages, p95 < 16 ms.
-/// Measured end to end through the public async API (`addressBarCandidates`), on a file-backed
-/// DatabasePool like the app uses, while simulating typing. Seeding 100k pages takes seconds and
-/// the p95 is wall time in a Debug build on a shared Mac, so it runs only with PLAIN_SLOW_TESTS=1
-/// (`seed` stays available to the other suites).
+/// The address bar query on 100k history pages: p95 < 16 ms, end to end through
+/// `addressBarCandidates` on a file-backed pool, while simulating typing. Seeding takes seconds and
+/// the p95 is wall time in a Debug build on a shared Mac, so it runs only with PLAIN_SLOW_TESTS=1.
 @Suite(.serialized) struct OmniboxPerformanceTests {
     static let pageCount = 100_000
     static let readingListCount = 1_000
@@ -28,15 +26,15 @@ import Testing
         for index in 0..<20 {
             try await database.addFavorite(url: URL(string: "https://\(vocabulary[index]).com/")!, title: vocabulary[index + 20])
         }
-        // A whole imported bookmark collection on top (`FixedChoices.importMaxFavorites`): the
-        // favorites are matched on every keystroke too (docs/research/import.md).
+        // A whole imported bookmark collection (`FixedChoices.importMaxFavorites`): the favorites
+        // are matched on every keystroke too.
         let imported = (0..<FixedChoices.importMaxFavorites).map { index in
             let words = (0..<3).map { _ in vocabulary[Int.random(in: 0..<vocabulary.count, using: &generator)] }
             return ImportedFavorite(url: URL(string: "https://\(words[0]).com/\(words[1])/\(index)")!, title: words.joined(separator: " "))
         }
         _ = try await database.importFavorites(imported)
-        // A heavy reading list: years of saving, half of it read, titles from the same words, so
-        // its index matches the same keystrokes as history.
+        // Years of saving, half of it read, titles from the same words, so its index matches the
+        // same keystrokes as history.
         for index in 0..<Self.readingListCount {
             let words = (0..<4).map { _ in vocabulary[Int.random(in: 0..<300, using: &generator)] }
             let item = try await database.saveForLater(SavedPage(
@@ -45,7 +43,6 @@ import Testing
             if index.isMultiple(of: 2) { try await database.setReadingListItemRead(id: item.id!, at: Date()) }
         }
 
-        // Every keystroke of typing these, then extra words, as people do.
         var queries: [String] = []
         let targets = ["github", "swift ui", "youtube music", "news", "apple developer", "wikipedia", "docs swift"]
             + (0..<25).map { _ in vocabulary[Int.random(in: 0..<300, using: &generator)] }
@@ -54,7 +51,7 @@ import Testing
             for length in 1...target.count { queries.append(String(target.prefix(length))) }
         }
 
-        // Warm the page cache and statement cache once, as the app does after the first keystroke.
+        // As the app does after the first keystroke.
         for query in queries.prefix(20) { _ = try await database.addressBarCandidates(for: query) }
 
         var samples: [(query: String, time: Duration, hits: Int)] = []
@@ -78,7 +75,6 @@ import Testing
         #expect(samples.filter { $0.query.hasPrefix("gith") }.allSatisfy { $0.hits > 0 })
         #expect(percentile(0.95) < Self.budget)
 
-        // The reading list's share of each query, alone: its own index, on the same keystrokes.
         var saved: [Duration] = []
         for query in queries {
             let start = ContinuousClock.now
@@ -110,7 +106,7 @@ import Testing
         return words
     }
 
-    /// Zipf-like pick: low indexes (common words) come up far more often.
+    /// Zipf-like: low indexes (common words) come up far more often.
     static func pick(_ vocabulary: [String], using generator: inout SeededGenerator) -> String {
         let u = Double.random(in: 0..<1, using: &generator)
         return vocabulary[min(vocabulary.count - 1, Int(pow(Double(vocabulary.count), u)) - 1)]
@@ -126,9 +122,8 @@ import Testing
             let path = (0..<Int.random(in: 0...3, using: &generator)).map { _ in pick(vocabulary, using: &generator) }.joined(separator: "/")
             let suffix = Int.random(in: 0..<1_000, using: &generator)
             // One page in 20 is a site's root page (`github.com`), which the site-level top hit
-            // looks up; the rest are deep pages.
-            // Capped at the 5,000 root pages 100k pages have: hosts are drawn Zipf-like, so a
-            // larger history would wait ever longer for a new one (only the curve's 500k is past it).
+            // looks up. Capped at the 5,000 root pages 100k pages have: hosts are drawn Zipf-like,
+            // so a larger history would wait ever longer for a new one.
             let isRoot = rows.count % 20 == 0 && rows.count / 20 < 5_000
             let address = isRoot ? host : "\(host)/\(path)\(path.isEmpty ? "" : "-")\(suffix)"
             guard seen.insert(address).inserted else { continue }
@@ -148,7 +143,7 @@ import Testing
             for row in batch {
                 try statement.execute(arguments: [row.url, row.address, row.title, row.count, row.last, row.frecency])
             }
-            // Adaptive history: a few thousand remembered picks for short inputs, as months of use leave.
+            // A few thousand remembered picks for short inputs, as months of use leave.
             let pick = try db.makeStatement(sql: """
                 INSERT OR IGNORE INTO inputHistory (input, url, useCount, lastUsedAt) VALUES (?, ?, ?, ?)
                 """)
@@ -161,7 +156,7 @@ import Testing
     }
 }
 
-/// SplitMix64: a deterministic generator, so every run seeds the same data.
+/// SplitMix64: every run seeds the same data.
 struct SeededGenerator: RandomNumberGenerator {
     var state: UInt64
     init(seed: UInt64) { state = seed }

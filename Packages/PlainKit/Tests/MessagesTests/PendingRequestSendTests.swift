@@ -5,13 +5,12 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// What can't go into a DM request until the other side accepts (api §8, §9: one message, its
-/// link card's picture only, no photos or files): it waits, calmly, and goes by itself at the accept. Never
-/// "Not sent" (owner 2026-12-07: "cant send messages they aren't going through to Gabriela").
+/// What can't go into a DM request until the other side accepts (api §8, §9: one message, its link
+/// card's picture only, no photos or files): it waits, never "Not sent", and goes by itself at the
+/// accept.
 @Suite(.serialized) struct PendingRequestSendTests {
     private let media = MediaTests()
 
-    /// A request to Ben with its one message sent.
     private func request() async throws -> Pair {
         let pair = try await Pair.make(requests: true)
         _ = await pair.ana.send("hi", in: pair.conversation)
@@ -32,8 +31,6 @@ import Testing
         }) ?? []
     }
 
-    /// A photo and a file sent into a request wait for the accept, with the text sent after them
-    /// behind them, and all go in order when Ben accepts. Nothing ever shows as failed.
     @Test func photosAndFilesWaitForTheAcceptAndGoInOrder() async throws {
         let pair = try await request()
         let picks = MediaTests.Picks()
@@ -45,7 +42,7 @@ import Testing
         )
         let after = await pair.ana.send("after", in: pair.conversation)
         try await eventually("the file is held") { await outbox(pair.ana).prefix(2) == ["6/\(MessagesEngine.uploadHeld)", "6/\(MessagesEngine.uploadHeld)"] }
-        // Held means held: nothing asks again by itself, and nothing fails while it waits.
+        // Nothing asks again by itself, and nothing fails while it waits.
         let asked = await pair.server.count("POST /v1/attachments")
         try await Task.sleep(for: .milliseconds(300))
         #expect(await pair.server.count("POST /v1/attachments") == asked)
@@ -64,14 +61,14 @@ import Testing
         await pair.stop()
     }
 
-    /// Ben accepts, but the `request_accepted` row never reaches Ana: her held photo goes at her
-    /// next connect. One still pending at a connect stays held, and is not sealed again.
+    /// The `request_accepted` row never reaches Ana. A photo still pending at a connect stays held,
+    /// and is not sealed again.
     @Test func aHeldPhotoGoesAtTheNextConnectWhenTheAcceptWasMissed() async throws {
         let pair = try await request()
         let picks = MediaTests.Picks()
         let photo = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: pair.ana, in: pair.conversation)
         try await eventually("held") { await outbox(pair.ana) == ["6/\(MessagesEngine.uploadHeld)"] }
-        // Still a request at a connect: asked (the conversation's state), not uploaded.
+        // Still a request: the conversation's state is asked, nothing is uploaded.
         let asked = await pair.server.count("POST /v1/attachments")
         let connects = await pair.server.streamConnects
         await pair.server.dropStreams()
@@ -95,14 +92,11 @@ import Testing
         await pair.stop()
     }
 
-    /// A photo an earlier build failed for a request not accepted yet ("Not sent") waits for the
-    /// accept after the update, without a tap.
     @Test func aPhotoAnEarlierBuildFailedWaitsInstead() async throws {
         let pair = try await request()
         let picks = MediaTests.Picks()
         let photo = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: pair.ana, in: pair.conversation)
         try await eventually("held") { await outbox(pair.ana) == ["6/\(MessagesEngine.uploadHeld)"] }
-        // As the earlier build left it.
         let store = try #require(await pair.ana.engine.store)
         try await store.write { db in
             try db.execute(sql: "UPDATE outbox SET state = 3, last_error = 'request_pending' WHERE kind = 0")
@@ -132,16 +126,15 @@ import Testing
         if case .card(let card, _)? = await media.item(id, on: device, in: pair.conversation)?.content { card } else { nil }
     }
 
-    /// A link's card sent as the request's message goes with its picture (owner, 2026-12-07):
-    /// Ben sees it before he accepts, in the conversation and on the request itself, and can
-    /// report it. The server took exactly one card picture.
+    /// Ben sees it before he accepts, in the conversation and on the request itself, and can report
+    /// it.
     @Test func aLinkCardGoesAsTheRequestsMessageWithItsPicture() async throws {
         let pair = try await Pair.make(requests: true)
         let id = try await sendCard(pair)
         do {
             try await eventually("Ben's card has its picture") { await shown(id, on: pair.ben, pair)?.imageFile != nil }
         } catch {
-            // What the fetch came to, for a miss under load (open flake, docs/feedback.md).
+            // For the failure message.
             let store = await pair.ben.engine.store
             let rows: [String] = (try? await store?.read { db in
                 try Row.fetchAll(db, sql: "SELECT message_id, kind, direction, state, server_id, file_name FROM attachment").map { "\($0)" }
@@ -158,7 +151,6 @@ import Testing
             return request?.card?.title == "The trail" && request?.card?.imageFile != nil && request?.text == "this one"
         }
         #expect(await pair.server.reservedKinds == ["card_image"])
-        // Reported from the request: its card goes as evidence.
         let message = try #require(await media.item(id, on: pair.ben, in: pair.conversation))
         #expect(try await pair.ben.engine.report(
             conversationID: pair.conversation, category: 1, note: "", reportedAccountIDs: [await pair.ana.accountID], chosenMessageIDs: [message.id],
@@ -168,10 +160,9 @@ import Testing
         await pair.stop()
     }
 
-    /// The outbox looks while the card's picture is still going up (a busy phone: another send,
-    /// a reconnect): the card waits for its picture, never goes without it while the upload runs.
-    /// On the test clock the outbox's 60 s wait ends in 5 ms; it must stand still meanwhile
-    /// (`Pair.make`'s hold), or the card leaves bare (the flake of 2026-12-10 to 12-16).
+    /// The outbox looks while the card's picture is still going up. On the test clock its 60 s wait
+    /// ends in 5 ms, so it must stand still meanwhile (`Pair.make`'s hold), or the card leaves
+    /// bare.
     @Test func aCardWhoseOutboxLooksDuringItsUploadStillGoesWithItsPicture() async throws {
         let pair = try await Pair.make(requests: true)
         await pair.server.hold("PUT /bucket/")
@@ -183,14 +174,14 @@ import Testing
         let send = Task { await ana.send(OutgoingMessage(text: "this one", card: card, cardImage: jpeg), id: id, sentAt: Date(), conversationID: conversation) }
         do {
             try await eventually("the picture is going up") { await pair.server.waitingCount("PUT /bucket/") == 1 }
-            // The outbox looks now, with the card's row waiting for its picture: its wait for the
-            // card reaches the hold, or (with no hold) ends and sends the card bare.
+            // Its wait for the card reaches the hold, or (with no hold) ends and sends the card
+            // bare.
             await ana.wakeOutbox()
             try await eventually("the outbox waits for the card, or sent it") {
                 if pair.pictureWait.holding > 0 { return true }
                 return await shown(id, on: pair.ben, pair) != nil
             }
-            // Ben's own waits (his session's tasks) see Ana's card wait too: the clock is shared.
+            // The clock is shared, so Ben's own waits see Ana's card wait too.
             let benKey = await pair.ben.engine.currentSessionKey, now = Int64(pair.clock.now)
             #expect(await MessagesEngine.$bound.withValue(benKey) { await TestDevice.cardWaitsForItsPicture(pair.ana.engine, now: now) })
         } catch {
@@ -203,9 +194,8 @@ import Testing
         await pair.stop()
     }
 
-    /// An upload that outlasts the card's wait (`FixedChoices.messagesCardUploadWait`, a slow
-    /// network): the card goes without its picture at the wait's end; when the upload then ends,
-    /// Ana and Ben see the same card, without it. Before, Ana's bubble kept a picture Ben never got.
+    /// The upload outlasts the card's wait (`FixedChoices.messagesCardUploadWait`): the card goes
+    /// without its picture, and Ana's bubble must not keep one Ben never got.
     @Test func aPictureWhoseUploadOutlastsTheWaitLeavesBothSidesAlike() async throws {
         let pair = try await Pair.make(requests: true)
         await pair.server.hold("PUT /bucket/")
@@ -216,17 +206,14 @@ import Testing
         let ana = pair.ana.engine, conversation = pair.conversation
         let send = Task { await ana.send(OutgoingMessage(text: "this one", card: card, cardImage: jpeg), id: id, sentAt: Date(), conversationID: conversation) }
         try await eventually("the picture is going up") { await pair.server.waitingCount("PUT /bucket/") == 1 }
-        // A minute passes on the phone's clock with the upload still running.
         pair.clock.advance(FixedChoices.messagesCardUploadWait + 1)
         await ana.wakeOutbox()
         try await eventually("Ben has the card") { await shown(id, on: pair.ben, pair) != nil }
         await pair.server.release("PUT /bucket/")
         #expect(await send.value)
-        // The picture did go up, late: this is the late case, not the failed upload's.
+        // The late case, not the failed upload's.
         try await eventually("the late picture is on the server") { await pair.server.finalObjects.count == 1 }
         try await eventually("Ana's send settled") { await [.sent, .delivered, .read].contains(delivery(id, pair)) }
-        // The card went without its picture: Ana's own bubble drops it once the upload ends
-        // (lead, 2026-12-16; the picture following as an edit is planned protocol work).
         try await eventually("Ana's card drops the picture Ben never got") {
             let mine = await shown(id, on: pair.ana, pair)
             return mine != nil && mine?.imageFile == nil && mine?.imageAspect == nil
@@ -240,9 +227,8 @@ import Testing
         await pair.stop()
     }
 
-    /// A server from before 2026-12-07 takes no picture into a request: the card still goes, as
-    /// its title, host and text, never failed, and Ana's own bubble shows it the same way, with
-    /// no room kept for a picture that is not coming.
+    /// A server that takes no picture into a request: the card still goes, and Ana's own bubble
+    /// keeps no room for a picture that is not coming.
     @Test func anOldServerTakesTheCardWithoutItsPicture() async throws {
         let pair = try await Pair.make(requests: true)
         await pair.server.setRefusesRequestCardImages(true)

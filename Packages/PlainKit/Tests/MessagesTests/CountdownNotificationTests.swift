@@ -5,9 +5,9 @@ import Foundation
 import Testing
 import UserNotifications
 
-/// Countdowns in notifications (docs/research/chat-timer-plan.md §5.2, §13.3, §14 S13, S14, L1,
-/// §14.8 R1, R14; build/l2-design-plan.md §5.6, §6.3 ruling #6): 3-part account-scoped reminder
-/// IDs, legacy 2-part parsing & cleanup, extension removals, and row actions that answer nothing.
+/// Countdowns in notifications: reminder IDs with the account in them, the older two-part IDs, the
+/// extension's removals, and row actions that answer nothing. Rules numbered 13.x are in
+/// docs/research/chat-timer-plan.md.
 @Suite struct CountdownNotificationTests {
     static let conversation = ID16(hi: 9, lo: 9)
     static let sender = ID16(hi: 1, lo: 1)
@@ -63,7 +63,6 @@ import UserNotifications
         }
     }
 
-    /// Wall now for tests that inspect relative durations.
     static var now: UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) }
 
     static func plan(_ countdown: CountdownPush) -> NotificationPlan {
@@ -73,7 +72,6 @@ import UserNotifications
         return p
     }
 
-    /// §13.3 / ruling #6: 3-part account-scoped reminder IDs and legacy 2-part parsing.
     @Test func accountScopedReminderIDsAndLegacyParse() {
         let scoped = CountdownNotifications.reminderID(accountTag: "acct1", key: "k1")
         #expect(scoped == "countdown.acct1.k1")
@@ -89,8 +87,7 @@ import UserNotifications
         #expect(CountdownNotifications.redactedKey == "plain.cd.redacted")
     }
 
-    /// Ruling #6: legacy 2-part IDs left from pre-L2 builds are removed on launch and sign-out
-    /// while leaving the current account's 3-part armed reminder untouched on launch.
+    /// The signed-in account's three-part reminder survives the launch.
     @Test func legacyTwoPartIDsRemovedOnLaunchAndSignOut() async throws {
         let nowMs: UInt64 = 10_000_000
         let env = FakeCountdownEnvironment(accountTag: Self.accountTag, serverNowMs: nowMs)
@@ -105,7 +102,6 @@ import UserNotifications
         )
         env.facts.setFold(activeFold)
 
-        // Seed legacy 2-part pending and delivered notifications (accountTag == "").
         let legacyPendingPayload = CountdownReminderPayload(
             id: "countdown.legacyP", key: "legacyP", accountTag: "", fireServerMs: nowMs + 300_000,
             intervalSeconds: 300, redacted: false, endServerMs: nowMs + 300_000,
@@ -122,7 +118,6 @@ import UserNotifications
         try await env.notifications.add(legacyDeliveredPayload)
         #expect(env.notifications.fire(id: "countdown.legacyD"))
 
-        // Launch removes both legacy 2-part notifications and arms the 3-part active reminder.
         await env.runner.handleLaunch()
         await env.runner.waitUntilIdle()
 
@@ -131,7 +126,6 @@ import UserNotifications
         #expect(pendingIDsAfterLaunch == [expectedScopedID])
         #expect(env.notifications.deliveredSnapshot().isEmpty)
 
-        // Seed another legacy 2-part ID and verify sign-out clears both 3-part and legacy 2-part IDs.
         try await env.notifications.add(legacyPendingPayload)
         await env.runner.handleSignOut(accountTag: Self.accountTag)
         await env.runner.waitUntilIdle()
@@ -140,8 +134,7 @@ import UserNotifications
         #expect(env.notifications.deliveredSnapshot().isEmpty)
     }
 
-    /// §13.3 / §14.8 R14: a notification row action that answers nothing (countdown already ended
-    /// or stopped) sets `rowAnsweredNothing` and removes the stale delivered row.
+    /// The countdown had already ended or stopped.
     @Test func rowActionAnsweringNothingRemovesDeliveredRow() async throws {
         let nowMs: UInt64 = 10_000_000
         let env = FakeCountdownEnvironment(accountTag: Self.accountTag, serverNowMs: nowMs)
@@ -167,15 +160,13 @@ import UserNotifications
         #expect(env.notifications.fire(id: scopedID))
         #expect(env.notifications.deliveredSnapshot().count == 1)
 
-        // Answering In on a row whose countdown already ended answers nothing -> delivered row goes.
         await env.runner.handleAnswer(.going, for: "k1", fromRow: true)
         await env.runner.waitUntilSettled()
 
         #expect(env.notifications.deliveredSnapshot().isEmpty)
         #expect(env.rulesHit.contains(CountdownEffectsRule.rowRemoved))
 
-        // Answering Can't on a row whose countdown is no longer answerable also removes the row
-        // without leaving stopMark stuck.
+        // The stop must not stay set either.
         env.facts.setAnswerHandler { _, _, _, _ in .ignoredNotAnswerable }
         try await env.notifications.add(CountdownReminderPayload(
             id: scopedID, key: "k1", accountTag: Self.accountTag, fireServerMs: nowMs - 5_000,
@@ -192,8 +183,6 @@ import UserNotifications
     }
 
     #if os(iOS)
-    /// Notification action handler routes In/Late/Can't through the injected `effectsRunner` with
-    /// `fromRow: true` and removes the stale row when the action answers nothing.
     @MainActor
     @Test func notificationDelegateRoutesCountdownActionsThroughRunner() async throws {
         let nowMs: UInt64 = 10_000_000
@@ -240,10 +229,7 @@ import UserNotifications
         #expect(env.notifications.deliveredSnapshot().isEmpty)
     }
 
-    /// L2 r1 #11: Can't tapped on the incoming countdown message's notification (non-reminder
-    /// identifier, not `countdown.<tag>.<key>`) must NOT mark an unrang reminder as `.consumed`,
-    /// so a later In can still arm; and a rejected tap on that incoming notification removes it
-    /// by its real identifier.
+    /// The tap came from the message's own notification, not the reminder's.
     @MainActor
     @Test func incomingMessageNotificationCantDoesNotConsumeUnrangReminder() async throws {
         let nowMs: UInt64 = 10_000_000
@@ -278,13 +264,11 @@ import UserNotifications
         #expect(env.facts.localState(for: "k1").stopMark == true)
         #expect(env.facts.localState(for: "k1").rem == .none)
 
-        // A later In lifts the stop and arms the reminder because it never rang.
         await env.runner.handleAnswer(.going, for: "k1", fromRow: false)
         await env.runner.waitUntilSettled()
         #expect(env.facts.localState(for: "k1").rem == .armed)
         #expect(env.notifications.pendingSnapshot().count == 1)
 
-        // A rejected tap on an incoming message notification removes that row by its real ID.
         env.facts.setAnswerHandler { _, _, _, _ in .ignoredLate }
         let staleIncomingID = "push-msg-uuid-2"
         await delegate.respond(to: .init(
@@ -300,8 +284,6 @@ import UserNotifications
         #expect(env.notifications.removedDeliveredIdentifiers.contains(staleIncomingID))
     }
 
-    /// L3b step 4 pin: a notification tap whose `accountTagKey` belongs to another account is
-    /// ignored BEFORE touching the journal, local state, or answers — both for In/Late and Can't.
     @MainActor
     @Test func notificationTapWithForeignAccountTagIsIgnoredBeforeTouchingJournal() async throws {
         let nowMs: UInt64 = 10_000_000
@@ -321,7 +303,6 @@ import UserNotifications
             registerForRemote: {}, keepAlive: { {} }, open: { _ in },
             effectsRunner: env.runner
         )
-        // Foreign-tag In tap (on incoming push notification carrying accountTagKey != signed-in tag).
         await delegate.respond(to: .init(
             category: CountdownNotifications.category,
             conversation: "c1",
@@ -333,7 +314,6 @@ import UserNotifications
             accountTag: "otherAccountTag",
             identifier: "push-foreign-1"
         ))
-        // Foreign-tag Can't tap (also must NOT set stopMark, touch journal, or record any answer).
         await delegate.respond(to: .init(
             category: CountdownNotifications.category,
             conversation: "c1",
@@ -360,9 +340,8 @@ import UserNotifications
         #expect(env.facts.localState(for: "k1").stopLc == nil)
     }
 
-    /// F5 red pin 1: an untagged or legacy external notification action (no `accountTag`, empty
-    /// tag, wildcard tag, or legacy 2-part reminder ID `countdown.k1`) with A signed in does
-    /// NOTHING — no journal entry, no pass, no send, no unread barrier, no stopMark.
+    /// No tag, an empty one, the wildcard, or a two-part reminder ID: no journal entry, no pass and
+    /// no stop.
     @MainActor
     @Test func f5_untaggedExternalNotificationActionDoesNothing() async throws {
         let nowMs: UInt64 = 10_000_000
@@ -383,7 +362,6 @@ import UserNotifications
             registerForRemote: {}, keepAlive: { keepAliveCalls += 1; return {} }, open: { _ in },
             effectsRunner: env.runner
         )
-        // Untagged incoming In, untagged Can't (unread key), empty tag, wildcard tag, and legacy 2-part ID.
         await delegate.respond(to: .init(
             category: CountdownNotifications.category, conversation: "c1", thread: "t1",
             action: CountdownNotifications.answerIn, message: "m1", countdownKey: "k1",
@@ -424,8 +402,6 @@ import UserNotifications
         #expect(env.facts.localState(for: "k-unread").stopMark == false)
     }
 
-    /// F5 red pin 2: an external notification action tagged for account B while account A is
-    /// signed in does NOTHING (no journal entry, no pass, no send, no unread barrier).
     @MainActor
     @Test func f5_foreignAccountTagNotificationActionDoesNothing() async throws {
         let nowMs: UInt64 = 10_000_000
@@ -469,10 +445,8 @@ import UserNotifications
     }
     #endif
 
-    /// §13.3 / R1: a cancel marks and removes only its own countdown's reminder (from the same
-    /// sender in the same chat, with a higher seq, before the stored end). Legacy/unrecorded or
-    /// bare/corrupt records, +5 extensions, other keys, older seqs, after-end arrivals, and
-    /// someone else's cancel remove nothing.
+    /// The same sender, chat and key, a higher seq, and before the stored end; and a readable
+    /// record.
     @Test func cancelRemovesOnlyMatching() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -492,7 +466,6 @@ import UserNotifications
             try nseFiles.writeVerification(rec2)
         }
 
-        // An extension (+5) never removes or marks.
         let extend = Self.plan(.change(targetKey: "k1", sender: Self.sender, seq: 11, isCancel: false))
         await CountdownNSERemoval.remove(
             for: extend, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
@@ -500,7 +473,6 @@ import UserNotifications
         )
         #expect(remover.calls.isEmpty)
 
-        // Someone else's cancel, an older seq, a cancel of another key, or one after the end: nothing.
         let otherSender = Self.plan(.change(targetKey: "k1", sender: ID16(hi: 2, lo: 2), seq: 11, isCancel: true))
         await CountdownNSERemoval.remove(
             for: otherSender, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
@@ -527,7 +499,7 @@ import UserNotifications
         #expect(remover.calls.isEmpty)
         #expect(marksBeforeMatch.isEmpty)
 
-        // Matching cancel marks and removes ONLY `k1` (twice: outside lock + under lock), never `k2`.
+        // Twice: once without the lock, once under it.
         let id1 = CountdownNotifications.reminderID(accountTag: Self.accountTag, key: "k1")
         await CountdownNSERemoval.remove(
             for: cancel, accountTag: Self.accountTag, nseFiles: nseFiles, lock: lock,
@@ -539,8 +511,6 @@ import UserNotifications
         #expect(remover.calls == [[id1], [id1]])
         #expect(marksAfterMatch == Set(["k1"]))
 
-        // Legacy/unrecorded reminder (no verification record) and a bare/corrupt verification file
-        // missing required fields are never marked or removed.
         let bareDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: bareDir) }
         let bareFiles = CountdownNSEFiles(directory: bareDir)
@@ -564,9 +534,7 @@ import UserNotifications
         #expect(bareMarks.isEmpty)
     }
 
-    /// §13.3, L1 restored (owner, 2026-12-15): a newer countdown push from the same sender in the
-    /// same chat at a higher seq before the stored end replaces theirs: it marks and removes the
-    /// older reminder. An earlier seq or someone else's newer countdown removes nothing.
+    /// The same sender and chat, a higher seq, before the stored end.
     @Test func newerOwnCountdownRemovesTheReplacedReminder() async throws {
         let tempDir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -606,16 +574,13 @@ import UserNotifications
         #expect(marks == Set(["old"]))
     }
 
-    /// The extension's caller runs the removal for a cancel and for a newer countdown (it
-    /// replaces its sender's own), never for a `+5` (Codex review, fix-countdown-blocked-state:
-    /// the caller still let only a cancel through).
+    /// Never for a +5.
     @Test func presenterRunsRemovalForCancelAndNewerCountdownOnly() {
         #expect(CountdownNSERemoval.mayRemoveReminders(.change(targetKey: "k", sender: Self.sender, seq: 2, isCancel: true)))
         #expect(!CountdownNSERemoval.mayRemoveReminders(.change(targetKey: "k", sender: Self.sender, seq: 2, isCancel: false)))
         #expect(CountdownNSERemoval.mayRemoveReminders(.countdown(key: "n", durationS: 600, senderTs: 1, sender: Self.sender, seq: 3)))
     }
 
-    /// S13: In, Late, Can't answer without opening Plain (`options: []`), as Reply does.
     @Test func categoryButtonsOptions() {
         let category = CountdownNotifications.categories.first { $0.identifier == CountdownNotifications.category }
         let actionIdentifiers = category?.actions.map { $0.identifier }
@@ -623,12 +588,11 @@ import UserNotifications
         #expect(actionIdentifiers == [CountdownNotifications.answerIn, CountdownNotifications.answerLate, CountdownNotifications.answerOut])
         #expect(allActionsEmptyOptions == true)
         #expect(CountdownNotifications.answer(forAction: CountdownNotifications.answerLate) == .late)
-        // The sender's Nudge opens Plain.
         let mine = CountdownNotifications.categories.first { $0.identifier == CountdownNotifications.senderReminderCategory }
         #expect(mine?.actions.first?.options.contains(.foreground) == true)
     }
 
-    /// The buttons and "10 min" only while it runs by the sender's clock; the key, sender, and account tag always.
+    /// The key, sender and account tag are always there.
     @Test func decorateOnlyWhileRunning() {
         let running = UNMutableNotificationContent()
         let now = Self.now
@@ -657,9 +621,7 @@ import UserNotifications
         #expect(ended.userInfo[CountdownNotifications.accountTagKey] as? String == Self.accountTag)
     }
 
-    /// Tag pin (cross-platform): `CountdownNotifications.decorate` never sets the countdown
-    /// category without a non-empty, non-wildcard account tag (`nil`, `""`, `"*"`), regardless of
-    /// the content's starting category, and writes no `accountTagKey`.
+    /// Without a tag, an action could not be tied to its account.
     @Test func f5_decorateWithoutAccountTagSetsNoCategory() {
         let now = Self.now
         let runningPlan = Self.plan(.countdown(key: "k", durationS: 600, senderTs: now, sender: Self.sender, seq: 3))
@@ -676,7 +638,6 @@ import UserNotifications
             }
         }
 
-        // With a valid non-empty account tag, decoration DOES install the countdown category.
         let valid = UNMutableNotificationContent()
         valid.categoryIdentifier = NotificationChoices.category
         CountdownNotifications.decorate(valid, plan: runningPlan, nowMs: now, accountTag: Self.accountTag)
@@ -685,10 +646,8 @@ import UserNotifications
     }
 
     #if os(iOS)
-    /// Tag pin (iOS): every decoration path in `NotificationPresenter.content` — `show`,
-    /// `show-rebuild` (picture rebuild and rebuilt `shownSeq`), and `unsend-rebuild` — never sets
-    /// `CountdownNotifications.category` when `accountTag` is `nil`, `""`, or `"*"`, and installs
-    /// `CountdownNotifications.category` with `accountTagKey` when given a valid non-empty tag.
+    /// The three ways `NotificationPresenter.content` decorates: shown, rebuilt with a picture or
+    /// `shownSeq`, and rebuilt after an unsend.
     @Test func tagPin_presenterContentNeverSetsCountdownCategoryWithoutValidAccountTag() async throws {
         let tempDir = FileManager.default.temporaryDirectory.appending(
             path: "plain-cd-tagpin-\(UUID().uuidString)",
@@ -726,7 +685,6 @@ import UserNotifications
 
         let badTags: [String?] = [nil, "", "*"]
         for badTag in badTags {
-            // 1. `show` path (no picture).
             let shown = await NotificationPresenter.content(
                 for: .show(showPlan),
                 original: makeOriginal(),
@@ -738,7 +696,6 @@ import UserNotifications
             #expect(shown.categoryIdentifier != CountdownNotifications.category)
             #expect(shownTag == nil)
 
-            // 2a. `show-rebuild` path with picture fetch & attachment rebuild.
             let picURL = tempDir.appending(path: "pic-\(UUID().uuidString).jpg")
             try NotificationPictureTests.jpeg(16, 16).write(to: picURL)
             let shownWithPicture = await NotificationPresenter.content(
@@ -753,7 +710,6 @@ import UserNotifications
             #expect(shownWithPicture.categoryIdentifier != CountdownNotifications.category)
             #expect(shownPicTag == nil)
 
-            // 2b. `show-rebuild` path with rebuilt `shownSeq`.
             let shownRebuilt = await NotificationPresenter.content(
                 for: .show(showRebuiltPlan),
                 original: makeOriginal(),
@@ -765,7 +721,6 @@ import UserNotifications
             #expect(shownRebuilt.categoryIdentifier != CountdownNotifications.category)
             #expect(shownRebuiltTag == nil)
 
-            // 3. `unsend-rebuild` path.
             let captured = CapturedDeliveredRequests()
             let unsendCenter = NotificationPresenter.TestCenter(
                 deliveredRows: { [DeliveredRow(identifier: "row-1", thread: "thread-1", seq: 10)] },
@@ -786,7 +741,6 @@ import UserNotifications
             #expect(rebuilt.accountTag == nil)
         }
 
-        // Positive control: a valid non-empty tag installs the countdown category on all 3 paths.
         let validShown = await NotificationPresenter.content(
             for: .show(showPlan),
             original: makeOriginal(),
@@ -830,9 +784,6 @@ import UserNotifications
         #expect(validRebuilt[0].accountTag == Self.accountTag)
     }
 
-    /// Shared end-to-end fixture for driving `NotificationPresenter.process` with an isolated
-    /// `NotificationsTests.World`, temp-directory `CountdownNSEFiles`, `CountdownEffectLock`, and
-    /// `RecordingPendingRemover`.
     private static func makePresenterProcessFixture() async throws -> (
         world: NotificationsTests.World,
         tempDir: URL,
@@ -910,9 +861,6 @@ import UserNotifications
         return content
     }
 
-    /// End-to-end `NotificationPresenter.process`: a shown countdown cancel push matching a stored
-    /// verification record writes the NSE removal mark and removes `countdown.<tag>.<key>` through
-    /// the environment's injected remover.
     @Test func presenterProcessCancelPushWritesMarkAndRemovesPendingReminder() async throws {
         let fixture = try await Self.makePresenterProcessFixture()
         let tempDir = fixture.tempDir
@@ -947,8 +895,6 @@ import UserNotifications
         #expect(removerCalls == [[expectedID], [expectedID]])
     }
 
-    /// End-to-end `NotificationPresenter.process`: the same countdown cancel push while signed out
-    /// (`processor.isSessionSignedOut`) returns the signed-out row, writes no mark, and removes nothing.
     @Test func presenterProcessCancelPushWhileSignedOutWritesNoMarkAndRemovesNothing() async throws {
         let fixture = try await Self.makePresenterProcessFixture()
         let tempDir = fixture.tempDir
@@ -992,8 +938,6 @@ import UserNotifications
         #expect(removerCalls.isEmpty)
     }
 
-    /// End-to-end `NotificationPresenter.process`: a non-countdown message push shows its content
-    /// and leaves countdown marks and pending reminders untouched.
     @Test func presenterProcessNonCountdownPushTouchesNothing() async throws {
         let fixture = try await Self.makePresenterProcessFixture()
         let tempDir = fixture.tempDir
@@ -1035,9 +979,6 @@ import UserNotifications
         #expect(removerCalls.isEmpty)
     }
 
-    /// Verifies `SystemNotificationCenter.deliveredIdentifiersMatching(accountTag:in:)` selects
-    /// ONLY delivered notifications whose `userInfo[CountdownNotifications.accountTagKey]` equals
-    /// the target tag, leaving non-countdown rows and other accounts' rows untouched.
     @Test func systemNotificationCenterMatchesOnlyTargetAccountTag() throws {
         func makeNotification(id: String, userInfo: [AnyHashable: Any]) throws -> UNNotification {
             let content = UNMutableNotificationContent()
@@ -1064,10 +1005,8 @@ import UserNotifications
         #expect(matchedWildcard.isEmpty)
     }
 
-    /// F3 red pin: a cold background launch (fresh `MessagesEngine` on disk, never activated,
-    /// `outboxTask == nil`, unsampled `ServerTime`) answering In via `MessagesNotifications`
-    /// waits for bounded tap intake + drain and then sends under one shared background deadline,
-    /// so the bundle is POSTed to the server BEFORE `delegate.respond(to:)` returns.
+    /// The engine comes fresh from disk, never active and with no server time. The bundle must be
+    /// posted before `respond(to:)` returns, as iOS may then suspend Plain.
     @Test func f3_coldBackgroundNotificationAnswerPostsBundleBeforeHandlerReturns() async throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appending(path: "plain-cd-f3-cold-notif-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -1124,12 +1063,9 @@ import UserNotifications
         let benTag = try #require(benTagOpt)
         let baseNowMs = await benWarm.engine.serverNowMs
 
-        // Shut down warm Ben completely so the process below is a true cold launch from disk.
         try await benWarm.engine.closeForTest()
         await benWarm.engine.closeStore()
 
-        // Cold background engine: never calls `setActive(true)`, has no outbox loop (`outboxTask == nil`),
-        // and starts with a fresh unsampled `ServerTime`.
         let coldServerTime = ServerTime()
         let coldConfig = MessagesEngineConfiguration(
             server: .dev,
@@ -1213,11 +1149,8 @@ import UserNotifications
             identifier: "push-cold-in-1"
         )
 
-        // Tap In on the cold background launch.
         await delegate.respond(to: response)
 
-        // IMMEDIATELY when the notification handler returns (no foreground, no `setActive(true)`):
-        // the answer's bundle MUST already have been POSTed to the server and settled `.sent`.
         let postedOnReturnIDs = await server.postedBundleClientIDs
         let postedOnReturn = Set(postedOnReturnIDs)
         let coldStoreOpt = await coldEngine.store
@@ -1248,7 +1181,6 @@ import UserNotifications
     }
     #endif
 
-    /// S14: the generic row carries no countdown buttons.
     @Test func fallbackHasNoButtons() {
         #expect(NotificationPlan.generic.countdown == nil)
     }

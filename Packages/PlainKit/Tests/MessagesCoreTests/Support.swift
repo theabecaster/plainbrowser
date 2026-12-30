@@ -2,8 +2,8 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// The shared fixtures (docs/messages-fixtures), read from the repo so Swift, Go and later Android
-/// test against the same files.
+/// docs/messages-fixtures, read from the repo so every client and the server test against the same
+/// files.
 enum Fixtures {
     static let directory = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -45,7 +45,7 @@ extension JSONValue {
 
 func id(_ n: UInt8) -> ID16 { ID16(Data(repeating: n, count: 16))! }
 
-/// A small deterministic generator, so a failing property test names its seed.
+/// Deterministic, so a failing property test names its seed.
 struct SeededRNG: RandomNumberGenerator {
     var state: UInt64
     init(_ seed: UInt64) { state = seed &+ 0x9E37_79B9_7F4A_7C15 }
@@ -60,7 +60,7 @@ struct SeededRNG: RandomNumberGenerator {
 
 import CryptoKit
 
-/// Seals arbitrary bytes the way an envelope is sealed, for plaintexts `Envelope.seal` refuses to make.
+/// Seals arbitrary bytes as an envelope is sealed, for plaintexts `Envelope.seal` refuses to make.
 enum CryptoKitSeal {
     static func seal(_ plaintext: Data, to prekey: PrekeyPrivate, account: ID16, device: ID16) throws -> SealedEnvelope {
         var sender = try HPKE.Sender(

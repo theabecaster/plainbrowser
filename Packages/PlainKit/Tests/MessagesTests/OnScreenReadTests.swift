@@ -3,8 +3,6 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// What shows on screen is read, and only that (owner, 2026-12-23: a chat opened many times
-/// stayed unread until Plain was opened again).
 @Suite(.serialized) struct OnScreenReadTests {
     /// For "nothing happens" only: a slow Mac makes it pass, never fail.
     private func settle() async throws { try await Task.sleep(for: .milliseconds(300)) }
@@ -13,8 +11,7 @@ import Testing
         await device.probe.conversations.first { $0.id == chat }?.unreadCount
     }
 
-    /// Two messages come in one batch, and the chat opens (or leaves) once they are made ready and
-    /// before they are stored: what shows as they land decides.
+    /// The chat opens (or leaves) once the messages are made ready and before they are stored.
     @Test(arguments: [true, false]) func theChatAsItIsWhenItsMessagesLand(opens: Bool) async throws {
         let pair = try await Pair.make(), ben = pair.ben.engine, chat = pair.conversation
         _ = await pair.ana.send("first", in: chat)
@@ -40,7 +37,6 @@ import Testing
             try await eventually("Ana sees Read") { await pair.ana.item("third", in: chat)?.delivery == .read }
         } else {
             try await eventually("delivered") { await pair.ana.item("third", in: chat)?.delivery ?? .sending >= .delivered }
-            // Nothing must happen: a pause.
             try await settle()
             #expect(await unread(pair.ben, chat) == 2)
             #expect(await pair.ana.item("third", in: chat)?.delivery == .delivered, "read with its chat off the screen")
@@ -49,8 +45,7 @@ import Testing
         await pair.stop()
     }
 
-    /// Another chat came and went over the one on screen (a held notice over the side pane): the
-    /// one still there goes on being read.
+    /// A held notice over the side pane: the chat still there goes on being read.
     @Test func aChatUnderAnotherIsStillRead() async throws {
         let pair = try await Pair.make(), ben = pair.ben.engine, chat = pair.conversation
         let group = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID])
@@ -68,7 +63,6 @@ import Testing
         await pair.stop()
     }
 
-    /// The disk refused the read: it is tried again while the chat shows, and not once it left.
     @Test(arguments: [true, false]) func aRefusedReadIsTriedAgainWhileItShows(stays: Bool) async throws {
         let pair = try await Pair.make(), ben = pair.ben.engine, chat = pair.conversation
         _ = await pair.ana.send("hi", in: chat)
@@ -90,7 +84,6 @@ import Testing
         await pair.stop()
     }
 
-    /// Each word comes on a task of its own: an older one that comes late changes nothing.
     @Test func anOlderWordComesTooLate() async throws {
         let pair = try await Pair.make(), ben = pair.ben.engine, chat = pair.conversation
         await ben.setVisible(true, conversationID: chat, order: 3)
@@ -106,10 +99,9 @@ import Testing
         await pair.stop()
     }
 
-    // The app's notification delegate is iOS only.
     #if os(iOS)
-    /// A reply typed on a notification reads the message it answers and what came before it, from
-    /// the moment it is stored: never what came after, and never a mark set by hand while more waits.
+    /// From the moment it is stored: never what came after, and never a mark set by hand while more
+    /// waits.
     @MainActor @Test(arguments: [false, true]) func aReplyFromANotificationReadsUpToItsMessage(offline: Bool) async throws {
         let pair = try await Pair.make(), ben = pair.ben.engine, chat = pair.conversation
         var ids: [String: String] = [:]
@@ -118,7 +110,7 @@ import Testing
         await ben.setMarkedUnread(true, conversationID: chat)
         let row = try await NoticeRow(pair), two = try #require(ids["two"])
         if offline {
-            // The reply is stored and does not leave: what it answers is read all the same.
+            // The reply is stored and does not leave.
             await pair.server.hold("/v1/bundles", of: "ben")
             let sent = Task { await row.reply("yes", to: two) }
             try await eventually("read before it leaves") { await unread(pair.ben, chat) == 1 }
@@ -133,32 +125,29 @@ import Testing
             let one = await pair.ana.item("one", in: chat)?.delivery, two = await pair.ana.item("two", in: chat)?.delivery
             return one == .read && two == .read
         }
-        // Nothing must happen: a pause.
         try await settle()
         #expect(await unread(pair.ben, chat) == 1, "the message after it was read too")
         #expect(await pair.ana.item("three", in: chat)?.delivery == .delivered)
         #expect(await pair.ben.probe.conversations.first { $0.id == chat }?.isMarkedUnread == true)
-        // The server hears the same place; after a reply that took its time, on the next connect.
+        // After a reply that took its time, on the next connect.
         let place = try await row.seq("two")
         #expect(try await row.positions().read == place)
         if !offline { #expect(try await row.positions().told == place) }
 
-        // The newest answered: nothing waits, and the mark goes.
         let four = await pair.ana.send("four", in: chat)
         try await eventually("four came") { await unread(pair.ben, chat) == 2 }
         await row.reply("and yes", to: four)
         try await eventually("all read") { await unread(pair.ben, chat) == 0 }
         try await eventually("the mark is gone") { await pair.ben.probe.conversations.first { $0.id == chat }?.isMarkedUnread == false }
         try await eventually("Ana sees it") { await pair.ana.item("four", in: chat)?.delivery == .read }
-        // An older notification answered later moves nothing back.
         await row.reply("again", to: two)
         #expect(await unread(pair.ben, chat) == 0)
         #expect(try await row.positions().read == (try await row.seq("four")))
         await pair.stop()
     }
 
-    /// Nothing a sender puts in a notification makes unseen messages count as read: the place it
-    /// says is never used, and its message must be here, in this chat and from that sender.
+    /// The place the notification says is never used, and its message must be here, in this chat
+    /// and from that sender.
     @MainActor @Test func aReplyNeverReadsMoreThanItsMessage() async throws {
         let pair = try await Pair.make(), chat = pair.conversation, benID = await pair.ben.accountID
         let group = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [benID])
@@ -178,7 +167,8 @@ import Testing
             #expect(try await row.positions().read == before, "\(why): the place moved")
             #expect(await pair.ana.item("three", in: chat)?.delivery == .delivered, "\(why): Ana was told")
         }
-        // No message named (a row rebuilt from the sender's own words): inside the chat, at its end and past it.
+        // No message named (a row rebuilt from the sender's own words): inside the chat, at its end
+        // and past it.
         for place in [one, three, 1_000_000, 0] {
             await row.reply("r\(place)", to: nil, place: place)
             try await nothing("place \(place)")
@@ -189,7 +179,6 @@ import Testing
         try await nothing("another sender's message")
         await row.reply("not here", to: Identifiers.makeClientID(nowMs: 1).uuidString, place: three)
         try await nothing("a message this phone does not have")
-        // Its own message, with a false place beside it: up to the message, and what comes next counts.
         for place in [three, 1_000_000] {
             await row.reply("mine \(place)", to: first, place: place)
             try await settle()
@@ -201,15 +190,13 @@ import Testing
         await pair.stop()
     }
 
-    /// A newer message has its notification while this phone does not have it yet: a reply to the
-    /// one before, in the background, takes no row of the chat away, then or once Plain is back.
+    /// The newer message has a notification while this phone does not have it yet.
     @MainActor @Test func aReplyLeavesANewerMessagesNotification() async throws {
         let pair = try await Pair.make(), ben = pair.ben.engine, chat = pair.conversation
         let row = try await NoticeRow(pair), service = row.service
         var cleared: [String] = []
         row.delegate.clearRows = { cleared += $0 }
         func shown() -> Int? { service.conversations.first { $0.id == chat }?.unreadCount }
-        /// As the app does on every change of what it follows.
         func follow(_ what: String, _ done: @escaping @MainActor () -> Bool) async throws {
             try await eventually(what) {
                 await MainActor.run {
@@ -231,14 +218,12 @@ import Testing
         await ben.setActive(true)
         try await follow("two is unread") { service.connection == .connected && shown() == 1 }
         #expect(cleared.isEmpty, "it went as Plain came back")
-        // Read now, all of it goes.
         await ben.markRead(conversationID: chat)
         try await follow("read") { shown() == 0 }
         #expect(cleared == [chat])
         await pair.stop()
     }
 
-    /// Ben's notification rows of the pair's chat, answered as the system hands them over.
     @MainActor private struct NoticeRow {
         let pair: Pair
         let store: SessionStore

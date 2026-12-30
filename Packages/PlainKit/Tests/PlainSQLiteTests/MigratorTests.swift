@@ -3,7 +3,6 @@ import PlainSQLite
 import Synchronization
 import Testing
 
-/// The migrator writes GRDB's `grdb_migrations` format with GRDB's statements.
 @Suite struct MigratorTests {
     var migrator: Migrator {
         var migrator = Migrator()
@@ -49,7 +48,7 @@ import Testing
         #expect(all == ["v1", "future"])
     }
 
-    /// GRDB 7.12's exact statement sequence for one migration, foreign keys on (the default).
+    /// With foreign keys on (the default).
     @Test func statementSequenceMatchesGRDB() throws {
         let database = try TestDatabase(.memory)
         let statements = Mutex<[String]>([])

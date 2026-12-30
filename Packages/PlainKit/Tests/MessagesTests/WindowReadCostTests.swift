@@ -5,11 +5,10 @@ import PlainSQLite
 import MessagesCore
 import Testing
 
-/// What reading a conversation's window costs as it grows (chat-send-scroll lane): the store
-/// re-reads the whole window for every change (`MessagesThread.load`), and an earlier page grows
-/// it by 60. A conversation of 3,000 stored messages read at 60, 600 and 3,000, the median of five
-/// in milliseconds, printed as `COST` lines. Also the thread's compare of two equal windows, the
-/// main thread's share of a read. Debug builds: the numbers compare runs.
+/// What reading a conversation's window costs as it grows: the store re-reads the whole window for
+/// every change (`MessagesThread.load`), and an earlier page grows it by 60. The median of five in
+/// milliseconds, printed as `COST` lines, with the thread's compare of two equal windows (the main
+/// thread's share of a read). Debug builds: the numbers compare runs.
 @Suite(.serialized) struct WindowReadCostTests {
     private struct Missing: Error {}
 
@@ -57,7 +56,7 @@ import Testing
                 let page = await pair.ana.engine.messages(conversationID: conversation, limit: count)
                 read.append(Self.milliseconds(ContinuousClock.now - start))
                 #expect(page.items.count >= count)
-                // Two reads' windows, equal and apart in memory, as the thread compares them.
+                // Equal and apart in memory, as the thread compares them.
                 let again = await pair.ana.engine.messages(conversationID: conversation, limit: count).items
                 let compared = ContinuousClock.now
                 let same = page.items == again

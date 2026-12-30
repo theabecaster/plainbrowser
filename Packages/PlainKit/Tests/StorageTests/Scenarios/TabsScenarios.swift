@@ -3,7 +3,6 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// Fixed tab sessions for the tab scenarios.
 struct TabFixtures {
     let i: ScenarioInputs
     let window = Fixed.id(0x100), window2 = Fixed.id(0x101)
@@ -17,8 +16,7 @@ struct TabFixtures {
             lastActiveAt: i.date(Fixed.date(Double(n) + active)), thumbnail: thumbnail)
     }
 
-    /// The result of `loadTabSession`, with `tabs` sorted by id: the type says they are in no
-    /// particular order, and their row order follows Dictionary iteration when written.
+    /// `tabs` sorted by id: their row order follows Dictionary iteration when written.
     static func stable(_ session: TabSession) -> TabSession {
         var copy = session
         copy.tabs.sort { $0.id.uuidString < $1.id.uuidString }
@@ -26,7 +24,6 @@ struct TabFixtures {
     }
 }
 
-/// Open tabs, windows, splits, profiles and the archive through `TabSessionWriter`.
 struct TabsScenarios {
     func tabs() async throws {
         let run = try ScenarioRun("Tabs")
@@ -100,7 +97,7 @@ struct TabsScenarios {
             return (try await db.tabStates.read(for: t1.id), try await db.tabStates.read(for: Fixed.id(0x999)))
         }
         // Two tabs leave at once: the delete binds its ids in Set order, so the unordered step
-        // sorts the IN list's literals (SQLGate.sortingINLists); count and values still compare.
+        // sorts the IN list's literals.
         var last = third
         last.tabs.removeAll { $0.id == t3.id || $0.id == t2.id }
         last.windows[0].tabIDs.removeAll { $0 == t3.id || $0 == t2.id }
@@ -113,7 +110,6 @@ struct TabsScenarios {
         try run.finish()
     }
 
-    /// The recently closed stack: pushes, drops from the bottom and the top, and a rewrite.
     func closedTabs() async throws {
         let run = try ScenarioRun("ClosedTabs")
         let db = run.database, i = run.inputs, f = TabFixtures(i: run.inputs)
@@ -140,7 +136,7 @@ struct TabsScenarios {
         try await run.step("drop b3 (reopen top)") { await save(TabSession(windows: [window], tabs: [open], recentlyClosed: [b2])) }
         try await run.step("rewrite: b3 under b2") { await save(TabSession(windows: [window], tabs: [open], recentlyClosed: [b3, b2])) }
         try await run.step("loadTabSession() after rewrite") { TabFixtures.stable(try await db.loadTabSession()) }
-        // Both batches leave at once: deleted in Set order, so the step sorts the IN list.
+        // Deleted in Set order, so the step sorts the IN list.
         try await run.step("clear stack (b3 and b2)", ordered: false) { await save(TabSession(windows: [window], tabs: [open], recentlyClosed: [])) }
         try run.finish()
     }

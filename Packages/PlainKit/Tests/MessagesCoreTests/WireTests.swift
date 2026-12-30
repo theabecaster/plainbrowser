@@ -2,22 +2,19 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// Every JSON fixture of wire §16 except the protocol vectors.
+/// Every JSON fixture of wire §16 except those other tests check.
 let wireFixtureNames: [String] = {
     let all = (try? FileManager.default.contentsOfDirectory(atPath: Fixtures.directory.path)) ?? []
-    // `ai-reports.json` (the summary Report route) is read by BrowserCoreTests and the Go server.
-    // Site Comments' fixtures (`comment-*`) share the folder with the Go server's tests; they are
-    // not Messages wire models and SiteCommentsClientTests checks them. Decrypted bodies
-    // (`body-*`) are no wire models either: BodyFixtureTests parses them. `accept-proof.json` is
-    // vectors with keys, like the protocol vectors: AcceptStatementTests checks it.
+    // Not wire models: `ai-reports.json` (BrowserCoreTests), Site Comments' `comment-*`
+    // (SiteCommentsClientTests), decrypted `body-*` (BodyFixtureTests), and `accept-proof.json`
+    // (AcceptStatementTests).
     let others: Set = ["protocol-vectors.json", "ai-reports.json", "accept-proof.json"]
     return all.filter { $0.hasSuffix(".json") && !others.contains($0) && !$0.hasPrefix("comment-") && !$0.hasPrefix("body-") }.sorted()
 }()
 
-/// Milestone 4: the wire models (wire §3 to §14) against every fixture of wire §16: decode under
-/// §3's rules, re-encode with the same members, and check the real hashes and signatures they carry.
+/// The wire models (wire §3 to §14) against every fixture of wire §16: decode, re-encode with the
+/// same members, and check the real hashes and signatures they carry.
 @Suite struct WireTests {
-    /// Every JSON fixture except the protocol vectors, and the model it decodes as.
     static func model(for name: String) -> (any Wire.Model.Type)? {
         switch name {
         case "ack-request.json": return Wire.AckRequest.self
@@ -51,7 +48,7 @@ let wireFixtureNames: [String] = {
         try Wire.decode(type, from: try Fixtures.data(name))
     }
 
-    /// Decode, re-encode, and compare the members with the fixture's (notes dropped).
+    /// The fixtures' notes are dropped.
     private func roundTrip<T: Wire.Model>(_ type: T.Type, _ name: String) throws {
         let data = try Fixtures.data(name)
         let value = try Wire.decode(type, from: data)
@@ -318,7 +315,6 @@ let wireFixtureNames: [String] = {
         #expect(throws: (any Error).self) { try Wire.decode(Wire.RetiredPrekey.self, from: Data(padded.utf8)) }
         let std = #"{"prekey_id":"50J5CHcUHL9BatQAsI+WUA","watermark":1}"#
         #expect(throws: (any Error).self) { try Wire.decode(Wire.RetiredPrekey.self, from: Data(std.utf8)) }
-        // A wrong length decodes but fails where the length matters.
         let r = try Wire.decode(Wire.RetiredPrekey.self, from: Data(#"{"prekey_id":"AAAA","watermark":1}"#.utf8))
         #expect(throws: CanonicalError.badLength) { try r.prekeyID.id16() }
         // Attachment `sha256` is standard base64 with padding, and nothing else.
@@ -338,7 +334,6 @@ let wireFixtureNames: [String] = {
         #expect(r.bundleSeq == nil)
         #expect(try StrictJSON.parse(try Wire.encode(r)).member("bundle_seq") == .null)
         #expect(try StrictJSON.parse(try Wire.encode(Wire.MuteRequest(until: nil))).member("until") == .null)
-        // A member the spec always sends may be null but not absent.
         #expect(throws: (any Error).self) {
             try Wire.decode(Wire.CommitResponse.self, from: Data(#"{"seq":1,"membership_version":2,"duplicate":false}"#.utf8))
         }
@@ -350,7 +345,6 @@ let wireFixtureNames: [String] = {
         let actTok = String(repeating: "cd", count: 32)
         let tag = "acctTag_0123456789abcd"
 
-        // Absent: neither activity_token nor activity_tag is encoded, and both decode as nil.
         let absent = Wire.PushRegistration(token: pushTok, environment: .production, pushSecret: secret, filtering: false)
         let absentData = try Wire.encode(absent)
         let absentJSON = try StrictJSON.parse(absentData)
@@ -361,7 +355,6 @@ let wireFixtureNames: [String] = {
         #expect(absentDecoded.activityToken == nil)
         #expect(absentDecoded.activityTag == nil)
 
-        // Null (.clear): both encode as explicit JSON null and decode back as .clear.
         let cleared = Wire.PushRegistration(
             token: pushTok, environment: .sandbox, pushSecret: secret, filtering: false,
             activityToken: .clear, activityTag: .clear
@@ -375,7 +368,6 @@ let wireFixtureNames: [String] = {
         #expect(clearedDecoded.activityToken == .clear)
         #expect(clearedDecoded.activityTag == .clear)
 
-        // Set (.set): both encode as strings and round-trip identically.
         let set = Wire.PushRegistration(
             token: pushTok, environment: .production, pushSecret: secret, filtering: true,
             activityToken: .set(actTok), activityTag: .set(tag)

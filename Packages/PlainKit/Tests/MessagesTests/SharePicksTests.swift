@@ -2,8 +2,6 @@ import Foundation
 @testable import Messages
 import Testing
 
-/// Who a share goes to (Send in Plain's grid and the Share extension's): picks in tap order,
-/// kept while a search hides them, and Send's words.
 @Suite struct SharePicksTests {
     private struct Item: Identifiable, Equatable {
         let id: Int
@@ -24,7 +22,6 @@ import Testing
         let all = [Item(id: 1, title: "Ana"), Item(id: 2, title: "Leo"), Item(id: 3, title: "Mia")]
         var picks = SharePicks<Int>()
         picks.toggle(2)
-        // A search shows only Mia; Leo stays picked and still goes.
         let shown = all.filter { $0.title == "Mia" }
         picks.toggle(shown[0].id)
         #expect(picks.picked(in: all).map(\.title) == ["Leo", "Mia"])

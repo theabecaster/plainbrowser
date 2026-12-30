@@ -2,8 +2,8 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// Strictness rules: the JSON rules of protocol §9 and wire §3, body member tables, and the layout
-/// rules a canonical parser must refuse.
+/// The JSON rules of protocol §9 and wire §3, body member tables, and the layout rules a canonical
+/// parser must refuse.
 @Suite struct StrictRulesTests {
     private func json(_ s: String) throws -> JSONValue { try StrictJSON.parse(Data(s.utf8)) }
 
@@ -37,7 +37,7 @@ import Testing
         func validate(_ s: String, allowRelevanceScore: Bool = false) throws {
             try StrictJSON.validate(Data(s.utf8), allowRelevanceScore: allowRelevanceScore)
         }
-        // Valid objects, arrays, escapes, Unicode, max int, many keys (> 12 triggers Set promotion).
+        // Many keys (over 12) switch the parser to a Set.
         try validate(#"{"a":1,"b":[true,false,null,"x","😀","\ud83d\ude00","é"]}"#)
         try validate(#"{"é":1,"e\u0301":2}"#)
         try validate("9007199254740991")
@@ -45,7 +45,6 @@ import Testing
         try validate(manyKeys)
         let dupAfterMany = "{" + (0..<15).map { #""k\#($0)":\#($0)"# }.joined(separator: ",") + #","k0":99}"#
         #expect(throws: JSONError.duplicateMember) { try validate(dupAfterMany) }
-        // Duplicate keys including escaped forms and empty keys.
         #expect(throws: JSONError.duplicateMember) { try validate(#"{"a":1,"a":2}"#) }
         #expect(throws: JSONError.duplicateMember) { try validate(#"{"a":1,"\u0061":2}"#) }
         #expect(throws: JSONError.duplicateMember) { try validate(#"{"":1,"":2}"#) }
@@ -57,12 +56,10 @@ import Testing
         #expect(throws: JSONError.invalidUTF8) { try validate(#""\udc00\ud800""#) }
         #expect(throws: JSONError.invalidUTF8) { try validate(#""\uffff""#) }
         #expect(throws: JSONError.invalidUTF8) { try StrictJSON.validate(Data([0x22, 0xEF, 0xB7, 0x90, 0x22])) }
-        // Syntax and depth errors.
         for bad in ["", "{", "[1,]", "{\"a\":1,}", "01", "1.", "+1", "\"a\nb\"", "nul", "{} x", "\u{FEFF}{}", "'a'", "\"\\x\""] {
             #expect(throws: JSONError.syntax) { try validate(bad) }
         }
         #expect(throws: JSONError.tooDeep) { try validate(String(repeating: "[", count: 40) + String(repeating: "]", count: 40)) }
-        // Number range rules and aps.relevance-score.
         for badNum in ["9007199254740992", "-1", "1.5", "1e2", "-0"] {
             #expect(throws: DecodingError.self) { try validate(badNum) }
         }
@@ -76,7 +73,7 @@ import Testing
         #expect(throws: DecodingError.self) { try validate(#"{"aps":{"relevance-score":-0.1}}"#, allowRelevanceScore: true) }
         #expect(throws: DecodingError.self) { try validate(#"{"aps":{"relevance-score":[0.5]}}"#, allowRelevanceScore: true) }
         #expect(throws: DecodingError.self) { try validate(#"{"other":{"relevance-score":0.5}}"#, allowRelevanceScore: true) }
-        // JSONError takes precedence over number range error (matching StrictJSON.parse + checkNumbers).
+        // JSONError wins over a number range error, as in StrictJSON.parse + checkNumbers.
         #expect(throws: JSONError.duplicateMember) { try validate(#"{"a":1.5,"a":2}"#, allowRelevanceScore: true) }
         #expect(throws: JSONError.syntax) { try validate(#"{"a":1.5,}"#, allowRelevanceScore: true) }
     }
@@ -85,7 +82,6 @@ import Testing
         func parse(_ s: String) -> Body? { try? Body.parse(Data(s.utf8)) }
         let uuid = "01a23e59-d788-77ed-85e7-19a7d552df44"
         #expect(parse(#"{"t":"text","text":"hi","extra":{"x":[1]}}"#) == .text(text: "hi", mentions: []))
-        // Missing or mistyped required members, an empty text, too many scalars, a duplicate name.
         for bad in [
             #"{"t":"text"}"#, #"{"t":"text","text":7}"#, #"{"t":"text","text":""}"#, #"{"text":"x"}"#, #"["t"]"#,
             #"{"t":"text","text":"a","text":"b"}"#, #"{"t":"text","text":"x","mentions":["\#(uuid.uppercased())"]}"#,
@@ -113,7 +109,7 @@ import Testing
             == .reaction(target: ID16(uuidString: uuid)!, targetAuthor: ID16(uuidString: uuid)!, emoji: "👍🏽", remove: true))
         #expect(parse(#"{"t":"sync","op":"delete_conversation","conversation_id":"\#(uuid)","through_seq":9}"#)
             == .sync(.deleteConversation(conversation: ID16(uuidString: uuid)!, throughSeq: 9)))
-        // Review r28: a delete's own id, when the sender has one.
+        // A delete's own id, when the sender has one.
         #expect(parse(#"{"t":"sync","op":"delete_conversation","conversation_id":"\#(uuid)","through_seq":9,"delete_id":"\#(uuid)"}"#)
             == .sync(.deleteConversation(conversation: ID16(uuidString: uuid)!, throughSeq: 9, deleteID: ID16(uuidString: uuid)!)))
         // Attachment refs: a video needs its duration; the thumb is bounded.
@@ -187,7 +183,6 @@ import Testing
         let bad = #"{"t":"unsend","target":"01a23e59-d788-77ed-85e7-19a7d552df44","target_seq":41,"previous":7}"#
         #expect(try pair.roundTrip(bad, class: .control, notify: .retract, retract: 40, context: FakeContext()) == .failed(.malformed))
         #expect(try pair.roundTrip(bad, class: .control, notify: .retract, retract: 41, context: FakeContext()) == .unverified)
-        // An empty trailing chunk is never sealed.
         #expect(throws: AttachmentError.badLength) { _ = try AttachmentCipher.sealChunk(Data(), index: 1, final: true, key: Crypto.random32()) }
         _ = AttachmentCipher.framing(objectLength: .max)
         #expect(AttachmentCipher.chunkCount(plaintextLength: .max) > 0)

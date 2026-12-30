@@ -2,8 +2,8 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// The accept statement (protocol §10A) against docs/messages-fixtures/accept-proof.json, the
-/// file the server's tests read too.
+/// The accept statement (protocol §10A) against docs/messages-fixtures/accept-proof.json, the file
+/// the server's tests read too.
 struct AcceptStatementTests {
     let f = try! Fixtures.json("accept-proof.json")
 
@@ -28,8 +28,7 @@ struct AcceptStatementTests {
         #expect(signed.statement.requestHash == create.commitHash)
         #expect(signed.statement.issuedAt == f["accept", "issued_at"].num)
         #expect(holds(ap, sig))
-        // The fixture's seed is the key that signed it, and a statement signed here holds too
-        // (CryptoKit's signatures are randomized, so the bytes differ).
+        // CryptoKit's signatures are randomized, so the bytes differ from the fixture's.
         let device = try DeviceKey(seed: f["acceptor", "device_seed"].hex)
         #expect(device.publicKey == key)
         let again = try SignedAccept(signing: signed.statement, with: device)
@@ -59,17 +58,15 @@ struct AcceptStatementTests {
         }
     }
 
-    /// Too late is refused too: more than 10 minutes ahead of the checker's clock.
     @Test func aStatementFromTheFutureFails() throws {
         let signed = try SignedAccept(ap: f["accept", "ap"].hex, sig: f["accept", "sig"].hex)
         #expect(!signed.answers(create, own: requester, peer: acceptor, nowMs: f["accept", "issued_at"].num - 600_001))
         #expect(signed.answers(create, own: requester, peer: acceptor, nowMs: f["accept", "issued_at"].num - 600_000))
-        // Not for the acceptor's own use, nor for a third account.
         #expect(!signed.answers(create, own: acceptor, peer: requester, nowMs: f["now_ms"].num))
         #expect(!signed.answers(create, own: requester, peer: ID16.random(), nowMs: f["now_ms"].num))
     }
 
-    /// A row or a member with a `proof` that does not read is `unreadable`, never "no proof".
+    /// Such a row is `unreadable`, never "no proof".
     @Test func aProofThatDoesNotReadIsNotAbsent() throws {
         let c = "00000000-0000-4000-8000-000000000001", a = "00000000-0000-4000-8000-000000000002"
         func row(_ proof: String) throws -> Wire.RequestAcceptedRow {

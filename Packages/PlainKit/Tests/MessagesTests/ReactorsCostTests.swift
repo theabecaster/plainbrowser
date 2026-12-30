@@ -5,9 +5,8 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// What the reactions' card waits for (reaction-who): the read of one message's people, in a chat
-/// of normal size (60 messages) and in a long one (3000). It finds the message by its index, so a
-/// longer history costs nothing more.
+/// The read of one message's people, in a chat of normal size (60 messages) and a long one (3000).
+/// It finds the message by its index, so a longer history costs nothing more.
 @Suite(.serialized) struct ReactorsCostTests {
     private struct Missing: Error {}
 
@@ -44,7 +43,6 @@ import Testing
                             StoredMessageKind.text.rawValue, StoredMessageState.received.rawValue, "Saturday at the trailhead?",
                         ]
                     )
-                    // Every tenth message has reactions, one from each person.
                     if index % 10 == 0 {
                         let message = db.lastInsertedRowID
                         for (n, reactor) in authors.enumerated() {
@@ -69,7 +67,7 @@ import Testing
             }
             let sorted = times.sorted()
             print("COST reactors.read n=\(total) ms=\(String(format: "%.2f", sorted[sorted.count / 2]))")
-            // A card waits for this read: far under a frame's worth on any Mac.
+            // Far under a frame's worth on any Mac.
             #expect(sorted[sorted.count / 2] < 16)
         }
         await pair.stop()

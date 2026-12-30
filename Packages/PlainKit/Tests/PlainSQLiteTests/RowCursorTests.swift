@@ -3,7 +3,6 @@ import PlainSQLite
 import SQLite3
 import Testing
 
-/// Rows (borrowed and owned), cursors and statement lifetimes.
 @Suite struct RowCursorTests {
     let database: TestDatabase
 
@@ -65,7 +64,7 @@ import Testing
         #expect(rows[2] == [.integer(3), .text("c"), .real(2.5)])
     }
 
-    /// Every way a use ends leaves the statement reset (`sqlite3_stmt_busy` is 0).
+    /// `sqlite3_stmt_busy` is 0.
     @Test func statementsAreResetWhenTheirUseEnds() async throws {
         let busy = try await database.writer.read { db in
             let sql = "SELECT id FROM t ORDER BY id"
@@ -73,16 +72,13 @@ import Testing
             func isBusy() -> Bool { sqlite3_stmt_busy(statement.sqliteStatement) != 0 }
             var states: [Bool] = []
 
-            // fetchOne on a multi-row result.
             _ = try Int.fetchOne(statement)
             states.append(isBusy())
 
-            // A cursor run to the end.
             let cursor = try Row.fetchCursor(statement)
             while try cursor.next() != nil {}
             states.append(isBusy())
 
-            // A cursor abandoned mid-way, then released.
             do {
                 let partial = try Row.fetchCursor(statement)
                 _ = try partial.next()
@@ -90,7 +86,6 @@ import Testing
             }
             states.append(isBusy())
 
-            // fetchAll, then explicit reset twice (idempotent).
             _ = try Int.fetchAll(statement)
             statement.reset()
             statement.reset()

@@ -44,7 +44,6 @@ import Testing
         #expect(candidates.favorites.first?.frecency != nil)
         #expect(candidates.history.isEmpty)
 
-        // One letter matches the start of the address only, never title words.
         #expect(try await database.addressBarCandidates(for: "m").favorites.isEmpty)
         #expect(try await database.addressBarCandidates(for: "N").favorites.map(\.url.host) == ["news.example"])
 
@@ -95,8 +94,7 @@ import Testing
         #expect(try await database.settings() == settings)
     }
 
-    /// No page appearance until the user chooses one, upgraders too; a choice comes back, and
-    /// saving none clears it again.
+    /// For upgraders too.
     @Test func pageAppearanceStartsUnchosenAndIsRemembered() async throws {
         let database = try AppDatabase.inMemory()
         #expect(try await database.settings().pageAppearance == nil)

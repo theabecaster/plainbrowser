@@ -4,8 +4,6 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// Saved packages (docs/research/tracking-codes.md §8.1): one row per key, the order of the list,
-/// received and back, renaming, removing and the 30-day pruning.
 @Suite struct PackagesStoreTests {
     @Test func savingIsOneRowPerKeyAndSavingAgainRenames() async throws {
         let database = try AppDatabase.inMemory()
@@ -18,7 +16,6 @@ import Testing
         #expect(again.name == "Boots")
         #expect(again.code == "1Z 999 AA1 01 2345 6784", "the first written form stays")
         #expect(try await database.packages().count == 1)
-        // An empty name falls back to the carrier.
         let unnamed = try await database.savePackage(key: "RB123456785US", code: "RB123456785US", carrier: .usps, name: "  ")
         #expect(unnamed.name == "USPS")
     }

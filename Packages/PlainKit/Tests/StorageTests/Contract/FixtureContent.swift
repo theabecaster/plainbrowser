@@ -3,10 +3,8 @@ import Foundation
 import PlainSQLite
 @testable import Storage
 
-/// What the current-schema fixture holds, written through `AppDatabase` so every value is
-/// encoded as production encodes it: every table, with edge values (odd and sub-millisecond
-/// times, far dates, nils, empty strings and Data, unicode and emoji, URLs with fragments, user
-/// info, percent escapes and IDN).
+/// What the current-schema fixture holds, written through `AppDatabase` so every value is encoded
+/// as production encodes it: every table, with edge values.
 enum FixtureContent {
     static let urls = [
         "https://www.a.example/path#frag", "https://user:pw@b.example:8443/x?y=1&z=%20",
@@ -18,7 +16,6 @@ enum FixtureContent {
     static func write(into db: AppDatabase) async throws {
         try await db.startSyncTracking(account: "fixture-account", now: date(0))
         _ = try await db.syncDeviceID()
-        // History: odd and sub-millisecond times, a far past and a far future visit, typed and link.
         var changes: [HistoryChange] = []
         for (n, url) in urls.enumerated() {
             changes.append(.visit(HistoryVisit(url: url, title: n == 0 ? "Été 🌞 «quote» 'x'" : (n == 1 ? "" : nil),
@@ -31,12 +28,10 @@ enum FixtureContent {
         changes.append(.trackers(["tracker.example"], site: "a.example", at: date(3_000)))
         try await db.apply(changes)
         _ = try await db.importHistory([ImportedPage(url: URL(string: "https://imported.example/")!, title: "Imported", date: date(4_000), count: 12)])
-        // Favorites, the reading list (with an empty copy and a real one).
         for (n, url) in urls.prefix(3).enumerated() { try await db.addFavorite(url: url, title: n == 1 ? nil : "Fav \(n) ✦") }
         try await db.saveForLater(SavedPage(url: urls[0], title: "Read", siteName: "", excerpt: "Ex", copy: Data(#"{"a":1}"#.utf8), copyLength: 7), at: date(5_000))
         try await db.saveForLater(SavedPage(url: urls[3], title: nil, copy: Data()), at: date(5_001.0015))
         if let id = try await db.readingListItem(for: urls[3])?.id { try await db.setReadingListItemRead(id: id, at: date(5_002)) }
-        // Tabs: two windows with a split, a pinned tab, a closed split batch, an archived tab and profiles.
         let id = { (n: Int) in UUID(uuidString: String(format: "00000000-0000-4000-8000-%012X", n))! }
         let work = id(0x200)
         var tabs: [TabEntry] = []
@@ -64,7 +59,6 @@ enum FixtureContent {
             profiles: [Profile(id: Profile.defaultID, name: "Personal"), Profile(id: work, name: "Wörk 💼")])))
         db.tabSession.enqueue(.archive([TabEntry(id: id(6), url: urls[2], title: "Archived recipes", createdAt: date(6))], at: date(7_000)))
         await db.tabSession.flush()
-        // Per-site choices, downloads, favicons (one with empty data), settings.
         try await db.setSitePermissions(true, ["camera", "microphone"], forSite: "a.example")
         try await db.setSiteContentMode("desktop", forSite: "a.example")
         try await db.setSitePageZoom(1.0 / 3.0, forSite: "a.example")
@@ -80,7 +74,6 @@ enum FixtureContent {
         settings.searchEngine = try SearchEngine.custom(name: "Mine", template: "https://s.example/?q=%s")
         settings.pageAppearance = .light
         try await db.saveSettings(settings)
-        // Sync: a record with system fields, a remote history delete, another device, state.
         _ = try await db.syncRecordName(for: SyncEntity(.favorite, urls[0].absoluteString), proposed: "rec-fav")
         try await db.saveSyncSystemFields(Data([0xCA, 0xFE, 0x00]), recordName: "rec-fav", hash: "h", modifiedAt: date(10_000))
         try await db.applySyncRecord(recordName: "rec-clear", payload: .historyClear(SyncedHistoryClear(
@@ -92,8 +85,7 @@ enum FixtureContent {
         await db.historyRecorder.flush()
     }
 
-    /// `count` history pages with a visit each, in raw SQL (v1 to v11 columns), for v12's
-    /// background branch. Short rows keep the file small.
+    /// In raw SQL (v1 to v11 columns), for v12's background branch. Short rows keep the file small.
     static func seedPlaces(_ count: Int, in db: Database) throws {
         let visit = try db.makeStatement(sql: "INSERT INTO historyVisit (url, title, visitedAt, kind) VALUES (?, ?, ?, 0)")
         let place = try db.makeStatement(sql: """

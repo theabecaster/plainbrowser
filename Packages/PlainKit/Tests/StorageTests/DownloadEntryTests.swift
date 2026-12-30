@@ -3,7 +3,6 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// The kept Downloads list: rows round-trip, oldest first; deleting by id and clearing.
 @Suite struct DownloadEntryTests {
     @Test func rowsRoundTripOldestFirstAndGo() async throws {
         let database = try AppDatabase.inMemory()
@@ -15,7 +14,6 @@ import Testing
         let second = DownloadEntry(id: UUID(), fileName: "a b 2.zip", sourceURL: nil, bytes: 4096, finishedAt: now)
         try await database.saveDownload(second)
         try await database.saveDownload(first)
-        // Saving again replaces, never duplicates.
         try await database.saveDownload(first)
         #expect(try await database.downloadEntries() == [first, second])
 
@@ -26,7 +24,7 @@ import Testing
         #expect(try await database.downloadEntries().isEmpty)
     }
 
-    /// D1: a row keeps its file's number, every bit of it (SQLite's integer is signed).
+    /// Every bit of it: SQLite's integer is signed.
     @Test func theFileNumberRoundTrips() async throws {
         let database = try AppDatabase.inMemory()
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -40,9 +38,7 @@ import Testing
         #expect(read.map(\.fileNumber) == [42, .max, nil])
     }
 
-    /// D1: `v19.downloadFileNumber` on a store an earlier build kept rows in. The rows stay as
-    /// they were, with no number (unknown identity), and running the migrator again changes
-    /// nothing.
+    /// `v19.downloadFileNumber`: a kept row has no number (unknown identity).
     @Test func anUpgradedStoreKeepsItsRowsWithNoNumber() async throws {
         let migration = try SteppedMigration(upTo: "v18.syncExcludedRelease")
         try await migration.writer.write { db in

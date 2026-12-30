@@ -19,12 +19,10 @@ import Testing
         try await database.saveForLater(page("b", "Beta"), at: now)
         #expect(try await database.readingList().map(\.title) == ["Beta", "Alpha"])
         try await database.setReadingListItemRead(id: first.id!, at: now)
-        // Read pages follow the unread ones.
         #expect(try await database.readingList().map(\.title) == ["Beta", "Alpha"])
         #expect(try await database.readingList().map(\.isRead) == [false, true])
         #expect(try await database.hasUnreadReadingList())
 
-        // Saved again: unread, on top, same row.
         let again = try await database.saveForLater(page("a", "Alpha 2"), at: now.addingTimeInterval(60))
         #expect(again.id == first.id)
         #expect(try await database.readingList().map(\.title) == ["Alpha 2", "Beta"])
@@ -44,7 +42,6 @@ import Testing
         }
         #expect((stored ?? .max) < article.utf8.count / 4, "the copy is stored compressed")
 
-        // Saved again as a link only (no article this time): the copy stays.
         try await database.saveForLater(page("a", "Alpha"))
         #expect(try await database.savedCopy(for: url) == Data(article.utf8))
 
@@ -91,7 +88,6 @@ import Testing
 
     @Test func unreadSavedPagesRankRightAfterFavoritesInTheAddressBar() async throws {
         let database = try AppDatabase.inMemory()
-        // A page visited often, and a saved page never visited.
         var changes: [HistoryChange] = []
         for _ in 0..<10 {
             changes.append(.visit(HistoryVisit(url: URL(string: "https://ocean.example/tides-often")!, title: "Tides Often", visitedAt: Date())))
@@ -113,8 +109,6 @@ import Testing
     }
 
     @Test func migrationAddsTheReadingListToAnExistingDatabase() throws {
-        // A database as v0.1 left it (every migration before the reading list), with a favorite
-        // and a visit in it.
         let queue = try InMemoryDatabase()
         try AppDatabase.migrator.migrate(queue, upTo: "v8.cookieBannersOff")
         try queue.bootstrapWrite { db in

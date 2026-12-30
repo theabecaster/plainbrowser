@@ -7,9 +7,8 @@ import PlainShared
 import PlainSQLite
 import Testing
 
-/// L2 step D1 tests: `m19.countdown-effects` migration & backfill, local-state + card persistence
-/// & account scoping, `CountdownAccountEffectsStore`, `ServerTime` + `SystemCountdownClock`,
-/// `SystemCountdownRecordStore` + backward-compatible `CountdownActivityRecord`, and
+/// How the countdown effects are stored: the `m19.countdown-effects` and `countdown-journal`
+/// migrations, the local, account, record and journal stores, `ServerTime`, and
 /// `EngineCountdownFacts`.
 @Suite(.serialized, .timeLimit(.minutes(1))) struct CountdownEffectsStorageTests {
     // MARK: 1. m18 -> m19 Migration & Backfill
@@ -45,15 +44,15 @@ import Testing
                     """,
                 arguments: [msgRow, convRow, authorAccount.uuidString, clientID.bytes]
             )
-            // Fired row: rem_state should backfill to 4 (consumed) without rem_fire_ms.
+            // Fired: consumed (4), with no `rem_fire_ms`.
             try db.execute(
                 sql: "INSERT INTO countdown_local (key, scheduled_for, fired, dismissed, suppressed) VALUES ('k_fired', 1111000, 1, 0, 1)"
             )
-            // Scheduled unfired row: rem_state should backfill to 2 (armed) with rem_fire_ms = scheduled_for.
+            // Scheduled and not fired: armed (2), `rem_fire_ms` from `scheduled_for`.
             try db.execute(
                 sql: "INSERT INTO countdown_local (key, scheduled_for, fired, dismissed, suppressed) VALUES ('k_sched', 2222000, 0, 0, 0)"
             )
-            // Idle row: rem_state stays 0 (none) and rem_fire_ms stays NULL.
+            // Idle: none (0).
             try db.execute(
                 sql: "INSERT INTO countdown_local (key, scheduled_for, fired, dismissed, suppressed) VALUES ('k_idle', NULL, 0, 1, 0)"
             )
@@ -88,7 +87,6 @@ import Testing
         let idle = try #require(idleRow)
         #expect(idle.remState == 0 && idle.remFireMs == nil)
 
-        // Backfilled countdown_known preserves existing countdowns with created_at for 13.4#8left.
         let knownCreatedAt = try db.bootstrapRead { db in
             try Int64.fetchOne(
                 db,
@@ -98,7 +96,6 @@ import Testing
         }
         #expect(knownCreatedAt == 1_000)
 
-        // Schema of migrated m18 -> m19 store matches a fresh m19 store byte-for-byte.
         struct SchemaEntry: Equatable, Sendable {
             let type: String
             let name: String
@@ -130,7 +127,6 @@ import Testing
         let freshSchema = try schema(of: fresh)
         #expect(migratedSchema == freshSchema)
 
-        // Continuing to the latest migration lets CountdownLocalStore adopt backfilled rows cleanly.
         try MessagesStore.migrator.migrate(db)
         let loaded = try db.bootstrapRead { db in
             try CountdownLocalStore.readAll(accountTag: "acctA", in: db)
@@ -178,7 +174,6 @@ import Testing
         try await CountdownLocalStore.save(armedState, for: "k4", accountTag: "acctA", in: store)
         try await CountdownLocalStore.save(consumedState, for: "k5", accountTag: "acctA", in: store)
 
-        // Second account writes to the same key "k1" and its own key "kB" in the same store.
         let otherAccountState = CountdownLocalState(
             rem: .consumed,
             stopMark: false,
@@ -206,7 +201,6 @@ import Testing
         let readC = try await CountdownLocalStore.readAll(accountTag: "acctC", from: store)
         #expect(readC.isEmpty)
 
-        // Updating a key replaces its child card rows atomically without touching the other account.
         let reduced = CountdownLocalState(rem: .armed, remFireServerMs: 60_000, seenCardIDs: ["card-2"], seenBoot: 42)
         try await CountdownLocalStore.save(reduced, for: "k1", accountTag: "acctA", in: store)
         let readAAfter = try await CountdownLocalStore.readAll(accountTag: "acctA", from: store)
@@ -225,7 +219,6 @@ import Testing
 
         let t0: UInt64 = 10_000_000
 
-        // Seed legacy <dir>.countdowns.json before first read while signed-in SQLite store exists.
         let legacyURL = CountdownAccountEffectsStore.legacyTombstonesURL(forStoreDirectory: storeDir)
         let effectsURL = CountdownAccountEffectsStore.fileURL(forStoreDirectory: storeDir)
         let legacyJSON = """
@@ -233,23 +226,20 @@ import Testing
             """
         try Data(legacyJSON.utf8).write(to: legacyURL, options: .atomic)
 
-        // Open a real SQLite store in `storeDir`.
         let sqlStore = try MessagesStore.open(directory: storeDir)
         let effectsStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
 
-        // First read for signed-in acctA migrates unexpired legacy consumed keys once, dropping
-        // expired & dismissed keys, and deletes the legacy file so another account can never import it.
+        // The first read migrates the unexpired keys, then deletes the legacy file, so no other
+        // account can import it.
         let migratedA = await effectsStore.entry(for: "acctA", nowMs: t0)
         #expect(migratedA.consumed.keys.sorted() == ["k_legacy_live"])
         #expect(migratedA.goneBoot.isEmpty)
         #expect(migratedA.signOutOpen == false)
         #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
 
-        // acctB never inherits acctA's migrated legacy keys or acctA's entries.
         let initialB = await effectsStore.entry(for: "acctB", nowMs: t0)
         #expect(initialB.consumed.isEmpty && initialB.goneBoot.isEmpty && !initialB.signOutOpen)
 
-        // Record consumed & goneBoot while signed in; check TTL expiry for active entries.
         await effectsStore.recordConsumed(key: "k_a", accountTag: "acctA", nowMs: t0)
         await effectsStore.recordGoneBoot(key: "k_gone_a", boot: 77, accountTag: "acctA", nowMs: t0)
         await effectsStore.recordConsumed(key: "k_b", accountTag: "acctB", nowMs: t0)
@@ -262,25 +252,20 @@ import Testing
         let expiredA = await effectsStore.entry(for: "acctA", nowMs: atExpiry)
         #expect(expiredA.consumed.isEmpty && expiredA.goneBoot.isEmpty)
 
-        // Lead Ruling A: opening Sign Out erases consumed & goneBoot immediately, leaving ONLY the
-        // open sign-out intent across store removal for crash safety.
+        // Opening Sign Out erases the history at once and leaves only the open intent.
         try await effectsStore.setSignOutOpen(for: "acctA")
-        // Writing consumed/goneBoot while signOutOpen is true is ignored.
         await effectsStore.recordConsumed(key: "k_during_signout", accountTag: "acctA", nowMs: t0)
         await effectsStore.recordGoneBoot(key: "k_gone_during_signout", boot: 77, accountTag: "acctA", nowMs: t0)
 
         let openTagBefore = await effectsStore.openSignOutAccountTag()
         #expect(openTagBefore == "acctA")
 
-        // Simulate Sign Out removing store files inside `storeDir`.
         sqlStore.close()
         for name in ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments"] {
             try? FileManager.default.removeItem(at: storeDir.appending(path: name))
         }
         #expect(!FileManager.default.fileExists(atPath: storeDir.appending(path: "messages.sqlite").path))
 
-        // Fresh store instance reading from disk sees ONLY signOutOpen == true for acctA (no
-        // consumed or goneBoot), while acctB stays isolated.
         let reloaded = CountdownAccountEffectsStore(storeDirectory: storeDir)
         let reloadedA = await reloaded.entry(for: "acctA", nowMs: beforeExpiry)
         #expect(reloadedA.signOutOpen == true)
@@ -292,7 +277,6 @@ import Testing
         #expect(reloadedB.consumed.keys.sorted() == ["k_b"])
         #expect(reloadedB.goneBoot.isEmpty)
 
-        // Closing signOutOpen removes acctA's entire entry durably.
         try await reloaded.completeSignOut(for: "acctA")
         let reloadedAfterClose = CountdownAccountEffectsStore(storeDirectory: storeDir)
         let closedTag = await reloadedAfterClose.openSignOutAccountTag()
@@ -302,7 +286,6 @@ import Testing
         let finalA = await reloadedAfterClose.entry(for: "acctA", nowMs: beforeExpiry)
         #expect(finalA == CountdownAccountEffectsEntry())
 
-        // Once the last account finishes Sign Out, the sibling file itself is deleted from disk.
         try await reloadedAfterClose.completeSignOut(for: "acctB")
         let hasEntryB = await reloadedAfterClose.hasEntry(for: "acctB")
         #expect(hasEntryB == false)
@@ -322,8 +305,8 @@ import Testing
             """
         try Data(legacyJSON.utf8).write(to: legacyURL, options: .atomic)
 
-        // Account A signs out BEFORE ever reading `entry(for:)`: legacy file must be deleted so a
-        // later Account B signing in NEVER imports Account A's consumed keys (Lead Ruling A).
+        // Account A signs out before anything read its entry: the legacy file must go, or account B
+        // would import A's keys.
         let effectsStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
         try await effectsStore.setSignOutOpen(for: "acctA")
         #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
@@ -334,7 +317,6 @@ import Testing
         let entryB = await effectsStore.entry(for: "acctB", nowMs: t0)
         #expect(entryB.consumed.isEmpty && entryB.goneBoot.isEmpty && !entryB.signOutOpen)
 
-        // Write failure must propagate rather than being swallowed (L2 r1 #5).
         effectsStore.setFailWrites(true)
         var openThrew = false
         do {
@@ -359,7 +341,6 @@ import Testing
             closeThrew = (err == .writeFailed)
         }
         #expect(closeThrew == true)
-        // Open intent remains intact when closing persistence fails.
         let stillOpen = await effectsStore.openSignOutAccountTag()
         #expect(stillOpen == "acctB")
 
@@ -397,7 +378,7 @@ import Testing
         let clock = SystemCountdownClock(serverTime: serverTime, wallNow: { inputs.readWall() })
         serverTime.onSample = { inputs.noteSample() }
 
-        // Before first sample: nil (no wall-clock fallback, ruling #4).
+        // No fallback to the wall clock.
         #expect(serverTime.bootSession == 100)
         #expect(serverTime.sampledNowMs(wallMs: 5_000_000) == nil)
         #expect(serverTime.serverMinusWallMs(wallMs: 5_000_000) == nil)
@@ -405,7 +386,6 @@ import Testing
         #expect(clock.serverMinusWallMs() == nil)
         #expect(clock.wallNowMs() == 5_000_000)
 
-        // Observe sample via HTTP Date header.
         let url = try #require(URL(string: "https://example.com"))
         let response = try #require(HTTPURLResponse(
             url: url,
@@ -418,7 +398,6 @@ import Testing
         let expectedBase: UInt64 = 1_796_852_617_000
         #expect(serverTime.sampledNowMs(wallMs: 1) == expectedBase)
 
-        // Continuous clock advances server time; arbitrary wall jumps do not move sampledNowMs.
         inputs.setContinuous(15_000_000_000) // +5 s
         inputs.setWall(expectedBase + 10_000) // wall is 5 s ahead of server
         #expect(serverTime.sampledNowMs(wallMs: 999) == expectedBase + 5_000)
@@ -426,14 +405,12 @@ import Testing
         #expect(clock.sampledServerNowMs() == expectedBase + 5_000)
         #expect(clock.serverMinusWallMs() == -5_000)
 
-        // Monotonic high-water mark: an older server sample never moves sampledNowMs backwards.
         serverTime.observe(serverMs: expectedBase + 2_000)
         #expect(inputs.callbacks() == 2)
         #expect(serverTime.sampledNowMs(wallMs: 0) == expectedBase + 5_000)
         inputs.setContinuous(19_000_000_000) // +4 s -> 2_000 + 4_000 = 6_000 > 5_000
         #expect(serverTime.sampledNowMs(wallMs: 0) == expectedBase + 6_000)
 
-        // New boot session resets sample and high-water mark; nil again until sampled.
         inputs.setBoot(200)
         inputs.setContinuous(1_000_000_000)
         #expect(serverTime.bootSession == 200)
@@ -442,7 +419,7 @@ import Testing
         #expect(serverTime.serverMinusWallMs(wallMs: expectedBase) == nil)
         #expect(clock.sampledServerNowMs() == nil)
 
-        // Fresh sample in new boot session starts cleanly from the new value (old HWM cleared).
+        // The old high-water mark is gone too.
         serverTime.observe(serverMs: 900_000)
         #expect(serverTime.sampledNowMs(wallMs: 0) == 900_000)
     }
@@ -455,7 +432,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let fileURL = dir.appending(path: "countdowns.json")
 
-        // 1. Backward-compatible decode of old JSON lacking rev, offset, accountTag, goingNames, isMine.
+        // 1. JSON with none of the later fields.
         let legacyJSON = """
             {"k1":{"key":"k1","conversationID":"c1","messageID":"m1","label":"Squads","sender":"Ana","start":1000.5,"canAnswer":true,"answer":"in"}}
             """
@@ -482,7 +459,7 @@ import Testing
         #expect(legacyContent.selection == .going)
         #expect(legacyContent.buttons == true)
 
-        // 2. Full round-trip with rev, server-minus-wall offset, accountTag, and redaction enforcement.
+        // 2. A full round trip.
         let full = CountdownRecordContent(
             rev: 5,
             accountTag: "tag-a",
@@ -527,13 +504,12 @@ import Testing
         #expect(readRedacted.accountTag == "tag-a" && readRedacted.rev == 6 && readRedacted.isMine == true)
         #expect(readRedacted.serverMinusWallMs == 2_000 && readRedacted.startServerMs == 1_700_000_600_000)
 
-        // Confirm redacted words never landed in the on-disk file.
         let onDiskText = try String(contentsOf: fileURL, encoding: .utf8)
         #expect(!onDiskText.contains("Secret words"))
         #expect(!onDiskText.contains("Secret sender"))
         #expect(!onDiskText.contains("Hidden"))
 
-        // 3. Unreadable due to data protection -> isUnlocked() == false and readAll() returns empty.
+        // 3. Unreadable under data protection.
         let lockedStore = SystemCountdownRecordStore(url: fileURL) { _ in
             throw CocoaError(.fileReadNoPermission)
         }
@@ -550,14 +526,14 @@ import Testing
         let posixRead = await posixLockedStore.readAll()
         #expect(posixRead.records.isEmpty)
 
-        // 4. Corrupt JSON reads as empty (generic view) while container remains unlocked.
+        // 4. Corrupt JSON reads as empty, with the container unlocked.
         try Data("not-json".utf8).write(to: fileURL, options: .atomic)
         let corruptUnlocked = await freshStore.isUnlocked()
         #expect(corruptUnlocked == true)
         let corruptRead = await freshStore.readAll()
         #expect(corruptRead.records.isEmpty)
 
-        // 5. Writing empty removes the file; absent file is unlocked and reads empty.
+        // 5. Writing no records removes the file.
         try await freshStore.write(revCounter: 7, records: [:])
         #expect(!FileManager.default.fileExists(atPath: fileURL.path))
         let emptyUnlocked = await freshStore.isUnlocked()
@@ -628,7 +604,6 @@ import Testing
             }
         }
 
-        // Ben answers Going, Cy answers Late.
         try await ben.engine.answerCountdown(.going, messageID: msgID, conversationID: group)
         try await cy.engine.answerCountdown(.late, messageID: msgID, conversationID: group)
         try await eventually("Ana and Ben see Ben going") {
@@ -648,7 +623,7 @@ import Testing
         let anaFacts = EngineCountdownFacts(engine: ana.engine, clock: anaClock)
         let cyFacts = EngineCountdownFacts(engine: cy.engine, clock: cyClock)
 
-        // 1. Held countdown produces exact fold fields, lead-time gates, and sender goingNames.
+        // 1. A held countdown.
         let benSnap = await benFacts.snapshot()
         let benAccountStr = await ben.accountID
         let benAccountID = try #require(ID16(uuidString: benAccountStr))
@@ -677,7 +652,7 @@ import Testing
         #expect(benFold.historyIncomplete == false)
         #expect(!benSnap.leftKeys.contains(key))
 
-        // Lead-time gates on CountdownKeyInput (5 s reminder, 30 s Live Activity).
+        // 5 s for the reminder, 30 s for the Live Activity.
         let benKeyInput = CountdownKeyInput(
             key: key,
             fold: benFold,
@@ -699,13 +674,11 @@ import Testing
         #expect(CountdownEffects.armable(benKeyInput, ctxFourLeft, cfg) == false)
         #expect(CountdownEffects.cardStartable(benKeyInput, totalLiveCards: 0, ctxFourLeft, cfg) == false)
 
-        // Sender's goingNames and isMine.
         let anaSnap = await anaFacts.snapshot()
         let anaFold = try #require(anaSnap.foldsByKey[key])
         #expect(anaFold.isMine == true)
         #expect(anaFold.goingNames == ["ben"])
 
-        // Hide flips isHidden and redacts computed record.
         let hid = await ben.engine.setHidden(true, messageID: msgID, conversationID: group)
         #expect(hid == true)
         let benHiddenSnap = await benFacts.snapshot()
@@ -715,7 +688,6 @@ import Testing
         let redactedRecord = CountdownEffects.computeRecord(benHiddenFold, benCtx, rev: 1)
         #expect(redactedRecord.words == .redacted && redactedRecord.label == nil && redactedRecord.senderName == nil)
 
-        // Journal drain validates through `CountdownOrder.drainDecision` and maps outcomes.
         let anaTag = try #require(anaSnap.signedInAccountTag)
         let senderEntryRaw = await anaFacts.appendJournalTap(
             accountTag: anaTag, key: key, answer: .going, momentServerMs: nowMs,
@@ -749,7 +721,6 @@ import Testing
         let cyEffectiveAfter = CountdownEffects.resolvedEffectiveAnswer(cyFoldAfterAnswer)
         #expect(cyEffectiveAfter == .going)
 
-        // Late answer past end drains as ignored (`answerAccepted == false`).
         cyClock.advanceServer(byMs: 700_000)
         let cyLateMs = cyClock.sampledServerNowMs()
         let cyLateEntryRaw = await cyFacts.appendJournalTap(
@@ -765,7 +736,7 @@ import Testing
         await cyFacts.removeJournalEntry(accountTag: cyTag, lc: cyLateEntry.lc)
         #expect(cyLate == .drained(affectedKey: key, answerAccepted: false, markRowAnsweredNothing: false, enqueuedOutbox: false))
 
-        // 2. Fail closed to "no account" when the secret is unreadable.
+        // 2. An unreadable secret means no account.
         benPair.secrets.refusesRead = { $0 == .countdownTagKey }
         let lockedSnap = await benFacts.snapshot()
         #expect(lockedSnap.signedInAccountTag == nil)
@@ -775,8 +746,8 @@ import Testing
         let recoveredSnap = await benFacts.snapshot()
         #expect(recoveredSnap.signedInAccountTag == expectedBenTag)
 
-        // 3. conversationLeft (`leftKeys`, 13.4#8left) is true after leave — both unheld (local
-        //    Leave clears messages) and held (removed by admin keeps messages with state == 2).
+        // 3. `leftKeys` after leaving, which clears the messages, and after being removed, which
+        // keeps them.
         try await ben.engine.changeGroup(conversationID: group, change: .leave)
         let benAfterLeave = await benFacts.snapshot()
         #expect(benAfterLeave.foldsByKey[key] == nil)
@@ -823,11 +794,10 @@ import Testing
         }
         let known = try #require(activeKnown)
 
-        // Ben leaves without answering, so `countdown` is cleared and no `countdown_event` exists:
-        // `countdown_known` alone maps `activeKey` to `leftKeys`.
+        // With no answer there is no `countdown_event`: only `countdown_known` still knows the key.
         try await ben.engine.changeGroup(conversationID: group, change: .leave)
 
-        // Seed a second known row in the same left conversation that is past retention (plan G12).
+        // Past retention.
         let expiredClientID = ID16.random()
         let expiredKey = CountdownBody.key(conversation: groupID, sender: anaID, clientID: expiredClientID)
         let snapshotNowMs = known.createdAt + 1_000
@@ -842,7 +812,6 @@ import Testing
         let benClock = FakeClock(serverNowMs: snapshotNowMs, sampled: true, bootSession: 1)
         let benFacts = EngineCountdownFacts(engine: ben.engine, clock: benClock)
 
-        // Row inside retention still maps to `leftKeys`; row past retention is excluded and pruned.
         let snap1 = await benFacts.snapshot()
         #expect(snap1.foldsByKey[activeKey] == nil)
         #expect(snap1.leftKeys.contains(activeKey))
@@ -852,7 +821,6 @@ import Testing
         }
         #expect(remainingAfterSnap1 == [msgClientID.bytes])
 
-        // Once the active row reaches `CountdownChoices.effectsRecordTTLMs`, it is pruned too.
         benClock.advanceServer(byMs: CountdownChoices.effectsRecordTTLMs - 1_000)
         let snap2 = await benFacts.snapshot()
         #expect(!snap2.leftKeys.contains(activeKey))
@@ -865,7 +833,7 @@ import Testing
     }
 
     @Test func countdownKnownRetentionUsesOneClockAndSkipsPruneWhenUnsampled() async throws {
-        // 1. Direct store retention boundaries and server_at reconciliation.
+        // 1. The store's own retention.
         let store = try MessagesStore.inMemory()
         let now: UInt64 = 1_797_000_000_000
         let authorAccount = ID16.random()
@@ -880,7 +848,6 @@ import Testing
                 arguments: [convServerID.uuidString, Int64(clamping: now), Int64(clamping: now)]
             )
             let conv = db.lastInsertedRowID
-            // Incoming countdown stamped with server_at = now.
             try db.execute(
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
@@ -893,8 +860,8 @@ import Testing
                 sql: "INSERT INTO countdown (message_id, conversation_id, sender_account, client_id, duration_s, line, void) VALUES (?, ?, ?, ?, 600, NULL, 0)",
                 arguments: [incomingMsg, conv, authorAccount.uuidString, incomingClient.bytes]
             )
-            // Outgoing countdown before server acceptance: sent_at is 10 days behind server time,
-            // server_at is NULL -> created_at starts NULL (never polluted with wall clock).
+            // Not accepted yet: the phone's clock is 10 days behind, and `created_at` must stay
+            // NULL, never the wall clock.
             try db.execute(
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, server_at, kind, state, body)
@@ -927,7 +894,6 @@ import Testing
         #expect(initialStamps.outgoingPresent == true)
         #expect(initialStamps.outgoing == nil)
 
-        // When the server accepts the outgoing message, server_at updates countdown_known.created_at.
         try await store.write { db in
             try db.execute(
                 sql: "UPDATE message SET server_at = ? WHERE conversation_id = ? AND client_id = ?",
@@ -943,7 +909,6 @@ import Testing
         }
         #expect(settledOutgoing == Int64(clamping: now))
 
-        // Unsampled clock (nowMs == nil) never prunes.
         try await CountdownLocalStore.pruneKnown(nowMs: nil, in: store)
         try await CountdownLocalStore.save(CountdownLocalState(rem: .armed), for: "k-unsampled", accountTag: "acctA", nowMs: nil, in: store)
         let afterUnsampled = try await store.read { db in
@@ -951,22 +916,19 @@ import Testing
         }
         #expect(afterUnsampled == 2)
 
-        // Row created at `now` survives a prune at `now + 1 day`.
         try await CountdownLocalStore.pruneKnown(nowMs: now + MessagesRules.dayMs, in: store)
         let afterOneDay = try await store.read { db in
             try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_known WHERE conversation_id = ?", arguments: [convRow])
         }
         #expect(afterOneDay == 2)
 
-        // Row goes at `now + 2 days + 1 ms`.
         try await CountdownLocalStore.pruneKnown(nowMs: now + 2 * MessagesRules.dayMs + 1, in: store)
         let afterTwoDaysPlusOneMs = try await store.read { db in
             try Int.fetchOne(db, sql: "SELECT count(*) FROM countdown_known WHERE conversation_id = ?", arguments: [convRow])
         }
         #expect(afterTwoDaysPlusOneMs == 0)
 
-        // 2. EngineCountdownFacts with an unsampled clock never falls back to a skewed wall clock
-        //    to filter or prune `countdown_known`; once sampled, retention runs in sampled server ms.
+        // 2. Through `EngineCountdownFacts`, whose clock is unsampled at first.
         let server = FakeServer()
         let anaPair = try await makePerson("ana", server: server)
         let benPair = try await makePerson("ben", server: server)
@@ -994,7 +956,7 @@ import Testing
 
         try await ben.engine.changeGroup(conversationID: group, change: .leave)
 
-        // Unsampled clock with wall time 10 days ahead: snapshot and saveLocalState do not prune.
+        // The wall clock is 10 days ahead.
         let benClock = FakeClock(
             serverNowMs: createdAt,
             wallOffsetMs: 10 * Int64(MessagesRules.dayMs),
@@ -1014,7 +976,6 @@ import Testing
         }
         #expect(countWhileUnsampled == 1)
 
-        // Once sampled: survives at createdAt + 1 day, pruned at createdAt + 2 days + 1 ms.
         benClock.sample()
         benClock.advanceServer(byMs: MessagesRules.dayMs)
         let oneDaySnap = await benFacts.snapshot()
@@ -1043,12 +1004,8 @@ import Testing
         for d in [ana, ben] { await d.engine.setActive(false) }
     }
 
-    /// L2 r1 #8 & #13 + L3b Step 3: persisted `seen_lc` card sightings stay durable across
-    /// relaunch (no launch reset needed), and `SystemCountdownRecordStore.update` /
-    /// `removeRecords(forAccountTag:)` serialize atomically on the actor so a stale revision check
-    /// cannot resurrect records deleted by sign-out or overwrite a newer redaction.
+    /// A delayed tap's old revision must not bring back records that the sign-out deleted.
     @Test func durableSeenLcAndSystemRecordStoreAtomicUpdateSerializeWithSignOut() async throws {
-        // 1. Persisted `seen_lc` stays durable in `countdown_card_local` (#8, L3b step 3).
         let store = try MessagesStore.inMemory()
         try await CountdownLocalStore.save(
             CountdownLocalState(seenCardIDs: ["push-1"], seenBoot: 1, seenLcByCardID: ["push-1": 9]),
@@ -1064,7 +1021,6 @@ import Testing
         }
         #expect(rawSeenLc == 9)
 
-        // 2. Atomic read-modify-write & sign-out deletion on SystemCountdownRecordStore (#13).
         let tempDir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-rec-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -1088,14 +1044,12 @@ import Testing
         #expect(snap1.revCounter == 1)
         #expect(snap1.records["k1"]?.label == "Dinner")
 
-        // Sign-out deletion runs through the same actor and advances revCounter even as the file goes.
         let removed = try await recordStore.removeRecords(forAccountTag: "acctA")
         #expect(removed == true)
         let snapAfterSignOut = await recordStore.readAll()
         #expect(snapAfterSignOut.records.isEmpty)
         #expect(snapAfterSignOut.revCounter > snap1.revCounter)
 
-        // A delayed tap that read snap1.revCounter (1) is rejected atomically and leaves no record.
         let staleWrite = try await recordStore.update { rev, records -> Bool in
             guard rev == snap1.revCounter else { return false }
             rev += 1
@@ -1109,10 +1063,7 @@ import Testing
         #expect(finalSnap.records.isEmpty)
     }
 
-    /// L2 r2 F3 (#4): an in-flight `CountdownAccountEffectsStore` save (`recordConsumed` /
-    /// `recordGoneBoot`) or `EngineCountdownFacts.saveLocalState` started before Sign Out must be
-    /// dropped if Sign Out completes before it commits — no history for that account may exist on
-    /// disk afterwards.
+    /// Its save commits only after the sign-out has completed, and must be dropped.
     @Test func inFlightEffectsSaveAfterCompletedSignOutCreatesNoHistoryOnDisk() async throws {
         let base = FileManager.default.temporaryDirectory.appending(path: "plain-cd-f3-\(UUID().uuidString)", directoryHint: .isDirectory)
         let storeDir = base.appending(path: "store", directoryHint: .isDirectory)
@@ -1123,7 +1074,7 @@ import Testing
         let effectsURL = CountdownAccountEffectsStore.fileURL(forStoreDirectory: storeDir)
         let effectsStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
 
-        // Subcase 1: direct `recordConsumed` & `recordGoneBoot` in flight when Sign Out completes.
+        // 1: `recordConsumed` and `recordGoneBoot`.
         let (entered1, entered1Cont) = AsyncStream<AsyncStream<Void>.Continuation>.makeStream()
         effectsStore.setBeforeRecordWriteHook {
             let (releaseStream, releaseCont) = AsyncStream<Void>.makeStream()
@@ -1146,12 +1097,10 @@ import Testing
         entered1Cont.finish()
         effectsStore.setBeforeRecordWriteHook(nil)
 
-        // Complete Sign Out while both saves are in flight.
         try await effectsStore.setSignOutOpen(for: "acctA")
         try await effectsStore.completeSignOut(for: "acctA")
         #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
 
-        // Let both in-flight saves finish; generation fence must drop both writes.
         relA.yield(); relA.finish()
         relB.yield(); relB.finish()
         await consumedTask.value
@@ -1164,8 +1113,8 @@ import Testing
         #expect(entryAfterDirect.consumed.isEmpty && entryAfterDirect.goneBoot.isEmpty && !entryAfterDirect.signOutOpen)
         #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
 
-        // Subcase 2: `EngineCountdownFacts.saveLocalState` in flight between SQLite save and
-        // `effectsStore` write when real `engine.signOut()` + `completeSignOut` finishes.
+        // 2: `EngineCountdownFacts.saveLocalState`, between its SQLite save and its `effectsStore`
+        // write.
         let server = FakeServer()
         let benDir = base.appending(path: "ben", directoryHint: .isDirectory)
         let benPair = try await makePerson("ben", server: server, directory: benDir)
@@ -1213,8 +1162,6 @@ import Testing
         await ben.engine.setActive(false)
     }
 
-    /// L2 r2 F4b (#5): `SystemCountdownRecordStore.removeRecordsForSignOut` propagates filesystem
-    /// delete/write errors (never silently swallowing them) and deletes/verifies cleanly on retry.
     @Test func systemRecordStoreSignOutDeleteThrowsOnFailureAndSucceedsOnRetry() async throws {
         final class FaultToggle: @unchecked Sendable {
             private let lock = NSLock()
@@ -1256,7 +1203,7 @@ import Testing
         )
         try await store.write(revCounter: 2, records: ["kA": recA, "kB": recB])
 
-        // Partial delete (keeping acctB) fails when writeFile fails and preserves disk file.
+        // Keeps acctB, so it writes the file anew.
         fault.setFailWrite(true)
         var threwWrite = false
         do {
@@ -1268,13 +1215,12 @@ import Testing
         let afterFailedPartial = await store.readAll()
         #expect(afterFailedPartial.records.keys.sorted() == ["kA", "kB"])
 
-        // Retry after write recovers: acctA gone, acctB preserved.
         fault.setFailWrite(false)
         try await store.removeRecordsForSignOut(signOutTag: "acctA", keepingAccountTag: nil)
         let afterPartialRetry = await store.readAll()
         #expect(afterPartialRetry.records.keys.sorted() == ["kB"])
 
-        // Full file removal (wildcard sign-out while signed out) fails when removeFile fails.
+        // A wildcard with nobody signed in removes the whole file.
         var threwDelete = false
         do {
             try await store.removeRecordsForSignOut(
@@ -1286,7 +1232,6 @@ import Testing
         #expect(threwDelete == true)
         #expect(FileManager.default.fileExists(atPath: fileURL.path))
 
-        // Retry after remove recovers: file is deleted and verified absent.
         fault.setFailRemove(false)
         try await store.removeRecordsForSignOut(
             signOutTag: CountdownAccountEffectsStore.anyAccountSignOutTag, keepingAccountTag: nil
@@ -1294,10 +1239,7 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: fileURL.path))
     }
 
-    /// L2 r2 F5 (data loss): legacy consumed history (`<dir>.countdowns.json`) must NOT be deleted
-    /// until the migrated data is durably written and read-back verified in `<dir>.countdown-effects.json`.
-    /// When the new write fails (or reading legacy fails), the legacy file remains intact and a later
-    /// retry migrates all history without loss; if Sign Out happens first, Ruling A erases it.
+    /// The legacy file goes only once the new one is written and read back.
     @Test func legacyMigrationKeepsLegacyFileOnWriteFailureAndRetriesWithoutDataLoss() async throws {
         let base = FileManager.default.temporaryDirectory.appending(path: "plain-cd-f5-\(UUID().uuidString)", directoryHint: .isDirectory)
         let storeDir = base.appending(path: "store", directoryHint: .isDirectory)
@@ -1316,8 +1258,6 @@ import Testing
         defer { sqlStore.close() }
         let effectsStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
 
-        // 1. Force the new effects file write to fail: both `entry(for:)` and `recordConsumed`
-        //    must keep `legacyURL` intact on disk so history is never lost.
         effectsStore.setFailWrites(true)
         let duringFailure = await effectsStore.entry(for: "acctA", nowMs: t0)
         #expect(duringFailure.consumed.keys.sorted() == ["k_legacy_one", "k_legacy_two"])
@@ -1328,21 +1268,17 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: legacyURL.path))
         #expect(!FileManager.default.fileExists(atPath: effectsURL.path))
 
-        // 2. Once writes succeed, a fresh store instance reads the surviving legacy file, durably
-        //    writes and verifies `<dir>.countdown-effects.json`, and only then deletes `legacyURL`.
         let recoveredStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
         let migrated = await recoveredStore.entry(for: "acctA", nowMs: t0)
         #expect(migrated.consumed.keys.sorted() == ["k_legacy_one", "k_legacy_two"])
         #expect(FileManager.default.fileExists(atPath: effectsURL.path))
         #expect(!FileManager.default.fileExists(atPath: legacyURL.path))
 
-        // Re-reading from a third fresh instance proves history is durably stored in the new file.
         let verifiedStore = CountdownAccountEffectsStore(storeDirectory: storeDir)
         let verified = await verifiedStore.entry(for: "acctA", nowMs: t0)
         #expect(verified.consumed.keys.sorted() == ["k_legacy_one", "k_legacy_two"])
 
-        // 3. Corrupt/unreadable legacy file is kept on read failure (never deleted blindly) and
-        //    erased if Sign Out runs first per Lead Ruling A.
+        // 3. An unreadable legacy file is kept, unless Sign Out comes first.
         let storeDir2 = base.appending(path: "store2", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: storeDir2, withIntermediateDirectories: true)
         let sqlStore2 = try MessagesStore.open(directory: storeDir2)
@@ -1355,15 +1291,11 @@ import Testing
         #expect(badRead.consumed.isEmpty)
         #expect(FileManager.default.fileExists(atPath: legacyURL2.path))
 
-        // Sign-out before migration erases the legacy file along with everything else (Ruling A).
         try await store2.setSignOutOpen(for: "acctA")
         #expect(!FileManager.default.fileExists(atPath: legacyURL2.path))
         try await store2.completeSignOut(for: "acctA")
     }
 
-    /// L2 r2 G4: `SystemCountdownRecordStore.write` and `update` report filesystem write and
-    /// delete failures by throwing `WriteError` without advancing `revCounter`, and succeed once
-    /// the filesystem recovers.
     @Test func systemRecordStoreWriteAndUpdateThrowOnFailureWithoutAdvancingRev() async throws {
         final class FaultToggle: @unchecked Sendable {
             private let lock = NSLock()
@@ -1399,7 +1331,6 @@ import Testing
             selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
         )
 
-        // Failing `write` throws `.writeFailed` and does not advance `revCounter`.
         var threwWrite = false
         do {
             try await store.write(revCounter: 1, records: ["k1": rec])
@@ -1411,7 +1342,6 @@ import Testing
         #expect(afterFailWrite.revCounter == 0)
         #expect(afterFailWrite.records.isEmpty)
 
-        // Failing `update` also throws `.writeFailed` and does not advance `revCounter`.
         var threwUpdate = false
         do {
             _ = try await store.update { rev, records -> Bool in
@@ -1429,7 +1359,6 @@ import Testing
         #expect(afterFailUpdate.revCounter == 0)
         #expect(afterFailUpdate.records.isEmpty)
 
-        // Recover writes: update succeeds and persists rev 1.
         fault.setFailWrite(false)
         let wrote = try await store.update { rev, records -> Bool in
             rev += 1
@@ -1443,7 +1372,6 @@ import Testing
         #expect(afterSuccess.revCounter == 1)
         #expect(afterSuccess.records["k1"]?.label == "Dinner")
 
-        // Failing empty-records removal throws `.deleteFailed` and preserves revCounter & file.
         fault.setFailRemove(true)
         var threwDelete = false
         do {
@@ -1456,7 +1384,6 @@ import Testing
         let afterFailDelete = await store.readAll()
         #expect(afterFailDelete.revCounter == 1)
 
-        // Recover remove: empty write deletes file cleanly and advances revCounter.
         fault.setFailRemove(false)
         try await store.write(revCounter: 2, records: [:])
         #expect(!FileManager.default.fileExists(atPath: fileURL.path))
@@ -1465,10 +1392,7 @@ import Testing
         #expect(afterDelete.records.isEmpty)
     }
 
-    /// L2 I1 #4: `SystemCountdownRecordStore` with a `nil` App Group container URL throws a
-    /// distinct `WriteError.missingContainerURL` on write/update (without advancing `revCounter`)
-    /// so `CountdownChoices.maxOpFailuresPerPass` and the defer-to-next-trigger rule apply and
-    /// `CountdownEffectsRunner` reaches idle cleanly instead of spinning forever.
+    /// It throws its own error, so the runner's cap on failures applies and it reaches idle.
     @Test func nilAppGroupURLWriteFailsAndRunnerReachesIdle() async throws {
         let store = SystemCountdownRecordStore(url: nil)
         let nowMs: UInt64 = 10_000_000
@@ -1504,9 +1428,6 @@ import Testing
         #expect(afterDirect.revCounter == 0)
         #expect(afterDirect.records.isEmpty)
 
-        // Wire `CountdownEffectsRunner` over `SystemCountdownRecordStore(url: nil)`: after
-        // `maxOpFailuresPerPass` failed writes, the runner defers the record write to the next
-        // trigger and reaches idle cleanly while still arming the countdown's reminder.
         let clock = FakeClock(serverNowMs: nowMs, sampled: true, bootSession: 1)
         let notifications = FakeNotificationCenter(clock: clock)
         let activityKit = FakeActivityKit(clock: clock, recordStore: FakeRecordStore())
@@ -1559,7 +1480,6 @@ import Testing
     // MARK: 7. L3b Step 1: CountdownIntakeJournal, Per-Account lc, and record.lock
 
     @Test func intakeJournalPersistsEntriesTrimAndNextLcAcrossRelaunch() async throws {
-        // Nil App Group directory must fail with `.missingContainerURL`, never falling back silently.
         let nilJournal = CountdownIntakeJournal(directory: nil)
         var nilAppendThrew = false
         do {
@@ -1607,7 +1527,6 @@ import Testing
         }
         #expect(nilDropThrew == true)
 
-        // Real directory: append taps, cuts, readLc, relaunch, trim/move-out, verify nextLc monotonic.
         let dir = FileManager.default.temporaryDirectory.appending(path: "plain-cd-journal-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1658,7 +1577,6 @@ import Testing
         #expect(cut1.lc == 3)
         #expect(readLc == 4)
 
-        // Fresh instance on the same directory simulates app relaunch.
         let journal2 = CountdownIntakeJournal(directory: dir)
         let snap2 = try await journal2.snapshot(for: "acctA")
         #expect(snap2.nextLc == 5)
@@ -1666,7 +1584,6 @@ import Testing
         let head2 = try await journal2.headEntry(for: "acctA")
         #expect(head2 == tap1)
 
-        // Trim single entry (idempotent) and move out remaining entries; nextLc never decreases.
         let removedFirst = try await journal2.removeEntry(accountTag: "acctA", lc: 1)
         #expect(removedFirst == true)
         let removedAgain = try await journal2.removeEntry(accountTag: "acctA", lc: 1)
@@ -1674,7 +1591,6 @@ import Testing
         let movedOut = try await journal2.removeEntries(accountTag: "acctA", throughLc: 3)
         #expect(movedOut == [tap2, cut1])
 
-        // Relaunch again: empty entries, nextLc still 5, next append gets 5.
         let journal3 = CountdownIntakeJournal(directory: dir)
         let entries3 = try await journal3.entries(for: "acctA")
         #expect(entries3.isEmpty)
@@ -1702,12 +1618,11 @@ import Testing
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        // Two separate instances on the same directory simulate two processes contending via journal.lock.
+        // Two instances on one directory stand for two processes.
         let instanceA = CountdownIntakeJournal(directory: dir)
         let instanceB = CountdownIntakeJournal(directory: dir)
 
-        // 1. Deterministic cross-instance flock overlap check: pause instanceA inside journal.lock
-        //    right before publishing lc == 1 while instanceB appends concurrently.
+        // 1. instanceA is paused inside `journal.lock`, before it publishes `lc` 1.
         let gate = PublishGate()
         instanceA.setBeforePublishHook {
             gate.entered.signal()
@@ -1745,7 +1660,8 @@ import Testing
             }
             instanceA.setBeforePublishHook(nil)
         }
-        // debugFileAccessCount rises when instanceB opens journal.lock, just before its flock; the lc order asserted below holds whether or not B has reached flock yet.
+        // The count rises when instanceB opens `journal.lock`, just before its flock; the order
+        // asserted below holds whether or not B has reached the flock.
         try await eventually("secondTask reaches journal.lock behind instanceA") {
             instanceB.debugFileAccessCount > 0
         }
@@ -1757,7 +1673,7 @@ import Testing
         #expect(firstEntry.lc == 1)
         #expect(secondEntry.lc == 2)
 
-        // 2. High-contention concurrent burst across both instances (50 allocations -> lc 3...52).
+        // 2. A burst over both instances.
         let burstLcs: [Int64] = try await withThrowingTaskGroup(of: [Int64].self) { group in
             group.addTask {
                 var assigned: [Int64] = []
@@ -1812,7 +1728,6 @@ import Testing
         #expect(uniqueCount == 52)
         #expect(sortedLcs == expectedRange)
 
-        // Fresh instance sees all 42 persisted taps in strictly increasing lc order and nextLc == 53.
         let relaunched = CountdownIntakeJournal(directory: dir)
         let snap = try await relaunched.snapshot(for: "acctA")
         #expect(snap.nextLc == 53)
@@ -1844,7 +1759,6 @@ import Testing
             accountTag: "acctB", scope: .sender, senderAccountID: "s1", provisionalWallMs: 2_100
         )
 
-        // Mark only acctA's pending taps lost; cuts and acctB must stay untouched across relaunch.
         try await journal1.markAllTapsLost(for: "acctA")
 
         let journal2 = CountdownIntakeJournal(directory: dir)
@@ -1859,7 +1773,6 @@ import Testing
         #expect(entriesB[0].lost == false)
         #expect(entriesB[1].lost == false)
 
-        // Drop acctA's bucket; acctB stays intact across relaunch.
         try await journal2.dropAccountBucket(for: "acctA")
         let journal3 = CountdownIntakeJournal(directory: dir)
         let hasA = try await journal3.hasAccountBucket(for: "acctA")
@@ -1872,12 +1785,10 @@ import Testing
         #expect(snapBAfterDrop.nextLc == 3)
         #expect(snapBAfterDrop.entries == [bTap1, bCut1])
 
-        // Dropping the last remaining bucket removes journal.json from disk (Ruling A).
         try await journal3.dropAccountBucket(for: "acctB")
         let journalFile = try #require(journal3.fileURL)
         #expect(!FileManager.default.fileExists(atPath: journalFile.path))
 
-        // Wildcard sign-out marks and drops every account except keepingAccountTag.
         _ = try await journal3.appendTap(
             accountTag: "acctOld", key: "kOld", answer: .going, momentServerMs: 3_000, tappedWallMs: 3_000
         )
@@ -1941,18 +1852,13 @@ import Testing
             scheduleBoundaryTimer: false
         )
         await ben.engine.attachCountdownEffects(runner)
-        // Finish the initial attach replay and launch orphan sweep deterministically before
-        // seeding `benTag` and the foreign `"acctOther"` bucket below; otherwise the delayed
-        // attach replay can run the launch orphan sweep concurrently after seeding and drop
-        // `"acctOther"` before `signOut()`'s pre-erasure hook runs.
+        // The delayed attach replay runs the launch sweep, which would drop the "acctOther" bucket
+        // seeded below: let it finish first.
         let initialDelivery = await ben.engine.countdownDeliveryTask
         await initialDelivery?.value
         await runner.handleLaunch()
         await runner.waitUntilIdle()
 
-        // Seed both accounts' journal buckets after initial launch settle so the pre-erasure hook
-        // deterministically observes `markAllTapsLostSync` scoping to `benTag` before sign-out's
-        // orphan sweep drops foreign buckets.
         _ = try await journal.appendTap(
             accountTag: benTag, key: "k-ben", answer: .going, momentServerMs: 50_000, tappedWallMs: 50_000
         )
@@ -1998,10 +1904,7 @@ import Testing
         #expect(preErase.benLost == true)
         #expect(preErase.otherUnmarked == true)
 
-        // Step 4 orphan-bucket sweep: once signed out (`signedInAccountTag == nil`), the runner's
-        // orphan sweep drops every bucket not belonging to the signed-in account (both `benTag`
-        // and the foreign orphan `acctOther`). `preErase.otherUnmarked == true` already pinned
-        // that pre-erasure `markAllTapsLostSync` only marked `benTag`.
+        // Once signed out, the runner's sweep drops every bucket, acctOther's too.
         let relaunchedJournal = CountdownIntakeJournal(directory: journalDir)
         let hasBenBucket = try await relaunchedJournal.hasAccountBucket(for: benTag)
         let hasOtherBucket = try await relaunchedJournal.hasAccountBucket(for: "acctOther")
@@ -2030,8 +1933,7 @@ import Testing
         #expect(e1.lc == 1 && e2.lc == 2 && e3.lc == 3)
         #expect(journal1.knownLcFloor(for: "acctA") == 4)
 
-        // 1. Corrupt journal.json with unparseable bytes: both existing and fresh instances must
-        //    throw `.corruptJournal` and NEVER silently reset nextLc to 1 or overwrite the file.
+        // 1. Unparseable bytes: starting again at `lc` 1 would reuse numbers.
         let fileURL = try #require(journal1.fileURL)
         let garbage = Data("{damaged-journal-bytes".utf8)
         try garbage.write(to: fileURL, options: .atomic)
@@ -2072,12 +1974,11 @@ import Testing
             }
             #expect(markLostCorrupt == true)
         }
-        // Damaged file must not be silently replaced with an empty file, and lc floor stays 4.
         let onDiskAfterDamage = try Data(contentsOf: fileURL)
         #expect(onDiskAfterDamage == garbage)
         #expect(journal1.knownLcFloor(for: "acctA") == 4)
 
-        // 2. Structurally damaged JSON (wrong version or nextLc <= entry.lc) also throws `.corruptJournal`.
+        // 2. A wrong version, or `nextLc` at or below an entry's `lc`.
         let wrongVersion = Data(#"{"version":99,"accounts":{}}"#.utf8)
         try wrongVersion.write(to: fileURL, options: .atomic)
         var versionCorrupt = false
@@ -2100,8 +2001,8 @@ import Testing
         }
         #expect(counterCorrupt == true)
 
-        // 3. Even if journal.json is externally reverted to a lower nextLc (1) while journal1 is
-        //    running, journal1 preserves its lc floor (4) and refuses to reuse lc 1..3.
+        // 3. A file put back to a lower `nextLc` while the journal runs: `lc` 1 to 3 must not be
+        // used again.
         let rolledBack = Data(#"{"version":1,"accounts":{"acctA":{"nextLc":1,"entries":[]}}}"#.utf8)
         try rolledBack.write(to: fileURL, options: .atomic)
         let nextAfterRollback = try await journal1.allocateReadLc(accountTag: "acctA")
@@ -2125,7 +2026,7 @@ import Testing
 
         let collector = CountdownLockOrder.Recorder()
         try await CountdownLockOrder.$recorder.withValue(collector) {
-            // 1. Valid global hierarchy: effect (1) -> record (2) -> journal (3).
+            // 1. The allowed order: effect, record, journal.
             let sampleRecord = CountdownRecordContent(
                 rev: 1, accountTag: "acctA", key: "k1", conversationID: "c1", messageID: "m1",
                 words: .full, label: "Squads", senderName: "Ana", startServerMs: 1_000_000,
@@ -2152,8 +2053,7 @@ import Testing
             ]
             #expect(validEvents == validExpected)
 
-            // 2. Journal operations are strict leaves: they only ever acquire and release `.journal`,
-            //    never touching `.record` or `.effect` while holding `journal.lock`.
+            // 2. The journal's lock is a leaf: no other lock is taken under it.
             collector.clear()
             let tap = try await journal.appendTap(
                 accountTag: "acctA", key: "k1", answer: .going, momentServerMs: 10_000, tappedWallMs: 10_000
@@ -2177,8 +2077,7 @@ import Testing
             #expect(nonJournalSeen == false)
             #expect(leafViolationSeen == false)
 
-            // 3. Reverse-order acquisition (record while holding journal; effect while holding record)
-            //    must be caught and reported as a lock-order violation.
+            // 3. The reverse order is reported.
             collector.clear()
             await CountdownLockOrder.$heldLevels.withValue([.journal]) {
                 _ = await recordStore.readAll()
@@ -2273,7 +2172,6 @@ import Testing
             }
         }
 
-        // Wait until writer 1 holds record.lock and is paused inside its write hook.
         let enteredInTime = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
             DispatchQueue.global(qos: .utility).async {
                 let result = gate.entered.wait(timeout: .now() + .seconds(5))
@@ -2282,7 +2180,6 @@ import Testing
         }
         #expect(enteredInTime == true)
 
-        // Start writer 2 on a second SystemCountdownRecordStore instance targeting the same file.
         let writer2 = Task {
             try await store2.update { rev, records in
                 rev += 1
@@ -2292,12 +2189,10 @@ import Testing
             }
         }
 
-        // While writer 1 holds record.lock, writer 2 must remain blocked before reading or writing.
         try await Task.sleep(for: .milliseconds(50))
         let midTrace = trace.snapshot()
         #expect(midTrace == ["w1.start"])
 
-        // Release writer 1; writer 2 must then acquire record.lock, read k1, and persist both k1 and k2.
         gate.release.signal()
         try await writer1.value
         try await writer2.value
@@ -2337,7 +2232,6 @@ import Testing
             )
             let convRow = db.lastInsertedRowID
 
-            // Countdown #1: suppressed in m18/m19 -> backfills into `countdown_cut`.
             try db.execute(
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
@@ -2355,7 +2249,6 @@ import Testing
             )
             try db.execute(sql: "INSERT INTO countdown_suppressed (message_id) VALUES (?)", arguments: [msg1])
 
-            // Countdown #2: not suppressed -> must NOT appear in `countdown_cut`.
             try db.execute(
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
@@ -2372,7 +2265,6 @@ import Testing
                 arguments: [msg2, convRow, authorAccount.uuidString, unsuppressedClient.bytes]
             )
 
-            // `countdown_local`: stop_mark = 1 -> stop_lc = 0; stop_mark = 0 -> stop_lc = NULL.
             try db.execute(
                 sql: "INSERT INTO countdown_local (account_tag, key, stop_mark) VALUES ('acctA', 'k_stopped', 1)"
             )
@@ -2380,7 +2272,6 @@ import Testing
                 sql: "INSERT INTO countdown_local (account_tag, key, stop_mark) VALUES ('acctA', 'k_running', 0)"
             )
 
-            // `countdown_card_local`: seen_drain = 7 -> seen_lc = 7; seen_drain = NULL -> seen_lc = NULL.
             try db.execute(
                 sql: """
                     INSERT INTO countdown_card_local (account_tag, key, activity_id, seen, seen_drain)
@@ -2402,8 +2293,6 @@ import Testing
         let journalIndex = try #require(applied.firstIndex(of: "countdown-journal"))
         #expect(journalIndex > effectsIndex)
 
-        // Verify legacy `countdown_suppressed` table and triggers are dropped, and unread target
-        // columns exist on `countdown_action`.
         let legacySuppressedObjects = try db.bootstrapRead { db in
             try String.fetchAll(
                 db,
@@ -2418,7 +2307,6 @@ import Testing
         #expect(actionColumns.contains("target_sender"))
         #expect(actionColumns.contains("target_client_id"))
 
-        // 1. Backfill `countdown_suppressed` -> `countdown_cut`.
         let cutRows = try db.bootstrapRead { db in
             try Row.fetchAll(
                 db,
@@ -2441,13 +2329,11 @@ import Testing
         #expect(cut.provisionalAtMs == nil)
         #expect(cut.expiresAtMs == suppressedServerAt + Int64(CountdownChoices.unreadAndCutRetentionMs))
 
-        // Adopted by `CountdownActionStore.readCut` for a signed-in account.
         let adoptedCut = try db.bootstrapRead { db in
             try CountdownActionStore.readCut(accountTag: "acctA", key: expectedSuppressedKey, in: db)
         }
         #expect(adoptedCut?.cutLc == 0)
 
-        // 2. Backfill `stop_mark = 1` -> `stop_lc = 0`.
         let stoppedLc = try db.bootstrapRead { db in
             try Int64.fetchOne(db, sql: "SELECT stop_lc FROM countdown_local WHERE account_tag = 'acctA' AND key = 'k_stopped'")
         }
@@ -2457,7 +2343,6 @@ import Testing
         #expect(stoppedLc == 0)
         #expect(runningLc == nil)
 
-        // 3. Backfill `seen_drain` -> `seen_lc`.
         let card1SeenLc = try db.bootstrapRead { db in
             try Int64.fetchOne(db, sql: "SELECT seen_lc FROM countdown_card_local WHERE account_tag = 'acctA' AND activity_id = 'card-1'")
         }
@@ -2467,7 +2352,6 @@ import Testing
         #expect(card1SeenLc == 7)
         #expect(card2SeenLc == nil)
 
-        // 4. Schema of migrated m19 -> countdown-journal matches a fresh store byte-for-byte.
         struct SchemaEntry: Equatable, Sendable {
             let type: String
             let name: String
@@ -2510,8 +2394,6 @@ import Testing
         let c3 = Identifiers.makeClientID(nowMs: baseMs + 2)
         let cB = Identifiers.makeClientID(nowMs: baseMs + 3)
 
-        // Account A actions: queued with sampled moment, unread with nil moment (Q7 tapped_at_ms
-        // stored separately and never returned as momentServerMs), and postEnd plain reaction.
         let a1 = CountdownActionRecord(
             lc: 1, key: "k1", clientID: c1.uuidString, value: .going,
             momentServerMs: baseMs + 100, sentState: .queued, postEnd: false, unread: false, fromRow: false
@@ -2553,14 +2435,13 @@ import Testing
         #expect(actionsA == [a1, a2, a3])
         #expect(actionsB == [b1])
         #expect(actionsC.isEmpty)
-        // Q7: `tapped_at_ms` is persisted for retention while `momentServerMs` stays `nil`.
+        // `tapped_at_ms` is kept for retention only.
         let storedA = try await store.read { db in
             try CountdownActionStore.readStoredActions(accountTag: "acctA", key: "k1", in: db)
         }
         #expect(storedA[1].action.momentServerMs == nil)
         #expect(storedA[1].tappedAtMs == baseMs + 999)
 
-        // Cuts: `cut_lc = max`, `raiseProvisionalCutTime` raises time without changing `cut_lc`, account-scoped.
         let cutA1 = try await CountdownActionStore.upsertCut(
             accountTag: "acctA", key: "k1", cutLc: 5, provisionalAtMs: baseMs,
             expiresAtMs: CountdownActionStore.unreadAndCutExpiresAtMs(from: baseMs), in: store
@@ -2590,7 +2471,6 @@ import Testing
         #expect(readCutB?.cutLc == 99)
         #expect(readCutC == nil)
 
-        // Meta watermarks are account-scoped.
         _ = try await CountdownActionStore.recordQueueReadCompletion(accountTag: "acctA", readLc: 10, reachedHead: true, in: store)
         _ = try await CountdownActionStore.recordQueueReadCompletion(accountTag: "acctB", readLc: 3, reachedHead: false, in: store)
         let metaA = try await CountdownActionStore.readMeta(accountTag: "acctA", from: store)
@@ -2600,7 +2480,6 @@ import Testing
         #expect(metaB == CountdownAccountMeta(readLc: 3, fullReadLc: -1))
         #expect(metaC == CountdownAccountMeta(readLc: -1, fullReadLc: -1))
 
-        // Chat leave counters (`countdown_chat_cut`) round-trip and stay account-scoped.
         let chatA1 = try await CountdownActionStore.recordChatLeaveSeen(accountTag: "acctA", conversationServerID: "conv-1", in: store)
         let chatA2 = try await CountdownActionStore.recordChatLeaveSeen(accountTag: "acctA", conversationServerID: "conv-1", in: store)
         _ = try await CountdownActionStore.recordChatLeaveSeen(accountTag: "acctB", conversationServerID: "conv-1", in: store)
@@ -2616,7 +2495,6 @@ import Testing
         }
         #expect(pendingA == [CountdownChatCutRecord(conversationServerID: "conv-1", leavesSeen: 2, leavesCut: 1)])
         #expect(pendingB == [CountdownChatCutRecord(conversationServerID: "conv-1", leavesSeen: 1, leavesCut: 0)])
-        // Pruning acctA never touches acctB's rows.
         _ = try await CountdownActionStore.pruneExpired(
             accountTag: "acctA",
             nowMs: CountdownActionStore.unreadAndCutExpiresAtMs(from: baseMs + 500) + 1_000,
@@ -2661,7 +2539,6 @@ import Testing
             momentServerMs: nowMs, sentState: .queued, postEnd: false, unread: false, fromRow: false
         )
 
-        // 1. Initial drain insert writes the action row and enqueues one outbox row atomically.
         let first = try await CountdownActionStore.drainInsert(
             CountdownDrainInsertRequest(
                 accountTag: "acctA", action: action1, clientID: client1,
@@ -2671,8 +2548,7 @@ import Testing
         )
         #expect(first == CountdownDrainInsertResult(inserted: true, enqueuedOutbox: true))
 
-        // 2. Exact replay (crash between SQLite commit and journal trim: same lc and same client_id)
-        //    must be a complete no-op and never insert a second outbox row.
+        // 2. An exact replay, as after a crash between the commit and the journal's trim.
         let replayExact = try await CountdownActionStore.drainInsert(
             CountdownDrainInsertRequest(
                 accountTag: "acctA", action: action1, clientID: client1,
@@ -2682,7 +2558,7 @@ import Testing
         )
         #expect(replayExact == CountdownDrainInsertResult(inserted: false, enqueuedOutbox: false))
 
-        // 3. Replay with a different lc but the SAME client_id is rejected by `countdown_action_client`.
+        // 3. Another `lc`, the same client id.
         var sameClientDifferentLc = action1
         sameClientDifferentLc.lc = 8
         let replaySameClient = try await CountdownActionStore.drainInsert(
@@ -2694,8 +2570,7 @@ import Testing
         )
         #expect(replaySameClient == CountdownDrainInsertResult(inserted: false, enqueuedOutbox: false))
 
-        // 4. Replay with the SAME lc but a different client_id is rejected by PK `(account_tag, lc)`
-        //    and MUST NOT enqueue a second outbox row with `client2`.
+        // 4. The same `lc`, another client id.
         var sameLcDifferentClient = action1
         sameLcDifferentClient.clientID = client2.uuidString
         let replaySameLc = try await CountdownActionStore.drainInsert(
@@ -2739,7 +2614,7 @@ import Testing
             return db.lastInsertedRowID
         }
 
-        // Insert unread taps OUT OF LC ORDER (10, 3, 7) to prove promotion sorts by lc ASC.
+        // Out of `lc` order, to prove that promotion sorts.
         let c10 = Identifiers.makeClientID(nowMs: nowMs + 10)
         let c3 = Identifiers.makeClientID(nowMs: nowMs + 3)
         let c7 = Identifiers.makeClientID(nowMs: nowMs + 7)
@@ -2759,7 +2634,6 @@ import Testing
             #expect(inserted == CountdownDrainInsertResult(inserted: true, enqueuedOutbox: false))
         }
 
-        // 1. Failure mid-promotion rolls back the ENTIRE transaction (all rows stay unread, 0 outbox).
         var threwMidPromo = false
         do {
             _ = try await CountdownActionStore.promoteUnreadActions(
@@ -2788,7 +2662,6 @@ import Testing
         #expect(unreadAfterRollback == 3)
         #expect(outboxAfterRollback == 0)
 
-        // 2. Successful promotion promotes & enqueues in strict ascending lc order [3, 7, 10] in one tx.
         let promoResult = try await CountdownActionStore.promoteUnreadActions(
             accountTag: "acctA", key: "k-promo", answerable: true, heldEndServerMs: endMs, in: store
         ) { stored in
@@ -2820,9 +2693,8 @@ import Testing
             #expect(item.expiresAtMs == expectedHeldDeadline)
         }
 
-        // 3. Unanswerable promotion marks actions `.ignored` (never `.refused`, Q2), enqueues 0
-        //    outbox rows, and clears stop (`stop_lc`, `stop_mark`, `stop_remove_open`, `stop_end_open`)
-        //    in lockstep (Q8).
+        // 3. A promotion on an unanswerable countdown: `.ignored`, never `.refused`, and the stop
+        // is cleared.
         let cStop = Identifiers.makeClientID(nowMs: nowMs + 20)
         try await CountdownLocalStore.save(
             CountdownLocalState(
@@ -2862,41 +2734,35 @@ import Testing
     @Test func accountMetaWatermarksNeverFallAndTimeoutNeverRaisesFullReadLc() async throws {
         let store = try MessagesStore.inMemory()
 
-        // Default before any read: (-1, -1).
         let initial = try await CountdownActionStore.readMeta(accountTag: "acctA", from: store)
         #expect(initial == CountdownAccountMeta(readLc: -1, fullReadLc: -1))
 
-        // First read times out (reachedHead: false) -> raises read_lc only, full_read_lc stays -1.
+        // A read that timed out raises `read_lc` only.
         let afterFirstTimeout = try await CountdownActionStore.recordQueueReadCompletion(
             accountTag: "acctA", readLc: 3, reachedHead: false, in: store
         )
         #expect(afterFirstTimeout == CountdownAccountMeta(readLc: 3, fullReadLc: -1))
 
-        // Full read to head at lc 5 -> raises both read_lc and full_read_lc to 5.
         let afterFull5 = try await CountdownActionStore.recordQueueReadCompletion(
             accountTag: "acctA", readLc: 5, reachedHead: true, in: store
         )
         #expect(afterFull5 == CountdownAccountMeta(readLc: 5, fullReadLc: 5))
 
-        // Stale full read at lc 2 -> neither watermark falls.
         let afterStaleFull = try await CountdownActionStore.recordQueueReadCompletion(
             accountTag: "acctA", readLc: 2, reachedHead: true, in: store
         )
         #expect(afterStaleFull == CountdownAccountMeta(readLc: 5, fullReadLc: 5))
 
-        // Timed-out read at lc 9 -> read_lc rises to 9, full_read_lc stays 5 (never raised by timeout).
         let afterTimeout9 = try await CountdownActionStore.recordQueueReadCompletion(
             accountTag: "acctA", readLc: 9, reachedHead: false, in: store
         )
         #expect(afterTimeout9 == CountdownAccountMeta(readLc: 9, fullReadLc: 5))
 
-        // Stale timed-out read at lc 4 -> read_lc stays 9, full_read_lc stays 5.
         let afterStaleTimeout = try await CountdownActionStore.recordQueueReadCompletion(
             accountTag: "acctA", readLc: 4, reachedHead: false, in: store
         )
         #expect(afterStaleTimeout == CountdownAccountMeta(readLc: 9, fullReadLc: 5))
 
-        // Full read at lc 12 -> both rise to 12.
         let afterFull12 = try await CountdownActionStore.recordQueueReadCompletion(
             accountTag: "acctA", readLc: 12, reachedHead: true, in: store
         )
@@ -2904,7 +2770,6 @@ import Testing
     }
 
     @Test func retentionG12PrunesAtExactDeadlineAndKeepsOneMsBefore() async throws {
-        // Verify G12 constants match spec (1 day; 1 day + 4 h 30 min).
         #expect(CountdownChoices.heldRetentionMs == 86_400_000)
         #expect(CountdownChoices.unreadAndCutRetentionMs == 102_600_000)
 
@@ -2919,7 +2784,7 @@ import Testing
         let cHeldBusy1 = Identifiers.makeClientID(nowMs: t0 + 2)
         let cHeldBusy2 = Identifiers.makeClientID(nowMs: t0 + 3)
 
-        // 1. Unread tap with owning stop_lc -> expires at t0 + 1 d 4 h 30 m.
+        // 1. An unread tap, 1 d 4 h 30 min.
         _ = try await CountdownActionStore.drainInsert(
             CountdownDrainInsertRequest(
                 accountTag: "acctA",
@@ -2937,13 +2802,13 @@ import Testing
             for: "k-unread", accountTag: "acctA", in: store
         )
 
-        // 2. Suppression cut -> expires at t0 + 1 d 4 h 30 m.
+        // 2. A cut, the same.
         _ = try await CountdownActionStore.upsertCut(
             accountTag: "acctA", key: "k-cut", cutLc: 2, provisionalAtMs: t0,
             expiresAtMs: unreadAndCutDeadline, in: store
         )
 
-        // 3. Held finished action -> expires at endMs + 1 d.
+        // 3. A finished action on a held countdown, 1 d after its end.
         _ = try await CountdownActionStore.drainInsert(
             CountdownDrainInsertRequest(
                 accountTag: "acctA",
@@ -2958,8 +2823,7 @@ import Testing
             in: store
         )
 
-        // 4. Held key with one finished action AND one queued action -> kept past deadline until
-        //    no action for that key is queued or inFlight.
+        // 4. Kept past its deadline while another action of the key is queued or in flight.
         _ = try await CountdownActionStore.drainInsert(
             CountdownDrainInsertRequest(
                 accountTag: "acctA",
@@ -2987,11 +2851,9 @@ import Testing
             in: store
         )
 
-        // Unsampled clock (nil) prunes nothing (G2).
         let unsampledSweep = try await CountdownActionStore.pruneExpired(accountTag: "acctA", nowMs: nil, in: store)
         #expect(unsampledSweep == CountdownRetentionResult())
 
-        // 1 ms BEFORE held deadline: everything kept.
         let beforeHeld = try await CountdownActionStore.pruneExpired(
             accountTag: "acctA", nowMs: heldDeadline - 1, in: store
         )
@@ -2999,7 +2861,6 @@ import Testing
         let doneBeforeHeld = try await CountdownActionStore.readActions(accountTag: "acctA", key: "k-held-done", from: store)
         #expect(doneBeforeHeld.count == 1)
 
-        // AT held deadline: k-held-done pruned; k-held-busy kept because lc 5 is queued.
         let atHeld = try await CountdownActionStore.pruneExpired(
             accountTag: "acctA", nowMs: heldDeadline, in: store
         )
@@ -3009,7 +2870,6 @@ import Testing
         #expect(doneAfterHeld.isEmpty)
         #expect(busyWhileQueued.count == 2)
 
-        // Transitioning lc 5 to inFlight still protects k-held-busy; once sent, both rows prune.
         try await CountdownActionStore.updateSentState(accountTag: "acctA", lc: 5, sentState: .inFlight, in: store)
         let whileInFlight = try await CountdownActionStore.pruneExpired(accountTag: "acctA", nowMs: heldDeadline, in: store)
         #expect(whileInFlight.prunedHeldActions == 0)
@@ -3019,7 +2879,6 @@ import Testing
         let busyAfterSent = try await CountdownActionStore.readActions(accountTag: "acctA", key: "k-held-busy", from: store)
         #expect(busyAfterSent.isEmpty)
 
-        // 1 ms BEFORE unread/cut deadline: both unread tap and cut kept, and stop stays active.
         let beforeUnread = try await CountdownActionStore.pruneExpired(
             accountTag: "acctA", nowMs: unreadAndCutDeadline - 1, in: store
         )
@@ -3031,7 +2890,6 @@ import Testing
         #expect(cutBefore != nil)
         #expect(stopBefore?.stopLc == 1 && stopBefore?.stopMark == true)
 
-        // AT unread/cut deadline: both pruned and orphaned stop_lc/stop_mark cleared in lockstep.
         let atUnread = try await CountdownActionStore.pruneExpired(
             accountTag: "acctA", nowMs: unreadAndCutDeadline, in: store
         )
@@ -3046,9 +2904,8 @@ import Testing
     }
 
     @Test func authorDeviceRecordedOnReactionEventAndStopLcMarkStayInLockstep() async throws {
-        // 1. Real engine: Q6 `author_device` is stored on `countdown_event` for both incoming
-        //    reactions (`MessagesEngine+Apply.swift`) and settled own sends (`MessagesEngine+Outbox.swift`),
-        //    plus parked reactions (`recordReactionEvent`).
+        // 1. `author_device` is stored for incoming reactions, own settled sends and parked
+        // reactions.
         let server = FakeServer()
         let anaPair = try await makePerson("ana", server: server)
         let benPair = try await makePerson("ben", server: server)
@@ -3090,7 +2947,6 @@ import Testing
         #expect(anaRecordedDevices == [expectedBenDevice])
         #expect(benRecordedDevices == [expectedBenDevice])
 
-        // Parked reaction before target arrives (`recordReactionEvent`) also records `author_device`.
         let parkedDevice = ID16.random()
         let parkedClient = Identifiers.makeClientID(nowMs: 1_000)
         let parkedReactor = ID16.random()
@@ -3117,7 +2973,7 @@ import Testing
         }
         #expect(parkedStoredDevice == parkedDevice.uuidString)
 
-        // 2. Q8 `stop_lc` and `stop_mark` lockstep in raw SQLite rows and `CountdownLocalState`.
+        // 2. `stop_lc` and `stop_mark` move together.
         let memStore = try MessagesStore.inMemory()
         try await CountdownLocalStore.save(
             CountdownLocalState(stopLc: 42, stopMark: true, stopRemoveOpen: true, stopEndOpen: ["c1"]),
@@ -3178,7 +3034,6 @@ import Testing
         let key = cd0.key
         #expect(cd0.myAnswer == nil)
 
-        // 1. Tap shows immediately while outbox is paused (pending `countdown_action`, no outbox overlay).
         await ben.engine.setActive(false)
         try await ben.engine.answerCountdown(.going, messageID: msgID, conversationID: group)
         let benStoreOpt = await ben.engine.store
@@ -3193,7 +3048,6 @@ import Testing
         let pendingAnswer = benItemsPending.first { $0.id == msgID }?.countdown?.myAnswer
         #expect(pendingAnswer == .going)
 
-        // 2. Stays `.going` after send completes and echoes back into `countdown_event`.
         await ben.engine.setActive(true)
         try await eventually("Ana sees Ben's In answer") {
             let items = await ana.engine.messages(conversationID: group, limit: 200).items
@@ -3203,7 +3057,6 @@ import Testing
         let sentAnswer = benItemsSent.first { $0.id == msgID }?.countdown?.myAnswer
         #expect(sentAnswer == .going)
 
-        // 3. Suppression cut (`cut_lc` above the landed action) hides `myAnswer` while running.
         let nowMs = await ben.engine.serverNowMs
         let cutLc = actionsAfterTap[0].lc + 5
         _ = try await CountdownActionStore.upsertCut(
@@ -3214,7 +3067,6 @@ import Testing
         let cutAnswer = benItemsCut.first { $0.id == msgID }?.countdown?.myAnswer
         #expect(cutAnswer == nil)
 
-        // 4. An unsettled journal tap shows immediately on top of cut/actions via `CountdownOrder.selection`.
         let tapEntry = try await journal.appendTap(
             accountTag: benTag, key: key, answer: .late, momentServerMs: nowMs, tappedWallMs: nowMs
         )
@@ -3223,7 +3075,6 @@ import Testing
         #expect(journalAnswer == .late)
         _ = try await journal.removeEntry(accountTag: benTag, lc: tapEntry.lc)
 
-        // 5. Lifting the cut with a newer local In/Late action (`lc > cutLc`) restores `myAnswer`.
         let liftClient = Identifiers.makeClientID(nowMs: nowMs + 10)
         let liftLc = cutLc + 1
         _ = try await CountdownActionStore.drainInsert(
@@ -3246,9 +3097,7 @@ import Testing
         for d in [ana, ben] { await d.engine.setActive(false) }
     }
 
-    /// F9 pin (journal.lock): when another holder holds `journal.lock` via POSIX `flock`, both
-    /// async and sync callers give up at the configured deadline with `.lockTimedOut` instead of
-    /// hanging, and retry cleanly once the external holder releases the lock.
+    /// Async and sync callers alike.
     @Test func f9_journalLockTimesOutAtDeadlineAndRetriesAfterRelease() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appending(path: "plain-cd-f9-journal-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -3323,7 +3172,6 @@ import Testing
         let syncMarkLostFailure = try #require(syncMarkLostInner)
         #expect(syncMarkLostFailure == CountdownIntakeJournal.Failure.lockTimedOut)
 
-        // Release external holder and verify retry succeeds cleanly.
         _ = flock(holderFD, LOCK_UN)
         _ = close(holderFD)
         holderOpen = false
@@ -3341,9 +3189,6 @@ import Testing
         #expect(entries[0].lc == retried.lc)
     }
 
-    /// F9 pin (record.lock): when another holder holds `record.lock` via POSIX `flock`,
-    /// `SystemCountdownRecordStore` fails closed with `WriteError.lockTimedOut` (and `isUnlocked() == false`)
-    /// at the deadline instead of hanging, and succeeds on retry once released.
     @Test func f9_recordLockTimesOutAtDeadlineAndRetriesAfterRelease() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appending(path: "plain-cd-f9-record-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -3393,7 +3238,6 @@ import Testing
         let unlockedFlag = try #require(unlockedWhileContended)
         #expect(unlockedFlag == false)
 
-        // Release external holder and verify retry writes cleanly.
         _ = flock(holderFD, LOCK_UN)
         _ = close(holderFD)
         holderOpen = false
@@ -3405,9 +3249,7 @@ import Testing
         #expect(unlockedAfter == true)
     }
 
-    /// F9 pin (`CountdownAccountEffectsStore` lock): when another holder holds the effects store's
-    /// lock, waiters fail closed with `PersistenceError.lockTimedOut` (and `isSignOutOpenSync == true`)
-    /// at the deadline instead of hanging, and succeed on retry once released.
+    /// `isSignOutOpenSync` answers true meanwhile, to fail closed.
     @Test func f9_effectsStoreLockTimesOutAtDeadlineAndRetriesAfterRelease() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appending(path: "plain-cd-f9-effects-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -3480,12 +3322,8 @@ import Testing
         #expect(openTag == "acctA")
     }
 
-    /// Cooperative-pool non-starvation regression test: holds countdown locks off-pool (across
-    /// `CountdownAccountEffectsStore`, `CountdownIntakeJournal`, and `SystemCountdownRecordStore`),
-    /// starts strictly more concurrent waiters than the CPU count (at least 64) with a 5 s lock
-    /// deadline, asserts that an unrelated trivial async task on the cooperative pool completes
-    /// within 2 s while all waiters are blocked on the locks, and then releases each lock off-pool
-    /// and asserts that every waiter finishes boundedly.
+    /// More waiters than CPUs (at least 64) block on each kind of lock, and an unrelated async task
+    /// must still run.
     @Test func f9_contendedCountdownLocksNeverStarveCooperativePool() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appending(path: "plain-cd-pool-starvation-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -3495,7 +3333,6 @@ import Testing
         let waiterCount = max(64, ProcessInfo.processInfo.activeProcessorCount * 4)
         let longDeadlineMs: UInt64 = 5_000
 
-        // Part 1: CountdownAccountEffectsStore (many concurrent waiters across independent actors).
         do {
             struct SeededEffectsStore: Sendable {
                 let store: CountdownAccountEffectsStore
@@ -3566,7 +3403,7 @@ import Testing
             }
 
             let probeStart = ContinuousClock.now
-            // Brief pause to let waiter tasks reach effects-store lock contention before probing (no per-instance waiter count exists).
+            // Lets the waiters reach the lock: there is no count of them to wait for.
             try await Task.sleep(for: .milliseconds(50))
             let probeResultOpt = try await awaitBounded("unrelated cooperative task while effects locks held", seconds: 2) {
                 await Task.detached(priority: .userInitiated) { 40 + 2 }.value
@@ -3598,7 +3435,6 @@ import Testing
             #expect(completed == waiterCount)
         }
 
-        // Part 2: CountdownIntakeJournal (`journal.lock` held off-pool via POSIX `flock`).
         do {
             let journalDir = dir.appending(path: "journal", directoryHint: .isDirectory)
             let journal = CountdownIntakeJournal(directory: journalDir)
@@ -3674,7 +3510,8 @@ import Testing
             }
 
             let probeStart = ContinuousClock.now
-            // Best-effort pause so waiters reach journal.lock before probing; no signal exists for a waiter blocked in flock, and a slow Mac only lets the probe pass sooner, never fail.
+            // Lets the waiters reach the lock: nothing signals a waiter blocked in flock, and a
+            // slow Mac only lets the probe pass sooner.
             try await Task.sleep(for: .milliseconds(50))
             let probeResultOpt = try await awaitBounded("unrelated cooperative task while journal lock held", seconds: 2) {
                 await Task.detached(priority: .userInitiated) { 40 + 2 }.value
@@ -3706,7 +3543,6 @@ import Testing
             #expect(completed == waiterCount)
         }
 
-        // Part 3: SystemCountdownRecordStore (`record.lock` held off-pool via POSIX `flock`).
         do {
             let recordsURL = dir.appending(path: "countdowns.json")
             let recordStore = SystemCountdownRecordStore(url: recordsURL)
@@ -3781,7 +3617,7 @@ import Testing
             }
 
             let probeStart = ContinuousClock.now
-            // Brief pause to let waiter tasks reach record.lock contention before probing (no per-instance waiter count exists).
+            // Lets the waiters reach the lock: there is no count of them to wait for.
             try await Task.sleep(for: .milliseconds(50))
             let probeResultOpt = try await awaitBounded("unrelated cooperative task while record lock held", seconds: 2) {
                 await Task.detached(priority: .userInitiated) { 40 + 2 }.value
@@ -3814,13 +3650,8 @@ import Testing
         }
     }
 
-    /// Main-thread proof: drives every `@MainActor` entry point that reaches countdown storage
-    /// (`MessagesService.attachCountdownEffects`, UI `answerCountdown(_:to:)` for `.going` and `.out`,
-    /// notification-by-ID `answerCountdown(_:messageID:conversationID:)`, `MessagesNotifications.respond(to:)`
-    /// on iOS, and `MessagesService.signOut()`) against real `CountdownIntakeJournal`,
-    /// `CountdownAccountEffectsStore`, `CountdownEffectLock`, and `SystemCountdownRecordStore`,
-    /// proving via the DEBUG lock-acquire counter that zero lock acquires run on the main thread
-    /// while all four lock types record nonzero acquires.
+    /// Every `@MainActor` way into countdown storage, against the real stores, by the DEBUG count
+    /// of lock acquires.
     @MainActor
     @Test func mainActorEntryPointsNeverAcquireCountdownLocksOnMainThread() async throws {
         let tempDir = FileManager.default.temporaryDirectory
@@ -3885,21 +3716,18 @@ import Testing
             return attached === runner
         }
 
-        // 1. UI answer path (.going) through @MainActor MessagesService.
         try await service.answerCountdown(.going, to: msgItem)
         let settledIn = try await awaitBounded("runner settles after UI In") {
             await runner.waitUntilSettled()
         }
         try #require(settledIn != nil)
 
-        // 2. Notification-by-ID answer path (.late) through @MainActor MessagesService.
         try await service.answerCountdown(.late, messageID: msgID, conversationID: group)
         let settledLate = try await awaitBounded("runner settles after ID Late") {
             await runner.waitUntilSettled()
         }
         try #require(settledLate != nil)
 
-        // 3. iOS notification action delegate path through @MainActor MessagesNotifications.
         #if os(iOS)
         let anaAccountStr = await ana.accountID
         let benAccountStr = await ben.accountID
@@ -3934,7 +3762,6 @@ import Testing
         try #require(respondedOpt != nil)
         #endif
 
-        // 4. UI Can't fast path (.out) through @MainActor MessagesService.
         try await service.answerCountdown(.out, to: msgItem)
         let settledOut = try await awaitBounded("runner settles after UI Can't") {
             await runner.waitUntilSettled()
@@ -3942,8 +3769,6 @@ import Testing
         try #require(settledOut != nil)
         _ = cdKey
 
-        // 5. @MainActor Sign Out path (drives synchronous markAllTapsLostSync + openSignOutSync on
-        //    MessagesEngine plus async sign-out cleanup across journal, effects store, and record store).
         let signedOutOpt = try await awaitBounded("service.signOut completes") {
             try await service.signOut()
             await ben.engine.waitForCountdownSignOut()
@@ -3964,12 +3789,8 @@ import Testing
         await ana.engine.setActive(false)
     }
 
-    /// F15 pin: upgrading an `m19.countdown-effects` database containing both an unsealed pending
-    /// L2 countdown answer (`state = 1`) and a sealed pending L2 countdown answer (`state = 2` with
-    /// stored `bundle` bytes) via the existing `"countdown-journal"` migration converts BOTH into
-    /// `countdown_action` rows, links `outbox.countdown_action_lc`, preserves the sealed bundle,
-    /// leaves non-countdown reactions unlinked, and subjects the migrated answers to the sampled-clock
-    /// gate, `lc` dispatch ordering, selection, and expiry drop.
+    /// An older store holds pending answers with no `countdown_action` row, sealed or not: each
+    /// gets one, linked from its outbox row, and then follows the current delivery rules.
     @Test func f15_countdownJournalMigrationConvertsPendingAndSealedL2Answers() throws {
         let db = try InMemoryDatabase(label: "Plain.Messages") { db in
             try db.execute(sql: "PRAGMA foreign_keys = ON")
@@ -4023,7 +3844,6 @@ import Testing
             )
             let convRow = db.lastInsertedRowID
 
-            // Running countdown message (600 s from 5_000_000 -> ends at 5_600_000).
             try db.execute(
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
@@ -4040,7 +3860,6 @@ import Testing
                 arguments: [cdMsgRow, convRow, senderAccount.uuidString, cdClient.bytes]
             )
 
-            // Non-countdown message for negative control.
             try db.execute(
                 sql: """
                     INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state, body)
@@ -4050,7 +3869,7 @@ import Testing
             )
             let plainMsgRow = db.lastInsertedRowID
 
-            // L2 pending outbox row #1: unsealed (state = 1, bundle = NULL) In answer.
+            // Unsealed (state 1).
             try db.execute(
                 sql: """
                     INSERT INTO outbox (client_id, conversation_id, message_id, kind, content, state, created_at, next_attempt_at, bundle)
@@ -4058,7 +3877,7 @@ import Testing
                     """,
                 arguments: [unsealedClient.bytes, convRow, cdMsgRow, unsealedContent]
             )
-            // L2 pending outbox row #2: sealed (state = 2, bundle = sealedBundleBytes) Late answer.
+            // Sealed (state 2, with its bundle).
             try db.execute(
                 sql: """
                     INSERT INTO outbox (client_id, conversation_id, message_id, kind, content, state, created_at, next_attempt_at, bundle)
@@ -4066,7 +3885,6 @@ import Testing
                     """,
                 arguments: [sealedClient.bytes, convRow, cdMsgRow, sealedContent, sealedBundleBytes]
             )
-            // Non-countdown reaction outbox row #3: must stay unlinked (`countdown_action_lc IS NULL`).
             try db.execute(
                 sql: """
                     INSERT INTO outbox (client_id, conversation_id, message_id, kind, content, state, created_at, next_attempt_at, bundle)
@@ -4076,14 +3894,12 @@ import Testing
             )
         }
 
-        // Run the existing `"countdown-journal"` migration (no new migration registered).
         try MessagesStore.migrator.migrate(db)
         let applied = try db.bootstrapRead { db in try MessagesStore.migrator.appliedMigrations(db) }
         let effectsIndex = try #require(applied.firstIndex(of: "m19.countdown-effects"))
         let journalIndex = try #require(applied.firstIndex(of: "countdown-journal"))
         #expect(journalIndex > effectsIndex)
 
-        // 1. Both L2 pending countdown reactions converted to `countdown_action` in `outbox.id` order.
         let migratedActions = try db.bootstrapRead { db in
             try CountdownActionStore.readStoredActions(accountTag: "acctA", key: cdKey, in: db)
         }
@@ -4104,8 +3920,6 @@ import Testing
         #expect(migratedActions[1].action.unread == false)
         #expect(migratedActions[1].tappedAtMs == 5_002_000)
 
-        // 2. `outbox.countdown_action_lc` linked for both countdown answers, sealed bundle preserved
-        //    intact, and plain non-countdown reaction left unlinked.
         let outboxRows = try db.bootstrapRead { db in
             try Row.fetchAll(
                 db,
@@ -4133,9 +3947,6 @@ import Testing
         #expect(outboxRows[2].client == plainReactClient)
         #expect(outboxRows[2].actionLc == nil)
 
-        // 3. New delivery rules govern migrated answers: sampled-clock gate blocks unsampled dispatch,
-        //    sampled dispatch picks ascending `lc` order (unsealed lc=1 before sealed lc=2), selection
-        //    reflects latest pending answer (`.late`), and adoption transfers `account_tag = ''` cleanly.
         let activeForOutbox = try db.bootstrapRead { db in
             try CountdownActionStore.readActiveActionsForOutbox(accountTag: "acctA", in: db)
         }
@@ -4170,11 +3981,8 @@ import Testing
         #expect(nextFloor > migratedActions[1].action.lc)
     }
 
-    /// Delayed retirement pin (Finding 1): when `markCountdownTapsLostBestEffortSync` /
-    /// `persistCountdownSignOutBestEffortSync` hits `.lockTimedOut` while `journal.lock` is held,
-    /// and the same account is re-adopted and appends new taps during the backoff, letting the
-    /// delayed retry run after the lock releases MUST mark the old session's taps lost while
-    /// keeping the newer session's taps alive (both epoch-tagged and un-epoched taps).
+    /// The retirement timed out on `journal.lock`, and the same account signed in again before its
+    /// retry. The retry must mark only the old session's taps lost.
     @Test func delayedRetirementRetryMarksOldTapsLostAndPreservesNewerSessionTaps() async throws {
         final class RetryGate: @unchecked Sendable {
             private let lock = NSLock()
@@ -4254,7 +4062,6 @@ import Testing
         let oldTokenOpt = await ben.engine.token
         let oldToken = try #require(oldTokenOpt)
 
-        // Seed both an ownership-fenced old tap and an un-epoched old tap under session 1.
         let oldTapOwned = try await journal.appendTap(
             accountTag: benTag,
             key: "k-old-owned",
@@ -4271,7 +4078,6 @@ import Testing
             tappedWallMs: 10_100
         )
 
-        // Hold `journal.lock` from a test holder to force a retirement lock timeout.
         let lockURL = try #require(journal.lockURL)
         let holderFD = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         try #require(holderFD >= 0)
@@ -4295,7 +4101,6 @@ import Testing
             await gate.onRetry(retiringEpoch: retiringEpoch, targetEpoch: epoch1, attempt: attempt)
         }
 
-        // Trigger synchronous best-effort retirement while `journal.lock` is held.
         await ben.engine.handleSessionError(
             APIError.http(
                 status: 401,
@@ -4313,15 +4118,12 @@ import Testing
         let enteredBackoff = try #require(enteredBackoffOpt)
         #expect(enteredBackoff == true)
 
-        // Re-adopt the exact same account while the delayed retry is waiting in backoff.
         try await ben.engine.signInForDevelopment(name: "ben")
         let epoch2 = await ben.engine.currentBatchEpoch
         let readoptedAccount = await ben.engine.session?.accountID
         #expect(readoptedAccount == benAccountStr)
         #expect(epoch2 > epoch1)
 
-        // Release the lock holder, append new taps for the re-adopted session during the backoff,
-        // and then release the delayed retry to run against the journal.
         _ = flock(holderFD, LOCK_UN)
         _ = close(holderFD)
         holderOpen = false
@@ -4365,8 +4167,7 @@ import Testing
         #expect(entry3.lc == newTapUnowned.lc)
         #expect(entry3.lost == false)
 
-        // A stale retirement call without an explicit `throughLc` after re-adoption is a no-op
-        // for the newer session's taps.
+        // With no `throughLc`, a late retirement must not touch the newer session's taps.
         try await journal.markAllTapsLost(for: benTag, retiringEpoch: epoch1)
         let entriesAfterStale = try await journal.entries(for: benTag)
         try #require(entriesAfterStale.count == 4)

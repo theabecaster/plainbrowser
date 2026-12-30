@@ -3,8 +3,8 @@ import Foundation
 @testable import Messages
 import Testing
 
-/// The comments wire's mentions (docs/research/comment-mentions-design.md §1.1, §1.4, §2.2 step
-/// 5): a post's `mentions`, the answers' mentions and thread mark, Remove My Name and `mine`.
+/// The comments wire's mentions: a post's `mentions`, the answers' mentions and thread mark, Remove
+/// My Name and `mine`.
 @Suite(.serialized) struct CommentMentionsWireTests {
     /// Answers the client's read session with one canned answer.
     final class Reads: URLProtocol, @unchecked Sendable {
@@ -72,7 +72,6 @@ import Testing
         let good: [[String: Any]] = [
             ["account_id": Self.sam, "handle": "Sam", "s": 14, "l": 4],
             ["account_id": Self.robin.uppercased(), "handle": "robin", "s": 3, "l": 6, "name": "Robin García"],
-            // Broken ones are left out alone: a wrong type, out of bounds, overlapping, a repeat.
             ["account_id": 7, "s": 0, "l": 2],
             ["account_id": "0193a1b2-0000-4000-8000-000000000009", "s": 15, "l": 99],
             ["account_id": "0193a1b2-0000-4000-8000-00000000000a", "s": 4, "l": 2],
@@ -101,8 +100,8 @@ import Testing
     }
 
     @Test func test54_aCommentWithMentionsReadsAsItsWords() async throws {
-        // The words are stored as typed: `@robin` reads as `@robin` to anyone who ignores the
-        // member (an older build), and every other member reads as before.
+        // The words are stored as typed, so an older build that ignores the member still reads
+        // `@robin`.
         Reads.set(200, Self.json(["mode": "open", "comments": [Self.comment(mentions: [["account_id": Self.robin, "s": 3, "l": 6]])]]))
         let client = CommentsClient(session: SiteCommentsClientTests.Session(), readProtocols: [Reads.self])
         let read = try await client.read(host: "nytimes.com", cursor: nil)

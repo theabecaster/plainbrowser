@@ -2,7 +2,6 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// An account that signs its own lists, for scripted sequences.
 struct TestAccount {
     let id: ID16
     var key = AccountKey()
@@ -44,7 +43,7 @@ struct TestAccount {
     }
 }
 
-/// Milestone 3: device-list chains, pinning, rollback, revocation and key replacement (protocol §5, §6).
+/// Device-list chains, pinning, rollback, revocation and key replacement (protocol §5, §6).
 @Suite struct TrustTests {
     let v = Fixtures.vectors
     let now: UInt64 = 1_796_342_400_000
@@ -55,7 +54,6 @@ struct TestAccount {
         return try SignedDeviceList(dl: node["dl"].hex, sig: node["sig"].hex)
     }
 
-    /// Vector `device_list_rollback`: version 2 is refused after 3.
     @Test func rollbackVector() throws {
         let v1 = try vector("device_list", "v1"), v2 = try vector("device_list", "v2"), v3 = try vector("device_list_rollback", "v3")
         let a2 = v["device_list", "device_a2", "device_id"].id
@@ -113,15 +111,14 @@ struct TestAccount {
         #expect({ trust.offer([signed(kept, prev: other)], source: .queueRow(q: 6)) == .refused(.fork) }())
         #expect(trust.head.listHash == v2.listHash && trust.state == .tofu)
 
-        // A removed device never comes back.
         let v3 = ana.publish(removing: [d2])
         #expect({ trust.offer([v3], source: .queueRow(q: 7)) == .accepted(added: [], removed: [d2]) }())
         let back = signed(v3.list.devices + [.init(deviceID: d2, deviceKey: DeviceKey().publicKey, addedIn: 4)], prev: v3)
         #expect({ trust.offer([back], source: .queueRow(q: 8)) == .refused(.removedDeviceReturned) }())
     }
 
-    /// State test "queue-relative revocation" (protocol §15): an envelope before and after the
-    /// `device_list` row, with the list also learned out of band.
+    /// Protocol §15: an envelope before and after the `device_list` row, with the list also learned
+    /// out of band.
     @Test func revocationTakesEffectAtAPlaceInTheQueue() throws {
         var ana = TestAccount(1)
         let d1 = ana.firstDevice, d2 = id(0x22)
@@ -153,7 +150,7 @@ struct TestAccount {
         #expect(late.senderDevice(a2, queue: 99, nowMs: now + 30 * 86_400_000) == .unknown)
     }
 
-    /// State tests "competing list publications" and key replacement (protocol §15).
+    /// Protocol §15.
     @Test func aLosingListShownByAHostileServerIsAForkThenChanged() throws {
         var ana = TestAccount(1)
         let v1 = ana.head
@@ -165,8 +162,8 @@ struct TestAccount {
         #expect({ trust.offer([hostile], source: .outOfBand(nowMs: now)) == .refused(.fork) }())
         #expect(trust.state == .tofu && trust.head.listHash == honest.listHash)
 
-        // The server's chain from version 1 verifies and leaves the accepted chain: `changed`,
-        // with one Accept. Nothing is sent meanwhile; envelopes from the candidate are held.
+        // The server's chain from version 1 verifies and leaves the accepted chain: `changed`, with
+        // one Accept. Nothing is sent meanwhile; envelopes from the candidate are held.
         #expect({ trust.offerServerChain([v1, hostile], source: .outOfBand(nowMs: now)) == .changed(.devicesChanged) }())
         #expect(trust.state == .changed && trust.sendDevices == nil && trust.pinnedKey == ana.key.publicKey)
         #expect(trust.senderDevice(id(0x66), queue: 9, nowMs: now) == .candidate(loser.devices[id(0x66)]!.publicKey))
@@ -190,7 +187,6 @@ struct TestAccount {
         #expect({ trust.offer([replaced], source: .queueRow(q: 20)) == .changed(.identityChanged) }())
         #expect(trust.state == .changed && trust.pinnedKey == old.key.publicKey && trust.sendDevices == nil)
         #expect(trust.commitActorKey(id(0x77), queue: 21, nowMs: now) == nil)
-        // Lists that extend the candidate extend it, not the pin.
         let next = ana.publish(adding: [id(0x78)])
         #expect({ trust.offer([next], source: .queueRow(q: 22)) == .changed(.identityChanged) }())
         trust.accept(verified: true)
@@ -221,9 +217,8 @@ struct TestAccount {
         #expect({ reuse.offer([bad], source: .queueRow(q: 2)) == .refused(.badReplacement) }())
     }
 
-    /// Review B4: the stored pin reads back exactly as it was. An accepted replacement stays
-    /// accepted, its removals keep their places, and the old key stays retired; replaying the
-    /// stored chain through `offer` would have made it a candidate again.
+    /// An accepted replacement stays accepted, its removals keep their places, and the old key
+    /// stays retired; replaying the stored chain through `offer` would make it a candidate again.
     @Test func theStoredPinReadsBackAsItWas() throws {
         var ana = TestAccount(1)
         let old = ana
@@ -231,7 +226,6 @@ struct TestAccount {
         var trust = try ContactTrust(firstContact: ana.head)
         let replaced = ana.replaceKey(newDevice: id(0x77))
         #expect({ trust.offer([replaced], source: .queueRow(q: 20)) == .changed(.identityChanged) }())
-        // While it waits, the candidate is stored with its place.
         let waiting = try ContactTrust(record: trust.record())
         #expect(waiting == trust && waiting.state == .changed && waiting.candidate?.positions[2] == .queueRow(q: 20))
         trust.accept(verified: false)
@@ -240,7 +234,6 @@ struct TestAccount {
         #expect(back.state == .tofu && back.pinnedKey == ana.key.publicKey && back.removed[d1] == .atQueue(20))
         #expect(back.sendDevices?.map(\.deviceID) == [id(0x77)])
         #expect(back.retiredKeys.contains(old.key.publicKey))
-        // The bug: the chain alone, replayed from its first list, is a candidate again.
         var replayed = try ContactTrust(firstContact: old.head)
         #expect({ replayed.offer([replaced], source: .outOfBand(nowMs: 0)) == .changed(.identityChanged) }())
         // A pin stored before the record existed takes its stored chain as accepted.
@@ -248,7 +241,6 @@ struct TestAccount {
         #expect(legacy.state == .tofu && legacy.pinnedKey == ana.key.publicKey && legacy.retiredKeys == [old.key.publicKey])
         #expect(legacy.senderDevice(id(0x77), queue: 30, nowMs: now) != .unknown)
         #expect(legacy.senderDevice(d1, queue: 30, nowMs: now) == .unknown)
-        // A record that does not agree with itself is refused.
         var tampered = try #require(try JSONSerialization.jsonObject(with: back.record()) as? [String: Any])
         tampered["pinnedKey"] = old.key.publicKey.raw.base64EncodedString()
         #expect(throws: TrustRecordError.malformed) {
@@ -263,8 +255,7 @@ struct TestAccount {
         #expect(throws: TrustRecordError.malformed) { _ = try ContactTrust(record: try JSONSerialization.data(withJSONObject: unretired)) }
     }
 
-    /// A fork the server shows may give a device id another key; the stored candidate keeps it
-    /// until Accept (Codex round 2).
+    /// The stored candidate keeps the id's other key until Accept.
     @Test func aForkCandidateWithAReusedDeviceIdIsStored() throws {
         let ana = TestAccount(1)
         var trust = try ContactTrust(firstContact: ana.head)
@@ -276,8 +267,8 @@ struct TestAccount {
         #expect(try ContactTrust(record: trust.record()) == trust)
     }
 
-    /// Minor: a removal first learned out of band, then from its `device_list` row, takes the
-    /// row's place, and the stored pin keeps it.
+    /// First learned out of band, then from its `device_list` row: it takes the row's place, and
+    /// the stored pin keeps it.
     @Test func aRemovalLearnedTwiceSettlesAtItsRow() throws {
         var ana = TestAccount(1)
         let d1 = ana.firstDevice
@@ -292,8 +283,7 @@ struct TestAccount {
         #expect(try ContactTrust(record: trust.record()).removed[d1] == .atQueue(40))
     }
 
-    /// A candidate's removals take effect where their rows sit in the queue, also while it waits
-    /// for Accept, and also when the candidate was first learned out of band.
+    /// Also while the candidate waits for Accept, and when it was first learned out of band.
     @Test func candidateRemovalsKeepTheirQueuePositions() throws {
         var ana = TestAccount(1)
         let d1 = ana.firstDevice
@@ -324,8 +314,8 @@ struct TestAccount {
     }
 
     @Test func pendingAndForkCandidateRemovalsKeepTheirOwnPositions() throws {
-        // A replacement learned out of band whose row never came, then a later list by its row:
-        // the old device stays pending; only the later list's removal gets the row's position.
+        // A replacement learned out of band whose row never came, then a later list by its row: the
+        // old device stays pending; only the later list's removal gets the row's position.
         var ana = TestAccount(1)
         let d1 = ana.firstDevice
         var trust = try ContactTrust(firstContact: ana.head)
@@ -336,8 +326,8 @@ struct TestAccount {
         trust.accept(verified: false)
         #expect(trust.removed[d1] == .pending(learnedAtMs: now))
 
-        // A fork candidate extended while it waits: the device its later list drops leaves at
-        // that list's row; the old chain's devices leave where the candidate arrived.
+        // A fork candidate extended while it waits: the device its later list drops leaves at that
+        // list's row; the old chain's devices leave where the candidate arrived.
         var ben = TestAccount(2)
         let b1 = ben.head
         var hostile = ben
@@ -376,7 +366,6 @@ struct TestAccount {
         var own = try ContactTrust(firstContact: me.head)
         let removed = me.publish(removing: [gone])
         _ = own.offer([removed], source: .queueRow(q: 3))
-        // The server was restored to the list that still holds `gone`.
         var server = me
         server.head = own.chain[0]
         let new: DeviceListBuilder.NewDevice = (id(0x99), DeviceKey().publicKey)
@@ -452,9 +441,9 @@ struct TestAccount {
         #expect(PrekeyRules.deletable(held: mine, retired: retired, queueCommitted: 16, nowMs: now - 1) == [])
     }
 
-    /// A window starting a little ahead of the sender's clock (a phone a few minutes slow, a device
-    /// that just enrolled): sealed to when no server time is known and it starts within the
-    /// allowance; never further ahead, never an expired window, and a current window wins.
+    /// The window starts a little ahead of the sender's clock: used when no server time is known
+    /// and it starts within the allowance; never further ahead, never an expired one, and a current
+    /// window wins.
     @Test func prekeySelectionAllowsASlowClockWithinTheAllowance() throws {
         let ana = TestAccount(1)
         let device = ana.head.list.devices[0], dk = ana.devices[device.deviceID]!
@@ -489,8 +478,8 @@ struct TestAccount {
         #expect(select([soon, current], at: now) == .success(current))
     }
 
-    /// A member none of whose devices has a usable prekey is named `waiting`, so the send waits
-    /// instead of leaving them out; the sender's own other devices never make it look sent.
+    /// The send waits for that member, named `waiting`; the sender's own other devices never make
+    /// it look sent.
     @Test func aMemberWithNoUsablePrekeyIsWaitedFor() throws {
         let ana = TestAccount(1), ben = TestAccount(2)
         let trust: [ID16: ContactTrust] = [ana.id: try ContactTrust(firstContact: ana.head), ben.id: try ContactTrust(firstContact: ben.head)]
@@ -534,7 +523,6 @@ struct TestAccount {
         #expect(some.targets.map(\.account) == [ana.id] && some.excluded == [cat.id])
         #expect(AudiencePlanner.plan(members: members + [id(9)], ownAccount: ana.id, trust: { trust[$0] }, offered: offered, nowMs: now) == .failure(.needList(id(9))))
 
-        // Resend rules.
         #expect(ResendRules.request(attempts: 0, lastAttemptMs: nil, firstFailureMs: now, nowMs: now) == .send)
         #expect(ResendRules.request(attempts: 1, lastAttemptMs: now, firstFailureMs: now, nowMs: now + 1) == .wait(untilMs: now + 86_400_000))
         #expect(ResendRules.request(attempts: 3, lastAttemptMs: now, firstFailureMs: now, nowMs: now + 2 * 86_400_000) == .giveUp)

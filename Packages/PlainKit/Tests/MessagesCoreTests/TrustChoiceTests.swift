@@ -2,8 +2,8 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// A choice that reaches the account's record late (docs/research/messages-trust-serial.md §4):
-/// what is there now stands unless it is what the choice meant to replace.
+/// A choice that reaches the account's record late: what is there now stands unless it is what the
+/// choice meant to replace.
 struct TrustChoiceTests {
     private let k = TrustEntry(key: "K", mark: .checked), j = TrustEntry(key: "J", mark: .checked)
 
@@ -65,7 +65,6 @@ struct TrustChoiceTests {
         #expect(try TrustRule.decide(pin: pin, event: .list(third, source: .queueRow(q: 5), evidence: late), context: context()).need != nil)
     }
 
-    /// The pin's newest list again, out of band, while another key waits: nothing new.
     @Test func theAcceptedListAgainIsNothingNewWhileAnotherWaits() throws {
         var ana = TestAccount(1, device: id(0x11))
         let first = ana.head
@@ -80,9 +79,8 @@ struct TrustChoiceTests {
         }
     }
 
-    /// One list dropped two devices that this phone saw leave at 50 and at 100. The stored pin has one
-    /// place for that list: the earlier one, so neither is ever trusted for longer than it was. A
-    /// refused message gets the answer that one from any removed device gets.
+    /// The stored pin has one place for a list, so two devices that left at 50 and at 100 both get
+    /// the earlier one: neither is ever trusted for longer than it was.
     @Test(arguments: [true, false]) func twoDevicesDroppedByOneListLeaveAtTheEarlierPlace(isFirstEarlier: Bool) throws {
         var ana = TestAccount(1, device: id(0x11))
         let one = id(0x11), two = id(0x12), first = ana.publish(adding: [two])
@@ -100,7 +98,6 @@ struct TrustChoiceTests {
         let entry = TrustEntry(first.list.accountKey, .checked)
         let held = try #require(try TrustRule.decide(pin: pin, event: .record(evidence: .init()), context: context(entry)).pin)
         #expect(held.state == .changed && held.pinnedKey == first.list.accountKey)
-        // As it is after a relaunch.
         let read = try ContactTrust(record: held.record())
         #expect(read == held)
         let accepted = try #require(try TrustRule.decide(pin: read, event: .accept(shown: second.listHash), context: context(entry)).pin)
@@ -111,7 +108,6 @@ struct TrustChoiceTests {
         }
     }
 
-    /// A device gone before the list the pin goes back to keeps its place too, and never returns.
     @Test func aDeviceGoneBeforeTheHeldListKeepsItsPlace() throws {
         var ana = TestAccount(1, device: id(0x11))
         var pin = try ContactTrust(firstContact: ana.publish(adding: [id(0x12)]))
@@ -129,9 +125,8 @@ struct TrustChoiceTests {
         #expect(accepted.senderDevice(id(0x11), queue: 51, nowMs: 9) == .unknown)
     }
 
-    /// One list dropped two devices: one left at a place in the queue, one was learned from the server
-    /// and is final by now. Together they get the start of the queue: neither is accepted again, and
-    /// the devices the friend has now are as they were.
+    /// One left at a place in the queue, one was learned from the server and is final by now.
+    /// Together they get the start of the queue: neither is accepted again.
     @Test func aPlaceAndATimeTogetherAcceptNothingMore() throws {
         var ana = TestAccount(1, device: id(0x11))
         let one = id(0x11), two = id(0x12), first = ana.publish(adding: [two])
@@ -153,8 +148,8 @@ struct TrustChoiceTests {
         #expect(accepted.sendDevices == pin.sendDevices)
     }
 
-    /// The pin went back to an earlier key, and before the Accept another fork takes the place of the
-    /// change that waits: the device both dropped keeps the place it left at.
+    /// Before the Accept, another fork takes the place of the change that waits: the device both
+    /// dropped keeps the place it left at.
     @Test func anotherForkKeepsThePlaceOfARemoval() throws {
         var ana = TestAccount(1, device: id(0x11))
         let first = ana.head
@@ -178,7 +173,6 @@ struct TrustChoiceTests {
             #expect(again.senderDevice(id(0x11), queue: 49, nowMs: 9) == (isRow ? .trusted(key) : .unknown))
             #expect(again.senderDevice(id(0x11), queue: 75, nowMs: 9) == .unknown)
         }
-        // The fork goes on past the list that dropped it, and that list's row comes while it waits.
         let next = other.publish(adding: [id(0x14)])
         var again = held
         guard case .changed = again.hold(fork: [first, fork, next], places: ListPlaces(source: .queueRow(q: 100))) else { Issue.record("no change"); return }
@@ -200,8 +194,7 @@ struct TrustChoiceTests {
         #expect(pinned.senderDevice(id(0x11), queue: 75, nowMs: 9) == .unknown)
     }
 
-    /// The pin goes back to a checked earlier key: a device whose removal has its place in the
-    /// queue keeps it, through the hold and the Accept.
+    /// A device whose removal has its place in the queue keeps it, through the hold and the Accept.
     @Test func aRemovalKeepsItsPlaceWhenThePinGoesBack() throws {
         var ana = TestAccount(1, device: id(0x11))
         let first = ana.head

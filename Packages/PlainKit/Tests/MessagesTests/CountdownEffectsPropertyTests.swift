@@ -3,15 +3,9 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// L2 Step C product property tests (`build/l2-design-plan.md` §4.2–4.4): drives the real
-/// `CountdownEffectsRunner` + `CountdownEffects` + `CountdownEffectLock` against the deterministic
-/// Step B fakes (`FakeNotificationCenter`, `FakeActivityKit`, `FakeRecordStore`, `FakeClock`,
-/// `FakeFactsSource`), plus:
-/// - The 6 mandatory R5 deterministic tests (plan §4.4)
-/// - Lead ruling #4 pin (`scheduledReminderFiresOfflineAfterReboot`, G2)
-/// - Seeded random walks over all 8 prefix seeds exercising delay, queue reordering, drops, crashes,
-///   reboots, clock skew/wall jumps, sign-out/multi-account, sender phone, and multi-countdown
-///   reminder budget (20) + card room (2).
+/// The real `CountdownEffectsRunner`, `CountdownEffects` and `CountdownEffectLock` against the
+/// fakes, in fixed orders of events; `CountdownEffectsPropertyWalkTests` below takes random ones.
+/// Rules numbered 13.x are in docs/research/chat-timer-plan.md.
 @Suite(.timeLimit(.minutes(1))) struct CountdownEffectsPropertyTests {
     static let accountA = "acctA"
     static let accountB = "acctB"
@@ -96,12 +90,10 @@ import Testing
 
     // MARK: - Mandatory R5 Deterministic Tests (Plan §4.4, Cases 1–6)
 
-    /// Plan §4.4 #1: local card start suspended in `FakeActivityKit` -> Can't removes pending
-    /// reminder immediately without lock (`13.7.firstRemoval`) and buffers in `waiting`
-    /// (`R5.tapWaitsForStart`); a subsequent In queues behind Can't in FIFO order -> landing the
-    /// start takes Can't first (`R5.cantEndsCardsFirst`) so `noCardAfterCant` holds at every step.
+    /// Can't removes the reminder at once, without the lock, and waits behind the start; an In
+    /// after it queues in order.
     @Test func r5LocalStartInFlightWaitsAndEnds() async throws {
-        // Part A: Can't alone behind a suspended local card start.
+        // Part A: Can't alone.
         let env = Self.makeEnv()
         env.activityKit.deferCalls = true
         await env.runner.schedulePass()
@@ -129,7 +121,7 @@ import Testing
         let recordedAnswers1 = env.facts.recordedAnswers.map { $0.answer }
         #expect(recordedAnswers1 == [.out])
 
-        // Part B: Can't followed by In while local start is in flight drains in strict FIFO order.
+        // Part B: Can't, then In.
         let env2 = Self.makeEnv()
         env2.activityKit.deferCalls = true
         await env2.runner.schedulePass()
@@ -152,8 +144,8 @@ import Testing
         #expect(replacement.id != "local-1")
     }
 
-    /// Plan §4.4 #2: local card start returns after `stopMark` was durably written -> post-start
-    /// check detects `13.4#8a` in `desired.ends` and chains `cardEnd` under the same effect lock.
+    /// The start returns after `stopMark` was written: the post-start check ends the card under the
+    /// same lock.
     @Test func r5LocalStartPostCheckUndoesUnderStop() async {
         let env = Self.makeEnv()
         env.activityKit.deferCalls = true
@@ -177,9 +169,7 @@ import Testing
         #expect(env.rulesHit.contains(CountdownEffectsRule.cardWrongAccountOrStop))
     }
 
-    /// Plan §4.4 #3: Can't settles -> late APNs push-to-start arrives (permitted to flash while
-    /// `checked == false`) -> push wake runs one pass -> `cardEnd` (`13.4#8a`) is issued before
-    /// the first pass finishes and the pushed card is gone after `applyNextCall()`.
+    /// A late push-to-start may flash, but the first pass ends it.
     @Test func r5PushedCardAfterCantEndsAtFirstPass() async {
         let env = Self.makeEnv()
         await env.runner.runPassAndWait()
@@ -211,9 +201,8 @@ import Testing
         #expect(env.recordStore.record(for: "k1") == nil)
     }
 
-    /// Plan §4.4 #4: armed reminder -> Can't issues lock-free first removal (`record: false`) ->
-    /// process crashes before durable `stopMark` write -> relaunch `reconciled` sees `rem == .armed`
-    /// + pending missing -> transitions to `.consumed` (`13.3#5`, R1b/G8) and never re-arms.
+    /// The crash comes before the durable `stopMark`: at relaunch an armed reminder with no pending
+    /// request counts as consumed, so it never arms again.
     @Test func r5CrashAfterCantFirstRemovalConsumesReminder() async {
         let env = Self.makeEnv()
         env.activityKit.deferCalls = true
@@ -223,8 +212,7 @@ import Testing
         #expect(env.notifications.pendingSnapshot().count == 1)
         #expect(env.facts.localState(for: "k1").rem == .armed)
 
-        // Can't runs cantFirstRemoval(record: false) then buffers in memory-only waiting because
-        // the local card start is in flight: pending is removed while durable rem stays .armed.
+        // Removed with nothing recorded, as the Can't waits in memory behind the card's start.
         await env.runner.handleCant(key: "k1")
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.facts.localState(for: "k1").rem == .armed)
@@ -242,10 +230,8 @@ import Testing
         #expect(env.notifications.pendingSnapshot().isEmpty)
     }
 
-    /// Plan §4.4 #5: effect lock held by a stalled reminder add -> Can't hits `stopFastPathDeadlineMs`
-    /// -> executes `stopStep(reach: .owned)` without the lock (`13.7.stopDeadline`), removing the
-    /// in-flight add and ending live cards -> when the stalled add lands later (reordered past the
-    /// removal), its post-add check sees `stopMark` (`13.3.stopMarkAfterAdd`) and removes it at once.
+    /// A stalled add holds the lock past `stopFastPathDeadlineMs`: the stop runs without it, and
+    /// the add's own check removes it when it lands later.
     @Test func r5StopFastPathDeadlineBypassesStalledLock() async {
         var fastConfig = CountdownEffectsConfig.default
         fastConfig.stopFastPathDeadlineMs = 20
@@ -274,8 +260,7 @@ import Testing
         #expect(env.facts.localState(for: "k1").stopRemoveOpen == false)
         #expect(env.activityKit.liveSnapshot().isEmpty)
 
-        // Reorder removal before the stalled add so the add lands after the removal and must be
-        // caught by the post-add check (`13.3.stopMarkAfterAdd`).
+        // The add must land after the removal, for its post-add check to catch it.
         #expect(env.notifications.queuedCallCount == 2)
         #expect(env.notifications.reorderCall(from: 1, to: 0))
         env.notifications.deferCalls = false
@@ -288,10 +273,8 @@ import Testing
         #expect(env.facts.localState(for: "k1").rem == .none)
     }
 
-    /// Plan §4.4 #6: Can't ends card and holds `stopMark` -> newer In tap arrives and is accepted ->
-    /// clears `stopMark` and re-enables local card start (and reminder if not already consumed).
+    /// It clears `stopMark`; a reminder that was already consumed stays so.
     @Test func r5NewerInLiftsStop() async {
-        // Subcase A: unfired reminder re-arms and local card starts after newer In.
         let env = Self.makeEnv()
         await env.runner.runPassAndWait()
         await env.runner.handleCant(key: "k1")
@@ -310,7 +293,6 @@ import Testing
         #expect(env.facts.localState(for: "k1").rem == .armed)
         #expect(env.rulesHit.contains(CountdownEffectsRule.rearmed))
 
-        // Subcase B: already-consumed reminder stays consumed when newer In lifts stop and restarts card.
         let env2 = Self.makeEnv()
         await env2.runner.runPassAndWait()
         let reqID = CountdownEffects.reminderID(accountTag: Self.accountA, key: "k1")
@@ -334,10 +316,8 @@ import Testing
 
     // MARK: - Lead Ruling #4 Pin (G2 Unsampled Offline Reboot)
 
-    /// Lead ruling 4 (2026-12-13): a reminder armed before a reboot, with no server sample after
-    /// the reboot (`serverNowMs == nil`, G2), is NOT removed by any pass and still fires when the
-    /// fake centre delivers it at its moment; and no new reminder add or Live Activity start
-    /// happens until a server sample arrives.
+    /// With no server sample since the reboot, no pass removes the armed reminder, and nothing new
+    /// is armed or started.
     @Test func scheduledReminderFiresOfflineAfterReboot() async {
         let k1 = Self.makeFold(key: "k1", endServerMs: Self.baseNowMs + 600_000)
         let k2 = Self.makeFold(key: "k2", conversationID: "c2", endServerMs: Self.baseNowMs + 900_000)
@@ -350,7 +330,6 @@ import Testing
         #expect(env.activityKit.liveSnapshot().count == 1)
         #expect(env.facts.localState(for: "k1").rem == .armed)
 
-        // Device reboots offline: live cards gone, clock unsampled (now == nil), k2 also present.
         await env.simulateProcessCrash()
         env.activityKit.reboot()
         env.clock.reboot()
@@ -358,8 +337,6 @@ import Testing
         #expect(env.clock.sampledServerNowMs() == nil)
         #expect(env.activityKit.liveSnapshot().isEmpty)
 
-        // Multiple passes while offline (now == nil) must keep k1's pending reminder and must not
-        // add k2 or start any card.
         await env.runner.handleLaunch()
         await env.runner.waitUntilIdle()
         await env.runner.handleForeground()
@@ -374,14 +351,12 @@ import Testing
         #expect(env.activityKit.liveSnapshot().isEmpty)
         #expect(await env.runner.scheduledBoundaryServerMs == nil)
 
-        // Advance to k1's fire moment while still offline: the scheduled reminder fires.
         env.clock.advanceServer(byMs: 600_000)
         #expect(env.notifications.fire(id: k1ID))
         #expect(env.notifications.rings == 1)
         let deliveredKeysOffline = env.notifications.deliveredSnapshot().map { $0.key }
         #expect(deliveredKeysOffline == ["k1"])
 
-        // Still offline: k1 reconciles to .consumed; k2 still cannot arm or start a card.
         await env.runner.handleDrained()
         await env.runner.waitUntilIdle()
         #expect(env.facts.localState(for: "k1").rem == .consumed)
@@ -389,7 +364,6 @@ import Testing
         #expect(env.notifications.pendingSnapshot().isEmpty)
         #expect(env.activityKit.liveSnapshot().isEmpty)
 
-        // First server-time sample arrives: k2 now arms and starts its local card; k1 stays consumed.
         env.clock.sample(skewMs: 0)
         await env.runner.handleTimeChange()
         await env.runner.waitUntilIdle()
@@ -402,13 +376,10 @@ import Testing
         #expect(env.facts.localState(for: "k1").rem == .consumed)
     }
 
-    /// Walk 17 regression (lead ruling 2026-12-13, `Effects.swift`, `Properties.swift`): a user
-    /// who left a chat never keeps a live card for it. A push-to-start that arrives after
-    /// `senderLeft` (whether the countdown is held or failed/unheld) ends at the first pass after
-    /// launch or wake with rule `13.4#8left`, with no wait for a drain and no catch-up read.
+    /// A push-to-start that arrives after the sender left ends at the first pass, held or not, with
+    /// no drain and no catch-up read.
     @Test func senderLeftPushStartEndsByHeldOrDrain() async {
-        // Part A: held sender countdown after sender leaves + crash+launch -> push-to-start ends
-        // immediately on the first pass (`13.4#8left`, winning over `13.4#7`).
+        // Part A: held.
         let heldFold = Self.makeFold(
             key: "k1", isMine: true, provisional: false, goingNames: [], answer: nil
         )
@@ -432,9 +403,7 @@ import Testing
         #expect(envHeld.activityKit.liveSnapshot().isEmpty)
         #expect(envHeld.rulesHit.contains(CountdownEffectsRule.cardConversationLeft))
 
-        // Part B: failed/unheld sender countdown (`!held`) after sender leaves + crash -> iOS
-        // starts the pushed card while Plain is dead; at the first pass after launch, Plain ends
-        // it immediately with `13.4#8left` (no drain wait, no catch-up request).
+        // Part B: not held (the send failed), and iOS starts the card while Plain is dead.
         let provFold = Self.makeFold(
             key: "k1", isMine: true, provisional: true, goingNames: [], answer: nil
         )
@@ -465,8 +434,7 @@ import Testing
         #expect(!envUnheld.rulesHit.contains(CountdownEffectsRule.cardUnmatchedEnded))
         #expect(envUnheld.facts.catchUpRequests == catchUpsBeforeLaunch)
 
-        // Also when no fold exists at all (`fold == nil`), conversation-level `leftKeys` ends a
-        // push-to-start at wake with `13.4#8left` and requests no catch-up.
+        // With no fold at all, the conversation's `leftKeys` is enough.
         envUnheld.facts.mutate {
             $0.foldsByKey.removeValue(forKey: "k1")
             $0.leftKeys.insert("k1")
@@ -486,23 +454,15 @@ import Testing
         #expect(envUnheld.facts.catchUpRequests == catchUpsBeforeWake)
     }
 
-    /// Deterministic pin for property walk `seed=0x50170004` walk 10 (`pushed-live`):
-    /// bug — `FakeFactsSource` `nextLc` vs `CountdownIntakeJournal.nextLc` desync after a `.cut`
-    /// append caused a subsequently sighted unmatched pushed card to record `seenLc` above the
-    /// next full drain's allocated `fullReadLc`, stranding the card past Row 8 (`full_read_lc >= seenLc`).
-    /// Replays the minimal trace: tap + drain advances `nextLc`, an unmatched pushed card is
-    /// sighted, a sender `.cut` advances `journal.nextLc`, a second unmatched pushed card is
-    /// sighted, and a post-sighting full queue drain must allocate `fullReadLc >= seenLc` and end
-    /// both unmatched pushed cards via Row 8 (`13.4#8end`).
+    /// A `.cut` advances the journal's `nextLc`: the next full drain must still take a `fullReadLc`
+    /// at or past the `seenLc` of a card first seen after the cut, or that card would never end.
     @Test func walk10UnmatchedPushedCardAfterBlockCutEndsOnPostSightingFullDrain() async throws {
         let env = Self.makeEnv(folds: [Self.makeFold(key: "k1", answer: nil)])
         await env.runner.runPassAndWait()
 
-        // 1. Tap + catch-up advances both snapshot `nextLc` and journal `nextLc`.
         await env.runner.handleAnswer(.going, for: "k1")
         await env.runner.waitUntilSettled()
 
-        // 2. First unmatched pushed card sighted before the cut.
         let endMs = Self.baseNowMs + 500_000
         let push1 = env.activityKit.deliverPushToStart(
             accountTag: Self.accountA, key: "stray-ev-1",
@@ -512,7 +472,6 @@ import Testing
         await env.runner.handleActivityEvent(.started(push1))
         await env.runner.waitUntilIdle()
 
-        // 3. Sender block appends a `.cut` entry to the journal (walk 10 step 57).
         var blockedFold = try #require(env.facts.currentSnapshot().foldsByKey["k1"])
         blockedFold.senderBlocked = true
         env.facts.setFold(blockedFold)
@@ -527,7 +486,6 @@ import Testing
         await env.runner.handleBlock(keys: ["k1"])
         await env.runner.waitUntilSettled()
 
-        // 4. Second unmatched pushed card sighted after the cut (walk 10 step 60, `push-12`).
         let push2 = env.activityKit.deliverPushToStart(
             accountTag: Self.accountA, key: "stray-ev-2",
             content: CountdownCardContent(endServerMs: endMs, zero: false, stamp: 102),
@@ -540,7 +498,6 @@ import Testing
         let seenLc2 = try #require(env.facts.localState(for: "stray-ev-2").seenLcByCardID[push2.id])
         #expect(seenLc2 > seenLc1)
 
-        // 5. Post-sighting full queue drain must allocate `fullReadLc >= seenLc2` and end both cards.
         let drainLc = await env.facts.completeFullQueueDrain()
         #expect(drainLc >= seenLc2)
         await env.runner.handleDrained()
@@ -558,10 +515,8 @@ import Testing
 
 // MARK: - Seeded Random Walks Over All 8 Plan §4.3 Seeds
 
-/// The 8 plan §4.3 seeds' random walks, each its own test case with its own time limit of two
-/// minutes (a suite of its own: a suite's limit would cap them at its one). Alone a seed takes a
-/// few seconds; in full runs on loaded Macs (nice 10, every suite in parallel) three seeds went
-/// past one minute (stress run 6 of 6, 2026-12-16), and a cut-off walk proves nothing.
+/// Random walks, one test case per seed, each with its own time limit: on a loaded Mac all of them
+/// together pass a single limit, and a walk cut off proves nothing.
 @Suite struct CountdownEffectsPropertyWalkTests {
     private static let slowTestsEnabled = ProcessInfo.processInfo.environment["PLAIN_SLOW_TESTS"] == "1"
 
@@ -574,9 +529,6 @@ import Testing
         var testDescription: String { name }
     }
 
-    /// The 8 plan §4.3 seeds, each its own test case with its own time limit: one walk of all 8
-    /// went over a single 60 s limit on loaded Macs (63 and 66 s in full runs, 8 s alone), and the
-    /// cancelled walk then reported invariants it had not broken.
     static let walkSeeds: [WalkSeed] = {
         let scale = slowTestsEnabled ? 5 : 1
         return [
@@ -602,8 +554,7 @@ import Testing
         var totalStates = 0
         var totalQuiescent = 0
         let tag = "[\(spec.name)] seed=0x\(String(spec.rng, radix: 16))"
-        // A walk the time limit cancels is cut off, never a broken invariant: a cancelled task's
-        // waits return early, so the states it then reads prove nothing.
+        // A cancelled task's waits return early, so the states a cut-off walk reads prove nothing.
         func failure(_ at: String, _ err: String, _ trace: [String]) {
             if Task.isCancelled {
                 Issue.record("\(tag) \(at): cut off by the time limit (\(totalWalks) walks, \(totalSteps) steps done)")
@@ -703,12 +654,12 @@ private struct PropertyWalkDriver {
     var keys: [String]
     var serverStamp: Int64 = 100
 
-    // Per-account persistent state simulating `CountdownAccountEffectsStore` + DB across sign-out (G12).
+    // What `CountdownAccountEffectsStore` and the database keep across a sign-out.
     var savedFoldsByAccount: [String: [String: CountdownFoldSnapshot]] = [:]
     var persistedConsumed: [String: Set<String>] = [:]
     var persistedGoneBoot: [String: [String: Int64]] = [:]
 
-    // Independent test oracle (ghost facts outside product code).
+    // The test's own oracle, kept outside product code.
     var lastSampledNow: UInt64?
     var lastSampledBoot: Int64
     var ringsByAcctKey: [AccountKey: Int] = [:]
@@ -803,7 +754,6 @@ private struct PropertyWalkDriver {
             lastSampledBoot: env.clock.bootSession
         )
 
-        // Seed-specific initial effects.
         switch seed {
         case .start, .held:
             break
@@ -820,7 +770,7 @@ private struct PropertyWalkDriver {
             await env.runner.waitUntilIdle()
         case .multiRoom:
             await env.runner.runPassAndWait()
-            // Add a pushed card on k3 so 2 local + 1 pushed collide over room 2.
+            // 2 local and 1 pushed card compete for room for 2.
             let end = CountdownEffectsPropertyTests.baseNowMs + 900_000
             let content = CountdownCardContent(endServerMs: end, zero: false, stamp: driver.nextStamp())
             driver.publishedServerContents["k3", default: []].insert(.init(endServerMs: end, zero: false))
@@ -846,7 +796,7 @@ private struct PropertyWalkDriver {
         let key = keys[rng.below(keys.count)]
         let choice = rng.below(100)
 
-        // 0..11: Advance server clock (with occasional boundary jumps).
+        // 0..11: the server's clock, sometimes jumping to a boundary.
         if choice < 12 {
             let deltas: [UInt64] = [15_000, 60_000, 180_000, 300_000]
             let delta = deltas[rng.below(deltas.count)]
@@ -858,7 +808,7 @@ private struct PropertyWalkDriver {
             return "tick(+\(delta / 1_000)s)"
         }
 
-        // 12..19: Server-side fold changes (extend, cancel, unsend, replace, or sender accept/fail/goingNames).
+        // 12..19: the fold changes on the server.
         if choice < 20 {
             if kind == .sender, let f = snap.foldsByKey[key], f.isMine {
                 let sub = rng.below(5)
@@ -907,7 +857,7 @@ private struct PropertyWalkDriver {
                 extensionsUsed[key, default: 0] += 1
                 f.endServerMs += 300_000
                 env.facts.setFold(f)
-                // Only publish to channel half the time to also exercise L7/L8 modified-sender divergence.
+                // Published to the channel only half the time, so cards also go stale.
                 if rng.below(2) == 0 {
                     let content = CountdownCardContent(endServerMs: f.endServerMs, zero: false, stamp: nextStamp())
                     publishedServerContents[key, default: []].insert(.init(endServerMs: f.endServerMs, zero: false))
@@ -933,7 +883,7 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 20..35: User answer taps (In, Late, Can't, plain reaction nil) from app or delivered row.
+        // 20..35: the person's answers, from the app or a delivered row.
         if choice < 36, let acct = snap.signedInAccountTag {
             let answers: [CountdownAnswer?] = [.going, .late, .out, nil]
             let ans = answers[rng.below(answers.count)]
@@ -975,7 +925,7 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 36..44: Notification center events (fire, delayed ring reveal, dropPending, dueWindow).
+        // 36..44: notification center events.
         if choice < 45 {
             let pending = env.notifications.pendingSnapshot()
             let hiddenRings = env.notifications.hiddenRingsSnapshot()
@@ -1008,12 +958,11 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 45..55: ActivityKit events (push-to-start, unmatched/stray push, channel content, swipe, event reorder/drop).
+        // 45..55: ActivityKit events.
         if choice < 56 {
             let sub = rng.below(5)
             let acct = snap.signedInAccountTag ?? CountdownEffectsPropertyTests.accountA
             if sub == 0, await env.activityKit.areActivitiesEnabled() {
-                // Push-to-start (either for an existing key or an unmatched stray key).
                 let isStray = rng.below(3) == 0
                 let targetKey = isStray ? "stray-key" : key
                 let end = snap.foldsByKey[targetKey]?.endServerMs ?? (CountdownEffectsPropertyTests.baseNowMs + 600_000)
@@ -1028,7 +977,6 @@ private struct PropertyWalkDriver {
                 syncOracleAfterPass()
                 return "pushStart(\(targetKey), stray:\(isStray))"
             } else if sub == 1 {
-                // Channel content update (zero or end) on a live pushed card.
                 let pushedCards = env.activityKit.liveSnapshot().filter(\.isPushed)
                 if let c = pushedCards.first {
                     let isEnd = rng.below(3) == 0
@@ -1040,7 +988,6 @@ private struct PropertyWalkDriver {
                     return "channelContent(\(c.key), end:\(isEnd))"
                 }
             } else if sub == 2 {
-                // Swipe a live card.
                 let live = env.activityKit.liveSnapshot()
                 if !live.isEmpty {
                     let c = live[rng.below(live.count)]
@@ -1052,7 +999,6 @@ private struct PropertyWalkDriver {
                     return "swipe(\(c.id))"
                 }
             } else if sub == 3, await env.activityKit.areActivitiesEnabled() {
-                // Reorder + drop buffered ActivityKit events, then deliver remaining.
                 env.activityKit.deferEvents = true
                 let end = CountdownEffectsPropertyTests.baseNowMs + 500_000
                 let s1 = nextStamp()
@@ -1074,26 +1020,24 @@ private struct PropertyWalkDriver {
                 _ = env.activityKit.deliverNextEvent() // dropped
                 env.activityKit.deferEvents = false
                 env.activityKit.deliverAllEvents()
-                // A launch / drain catches up even after a dropped ActivityKit event.
                 await env.runner.handleActivityEvent(.started(c1))
                 await env.runner.handleActivityEvent(.started(c2))
                 await env.runner.waitUntilIdle()
                 syncOracleAfterPass()
                 return "reorderDropEvents"
             } else {
-                // Complete a full queue drain (qualifies unmatched pushed cards under row 8).
                 await env.facts.completeFullQueueDrain()
                 await env.runner.handleDrained(); await env.runner.waitUntilIdle(); syncOracleAfterPass()
                 return "fullDrain"
             }
         }
 
-        // 56..68: Deferred-queue fault injection (delay, reorder within one queue, drop, crash with orphan calls).
+        // 56..68: faults in the deferred queues.
         if choice < 69 {
             return await runDeferredFaultInterleaving(key: key, rng: &rng)
         }
 
-        // 69..79: Clock & lifecycle (sample with skew, wallJump, reboot, crash+relaunch, foreground/background).
+        // 69..79: clock and lifecycle.
         if choice < 80 {
             let sub = rng.below(5)
             if sub == 0 {
@@ -1110,7 +1054,6 @@ private struct PropertyWalkDriver {
                 await env.runner.handleTimeChange(); await env.runner.waitUntilIdle(); syncOracleAfterPass()
                 return "wallJump(\(jump)ms)"
             } else if sub == 2 {
-                // Reboot: cards end, clock resets to unsampled, boot increments.
                 await env.simulateProcessCrash()
                 env.activityKit.reboot()
                 env.clock.reboot()
@@ -1122,7 +1065,6 @@ private struct PropertyWalkDriver {
                 syncOracleAfterPass()
                 return "reboot"
             } else if sub == 3 {
-                // Process crash + relaunch.
                 markDiedOwingIfNeeded()
                 await env.simulateProcessCrash()
                 await env.runner.handleLaunch(); await env.runner.waitUntilIdle()
@@ -1142,7 +1084,7 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 80..91: Account / chat / privacy controls (hide, unhide, mute, block, unblock, leave, rejoin, deleteConv, chatOpen, signOut/signIn).
+        // 80..91: account, chat and privacy controls.
         if choice < 92 {
             let sub = rng.below(8)
             if sub == 0, var f = snap.foldsByKey[key] {
@@ -1191,7 +1133,6 @@ private struct PropertyWalkDriver {
                 await env.runner.waitUntilIdle(); syncOracleAfterPass()
                 return "chatOpen(\(key))"
             } else if sub == 6 {
-                // Sign out or sign back in (same account A or alternate account B).
                 if let tag = snap.signedInAccountTag {
                     recordPastFireOrGraceCauses()
                     savedFoldsByAccount[tag] = snap.foldsByKey
@@ -1234,7 +1175,6 @@ private struct PropertyWalkDriver {
                     return "signIn(\(target))"
                 }
             } else {
-                // Toggle lock / unlock of App Group.
                 let currentlyUnlocked = await env.recordStore.isUnlocked()
                 env.recordStore.setUnlocked(!currentlyUnlocked)
                 await env.runner.handleDrained(); await env.runner.waitUntilIdle(); syncOracleAfterPass()
@@ -1242,7 +1182,7 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 92..99: Auth / Show Previews / transient call failure injection.
+        // 92..99: permissions, Show Previews and passing call failures.
         let sub = rng.below(4)
         if sub == 0 {
             let cur = await env.notifications.settings()
@@ -1277,9 +1217,8 @@ private struct PropertyWalkDriver {
         }
     }
 
-    /// Deterministically drives deferred notification or ActivityKit queues (delay, reorder within
-    /// one queue, drop, crash with orphaned calls) in exact `runOnePass` priority order so no
-    /// multi-key walk can ever deadlock.
+    /// Drives the deferred queues in `runOnePass`'s own priority order, so a walk with several keys
+    /// never deadlocks.
     private mutating func runDeferredFaultInterleaving(key: String, rng: inout SplitMix64) async -> String {
         let snap = env.facts.currentSnapshot()
         guard let acct = snap.signedInAccountTag, snap.signOutOpenForAccountTag == nil else {
@@ -1287,8 +1226,8 @@ private struct PropertyWalkDriver {
             return "deferred.noop"
         }
 
-        // If the phone is currently idle on a held running eligible unarmed key, simulate a synced
-        // "In" answer from another device so deferred add/start fault paths are exercised regularly.
+        // An idle, unarmed key gets an "In" from another device, so the add and start faults are
+        // exercised often.
         if let n = env.clock.sampledServerNowMs(),
            let f = snap.foldsByKey[key],
            f.held, f.state == .running, !f.isMine, !f.void, !f.senderBlocked, f.member,
@@ -1308,7 +1247,7 @@ private struct PropertyWalkDriver {
         let allInputs = await allCurrentInputs(ctx: ctx)
         let totalLive = env.activityKit.liveSnapshot().count
 
-        // Bail out to a clean pass if any key needs reconcile, .first work, or room eviction first.
+        // Urgent work of any key would run first: take a clean pass instead.
         for inp in allInputs {
             if CountdownEffects.reconciled(inp, ctx).changed {
                 await env.runner.runPassAndWait(); syncOracleAfterPass()
@@ -1326,8 +1265,8 @@ private struct PropertyWalkDriver {
 
         let allowed = CountdownEffects.reminderBudgetAllowedKeys(allInputs, ctx, env.config)
 
-        // Find the exact first non-cardStart step `runOnePass` will execute (urgent ends/removals
-        // across all keys first, then normal non-start work sorted by key; L2 r2 G4).
+        // The first step that is no card start: `runOnePass` takes ends and removals across all
+        // keys first, then other work by key.
         var firstNonStart: (input: CountdownKeyInput, work: CountdownWork)?
         for inp in allInputs {
             let inBudget = allowed.contains(inp.key)
@@ -1375,8 +1314,7 @@ private struct PropertyWalkDriver {
             let fault = rng.below(4)
             let desc: String
             if fault == 0 {
-                // Block (`reach: .owned`) enqueues removal behind in-flight add -> reorder removal
-                // ahead of add -> post-add check catches the late-landing add and removes it at once.
+                // The removal lands before the in-flight add, whose post-add check must remove it.
                 recordPastFireOrGraceCauses()
                 env.facts.mutate {
                     $0.foldsByKey[targetKey]?.senderBlocked = true
@@ -1395,7 +1333,6 @@ private struct PropertyWalkDriver {
                 }
                 desc = "deferAdd+block+reorder(\(targetKey))"
             } else if fault == 1 {
-                // Process crash with in-flight add orphaned in iOS queue -> lands after death.
                 await env.simulateProcessCrash()
                 let beforeIDs = Set(env.notifications.pendingSnapshot().map(\.id))
                 env.notifications.deferCalls = false
@@ -1407,12 +1344,11 @@ private struct PropertyWalkDriver {
                 syncOracleAfterPass()
                 return "deferAdd+crashOrphan(\(targetKey))"
             } else if fault == 2 {
-                // Delay add across clock advance so it lands late -> next pass replaces.
                 env.clock.advanceServer(byMs: 30_000)
                 recordPastFireOrGraceCauses()
                 desc = "deferAdd+delay(\(targetKey))"
             } else {
-                // Drop / fail the in-flight add call (clear deferCalls first so the in-pass retry runs).
+                // `deferCalls` goes first, so the retry within the pass runs.
                 env.notifications.deferCalls = false
                 _ = env.notifications.calls.drop(at: 0, throwing: FakeNotificationCenter.FakeError.addFailed)
                 env.notifications.calls.applyAll()
@@ -1439,7 +1375,6 @@ private struct PropertyWalkDriver {
             let fault = rng.below(4)
             let desc: String
             if fault == 0, await env.runner.isLocalStartInFlight(for: startKey) {
-                // R5: Can't arrives while local start is in flight -> queues behind start, then ends it.
                 recordPastFireOrGraceCauses()
                 if env.notifications.deliveredSnapshot().contains(where: { $0.key == startKey }) {
                     consumeCauseSeen[AccountKey(account: acct, key: startKey), default: []].insert("fired")
@@ -1447,11 +1382,11 @@ private struct PropertyWalkDriver {
                 await env.runner.handleCant(key: startKey)
                 desc = "deferStart+cantWaitR5(\(startKey))"
             } else if fault == 1 {
-                // Wall jump past stamp margin while start is in flight -> unverified local card ended.
+                // The wall clock jumps past the stamp margin while the start is in flight, so the
+                // local card is unverified.
                 env.clock.jumpWall(byMs: 120_000)
                 desc = "deferStart+wallJumpUnverified(\(startKey))"
             } else if fault == 2 {
-                // Crash while local start is in flight -> orphaned start lands after death -> launch ends/reconciles.
                 await env.simulateProcessCrash()
                 env.activityKit.deferCalls = false
                 env.activityKit.calls.applyAll()
@@ -1460,7 +1395,7 @@ private struct PropertyWalkDriver {
                 syncOracleAfterPass()
                 return "deferStart+crashOrphan(\(startKey))"
             } else {
-                // Drop / fail the in-flight card start -> sets startRefused until next foreground.
+                // A refused start sets `startRefused` until the next foreground.
                 env.activityKit.deferCalls = false
                 _ = env.activityKit.calls.drop(at: 0, throwing: FakeActivityKit.FakeError.startFailed)
                 env.activityKit.calls.applyAll()
@@ -1476,7 +1411,6 @@ private struct PropertyWalkDriver {
             return desc
         }
 
-        // Otherwise run a normal pass.
         await env.runner.runPassAndWait()
         syncOracleAfterPass()
         return "deferred.pass"
@@ -1562,9 +1496,8 @@ private struct PropertyWalkDriver {
         let liveCards = env.activityKit.liveSnapshot()
         let liveIDs = Set(liveCards.map(\.id))
 
-        // Check `unmatchedKeptUntilRead`: any unmatched pushed card that vanished while fullReadLc < seenLc.
-        // Keys that became held now belong to Row 7, keys with stopMark belong to Row 8a, keys in a
-        // left conversation belong to Row 8left, and a second pushed card on the same key belongs to Row 14.
+        // Rows 7, 8a, 8left and 14 may end such a card earlier: keys now held, under a stop, in a
+        // left chat, or with a second pushed card.
         for (cardID, info) in unmatchedSeenLc where !liveIDs.contains(cardID) {
             let fold = snap.foldsByKey[info.key]
             let leftChat = snap.leftKeys.contains(info.key)
@@ -1582,7 +1515,6 @@ private struct PropertyWalkDriver {
         }
         unmatchedSeenLc = unmatchedSeenLc.filter { liveIDs.contains($0.key) && snap.foldsByKey[$0.value.key]?.held != true }
 
-        // Track newly seen unmatched pushed cards belonging to the signed-in account.
         for c in liveCards where c.isPushed && c.accountTag == snap.signedInAccountTag && snap.foldsByKey[c.key]?.held != true {
             let fold = snap.foldsByKey[c.key]
             let leftChat = snap.leftKeys.contains(c.key)
@@ -1593,7 +1525,6 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // After a clean pass, any pushed card that arrived under stop must have been checked & ended.
         if cleanPass {
             for id in pushedAfterStopUnchecked where liveIDs.contains(id) {
                 if localCardAfterStop == nil {
@@ -1603,14 +1534,12 @@ private struct PropertyWalkDriver {
             pushedAfterStopUnchecked.removeAll()
         }
 
-        // Record consumed state transitions & stop marks for the active account.
         if let acct = snap.signedInAccountTag {
             for (k, loc) in snap.localByKey {
                 let ak = AccountKey(account: acct, key: k)
                 if loc.rem == .consumed { everConsumed.insert(ak) }
                 stopActive[ak] = loc.stopMark
             }
-            // Also check no local card appeared while stopMark is held.
             for c in liveCards where !c.isPushed && c.accountTag == acct {
                 let ak = AccountKey(account: acct, key: c.key)
                 if stopActive[ak] == true && localCardAfterStop == nil {
@@ -1619,13 +1548,11 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // Update monotonic clock oracle.
         if env.clock.bootSession != lastSampledBoot {
             lastSampledBoot = env.clock.bootSession
             lastSampledNow = env.clock.sampledServerNowMs()
         } else if let n = env.clock.sampledServerNowMs() {
             if let prev = lastSampledNow, n < prev {
-                // Caught in checkAlways.
             } else {
                 lastSampledNow = n
             }
@@ -1640,12 +1567,12 @@ private struct PropertyWalkDriver {
         let pending = env.notifications.pendingSnapshot()
         let (_, records) = env.recordStore.snapshot()
 
-        // 1. `serverNowNeverBack` (G2)
+        // 1. `serverNowNeverBack`
         if env.clock.bootSession == lastSampledBoot, let prev = lastSampledNow, let cur = env.clock.sampledServerNowMs(), cur < prev {
             return "serverNowNeverBack: \(cur) < \(prev)"
         }
 
-        // 2. `ringsAtMostOnce` & `noRingAfterStopOrCancel`
+        // 2. `ringsAtMostOnce` and `noRingAfterStopOrCancel`
         if let badRing { return "noRingAfterStopOrCancel: \(badRing)" }
         for (ak, count) in ringsByAcctKey {
             let exempt = (lateRemovalRings[ak] ?? 0) + (orphanRings[ak] ?? 0)
@@ -1654,7 +1581,7 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 3. `noCardAfterCant` (R5)
+        // 3. `noCardAfterCant`
         if let err = localCardAfterStop { return "noCardAfterCant: \(err)" }
         if let acct = snap.signedInAccountTag {
             for c in liveCards where c.accountTag == acct && !c.isPushed {
@@ -1664,7 +1591,7 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 4. `unmatchedCardSendsNothing` & `unmatchedKeptUntilRead`
+        // 4. `unmatchedCardSendsNothing` and `unmatchedKeptUntilRead`
         if let err = unmatchedEndedEarly { return "unmatchedKeptUntilRead: \(err)" }
         for c in liveCards where snap.foldsByKey[c.key]?.held != true {
             if c.drawn?.buttons == true {
@@ -1679,7 +1606,7 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 6. `atMostOneCardPerCountdown` (pushed always <= 1 per key for signed-in account)
+        // 6. `atMostOneCardPerCountdown`
         if let acct = snap.signedInAccountTag {
             let pushedByKey = Dictionary(grouping: liveCards.filter { $0.isPushed && $0.accountTag == acct }, by: \.key)
             for (k, list) in pushedByKey where list.count > 1 {
@@ -1687,7 +1614,7 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 7. `consumedStaysConsumed` (G8)
+        // 7. `consumedStaysConsumed`
         if let acct = snap.signedInAccountTag {
             for (k, loc) in snap.localByKey {
                 let ak = AccountKey(account: acct, key: k)
@@ -1703,7 +1630,6 @@ private struct PropertyWalkDriver {
                 }
                 if everConsumed.contains(ak),
                    pending.contains(where: { $0.key == k && $0.accountTag == acct && !uncheckedPendingIDs.contains($0.id) }) {
-                    // Only flag if no pending removal is queued for it.
                     let inFlight = await env.notifications.inFlightNotifications()[k]
                     if inFlight?.hasRemovalInFlight != true && !env.facts.localState(for: k).stopMark {
                         return "consumedStaysConsumed: pending reminder exists after .consumed for \(k)"
@@ -1712,7 +1638,7 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 8. `pushedTimeFromServer` (L8)
+        // 8. `pushedTimeFromServer`
         for c in liveCards where c.isPushed {
             let keySet = publishedServerContents[c.key] ?? []
             if !keySet.contains(.init(endServerMs: c.content.endServerMs, zero: c.content.zero)) {
@@ -1720,7 +1646,7 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 9. `tapShowsAtOnce` & `tapDrawnAtOnce`
+        // 9. `tapShowsAtOnce` and `tapDrawnAtOnce`
         if let badTap { return "tapShowsAtOnce: \(badTap)" }
         if await env.recordStore.isUnlocked(), env.activityKit.queuedCallCount == 0 {
             for (k, expected) in tapRevExpected {
@@ -1735,7 +1661,7 @@ private struct PropertyWalkDriver {
             tapRevExpected.removeAll()
         }
 
-        // 10. `stopActsAtOnce` (when idle and queues empty)
+        // 10. `stopActsAtOnce`, only when idle with empty queues
         if env.notifications.queuedCallCount == 0 && env.activityKit.queuedCallCount == 0,
            let acct = snap.signedInAccountTag {
             for (ak, stopped) in stopActive where stopped && ak.account == acct {
@@ -1748,7 +1674,7 @@ private struct PropertyWalkDriver {
             }
         }
 
-        // 11. `nothingReadsTheWallClock` (checked periodically for speed)
+        // 11. `nothingReadsTheWallClock`, not at every step, for speed
         if step.isMultiple(of: 5) {
             if let err = await checkNothingReadsTheWallClock() { return err }
         }
@@ -1757,11 +1683,8 @@ private struct PropertyWalkDriver {
         return nil
     }
 
-    /// Matches model `World.quiescent` (`Properties.swift:227-233`): running and unlocked (`runs`),
-    /// sampled (`sampled`), no open sign-out (`!signOutOpen`), no pending or deferred system calls
-    /// or events (`!removalInFlight && nCalls.isEmpty && aCalls.isEmpty`), and no waiting taps
-    /// (`waiting.isEmpty`). Intentionally does not gate on `effectWork == nil` because `waitUntilIdle`
-    /// already converged the pass; any leftover work must be caught by `checkQuiescent()`.
+    /// The model's `World.quiescent`. It leaves out `effectWork == nil` on purpose: work left over
+    /// after `waitUntilIdle` must be caught by `checkQuiescent()`.
     func isQuiescent() async -> Bool {
         let snap = env.facts.currentSnapshot()
         let waitingTaps = await env.runner.waitingTapCount
@@ -1787,7 +1710,7 @@ private struct PropertyWalkDriver {
         let liveCards = env.activityKit.liveSnapshot()
         let (_, records) = env.recordStore.snapshot()
 
-        // `signedOutClean` (`Properties.swift:245-251`)
+        // `signedOutClean`
         guard let acct = snap.signedInAccountTag else {
             if !pending.isEmpty { return "signedOutClean: pending reminders left (\(pending.count))" }
             if !delivered.isEmpty { return "signedOutClean: delivered rows left (\(delivered.count))" }
@@ -1796,8 +1719,7 @@ private struct PropertyWalkDriver {
             return nil
         }
 
-        // `cardOnlyForSignedInAccount` & `signedOutClean` for another account (`Properties.swift:243-250`):
-        // nothing belonging to a non-signed-in account may stay when signed in as `acct`.
+        // `cardOnlyForSignedInAccount`, and `signedOutClean` for the other account
         for c in liveCards where c.accountTag != acct {
             return "cardOnlyForSignedInAccount: card \(c.id) has account \(String(describing: c.accountTag)) != \(acct)"
         }
@@ -1811,7 +1733,6 @@ private struct PropertyWalkDriver {
             return "signedOutClean: foreign App Group record for \(k) has account \(rec.accountTag) != \(acct)"
         }
 
-        // `cardRoomRespected`
         if liveCards.count > env.config.maxActivities && !liveCards.allSatisfy(\.isPushed) {
             return "cardRoomRespected: \(liveCards.count) cards live with a local card still alive"
         }
@@ -1820,7 +1741,6 @@ private struct PropertyWalkDriver {
         let allInputs = await allCurrentInputs(ctx: ctx)
         let allowedKeys = CountdownEffects.reminderBudgetAllowedKeys(allInputs, ctx, env.config)
 
-        // `reminderBudgetRespected`
         let duePendingCount = pending.filter { CountdownEffects.isDue($0, ctx, env.config) }.count
         let budgetLimit = max(env.config.reminderBudget, duePendingCount)
         if pending.count > budgetLimit {
@@ -1836,24 +1756,21 @@ private struct PropertyWalkDriver {
             let wanted = CountdownEffects.wants(fold, local, ctx)
             let mine = CountdownEffects.cardsForSignedInAccount(input, ctx)
 
-            // `blockReachesEveryPhone` (`Properties.swift:256-263`): only for a countdown held;
-            // a pushed card of one not held is unmatched, kept until a qualifying drain (§13.4 row 8).
+            // `blockReachesEveryPhone`, only for a held countdown: a pushed card of one not held
+            // waits for a drain.
             if let f = fold, f.held, f.senderBlocked {
                 if input.pendingRequest != nil { return "blockReachesEveryPhone: pending reminder for blocked \(key)" }
                 if input.deliveredRow != nil { return "blockReachesEveryPhone: delivered row for blocked \(key)" }
                 if !mine.isEmpty { return "blockReachesEveryPhone: card live for blocked \(key)" }
             }
 
-            // `voidAnswersNothing` (`Properties.swift:312-318`)
             if let f = fold, f.held, f.void {
                 if input.pendingRequest != nil { return "voidAnswersNothing: pending reminder for void \(key)" }
                 if mine.contains(where: { !$0.isPushed }) { return "voidAnswersNothing: local card for void \(key)" }
                 if local.stopMark { return "voidAnswersNothing: stopMark on void \(key)" }
             }
 
-            // `senderLeavesNoEffects` & `leftChatNoCard` (`Properties.swift:256-262, 381-387`;
-            // lead ruling 2026-12-13): a user who left a chat never keeps a live card for it
-            // (pushed or local, held or not; rule `13.4#8left`), nor a reminder or delivered row.
+            // `senderLeavesNoEffects` and `leftChatNoCard`: held or not, pushed or local.
             if let f = fold, f.isMine, f.senderLeft {
                 if input.pendingRequest != nil { return "senderLeavesNoEffects: pending reminder after sender left \(key)" }
                 if input.deliveredRow != nil { return "senderLeavesNoEffects: delivered row after sender left \(key)" }
@@ -1863,13 +1780,11 @@ private struct PropertyWalkDriver {
                 return "leftChatNoCard: card live for left conversation \(key)"
             }
 
-            // `provisionalCardEnds` (`Properties.swift:390`): after the send fails (`!held`), no
-            // local sender card may stay (an unmatched pushed card is governed by §13.4 row 8).
+            // `provisionalCardEnds`: no local sender card once the send failed.
             if serverFailed, let f = fold, f.isMine, mine.contains(where: { !$0.isPushed }) {
                 return "provisionalCardEnds: local sender card stays after send failed for \(key)"
             }
 
-            // Reminder properties (`Properties.swift:281-297, 380-386`)
             if let req = input.pendingRequest {
                 if !wanted { return "reminderOnlyWhileWanted: pending reminder while wants=false for \(key)" }
                 if local.nseMark { return "reminderOnlyWhileWanted: pending reminder under nseMark for \(key)" }
@@ -1898,12 +1813,10 @@ private struct PropertyWalkDriver {
                 return "reminderWhileWanted: armable & in-budget \(key) has no pending reminder"
             }
 
-            // `consumedStaysConsumed` (`Properties.swift:294-297`): a reminder that rang is consumed.
             if (ringsByAcctKey[AccountKey(account: acct, key: key)] ?? 0) > 0, local.rem != .consumed {
                 return "consumedStaysConsumed: \(key) rang and rem=\(local.rem)"
             }
 
-            // Delivered row properties (`Properties.swift:239-242, 319-327`)
             if let row = input.deliveredRow {
                 if local.rowAnsweredNothing { return "rowGoesWhenActionAnswersNothing: delivered row stays for \(key)" }
                 if local.chatOpened { return "deliveredRowOnlyWhileWanted: row stays after chatOpen for \(key)" }
@@ -1920,7 +1833,6 @@ private struct PropertyWalkDriver {
                 }
             }
 
-            // Card properties (`Properties.swift:268-277, 329-346, 391-399`)
             if mine.count > 1 { return "atMostOneCardPerCountdown: \(mine.count) cards live for \(key)" }
             for c in mine {
                 if let f = fold, f.held {
@@ -1932,10 +1844,8 @@ private struct PropertyWalkDriver {
                     }
                 } else {
                     if !c.isPushed { return "cardOnlyWhileKept: local card \(c.id) for unheld \(key)" }
-                    // `unmatchedCardEnds` & `unmatchedEndsAfterRead` (`Properties.swift:268-277`):
-                    // an unmatched pushed card waiting for a qualifying drain must have been
-                    // recorded on its first pass, must have requested catch-up, and must end once
-                    // a drain started after sighting completes.
+                    // `unmatchedCardEnds` and `unmatchedEndsAfterRead`: recorded on its first pass,
+                    // a catch-up requested, ended by a drain that started later.
                     guard let seenLc = local.seenLcByCardID[c.id] else {
                         return "unmatchedCardEnds: unmatched pushed card \(c.id) missing seenLc after pass"
                     }
@@ -1966,7 +1876,6 @@ private struct PropertyWalkDriver {
                 return "cardWhileStartable: \(key) is startable (totalLive=\(liveCards.count)) with no card"
             }
 
-            // Record & drawing properties (`Properties.swift:348-360`)
             if let f = fold, f.held, !mine.isEmpty {
                 if !CountdownEffects.recordMatches(input, ctx, offsetToleranceMs: Int64(env.config.dueWindowMs)) {
                     return "recordFollowsFacts: App Group record stale for \(key)"
@@ -1989,8 +1898,7 @@ private struct PropertyWalkDriver {
         return nil
     }
 
-    /// Eventual convergence check (`progress`, `signOutFinishes`, `unmatchedCardEnds`, and all
-    /// quiescent properties after deterministic settlement; `Properties.swift:805-880`).
+    /// What must hold once everything has settled.
     mutating func settleAndCheckEventual() async -> String? {
         env.notifications.deferCalls = false
         env.activityKit.deferCalls = false
@@ -2003,14 +1911,12 @@ private struct PropertyWalkDriver {
         if env.clock.sampledServerNowMs() == nil { env.clock.sample(skewMs: 0) }
         env.facts.mutate { s in s.isForeground = true }
         recordPastFireOrGraceCauses()
-        // First pass reconciles any newly delivered/unlocked cards so `seenLc` is recorded.
+        // The first pass records `seenLc` for cards delivered or unlocked just now.
         await env.runner.handleForeground()
         await env.runner.waitUntilSettled()
-        // Qualifying full queue drain after sighting ends every unmatched pushed card (§13.4 row 8).
         await env.facts.completeFullQueueDrain()
         await env.runner.handleDrained()
         await env.runner.waitUntilSettled()
-        // Final pass confirms idempotence / convergence (no livelock).
         await env.runner.runPassAndWait()
         await env.runner.waitUntilSettled()
         syncOracleAfterPass(cleanPass: true)

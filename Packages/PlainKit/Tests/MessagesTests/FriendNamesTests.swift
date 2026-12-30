@@ -4,10 +4,8 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// Owner feedback 2026-12-07: "when I add someone by user name I should get their name once they
-/// accept". A request accepted is friends both ways, so each side gets the other's name (and
-/// photo) then, without either having to write first; before it, the one who asked sees only
-/// the handle.
+/// An accepted request is friends both ways: each side gets the other's name and photo then,
+/// without either having to write first. Before it, the one who asked sees only the handle.
 @Suite(.serialized) struct FriendNamesTests {
     let server = FakeServer()
     static let base = URL(string: "https://fake.invalid")!
@@ -21,7 +19,6 @@ import Testing
         return d
     }
 
-    /// The name `d` keeps for `account` (nil: none came).
     private func name(_ d: TestDevice, of account: String) async -> String? {
         let store = await d.engine.store
         return (try? await store?.read { db in
@@ -29,7 +26,6 @@ import Testing
         }) ?? nil
     }
 
-    /// The name the chat list shows for a DM.
     private func title(_ d: TestDevice, _ conversation: String) async -> String? {
         await d.probe.conversations.first { $0.id == conversation }?.title
     }
@@ -41,8 +37,7 @@ import Testing
         }
     }
 
-    /// Ana adds Ben by his username (no message); Ben accepts. Both sides then show the other's
-    /// name in the list and among friends. Before it, Ana's sent request shows Ben's handle.
+    /// A bare Add, with no message.
     @Test func bothSidesGetTheNameOnAccept() async throws {
         await server.setDMRequestsAtCreate(true)
         let ana = try await signUp("ana", name: "Ana Lopez")
@@ -62,8 +57,7 @@ import Testing
         await stop(ana, ben)
     }
 
-    /// Before Ben answers, Ana's sent request names Ben only by his handle: Ben has told her
-    /// nothing yet.
+    /// Ben has told her nothing yet.
     @Test func theAskerSeesTheHandleUntilTheAnswer() async throws {
         await server.setDMRequestsAtCreate(true)
         let ana = try await signUp("ana", name: "Ana Lopez")
@@ -81,7 +75,6 @@ import Testing
         await stop(ana, ben)
     }
 
-    /// After the accept, a rename on either side reaches the other.
     @Test func aNewNameReachesTheFriend() async throws {
         await server.setDMRequestsAtCreate(true)
         let ana = try await signUp("ana", name: "Ana Lopez")
@@ -100,8 +93,7 @@ import Testing
         await stop(ana, ben)
     }
 
-    /// A name set while the request waits (Ana named herself after asking) is kept for Ben until
-    /// he accepts: a bare Add tells a stranger nothing but the handle. Then Ben shows it.
+    /// A bare Add tells a stranger nothing but the handle.
     @Test func aNameSetWhileWaitingShowsAfterTheAccept() async throws {
         await server.setDMRequestsAtCreate(true)
         let ana = try await signUp("ana", name: "")
@@ -121,8 +113,6 @@ import Testing
         #expect(await name(ben, of: anaID) == "Ana Lopez")
         await stop(ana, ben)
     }
-    /// A request with a message still says who wrote: Ben sees Ana's name on it before he
-    /// answers (the request shows today what it showed before).
     @Test func aMessageRequestCarriesTheName() async throws {
         await server.setDMRequestsAtCreate(true)
         let ana = try await signUp("ana", name: "Ana Lopez")
@@ -134,13 +124,11 @@ import Testing
         try await eventually("Ben's request names Ana", seconds: 30) {
             await ben.probe.requests.first { $0.id == conversation }?.from.shownName == "Ana Lopez"
         }
-        // Ben has not answered: Ana knows only his handle.
         #expect(await name(ana, of: benID) == nil)
         await stop(ana, ben)
     }
 
-    /// Ben and Cy don't know each other; both are Ana's friends. In the group Ana makes, each
-    /// shows the other's name without either writing first.
+    /// Ben and Cy don't know each other; both are Ana's friends.
     @Test func groupMembersGetEachOthersNames() async throws {
         await server.setDMRequestsAtCreate(true)
         let ana = try await signUp("ana", name: "Ana Lopez")

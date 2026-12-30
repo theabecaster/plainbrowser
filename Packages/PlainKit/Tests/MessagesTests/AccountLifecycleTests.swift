@@ -10,9 +10,8 @@ import Testing
 import UserNotifications
 #endif
 
-/// The account and device lifecycle of the Messages review (docs/research/messages-review-2026-12-05.md):
-/// a phone without the account key (B3), session-end reasons (M14), offline sign-out (M15),
-/// pending prekeys (M13), list clean-up (M12), "Sign in again" (M10) and the account minors.
+/// The account and device lifecycle: a phone without the account key, session-end reasons, offline
+/// sign-out, pending prekeys, list clean-up and "Sign in again".
 @Suite(.serialized) struct AccountLifecycleTests {
     let server = FakeServer()
     static let base = URL(string: "https://fake.invalid")!
@@ -34,9 +33,8 @@ import UserNotifications
 
     // MARK: B3
 
-    /// A new phone without the key waits, then asks. A refused replacement (no fresh sign-in)
-    /// leaves the real key in iCloud untouched; the accepted one writes it, and the first phone
-    /// is told why it was signed out.
+    /// A refused replacement (no fresh sign-in) leaves the real key in iCloud untouched; the
+    /// accepted one writes it, and the first phone is told why it was signed out.
     @Test func aPhoneWithoutTheKeyWaitsAsksAndReplacesOnlyWhenTaken() async throws {
         let annaCloud = InMemorySecretStore()
         let first = await device(cloud: annaCloud)
@@ -44,7 +42,7 @@ import UserNotifications
         await first.engine.setActive(true)
         let original = try await accountKey(annaCloud, first)
 
-        // The new phone's iCloud Keychain has not synced yet: its own, empty, cloud.
+        // Its own, empty, cloud: iCloud Keychain has not synced yet.
         let newCloud = InMemorySecretStore()
         let phone = await device(cloud: newCloud)
         try await phone.engine.signInForDevelopment(name: "ana")
@@ -54,21 +52,18 @@ import UserNotifications
         if case .settingUp = state {} else { Issue.record("not setting up: \(state)") }
         #expect(await server.count("/v1/account/identity/replace") == 0)
 
-        // Set Up Again, refused for a stale sign-in: nothing reaches iCloud.
         await server.refuse("POST /v1/account/identity/replace", times: 1, status: 403, code: "reauth_required")
         await #expect(throws: MessagesError.reauthRequired) { try await phone.engine.replaceAccountKey() }
         let account = try #require(ID16(uuidString: await phone.accountID))
         #expect(try newCloud.accountKey(account) == nil)
         try await eventually("the choice again") { await phone.probe.setupStep == .keyMissing }
 
-        // After the fresh sign-in, the same call goes through; the key syncs only now.
         try await phone.engine.replaceAccountKey()
         try await eventually("ready") { await phone.probe.account.isReady }
         let replaced = try #require(try newCloud.accountKey(account)?.publicKey)
         #expect(replaced != original)
         #expect(try phone.secrets.read(.pendingAccountKey(account)) == nil)
 
-        // The first phone: signed out, and told why.
         await first.engine.setActive(false)
         await first.engine.setActive(true)
         try await eventually("the first phone knows") { await first.probe.sessionEnd == .replaced }
@@ -76,8 +71,6 @@ import UserNotifications
         await phone.engine.setActive(false)
     }
 
-    /// The key arrives through iCloud Keychain during the wait: an ordinary enrollment, no
-    /// replacement, no question.
     @Test func theKeyArrivingDuringTheWaitEnrollsNormally() async throws {
         let cloud = InMemorySecretStore()
         let first = await device(cloud: cloud)
@@ -97,8 +90,6 @@ import UserNotifications
         #expect(!(await phone.probe.setupSteps.contains(.keyMissing)))
     }
 
-    /// Sign Out while setup waits for the key: the device stays signed out; nothing is written
-    /// after it (account minors).
     @Test func signOutDuringSetupStaysSignedOut() async throws {
         let cloud = InMemorySecretStore()
         let first = await device(cloud: cloud)
@@ -120,7 +111,6 @@ import UserNotifications
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
     }
 
-    /// Two resumes at once make one enrollment, not two device keys.
     @Test func oneEnrollmentAtATime() async throws {
         let phone = await device(cloud: InMemorySecretStore())
         try await phone.engine.signInForDevelopment(name: "ana")
@@ -135,7 +125,6 @@ import UserNotifications
         await phone.engine.setActive(false)
     }
 
-    /// The helper package 3 builds on: Ana's key is replaced on a new phone and Ben is told.
     @Test func replaceKeyHelperReachesTheFriend() async throws {
         let pair = try await Pair.make()
         let ana = await pair.ana.accountID
@@ -148,7 +137,6 @@ import UserNotifications
 
     // MARK: M14
 
-    /// Delete Account on one phone: the other erases everything it held for the account.
     @Test func deleteReachesTheOtherPhone() async throws {
         let cloud = InMemorySecretStore()
         let first = await device(cloud: cloud)
@@ -170,8 +158,8 @@ import UserNotifications
 
     // MARK: M15
 
-    /// Signing out offline: the data goes at once, the token waits alone, and the next start
-    /// removes the push token and ends the session on the server.
+    /// The data goes at once, the token waits alone, and the next start removes the push token and
+    /// ends the session on the server.
     @Test func offlineSignOutRetriesUntilConfirmed() async throws {
         let phone = await device(cloud: InMemorySecretStore())
         try await phone.signUp(name: "ana", handle: "ana")
@@ -185,7 +173,6 @@ import UserNotifications
         #expect(try phone.secrets.read(.signOutToken(id)) != nil)
         #expect(await server.count("/v1/auth/sign-out") == 0)
 
-        // A second account signs in and out on this phone meanwhile: the first sign-out is kept.
         try await phone.signUp(name: "zoe", handle: "zoe")
         await signOut(phone)
         #expect(try phone.secrets.read(.signOutToken(id)) != nil)
@@ -214,12 +201,11 @@ import UserNotifications
         try await eventually("second ready") { await second.probe.account.isReady }
         #expect(await server.devicesOf("ana").count == 2)
 
-        // Second signs out: it removes itself from the list.
         let secondDevice = try #require(await second.engine.own?.device)
         await signOut(second)
         #expect(!(await server.devicesOf("ana").contains(secondDevice)))
 
-        // First, the last device, signs out: a list is never empty, so its entry stays...
+        // A list is never empty, so the last device's entry stays...
         let firstDevice = try #require(await first.engine.own?.device)
         await signOut(first)
         #expect(await server.devicesOf("ana").contains(firstDevice))
@@ -234,15 +220,12 @@ import UserNotifications
 
     // MARK: M13
 
-    /// A lost answer to a prekey upload: the next upkeep sends the same keys (a no-op on the
-    /// server), never new ones the server would refuse as overlapping. Orphaned private
-    /// prekeys are deleted.
+    /// The server would refuse new keys as overlapping. Orphaned private prekeys are deleted.
     @Test func lostPrekeyAnswerRetriesTheSameKeys() async throws {
         let pair = try await Pair.make(activate: false)
         let ana = pair.ana
-        // Sign-up starts both phones' loops anyway (`setHandle`), and each loop's start-up upkeep
-        // runs before its stream opens: both must be done before the clock jumps, or a late one
-        // counts as an upload here.
+        // Each loop's start-up upkeep must be done before the clock jumps, or a late one counts as
+        // an upload here.
         try await eventually("both phones started") {
             let a = await ana.probe.connection, b = await pair.ben.probe.connection
             return a == .connected && b == .connected
@@ -259,7 +242,6 @@ import UserNotifications
         #expect(try await pendingPrekeys(ana) == 0)
         #expect(await pair.server.count("/v1/devices/me/prekeys") == 2)
         #expect(try ana.secrets.read(.prekey(orphan.prekeyID)) == nil)
-        // Nothing left to make: a third upkeep sends nothing.
         await ana.engine.maintainPrekeys()
         #expect(await pair.server.count("/v1/devices/me/prekeys") == 2)
         await pair.stop()
@@ -273,13 +255,11 @@ import UserNotifications
 
     // MARK: M10
 
-    /// "Sign in again" that reaches another account erases nothing until the person confirms.
     @Test func signInAgainAsAnotherAccountAsksFirst() async throws {
         let pair = try await Pair.make(activate: false)
         let ana = pair.ana
         _ = await ana.send("kept", in: pair.conversation)
         try await eventually("sent") { await ana.item("kept", in: pair.conversation)?.delivery ?? .sending >= .sent }
-        // The session ends (it expired on the server).
         await ana.engine.handleSessionError(APIError.http(status: 401, code: "session_invalid", body: Data(), retryAfter: nil))
         try await eventually("sign in again") { await ana.probe.account == .signInAgain }
 
@@ -297,7 +277,6 @@ import UserNotifications
 
     // MARK: Account minors
 
-    /// "Update required" stays, whatever comes after.
     @Test func updateRequiredSticks() async throws {
         let pair = try await Pair.make(activate: false)
         let ana = pair.ana
@@ -309,8 +288,7 @@ import UserNotifications
         await pair.stop()
     }
 
-    /// A ban that reaches the open stream shows as a ban, not "Sign in again"; an unban is
-    /// noticed at the next activation.
+    /// It shows as a ban, not "Sign in again"; an unban is noticed at the next activation.
     @Test func banOnTheStreamAndUnban() async throws {
         let pair = try await Pair.make()
         await pair.server.ban("ana", rule: 3)
@@ -323,9 +301,8 @@ import UserNotifications
         await pair.stop()
     }
 
-    /// The ban's status asked (the account update in front, an activation) and the person
-    /// signs out before the answer: the answer is not the device's standing now, and nothing of
-    /// the old account resumes.
+    /// The person signs out before the ban status answers: the answer is no longer about this
+    /// device's session.
     @Test func aBanStatusAnsweredAfterSignOutChangesNothing() async throws {
         let pair = try await Pair.make()
         await pair.server.ban("ana", rule: 3)
@@ -335,8 +312,8 @@ import UserNotifications
         await pair.server.hold("/v1/account/status")
         let asking = Task { try await pair.ana.engine.banRule() }
         try await eventually("asked") { await pair.server.waitingCount("/v1/account/status") >= 1 }
-        // The server hears the sign-out only after the status answers: that answer is a good
-        // one ("active") for a session this device no longer holds.
+        // The server hears the sign-out only after the status answers, so that answer is a good one
+        // ("active") for a session this device no longer holds.
         await pair.server.hold("/v1/auth/sign-out")
         let leaving = Task { try await pair.ana.engine.signOut() }
         try await eventually("signed out") { await pair.ana.probe.account == .signedOut }
@@ -348,13 +325,11 @@ import UserNotifications
         await pair.stop()
     }
 
-    /// Two status asks at once (the account update in front and an activation): the older one's
-    /// answer ("banned") arrives after the newer one's ("active") and says nothing, so a lifted
-    /// ban stays lifted.
+    /// Of two asks at once, the older one's answer ("banned") arrives after the newer one's
+    /// ("active") and says nothing.
     @Test func anOvertakenBanStatusNeverBansAgain() async throws {
-        // Ana's ban shows only in the status answer, so no refusal starts a status ask of her
-        // own; and she is closed (sign-up starts her loops by itself), so lifting the ban starts
-        // nothing. Every status ask is this test's, and the one answer held is `older`'s.
+        // Ana's ban shows only in the status answer, and she is closed, so nothing but this test
+        // asks for the status and the one answer held is `older`'s.
         let pair = try await Pair.make(activate: false)
         try await pair.ana.engine.closeForTest()
         try await pair.ben.engine.closeForTest()
@@ -384,8 +359,8 @@ import UserNotifications
         await pair.stop()
     }
 
-    /// A broken server refuses the status call itself as banned: the rule is asked once more
-    /// after the refusal, never again and again (review 127-1).
+    /// The server refuses the status call itself as banned: the rule is asked once more, never
+    /// without end.
     @Test func aStatusCallRefusedAsBannedIsNotAskedWithoutEnd() async throws {
         let pair = try await Pair.make(activate: false)
         try await pair.ana.engine.closeForTest() // every status ask is this test's
@@ -397,13 +372,11 @@ import UserNotifications
         await #expect(throws: (any Error).self) { try await pair.ana.engine.banRule() }
         let bannedAfter = await pair.ana.engine.session?.banned
         #expect(bannedAfter == true)
-        // The refusal of a status call asks nothing more: one call, then quiet.
         try await Self.waitForQuiet()
         #expect(await pair.server.count(path) - asked == 1)
         await pair.stop()
     }
 
-    /// A revoked stream whose status call is refused as banned asks no rule again (review 130-3).
     @Test func aRevokedStreamRefusedAsBannedAsksNoRule() async throws {
         let pair = try await Pair.make(activate: false)
         try await pair.ana.engine.closeForTest() // every status ask is this test's
@@ -415,14 +388,12 @@ import UserNotifications
         await pair.ana.engine.resolveRevocation(trigger: .revokedStream)
         let bannedAfter = await pair.ana.engine.session?.banned
         #expect(bannedAfter == true)
-        // The refusal of the revoked stream's status call asks nothing more: one call, then quiet.
         try await Self.waitForQuiet()
         #expect(await pair.server.count(path) - asked == 1)
         await pair.stop()
     }
 
-    /// The newer ask fails (offline): the older one's answer still applies, so a lifted ban is
-    /// not left standing.
+    /// The newer ask fails (offline): the older one's answer still applies.
     @Test func anOlderStatusAnswerAppliesWhenTheNewerAskFails() async throws {
         let pair = try await Pair.make(activate: false)
         try await pair.ana.engine.closeForTest() // as above: every status ask is this test's
@@ -455,7 +426,7 @@ import UserNotifications
         await pair.stop()
     }
 
-    /// A failed status test lets every held answer go and stops its pair.
+    /// So a failed test does not leave held answers behind.
     private static func letGo(_ path: String, _ task: Task<Int?, any Error>, _ pair: Pair) async {
         await pair.server.holdAnswers(path, of: "ana", false)
         await pair.server.releaseAnswers(path)
@@ -463,13 +434,12 @@ import UserNotifications
         await pair.stop()
     }
 
-    /// Waits long enough to prove no further status call is fired in the background.
+    /// Long enough to prove that no further status call goes out.
     private static func waitForQuiet() async throws {
         for _ in 0..<200 { await Task.yield() }
         try await Task.sleep(for: .milliseconds(300)) // proves nothing more arrives
     }
 
-    /// A late error for a session this device no longer holds never ends the current one.
     @Test func aLateErrorForAnOldTokenIsIgnored() async throws {
         let pair = try await Pair.make(activate: false)
         let ana = pair.ana
@@ -483,8 +453,8 @@ import UserNotifications
 
     // MARK: Round 2, package 7 (docs/research/messages-review-2026-12-06.md)
 
-    /// N15: a phone at "Sign in again" (another phone set Messages up again) learns of a later
-    /// deletion at its next start and erases everything it held, the readable history too.
+    /// It learns of the deletion at its next start and erases everything it held, the readable
+    /// history too.
     @Test func deletionReachesAPhoneThatShowsSignInAgain() async throws {
         let cloud = InMemorySecretStore()
         let first = await device(cloud: cloud)
@@ -508,7 +478,6 @@ import UserNotifications
         await phone.engine.setActive(false)
     }
 
-    /// N15: signing in again drops the check credential; a later start asks nothing.
     @Test func signingInAgainDropsTheCheckCredential() async throws {
         let first = await device(cloud: InMemorySecretStore())
         try await first.signUp(name: "ana", handle: "ana")
@@ -521,8 +490,8 @@ import UserNotifications
         await phone.engine.setActive(false)
     }
 
-    /// Sign Out erases before any network call: with the server not answering, the phone is
-    /// already signed out, and the sign-out finishes in the background once it answers.
+    /// With the server not answering, the phone is already signed out, and the sign-out finishes in
+    /// the background.
     @Test func signOutErasesFirst() async throws {
         let phone = await device(cloud: InMemorySecretStore())
         try await phone.signUp(name: "ana", handle: "ana")
@@ -541,8 +510,7 @@ import UserNotifications
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
     }
 
-    /// A crash after Sign Out kept its token but before the erase: the next start finishes the
-    /// erase, and the server hears the sign-out.
+    /// A crash after Sign Out kept its token but before the erase.
     @Test func aSignOutCutShortFinishesAtTheNextStart() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -550,7 +518,6 @@ import UserNotifications
         let cloud = InMemorySecretStore()
         let before = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
         try await before.signUp(name: "ana", handle: "ana")
-        // What Sign Out writes first, then the process ends.
         let raw = try #require(try secrets.read(.session))
         let id = try #require(PendingSignOuts.id(of: raw))
         try secrets.write(.signOutToken(id), raw)
@@ -569,10 +536,8 @@ import UserNotifications
         await after.engine.setActive(false)
     }
 
-    /// A crash after Sign Out's `.keepPending`, followed by a transient vault failure that stops
-    /// boot's recovery (review round 27): once the fault clears and the pending retry confirms on
-    /// the server, the interrupted Sign Out's local erase runs before dropping the pending item so
-    /// a subsequent restart finds both `session.json` and the Messages store gone.
+    /// A crash after `.keepPending`, then a vault failure that stops boot's recovery. Once the
+    /// fault clears, the local erase runs before the pending item is dropped.
     @Test func aSignOutCutShortSurvivesFailedBootRecoveryAndErasesBeforeDroppingPending() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -585,14 +550,12 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: sessionFile.path))
         #expect(FileManager.default.fileExists(atPath: storeFile.path))
 
-        // Crash right after `.keepPending`: pending sign-out is persisted, local session and store remain.
         let raw = try #require(try secrets.read(.session))
         let id = try #require(PendingSignOuts.id(of: raw))
         try secrets.write(.signOutToken(id), raw)
         try PendingSignOuts.write([id], in: directory)
         try await before.engine.closeForTest()
 
-        // First restart: a transient vault listing failure stops boot's interrupted Sign Out recovery.
         let refuseVaultListing: @Sendable () -> Bool = { true }
         secrets.refusesListing = refuseVaultListing
         let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
@@ -600,7 +563,6 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: sessionFile.path))
         #expect(FileManager.default.fileExists(atPath: storeFile.path))
 
-        // Fault clears; pending retry confirms on the server and erases locally before dropping pending.
         secrets.refusesListing = nil
         await recovered.engine.retryPendingSignOut()
         let recoveredPending = try await recovered.engine.readPendingSignOutIDs()
@@ -608,7 +570,6 @@ import UserNotifications
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
         try await recovered.engine.closeForTest()
 
-        // Second restart on the same durable storage: session file and Messages store are both gone.
         let after = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
         await after.engine.boot()
         await after.engine.checkEndedAccount()
@@ -643,11 +604,9 @@ import UserNotifications
         }
     }
 
-    /// A crash after Sign Out's `.keepPending`, followed by a failed boot recovery, and then a
-    /// same-account sign-in before the pending sign-out is confirmed (review round 28): session
-    /// adoption finishes the interrupted Sign Out's local erase before writing the new session,
-    /// so old Messages store data and `session.json` are erased before adoption, and the old token
-    /// is still signed out once on the server later.
+    /// A crash after `.keepPending`, a failed boot recovery, then a same-account sign-in: adoption
+    /// finishes the interrupted erase before it writes the new session, and the old token is still
+    /// signed out later.
     @Test func sameAccountSignInAfterFailedBootRecoveryErasesInterruptedSignOutStore() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -664,14 +623,12 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: sessionFile.path))
         #expect(FileManager.default.fileExists(atPath: storeFile.path))
 
-        // Crash right after `.keepPending`: pending sign-out is persisted, local session and store remain.
         let raw = try #require(try secrets.read(.session))
         let id = try #require(PendingSignOuts.id(of: raw))
         try secrets.write(.signOutToken(id), raw)
         try PendingSignOuts.write([id], in: directory)
         try await before.engine.closeForTest()
 
-        // Restart with an unreadable vault so boot recovery fails and leaves the session invalid.
         let refuseVaultListing: @Sendable () -> Bool = { true }
         secrets.refusesListing = refuseVaultListing
         let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
@@ -679,7 +636,6 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: sessionFile.path))
         #expect(FileManager.default.fileExists(atPath: storeFile.path))
 
-        // Fault clears; keep the pending sign-out unconfirmed while signing in to the same account.
         secrets.refusesListing = nil
         await server.fail("/v1/devices/me/push", times: 1000)
 
@@ -712,7 +668,6 @@ import UserNotifications
         #expect(pendingBeforeRetry == [id])
         #expect(await server.exact("POST /v1/auth/sign-out") == 0)
 
-        // Later, once the network allows it, the old token is signed out on the server exactly once.
         await server.fail("/v1/devices/me/push", times: 0)
         await recovered.engine.retryPendingSignOut()
         let pendingAfterRetry = try await recovered.engine.readPendingSignOutIDs()
@@ -724,10 +679,8 @@ import UserNotifications
         try await recovered.engine.closeForTest()
     }
 
-    /// Same-account sign-in after failed boot recovery when deletion of `.localAccountKey` is
-    /// refused during adoption's erase (review round 29): `.erase` notes the joined key and fails
-    /// to delete it, so `.checkJoinedKeyNotes` aborts before `.writeSession` with the keychain
-    /// error and leaves no session written; once the refusal clears, sign-in succeeds.
+    /// Adoption's erase cannot delete `.localAccountKey`: it notes the joined key, and
+    /// `.checkJoinedKeyNotes` aborts before `.writeSession`.
     @Test func sameAccountSignInAfterFailedBootRecoveryAbortsWhenJoinedKeyDeletionIsRefused() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -742,22 +695,18 @@ import UserNotifications
         let sessionFile = directory.appending(path: "session.json")
         #expect(FileManager.default.fileExists(atPath: sessionFile.path))
 
-        // Crash right after `.keepPending`: pending sign-out is persisted, local session remains.
         let raw = try #require(try secrets.read(.session))
         let id = try #require(PendingSignOuts.id(of: raw))
         try secrets.write(.signOutToken(id), raw)
         try PendingSignOuts.write([id], in: directory)
         try await before.engine.closeForTest()
 
-        // Restart with an unreadable vault so boot recovery fails and leaves the session invalid.
         let refuseVaultListing: @Sendable () -> Bool = { true }
         secrets.refusesListing = refuseVaultListing
         let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
         await recovered.engine.boot()
         #expect(FileManager.default.fileExists(atPath: sessionFile.path))
 
-        // Vault becomes readable, but deleting the joined `.localAccountKey` is refused during
-        // adoption's erase: sign-in must fail with the keychain error and write no session.
         secrets.refusesListing = nil
         let refuseJoinedKeyDelete: @Sendable (SecretItem) -> Bool = { item in
             if case .localAccountKey(let target) = item {
@@ -774,7 +723,6 @@ import UserNotifications
         #expect(try secrets.read(.session) == nil, "failed adoption must not write Keychain .session")
         #expect(try secrets.localAccountKey(account)?.provenance == .joined)
 
-        // Once the refusal clears, sign-in deletes the noted joined key and succeeds.
         secrets.refusesDelete = nil
         try await recovered.engine.signInForDevelopment(name: "ana")
         try await eventually("ready") { await recovered.probe.account.isReady }
@@ -786,10 +734,7 @@ import UserNotifications
         try await recovered.engine.closeForTest()
     }
 
-    /// An interrupted Sign Out recovered offline by `checkEndedAccount()` after failed boot
-    /// recovery (review round 28): the erase is a Sign Out erase (`deleteAccountKey: false`), not
-    /// an account deletion, so the phone transitions to `.signedOut` with a nil session-end notice
-    /// rather than `.accountDeleted`.
+    /// `checkEndedAccount()` finishes the erase offline as a Sign Out, not an account deletion.
     @Test func offlineInterruptedSignOutRecoveryNeverShowsAccountDeletedNotice() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -802,14 +747,12 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: sessionFile.path))
         #expect(FileManager.default.fileExists(atPath: storeFile.path))
 
-        // Crash right after `.keepPending`: pending sign-out is persisted, local session and store remain.
         let raw = try #require(try secrets.read(.session))
         let id = try #require(PendingSignOuts.id(of: raw))
         try secrets.write(.signOutToken(id), raw)
         try PendingSignOuts.write([id], in: directory)
         try await before.engine.closeForTest()
 
-        // Restart with an unreadable vault so boot recovery fails and leaves the session invalid.
         let refuseVaultListing: @Sendable () -> Bool = { true }
         secrets.refusesListing = refuseVaultListing
         let recovered = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud)
@@ -817,8 +760,8 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: sessionFile.path))
         #expect(FileManager.default.fileExists(atPath: storeFile.path))
 
-        // Vault becomes readable while the network stays offline: pending retry gets no confirmation,
-        // and `checkEndedAccount()` finishes the interrupted Sign Out's local erase via `owed`.
+        // The network stays offline, so the pending retry gets no confirmation and
+        // `checkEndedAccount()` finishes the erase.
         secrets.refusesListing = nil
         await server.fail("/v1/", times: 1000)
         await recovered.engine.retryPendingSignOut()
@@ -835,8 +778,8 @@ import UserNotifications
         try await recovered.engine.closeForTest()
     }
 
-    /// A 426 is no confirmation: the token stays pending, and a build the server takes signs
-    /// out (the phone stops getting notifications).
+    /// A 426 is no confirmation: the token stays pending until a build the server takes signs it
+    /// out.
     @Test func anUpdateRequiredAnswerKeepsThePendingSignOut() async throws {
         let phone = await device(cloud: InMemorySecretStore())
         try await phone.signUp(name: "ana", handle: "ana")
@@ -850,10 +793,8 @@ import UserNotifications
         #expect(await server.exact("POST /v1/auth/sign-out") == 2)
     }
 
-    /// Sign Out writes `.signOutToken(id)` to Keychain, but writing `signouts.json` fails while
-    /// list reads keep returning empty (review rounds 30 & 31): local erase succeeds,
-    /// `backgroundRefresh()` signs the session out once on the server via the Keychain-only guard
-    /// even while `.listOrphan`'s write is still refused, and recovery sends no duplicate.
+    /// The Keychain item is written but `signouts.json` is not: `backgroundRefresh()` signs out
+    /// once on the server from the Keychain item alone.
     @Test func signOutWithRefusedPendingListWriteSignsOutOnBackgroundRefreshWithoutDuplicate() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -869,8 +810,7 @@ import UserNotifications
         let storeFile = directory.appending(path: "messages.sqlite")
         let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
 
-        // Refuse `signouts.json` writes while reads keep returning an empty list; also hold the
-        // sign-out offline during `signOut()` so `backgroundRefresh()` drives the server call.
+        // The sign-out is held offline too, so that `backgroundRefresh()` makes the server call.
         await phone.engine.setPendingSignOutsWriteFails(true)
         await server.fail("/v1/devices/me/push", times: 1000)
 
@@ -886,8 +826,6 @@ import UserNotifications
         #expect(try secrets.read(.signOutToken(id)) != nil)
         #expect(await server.exact("POST /v1/auth/sign-out") == 0)
 
-        // Network returns, but `signouts.json` writes stay refused (including during `.listOrphan`).
-        // `backgroundRefresh()` still signs the Keychain-only token out once on the server.
         await server.fail("/v1/devices/me/push", times: 0)
         await phone.engine.backgroundRefresh()
         #expect(await server.exact("DELETE /v1/devices/me/push") == 2)
@@ -898,8 +836,6 @@ import UserNotifications
         let vault = ResetProofVault(secrets)
         #expect(try vault.holds(raw))
 
-        // Clear the write refusal; recovery (`backgroundRefresh()` + foreground activation) sends
-        // no duplicate sign-out.
         await phone.engine.setPendingSignOutsWriteFails(false)
         await phone.engine.backgroundRefresh()
         let server = self.server
@@ -919,10 +855,7 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// An existing malformed `signouts.json` does not strand pending tokens or block later sign-ins
-    /// (review round 31): Sign Out succeeds and rewrites valid JSON, `backgroundRefresh()` reconciles
-    /// a malformed list from the durable `.signOutToken` item and signs out once on the server, and
-    /// a subsequent sign-in succeeds with `signouts.json` valid again.
+    /// The list is rebuilt from the durable `.signOutToken` item.
     @Test func malformedPendingListSignsOutOnceAndAllowsSubsequentSignIn() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-lifecycle-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -938,7 +871,6 @@ import UserNotifications
         let storeFile = directory.appending(path: "messages.sqlite")
         let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
 
-        // Existing malformed `signouts.json`; Sign Out offline succeeds and replaces it with valid JSON.
         try Data("{not valid json".utf8).write(to: signOutsURL)
         await server.fail("/v1/devices/me/push", times: 1000)
 
@@ -954,8 +886,6 @@ import UserNotifications
         let rewritten = try JSONDecoder().decode([String].self, from: Data(contentsOf: signOutsURL))
         #expect(rewritten == [id.hex])
 
-        // Even if `signouts.json` is malformed again beside the durable `.signOutToken` item,
-        // `backgroundRefresh()` reconciles it and signs out once on the server, leaving no corrupt file.
         try Data("corrupt".utf8).write(to: signOutsURL)
         await server.fail("/v1/devices/me/push", times: 0)
         await phone.engine.backgroundRefresh()
@@ -966,12 +896,10 @@ import UserNotifications
         #expect(!FileManager.default.fileExists(atPath: signOutsURL.path))
         #expect(try PendingSignOuts.readChecked(in: directory).isEmpty)
 
-        // Further retries send no duplicate.
         await phone.engine.retryPendingSignOut()
         await phone.engine.backgroundRefresh()
         #expect(await server.exact("POST /v1/auth/sign-out") == 1)
 
-        // Subsequent sign-in succeeds and `signouts.json` stays valid.
         try await phone.engine.signInForDevelopment(name: "ana")
         try await eventually("ready") { await phone.probe.account.isReady }
         #expect(await phone.engine.session != nil)
@@ -982,8 +910,8 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// A reinstall: the deleted install's session signs out before the new enrollment, which
-    /// then removes the old entry instead of leaving a ghost device for 35 days.
+    /// The deleted install's session signs out before the new enrollment, which then removes the
+    /// old entry instead of leaving a ghost device for 35 days.
     @Test func aReinstallSignsOutTheOldEntry() async throws {
         let keychain = InMemorySecretStore()
         let cloud = InMemorySecretStore()
@@ -995,8 +923,7 @@ import UserNotifications
         let oldDevice = try #require(await old.engine.own?.device)
         await old.engine.setActive(false)
 
-        // Plain deleted and installed again: the app's folder and defaults are new, the
-        // Keychain is not.
+        // A reinstall: the app's folder and defaults are new, the Keychain is not.
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-reinstall-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "AccountLifecycleTests.\(UUID().uuidString)"
@@ -1026,8 +953,7 @@ import UserNotifications
         await probe.stop()
     }
 
-    /// Reinstall after reinstall on the same phone (owner, 2026-12-12): each one replaces the
-    /// last, whose app never signed out; the list never holds more than the phones in use.
+    /// Each install replaces the last, whose app never signed out.
     @Test func reinstallsNeverPileUpInTheList() async throws {
         let keychain = InMemorySecretStore()
         let cloud = InMemorySecretStore()
@@ -1039,7 +965,7 @@ import UserNotifications
         var previous = try #require(await first.engine.own?.device)
         await first.engine.setActive(false)
         // Each install's folder and defaults stay until the end: an engine still finishing work
-        // must never find its own install's mark gone and take itself for a new install.
+        // must not find its own install's mark gone and take itself for a new install.
         var folders: [URL] = []
         var suites: [String] = []
         defer {
@@ -1048,8 +974,6 @@ import UserNotifications
         }
 
         for round in 1...3 {
-            // Plain deleted (without signing out) and installed again: a new folder and
-            // defaults, the same Keychain.
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-reinstall-\(UUID().uuidString)")
             folders.append(directory)
             let suite = "AccountLifecycleTests.\(UUID().uuidString)"
@@ -1079,16 +1003,12 @@ import UserNotifications
         await other.engine.setActive(false)
     }
 
-    /// A session ending (`session_invalid` with a reason) while a queue batch is running still
-    /// runs its lifecycle steps under a nil `batchEpoch`: `.sessionEnded` records the proof in
-    /// the vault and removes `.session`, and `.deleteAccount` closes the real store and removes
-    /// `messages.sqlite` and `session.json`.
+    /// The lifecycle steps run under a nil `batchEpoch`, so the running batch does not stop them.
     @Test func sessionEndingDuringAQueueBatchRunsLifecycleFully() async throws {
         let ben = await device(cloud: InMemorySecretStore())
         try await ben.signUp(name: "ben", handle: "ben")
         try await ben.engine.closeForTest()
 
-        // Phase 1: `device_replaced` (with proof) lands while a queue batch is handling a row.
         let replacedDir = FileManager.default.temporaryDirectory.appending(path: "plain-batch-replaced-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: replacedDir) }
         let replacedSecrets = InMemorySecretStore()
@@ -1125,8 +1045,6 @@ import UserNotifications
         try await ana.engine.closeForTest()
         await ana.probe.stop()
 
-        // Phase 2: `account_deleted` lands while a queue batch is handling a row; `.deleteAccount`
-        // closes the real store and removes its files even though the batch's session retires.
         let deletedDir = FileManager.default.temporaryDirectory.appending(path: "plain-batch-deleted-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: deletedDir) }
         let deletedSecrets = InMemorySecretStore()
@@ -1171,8 +1089,7 @@ import UserNotifications
 
     // MARK: Bare 401 on stream connect
 
-    /// Waits for `task` to finish within `seconds`, throwing `TimedOut` instead of hanging if a
-    /// regression keeps the stream loop reconnecting.
+    /// Throws `TimedOut` instead of hanging if the stream loop keeps reconnecting.
     private func awaitTask(_ what: String, seconds: Double = 30, _ task: Task<Void, Never>?) async throws {
         guard let task else { return }
         let done = Flag()
@@ -1183,9 +1100,8 @@ import UserNotifications
         try await eventually(what, seconds: seconds) { done.isSet }
     }
 
-    /// Signs `owner` up, stops its stream so only the phone under test hits `/v1/events` and
-    /// `/v1/account/status`, and lets a second phone join by scan (holding a `.joined` local
-    /// account key and join checkpoint).
+    /// Signs `owner` up, stops its stream so only the phone under test asks the server, and lets a
+    /// second phone join by scan.
     private func joinedPhoneByScan(
         directory: URL? = nil,
         sleep: (@Sendable (TimeInterval) async -> Void)? = nil,
@@ -1225,11 +1141,9 @@ import UserNotifications
         return (owner, joined, account)
     }
 
-    /// Waits for `phone` to settle on its open stream (including `didConnect`'s `refreshUnread`,
-    /// which completes before `checkProfilePhotos` records `photoCheckAt`), then triggers a
-    /// rollover reconnect whose `GET /v1/events` waits on `targetServer` so the caller can end
-    /// the session before releasing it. Fails `/v1/history/records` afterward so a concurrent
-    /// history read cannot race the 401.
+    /// Waits until `phone` settles on its open stream, then triggers a reconnect whose `GET
+    /// /v1/events` waits on `targetServer`, so the caller can end the session first.
+    /// `/v1/history/records` fails afterwards, so a history read cannot race the 401.
     private func holdNextStreamConnect(_ phone: TestDevice, on targetServer: FakeServer) async throws -> Task<Void, Never> {
         try await eventually("stream connected and quiet") {
             let connected = await phone.probe.connection == .connected
@@ -1253,9 +1167,7 @@ import UserNotifications
         return try #require(await phone.engine.streamTask)
     }
 
-    /// Start Fresh elsewhere while a scan-joined phone's stream connect gets a bare 401:
-    /// `runStream` asks `/v1/account/status` first so `endNotice` is `.replaced` and the joined key
-    /// and checkpoint clean-up both run.
+    /// A bare 401 names no reason, so `runStream` asks `/v1/account/status` first.
     @Test func streamConnectBare401AfterStartFreshCleansUpAndSetsReplacedNotice() async throws {
         let (owner, joined, account) = try await joinedPhoneByScan()
         #expect(try joined.secrets.localAccountKey(account)?.provenance == .joined)
@@ -1264,7 +1176,6 @@ import UserNotifications
         #expect(initialSession?.joinCheckpointHash != nil)
         #expect(initialSession?.joinCheckpointKey != nil)
 
-        // A third phone without the account key, ready to Start Fresh once `joined`'s connect is held.
         let fresh = await device(cloud: InMemorySecretStore(), keyWait: 0.1)
         try await fresh.engine.signInForDevelopment(name: "ana")
         try await eventually("fresh asks for key") { await fresh.probe.setupStep == .keyMissing }
@@ -1299,9 +1210,6 @@ import UserNotifications
         await owner.probe.stop()
     }
 
-    /// Removing a scan-joined device while its stream connect gets a bare 401: `runStream` asks
-    /// `/v1/account/status` first so `endNotice` is `.removed` and the joined key and checkpoint
-    /// clean-up both run.
     @Test func streamConnectBare401AfterDeviceRemovalCleansUpAndSetsRemovedNotice() async throws {
         let (owner, joined, account) = try await joinedPhoneByScan()
         let joinedDevice = try #require(await joined.engine.own?.device)
@@ -1340,9 +1248,6 @@ import UserNotifications
         await owner.probe.stop()
     }
 
-    /// Deleting the account elsewhere while another phone's stream connect gets a bare 401:
-    /// `runStream` asks `/v1/account/status` first so the delete lifecycle erases local data and
-    /// sets `endNotice` to `.accountDeleted`.
     @Test func streamConnectBare401AfterAccountDeletionRunsDeleteLifecycle() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-stream-deleted-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -1403,11 +1308,9 @@ import UserNotifications
         await owner.probe.stop()
     }
 
-    /// A bare 401 on stream connect issues exactly one `GET /v1/account/status` (never a duplicate
-    /// in the `.revoked` teardown), and falls back to ending the session from the bare 401 if the
-    /// status call answers 200 active.
+    /// Never a second status call from the `.revoked` teardown; a 200 active answer still ends the
+    /// session from the bare 401.
     @Test func streamConnectBare401AsksStatusOnceAndFallsBack() async throws {
-        // 1. Status carries the reason: one status call, ended with that reason.
         do {
             let phaseServer = FakeServer()
             let phone = await TestDevice.make(transport: phaseServer, baseURL: Self.base, secret: "x", cloud: InMemorySecretStore())
@@ -1432,7 +1335,6 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // 2. Status answers 200 active: one status call, fallback still ends the session.
         do {
             let phaseServer = FakeServer()
             let phone = await TestDevice.make(transport: phaseServer, baseURL: Self.base, secret: "x", cloud: InMemorySecretStore())
@@ -1456,10 +1358,8 @@ import UserNotifications
         }
     }
 
-    /// When `GET /v1/account/status` fails in transport after a bare 401 on stream connect,
-    /// the joined key and checkpoint are revoked immediately (Hole 1), the session stays alive
-    /// while retrying with backoff (stream reconnect and session revocation retry, Hole 3), and
-    /// ends with `endNotice == .removed` once status later answers `device_removed`.
+    /// The joined key and checkpoint are revoked at once; the session stays and retries with
+    /// backoff until the status answers.
     @Test func streamConnectBare401WhenStatusUnreachableRetriesUntilReasonArrives() async throws {
         let server = self.server
         let sleeps = Sleeps()
@@ -1511,7 +1411,7 @@ import UserNotifications
         #expect(await joined.engine.token != nil)
         #expect(await joined.engine.streamTask != nil)
         #expect(await joined.engine.endNotice == nil)
-        // Hole 1: the bare 401 revokes the joined key and drops its checkpoint before status answers.
+        // Before the status answers.
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
         #expect(midSession?.joinCheckpointVersion == nil)
         #expect(midSession?.joinRevoked == joinedPublicKey.hex)
@@ -1551,9 +1451,8 @@ import UserNotifications
         await owner.probe.stop()
     }
 
-    /// A same-account sign-in completing while the old stream run awaits `/v1/account/status`
-    /// after a bare 401 must not leave the new session offline: the stale run exits without
-    /// touching the new session, and the new session stays connected on its own stream.
+    /// The stale run must exit without touching the new session, which stays connected on its own
+    /// stream.
     @Test func streamConnectBare401SameAccountSignInDuringStatusLeavesNewSessionConnected() async throws {
         let server = self.server
         let cloud = InMemorySecretStore()
@@ -1573,7 +1472,6 @@ import UserNotifications
         }
         #expect(await server.exact("GET /v1/account/status") - statusBefore == 1)
 
-        // Same-account sign-in completes while the old run still awaits status.
         let streamsBefore = await server.count("STREAM /v1/events")
         try await phone.engine.signInForDevelopment(name: "ana")
         let newToken = try #require(await phone.engine.token)
@@ -1616,11 +1514,8 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// When the device is already removed before the first stream connect's bare 401 is released
-    /// and `GET /v1/account/status` fails in transport, the joined key and checkpoint are revoked
-    /// immediately (Hole 1), `runStream` backs off within `reconnectDelay` bounds, and the retry's
-    /// `drainQueue` receives the reason-bearing 401, ending the session with `.removed` without a
-    /// second stream connect.
+    /// The joined key is revoked at once, `runStream` backs off, and the retry's `drainQueue` gets
+    /// the 401 with its reason, with no second stream connect.
     @Test func streamConnectBare401AlreadyRemovedWhenStatusUnreachableEndsOnQueue401() async throws {
         let server = self.server
         let sleeps = Sleeps()
@@ -1674,7 +1569,6 @@ import UserNotifications
         #expect(await joined.engine.token != nil)
         #expect(await joined.engine.streamTask != nil)
         #expect(await joined.engine.endNotice == nil)
-        // Hole 1: the bare 401 revokes the joined key and drops its checkpoint before status answers.
         #expect(try joined.secrets.read(.localAccountKey(account)) == nil)
         #expect(midSession?.joinCheckpointVersion == nil)
         #expect(midSession?.joinRevoked == joinedPublicKey.hex)
@@ -1705,11 +1599,9 @@ import UserNotifications
         await owner.probe.stop()
     }
 
-    /// When `GET /v1/account/status` answers HTTP 200 without an explicit `"active"` state (empty
-    /// object, null state, or unknown state) after a bare 401 on stream connect, `runStream` and
-    /// the session's revocation retry treat it as inconclusive, keep the session alive, and retry
-    /// with backoff instead of ending the session from the bare error; once the stream connects
-    /// with 200, any in-flight revocation ask settles as `.supersededActive` without ending it.
+    /// A 200 with no explicit `"active"` state (empty, null or unknown) is inconclusive: the
+    /// session stays and retries. A stream that then connects settles any status ask in flight as
+    /// `.supersededActive`.
     @Test(.timeLimit(.minutes(2)))
     func streamConnectBare401WhenStatusHasNoStateRetries() async throws {
         let phaseServer = FakeServer()
@@ -1802,7 +1694,6 @@ import UserNotifications
             let opened = await phaseServer.streamConnects > connectsBefore
             return connected && opened
         }
-        // Releasing the parked revocation ask after the 200 stream opened must not end the live session.
         await phaseServer.release("GET /v1/account/status")
         try await eventually("parked status ask settled after live reconnect") {
             await phone.engine.statusApplied > appliedBefore
@@ -1818,9 +1709,8 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// When `/v1/account/status` takes at least `FixedChoices.messagesStreamStableAfter` and
-    /// fails after a bare 401 on stream connect, `runStream` must not reset `failures` to 1: no
-    /// 200 stream opened, so consecutive retries still climb the reconnect backoff ladder.
+    /// A status ask that takes `FixedChoices.messagesStreamStableAfter` or longer must not reset
+    /// `failures`: no stream opened, so the backoff still grows.
     @Test(.timeLimit(.minutes(2)))
     func streamConnectBare401SlowUnreachableStatusGrowsBackoff() async throws {
         let phaseServer = FakeServer()
@@ -1909,9 +1799,6 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// Removing a scan-joined device while `drainQueue`'s `GET /v1/queue` gets a bare 401
-    /// `session_invalid`: `drainQueue` resolves the reason via `/v1/account/status` first so
-    /// `endNotice` is `.removed` and the joined key and checkpoint clean-up both run.
     @Test func drainQueueBare401AfterDeviceRemovalCleansUpAndSetsRemovedNotice() async throws {
         let server = self.server
         let (owner, joined, account) = try await joinedPhoneByScan()
@@ -1975,10 +1862,8 @@ import UserNotifications
 
     // MARK: Revocation (holes 1, 3, 4)
 
-    /// Hole 1 (a): a scan-joined phone meets a bare 401 on its stream; while `/v1/account/status`
-    /// is still held, it signs in again as the same account. The joined key was already revoked
-    /// synchronously before the status ask, so the new sign-in never enrolls with it and asks for
-    /// the key instead.
+    /// The joined key is revoked before the status ask, so the new sign-in never enrolls with it
+    /// and asks for the key instead.
     @Test(.timeLimit(.minutes(2)))
     func aJoinedPhoneSignedInAgainWhileItsRemovalIsAskedNeverUsesTheJoinedKey() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-revoked-signin-\(UUID().uuidString)")
@@ -2037,9 +1922,6 @@ import UserNotifications
         await owner.probe.stop()
     }
 
-    /// Hole 1 (b): a scan-joined phone meets a bare 401 on its stream and restarts on the same
-    /// folder and secrets before `/v1/account/status` answers. Signing in again as the same
-    /// account never reuses the joined key.
     @Test(.timeLimit(.minutes(2)))
     func aJoinedPhoneRestartedWhileItsRemovalIsAskedNeverUsesTheJoinedKey() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-revoked-restart-\(UUID().uuidString)")
@@ -2063,8 +1945,7 @@ import UserNotifications
             throw error
         }
 
-        // Simulate app restart before the held status answer arrives: stop the old engine and
-        // start a fresh engine on the same folder and secrets.
+        // A restart before the held status answer: a fresh engine on the same folder and secrets.
         await joined.engine.setActive(false)
         await joined.probe.stop()
 
@@ -2109,12 +1990,10 @@ import UserNotifications
         await owner.probe.stop()
     }
 
-    /// Hole 1 (c): when `saveSession()` fails at the bare 401 (`setSessionFileWriteFails(true)`),
-    /// the checkpoint is dropped in memory and the joined key is deleted directly from the
-    /// Keychain (or noted when deletion is refused), keeping the joined key unusable either way.
+    /// The checkpoint is dropped in memory and the joined key is deleted from the Keychain, or
+    /// noted when deletion is refused.
     @Test(.timeLimit(.minutes(2)))
     func aRevocationMarkWriteThatFailsStillKeepsTheJoinedKeyUnused() async throws {
-        // 1. Session file write fails, Keychain writable: key is deleted directly and unusable.
         do {
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-revoked-writefail-del-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -2152,8 +2031,8 @@ import UserNotifications
             await owner.probe.stop()
         }
 
-        // 2. Both session file write and Keychain delete fail: forget note carrying the public key
-        // is written, and every joined-key lookup treats the still-present key as absent.
+        // Both writes fail: a forget note carries the public key, and every joined-key lookup
+        // treats the key still there as absent.
         do {
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-revoked-writefail-note-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -2200,9 +2079,7 @@ import UserNotifications
         }
     }
 
-    /// Hole 1 (d): after a revoked joined phone signs in again and sits at `.keyMissing` with
-    /// `joinRevoked` naming the account key, a new scan of the same account (same key material) is
-    /// accepted, clears `joinRevoked` for that key, and sets the phone up cleanly.
+    /// A new scan of the same account brings the same key, so it must clear `joinRevoked` for it.
     @Test(.timeLimit(.minutes(2)))
     func aNewScanAfterARevocationIsUsable() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-revoked-rescan-\(UUID().uuidString)")
@@ -2279,10 +2156,7 @@ import UserNotifications
         await owner.probe.stop()
     }
 
-    /// Hole 3 (e): on an inactive engine with no stream, a send triggers `drainQueue`, the queue
-    /// answers a bare 401 `session_invalid`, and `/v1/account/status` fails in transport once
-    /// before answering `device_removed`. The session retries `/v1/account/status` by itself
-    /// without `setActive`, ending the session with `.removed`.
+    /// With no stream and no `setActive`, the session retries `/v1/account/status` by itself.
     @Test(.timeLimit(.minutes(2)))
     func aBare401FromADrainWithNoStreamIsAskedAgainByItself() async throws {
         let phaseServer = FakeServer()
@@ -2308,7 +2182,7 @@ import UserNotifications
         let connectsBefore = await phaseServer.count("STREAM /v1/events")
         let sleepsBefore = sleeps.all.count
 
-        // Sending to an unknown conversation triggers `drainQueue()` on the inactive engine.
+        // Sending to an unknown conversation triggers `drainQueue()`.
         let unknownConversation = ID16.random().uuidString
         _ = try await within("send triggering drainQueue") {
             await phone.send("hello", in: unknownConversation)
@@ -2337,9 +2211,7 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// Hole 4 (f): two status asks race; the newer ask applies active first, then the older
-    /// revoked-stream ask delivers an older `"banned"` answer. The stream reconnects and runs
-    /// again, and the account is not banned.
+    /// The newer ask applies active first, then the older one delivers `"banned"`.
     @Test(.timeLimit(.minutes(2)))
     func anOlderBannedAnswerNeverLeavesTheStreamStopped() async throws {
         let phaseServer = FakeServer()
@@ -2368,7 +2240,6 @@ import UserNotifications
             try await eventually("older banned status answer held") {
                 await phaseServer.answersWaiting("/v1/account/status") == 1
             }
-            // Newer status ask applies active before the older banned answer lands.
             await phaseServer.stopHoldingAnswers("/v1/account/status")
             await phaseServer.unban("ana")
             let rule = try await within("newer active status ask") {
@@ -2400,8 +2271,7 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// Hole 4 (g): cancelling the asking task after the status answer (`device_removed`) has
-    /// arrived reports `.ended`, never `.unreachable`.
+    /// It reports `.ended`, never `.unreachable`.
     @Test(.timeLimit(.minutes(2)))
     func aCancelAfterTheStatusAnswerReportsWhatItLearned() async throws {
         let phaseServer = FakeServer()
@@ -2448,9 +2318,6 @@ import UserNotifications
 
     // MARK: Account lifecycle holes (hole 2, F1, F2, F4, F5)
 
-    /// Hole 2 (design §7, r35): a scan-joined phone whose session ended with a bare/unknown reason
-    /// while status checks failed later activates and hears `device_removed` for its active check
-    /// credential; the joined key is forgotten and its join checkpoint is dropped.
     @Test(.timeLimit(.minutes(2)))
     func aJoinedPhoneRemovedWhileOfflineForgetsItsKeyWhenTheCheckLaterAnswers() async throws {
         let phaseServer = FakeServer()
@@ -2471,9 +2338,8 @@ import UserNotifications
         try await joined.engine.closeForTest()
         await joined.probe.stop()
 
-        // The device is removed on the server while offline; persist the ended session with a
-        // bare/unknown reason and check credential while the joined key and checkpoint are still
-        // intact (as left by an offline/older-build end before status answered).
+        // As an older build left it: the ended session with no known reason and a check credential,
+        // the joined key and checkpoint still there.
         await phaseServer.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
         let sessionFile = directory.appending(path: "session.json")
         var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionFile))
@@ -2490,7 +2356,6 @@ import UserNotifications
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
         )
-        // First status check fails in transport: key and checkpoint still await the answer.
         await phaseServer.fail("/v1/account/status", times: 1)
         await restarted.engine.boot()
         await restarted.engine.checkEndedAccount()
@@ -2498,8 +2363,6 @@ import UserNotifications
         let failedCheckSession = await restarted.engine.session
         #expect(failedCheckSession?.joinCheckpointKey == joinedPublicKey.hex)
 
-        // Later activation: the ended-token status check answers `device_removed` and revokes
-        // the joined key and checkpoint.
         let statusBefore = await phaseServer.exact("GET /v1/account/status")
         await restarted.engine.setActive(true)
         try await eventually("ended-token check revokes joined key and drops checkpoint") {
@@ -2525,10 +2388,8 @@ import UserNotifications
         await owner.probe.stop()
     }
 
-    /// F1 (design §7, feedback a): A asks Delete Account while the answer is held; A signs out and
-    /// B signs in; releasing A's Delete Account answer leaves B's session, store, keys, and proofs
-    /// intact, records A's deletion debt as `(scope: .accountOnly, localErased: true)`, and a
-    /// subsequent start finishes deleting A's secrets without touching B.
+    /// A's Delete Account answer is held while A signs out and B signs in. Its debt is
+    /// `(.accountOnly, localErased: true)`, and a later start finishes it without touching B.
     @Test(.timeLimit(.minutes(2)))
     func aDeleteAccountAnswerAfterAnotherSignInLeavesTheNewAccountIntact() async throws {
         let phaseServer = FakeServer()
@@ -2563,7 +2424,6 @@ import UserNotifications
             }
             #expect(await phone.engine.deletingAccount == true)
 
-            // Sign out A and sign up B while A's Delete Account answer is still held.
             try await within("sign out A while delete answer is held") {
                 try await phone.engine.signOut()
                 await phone.engine.leavingTask?.value
@@ -2579,10 +2439,9 @@ import UserNotifications
             accountKeyB = try #require(try cloud.accountKey(accountB)?.publicKey)
             #expect(await phone.engine.deletingAccount == false)
 
-            // Plant vault entries for both A and B (registering B's proof with the server so the
-            // next start's status check confirms it rather than expiring an unknown token), and
-            // make deleting A's synced account key fail once so A's account-only debt stays
-            // visible before finishing on the next start.
+            // B's proof is registered with the server, so the next start's status check confirms
+            // it. Deleting A's synced account key fails once, so A's debt stays visible until the
+            // next start.
             try ResetProofVault(secrets).record(proofA, .proof(accountA), nowMs: 100_000)
             try ResetProofVault(secrets).record(proofB, .proof(accountB), nowMs: 200_000)
             await phaseServer.endAsProof(Base64URL.encode(proofB), of: "ben")
@@ -2609,7 +2468,6 @@ import UserNotifications
             try await deleteA.value
         }
 
-        // B's session, store, files, keys, and proof are completely untouched.
         let sessionFile = directory.appending(path: "session.json")
         let storeFile = directory.appending(path: "messages.sqlite")
         #expect(await phone.engine.accountState.isReady)
@@ -2624,12 +2482,10 @@ import UserNotifications
         #expect(try secrets.deviceKey()?.publicKey == deviceKeyB)
         #expect(try cloud.accountKey(accountB)?.publicKey == accountKeyB)
         #expect(try ResetProofVault(secrets).holds(proofB))
-        // A's vault entry is gone, and A's deletion debt is recorded as account-only with localErased true.
         #expect(try !ResetProofVault(secrets).holds(proofA))
         let debt = try await phone.engine.readPendingDeletes()
         #expect(debt[accountA] == AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: true, secretsDeleted: false))
 
-        // Keychain recovers: the next start finishes A's debt without touching B.
         cloud.refusesDelete = nil
         await phone.engine.checkEndedAccount()
         #expect(try await phone.engine.readPendingDeletes().isEmpty)
@@ -2649,11 +2505,9 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// F2 (design §7, feedback b): a `.session` Keychain read that throws at boot leaves the
-    /// session's standing unknown (`.settingUp`, never `.signInAgain`) without marking
-    /// `session.invalid`; explicit Sign Out while `.session` is unreadable remembers the intent
-    /// durably and waits in progress (`.loading`) — including across a relaunch — and completes
-    /// automatically with a pending sign-out and server sign-out once the read recovers.
+    /// A `.session` read that throws at boot leaves the standing unknown (`.settingUp`, never
+    /// `.signInAgain`). An explicit Sign Out meanwhile is remembered durably, waits in `.loading`,
+    /// also across a relaunch, and completes once the read recovers.
     @Test(.timeLimit(.minutes(2)))
     func anUnreadableSessionAtLaunchIsNotEnded() async throws {
         let phaseServer = FakeServer()
@@ -2679,7 +2533,6 @@ import UserNotifications
         let intentURL = directory.appending(path: "pending-signout-intent")
         let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
 
-        // Make Keychain `.session` reads throw at boot.
         let refuseSessionRead: @Sendable (SecretItem) -> Bool = { item in
             if case .session = item { return true }
             return false
@@ -2717,8 +2570,6 @@ import UserNotifications
             return false
         }
         let expectedIntent = MessagesEngine.PendingSignOutIntent(accountID: account.uuidString, tokenID: tokenID.hex)
-        // Explicit Sign Out while `.session` is unreadable does not throw or erase: it remembers
-        // the Sign Out intent durably and enters the pending/in-progress face (`.loading`).
         try await within("explicit signOut defers in progress while .session is unreadable") {
             try await relaunched.engine.signOut()
         }
@@ -2740,8 +2591,6 @@ import UserNotifications
         #expect(intentAfterSignOut == expectedIntent)
         #expect(!sawSignInAgain.isSet)
 
-        // Authenticated operations with no local token in memory fail locally with `.notSignedIn`
-        // without ending the session or showing Sign In Again (A4).
         let deletesBefore = await phaseServer.exact("POST /v1/account/delete")
         await #expect(throws: MessagesError.notSignedIn) {
             try await relaunched.engine.deleteAccount()
@@ -2773,8 +2622,6 @@ import UserNotifications
         #expect(stateAfterActive != .signInAgain)
         #expect(!sawSignInAgain.isSet)
 
-        // Relaunch while `.session` is still unreadable: the remembered Sign Out intent persists,
-        // is neither dropped nor executed early, and the UI stays in the in-progress face.
         watcher.cancel()
         try await relaunched.engine.closeForTest()
         await relaunched.probe.stop()
@@ -2812,8 +2659,6 @@ import UserNotifications
         #expect(sessionAfterRelaunch?.invalid == false)
         #expect(!sawSignInAgain.isSet)
 
-        // Keychain unlocks: foreground activation resolves `.session` and completes the remembered
-        // Sign Out automatically, keeping the pending sign-out token until the server confirms.
         await phaseServer.hold("POST /v1/auth/sign-out")
         secrets.refusesRead = nil
         do {
@@ -2866,8 +2711,7 @@ import UserNotifications
         try await relaunchedAgain.engine.closeForTest()
         await relaunchedAgain.probe.stop()
 
-        // A scan-joined phone with `.session` unreadable: authed actions fail locally without
-        // ending the session, revoking its joined key, or showing Sign In Again (A4).
+        // A scan-joined phone with `.session` unreadable must not lose its joined key either.
         do {
             let joinServer = FakeServer()
             let joinDir = FileManager.default.temporaryDirectory.appending(path: "plain-f2-unreadable-joined-\(UUID().uuidString)")
@@ -2940,10 +2784,8 @@ import UserNotifications
         }
     }
 
-    /// F4 (design §7, r1-12, feedback c): with an older check credential present, a `.keepCheck`
-    /// write failure for the newly ended session keeps the `.session` item in Keychain; the next
-    /// start rebuilds the matching check credential before deleting `.session`, and a subsequent
-    /// `account_deleted` answer erases the device.
+    /// `.keepCheck` cannot be written, so `.session` stays; the next start rebuilds the check
+    /// credential before it deletes `.session`.
     @Test(.timeLimit(.minutes(2)))
     func aCheckThatCannotBeKeptKeepsTheSessionToken() async throws {
         let phaseServer = FakeServer()
@@ -2963,7 +2805,6 @@ import UserNotifications
         let deviceID = try #require(await phone.engine.own?.device)
         try await phone.engine.closeForTest()
 
-        // Plant an older check credential and refuse writing `.endedSession` when the new session ends.
         let olderCheck = Crypto.random32()
         try secrets.write(.endedSession, olderCheck)
         let refuseCheckWrite: @Sendable (SecretItem) -> Bool = { item in
@@ -2975,7 +2816,6 @@ import UserNotifications
         await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
         _ = try? await phone.engine.banRule()
 
-        // `.keepCheck` failed: `.session` MUST stay, older check stays in `.endedSession` and vault.
         let endedSession = await phone.engine.session
         #expect(endedSession?.invalid == true)
         #expect(try secrets.read(.session) == newToken, ".session must stay when .keepCheck write fails")
@@ -2986,7 +2826,6 @@ import UserNotifications
         await phone.probe.stop()
         secrets.refusesWrite = nil
 
-        // Next start rebuilds the check credential from `.session` before deleting `.session`.
         let restarted = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -2999,8 +2838,8 @@ import UserNotifications
         #expect(restartedSession?.accountID == account.uuidString)
         #expect(restartedSession?.invalid == true)
 
-        // Delete the account from another device (with its own cloud copy so only `restarted`
-        // deletes `cloud`'s account key), then check again: `account_deleted` erases `restarted`.
+        // The other device has its own cloud copy, so only `restarted` deletes `cloud`'s account
+        // key.
         let otherCloud = InMemorySecretStore()
         try otherCloud.store(accountKey, account: account)
         let other = await TestDevice.make(
@@ -3027,13 +2866,11 @@ import UserNotifications
         await restarted.probe.stop()
     }
 
-    /// F5 (design §7, r30, r31, feedback d): failing to remove `session.json` (including across
-    /// two failed launches in a row) or failing to unlink `messages.sqlite` keeps pending-delete
-    /// debt, never shows Sign In Again for the deleted account, refuses opening or adopting over
-    /// the folder while the erase is owed, and finishes once file removal succeeds.
+    /// The pending-delete debt stays, the deleted account never shows Sign In Again, and nobody
+    /// opens or adopts the folder while the erase is owed.
     @Test(.timeLimit(.minutes(2)))
     func aDeletedAccountWhoseFilesCouldNotBeRemovedFinishesLater() async throws {
-        // 1. Session-file removal fails at Delete Account and across two failed launches in a row.
+        // 1. The session file cannot be removed, at Delete Account and in two launches in a row.
         do {
             let server1 = FakeServer()
             let dir1 = FileManager.default.temporaryDirectory.appending(path: "plain-f5-session-remove-\(UUID().uuidString)")
@@ -3063,7 +2900,6 @@ import UserNotifications
             try await phone1.engine.closeForTest()
             await phone1.probe.stop()
 
-            // Two failed launches in a row: debt stays, store open refuses, never Sign In Again.
             for launch in 1...2 {
                 let failed = await TestDevice.make(
                     transport: server1, baseURL: Self.base, secret: "x", secrets: secrets1,
@@ -3088,7 +2924,6 @@ import UserNotifications
                 await failed.probe.stop()
             }
 
-            // Next launch succeeds: removes stale session file and clears pending-delete debt.
             let recovered1 = await TestDevice.make(
                 transport: server1, baseURL: Self.base, secret: "x", secrets: secrets1,
                 directory: dir1, cloud: cloud1, keyWait: 0.1
@@ -3105,8 +2940,7 @@ import UserNotifications
             await recovered1.probe.stop()
         }
 
-        // 2. Database unlink failure independently of session-file removal: debt stays, store open
-        // and adoption of another account refuse while DB survives, and restart finishes cleanly.
+        // 2. The database cannot be removed.
         do {
             let server2 = FakeServer()
             let dir2 = FileManager.default.temporaryDirectory.appending(path: "plain-f5-store-remove-\(UUID().uuidString)")
@@ -3138,8 +2972,6 @@ import UserNotifications
             try await phone2.engine.closeForTest()
             await phone2.probe.stop()
 
-            // While the database still cannot be removed, opening the store and adopting another
-            // account both refuse rather than opening the deleted account's database.
             let blocked2 = await TestDevice.make(
                 transport: server2, baseURL: Self.base, secret: "x", secrets: secrets2,
                 directory: dir2, cloud: cloud2, keyWait: 0.1
@@ -3158,7 +2990,6 @@ import UserNotifications
             try await blocked2.engine.closeForTest()
             await blocked2.probe.stop()
 
-            // Restart with unlink working: finishes erase, deletes DB, and clears debt.
             let recovered2 = await TestDevice.make(
                 transport: server2, baseURL: Self.base, secret: "x", secrets: secrets2,
                 directory: dir2, cloud: cloud2, keyWait: 0.1
@@ -3177,10 +3008,8 @@ import UserNotifications
 
     // MARK: Review round 1 lifecycle and revocation fixes (C1, C3/A3, C4, C6/A5, A7)
 
-    /// C1 (F1/F5): a held Delete Account success released after stream-driven `account_deleted`
-    /// failed to unlink `messages.sqlite` must preserve `localErased = false` on the pending-delete
-    /// record, keep store open and another account's sign-in blocked while the DB survives, and
-    /// let the next start finish erasing the folder before another account adopts it.
+    /// The success is released after a stream-driven `account_deleted` failed to unlink
+    /// `messages.sqlite`: `localErased` must stay false until the next start erases the folder.
     @Test(.timeLimit(.minutes(2)))
     func aLateDeleteAccountSuccessNeverClearsAnIncompleteDatabaseErase() async throws {
         let phaseServer = FakeServer()
@@ -3215,7 +3044,6 @@ import UserNotifications
             try await eventually("A's deleteAccount answer held") {
                 await phaseServer.answersWaiting("/v1/account/delete") == 1
             }
-            // Stream reports `account_deleted` while removing `messages.sqlite` fails.
             await phone.engine.setStoreFileRemoveFails(true)
             await phaseServer.endStreams(with: "revoked")
             try await eventually("stream-driven deletion leaves localErased false") {
@@ -3234,8 +3062,6 @@ import UserNotifications
             throw error
         }
 
-        // Release the stale HTTP 200 answer from `deleteAccount()`: it must never overwrite
-        // `localErased = false` with `true` or drop the pending-delete record.
         await phaseServer.releaseAnswers("/v1/account/delete")
         try await within("late deleteAccount finishes without clearing localErased") {
             try await deleteA.value
@@ -3249,8 +3075,6 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: pendingDeletesFile.path))
         #expect(await phone.engine.accountState == .signedOut)
 
-        // While the old database remains unremoved, neither store open nor another account's
-        // sign-in may open A's surviving database.
         await #expect(throws: MessagesError.server(code: "keychain")) {
             _ = try await phone.engine.openStore()
         }
@@ -3263,7 +3087,6 @@ import UserNotifications
         try await phone.engine.closeForTest()
         await phone.probe.stop()
 
-        // Next start (with file removal working) finishes the erase, then B signs in cleanly.
         let restarted = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -3286,13 +3109,10 @@ import UserNotifications
         await restarted.probe.stop()
     }
 
-    /// C3 / A3 (hole 3): on an inactive engine with no stream, a drain bare 401 followed by HTTP
-    /// 503, HTTP 429 (with `retry_after_s`), or a malformed / missing-state / unknown-state 200
-    /// status body keeps the revocation obligation and retries `/v1/account/status` by itself with
-    /// backoff until a conclusive answer arrives.
+    /// A 503, a 429 with `retry_after_s`, or a malformed or unknown 200 keeps the revocation
+    /// obligation until a conclusive answer.
     @Test(.timeLimit(.minutes(2)))
     func aBare401FromADrainWithNoStreamRetriesOn503429AndMalformedStatus() async throws {
-        // 1. HTTP 503 then conclusive `device_removed`.
         do {
             let phaseServer = FakeServer()
             let sleeps = Sleeps()
@@ -3343,7 +3163,6 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // 2. HTTP 429 with `retry_after_s: 17` respects backoff, then conclusive `device_removed`.
         do {
             let phaseServer = FakeServer()
             let sleeps = Sleeps()
@@ -3387,8 +3206,6 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // 3. Malformed JSON body, empty object, and unknown state each keep retrying with growing
-        // backoff until a conclusive `device_removed` arrives.
         do {
             let phaseServer = FakeServer()
             let sleeps = Sleeps()
@@ -3413,7 +3230,6 @@ import UserNotifications
 
             let sendTask = Task { await phone.send("hello", in: ID16.random().uuidString) }
             do {
-                // Attempt 1: malformed JSON ("not json").
                 try await eventually("malformed status ask 1 held") {
                     await phaseServer.waitingCount("GET /v1/account/status") == 1
                 }
@@ -3433,7 +3249,6 @@ import UserNotifications
                         && sleep1 <= MessagesEngine.reconnectDelay(failures: 1, random: 1)
                 )
 
-                // Attempt 2: missing state (`{}`).
                 await phaseServer.answerStatus("{}")
                 await phaseServer.releaseNext("GET /v1/account/status")
                 try await eventually("self-retry 2 parked after missing state") {
@@ -3449,7 +3264,6 @@ import UserNotifications
                         && sleep2 <= MessagesEngine.reconnectDelay(failures: 2, random: 1)
                 )
 
-                // Attempt 3: unknown state (`{"state":"unknown"}`).
                 await phaseServer.answerStatus("{\"state\":\"unknown\"}")
                 await phaseServer.releaseNext("GET /v1/account/status")
                 try await eventually("self-retry 3 parked after unknown state") {
@@ -3465,7 +3279,6 @@ import UserNotifications
                         && sleep3 <= MessagesEngine.reconnectDelay(failures: 3, random: 1)
                 )
 
-                // Attempt 4: conclusive `device_removed` ends the session.
                 await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
                 await phaseServer.release("GET /v1/account/status")
                 try await eventually("session ends after conclusive status on attempt 4") {
@@ -3494,10 +3307,7 @@ import UserNotifications
         }
     }
 
-    /// C4 (hole 1): a scan-joined phone whose best-effort `POST /v1/queue/ack` is the first and
-    /// only request to receive `device_removed` immediately revokes its joined key, drops its join
-    /// checkpoint, and ends the session, so a subsequent same-account sign-in never reuses the
-    /// joined key.
+    /// The best-effort ack is the only request that hears `device_removed`.
     @Test(.timeLimit(.minutes(2)))
     func aJoinedPhoneReceivingDeviceRemovedOnQueueAckRevokesItsKey() async throws {
         let phaseServer = FakeServer()
@@ -3513,7 +3323,6 @@ import UserNotifications
         #expect(initialSession?.joinCheckpointVersion != nil)
         try await joined.engine.closeForTest()
 
-        // Peer queues one DM row to `joinedDevice` while `joined` has no stream running.
         let ben = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", cloud: InMemorySecretStore()
         )
@@ -3564,7 +3373,6 @@ import UserNotifications
         #expect(await joined.engine.holdsJoinedKey() == false)
         #expect(await joined.engine.ownAccountKey(account) == nil)
 
-        // Same-account sign-in must not enroll with or reuse the revoked joined key.
         let enrollsBefore = await phaseServer.exact("POST /v1/devices")
         try await within("same-account sign-in after ack revocation") {
             try await joined.engine.signInForDevelopment(name: "ana")
@@ -3585,9 +3393,8 @@ import UserNotifications
         await owner.probe.stop()
     }
 
-    /// C6 / A5: an ordinary account switch A -> B when `messages.sqlite` removal fails must abort
-    /// adoption, persist the folder-erase obligation across restart, block store open and B's
-    /// adoption while the failure holds, and let B adopt into a clean folder once removal works.
+    /// The switch aborts and the folder-erase obligation survives a restart; B adopts a clean
+    /// folder once removal works.
     @Test(.timeLimit(.minutes(2)))
     func anAccountSwitchWithFailedStoreRemovalNeverAdoptsIntoOldDatabase() async throws {
         let phaseServer = FakeServer()
@@ -3615,7 +3422,6 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: storeFile.path))
         try await phone.engine.closeForTest()
 
-        // Sign in as B -> switch confirmation pending for A.
         await #expect(throws: MessagesError.differentAccount) {
             try await phone.engine.signInForDevelopment(name: "ben")
         }
@@ -3623,7 +3429,6 @@ import UserNotifications
         let pendingSession = await phone.engine.session
         #expect(pendingSession?.accountID == accountA.uuidString)
 
-        // Confirm switch while `messages.sqlite` cannot be removed: adoption must abort.
         await phone.engine.setStoreFileRemoveFails(true)
         await #expect(throws: MessagesError.server(code: "keychain")) {
             try await phone.engine.confirmAccountSwitch()
@@ -3646,8 +3451,6 @@ import UserNotifications
         try await phone.engine.closeForTest()
         await phone.probe.stop()
 
-        // Across a restart with file removal still failing, the folder-erase obligation still
-        // blocks store open and B's adoption.
         let blocked = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -3669,7 +3472,6 @@ import UserNotifications
         try await blocked.engine.closeForTest()
         await blocked.probe.stop()
 
-        // Once the removal failure clears, B adopts into a freshly cleared folder with none of A's rows.
         let recovered = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -3699,9 +3501,8 @@ import UserNotifications
         await cora.probe.stop()
     }
 
-    /// C6 / A5 (defense in depth): even without a pending-folder-erase marker, `openStore` and
-    /// `enroll` independently reject a `messages.sqlite` whose `account` row belongs to another
-    /// account without upserting over it.
+    /// Even without a pending-folder-erase marker, `openStore` and `enroll` each reject a
+    /// `messages.sqlite` whose `account` row is another account's.
     @Test(.timeLimit(.minutes(2)))
     func openStoreAndEnrollmentRejectDatabaseBelongingToAnotherAccount() async throws {
         let phaseServer = FakeServer()
@@ -3725,9 +3526,8 @@ import UserNotifications
         await phoneA.engine.closeStore()
         await phoneA.probe.stop()
 
-        // Move A's store files aside while B signs in (ownerless store files without `session.json`
-        // are otherwise legitimately erased on adoption), then plant A's `messages.sqlite` beside
-        // B's unenrolled session with no `pending-folder-erase` marker to exercise defense in depth.
+        // A's store files are set aside while B signs in (adoption would erase them), then put back
+        // beside B's session with no marker.
         let savedStoreDir = FileManager.default.temporaryDirectory.appending(path: "plain-c6-saved-store-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: savedStoreDir) }
         try FileManager.default.createDirectory(at: savedStoreDir, withIntermediateDirectories: true)
@@ -3759,7 +3559,6 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: directory.appending(path: "messages.sqlite").path))
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "pending-folder-erase").path))
 
-        // Both explicit and implicit `openStore` reject A's database.
         await #expect(throws: MessagesError.server(code: "store_account_mismatch")) {
             _ = try await phoneB.engine.openStore(expectedAccount: accountB)
         }
@@ -3767,7 +3566,7 @@ import UserNotifications
             _ = try await phoneB.engine.openStore()
         }
 
-        // Setting handle triggers enrollment, which must refuse A's database rather than upserting over it.
+        // Setting the handle triggers enrollment.
         try await within("ben sets handle against foreign store") {
             try await phoneB.engine.setHandle("ben")
         }
@@ -3788,7 +3587,6 @@ import UserNotifications
         await phoneB.probe.stop()
         await cora.probe.stop()
 
-        // Directly inspect `messages.sqlite`: A's account row and conversation are untouched.
         let inspect = try MessagesStore.open(directory: directory)
         defer { inspect.close() }
         #expect(try inspect.storedAccountID() == accountA.uuidString)
@@ -3796,12 +3594,10 @@ import UserNotifications
         #expect(conversations == 1)
     }
 
-    /// A7: a sign-in answer for A held while the user signs out is stale when released: A is not
-    /// adopted, local state stays signed out, and the orphaned server token is signed out (or kept
-    /// as a pending sign-out when the server is unreachable).
+    /// The orphaned server token is signed out, or kept as a pending sign-out when the server is
+    /// unreachable.
     @Test(.timeLimit(.minutes(2)))
     func aHeldSignInAnswerReleasedAfterSignOutIsNotAdopted() async throws {
-        // 1. Server reachable: stale sign-in returns without effect and signs out the orphan token.
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-a7-stale-signin-\(UUID().uuidString)")
@@ -3854,8 +3650,6 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // 2. Server unreachable during orphan sign-out: the orphan token is kept pending and signed
-        // out on the next retry pass.
         do {
             let phaseServer = FakeServer()
             let secrets = InMemorySecretStore()
@@ -3906,9 +3700,7 @@ import UserNotifications
         }
     }
 
-    /// A7: a switch confirmation for B waiting to enter the lifecycle gate while an intervening
-    /// account C is adopted must validate its originating session key inside the gate, leave C's
-    /// session, store, files, and keys untouched, and sign out B's orphaned server token.
+    /// It validates its originating session key inside the gate, and signs out B's orphaned token.
     @Test(.timeLimit(.minutes(2)))
     func aSwitchConfirmationWaitingForTheGateNeverErasesAnInterveningAccount() async throws {
         let phaseServer = FakeServer()
@@ -3925,13 +3717,12 @@ import UserNotifications
         let accountA = try #require(ID16(uuidString: await phone.accountID))
         try await phone.engine.closeForTest()
 
-        // Initiate switch A -> B, binding `pendingSwitch` to A's `SessionKey`.
         await #expect(throws: MessagesError.differentAccount) {
             try await phone.engine.signInForDevelopment(name: "ben")
         }
         #expect(await phone.engine.pendingSwitch != nil)
 
-        // Hold the lifecycle gate so `confirmAccountSwitch()` for B queues at the gate.
+        // B's confirmation then queues at the gate.
         let acquired = await phone.engine.enterLifecycleGate()
         try #require(acquired)
         var gateHeld = true
@@ -3950,7 +3741,6 @@ import UserNotifications
                 await phone.engine.lifecycleGateWaiters.count == 1
             }
 
-            // Adopt intervening account C while holding the gate re-entrantly.
             try await LifecycleGateContext.$heldEngines.withValue([gateID]) {
                 await #expect(throws: MessagesError.differentAccount) {
                     try await phone.engine.signInForDevelopment(name: "cora")
@@ -3980,8 +3770,6 @@ import UserNotifications
             throw error
         }
 
-        // Release the gate: B's queued confirmation must see the superseded session key, return
-        // without erasing C, and sign out B's orphaned server token.
         gateHeld = false
         await phone.engine.leaveLifecycleGate()
         try await within("stale switch confirmation returns without effect") {
@@ -4007,7 +3795,7 @@ import UserNotifications
 
     // MARK: Review round 2 lifecycle and revocation fixes (C4/A2, C2/A4, C5, A5)
 
-    /// Pause gate for controlling when a revocation retry sleep wakes up in tests.
+    /// Controls when a revocation retry's sleep wakes up.
     private actor SleepGate {
         private var waiting = false
         private var released = false
@@ -4055,7 +3843,6 @@ import UserNotifications
         }
     }
 
-    /// Thread-safe counter for recording Keychain delete attempts in tests.
     private final class AttemptCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
@@ -4071,11 +3858,9 @@ import UserNotifications
         }
     }
 
-    /// C4 / A2: two `confirmAccountSwitch()` calls (and a racing `cancelAccountSwitch()`) with the
-    /// same pending switch while the lifecycle gate is held must claim the pending switch exactly
-    /// once: B is adopted once, B's token is never signed out or persisted as a pending sign-out
-    /// (even if `disposeOrphanedSignInToken` is invoked directly on B's live token online or offline),
-    /// and restarting keeps B ready. A racing cancel that wins never lets confirm adopt the cancelled switch.
+    /// Two confirmations and a racing cancel claim the pending switch exactly once: B is adopted
+    /// once and its token is never signed out. A cancel that wins never lets confirm adopt the
+    /// cancelled switch.
     @Test(.timeLimit(.minutes(2)))
     func duplicateSwitchConfirmationsBehindHeldGateAdoptOnceAndKeepB() async throws {
         let phaseServer = FakeServer()
@@ -4092,7 +3877,6 @@ import UserNotifications
         let accountA = try #require(ID16(uuidString: await phone.accountID))
         try await phone.engine.closeForTest()
 
-        // Initiate switch A -> B so `pendingSwitch` holds B's token.
         await #expect(throws: MessagesError.differentAccount) {
             try await phone.engine.signInForDevelopment(name: "ben")
         }
@@ -4101,8 +3885,8 @@ import UserNotifications
         let tokenBRaw = try #require(Base64URL.decode(tokenB))
         let tokenBID = try #require(AccountLifecycle.tokenID(of: tokenBRaw))
 
-        // Hold the lifecycle gate, let the first confirmation claim `pendingSwitch` and park at
-        // the gate, then launch a duplicate confirmation and a racing cancel before releasing it.
+        // The first confirmation claims `pendingSwitch` and parks at the gate; a duplicate and a
+        // cancel follow.
         let acquired = await phone.engine.enterLifecycleGate()
         try #require(acquired)
         var gateHeld = true
@@ -4160,7 +3944,7 @@ import UserNotifications
         let pendingAfterConfirm = try await phone.engine.readPendingSignOutIDs()
         #expect(pendingAfterConfirm.isEmpty)
 
-        // Independently verify `disposeOrphanedSignInToken` refuses B's live token both online and offline.
+        // `disposeOrphanedSignInToken` refuses the live session's token, online and offline.
         try await within("online orphan disposal refuses current session token") {
             await phone.engine.disposeOrphanedSignInToken(raw: tokenBRaw, id: tokenBID, encoded: tokenB)
         }
@@ -4178,7 +3962,6 @@ import UserNotifications
         try await phone.engine.closeForTest()
         await phone.probe.stop()
 
-        // Restart on the same folder and Keychain: B stays signed in and ready (never treated as interrupted Sign Out).
         let restarted = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -4201,7 +3984,7 @@ import UserNotifications
         let restartedPending = try await restarted.engine.readPendingSignOutIDs()
         #expect(restartedPending.isEmpty)
 
-        // Cancel winning the race against confirm keeps B and disposes C's token once.
+        // A cancel that wins the race keeps B and disposes C's token once.
         try await restarted.engine.closeForTest()
         await #expect(throws: MessagesError.differentAccount) {
             try await restarted.engine.signInForDevelopment(name: "cora")
@@ -4237,9 +4020,8 @@ import UserNotifications
         await restarted.probe.stop()
     }
 
-    /// C2 / A4 (hole 3): an HTTP 200 arriving from an older stream connect that started BEFORE a
-    /// newer drain's bare 401 (whose status call answered 503) must not clear the newer obligation
-    /// or cancel its session-owned retry; the retry still runs and resolves the session.
+    /// A 200 from a stream connect that started before a newer drain's bare 401 must not clear that
+    /// obligation or cancel its retry.
     @Test(.timeLimit(.minutes(2)))
     func aHeldOldStreamConnect200NeverCancelsANewerDrainRevocationRetry() async throws {
         let phaseServer = FakeServer()
@@ -4258,13 +4040,12 @@ import UserNotifications
         try await phone.signUp(name: "ana", handle: "ana")
         let deviceID = try #require(await phone.engine.own?.device)
 
-        // Hold an older stream connect before any bare 401 occurs (captures revocationSeq == 0).
+        // Held from before any bare 401 (`revocationSeq == 0`).
         _ = try await holdNextStreamConnect(phone, on: phaseServer)
         #expect(await phone.engine.revocationSeq == 0)
 
         let statusBefore = await phaseServer.exact("GET /v1/account/status")
         do {
-            // A newer drain receives a bare 401 and its status ask answers 503, scheduling seq 1's retry.
             await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
             await phaseServer.refuse("GET /v1/account/status", times: 1, status: 503, code: "unavailable")
             let drained = try await within("newer drain meets bare 401 and 503 status") {
@@ -4278,7 +4059,6 @@ import UserNotifications
             #expect(await phone.engine.revocationSeq == 1)
             #expect(await phone.engine.revocationState == .owed(seq: 1, failures: 1, .bare401))
 
-            // Release the older stream connect: its HTTP 200 predates seq 1 and must NOT clear seq 1.
             let connectsBefore = await phaseServer.streamConnects
             await phaseServer.release("GET /v1/events")
             try await eventually("old stream connect delivered 200") {
@@ -4289,7 +4069,7 @@ import UserNotifications
             #expect(await phone.engine.revocationState == .owed(seq: 1, failures: 1, .bare401))
             #expect(await retryGate.wasCancelled == false)
 
-            // Stop the stream so ONLY the surviving revocation retry can resolve the session.
+            // With no stream, only the surviving retry can resolve the session.
             try await phone.engine.closeForTest()
             #expect(await phone.engine.active == false)
             #expect(await phone.engine.streamTask == nil)
@@ -4318,10 +4098,8 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// C2 / A4 (hole 3, overlapping interleaving): retry in flight for seq 1, stream 200 clears
-    /// seq 1, stream stops, new drain receives bare 401 (creating seq 2), then the old seq 1 task
-    /// finishes with HTTP 503. The newer obligation is never cleared or swallowed as
-    /// `.supersededActive`, and the session asks `/v1/account/status` again by itself.
+    /// A stream 200 clears seq 1 while its retry is in flight, then a new drain creates seq 2. The
+    /// old retry's 503 must not swallow seq 2 as `.supersededActive`.
     @Test(.timeLimit(.minutes(2)))
     func anOverlappingRevocationRetrySupersededByStream200NeverSwallowsANewerDrainBare401() async throws {
         let phaseServer = FakeServer()
@@ -4340,7 +4118,6 @@ import UserNotifications
         let deviceID = try #require(await phone.engine.own?.device)
         try await phone.engine.closeForTest()
 
-        // 1. Bare 401 #1 fails status with 503; its retry (seq 1) starts and is held in flight.
         await phaseServer.hold("GET /v1/account/status")
         await phaseServer.refuse("GET /v1/account/status", times: 1, status: 503, code: "unavailable")
         await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
@@ -4359,7 +4136,6 @@ import UserNotifications
                 return waiting && count && state
             }
 
-            // 2. Stream connects with HTTP 200 (after seq 1), clearing seq 1 while the old retry stays in flight.
             let connectsBefore = await phaseServer.streamConnects
             await phone.engine.setActive(true)
             try await eventually("stream 200 cleared seq 1") {
@@ -4370,12 +4146,10 @@ import UserNotifications
             }
             #expect(await phaseServer.waitingCount("GET /v1/account/status") == 1)
 
-            // 3. App backgrounds and stops the stream.
             try await phone.engine.closeForTest()
             #expect(await phone.engine.active == false)
             #expect(await phone.engine.streamTask == nil)
 
-            // 4. New standalone drain gets bare 401 -> establishes seq 2 while the old seq 1 task is still in flight.
             await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
             let secondDrain = Task { await phone.engine.drainQueue() }
             try await eventually("new drain bare 401 registered seq 2") {
@@ -4384,7 +4158,6 @@ import UserNotifications
                 return seq && state
             }
 
-            // 5. Old seq 1 task receives HTTP 503; the session must schedule seq 2's retry and ask again by itself.
             await phaseServer.refuse("GET /v1/account/status", times: 1, status: 503, code: "unavailable")
             await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
             await phaseServer.release("GET /v1/account/status")
@@ -4413,10 +4186,9 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// A same-account successor's prekeys once its upkeep has run. The upkeep the sign-in starts
-    /// deletes the first session's private prekeys (orphans now) and tops up; under load it
-    /// finished after an earlier read, so later checks saw a set the engine had rightly changed.
-    /// Read after one full upkeep, the set is the successor's own.
+    /// The upkeep that a sign-in starts deletes the first session's private prekeys and tops up.
+    /// Read after one full upkeep, the set is the successor's own; an earlier read can see a set
+    /// that still changes.
     static func settledPrekeys(_ phone: TestDevice, _ secrets: InMemorySecretStore) async throws -> Set<ID16> {
         try await eventually("the successor's prekey upkeep is idle") { await phone.engine.prekeyUpkeep == false }
         await phone.engine.maintainPrekeys()
@@ -4424,15 +4196,11 @@ import UserNotifications
         return try Set(secrets.prekeyIDs())
     }
 
-    /// C5 (F1): a stale Delete Account answer for the SAME account whose initiating session was
-    /// replaced by a same-account re-sign-in records account-only debt with `localErased = true`
-    /// (with no prior incomplete record). Across activation and a restart, the successor's
-    /// session, store, files, and device keys stay intact, account-scoped cleanup runs once, and
-    /// the successor never enters Sign In Again or signed-out state.
+    /// The answer records account-only debt with `localErased = true`: account-scoped cleanup runs
+    /// once, and the newer session keeps its store, files and device keys.
     @Test(.timeLimit(.minutes(2)))
     func aStaleDeleteAccountAnswerAfterSameAccountSignInPreservesTheSuccessor() async throws {
-        // 1. Keychain writable: account-scoped cleanup completes once on release; activation and
-        // restart preserve the successor's session, store, files, and keys without re-running cleanup.
+        // 1. The Keychain is writable.
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c5-same-acct-once-\(UUID().uuidString)")
@@ -4481,11 +4249,7 @@ import UserNotifications
                 #expect(token2 != token1)
                 token2Raw = try #require(try secrets.read(.session))
                 deviceKey2 = try #require(try secrets.deviceKey()?.publicKey)
-                // The successor's prekeys once its upkeep has run: the upkeep the sign-in starts
-                // deletes the first session's private prekeys (orphans now) and tops up, and
-                // under load it finished after this read, so the checks below saw a set the
-                // engine had rightly changed. Taken after one full upkeep, the set is the
-                // successor's own; the stale delete must leave exactly it.
+                // The stale delete must leave exactly this set.
                 prekeys2 = try await Self.settledPrekeys(phone, secrets)
                 #expect(!prekeys2.isEmpty)
                 #expect(await phone.engine.deletingAccount == false)
@@ -4531,7 +4295,6 @@ import UserNotifications
             #expect(try secrets.deviceKey()?.publicKey == deviceKey2)
             #expect(try Set(secrets.prekeyIDs()) == prekeys2)
 
-            // Activation preserves the successor and does not re-run account-scoped cleanup.
             await phone.engine.setActive(false)
             await phone.engine.setActive(true)
             try await eventually("activation keeps same-account successor connected") {
@@ -4547,7 +4310,6 @@ import UserNotifications
             try await phone.engine.closeForTest()
             await phone.probe.stop()
 
-            // Restart preserves session, store, files, and device keys; cleanup still ran once.
             let restarted = await TestDevice.make(
                 transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
                 directory: directory, cloud: cloud, keyWait: 0.1
@@ -4582,8 +4344,8 @@ import UserNotifications
             await restarted.probe.stop()
         }
 
-        // 2. Keychain initially refuses account-key deletion: persisted `(accountOnly, localErased: true,
-        // secretsDeleted: false)` keeps the successor ready across restart, then finishes once on activation.
+        // 2. The Keychain refuses the account-key deletion at first: the debt survives a restart
+        // and finishes once on activation.
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c5-same-acct-debt-\(UUID().uuidString)")
@@ -4670,7 +4432,6 @@ import UserNotifications
             try await phone.engine.closeForTest()
             await phone.probe.stop()
 
-            // Restart while account-only debt is still persisted: successor stays ready and never erases.
             let restarted = await TestDevice.make(
                 transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
                 directory: directory, cloud: cloud, keyWait: 0.1
@@ -4688,7 +4449,6 @@ import UserNotifications
                     == AccountLifecycle.PendingDelete(scope: .accountOnly, localErased: true, secretsDeleted: false)
             )
 
-            // Allow Keychain delete and activate: account-scoped cleanup completes once and successor stays ready.
             allowKeyDelete.set()
             await restarted.engine.setActive(true)
             try await eventually("debt phase: activation finishes account-scoped cleanup") {
@@ -4716,9 +4476,8 @@ import UserNotifications
         }
     }
 
-    /// A5: switching A -> B when removing `profile-photo.jpg` fails must abort adoption, keep the
-    /// folder-erase obligation across restart, never expose A's photo to B, and let B adopt into a
-    /// clean folder once removal succeeds.
+    /// The switch aborts and the folder-erase obligation survives a restart; B adopts a clean
+    /// folder once removal works.
     @Test(.timeLimit(.minutes(2)))
     func anAccountSwitchWithFailedProfilePhotoRemovalNeverShowsOldPhotoToNextAccount() async throws {
         let phaseServer = FakeServer()
@@ -4745,7 +4504,6 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
         try await phone.engine.closeForTest()
 
-        // Sign in as B -> switch confirmation pending for A.
         await #expect(throws: MessagesError.differentAccount) {
             try await phone.engine.signInForDevelopment(name: "ben")
         }
@@ -4753,7 +4511,6 @@ import UserNotifications
         let pendingSession = await phone.engine.session
         #expect(pendingSession?.accountID == accountA.uuidString)
 
-        // Confirm switch while `profile-photo.jpg` removal fails: adoption must abort and never show A's photo.
         await phone.engine.setProfilePhotoRemoveFails(true)
         await #expect(throws: MessagesError.server(code: "keychain")) {
             try await phone.engine.confirmAccountSwitch()
@@ -4777,7 +4534,6 @@ import UserNotifications
         try await phone.engine.closeForTest()
         await phone.probe.stop()
 
-        // Across a restart while profile-photo removal still fails, adoption remains blocked and A's photo is never shown.
         let blocked = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -4800,7 +4556,6 @@ import UserNotifications
         try await blocked.engine.closeForTest()
         await blocked.probe.stop()
 
-        // Once the removal failure clears, B adopts into a clean folder and never shows A's photo.
         let recovered = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -4824,9 +4579,7 @@ import UserNotifications
         await recovered.probe.stop()
     }
 
-    /// After a failed account switch, the next person on the phone must not see the previous
-    /// account's profile photo on `MessagesService`, even before the cleared-profile stream event
-    /// lands. Holding `.profile` events keeps the check from depending on how fast the stream delivers.
+    /// Holding `.profile` events keeps the check from depending on how fast the stream delivers.
     @MainActor @Test(.timeLimit(.minutes(2)))
     func aFailedAccountSwitchClearsTheOldPhotoBeforeTheStreamEventLands() async throws {
         let phaseServer = FakeServer()
@@ -4878,13 +4631,11 @@ import UserNotifications
 
     // MARK: Review round 3 lifecycle and revocation fixes (C1, C4/A4, A3, C6/A5)
 
-    /// C1 (hole 3): an older `active` status answer (from either an initial ask or a retry) for
-    /// seq 1 while a newer obligation (seq 2) waits must NOT trigger the bare-401 fallback to end
-    /// the session; the older caller does nothing and seq 2 performs its own ask and applies its
-    /// own answer (e.g. `device_removed`).
+    /// While a newer obligation (seq 2) waits, seq 1's `active` answer must not trigger the
+    /// bare-401 fallback; seq 2 asks and applies its own answer.
     @Test(.timeLimit(.minutes(2)))
     func anOlderActiveStatusAnswerNeverEndsSessionUnderneathANewerObligation() async throws {
-        // 1. Initial status ask for seq 1 returns `active` while seq 2 waits -> seq 2 asks and applies `device_removed`.
+        // 1. The first ask of seq 1.
         do {
             let phaseServer = FakeServer()
             let phone = await TestDevice.make(
@@ -4947,7 +4698,7 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // 2. Retry for seq 1 returns `active` while seq 2 waits -> seq 1 retry does nothing and seq 2 applies `device_removed`.
+        // 2. The retry of seq 1.
         do {
             let phaseServer = FakeServer()
             let retryGate = SleepGate()
@@ -5026,9 +4777,8 @@ import UserNotifications
         }
     }
 
-    /// C4 / A4 (cross-account): an ownerless `profile-photo.jpg` surviving with no `session.json`
-    /// and no `pending-folder-erase` marker is treated at boot and adoption as an owed folder erase
-    /// that blocks store open and adoption until verified cleared, so B never shows A's photo.
+    /// The photo survives with no `session.json` and no marker: it counts as an owed folder erase
+    /// that blocks store open and adoption.
     @Test(.timeLimit(.minutes(2)))
     func ownerlessProfilePhotoWithoutSessionFileIsClearedBeforeNextAccountAdopts() async throws {
         let phaseServer = FakeServer()
@@ -5055,8 +4805,6 @@ import UserNotifications
         try await phone.engine.closeForTest()
         await phone.probe.stop()
 
-        // Leave ONLY `profile-photo.jpg` on disk: no `session.json`, no store files, no markers,
-        // and no `.session` Keychain item.
         for name in ["session.json", "pending-folder-erase", "pending-deletes.json"] + MessagesEngine.storeFileNames {
             try? FileManager.default.removeItem(at: directory.appending(path: name))
         }
@@ -5065,8 +4813,7 @@ import UserNotifications
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "pending-folder-erase").path))
         #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
 
-        // 1. While removing the surviving photo fails, boot treats it as an owed folder erase and
-        // blocks store open and B's adoption without ever loading A's photo.
+        // 1. Removing the photo fails.
         let blocked = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -5088,13 +4835,11 @@ import UserNotifications
         try await blocked.engine.closeForTest()
         await blocked.probe.stop()
 
-        // Remove the marker written by the failed erase above so the next test exercises direct
-        // boot/adoption with STILL no marker and ONLY `profile-photo.jpg` surviving.
+        // The failed erase above wrote a marker; the next case must run without one.
         try? FileManager.default.removeItem(at: directory.appending(path: "pending-folder-erase"))
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "pending-folder-erase").path))
 
-        // 2. Direct adoption after boot (without calling `checkEndedAccount()` first) verifies
-        // clearance of the ownerless photo before writing B's session; B never shows A's photo.
+        // 2. Adoption right after boot, without `checkEndedAccount()` first.
         let directAdopt = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -5121,12 +4866,11 @@ import UserNotifications
         await directAdopt.probe.stop()
     }
 
-    /// C4 / A4: failing to write `pending-folder-erase` durably during Sign Out aborts the `.erase`
-    /// step before touching ownership evidence (keeping the session, store, and photo intact) per
-    /// the planner's failure policy, and prevents an account switch until marker persistence succeeds.
+    /// `.erase` aborts before it touches the session, store or photo, and a switch waits until the
+    /// marker can be written.
     @Test(.timeLimit(.minutes(2)))
     func signOutWithFailedFolderEraseMarkerWriteKeepsSessionAndBlocksSwitch() async throws {
-        // 1. Live Sign Out: `.keepPending` commits, `.erase` fails on marker write and keeps the session.
+        // 1. A live Sign Out: `.keepPending` commits, `.erase` fails.
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-signout-marker-live-\(UUID().uuidString)")
@@ -5159,7 +4903,6 @@ import UserNotifications
             try await within("sign out with failing folder-erase marker write") {
                 try await phone.engine.signOut()
             }
-            // `.erase` aborted before removing any ownership evidence: A's session and files stay.
             let afterFailedSignOutSession = await phone.engine.session
             #expect(afterFailedSignOutSession?.accountID == accountA.uuidString)
             #expect(await phone.engine.token == tokenA)
@@ -5170,7 +4913,6 @@ import UserNotifications
             let pendingWhileMarkerFailed = try await phone.engine.readPendingSignOutIDs()
             #expect(pendingWhileMarkerFailed.contains(tokenAID))
 
-            // Switching to B while marker writes still fail aborts at `.erase` and never exposes A's photo.
             await #expect(throws: MessagesError.differentAccount) {
                 try await phone.engine.signInForDevelopment(name: "ben")
             }
@@ -5182,8 +4924,6 @@ import UserNotifications
             #expect(FileManager.default.fileExists(atPath: sessionFile.path))
             await phone.engine.cancelAccountSwitch()
 
-            // Once marker writes recover, `.start` finishes the interrupted Sign Out cleanly and B
-            // signs up with no surviving photo from A.
             await phone.engine.setPendingFolderEraseWriteFails(false)
             try await within("start finishes interrupted sign-out after marker writes recover") {
                 await phone.engine.checkEndedAccount()
@@ -5216,7 +4956,7 @@ import UserNotifications
             await ben.probe.stop()
         }
 
-        // 2. Invalid Sign Out (`.abort` policy on `.erase`): marker write failure throws and keeps session.
+        // 2. A Sign Out of an invalid session, whose `.erase` has the `.abort` policy.
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-signout-marker-invalid-\(UUID().uuidString)")
@@ -5251,10 +4991,8 @@ import UserNotifications
         }
     }
 
-    /// A3 (F1): a transient read failure of `pending-folder-erase` while a stale Delete Account
-    /// answer arrives for a same-account successor must NOT create `localErased = false` debt,
-    /// must read the marker only once (shared between planner and executor), and must never erase
-    /// the successor after the read failure clears.
+    /// The marker is read once, shared between planner and executor, and a failed read never makes
+    /// `localErased = false` debt.
     @Test(.timeLimit(.minutes(2)))
     func aTransientFolderEraseMarkerReadFailureDuringStaleDeleteNeverErasesSameAccountSuccessor() async throws {
         let phaseServer = FakeServer()
@@ -5301,7 +5039,7 @@ import UserNotifications
             deviceKey2 = try #require(try secrets.deviceKey()?.publicKey)
             prekeys2 = try await Self.settledPrekeys(phone, secrets)
 
-            // Pause Keychain account-key deletion so the recorded PendingDelete stays on disk for inspection.
+            // So the recorded PendingDelete stays on disk for inspection.
             let gateDelete: @Sendable (SecretItem) -> Bool = { item in
                 switch item {
                 case .accountKey(let id) where id == accountA,
@@ -5328,8 +5066,6 @@ import UserNotifications
             try await deleteA.value
         }
 
-        // Planner and executor must share ONE single read of `pending-folder-erase` and never
-        // manufacture `localErased = false` debt against the successor.
         #expect(await phone.engine.pendingFolderEraseReads - readsBeforeStaleAnswer == 1)
         #expect(
             try await phone.engine.readPendingDeletes()[accountA]
@@ -5338,7 +5074,6 @@ import UserNotifications
         #expect(await phone.engine.accountState.isReady)
         #expect(await phone.probe.account.isReady)
 
-        // Transient marker read failure clears: recovery, activation, and restart never erase successor.
         await phone.engine.setPendingFolderEraseReadFails(false)
         #expect(await phone.engine.hasPendingFolderErase() == false)
         await phone.engine.checkEndedAccount()
@@ -5388,14 +5123,11 @@ import UserNotifications
         await restarted.probe.stop()
     }
 
-    /// C6 / A5 (hole 1): releasing a held 401 (or other authenticated refusal) on a stream connect
-    /// AFTER backgrounding cancelled the stream task (while leaving the account session live) must
-    /// still handle the refusal for the originating session: revoking the joined key on 401 and
-    /// consuming the refusal body cancellation-independently for `handleSessionError`.
+    /// Backgrounding cancelled the stream task but left the session live: the refusal still counts,
+    /// and its body is read despite the cancellation.
     @Test(.timeLimit(.minutes(2)))
     func aHeldStream401ReleasedAfterBackgroundCancellationStillRevokesJoinedKey() async throws {
-        // 1. Held bare 401 on a scan-joined phone released after `setActive(false)` revokes the
-        // joined key so a subsequent same-account sign-in can never reuse it.
+        // 1. A bare 401 on a scan-joined phone.
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c6-cancelled-401-\(UUID().uuidString)")
@@ -5413,12 +5145,10 @@ import UserNotifications
 
             do {
                 await phaseServer.endSessions(of: [joinedDevice], except: nil, reason: "device_removed")
-                // Backgrounding cancels `oldStream` while leaving the account session live.
                 await joined.engine.setActive(false)
                 #expect(await joined.engine.streamTask == nil)
                 #expect(await joined.engine.token != nil)
 
-                // Release the held 401 connect into the already-cancelled stream task.
                 await phaseServer.release("GET /v1/events")
                 try await awaitTask("cancelled stream handles already-received 401", oldStream)
             } catch {
@@ -5439,7 +5169,6 @@ import UserNotifications
             #expect(await joined.engine.holdsJoinedKey() == false)
             #expect(await joined.engine.ownAccountKey(account) == nil)
 
-            // Same-account sign-in afterwards must not enroll using the revoked joined key.
             try await within("same-account sign-in after cancelled-stream 401 asks for key") {
                 try await joined.engine.signInForDevelopment(name: "ana")
             }
@@ -5454,8 +5183,7 @@ import UserNotifications
             await owner.probe.stop()
         }
 
-        // 2. Held non-200 refusal (`403 account_banned`) released after `setActive(false)` consumes
-        // its JSON error body cancellation-independently and applies `handleSessionError`.
+        // 2. `403 account_banned`, whose JSON body must still be read.
         do {
             let phaseServer = FakeServer()
             let phone = await TestDevice.make(
@@ -5496,14 +5224,9 @@ import UserNotifications
 
     // MARK: Pinned regression tests for review rounds 1-3 remaining subcases (R1-C4, R2-C2, R2-C4/A2)
 
-    /// R1-C4 (hole 1, remaining best-effort sites): a scan-joined phone whose best-effort
-    /// `POST /v1/conversations/{id}/visible`, `PUT /v1/devices/me/joins`, or
-    /// `GET /v1/account/joins/live` is the first and only request to receive `device_removed`
-    /// immediately revokes its joined key, drops its join checkpoint, and ends the session, so a
-    /// subsequent same-account sign-in never reuses the joined key.
+    /// Each best-effort request in turn is the only one that hears `device_removed`.
     @Test(.timeLimit(.minutes(2)))
     func aJoinedPhoneReceivingDeviceRemovedOnVisibilityAndJoinBestEffortRevokesItsKey() async throws {
-        // 1. `POST /v1/conversations/{id}/visible` (`sendVisible`).
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-visible-revoked-\(UUID().uuidString)")
@@ -5553,8 +5276,7 @@ import UserNotifications
                 try await eventually("visible request held") {
                     await phaseServer.waitingCount(visiblePath) == 1
                 }
-                // End session without emitting `revoked` on the open stream so ONLY `sendVisible`
-                // receives `device_removed`.
+                // No `revoked` on the open stream, so only `sendVisible` hears it.
                 await phaseServer.endSessionsSilently(of: [joinedDevice], reason: "device_removed")
                 await phaseServer.release(visiblePath)
                 try await eventually("visible device_removed ends session") {
@@ -5601,7 +5323,6 @@ import UserNotifications
             await owner.probe.stop()
         }
 
-        // 2. `PUT /v1/devices/me/joins` (`reportJoinCapable`).
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-join-capable-revoked-\(UUID().uuidString)")
@@ -5615,7 +5336,7 @@ import UserNotifications
             try await joined.engine.closeForTest()
             await joined.probe.stop()
 
-            // Cold boot without activation: `reportedCapable == false` and no loops are running.
+            // Not activated: `reportedCapable == false` and no loops run.
             let restarted = await TestDevice.make(
                 transport: phaseServer, baseURL: Self.base, secret: "x", secrets: sharedSecrets,
                 directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
@@ -5664,7 +5385,6 @@ import UserNotifications
             await owner.probe.stop()
         }
 
-        // 3. `GET /v1/account/joins/live` (`refreshLiveJoins`).
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-c4-live-joins-revoked-\(UUID().uuidString)")
@@ -5717,9 +5437,7 @@ import UserNotifications
         }
     }
 
-    /// R2-C2 (cancelled stream run subcase): a stream connect that began AFTER seq 1 already
-    /// existed (so `connectRevocationSeq == 1`) but was cancelled by backgrounding before its
-    /// transport returned HTTP 200 must NOT clear seq 1 or cancel the session's revocation retry.
+    /// The connect began after seq 1 existed, but was cancelled by backgrounding before its 200.
     @Test(.timeLimit(.minutes(2)))
     func aCancelledStreamConnectReturning200NeverClearsAnExistingRevocationRetry() async throws {
         let phaseServer = FakeServer()
@@ -5745,7 +5463,6 @@ import UserNotifications
         let cancelledStream: Task<Void, Never>
 
         do {
-            // 1. Drain bare 401 + 503 status establishes seq 1 and parks its retry on `retryGate`.
             await phaseServer.refuse("GET /v1/queue", times: 1, status: 401, code: "session_invalid")
             await phaseServer.refuse("GET /v1/account/status", times: 1, status: 503, code: "unavailable")
             let drained = try await within("drain meets bare 401 and 503 status") {
@@ -5758,8 +5475,6 @@ import UserNotifications
             #expect(await phone.engine.revocationSeq == 1)
             #expect(await phone.engine.revocationState == .owed(seq: 1, failures: 1, .bare401))
 
-            // 2. Start a stream connect AFTER seq 1 exists (`connectRevocationSeq == 1`), hold it
-            // before HTTP 200, then cancel it via `setActive(false)` before releasing HTTP 200.
             await phaseServer.hold("GET /v1/events")
             await phone.engine.setActive(true)
             try await eventually("stream connect held with seq 1 already established") {
@@ -5780,14 +5495,12 @@ import UserNotifications
             throw error
         }
 
-        // The transport delivered HTTP 200 to the cancelled stream, yet seq 1 and its retry survive.
         #expect(await phaseServer.streamConnects > connectsBefore)
         #expect(await phone.probe.connection == .offline)
         #expect(await phone.engine.revocationSeq == 1)
         #expect(await phone.engine.revocationState == .owed(seq: 1, failures: 1, .bare401))
         #expect(await retryGate.wasCancelled == false)
 
-        // Release the surviving retry against a removed session: it resolves `.removed` by itself.
         await phaseServer.endSessions(of: [deviceID], except: nil, reason: "device_removed")
         await retryGate.release()
         try await eventually("surviving revocation retry ends session") {
@@ -5805,10 +5518,8 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// R2-C4 / R2-A2 (failed-confirmation catch branch): if `confirmAccountSwitch()` fails after a
-    /// racing `cancelAccountSwitch()` marked the claimed switch cancelled, it must dispose the
-    /// orphaned sign-in token and NOT restore `pendingSwitch`; without a racing cancel, a failed
-    /// confirmation restores `pendingSwitch` without signing out the token so the person can retry.
+    /// Without a racing cancel, a failed confirmation restores `pendingSwitch` and keeps the token,
+    /// so the person can retry.
     @Test(.timeLimit(.minutes(2)))
     func aFailedSwitchConfirmationAfterRacingCancelDisposesTokenAndDoesNotRestorePendingSwitch() async throws {
         let phaseServer = FakeServer()
@@ -5826,8 +5537,8 @@ import UserNotifications
         let tokenA = try #require(await phone.engine.token)
         try await phone.engine.closeForTest()
 
-        // 1. Racing cancel while confirmation is waiting behind the gate, then adoption fails on
-        // durable folder-erase marker write: B's token is signed out and `pendingSwitch` stays nil.
+        // 1. A cancel while the confirmation waits behind the gate; adoption then fails on the
+        // marker write.
         await #expect(throws: MessagesError.differentAccount) {
             try await phone.engine.signInForDevelopment(name: "ben")
         }
@@ -5881,7 +5592,6 @@ import UserNotifications
         #expect(await phone.engine.token == tokenA)
         #expect(await phone.engine.accountState.isReady)
 
-        // A subsequent confirmation after the cancelled failure is a no-op and keeps A.
         try await within("confirm after cancelled failure is a no-op") {
             try await phone.engine.confirmAccountSwitch()
         }
@@ -5889,8 +5599,7 @@ import UserNotifications
         #expect(sessionAfterNoOp?.accountID == accountA.uuidString)
         #expect(await phone.engine.token == tokenA)
 
-        // 2. Without a racing cancel, failing confirmation restores `pendingSwitch` and preserves
-        // the pending account's token so retrying once disk writes recover adopts C cleanly.
+        // 2. No racing cancel.
         await #expect(throws: MessagesError.differentAccount) {
             try await phone.engine.signInForDevelopment(name: "cora")
         }
@@ -5919,11 +5628,8 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// R4-C1 / R4-A1: a transient read failure of `session.json` at cold start (only the FIRST read
-    /// fails, later reads succeed) must NOT classify local files as ownerless or erase the account;
-    /// unknown ownership blocks store open and adoption while unreadable, and activation +
-    /// `checkEndedAccount()` recover the session with database, outbox, attachments, profile photo,
-    /// and session all intact and ready.
+    /// Unknown ownership is never "ownerless": it blocks store open and adoption until the file
+    /// reads again.
     @Test(.timeLimit(.minutes(2)))
     func aTransientSessionFileReadFailureAtColdStartPreservesAccountAndLocalData() async throws {
         let phaseServer = FakeServer()
@@ -5948,7 +5654,6 @@ import UserNotifications
         let tokenA = try #require(await phone.engine.token)
         let tokenARaw = try #require(try secrets.read(.session))
 
-        // Populate database (sentinel + DM), profile photo, outbox row, and outgoing attachment file.
         let friend = try await phone.engine.lookUp(handle: "ben")
         let dm = try await phone.engine.openConversation(withAccount: friend.id)
         let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x04, 0x03, 0x02, 0x01])
@@ -5963,8 +5668,8 @@ import UserNotifications
             try db.setEngineValue("test.r4ColdStartMarker", Data("survived-r4".utf8))
         }
 
-        // Hold uploads and bundle posts so queued outbox rows and the outgoing attachment file
-        // remain on disk and in SQLite across restarts and activations.
+        // Uploads and bundle posts are held, so the queued outbox rows and the outgoing file stay
+        // across restarts.
         await phaseServer.hold("POST /v1/attachments")
         await phaseServer.holdBundles(of: "ana", true)
         try await phone.engine.closeForTest()
@@ -6018,11 +5723,10 @@ import UserNotifications
         }
 
         do {
-            // 1. Cold start where ONLY the first `session.json` read fails; later reads succeed.
+            // 1. Only the first read fails.
             let restarted = await makeColdDevice(readFailures: 1)
             await restarted.engine.boot()
 
-            // Immediately after the failed boot read: unknown ownership, never ownerless erase.
             #expect(await restarted.engine.sessionFileUnreadable == true)
             #expect(await restarted.engine.cachedPendingFolderErase == false)
             #expect(await restarted.engine.accountState == .loading)
@@ -6035,7 +5739,6 @@ import UserNotifications
             #expect(FileManager.default.fileExists(atPath: profilePhotoFile.path))
             #expect(FileManager.default.fileExists(atPath: attachmentFile.path))
 
-            // Later reads succeed: run `checkEndedAccount()` and activation.
             await restarted.engine.checkEndedAccount()
             await restarted.engine.setActive(true)
             try await eventually("recovered account ready and connected") {
@@ -6081,7 +5784,7 @@ import UserNotifications
             await restarted.engine.closeStore()
             await restarted.probe.stop()
 
-            // 2. Cold start going straight into `setActive(true)` with only the first read failing.
+            // 2. The same, going straight into `setActive(true)`.
             let coldActive = await makeColdDevice(readFailures: 1)
             await coldActive.engine.setActive(true)
             await coldActive.engine.checkEndedAccount()
@@ -6101,7 +5804,7 @@ import UserNotifications
             await coldActive.engine.closeStore()
             await coldActive.probe.stop()
 
-            // 3. Persistent read failure blocks store open AND adoption without planning an erase.
+            // 3. The read keeps failing.
             let blocked = await makeColdDevice(readFailures: 100)
             await blocked.engine.boot()
             await blocked.engine.checkEndedAccount()
@@ -6171,9 +5874,7 @@ import UserNotifications
         }
     }
 
-    /// `MessagesEngine.swift:1716` (`openEnrolledStore`): a transient Keychain read failure on
-    /// `.deviceKey` must not mark the session unenrolled or trigger re-enrollment; it blocks open
-    /// and recovers the existing store and device key on the next activation.
+    /// The failure must not mark the session unenrolled or trigger re-enrollment.
     @Test(.timeLimit(.minutes(2)))
     func aTransientDeviceKeyReadFailureAtOpenPreservesStoreAndRecovers() async throws {
         let phaseServer = FakeServer()
@@ -6201,7 +5902,6 @@ import UserNotifications
 
         let enrollsBefore = await phaseServer.exact("POST /v1/devices")
 
-        // Fail ONLY the first `.deviceKey` read during cold boot.
         let gate = ReadFailureGate(failCount: 1)
         secrets.refusesRead = { item in
             item == .deviceKey ? gate.shouldFail() : false
@@ -6219,7 +5919,6 @@ import UserNotifications
         #expect(await restarted.engine.store == nil)
         #expect(try secrets.deviceKey()?.publicKey == originalDeviceKey)
 
-        // While unreadable, `resume()` must not re-enroll or replace `.deviceKey`.
         secrets.refusesRead = { $0 == .deviceKey }
         await restarted.engine.setActive(true)
         #expect(await restarted.engine.deviceKeyUnreadable == true)
@@ -6227,7 +5926,6 @@ import UserNotifications
         #expect(await restarted.engine.store == nil)
         #expect(await phaseServer.exact("POST /v1/devices") == enrollsBefore)
 
-        // Once `.deviceKey` is readable again, activation recovers the existing store with no re-enrollment.
         secrets.refusesRead = nil
         await restarted.engine.setActive(true)
         try await eventually("device key recovery opens existing store and connects") {
@@ -6250,10 +5948,7 @@ import UserNotifications
         await restarted.probe.stop()
     }
 
-    /// `MessagesEngine.swift:1544-1545` (`bootOnce`): a transient read failure of
-    /// `pending-folder-erase` or `pending-deletes.json` at cold start must stay blocked in
-    /// `.loading` (never `.signedOut`, never erasing or dropping into `.signInAgain`) and recover
-    /// the account and local data once the read succeeds.
+    /// The phone stays in `.loading`, never `.signedOut` or `.signInAgain`, and erases nothing.
     @Test(.timeLimit(.minutes(2)))
     func aTransientPendingMarkersReadFailureAtBootPreservesAccountAndRecovers() async throws {
         let phaseServer = FakeServer()
@@ -6300,7 +5995,6 @@ import UserNotifications
             return TestDevice(engine: engine, probe: probe, secrets: secrets)
         }
 
-        // 1. Only `readPendingFolderErase()` fails once at cold boot.
         do {
             let restarted = await makeColdEngine(pendingFolderEraseFailures: 1)
             await restarted.engine.boot()
@@ -6332,7 +6026,6 @@ import UserNotifications
             await restarted.probe.stop()
         }
 
-        // 2. Only `readPendingDeletes()` fails once at cold boot.
         do {
             let restarted = await makeColdEngine(pendingDeletesFailures: 1)
             await restarted.engine.boot()
@@ -6364,9 +6057,6 @@ import UserNotifications
         }
     }
 
-    /// `MessagesEngine+Account.swift:286-287` (`adopt`): a transient read failure of
-    /// `pending-deletes.json` or `pending-folder-erase` during another account's sign-in must
-    /// block adoption with `.server(code: "keychain")` without skipping confirmation or erasing A.
     @Test(.timeLimit(.minutes(2)))
     func aTransientPendingMarkersReadFailureDuringAdoptBlocksWithoutSkippingSwitch() async throws {
         let phaseServer = FakeServer()
@@ -6384,7 +6074,6 @@ import UserNotifications
         let tokenA = try #require(await phone.engine.token)
         try await phone.engine.closeForTest()
 
-        // 1. `readPendingFolderErase()` fails once during `adopt`: blocks, leaves A intact.
         await phone.engine.setPendingFolderEraseReadFailuresRemaining(1)
         await #expect(throws: MessagesError.server(code: "keychain")) {
             try await within("adopt fails when pending-folder-erase unreadable") {
@@ -6396,7 +6085,6 @@ import UserNotifications
         #expect(await phone.engine.token == tokenA)
         #expect(await phone.engine.accountState.isReady)
 
-        // Retry once readable: properly prompts differentAccount without erasing A.
         await #expect(throws: MessagesError.differentAccount) {
             try await within("adopt prompts switch after folder-erase read recovers") {
                 try await phone.engine.signInForDevelopment(name: "ben")
@@ -6405,7 +6093,6 @@ import UserNotifications
         #expect(await phone.engine.pendingSwitch != nil)
         await phone.engine.cancelAccountSwitch()
 
-        // 2. `readPendingDeletes()` fails once during `adopt`: blocks, leaves A intact.
         await phone.engine.setPendingDeletesReadFailuresRemaining(1)
         await #expect(throws: MessagesError.server(code: "keychain")) {
             try await within("adopt fails when pending-deletes unreadable") {
@@ -6417,7 +6104,6 @@ import UserNotifications
         #expect(await phone.engine.token == tokenA)
         #expect(await phone.engine.accountState.isReady)
 
-        // Retry once readable: properly prompts differentAccount without erasing A.
         await #expect(throws: MessagesError.differentAccount) {
             try await within("adopt prompts switch after pending-deletes read recovers") {
                 try await phone.engine.signInForDevelopment(name: "cora")
@@ -6431,9 +6117,7 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// `MessagesEngine+Profile.swift:34` (`ownPhoto` / `readOwnPhoto`): a transient read failure of
-    /// `profile-photo.jpg` must not cache `nil` or overwrite the server profile with no photo; once
-    /// readable, the photo loads and syncs cleanly.
+    /// The failure must not cache `nil` or overwrite the server profile with no photo.
     @Test(.timeLimit(.minutes(2)))
     func aTransientProfilePhotoReadFailureDoesNotWipeProfileAndRecovers() async throws {
         let phaseServer = FakeServer()
@@ -6455,7 +6139,7 @@ import UserNotifications
         try await phone.engine.closeForTest()
         let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x09, 0x08, 0x07, 0x06])
 
-        // Keep `profilePending == .saved` on disk after saving `photoA` locally.
+        // Keeps `profilePending == .saved` on disk.
         await phaseServer.refuse("PUT /v1/account/profile", times: 1, status: 503, code: "unavailable")
         try await within("save profile photo locally while upload fails once") {
             try await phone.engine.setProfile(MessagesProfile(name: "Ana", photoJPEG: photoA))
@@ -6480,7 +6164,6 @@ import UserNotifications
         await restarted.boot()
         #expect(await restarted.profilePhotoLoaded == false)
 
-        // Fail ONLY the first `profile-photo.jpg` read during `syncProfile(force: true)`.
         let putsBefore = await phaseServer.exact("PUT /v1/account/profile")
         await restarted.setProfilePhotoReadFailuresRemaining(1)
         await restarted.syncProfile(force: true)
@@ -6490,7 +6173,6 @@ import UserNotifications
         #expect(await restarted.session?.profilePending == .saved)
         #expect(try Data(contentsOf: directory.appending(path: "profile-photo.jpg")) == photoA)
 
-        // Next sync reads `profile-photo.jpg` cleanly and uploads the profile with `photoA`.
         await restarted.syncProfile(force: true)
         #expect(await phaseServer.exact("PUT /v1/account/profile") == putsBefore + 1)
         #expect(await restarted.profilePhotoLoaded == true)
@@ -6500,9 +6182,6 @@ import UserNotifications
         try await restarted.closeForTest()
     }
 
-    /// `MessagesEngine+Shared.swift:240` (`writeTrustSnapshot`): a transient Keychain read failure
-    /// on `.snapshotKey` must not replace the stored snapshot key or erase `trust.snapshot`; the
-    /// next write succeeds with the original key.
     @Test(.timeLimit(.minutes(2)))
     func aTransientSnapshotKeyReadFailureDoesNotReplaceKeyAndRecovers() async throws {
         let phaseServer = FakeServer()
@@ -6531,7 +6210,6 @@ import UserNotifications
         let originalKey = try #require(try secrets.read(.snapshotKey))
         #expect(FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
 
-        // Fail ONLY the next `.snapshotKey` read.
         let gate = ReadFailureGate(failCount: 1)
         secrets.refusesRead = { item in
             item == .snapshotKey ? gate.shouldFail() : false
@@ -6542,7 +6220,6 @@ import UserNotifications
         #expect(try secrets.read(.snapshotKey) == originalKey)
         #expect(FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
 
-        // Recovery write succeeds using the exact original key.
         await phone.engine.writeTrustSnapshotIfNeeded(force: true)
         #expect(try secrets.read(.snapshotKey) == originalKey)
         let sessionFile = try #require(MessagesSessionFile.read(shared.session))
@@ -6552,13 +6229,11 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// `MessagesEngine+Account.swift:945, 1048, 2347`: a transient Keychain read failure on
-    /// `.localAccountKey(account)` during enrollment must not overwrite an unsettled local key,
-    /// create a first key over one, or delete a legacy joined key.
+    /// The failure must not overwrite an unsettled local key, create a first key over one, or
+    /// delete a legacy joined key.
     @Test(.timeLimit(.minutes(2)))
     func aTransientLocalAccountKeyReadFailureDuringEnrollDoesNotOverwriteLocalKey() async throws {
-        // 1. Line 945 (Start Fresh): failing `.localAccountKey` read once must not overwrite an
-        // unsettled `.made` local key without keeping it aside.
+        // 1. Start Fresh: an unsettled `.made` key is kept aside before it is replaced.
         do {
             let phaseServer = FakeServer()
             let ownerCloud = InMemorySecretStore()
@@ -6581,7 +6256,7 @@ import UserNotifications
             let unsettled = AccountKey()
             try phoneSecrets.storeMade(unsettled, replacing: ownerKey, account: accountA)
 
-            // Skip line 817's read and fail line 945's read once.
+            // Lets the first read of the key pass.
             let gate = ReadFailureGate(skip: 1, failCount: 1)
             phoneSecrets.refusesRead = { item in
                 if case .localAccountKey(let id) = item, id == accountA { return gate.shouldFail() }
@@ -6600,7 +6275,6 @@ import UserNotifications
             #expect(await phaseServer.exact("POST /v1/account/identity/replace") == replacesBefore)
             #expect(try phoneSecrets.localAccountKey(accountA)?.key == unsettled)
 
-            // Once readable, Start Fresh succeeds and keeps `unsettled` aside before replacing.
             try await within("Start Fresh succeeds after localAccountKey read recovers") {
                 try await phone.engine.replaceAccountKey()
             }
@@ -6613,8 +6287,7 @@ import UserNotifications
             await owner.probe.stop()
         }
 
-        // 2. Line 1048 (no server list): failing `.localAccountKey` read once must not bypass
-        // `unsettledHere` to publish a first key over an unsettled local key.
+        // 2. The server has no list: `unsettledHere` must not be bypassed.
         do {
             let phaseServer = FakeServer()
             let secrets = InMemorySecretStore()
@@ -6631,7 +6304,7 @@ import UserNotifications
             let unsettled = AccountKey()
             try secrets.storeMade(unsettled, replacing: unsettled.publicKey, account: accountD)
 
-            // Skip line 817's read and fail line 1048's read once.
+            // Lets the first read of the key pass.
             let gate = ReadFailureGate(skip: 1, failCount: 1)
             secrets.refusesRead = { item in
                 if case .localAccountKey(let id) = item, id == accountD { return gate.shouldFail() }
@@ -6649,7 +6322,6 @@ import UserNotifications
             #expect(try secrets.localAccountKey(accountD)?.key == unsettled)
             #expect(try cloud.accountKeys(accountD).isEmpty)
 
-            // Once readable, `enroll()` refuses with `list_missing` and preserves `unsettled`.
             await #expect(throws: MessagesError.server(code: "list_missing")) {
                 try await phone.engine.enroll(replaceKey: false)
             }
@@ -6659,8 +6331,8 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // 3. Line 2347 (legacy `joinCheckpointKey == nil`): `isUsableJoinedKey` does not re-read
-        // Keychain, so a `.localAccountKey` read failure cannot classify a legacy joined key as an orphan.
+        // 3. A legacy session file (`joinCheckpointKey == nil`): `isUsableJoinedKey` does not read
+        // the Keychain again.
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-legacy-join-\(UUID().uuidString)")
@@ -6673,7 +6345,6 @@ import UserNotifications
             await joined.engine.closeStore()
             await joined.probe.stop()
 
-            // Strip `joinCheckpointKey` from `session.json` to simulate a legacy session file.
             let sessionURL = directory.appending(path: "session.json")
             var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionURL))
             stored.joinCheckpointKey = nil
@@ -6700,11 +6371,6 @@ import UserNotifications
         }
     }
 
-    /// `MessagesEngine+Join.swift` (`forget-local-key`), `MessagesEngine+Account.swift`
-    /// (`performSignOutOnServer` -> `readLeftovers` via `retryPendingSignOut()`), and
-    /// `FreshInstallSecrets.swift` (`signouts.json` regular file): transient read or decode
-    /// failures must preserve files, tokens, and keys byte-identically and recover cleanly once
-    /// readable (round 12, Items 4 & 5).
     @Test(.timeLimit(.minutes(2)))
     func aTransientForgetLocalKeyOrLeftoversReadFailurePreservesFilesAndRecovers() async throws {
         defer {
@@ -6712,7 +6378,7 @@ import UserNotifications
             SecretRead.FaultSeam.clearAll()
         }
 
-        // 1. `forget-local-key`: transient read failure does not delete or overwrite the file.
+        // 1. `forget-local-key`.
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r12-forget-local-\(UUID().uuidString)")
@@ -6749,10 +6415,8 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // 2. Item 4 — production `performSignOutOnServer` via `retryPendingSignOut()`: a real
-        // pending sign-out token plus a leftovers file whose read fails (I/O via `FileRead.FaultSeam`)
-        // and, separately, fails JSON decode: 0 server sign-outs, token kept, file byte-identical;
-        // after recovery: 1 server sign-out, leftovers flushed, token and file cleaned up.
+        // 2. A pending sign-out whose leftovers file cannot be read, or cannot be decoded: no
+        // server sign-out, and token and file are kept.
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r12-item4-leftovers-\(UUID().uuidString)")
@@ -6796,7 +6460,6 @@ import UserNotifications
             #expect(signOutsBefore == 0)
             #expect(settingsBefore == 0)
 
-            // 2a. I/O read failure via `FileRead.FaultSeam`: no server sign-out, token kept, file byte-identical.
             FileRead.FaultSeam.fail(leftoverURL)
             await phone.engine.retryPendingSignOut()
             let signOutsAfterIO = await phaseServer.exact("POST /v1/auth/sign-out")
@@ -6809,7 +6472,6 @@ import UserNotifications
             #expect(try Data(contentsOf: leftoverURL) == originalLeftoverBytes)
             FileRead.FaultSeam.clear(leftoverURL)
 
-            // 2b. Corrupt / undecodable leftovers JSON: no server sign-out, token kept, file byte-identical.
             let corruptBytes = Data("{not valid leftovers json".utf8)
             try corruptBytes.write(to: leftoverURL, options: [.atomic])
             await phone.engine.retryPendingSignOut()
@@ -6822,7 +6484,6 @@ import UserNotifications
             #expect(pendingAfterDecode == [pendingID])
             #expect(try Data(contentsOf: leftoverURL) == corruptBytes)
 
-            // 2c. Recovery: restore valid leftovers file; one server sign-out, leftovers flushed, cleaned up.
             try originalLeftoverBytes.write(to: leftoverURL, options: [.atomic])
             await phone.engine.retryPendingSignOut()
             let signOutsAfterRecovery = await phaseServer.exact("POST /v1/auth/sign-out")
@@ -6845,10 +6506,9 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // 3. Item 5 — `FreshInstallSecrets.swift`: `signouts.json` is an existing writable REGULAR
-        // file holding known ids; only the READ fails via `FileRead.FaultSeam`. Original contents
-        // stay byte-identical, no new `.signOutToken` item is written, device items are not deleted,
-        // and `PlainMessagesInstalled` remains false. Once cleared, the list merges and install completes.
+        // 3. `signouts.json` is a regular file with known ids and only the read fails: no
+        // `.signOutToken` item is written, no device item is deleted, and `PlainMessagesInstalled`
+        // stays false.
         do {
             let freshDir = FileManager.default.temporaryDirectory.appending(path: "plain-r12-item5-fresh-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: freshDir) }
@@ -6885,7 +6545,6 @@ import UserNotifications
             #expect(try base.read(.session) == oldSessionRaw)
             #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == false)
 
-            // Clear read fault: `checkInstall()` merges the existing list with the old session and completes.
             FileRead.FaultSeam.clear(signOutsURL)
             #expect(try fresh.read(.session) == nil)
             #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == true)
@@ -6895,12 +6554,9 @@ import UserNotifications
         }
     }
 
-    /// `MessagesEngine+Apply.swift:904`, `MessagesEngine+Media.swift:346`, and
-    /// `NotificationPictureLoad.swift:35`: a failed modification-date read must skip file removal
-    /// instead of defaulting to `.distantPast` and erasing an active file.
+    /// A failed modification-date read must skip the removal, not count as `.distantPast`.
     @Test(.timeLimit(.minutes(2)))
     func aTransientFileModDateReadFailureSkipsAttachmentTransferAndNotificationSweeps() async throws {
-        // 1. `MessagesEngine+Apply.swift:904` (`sweepAttachmentFiles`).
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-sweep-att-\(UUID().uuidString)")
@@ -6917,12 +6573,11 @@ import UserNotifications
             let activeFile = outgoingDir.appending(path: "in-flight.bin")
             try Data("in-flight-upload".utf8).write(to: activeFile)
 
-            // Attribute read fails once: must skip removal instead of treating as `.distantPast`.
             await phone.engine.setFileModDateReadFailuresRemaining(1)
             await phone.engine.sweepAttachmentFiles()
             #expect(FileManager.default.fileExists(atPath: activeFile.path))
 
-            // Recovery sweep with fresh mtime keeps the file; an aged file (> 60s) is swept.
+            // An aged file (over 60 s) is swept.
             await phone.engine.sweepAttachmentFiles()
             #expect(FileManager.default.fileExists(atPath: activeFile.path))
             try FileManager.default.setAttributes(
@@ -6935,7 +6590,6 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // 2. `MessagesEngine+Media.swift:346` (`sweepTransfersFolder`).
         do {
             let folder = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-sweep-xfer-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: folder) }
@@ -6951,14 +6605,13 @@ import UserNotifications
             }
             #expect(FileManager.default.fileExists(atPath: file.path))
 
-            // Next pass with readable attribute keeps fresh file and removes aged (> 3600s) file.
+            // An aged file (over 3600 s) is removed.
             MessagesEngine.sweepTransfersFolder(folder, now: now)
             #expect(FileManager.default.fileExists(atPath: file.path))
             MessagesEngine.sweepTransfersFolder(folder, now: now.addingTimeInterval(3601))
             #expect(!FileManager.default.fileExists(atPath: file.path))
         }
 
-        // 3. `NotificationPictureLoad.swift:35` (`NotificationPictureLoad.sweep`).
         do {
             let folder = FileManager.default.temporaryDirectory.appending(path: "plain-r11b-sweep-notif-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: folder) }
@@ -6974,7 +6627,7 @@ import UserNotifications
             }
             #expect(FileManager.default.fileExists(atPath: file.path))
 
-            // Next pass with readable attribute keeps fresh file and removes aged (> 120s) file.
+            // An aged file (over 120 s) is removed.
             NotificationPictureLoad.sweep(folder, olderThan: 120, now: now)
             #expect(FileManager.default.fileExists(atPath: file.path))
             NotificationPictureLoad.sweep(folder, olderThan: 120, now: now.addingTimeInterval(121))
@@ -6996,10 +6649,8 @@ import UserNotifications
         case trustSnapshotFailClosed     // row 20
     }
 
-    /// Table-driven test for every LEAK group site (r12-inventory rows 12–20): inject `.unreadable`
-    /// via `FileRead.FaultSeam` at that one path, run the production flow reaching it, assert
-    /// nothing was erased, no marker was cleared, and no adoption succeeded; then clear the fault
-    /// and assert the flow completes.
+    /// Faults each path in turn: nothing is erased, no marker cleared and no adoption succeeds;
+    /// once the fault clears, the flow completes.
     @Test(.timeLimit(.minutes(2)))
     func leakGroupUnreadableFaultPreservesStateAndRecovers() async throws {
         let photoA = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x0A, 0x0B, 0x0C, 0x0D])
@@ -7047,8 +6698,8 @@ import UserNotifications
                 default: sessionURL
                 }
 
-                // Plant `pending-folder-erase` for removal/presence checks so we can verify the
-                // marker is never cleared while the path is unreadable.
+                // Planted for the sites that check presence or removal: the marker must not be
+                // cleared while the path is unreadable.
                 let plantMarker = (site == .localFilesStorePresence || site == .localFilesPhotoPresence)
                 if plantMarker {
                     try Data([1]).write(to: markerURL, options: [.atomic])
@@ -7075,8 +6726,6 @@ import UserNotifications
                     break
                 }
 
-                // While faulted: `hasPendingFolderErase` stays true, `signOut` aborts without
-                // erasing anything, `checkEndedAccount` does not clear markers, and B cannot adopt.
                 #expect(await phone.engine.hasPendingFolderErase() == true)
                 await #expect(throws: MessagesError.server(code: "keychain")) {
                     try await within("signOut blocked while \(site) unreadable") {
@@ -7104,12 +6753,10 @@ import UserNotifications
                     }
                 }
 
-                // Nothing was erased while faulted.
                 #expect(FileManager.default.fileExists(atPath: sessionURL.path))
                 #expect(FileManager.default.fileExists(atPath: storeURL.path))
                 #expect(FileManager.default.fileExists(atPath: photoURL.path))
 
-                // Clear the fault: flow completes cleanly (erases A, clears marker, adopts B).
                 FileRead.FaultSeam.clear(faultURL)
                 try await within("signOut completes after clearing \(site)") {
                     try await phone.engine.signOut()
@@ -7146,8 +6793,6 @@ import UserNotifications
                 try base.write(.session, liveToken)
                 let fresh = FreshInstallSecrets(base, defaults: defaults, directory: freshDir)
 
-                // Inject unreadable on `session.json`: `checkInstall()` must throw without wiping
-                // Keychain items, creating signOut tokens, or setting `PlainMessagesInstalled`.
                 FileRead.FaultSeam.fail(sessionURL)
                 #expect(throws: FileRead.InjectedFaultError.self) {
                     _ = try fresh.read(.session)
@@ -7157,7 +6802,6 @@ import UserNotifications
                 #expect(try base.signOutTokenIDs().isEmpty)
                 #expect(defaults.bool(forKey: FreshInstallSecrets.installedKey) == false)
 
-                // Clear fault: update install is recognized, keys stay intact, mark is set.
                 FileRead.FaultSeam.clear(sessionURL)
                 #expect(try fresh.read(.session) == liveToken)
                 #expect(try base.deviceKey() == deviceKey)
@@ -7172,15 +6816,12 @@ import UserNotifications
                 let listURL = dir.appending(path: PendingSignOuts.fileName)
                 #expect(FileManager.default.fileExists(atPath: listURL.path))
 
-                // Inject unreadable on `signouts.json`: empty-list removal must throw and leave
-                // `signouts.json` intact on disk.
                 FileRead.FaultSeam.fail(listURL)
                 #expect(throws: FileRead.InjectedFaultError.self) {
                     try PendingSignOuts.write([], in: dir)
                 }
                 #expect(FileManager.default.fileExists(atPath: listURL.path))
 
-                // Clear fault: empty-list removal completes and removes `signouts.json`.
                 FileRead.FaultSeam.clear(listURL)
                 #expect(try PendingSignOuts.readChecked(in: dir) == [tokenID])
                 try PendingSignOuts.write([], in: dir)
@@ -7202,8 +6843,6 @@ import UserNotifications
                 try await phone.engine.writeJoinedKeysToForget(["\(noteAccount.hex):\(noteKey.hex)"])
                 #expect(FileManager.default.fileExists(atPath: noteURL.path))
 
-                // Inject unreadable on `forget-joined-key`: empty write throws (preserving the
-                // note), `forgetNotedJoinedKeys()` returns nil, and `adopt` is blocked.
                 FileRead.FaultSeam.fail(noteURL)
                 await #expect(throws: FileRead.InjectedFaultError.self) {
                     try await phone.engine.writeJoinedKeysToForget([])
@@ -7217,7 +6856,6 @@ import UserNotifications
                 }
                 #expect(FileManager.default.fileExists(atPath: noteURL.path))
 
-                // Clear fault: note clears and adoption completes.
                 FileRead.FaultSeam.clear(noteURL)
                 #expect(await phone.engine.forgetNotedJoinedKeys() == [])
                 #expect(!FileManager.default.fileExists(atPath: noteURL.path))
@@ -7253,19 +6891,18 @@ import UserNotifications
                 }
                 try await phone.engine.closeForTest()
 
-                // Revoke the store lease so `writeTrustSnapshotOnce` fails its read and invokes
-                // `failClosed(files:own:)`, which removes `trust.snapshot` directly via `FileRead`.
+                // With the store lease revoked, `writeTrustSnapshotOnce` fails its read and calls
+                // `failClosed(files:own:)`, which removes `trust.snapshot`.
                 let store = try #require(await phone.engine.store)
                 store.lease.revoke()
 
-                // Inject unreadable on `trust.snapshot`: `failClosed` catches the removal error
-                // and leaves `snapshotInputs == nil` for retry (no false claim of removal).
+                // `failClosed` keeps `snapshotInputs == nil`, so it tries again and never claims
+                // the removal.
                 FileRead.FaultSeam.fail(shared.trustSnapshot)
                 await phone.engine.writeTrustSnapshotIfNeeded(force: true)
                 #expect(FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
                 #expect(await phone.engine.snapshotInputs == nil)
 
-                // Clear fault: next pass reaches `failClosed` and removes the stale snapshot.
                 FileRead.FaultSeam.clear(shared.trustSnapshot)
                 await phone.engine.writeTrustSnapshotIfNeeded(force: true)
                 #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
@@ -7276,10 +6913,7 @@ import UserNotifications
         }
     }
 
-    /// End-to-end A5 leak prevention: A has a profile photo; A signs out / switches to B while
-    /// presence/metadata checks on `profile-photo.jpg` fail; B must never see A's photo
-    /// (`ownPhoto()` is nil for B at every point, and B's adoption is blocked until A's photo is
-    /// verified removed).
+    /// B must never see A's photo: its adoption is blocked until the photo is verified removed.
     @Test(.timeLimit(.minutes(2)))
     func profilePhotoPresenceFailureNeverLeaksAccountAPhotoToAccountB() async throws {
         defer { FileRead.FaultSeam.clearAll() }
@@ -7311,8 +6945,6 @@ import UserNotifications
         let markerURL = directory.appending(path: "pending-folder-erase")
         #expect(try Data(contentsOf: photoURL) == photoA)
 
-        // 1. Hot Sign Out & Switch while `profile-photo.jpg` presence fails: neither erases nor
-        // lets B adopt.
         FileRead.FaultSeam.fail(photoURL)
         await #expect(throws: MessagesError.server(code: "keychain")) {
             try await within("A signOut blocked while photo unreadable") {
@@ -7331,10 +6963,8 @@ import UserNotifications
         }
         #expect(try Data(contentsOf: photoURL) == photoA)
 
-        // 2. Partial sign-out where A's session/store went but `profile-photo.jpg` survived on
-        // disk beside `pending-folder-erase`, then `profile-photo.jpg` presence/removal fails
-        // across both the live engine and a cold restart: B must stay blocked and never see A's
-        // photo.
+        // 2. A partial sign-out: A's session and store went, but the photo survived beside
+        // `pending-folder-erase`. Its checks fail on the live engine and after a cold restart.
         FileRead.FaultSeam.clear(photoURL)
         await phone.engine.setProfilePhotoRemoveFails(true)
         try await within("A signs out leaving profile-photo.jpg behind with erase debt") {
@@ -7364,8 +6994,6 @@ import UserNotifications
         await phone.engine.closeStore()
         await phone.probe.stop()
 
-        // Cold restart while `profile-photo.jpg` is still unreadable: boot records
-        // `localFilesUnreadable`, B's adoption remains blocked, and `ownPhoto()` stays nil.
         let restarted = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: InMemorySecretStore(), keyWait: 0.1
@@ -7381,8 +7009,6 @@ import UserNotifications
         #expect(await restarted.engine.ownPhoto() == nil)
         #expect(FileManager.default.fileExists(atPath: photoURL.path))
 
-        // 3. Clear the fault: B's sign-in erases A's surviving `profile-photo.jpg`, clears the
-        // marker, adopts B, and B's `ownPhoto()` is nil at every point.
         FileRead.FaultSeam.clear(photoURL)
         try await within("B signs in once photo path recovers") {
             try await restarted.engine.signInForDevelopment(name: "ben")
@@ -7406,10 +7032,9 @@ import UserNotifications
         await restarted.probe.stop()
     }
 
-    /// No wedge after a transient store-open failure (account-session-object Codex round 5, C6/A7):
-    /// the store's read fails once, then the device key is found missing on the retry. The retry's
-    /// definitive answer clears the transient flag, so the session goes to ordinary unenrolled
-    /// recovery and Sign Out, enrolment and Start Fresh are not held by a stale flag.
+    /// The store's read fails once, then the device key is missing on the retry: that definitive
+    /// answer clears the transient flag, so Sign Out, enrollment and Start Fresh are not held by
+    /// it.
     @Test(.timeLimit(.minutes(2)))
     func aTransientStoreFailureThenAMissingKeyLeavesNoWedge() async throws {
         let server = FakeServer()
@@ -7427,8 +7052,7 @@ import UserNotifications
         await phone.engine.closeStore()
         await phone.probe.stop()
 
-        // The store's open fails once: standing unknown, the flag holds. (The engine's own seam,
-        // not the shared file-read faults other suites use.)
+        // The engine's own seam, not the shared file-read faults other suites use.
         let restarted = await TestDevice.make(
             transport: server, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -7438,7 +7062,6 @@ import UserNotifications
         #expect(await restarted.engine.storeOpenUnreadable == true)
         #expect(await restarted.engine.store == nil)
 
-        // The retry finds the device key gone for good: a definitive answer.
         try secrets.delete(.deviceKey)
         await restarted.engine.reconcileSessionItem()
         #expect(await restarted.engine.storeOpenUnreadable == false, "the definitive answer clears the transient flag")
@@ -7449,9 +7072,6 @@ import UserNotifications
         await restarted.probe.stop()
     }
 
-    /// No-wedge: a LEAK-group presence read fails 3 times then succeeds automatically; nothing is
-    /// lost and the account recovers to `.ready` and remains fully usable (for both signed-in and
-    /// signed-out cold boots).
     @Test(.timeLimit(.minutes(2)))
     func leakGroupTransientThreeFailuresDoNotWedgeAndAccountRemainsUsable() async throws {
         defer { FileRead.FaultSeam.clearAll() }
@@ -7491,7 +7111,6 @@ import UserNotifications
         await phone.engine.closeStore()
         await phone.probe.stop()
 
-        // 1. Signed-in cold start: `messages.sqlite` stat fails 3 times, then succeeds on try 4.
         let storeURL = directory.appending(path: "messages.sqlite")
         FileRead.FaultSeam.fail(storeURL, count: 3)
 
@@ -7512,7 +7131,6 @@ import UserNotifications
         #expect(await restarted.engine.storeOpenUnreadable == true)
         #expect(await restarted.engine.store == nil)
 
-        // 4th attempt succeeds automatically via activation without manual clearing.
         await restarted.engine.setActive(true)
         try await eventually("account recovers after 3 transient presence failures") {
             let ready = await restarted.probe.account.isReady
@@ -7535,8 +7153,7 @@ import UserNotifications
         try await ben.engine.closeForTest()
         await ben.probe.stop()
 
-        // 2. Signed-out cold start: `profile-photo.jpg` stat fails 3 times, then succeeds on try 4
-        // and lets a new account sign in without wedging in `.loading`.
+        // 2. Signed out: the photo's check fails, and a new account must still sign in.
         let signedOutDir = FileManager.default.temporaryDirectory
             .appending(path: "plain-r12-nowedge-signedout-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: signedOutDir) }
@@ -7558,7 +7175,6 @@ import UserNotifications
         await freshPhone.engine.reconcileSessionItem() // failure 3
         #expect(await freshPhone.engine.localFilesUnreadable == true)
 
-        // 4th attempt inside `adopt` -> `reconcileSessionItem()` recovers automatically.
         try await within("sign-in succeeds after 3 transient signed-out local-files failures") {
             try await freshPhone.engine.signInForDevelopment(name: "cora")
         }
@@ -7573,10 +7189,8 @@ import UserNotifications
         await freshPhone.probe.stop()
     }
 
-    /// Round 12 C1 (row 1): a saved pending profile whose upload failed is preserved when
-    /// `profile-photo.jpg` cannot be read during Sign Out (cold start with uncached photo):
-    /// session, pending name, and `profile-photo.jpg` are kept and Sign Out is not committed;
-    /// after recovery Sign Out completes with the sealed profile in the leftovers and flushes it.
+    /// Sign Out is not committed while the pending profile's photo cannot be read; after recovery
+    /// it goes into the leftovers with the photo.
     @Test(.timeLimit(.minutes(2)))
     func signOutAbortsWhenSavedPendingProfilePhotoIsUnreadableAndRecovers() async throws {
         defer {
@@ -7624,7 +7238,7 @@ import UserNotifications
         await phone.engine.closeStore()
         await phone.probe.stop()
 
-        // Cold-start without attaching Probe so `profilePhotoLoaded` remains false before Sign Out.
+        // No Probe, so `profilePhotoLoaded` stays false before Sign Out.
         var config = MessagesEngineConfiguration(
             server: .dev,
             directory: directory,
@@ -7645,9 +7259,8 @@ import UserNotifications
         #expect(bootedSession?.profileName == "Ana Pending")
         #expect(bootedSession?.profilePending == .saved)
 
-        // Hold sign-out and profile offline, and fail ONLY the single photo read inside
-        // `accountDataLeftovers()` (`count: 1`) so post-leftovers `localFilesState()` would have
-        // succeeded if `accountDataLeftovers()` had broken out instead of throwing.
+        // Only the one photo read inside `accountDataLeftovers()` fails, so the later
+        // `localFilesState()` would not catch a leftovers step that gave up instead of throwing.
         for path in ["/v1/account/profile", "/v1/auth", "/v1/devices"] {
             await phaseServer.fail(path, times: 1000)
         }
@@ -7658,7 +7271,6 @@ import UserNotifications
             }
         }
 
-        // Session, pending name, and `profile-photo.jpg` are kept; Sign Out was not committed.
         let keptSession = await restarted.session
         #expect(keptSession?.accountID == accountA.uuidString)
         #expect(keptSession?.profileName == "Ana Pending")
@@ -7672,8 +7284,6 @@ import UserNotifications
         let signOutsAfterAbort = await phaseServer.exact("POST /v1/auth/sign-out")
         #expect(signOutsAfterAbort == 0)
 
-        // Recovery: photo read now succeeds while server stays offline; Sign Out commits with the
-        // sealed pending profile (name + photo) inside `signout-<id>.json`.
         try await within("signOut completes with profile in leftovers after recovery") {
             try await restarted.signOut()
         }
@@ -7691,8 +7301,7 @@ import UserNotifications
         #expect(openedLeftover.name == "Ana Pending")
         #expect(openedLeftover.photo == photoA)
 
-        // Online retry flushes the profile leftovers to the server once and completes Sign Out cleanly.
-        // (`phone.signUp` already wrote the initial `.kept` profile at revision 1 during enrollment.)
+        // `phone.signUp` already wrote the first profile, at revision 1.
         let leftoverURL = directory.appending(path: "signout-\(tokenID.hex).json")
         #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
         let profileWritesBeforeFlush = await phaseServer.exact("PUT /v1/account/profile")
@@ -7725,10 +7334,9 @@ import UserNotifications
         try await restarted.closeForTest()
     }
 
-    /// Table-driven round-12 Stage B test over the `FileRead` and `SecretRead` fault seams for
-    /// sign-out leftovers (rows 1-11) and the pending sign-out list (rows 22, 23, 25, 26, 27, 31):
-    /// each site injects unreadable, verifies nothing is erased, no marker is cleared, no pending
-    /// sign-out is dropped, and no adopt/enroll occurs; clearing the fault lets the flow complete.
+    /// Faults each read of the sign-out leftovers and the pending list in turn: nothing is erased,
+    /// no marker cleared, no pending sign-out dropped and nothing adopted; once the fault clears,
+    /// the flow completes.
     @Test(.timeLimit(.minutes(2)))
     func signOutLeftoversAndListGroupUnreadableFaultPreservesStateAndRecovers() async throws {
         defer {
@@ -7804,7 +7412,6 @@ import UserNotifications
                 #expect(try Data(contentsOf: photoURL) == photo)
                 #expect(try secrets.signOutTokenIDs().isEmpty)
 
-                // Fault cleared: sign-out completes with profile in leftovers.
                 for path in ["/v1/account/profile", "/v1/auth", "/v1/devices"] {
                     await phaseServer.fail(path, times: 1000)
                 }
@@ -7881,7 +7488,6 @@ import UserNotifications
                 let originalPending = try #require(pendingData)
                 let sessionURL = directory.appending(path: "session.json")
 
-                // Corrupt `settings.pending` in SQLite: `readPendingSettings()` throws, aborting Sign Out.
                 try await store.write { db in
                     try db.setEngineValue("settings.pending", Data("{corrupt".utf8))
                 }
@@ -7891,7 +7497,6 @@ import UserNotifications
                 #expect(FileManager.default.fileExists(atPath: sessionURL.path))
                 #expect(try secrets.signOutTokenIDs().isEmpty)
 
-                // Restore valid `settings.pending`: Sign Out completes and preserves settings in leftovers.
                 try await store.write { db in
                     try db.setEngineValue("settings.pending", originalPending)
                 }
@@ -7935,7 +7540,6 @@ import UserNotifications
                 #expect(FileManager.default.fileExists(atPath: sessionURL.path))
                 #expect(try secrets.signOutTokenIDs().isEmpty)
 
-                // Restore `history_forget`: Sign Out succeeds and captures the forget row in leftovers.
                 try await store.write { db in
                     try db.execute(sql: "ALTER TABLE history_forget_bak RENAME TO history_forget")
                 }
@@ -8060,7 +7664,6 @@ import UserNotifications
                 let id = try #require(ids.first)
                 let leftoverURL = directory.appending(path: "signout-\(id.hex).json")
 
-                // Row 9: keyed leftover with unreadable synced account key defers sign-out.
                 SecretRead.FaultSeam.fail(.syncedAccountKey(accountA, head))
                 await phone.engine.retryPendingSignOut()
                 let signOutsRow9 = await phaseServer.exact("POST /v1/auth/sign-out")
@@ -8069,8 +7672,7 @@ import UserNotifications
                 #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
                 SecretRead.FaultSeam.clear(.syncedAccountKey(accountA, head))
 
-                // Row 10: legacy leftover (`accountKey == nil`) with unreadable `.localAccountKey`
-                // defers instead of returning `true` and deleting the leftovers.
+                // A legacy leftover (`accountKey == nil`) must wait too, not be deleted.
                 let loadedLegacyLeft = try await phone.engine.readLeftovers(id)
                 var legacyLeft = try #require(loadedLegacyLeft)
                 legacyLeft.accountKey = nil
@@ -8082,7 +7684,6 @@ import UserNotifications
                 #expect(try secrets.read(.signOutToken(id)) != nil)
                 #expect(FileManager.default.fileExists(atPath: leftoverURL.path))
 
-                // Clear fault: legacy leftover flushes settings and completes sign-out.
                 SecretRead.FaultSeam.clear(.localAccountKey(accountA))
                 await phone.engine.retryPendingSignOut()
                 let signOutsDone = await phaseServer.exact("POST /v1/auth/sign-out")
@@ -8119,7 +7720,6 @@ import UserNotifications
                 let ids = try await phone.engine.readPendingSignOutIDs()
                 let id = try #require(ids.first)
 
-                // Server returns a non-nil `list` whose `dl` bytes fail `parsed()`.
                 let malformedList: [String: Any] = [
                     "dl": Base64URL.encode(Data([0x01, 0x02, 0x03])),
                     "sig": Base64URL.encode(Data(repeating: 0, count: 64)),
@@ -8134,7 +7734,6 @@ import UserNotifications
                 #expect(preservedLeft?.settings.isEmpty == false)
                 #expect(try secrets.read(.signOutToken(id)) != nil)
 
-                // Real list returns: settings flush and sign-out completes.
                 await phaseServer.showRealList(of: "ana")
                 await phone.engine.retryPendingSignOut()
                 let signOutsDone = await phaseServer.exact("POST /v1/auth/sign-out")
@@ -8170,12 +7769,11 @@ import UserNotifications
                 let corruptBytes = Data("{corrupt".utf8)
                 try corruptBytes.write(to: signOutsURL, options: [.atomic])
 
-                // File-only `readChecked(in:)` (without Keychain) still reports decode failure.
                 #expect(throws: DecodingError.self) {
                     _ = try PendingSignOuts.readChecked(in: directory)
                 }
 
-                // 1. I/O failure reading `signouts.json` is UNREADABLE: keep everything untouched.
+                // 1. The file cannot be read.
                 FileRead.FaultSeam.fail(signOutsURL)
                 #expect(throws: FileRead.InjectedFaultError.self) {
                     _ = try PendingSignOuts.readChecked(in: directory, secrets: secrets)
@@ -8201,8 +7799,7 @@ import UserNotifications
                 #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
                 FileRead.FaultSeam.clear(signOutsURL)
 
-                // 2. Malformed `signouts.json` + unreadable Keychain `.signOutToken` listing stays
-                // UNREADABLE: keep everything untouched.
+                // 2. The file is malformed and the Keychain listing fails.
                 secrets.refusesSignOutListing = { true }
                 #expect(throws: SecretStoreError.keychain(-25308)) {
                     _ = try PendingSignOuts.readChecked(in: directory, secrets: secrets)
@@ -8223,8 +7820,8 @@ import UserNotifications
                 let freshSessionRaw = Crypto.random32()
                 let freshSessionID = try #require(PendingSignOuts.id(of: freshSessionRaw))
                 try freshBaseKC.write(.session, freshSessionRaw)
-                // Q7: let `vault.sweep()`'s listing succeed (call 1) and fail ONLY the rebuild's
-                // listing inside `listPendingSignOuts()` -> `PendingSignOuts.readChecked` (call 2).
+                // `vault.sweep()`'s listing passes (call 1); only the rebuild's listing fails (call
+                // 2).
                 let kcListingCounts = Mutex<(calls: Int, failed: Int)>((0, 0))
                 freshBaseKC.refusesSignOutListing = {
                     kcListingCounts.withLock { state in
@@ -8247,8 +7844,7 @@ import UserNotifications
                 #expect(defaultsKC.bool(forKey: FreshInstallSecrets.installedKey) == false)
                 #expect(try Data(contentsOf: signOutsURL) == corruptBytes)
 
-                // 3. Malformed `signouts.json` + readable Keychain: rebuild from Keychain
-                // `.signOutToken` items, rewrite valid JSON, and continue (review round 31).
+                // 3. Malformed file, readable Keychain: rebuilt from the `.signOutToken` items.
                 let keptRaw = Crypto.random32()
                 let keptID = try #require(PendingSignOuts.id(of: keptRaw))
                 try secrets.write(.signOutToken(keptID), keptRaw)
@@ -8257,7 +7853,6 @@ import UserNotifications
                 #expect(try secrets.localAccountKey(accountA) != nil)
                 #expect(try PendingSignOuts.readChecked(in: directory) == [keptID])
 
-                // Fresh install also recovers from a malformed `signouts.json` once Keychain is readable.
                 try corruptBytes.write(to: signOutsURL, options: [.atomic])
                 freshBaseKC.refusesSignOutListing = nil
                 #expect(try freshKC.read(.session) == nil)
@@ -8265,8 +7860,8 @@ import UserNotifications
                 #expect(try freshBaseKC.read(.signOutToken(freshSessionID)) == freshSessionRaw)
                 #expect(try PendingSignOuts.readChecked(in: directory) == [freshSessionID])
 
-                // Without any `.signOutToken` items, malformed `signouts.json` rebuilds to empty,
-                // removes the corrupt file, and lets `forgetLocalKeyAfterSignOut` drop the settled key.
+                // With no `.signOutToken` items the list rebuilds to empty, and
+                // `forgetLocalKeyAfterSignOut` drops the settled key.
                 try secrets.delete(.signOutToken(keptID))
                 try corruptBytes.write(to: signOutsURL, options: [.atomic])
                 await phone.engine.forgetLocalKeyAfterSignOut()
@@ -8324,7 +7919,6 @@ import UserNotifications
                 }
                 #expect(FileManager.default.fileExists(atPath: sessionURL.path))
 
-                // Clear fault: activation reconciles and recovers to `.ready`.
                 FileRead.FaultSeam.clear(signOutsURL)
                 await restarted.engine.setActive(true)
                 try await eventually("restarted engine recovers after signouts.json becomes readable") {
@@ -8360,7 +7954,6 @@ import UserNotifications
                 try await old.engine.closeForTest()
                 await old.probe.stop()
 
-                // New device holds the old pending sign-out in `signouts.json` + Keychain.
                 let newSecrets = InMemorySecretStore()
                 try newSecrets.write(.signOutToken(oldID), oldRaw)
                 try PendingSignOuts.write([oldID], in: newDir)
@@ -8383,7 +7976,6 @@ import UserNotifications
                 #expect(sessionBlocked?.enrolled == false)
                 #expect(try newSecrets.read(.signOutToken(oldID)) == oldRaw)
 
-                // Clear fault: retry signs out the old pending token first and then enrolls.
                 FileRead.FaultSeam.clear(signOutsURL)
                 await newPhone.engine.retrySetup()
                 try await eventually("new device finishes pending sign-out and enrolls") {
@@ -8436,7 +8028,6 @@ import UserNotifications
                 let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
                 let forgetBytes = try Data(contentsOf: forgetURL)
 
-                // 1. Unreadable `forget-local-key` (row 31): defers `.retryPending` and key drop.
                 FileRead.FaultSeam.fail(forgetURL)
                 await phone.engine.retryPendingSignOut()
                 let signOuts1 = await phaseServer.exact("POST /v1/auth/sign-out")
@@ -8446,7 +8037,6 @@ import UserNotifications
                 #expect(try secrets.pendingAccountKey(accountA) != nil)
                 FileRead.FaultSeam.clear(forgetURL)
 
-                // 2. Unreadable `.pendingAccountKey` (row 31): defers `.retryPending` and key drop.
                 SecretRead.FaultSeam.fail(.pendingAccountKey(accountA))
                 await phone.engine.retryPendingSignOut()
                 let signOuts2 = await phaseServer.exact("POST /v1/auth/sign-out")
@@ -8455,8 +8045,6 @@ import UserNotifications
                 #expect(try Data(contentsOf: forgetURL) == forgetBytes)
                 SecretRead.FaultSeam.clear(.pendingAccountKey(accountA))
 
-                // 3. Unreadable `signouts.json` with waiting account (Finding 5): `settleUnresolvedKeys`
-                // refuses to settle/delete keys or sign out on the server.
                 FileRead.FaultSeam.fail(signOutsURL)
                 let settledWithUnreadableList = await phone.engine.settleUnresolvedKeys(token: Base64URL.encode(pendingRaw))
                 #expect(settledWithUnreadableList == false)
@@ -8468,7 +8056,6 @@ import UserNotifications
                 #expect(FileManager.default.fileExists(atPath: forgetURL.path))
                 FileRead.FaultSeam.clear(signOutsURL)
 
-                // 4. Clear all faults: settles key, signs out once, and cleans up.
                 await phone.engine.retryPendingSignOut()
                 let signOutsDone = await phaseServer.exact("POST /v1/auth/sign-out")
                 let pendingDone = try await phone.engine.readPendingSignOutIDs()
@@ -8503,11 +8090,8 @@ import UserNotifications
         }
     }
 
-    /// Table-driven round-12 Stage C test over the `FileRead` and `SecretRead` fault seams for
-    /// Keychain reads (rows 39, 40, 42, 43, 44, 46, 47, 48) and shared/extension reads (rows 52,
-    /// 53, 56, 57): each site injects unreadable, asserts nothing is erased, no marker or vault
-    /// token is cleared, no key is deleted or replaced, and no adopt/import/discard runs; then
-    /// clears the fault and asserts the flow completes cleanly.
+    /// Faults each Keychain and shared-file read in turn: nothing is erased, cleared, replaced or
+    /// adopted; once the fault clears, the flow completes.
     @Test(.timeLimit(.minutes(2)))
     func keychainAndSharedGroupUnreadableFaultPreservesStateAndRecovers() async throws {
         enum Site: String, CaseIterable {
@@ -8557,8 +8141,8 @@ import UserNotifications
                 let beforeEntries = try vault.entries()
                 #expect(beforeEntries[benTokenID] == ResetProofVault.Entry(.toAsk, ResetProofVault.unknownAccount))
 
-                // Hold `GET /v1/account/status` so `beginStatusCheck` finishes, then fault `.session`
-                // before `finishStatusCheck` runs `.recordAnswer` -> `readHolder(for:)`.
+                // The status call is held so that `.session` can fail between `beginStatusCheck`
+                // and `finishStatusCheck`.
                 await phaseServer.hold("GET /v1/account/status")
                 let checkTask = Task { await ana.engine.checkEndedAccount() }
                 try await eventually("status check held for row 39") {
@@ -8569,13 +8153,12 @@ import UserNotifications
                 await phaseServer.release("GET /v1/account/status")
                 await checkTask.value
 
-                // Unreadable `.session` must abort `.recordAnswer` rather than misclassifying
-                // `fileNamesSignedIn = false` and rewriting the vault entry under Ben's account.
+                // Otherwise `fileNamesSignedIn` reads as false and the vault entry is rewritten
+                // under Ben's account.
                 let entriesWhileFaulted = try vault.entries()
                 #expect(entriesWhileFaulted[benTokenID] == ResetProofVault.Entry(.toAsk, ResetProofVault.unknownAccount))
                 #expect(FileManager.default.fileExists(atPath: directory.appending(path: "session.json").path))
 
-                // Clear fault: next pass classifies `fileNamesSignedIn = true` for Ana and drops Ben's entry.
                 secrets.refusesRead = nil
                 await ana.engine.checkEndedAccount()
                 let entriesAfter = try vault.entries()
@@ -8627,7 +8210,6 @@ import UserNotifications
                 let pendingWhileFaulted = try await phone.engine.readPendingSignOutIDs()
                 #expect(pendingWhileFaulted == [pendingID])
 
-                // Clear fault: `.retryPending` sweeps and completes cleanly.
                 secrets.refusesRead = nil
                 await phone.engine.retryPendingSignOut()
                 let signOutsAfter = await phaseServer.exact("POST /v1/auth/sign-out")
@@ -8660,8 +8242,8 @@ import UserNotifications
                 #expect(FileManager.default.fileExists(atPath: sessionURL.path))
                 #expect(FileManager.default.fileExists(atPath: storeURL.path))
 
-                // Hold `POST /v1/account/delete` so the server confirms deletion, then fault `.session`
-                // before `.erase(deleteAccountKey: true)` runs `revalidateErase`.
+                // The server confirms the deletion, then `.session` fails before `revalidateErase`
+                // runs.
                 await phaseServer.hold("POST /v1/account/delete")
                 let deleteTask = Task { try await phone.engine.deleteAccount() }
                 try await eventually("delete request held for row 42") {
@@ -8674,13 +8256,11 @@ import UserNotifications
                     try await deleteTask.value
                 }
 
-                // Local files and `localErased == false` debt must remain untouched while `.session` is unreadable.
                 #expect(FileManager.default.fileExists(atPath: sessionURL.path))
                 #expect(FileManager.default.fileExists(atPath: storeURL.path))
                 let pendingDeletesWhileFaulted = try await phone.engine.readPendingDeletes()
                 #expect(pendingDeletesWhileFaulted[accountA]?.localErased == false)
 
-                // Clear fault: next `.start` finishes local erase and clears pending-delete debt.
                 secrets.refusesRead = nil
                 await phone.engine.checkEndedAccount()
                 #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
@@ -8733,12 +8313,10 @@ import UserNotifications
                 let sessionURL = directory.appending(path: "session.json")
                 #expect(try ResetProofVault(secrets).entries()[checkID] != nil)
 
-                // Second device deletes the account so status for `checkRaw` answers `account_deleted`.
                 try await within("second device deletes account") {
                     try await second.engine.deleteAccount()
                 }
 
-                // Hold `GET /v1/account/status`, then fault `.endedSession` before `finishStatusCheck`.
                 await phaseServer.hold("GET /v1/account/status")
                 let checkTask = Task { await phone.engine.checkEndedAccount() }
                 try await eventually("status check held for row 43") {
@@ -8749,7 +8327,8 @@ import UserNotifications
                 await phaseServer.release("GET /v1/account/status")
                 await checkTask.value
 
-                // Must NOT misclassify `isActiveCheck = false` and drop the token from `ResetProofVault`.
+                // Otherwise `isActiveCheck` reads as false and the token is dropped from
+                // `ResetProofVault`.
                 let entriesWhileFaulted = try ResetProofVault(secrets).entries()
                 #expect(entriesWhileFaulted[checkID] != nil)
                 #expect(FileManager.default.fileExists(atPath: sessionURL.path))
@@ -8757,7 +8336,6 @@ import UserNotifications
                 secrets.refusesRead = nil
                 #expect(try secrets.read(.endedSession) == checkRaw)
 
-                // Clear fault: next status check confirms `account_deleted` and erases cleanly.
                 await phone.engine.checkEndedAccount()
                 #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
                 let stateAfter = await phone.engine.accountState
@@ -8806,7 +8384,6 @@ import UserNotifications
                 #expect(enrollsBlocked == enrollsBefore)
                 #expect(replacesBlocked == 0)
 
-                // Clear fault: local key is intact and enrollment completes without Start Fresh.
                 SecretRead.FaultSeam.clear(faultItem)
                 #expect(try phoneSecrets.localAccountKey(accountA)?.key == ownerKey)
                 await phone.engine.retrySetup()
@@ -8861,7 +8438,6 @@ import UserNotifications
                 #expect(enrollsBlocked == enrollsBefore)
                 #expect(replacesBlocked == 0)
 
-                // Clear fault: kept key is preserved and enrollment completes without Start Fresh.
                 SecretRead.FaultSeam.clear(faultItem)
                 #expect(try phoneSecrets.keptAccountKey(accountA, signing: ownerKey.publicKey) == ownerKey)
                 await phone.engine.retrySetup()
@@ -8914,8 +8490,7 @@ import UserNotifications
                 await phone.engine.closeStore()
                 await phone.probe.stop()
 
-                // Write a legacy checkpoint (`joinCheckpointKey == nil`) ahead of the server head
-                // (version 99) and store `ownerKey` as `.joined` locally + in iCloud Keychain.
+                // A legacy checkpoint (`joinCheckpointKey == nil`) ahead of the server's head.
                 let sessionURL = directory.appending(path: "session.json")
                 var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionURL))
                 stored.enrolled = false
@@ -8932,7 +8507,6 @@ import UserNotifications
                 )
                 await restarted.engine.boot()
 
-                // Direct seam check on `readJoinCheckpoint(for:)`.
                 let faultItem = SecretItem.localAccountKey(accountA)
                 defer { SecretRead.FaultSeam.clear(faultItem) }
                 SecretRead.FaultSeam.fail(faultItem)
@@ -8941,9 +8515,8 @@ import UserNotifications
                 }
                 SecretRead.FaultSeam.clear(faultItem)
 
-                // Full `enroll()` path: skip line 836's read and fail the legacy checkpoint read
-                // inside `headPassesJoinCheckpoint` -> `readJoinCheckpoint`; must abort enrollment
-                // instead of bypassing replay protection and enrolling onto the older server head.
+                // The first read passes and the checkpoint's own read fails: enrollment must abort,
+                // not skip the replay protection and take the older server head.
                 let enrollsBefore = await phaseServer.exact("POST /v1/devices")
                 let gate = ReadFailureGate(skip: 1, failCount: 1)
                 phoneSecrets.refusesRead = { item in
@@ -8960,7 +8533,6 @@ import UserNotifications
                 #expect(enrollsWhileBlocked == enrollsBefore)
                 #expect(try phoneSecrets.localAccountKey(accountA)?.key == ownerKey)
 
-                // Clear fault and set checkpoint to the real head: enrollment now completes cleanly.
                 stored.joinCheckpointVersion = realHead.list.version
                 stored.joinCheckpointHash = realHead.listHash.hex
                 try JSONEncoder().encode(stored).write(to: sessionURL, options: [.atomic])
@@ -9000,8 +8572,8 @@ import UserNotifications
                 let accountA = try #require(ID16(uuidString: accountIDString))
                 let ownerKey = try #require(try ownerCloud.accountKey(accountA))
 
-                // Enroll a second device so the server head advances to version 2 and
-                // `verifyJoinCheckpoint` from version 1 fetches `GET .../devices/history`.
+                // A second device moves the server's head to version 2, so `verifyJoinCheckpoint`
+                // fetches the device history.
                 let second = await TestDevice.make(
                     transport: phaseServer, baseURL: Self.base, secret: "x",
                     cloud: ownerCloud, keyWait: 0.1
@@ -9030,8 +8602,8 @@ import UserNotifications
                 await phone.engine.closeStore()
                 await phone.probe.stop()
 
-                // Plant a checkpoint at version 1 with a mismatched hash so `verifyJoinCheckpoint`
-                // fetches `devices/history` and then throws `JoinRefusal.failed`.
+                // A checkpoint at version 1 with the wrong hash makes `verifyJoinCheckpoint` throw
+                // `JoinRefusal.failed`.
                 let sessionURL = directory.appending(path: "session.json")
                 var stored = try JSONDecoder().decode(StoredSession.self, from: Data(contentsOf: sessionURL))
                 stored.enrolled = false
@@ -9051,8 +8623,7 @@ import UserNotifications
                 let faultItem = SecretItem.syncedAccountKey(accountA, ownerKey.publicKey)
                 defer { SecretRead.FaultSeam.clear(faultItem) }
 
-                // Hold `devices/history` so line 830 succeeds, then fault `.syncedAccountKey` before
-                // `headPassesJoinCheckpoint`'s `catch is JoinRefusal` checks iCloud Keychain.
+                // Held so that the first key read passes and only the one after the refusal fails.
                 await phaseServer.hold("devices/history")
                 let enrollTask = Task { try await restarted.engine.enroll(replaceKey: false) }
                 try await eventually("devices/history held for row 48") {
@@ -9062,7 +8633,6 @@ import UserNotifications
                 SecretRead.FaultSeam.fail(faultItem)
                 await phaseServer.release("devices/history")
 
-                // Must throw `SecretRead.InjectedFaultError` instead of falling into `.keyMissing`.
                 await #expect(throws: SecretRead.InjectedFaultError.self) {
                     try await enrollTask.value
                 }
@@ -9071,7 +8641,6 @@ import UserNotifications
                 #expect(stepWhileFaulted != .keyMissing)
                 #expect(sessionWhileFaulted?.keyAsked != true)
 
-                // Clear fault: `headPassesJoinCheckpoint` reads the synced key and refuses with `join_checkpoint`.
                 SecretRead.FaultSeam.clear(faultItem)
                 await #expect(throws: MessagesError.server(code: "join_checkpoint")) {
                     try await within("headPassesJoinCheckpoint throws join_checkpoint after recovery") {
@@ -9108,7 +8677,6 @@ import UserNotifications
                 let own = try #require(phoneOwn)
                 let tokenRaw = try #require(try secrets.read(.session))
 
-                // Establish generation 5 and a pending session-end mark on disk.
                 let gen5 = MessagesSessionFile(
                     signedIn: true, generation: 5, accountID: own.account, deviceID: own.device, ended: nil
                 )
@@ -9117,14 +8685,12 @@ import UserNotifications
                 #expect(mark.publish(in: shared) == true)
                 let originalBytes = try Data(contentsOf: shared.session)
 
-                // Inject unreadable on `Messages/session`: `writeSessionFile` must abort without
-                // overwriting generation back to 1 or clearing `session-ended`.
+                // The write must not reset the generation to 1 or clear `session-ended`.
                 FileRead.FaultSeam.fail(shared.session)
                 await phone.engine.writeSessionFile(signedIn: false)
                 #expect(try Data(contentsOf: shared.session) == originalBytes)
                 #expect(FileManager.default.fileExists(atPath: shared.sessionEndMark.path))
 
-                // Clear fault: `writeSessionFile(signedIn: false)` advances generation monotonically to 6.
                 FileRead.FaultSeam.clear(shared.session)
                 await phone.engine.writeSessionFile(signedIn: false)
                 let updated = try #require(MessagesSessionFile.read(shared.session))
@@ -9157,20 +8723,17 @@ import UserNotifications
                 let initialSession = try #require(MessagesSessionFile.read(shared.session))
                 let mark = MessagesSessionEndMark(generation: initialSession.generation, token: tokenRaw, ended: .banned)
                 #expect(mark.publish(in: shared) == true)
-                // Only the status call may show the ban: otherwise the sign-up settings fetch, still in flight, can learn it first (403 account_banned) and the mark check never asks.
+                // Otherwise the sign-up settings fetch, still in flight, can learn of the ban first
+                // (403 account_banned) and the mark check never asks.
                 await phaseServer.banShowsOnlyInStatus("ana")
                 await phaseServer.ban("ana", rule: 1)
 
-                // Inject unreadable on `Messages/session`: `checkSessionEndMark` must preserve the
-                // extension's mark unread rather than calling `remove()`.
                 FileRead.FaultSeam.fail(shared.session)
                 await phone.engine.checkSessionEndMark()
                 #expect(FileManager.default.fileExists(atPath: shared.sessionEndMark.path))
                 let asksWhileFaulted = await phaseServer.exact("GET /v1/account/status")
                 #expect(asksWhileFaulted == 0)
 
-                // Clear fault: `checkSessionEndMark` queries status, updates `Messages/session` to
-                // `.banned`, and clears the mark.
                 FileRead.FaultSeam.clear(shared.session)
                 await phone.engine.checkSessionEndMark()
                 let asksAfter = await phaseServer.exact("GET /v1/account/status")
@@ -9217,8 +8780,8 @@ import UserNotifications
                 try validSentData.write(to: sentURL, options: [.atomic])
                 try validRefData.write(to: pictureRefURL, options: [.atomic])
 
-                // Inject unreadable on each optional sidecar in turn: import must neither commit
-                // an incomplete record nor delete the handoff folder.
+                // Each optional sidecar in turn: the import must neither commit an incomplete
+                // record nor delete the handoff folder.
                 for sidecarURL in [pictureURL, bundleURL, sentURL, pictureRefURL] {
                     defer { FileRead.FaultSeam.clear(sidecarURL) }
                     FileRead.FaultSeam.fail(sidecarURL)
@@ -9235,7 +8798,6 @@ import UserNotifications
                     FileRead.FaultSeam.clear(sidecarURL)
                 }
 
-                // Corrupt JSON on an existing `sent.json` is `.unreadable` (not absent): folder stays.
                 try Data("{corrupt".utf8).write(to: sentURL, options: [.atomic])
                 let corruptCapture = HandoffCommitCapture()
                 let corruptCount = await store.importAll(
@@ -9248,7 +8810,6 @@ import UserNotifications
                 #expect(corruptCapture.snapshot().isEmpty)
                 #expect(FileManager.default.fileExists(atPath: folder.path))
 
-                // Restore valid `sent.json`: import succeeds with all 4 sidecars intact and removes folder.
                 try validSentData.write(to: sentURL, options: [.atomic])
                 let finalCapture = HandoffCommitCapture()
                 let finalCount = await store.importAll(
@@ -9272,7 +8833,7 @@ import UserNotifications
                     w.pair.ana.secrets.refusesRead = nil
                 }
 
-                // First send fails `.offline`, keeping a locked `OpenHandoff` record on disk.
+                // An `.offline` failure keeps a locked `OpenHandoff` record on disk.
                 await w.pair.server.fail("/v1/bundles", times: 1)
                 let first = await w.share.send(ShareSendTests.link, to: [w.ben])
                 #expect(first.sent.isEmpty)
@@ -9283,7 +8844,6 @@ import UserNotifications
                 ).filter { !$0.lastPathComponent.hasPrefix(".") }
                 let keptFolder = try #require(keptFolders.first)
 
-                // 1. Unreadable `Messages/session`: must NOT discard kept record or report signedOut.
                 FileRead.FaultSeam.fail(w.files.session)
                 let whileSessionUnreadable = await w.share.send(ShareSendTests.link, to: [w.ben])
                 #expect(whileSessionUnreadable.sent.isEmpty)
@@ -9293,7 +8853,6 @@ import UserNotifications
                 #expect(FileManager.default.fileExists(atPath: keptFolder.path))
                 FileRead.FaultSeam.clear(w.files.session)
 
-                // 2. Unreadable Keychain `.session`: must NOT discard kept record or report signedOut.
                 w.pair.ana.secrets.refusesRead = { $0 == .session }
                 let whileKeychainUnreadable = await w.share.send(ShareSendTests.link, to: [w.ben])
                 #expect(whileKeychainUnreadable.sent.isEmpty)
@@ -9303,7 +8862,6 @@ import UserNotifications
                 #expect(FileManager.default.fileExists(atPath: keptFolder.path))
                 w.pair.ana.secrets.refusesRead = nil
 
-                // 3. Clear both faults: Try Again delivers the exact same kept record cleanly.
                 let recovered = await w.share.send(ShareSendTests.link, to: [w.ben])
                 #expect(recovered == ShareResult(sent: [w.ben], failed: []))
                 #expect(w.waiting == 1)
@@ -9319,8 +8877,8 @@ import UserNotifications
 
     // MARK: Round 6: Q1 (ii)-(iii), Q2, Q3
 
-    /// Test-only `SecretStore` wrapper that can inject malformed raw bytes or decode errors for
-    /// `.deviceKey` and `.signOutToken` reads without modifying the backing `InMemorySecretStore`.
+    /// Injects malformed bytes or decode errors for `.deviceKey` and `.signOutToken` reads without
+    /// changing the backing store.
     private final class MalformedSecretStore: SecretStore, @unchecked Sendable {
         enum Override: Sendable {
             case bytes(Data)
@@ -9372,9 +8930,7 @@ import UserNotifications
         func deleteDeviceItems() throws { try base.deleteDeviceItems() }
     }
 
-    /// Round 6 Q1 (ii): malformed `signouts.json` + Keychain listing returning a `.signOutToken`
-    /// item with bad bytes (wrong length or mismatched id) must stay unreadable: no rebuild,
-    /// corrupt file kept unchanged, and no pending-key cleanup.
+    /// Bad token bytes stay unreadable: no rebuild, and the corrupt file is kept.
     @Test(.timeLimit(.minutes(2)))
     func malformedSignOutsWithBadKeychainTokenBytesNeverRebuildsOrCleansPendingKey() async throws {
         let phaseServer = FakeServer()
@@ -9417,7 +8973,6 @@ import UserNotifications
             mismatchedToken = Crypto.random32()
         }
 
-        // Case 1: listed `.signOutToken(tokenID)` returns wrong-length bytes (16 bytes).
         badSecrets.setExtraSignOutIDs([tokenID])
         badSecrets.setReadOverride(.bytes(Data(repeating: 0x11, count: 16)), for: .signOutToken(tokenID))
         #expect(throws: SecretStoreError.badLength) {
@@ -9428,7 +8983,6 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: forgetURL.path))
         #expect(try rawSecrets.localAccountKey(accountA) != nil)
 
-        // Case 2: listed `.signOutToken(tokenID)` returns 32 bytes whose hash id disagrees with `tokenID`.
         badSecrets.setReadOverride(.bytes(mismatchedToken), for: .signOutToken(tokenID))
         #expect(throws: SecretStoreError.badLength) {
             _ = try PendingSignOuts.readChecked(in: directory, secrets: badSecrets)
@@ -9438,7 +8992,6 @@ import UserNotifications
         #expect(FileManager.default.fileExists(atPath: forgetURL.path))
         #expect(try rawSecrets.localAccountKey(accountA) != nil)
 
-        // Recovery: valid 32-byte token matching `tokenID` rebuilds cleanly and keeps the key while pending.
         badSecrets.setReadOverride(nil, for: .signOutToken(tokenID))
         badSecrets.setExtraSignOutIDs([])
         try rawSecrets.write(.signOutToken(tokenID), validToken)
@@ -9452,8 +9005,7 @@ import UserNotifications
         try await engine.closeForTest()
     }
 
-    /// Round 6 Q1 (iii): a malformed `.deviceKey` Keychain read at boot must be treated as
-    /// unreadable (never absent), preserving enrollment without triggering re-enrollment.
+    /// Unreadable, never absent.
     @Test(.timeLimit(.minutes(2)))
     func malformedDeviceKeyAtBootNeverTriggersReEnrollment() async throws {
         let phaseServer = FakeServer()
@@ -9473,7 +9025,6 @@ import UserNotifications
         await initial.engine.closeStore()
         await initial.probe.stop()
 
-        // Restart with `.deviceKey` returning malformed 16-byte data: must stay enrolled and never re-enroll.
         let badSecrets = MalformedSecretStore(SyncedSecretStore(local: rawSecrets, cloud: cloud))
         badSecrets.setReadOverride(.bytes(Data(repeating: 0x55, count: 16)), for: .deviceKey)
         var config = MessagesEngineConfiguration(
@@ -9501,7 +9052,6 @@ import UserNotifications
         #expect(sessionWhileBad?.enrolled == true)
         #expect(enrollsWhileBad == enrollsBefore)
 
-        // Restore valid device key: activation opens the existing store with zero re-enrollments.
         badSecrets.setReadOverride(nil, for: .deviceKey)
         await restarted.setActive(true)
         try await eventually("device recovers to ready without re-enrollment") {
@@ -9519,10 +9069,8 @@ import UserNotifications
         try await restarted.closeForTest()
     }
 
-    /// Round 6 Q2: explicit Sign Out while pending-sign-out list reconciliation is unresolved at
-    /// boot must not erase or skip leftovers; it remembers the Sign Out intent durably, shows the
-    /// pending/in-progress face (`.loading`) with no error, and completes automatically with
-    /// unsynced data in leftovers once foreground/launch retry resolves the read.
+    /// Sign Out remembers the intent, erases nothing and shows `.loading`; it completes, with the
+    /// unsynced data in the leftovers, once the read recovers.
     @Test(.timeLimit(.minutes(2)))
     func explicitSignOutWhilePendingSignOutsUnreadableDefersInProgressAndCompletesWithLeftovers() async throws {
         defer {
@@ -9548,7 +9096,6 @@ import UserNotifications
         let tokenID = try #require(PendingSignOuts.id(of: tokenRaw))
         let expectedIntent = MessagesEngine.PendingSignOutIntent(accountID: accountA.uuidString, tokenID: tokenID.hex)
 
-        // Create unsynced settings while offline so Sign Out MUST capture them in leftovers.
         for path in ["/v1/account/settings", "/v1/auth", "/v1/devices"] {
             await phaseServer.fail(path, times: 1000)
         }
@@ -9566,7 +9113,6 @@ import UserNotifications
         let storeURL = directory.appending(path: "messages.sqlite")
         let intentURL = directory.appending(path: "pending-signout-intent")
 
-        // Cold boot while `signouts.json` is unreadable.
         FileRead.FaultSeam.fail(signOutsURL)
         let restarted = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
@@ -9580,7 +9126,6 @@ import UserNotifications
         #expect(storeAtBoot == nil)
         #expect(tokenAtBoot == nil)
 
-        // User taps Sign Out: succeeds without error, erases nothing, enters pending/in-progress face.
         try await within("explicit signOut defers in progress while pending list is unreadable") {
             try await restarted.engine.signOut()
         }
@@ -9594,8 +9139,6 @@ import UserNotifications
         #expect(try secrets.read(.session) == tokenRaw)
         #expect(try secrets.signOutTokenIDs().isEmpty)
 
-        // Clear fault and run foreground retry: Sign Out completes automatically with unsynced
-        // settings captured in leftovers and the local session/store gone.
         FileRead.FaultSeam.clear(signOutsURL)
         await restarted.engine.setActive(true)
         try await eventually("deferred Sign Out completes after foreground retry") {
@@ -9620,15 +9163,12 @@ import UserNotifications
         await restarted.probe.stop()
     }
 
-    /// Round 14 B4: deterministically unsendable `history_out` rows (cannot parse or sealed id
-    /// disagrees with `record_id`) are skipped with one content-free log line so Sign Out completes
-    /// without wedging in `.loading`, while a database read failure on `history_out` still defers
-    /// in `.loading` and preserves the row in leftovers once the read fault clears.
+    /// A row that can never be sent is skipped with one log line without content; a failed database
+    /// read still defers Sign Out and keeps the row.
     @Test(.timeLimit(.minutes(2)))
     func signOutDropsAnUnsendableHistoryRowAndCompletes() async throws {
-        // Case 1: unparseable row and idMismatch row are dropped (never kept in leftovers or sent),
-        // logged with id + reason and NO row content, while valid rows beside them stay in leftovers
-        // and Sign Out completes without any SQLite rewrite.
+        // 1. A row that does not parse and one whose sealed id disagrees with `record_id`, beside
+        // valid rows.
         do {
             final class DroppedLogCapture: Sendable {
                 private let lines = Mutex<[String]>([])
@@ -9756,8 +9296,7 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // Case 2: database read failure on `history_out` still defers Sign Out in `.loading`
-        // without erasing, and completes with the row preserved in leftovers once the fault clears.
+        // 2. The read of `history_out` fails.
         do {
             let phaseServer = FakeServer()
             let directory = FileManager.default.temporaryDirectory
@@ -9824,7 +9363,6 @@ import UserNotifications
             #expect(try secrets.read(.session) == tokenRaw)
             #expect(try secrets.signOutTokenIDs().isEmpty)
 
-            // Restore `history_out`: foreground retry completes Sign Out with the row in leftovers.
             try await store.write { db in
                 try db.execute(sql: "ALTER TABLE history_out_bak RENAME TO history_out")
             }
@@ -9853,12 +9391,10 @@ import UserNotifications
         }
     }
 
-    /// Round 14b: sealing `history_out` rows during Sign Out drops only deterministic seal failures
-    /// (`AccountData.SealError`, `CryptoKitError.incorrectKeySize` / `.incorrectParameterSize`) with
-    /// one content-free log line; non-deterministic seal errors defer Sign Out in `.loading`, keep
-    /// the row, persist per-row consecutive failure counts across relaunch, seal normally into
-    /// leftovers if a retry succeeds, and drop the row with a content-free log once it fails
-    /// `FixedChoices.unsendableHistoryRowSealAttempts` activations in a row.
+    /// Only `AccountData.SealError` and CryptoKit's size errors are deterministic and drop the row
+    /// at once. Any other seal error defers Sign Out and counts per row, across relaunches; the row
+    /// is dropped after `FixedChoices.unsendableHistoryRowSealAttempts` activations in a row. Log
+    /// lines carry no content.
     @Test(.timeLimit(.minutes(2)))
     func signOutSealFailuresDropOnlyDeterministicRows() async throws {
         defer {
@@ -9897,8 +9433,7 @@ import UserNotifications
         )
         #expect(decodedLegacyIntent.sealFailures.isEmpty)
 
-        // Case (a): deterministic seal failure (`AccountData.SealError.tooLarge`) drops the row
-        // with one content-free log line and completes Sign Out.
+        // (a) A deterministic failure.
         do {
             let capturedLogs = DroppedLogCapture()
             MessagesEngine.droppedHistoryRowLog = { line in
@@ -10008,9 +9543,7 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // Case (b): transient seal failure defers Sign Out in `.loading` with row and store kept
-        // and no drop log; clearing the override and activating completes Sign Out with the row
-        // sealed into leftovers and flushed to the server.
+        // (b) A transient failure.
         do {
             let capturedLogs = DroppedLogCapture()
             MessagesEngine.droppedHistoryRowLog = { line in
@@ -10108,7 +9641,6 @@ import UserNotifications
             #expect(keptRows.first?.plain == recordPlain)
             #expect(capturedLogs.snapshot().isEmpty)
 
-            // Clear the override and activate: Sign Out completes with the row sealed in leftovers.
             MessagesEngine.historyRecordSealerOverride = nil
             await phone.engine.setActive(true)
             try await eventually("Sign Out completes after clearing transient seal override") {
@@ -10138,7 +9670,6 @@ import UserNotifications
             let sealedRow = try #require(keptLeftovers.records.first)
             #expect(keys.openRecord(id: sealedRow.id, blob: sealedRow.blob) == .record(record))
 
-            // Allow history upload and flush pending sign-out: row reaches server and signs out once.
             await phaseServer.fail("/v1/history", times: 0)
             await phone.engine.retryPendingSignOut()
             try await eventually("pending sign-out and leftovers flush to server") {
@@ -10170,9 +9701,7 @@ import UserNotifications
             await phone.probe.stop()
         }
 
-        // Case (c): persistent unknown seal error stays `.loading` on attempts 1 and 2 (surviving a
-        // relaunch between attempt 1 and 2 with no drop log), then drops the row with a content-free
-        // log on attempt 3 and completes Sign Out.
+        // (c) An unknown error that stays, with a relaunch between attempts 1 and 2.
         do {
             let capturedLogs = DroppedLogCapture()
             MessagesEngine.droppedHistoryRowLog = { line in
@@ -10240,7 +9769,6 @@ import UserNotifications
             let storeURL = directory.appending(path: "messages.sqlite")
             let intentURL = directory.appending(path: "pending-signout-intent")
 
-            // Attempt 1: stays `.loading`, keeps row, persists count 1, no drop log.
             try await within("attempt 1 defers on unknown seal error") {
                 try await phone.engine.signOut()
             }
@@ -10273,7 +9801,6 @@ import UserNotifications
             #expect(rowsAfterAttempt1.first?.plain == recordPlain)
             #expect(capturedLogs.snapshot().isEmpty)
 
-            // Relaunch between attempt 1 and attempt 2: persisted count survives on disk.
             try await phone.engine.closeForTest()
             await phone.engine.closeStore()
             await phone.probe.stop()
@@ -10294,7 +9821,6 @@ import UserNotifications
             #expect(stateAfterBoot == .loading)
             #expect(sealerCalls.value == 1)
 
-            // Attempt 2: stays `.loading`, keeps row, persists count 2, no drop log.
             await relaunched.engine.setActive(true)
             let engineState2 = await relaunched.engine.accountState
             let intent2 = await relaunched.engine.cachedPendingSignOutIntent
@@ -10328,7 +9854,6 @@ import UserNotifications
             #expect(rowsAfterAttempt2.first?.plain == recordPlain)
             #expect(capturedLogs.snapshot().isEmpty)
 
-            // Attempt 3: reaches bound, drops row with content-free log, and completes Sign Out.
             await relaunched.engine.setActive(true)
             try await eventually("Sign Out completes on attempt 3 after dropping row") {
                 let engineState = await relaunched.engine.accountState
@@ -10372,8 +9897,7 @@ import UserNotifications
             await relaunched.probe.stop()
         }
 
-        // Case (d): unknown seal error only on attempt 1, seals normally on attempt 2: Sign Out
-        // completes on attempt 2 with the row kept in leftovers (not dropped) and no drop log.
+        // (d) An unknown error on attempt 1 only.
         do {
             let capturedLogs = DroppedLogCapture()
             MessagesEngine.droppedHistoryRowLog = { line in
@@ -10441,7 +9965,6 @@ import UserNotifications
             let storeURL = directory.appending(path: "messages.sqlite")
             let intentURL = directory.appending(path: "pending-signout-intent")
 
-            // Attempt 1: defers with count 1 and keeps the row.
             try await within("attempt 1 defers on transient seal error") {
                 try await phone.engine.signOut()
             }
@@ -10471,7 +9994,6 @@ import UserNotifications
             #expect(rowsAfterAttempt1.first?.plain == recordPlain)
             #expect(capturedLogs.snapshot().isEmpty)
 
-            // Attempt 2: seals normally; Sign Out completes with the row in leftovers and no drop log.
             await phone.engine.setActive(true)
             try await eventually("Sign Out completes on attempt 2 after seal recovers") {
                 let engineState = await phone.engine.accountState
@@ -10501,7 +10023,6 @@ import UserNotifications
             let sealedRow = try #require(keptLeftovers.records.first)
             #expect(keys.openRecord(id: sealedRow.id, blob: sealedRow.blob) == .record(record))
 
-            // Flush leftovers to the server and complete the single server sign-out.
             await phaseServer.fail("/v1/history", times: 0)
             await phone.engine.retryPendingSignOut()
             try await eventually("pending sign-out and leftovers flush to server after transient recovery") {
@@ -10534,10 +10055,8 @@ import UserNotifications
         }
     }
 
-    /// Round 14 B1: if removing `pending-signout-intent` fails when account A finishes signing out,
-    /// the marker stays outstanding (never cleared in memory early) and is scoped to A's `(accountID,
-    /// tokenID)`. Account B can sign in, and on relaunch the stale marker is removed with no sign-out,
-    /// erase, or state change for B.
+    /// The marker of A's Sign Out cannot be removed. It is scoped to A's `(accountID, tokenID)`, so
+    /// on relaunch it goes with no effect on B.
     @Test(.timeLimit(.minutes(2)))
     func aSignOutMarkerFromAnEarlierAccountNeverSignsOutTheNextOne() async throws {
         defer {
@@ -10572,7 +10091,7 @@ import UserNotifications
         let storeURL = directory.appending(path: "messages.sqlite")
         let intentURL = directory.appending(path: "pending-signout-intent")
 
-        // Cold boot with `signouts.json` unreadable so A's Sign Out defers and writes the marker.
+        // An unreadable `signouts.json` defers A's Sign Out, which writes the marker.
         FileRead.FaultSeam.fail(signOutsURL)
         let engineA = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
@@ -10590,7 +10109,6 @@ import UserNotifications
         #expect(intentWhilePending == ownerA)
         #expect(FileManager.default.fileExists(atPath: intentURL.path))
 
-        // Finish A's Sign Out while removing `pending-signout-intent` fails via `FileRead.FaultSeam`.
         FileRead.FaultSeam.fail(intentURL)
         FileRead.FaultSeam.clear(signOutsURL)
         await engineA.engine.setActive(true)
@@ -10613,8 +10131,6 @@ import UserNotifications
         #expect(!FileManager.default.fileExists(atPath: sessionURL.path))
         #expect(!FileManager.default.fileExists(atPath: storeURL.path))
 
-        // Account B signs in while marker removal still fails so A's stale marker stays on disk
-        // into the relaunch.
         try await within("B signs in while stale marker removal is still failing") {
             try await engineA.signUp(name: "ben", handle: "ben")
         }
@@ -10633,8 +10149,6 @@ import UserNotifications
         await engineA.engine.closeStore()
         await engineA.probe.stop()
 
-        // Relaunch with the removal fault cleared: reconcile must remove A's stale marker without
-        // signing out, erasing, or changing B's ready state.
         FileRead.FaultSeam.clear(intentURL)
         let relaunched = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
@@ -10677,8 +10191,7 @@ import UserNotifications
         await relaunched.probe.stop()
     }
 
-    /// Round 14 B2: a deferred Sign Out retry suspended mid-flush must never re-arm its intent
-    /// against a successor session after A is erased and B signs in.
+    /// A's retry is suspended in its flush while A is erased and B signs in.
     @Test(.timeLimit(.minutes(2)))
     func aDeferredSignOutNeverReArmsAgainstTheAccountThatReplacedIt() async throws {
         defer {
@@ -10732,7 +10245,7 @@ import UserNotifications
         let storeURL = directory.appending(path: "messages.sqlite")
         let intentURL = directory.appending(path: "pending-signout-intent")
 
-        // Cold boot with `signouts.json` unreadable so A's Sign Out defers and writes the marker.
+        // An unreadable `signouts.json` defers A's Sign Out, which writes the marker.
         FileRead.FaultSeam.fail(signOutsURL)
         let engine = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
@@ -10746,8 +10259,6 @@ import UserNotifications
         #expect(intentWhileDeferred == ownerA)
         #expect(FileManager.default.fileExists(atPath: intentURL.path))
 
-        // Clear the fault and retry A's deferred Sign Out, holding its `POST /v1/history/records`
-        // flush mid-flight so we can erase A and sign in B while it is suspended.
         FileRead.FaultSeam.clear(signOutsURL)
         await phaseServer.hold("POST /v1/history/records")
         let retryTask = Task { await engine.engine.setActive(true) }
@@ -10762,7 +10273,6 @@ import UserNotifications
                 return waiting == 1
             }
 
-            // Erase A (clearing its Sign Out intent) and sign in B before the held request resolves.
             let erased = await engine.engine.eraseLocal(deleteAccountKey: false)
             #expect(erased == true)
             let intentAfterErase = await engine.engine.cachedPendingSignOutIntent
@@ -10787,7 +10297,6 @@ import UserNotifications
             throw error
         }
 
-        // Fail and release the held flush request: A's retired retry must exit without re-arming.
         await phaseServer.fail("/v1/history/records", times: 1)
         await phaseServer.release("POST /v1/history/records")
         try await within("suspended Sign Out retry settles") {
@@ -10806,7 +10315,6 @@ import UserNotifications
         #expect(unreadableAfterRelease == false)
         #expect(!FileManager.default.fileExists(atPath: intentURL.path))
 
-        // Another foreground reconcile must keep B ready and intact (no marker, no sign-out, no erase).
         await engine.engine.setActive(true)
         let finalEngineState = await engine.engine.accountState
         let finalProbeState = await engine.probe.account
@@ -10832,10 +10340,8 @@ import UserNotifications
         await engine.probe.stop()
     }
 
-    /// Round 14 B3: after a clean boot that read the pending sign-out list and Keychain inventory
-    /// cleanly, explicit Sign Out must re-read both freshly before committing or erasing; when
-    /// either turns unreadable, Sign Out defers in `.loading` with no erase or server sign-out,
-    /// then completes once the fault clears and foreground activation retries.
+    /// A clean boot already read the list; Sign Out must read it and the Keychain inventory again
+    /// before it commits or erases.
     @Test(.timeLimit(.minutes(2)))
     func signOutAfterABootThatReadTheListRereadsItAndWaitsWhenItTurnsUnreadable() async throws {
         enum FaultKind: String, CaseIterable {
@@ -10876,7 +10382,6 @@ import UserNotifications
             let storeURL = directory.appending(path: "messages.sqlite")
             let intentURL = directory.appending(path: "pending-signout-intent")
 
-            // Clean restart: boot reads the list and inventory cleanly and reaches `.ready`.
             let restarted = await TestDevice.make(
                 transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
                 directory: directory, cloud: cloud, keyWait: 0.1
@@ -10893,7 +10398,6 @@ import UserNotifications
 
             let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
 
-            // Inject the read fault AFTER the clean boot.
             switch faultKind {
             case .signOutsFile:
                 FileRead.FaultSeam.fail(signOutsURL)
@@ -10901,7 +10405,6 @@ import UserNotifications
                 secrets.refusesSignOutListing = { true }
             }
 
-            // Explicit Sign Out must not throw or erase; it defers in `.loading` with the owner marker.
             try await within("explicit signOut defers on fresh unreadable (\(faultKind.rawValue))") {
                 try await restarted.engine.signOut()
             }
@@ -10922,7 +10425,6 @@ import UserNotifications
             #expect(try secrets.read(.session) == tokenRaw)
             #expect(signOutsWhileDeferred == signOutsBefore)
 
-            // Clear the fault and foreground-activate: Sign Out completes cleanly with one server sign-out.
             switch faultKind {
             case .signOutsFile:
                 FileRead.FaultSeam.clear(signOutsURL)
@@ -10970,10 +10472,7 @@ import UserNotifications
     }
     #endif
 
-    /// Round 15, item 1: only foreground activation finishes a remembered Sign Out. Background
-    /// refresh and repeated explicit `signOut()` calls without activation must issue zero account
-    /// requests, leave the persisted seal-failure count unchanged, retain the `history_out` row,
-    /// and emit no drop log.
+    /// Only foreground activation finishes a remembered Sign Out.
     @Test(.timeLimit(.minutes(2)))
     func backgroundRefreshDoesNotFinishRememberedSignOutOrAdvanceSealAttempts() async throws {
         defer {
@@ -11025,7 +10524,6 @@ import UserNotifications
         let storeOpt = await phone.engine.store
         let store = try #require(storeOpt)
 
-        // Fail history and settings so attempt 1 defers with count 1 and unsynced data waiting.
         await phaseServer.fail("/v1/history", times: 1000)
         await phaseServer.fail("/v1/account/settings", times: 1000)
         try await within("queue unsynced setting") {
@@ -11064,7 +10562,6 @@ import UserNotifications
         let sessionURL = directory.appending(path: "session.json")
         let storeURL = directory.appending(path: "messages.sqlite")
 
-        // Attempt 1 defers and persists count 1.
         try await within("attempt 1 defers with count 1") {
             try await phone.engine.signOut()
         }
@@ -11083,12 +10580,11 @@ import UserNotifications
         await phone.engine.closeStore()
         await phone.probe.stop()
 
-        // Make every server endpoint healthy so any leaked request during background work is observed.
+        // Healthy endpoints, so any request that leaks is seen.
         await phaseServer.fail("/v1/history", times: 0)
         await phaseServer.fail("/v1/account/settings", times: 0)
         let requestsBefore = await phaseServer.requests.count
 
-        // Cold boot WITHOUT activation, run backgroundRefresh twice, and repeat explicit signOut().
         let relaunched = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -11100,7 +10596,6 @@ import UserNotifications
             try await relaunched.engine.signOut()
         }
 
-        // Admission gate refuses authenticated calls while quarantined.
         let probeRequest = URLRequest(url: Self.base.appending(path: "v1/account/status"))
         await #expect(throws: MessagesError.notSignedIn) {
             _ = try await relaunched.engine.authorizedData(for: probeRequest)
@@ -11131,7 +10626,6 @@ import UserNotifications
         await relaunched.engine.closeStore()
         await relaunched.probe.stop()
 
-        // Verify the history_out row is still intact on disk.
         let verifyStore = try MessagesStore.open(directory: directory)
         defer { verifyStore.close() }
         let keptRows = try await verifyStore.read { db in
@@ -11143,9 +10637,8 @@ import UserNotifications
         #expect(keptRows.first?.plain == recordPlain)
     }
 
-    /// A history flush scheduled after a remembered Sign Out's quarantine starts must clear
-    /// `historyFlushScheduled` before `inSession` refuses it so later flushes and `closeForTest()`
-    /// never stick, while performing zero history uploads during quarantine.
+    /// The refused flush must clear `historyFlushScheduled` first, or later flushes and
+    /// `closeForTest()` stick.
     @Test(.timeLimit(.minutes(2)))
     func aHistoryFlushScheduledDuringQuarantineNeverSticks() async throws {
         defer {
@@ -11208,7 +10701,7 @@ import UserNotifications
         let quarantined = await phone.engine.signOutQuarantined
         #expect(quarantined == true)
 
-        // Make /v1/history healthy so any unrefused flush would upload to the server.
+        // Healthy, so an unrefused flush would upload.
         await phaseServer.fail("/v1/history", times: 0)
         let historyBefore = await phaseServer.historyCount("ana")
         let historyPostsBefore = await phaseServer.exact("POST /v1/history/records")
@@ -11233,10 +10726,8 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// Round 15, item 2: remembering or cold-booting a matching Sign Out intent invalidates
-    /// extension access (`Messages/session` signed out, trust snapshot removed), clears badges and
-    /// delivered notifications, blocks NSE fetches/content and Share targets/sends, and publishes
-    /// no conversation previews or account metadata to initial subscribers.
+    /// A remembered Sign Out closes every surface at once: extensions, badges, delivered
+    /// notifications, Share, and conversation previews.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutColdBootHidesAccountFromExtensionsAndSubscribers() async throws {
         defer {
@@ -11301,8 +10792,7 @@ import UserNotifications
         let benOwn = try #require(benOwnOpt)
         let benDeviceKey = try #require(try benSecrets.deviceKey())
 
-        // Capture a valid signed-in shared session file, trust snapshot, Share target, and a
-        // genuinely readable notification payload (both fetch-by-q and inline) before Sign Out.
+        // All valid before Sign Out, so a refusal below comes from the Sign Out alone.
         let preSessionBytes = try Data(contentsOf: shared.session)
         let preSnapshotBytes = try Data(contentsOf: shared.trustSnapshot)
         let preSession = try #require(MessagesSessionFile.read(shared.session))
@@ -11362,7 +10852,6 @@ import UserNotifications
             ],
         ]
 
-        // Confirm the notification IS readable before deferring Sign Out.
         let preFetchCounter = FetchCounter()
         let preProcessor = NotificationProcessor(
             secrets: anaSecrets.view(as: .appExtension), files: shared,
@@ -11382,7 +10871,6 @@ import UserNotifications
         }
         #expect(preFetchCounter.value == 1)
 
-        // Defer Sign Out while `signouts.json` is unreadable: shared file must immediately become signed out.
         let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
         FileRead.FaultSeam.fail(signOutsURL)
         try await within("Ana defers Sign Out") {
@@ -11396,8 +10884,7 @@ import UserNotifications
         await ana.engine.closeStore()
         await ana.probe.stop()
 
-        // Clear the signouts fault and re-seed a stale signed-in shared session file and trust
-        // snapshot before relaunch so cold boot itself must invalidate them before anything else.
+        // Stale signed-in shared files, which the cold boot must invalidate before anything else.
         FileRead.FaultSeam.clear(signOutsURL)
         try preSessionBytes.write(to: shared.session, options: [.atomic])
         try preSnapshotBytes.write(to: shared.trustSnapshot, options: [.atomic])
@@ -11407,7 +10894,6 @@ import UserNotifications
         let requestsBefore = await phaseServer.requests.count
         let bundlesBefore = await phaseServer.acceptedBundles
 
-        // Relaunch WITHOUT activation and subscribe through MessagesService.
         let relaunched = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: anaSecrets,
             directory: anaDir, shared: shared, cloud: anaCloud, keyWait: 0.1
@@ -11429,12 +10915,10 @@ import UserNotifications
             await MainActor.run { service.isSignOutQuarantined && service.account == .loading }
         }
 
-        // 1. Shared files invalidated and never republished as signed in.
         let bootedSharedSession = try #require(MessagesSessionFile.read(shared.session))
         #expect(bootedSharedSession.signedIn == false)
         #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
 
-        // 2. Notification processing returns `.signedOut` with zero fetches and zero content.
         let postFetchCounter = FetchCounter()
         let postProcessor = NotificationProcessor(
             secrets: anaSecrets.view(as: .appExtension), files: shared,
@@ -11454,7 +10938,6 @@ import UserNotifications
         #expect(inlineDecision == .signedOut)
         #expect(postFetchCounter.value == 0)
 
-        // 3. Share extension sees signed out (no targets) and refuses send with zero delivery.
         let postShareState = shareSession.state()
         #expect(postShareState == .signedOut)
         let shareResult = await shareSession.send(ShareSendTests.link, to: [benTarget])
@@ -11463,7 +10946,6 @@ import UserNotifications
         #expect(shareResult.failed.map(\.reason) == [.signedOut])
         #expect(HandoffStore(files: shared).waitingCount == 0)
 
-        // 4. Initial subscriber receives no previews, no account metadata, and clears badge/rows.
         let subscriberSnapshot = await MainActor.run {
             (
                 account: service.account,
@@ -11512,10 +10994,8 @@ import UserNotifications
         await ben.probe.stop()
     }
 
-    /// Round 15, item 3: on a cold boot with a matching Sign Out intent and no activation,
-    /// `replyFromNotification` (direct conversation and unknown push thread), `conversationID(forPushThread:)`,
-    /// `drainQueue()`, and `sendDueNow(within:)` refuse inside the quarantine gate with zero sends,
-    /// zero queue fetches/acks, failed reply results, and existing due outbox items preserved.
+    /// Not activated, a notification reply, a thread lookup, a queue drain and due sends are all
+    /// refused; due outbox items stay.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutBackgroundNotificationCannotReplyOrDrainQueue() async throws {
         defer {
@@ -11567,7 +11047,6 @@ import UserNotifications
         let knownThread = PushRef.ref(pushSecret: pushSecret, conversation: knownConvID)
         let unknownThread = PushRef.ref(pushSecret: pushSecret, conversation: ID16.random())
 
-        // Create a due outbox item in Ana's store while `/v1/bundles` fails.
         await phaseServer.fail("/v1/bundles", times: 1000)
         await ana.engine.setActive(false)
         let queuedOutbox = await ana.send("Existing due outbox item", in: knownConversation)
@@ -11582,7 +11061,7 @@ import UserNotifications
         }
         #expect(dueBefore == 1)
 
-        // Defer Sign Out so a matching owner-bound marker is persisted on disk.
+        // An unreadable `signouts.json` defers Sign Out, which writes the marker.
         let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
         FileRead.FaultSeam.fail(signOutsURL)
         try await within("Ana defers Sign Out with matching marker") {
@@ -11592,11 +11071,10 @@ import UserNotifications
         await ana.engine.closeStore()
         await ana.probe.stop()
 
-        // Clear faults so any unguarded reply, outbox drain, or queue fetch would hit the server.
+        // No faults, so an unguarded reply, send or fetch would reach the server.
         FileRead.FaultSeam.clear(signOutsURL)
         await phaseServer.fail("/v1/bundles", times: 0)
 
-        // Queue a new message from Ben while Ana is closed so `drainQueue()` would have work to fetch/ack.
         let benSentWhileClosed = await ben.send("Queued while signing out", in: knownConversation)
         #expect(!benSentWhileClosed.isEmpty)
         try await eventually("Ben's message queued on server for Ana") {
@@ -11613,7 +11091,6 @@ import UserNotifications
         let queueFetchesBefore = await phaseServer.count("GET /v1/queue")
         let queueAcksBefore = await phaseServer.count("POST /v1/queue")
 
-        // Cold boot Ana WITHOUT activation and exercise both reply variants + lookup/drain helpers.
         let relaunched = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: anaSecrets,
             directory: anaDir, cloud: anaCloud, keyWait: 0.1
@@ -11663,7 +11140,6 @@ import UserNotifications
         await relaunched.engine.closeStore()
         await relaunched.probe.stop()
 
-        // Verify the due outbox item is still intact and neither reply was stored or kept as draft.
         let verifyStore = try MessagesStore.open(directory: anaDir)
         defer { verifyStore.close() }
         let postState = try await verifyStore.read { db -> (outbox: Int64, drafts: Int64, waiting: Data?, replyMessages: Int64) in
@@ -11682,9 +11158,8 @@ import UserNotifications
         #expect(postState.replyMessages == 0)
     }
 
-    /// Round 15, item 4: an exact legacy 1-byte `Data([1])` marker is unowned and removed with no
-    /// other action (never blocking or signing out a valid session), while genuine I/O failures
-    /// reading the marker remain unreadable until cleared.
+    /// An older build's marker is the single byte 1 and names no owner: it is removed with no other
+    /// action. A marker that cannot be read stays unreadable.
     @Test(.timeLimit(.minutes(2)))
     func legacyOneByteSignOutMarkerCannotPermanentlyBlockAccount() async throws {
         defer {
@@ -11714,7 +11189,6 @@ import UserNotifications
         let sessionURL = directory.appending(path: "session.json")
         let storeURL = directory.appending(path: "messages.sqlite")
 
-        // Case 1: genuine I/O failure reading `pending-signout-intent` still stays unreadable.
         try Data([1]).write(to: intentURL, options: [.atomic])
         FileRead.FaultSeam.fail(intentURL)
         let ioFaulted = await TestDevice.make(
@@ -11728,8 +11202,6 @@ import UserNotifications
         #expect(stateWhileFaulted == .loading)
         #expect(FileManager.default.fileExists(atPath: intentURL.path))
 
-        // Clearing the I/O fault lets activation recognize the exact 1-byte legacy marker,
-        // remove it with no other action, and bring Ana to `.ready` and `.connected`.
         FileRead.FaultSeam.clear(intentURL)
         await ioFaulted.engine.setActive(true)
         try await eventually("Ana recovers after I/O fault clears on legacy marker") {
@@ -11748,7 +11220,6 @@ import UserNotifications
         await ioFaulted.engine.closeStore()
         await ioFaulted.probe.stop()
 
-        // Case 2: clean cold boot with exact `Data([1])` marker removes it directly with no sign-out or erase.
         try Data([1]).write(to: intentURL, options: [.atomic])
         let booted = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
@@ -11783,11 +11254,8 @@ import UserNotifications
         await booted.probe.stop()
     }
 
-    /// Round 16, items 2 & 3: an explicit Sign Out whose owner cannot be established (`session.json`
-    /// unreadable, an older session without `tokenID` whose Keychain `.session` read fails, or
-    /// both) remembers nothing, does not quarantine, throws `MessagesError.server(code: "keychain")`,
-    /// sends no server sign-out, and leaves the account untouched. Replacing the folder and secrets
-    /// with account B and recovering leaves B ready and untouched.
+    /// Sign Out cannot tell whose session it is, so it throws, remembers nothing and leaves the
+    /// account as it is.
     @Test(.timeLimit(.minutes(2)))
     func signOutWithUnreadableOwnerFailsVisiblyAndTouchesNothing() async throws {
         enum OwnerFaultCase: String, CaseIterable {
@@ -11871,7 +11339,6 @@ import UserNotifications
             #expect(try Data(contentsOf: sessionURL) == sessionBytesBefore)
             #expect(FileManager.default.fileExists(atPath: storeURL.path))
 
-            // Verify Keychain items were untouched.
             let savedRefuses = secrets.refusesRead
             secrets.refusesRead = nil
             #expect(try secrets.read(.session) == tokenARaw)
@@ -11901,7 +11368,6 @@ import UserNotifications
                 await ben.engine.closeStore()
                 await ben.probe.stop()
 
-                // Replace folder and secrets with account B's session and recover.
                 for name in ["session.json", "messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm"] {
                     try? FileManager.default.removeItem(at: directory.appending(path: name))
                     let src = benDir.appending(path: name)
@@ -11945,10 +11411,7 @@ import UserNotifications
         }
     }
 
-    /// Round 15, item 6: even when both `verifyPendingSignOutReadsFresh` preflights succeed, if the
-    /// authoritative gated `lifecycleState()` snapshot fails either its `pendingList` (`signouts.json`)
-    /// or `pendingItems` (Keychain `.signOutToken` inventory) read, `.signOut` defers in `.loading`
-    /// with the owner-bound intent remembered and zero commit, erase, or server Sign Out.
+    /// Both preflight reads pass, and the gated `lifecycleState()` read fails.
     @Test(.timeLimit(.minutes(2)))
     func explicitSignOutDefersWhenGatedInventoryReadFailsAfterSuccessfulPreflights() async throws {
         enum FaultKind: String, CaseIterable {
@@ -12016,7 +11479,7 @@ import UserNotifications
             let signOutsBefore = await phaseServer.exact("POST /v1/auth/sign-out")
             let listingCounter = ListingCounter()
 
-            // Let both preflights (reads 1 & 2) succeed and fault ONLY read 3 inside `lifecycleState()`.
+            // Reads 1 and 2 are the preflights; read 3 is inside `lifecycleState()`.
             switch faultKind {
             case .pendingList:
                 FileRead.FaultSeam.failAfter(signOutsURL, skip: 2, count: 1)
@@ -12031,11 +11494,9 @@ import UserNotifications
                 try await restarted.engine.signOut()
             }
 
-            // Prove both preflights succeeded and the 3rd (gated snapshot) read was what failed.
             switch faultKind {
             case .pendingList:
                 if case .absent = FileRead.bytes(at: signOutsURL) {
-                    // 1-shot fault after 2 skips was consumed on the 3rd read.
                 } else {
                     Issue.record("expected 3rd signouts.json read to consume the 1-shot fault")
                 }
@@ -12065,7 +11526,6 @@ import UserNotifications
             #expect(try secrets.signOutTokenIDs().isEmpty)
             #expect(signOutsWhileDeferred == signOutsBefore)
 
-            // Foreground activation completes Sign Out cleanly once reads succeed.
             FileRead.FaultSeam.clear(signOutsURL)
             secrets.refusesSignOutListing = nil
             await restarted.engine.setActive(true)
@@ -12090,9 +11550,7 @@ import UserNotifications
         }
     }
 
-    /// Round 15, item 7: persisted seal-failure counts outside `0...FixedChoices.unsendableHistoryRowSealAttempts`
-    /// (`Int.max`, negative, out-of-range) are reset to `0` on decode (never crashing and never
-    /// serving as evidence for a premature drop) and retry increments saturate cleanly.
+    /// Counts outside the bound are read as 0, so they never drop a row early.
     @Test(.timeLimit(.minutes(2)))
     func invalidPersistedSealCountsCannotCrashOrPrematurelyDropHistory() async throws {
         defer {
@@ -12111,7 +11569,6 @@ import UserNotifications
         let maxAttempts = FixedChoices.unsendableHistoryRowSealAttempts
         #expect(maxAttempts == 3)
 
-        // Direct decode check: invalid counts reset to 0 while in-range counts stay intact.
         let sampleJSON = Data(
             """
             {
@@ -12186,7 +11643,6 @@ import UserNotifications
             await initial.engine.closeStore()
             await initial.probe.stop()
 
-            // Seed a matching `pending-signout-intent` JSON containing the invalid seal count.
             let intentURL = directory.appending(path: "pending-signout-intent")
             let sessionURL = directory.appending(path: "session.json")
             let storeURL = directory.appending(path: "messages.sqlite")
@@ -12212,7 +11668,6 @@ import UserNotifications
             let intentAtBoot = await relaunched.engine.cachedPendingSignOutIntent
             #expect(intentAtBoot?.sealFailures[recordIDHex] == 0)
 
-            // First activation after invalid count: no crash, row kept, count restarts cleanly at 1.
             await relaunched.engine.setActive(true)
             let state1 = await relaunched.engine.accountState
             let intent1 = await relaunched.engine.cachedPendingSignOutIntent
@@ -12232,7 +11687,6 @@ import UserNotifications
             }
             #expect(rows1 == [recordID])
 
-            // Second activation: count reaches 2, row still kept, no drop log.
             await relaunched.engine.setActive(true)
             let state2 = await relaunched.engine.accountState
             let intent2 = await relaunched.engine.cachedPendingSignOutIntent
@@ -12240,7 +11694,6 @@ import UserNotifications
             #expect(intent2?.sealFailures[recordIDHex] == 2)
             #expect(capturedLogs.snapshot().isEmpty)
 
-            // Third activation: reaches bound (3), drops row with content-free log, completes Sign Out.
             await relaunched.engine.setActive(true)
             try await eventually("Sign Out completes on attempt 3 after restarted count") {
                 let engineState = await relaunched.engine.accountState
@@ -12265,10 +11718,8 @@ import UserNotifications
         }
     }
 
-    /// Round 16, item 1: a transient store-open or device-key failure during activation 1's
-    /// foreground Sign Out retry leaves Sign Out deferred without wedging activation 2; recovering
-    /// without restarting and activating again re-resolves the failure under `signOutRetry`,
-    /// preserves unsynced leftovers, and completes Sign Out.
+    /// A failure on activation 1 defers Sign Out and must not wedge activation 2, with no restart
+    /// between.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutRetriesTransientStoreAndDeviceKeyFailuresOnNextActivation() async throws {
         enum RetryFaultKind: String, CaseIterable {
@@ -12303,7 +11754,6 @@ import UserNotifications
             let store = try #require(storeOpt)
             try await initial.engine.closeForTest()
 
-            // Seed unsynced settings and an unsynced history_out row before deferring Sign Out.
             let historyRecord = HistoryRecord.snapshot(.init(
                 conversation: ID16.random(),
                 seq: 1,
@@ -12342,7 +11792,6 @@ import UserNotifications
             await initial.probe.stop()
             FileRead.FaultSeam.clear(signOutsURL)
 
-            // Cold relaunch with matching marker: store stays unopened while quarantined.
             let relaunched = await TestDevice.make(
                 transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
                 directory: directory, cloud: cloud, keyWait: 0.1
@@ -12353,7 +11802,6 @@ import UserNotifications
             #expect(quarantinedAtBoot == true)
             #expect(storeAtBoot == nil)
 
-            // Inject transient failure for activation 1.
             switch faultKind {
             case .storeOpen:
                 await relaunched.engine.setStoreOpenFailuresRemaining(1)
@@ -12361,7 +11809,6 @@ import UserNotifications
                 secrets.refusesRead = { $0 == .deviceKey }
             }
 
-            // Activation 1 hits the failure and defers without erasing or dropping leftovers.
             await relaunched.engine.setActive(true)
             let state1 = await relaunched.engine.accountState
             let quarantined1 = await relaunched.engine.signOutQuarantined
@@ -12383,7 +11830,6 @@ import UserNotifications
                 #expect(flag == true)
             }
 
-            // Recover WITHOUT restarting and activate again: must unwedge, preserve leftovers, and complete.
             secrets.refusesRead = nil
             await relaunched.engine.setActive(true)
             try await eventually("activation 2 completes Sign Out (\(faultKind.rawValue))") {
@@ -12428,10 +11874,9 @@ import UserNotifications
         }
     }
 
-    /// Round 16, item 4: remembering a Sign Out or loading a remembered marker fails closed across
-    /// extensions even when `Messages/session` cannot be read or written and `trust.snapshot` stays
-    /// on disk; unfinished invalidation stays an obligation retried at launch and activation until
-    /// every part succeeds.
+    /// `Messages/session` cannot be read or written and `trust.snapshot` stays on disk: extensions
+    /// still refuse, and the invalidation is retried at launch and activation until every part
+    /// succeeds.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutFailsClosedWhenSharedSessionInvalidationFails() async throws {
         enum SharedFaultKind: String, CaseIterable {
@@ -12599,7 +12044,6 @@ import UserNotifications
                 ],
             ]
 
-            // Baseline: notification is readable and fetches before Sign Out.
             let preFetchCounter = FetchCounter()
             let preProcessor = NotificationProcessor(
                 secrets: anaSecrets.view(as: .appExtension), files: shared,
@@ -12619,8 +12063,7 @@ import UserNotifications
             }
             #expect(preFetchCounter.value == 1)
 
-            // Defer Sign Out while injecting shared-session invalidation failure against a valid
-            // signed-in snapshot (also fault trustSnapshot removal so the valid snapshot remains on disk).
+            // The snapshot's removal fails too, so a valid one stays on disk.
             let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
             FileRead.FaultSeam.fail(signOutsURL)
             FileRead.FaultSeam.fail(shared.trustSnapshot)
@@ -12650,7 +12093,6 @@ import UserNotifications
             }
             #expect(try Data(contentsOf: shared.session) == preSessionBytes)
 
-            // Before recovery: zero notification fetch/content, zero Share targets, zero Share delivery.
             let requestsBefore = await phaseServer.requests.count
             let bundlesBefore = await phaseServer.acceptedBundles
             let blockedFetchCounter = FetchCounter()
@@ -12694,9 +12136,8 @@ import UserNotifications
             #expect(requestsAfter == requestsBefore)
             #expect(bundlesAfter == bundlesBefore)
 
-            // For readFailure, also verify that even if `Messages/session` becomes readable before
-            // Plain retries `writeSessionFile(signedIn: false)`, `Messages/sign-out` still
-            // blocks notification fetch, Share targets, and Share delivery.
+            // Once `Messages/session` reads again, still signed in, only `Messages/sign-out` blocks
+            // the extensions until Plain rewrites it.
             if faultKind == .readFailure {
                 FileRead.FaultSeam.clear(shared.session)
                 let readableSessionBeforeRetry = try #require(MessagesSessionFile.read(shared.session))
@@ -12736,7 +12177,6 @@ import UserNotifications
                 FileRead.FaultSeam.fail(shared.session)
             }
 
-            // Recover shared-file faults while Sign Out stays deferred: activation completes the obligation.
             FileRead.FaultSeam.clear(shared.session)
             FileRead.FaultSeam.clear(shared.trustSnapshot)
             await ana.engine.setSessionFileWriteFails(false)
@@ -12754,8 +12194,8 @@ import UserNotifications
             await ana.engine.closeStore()
             await ana.probe.stop()
 
-            // Re-seed valid signed-in shared files and verify launch re-derives the obligation from
-            // the remembered marker and completes it on recovery (inject faults BEFORE `boot()`).
+            // Launch must derive the obligation again from the remembered marker. The faults go in
+            // before `boot()`.
             try preSessionBytes.write(to: shared.session, options: [.atomic])
             try preSnapshotBytes.write(to: shared.trustSnapshot, options: [.atomic])
 
@@ -12797,7 +12237,6 @@ import UserNotifications
             let relaunchedProbe = Probe()
             await relaunchedProbe.attach(relaunchedEngine)
 
-            // Clear all faults and activate: obligation completes and Sign Out finishes cleanly.
             FileRead.FaultSeam.clear(shared.session)
             FileRead.FaultSeam.clear(shared.trustSnapshot)
             FileRead.FaultSeam.clear(signOutsURL)
@@ -12828,9 +12267,8 @@ import UserNotifications
         }
     }
 
-    /// Round 16, item 5: an initial subscriber suspended inside `commentsDeletingForSubscriber()`
-    /// while a Sign Out is remembered must re-check the bound session and `signOutQuarantined`
-    /// right after resuming and yield zero account-bearing events.
+    /// The subscriber waits inside `commentsDeletingForSubscriber()` while a Sign Out is
+    /// remembered: it checks the session again when it resumes.
     @Test(.timeLimit(.minutes(2)))
     func initialSubscriberSuspendedDuringSignOutNeverReceivesAccountMetadata() async throws {
         final class OneShotGate: Sendable {
@@ -12914,7 +12352,7 @@ import UserNotifications
             return texts.contains("Private DM preview")
         }
 
-        // Seed a pending comment delete row so `commentsDeletingForSubscriber()` reads a non-empty set.
+        // So `commentsDeletingForSubscriber()` has something to read.
         let pendingCommentID = UUID()
         let initialStoreOpt = await initial.engine.store
         let initialStore = try #require(initialStoreOpt)
@@ -12931,8 +12369,7 @@ import UserNotifications
         try await ben.engine.closeForTest()
         await ben.probe.stop()
 
-        // Construct a fresh engine without attaching `Probe`, so `commentsDeletingKnown == nil` when
-        // our test subscriber subscribes after `boot()`.
+        // No `Probe`, so `commentsDeletingKnown` is still nil when the test's subscriber comes.
         let store: any SecretStore = SyncedSecretStore(local: anaSecrets, cloud: anaCloud)
         var config = MessagesEngineConfiguration(
             server: .dev, directory: anaDir, clientHeader: "ios/1/1", secrets: store,
@@ -12971,7 +12408,6 @@ import UserNotifications
             await entered.wait()
         }
 
-        // Defer Sign Out while the subscriber is suspended in `commentsDeletingForSubscriber()`.
         let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
         FileRead.FaultSeam.fail(signOutsURL)
         try await within("remember Sign Out while subscriber suspended") {
@@ -12980,8 +12416,8 @@ import UserNotifications
         let quarantined = await engine.signOutQuarantined
         #expect(quarantined == true)
 
-        // Wait until `applySignOutQuarantine`'s broadcast has landed, then capture its count so we
-        // wait specifically for `publishInitialState` to finish its post-release path to completion.
+        // Counted after the quarantine's own broadcast, so the wait below is for
+        // `publishInitialState` alone.
         try await eventually("quarantine broadcast delivered before release") {
             let emitted = recorder.snapshot()
             return emitted.contains {
@@ -12994,8 +12430,6 @@ import UserNotifications
             return false
         }.count
 
-        // Release the suspended read and wait for `publishInitialState` to finish and deliver its
-        // final quarantine event before cancelling and draining the collector task.
         release.signal()
         try await eventually("publishInitialState finished its post-release quarantine snapshot") {
             let underWay = await engine.initialStatePublicationsUnderWay
@@ -13008,7 +12442,6 @@ import UserNotifications
         collector.cancel()
         await collector.value
 
-        // Inspect EVERY emitted event: zero account-bearing metadata or content may ever appear.
         let emitted = recorder.snapshot()
         #expect(!emitted.isEmpty)
         for event in emitted {
@@ -13048,7 +12481,6 @@ import UserNotifications
             case .joinedKey(let joined):
                 #expect(joined == false)
             case .quickReactions(let row):
-                // Never the account's own emoji: only the defaults.
                 #expect(row == .defaults)
             case .connection(let conn):
                 #expect(conn == .offline)
@@ -13075,10 +12507,8 @@ import UserNotifications
         await engine.closeStore()
     }
 
-    /// Round 16, item 6: the single API token-attachment fence refuses authenticated requests locally
-    /// (`APIError.noLocalToken`) while `signOutQuarantined` unless `signOutRetry` is active; an
-    /// expired Sign Out flush task released after quarantine starts zero settings/history/profile
-    /// requests and keeps all local data intact until the foreground retry completes Sign Out.
+    /// A flush that outlived its deadline is released after the quarantine starts: requests are
+    /// refused locally (`APIError.noLocalToken`) and the data stays until the foreground retry.
     @Test(.timeLimit(.minutes(2)))
     func expiredSignOutFlushCannotStartRequestsAfterQuarantine() async throws {
         defer {
@@ -13107,8 +12537,7 @@ import UserNotifications
         let store = try #require(storeOpt)
         try await initial.engine.closeForTest()
 
-        // Seed pending settings, a pending history_out row, and a saved pending profile on disk
-        // while the engine is idle so `flushBeforeSignOut()` is what starts all three.
+        // Seeded while the engine is idle, so `flushBeforeSignOut()` is what starts all three.
         let historyRecord = HistoryRecord.snapshot(.init(
             conversation: ID16.random(),
             seq: 1,
@@ -13145,8 +12574,7 @@ import UserNotifications
         let stateAtBoot = await device.engine.accountState
         #expect(stateAtBoot.isReady)
 
-        // Hold `GET /v1/account/settings` past the 0.25s flush deadline, and force leftover
-        // collection to defer so Sign Out remembers the intent and enters quarantine.
+        // Held past the 0.25 s flush deadline, and leftovers fail, so Sign Out is remembered.
         await phaseServer.hold("GET /v1/account/settings")
         MessagesEngine.historyRecordSealerOverride = { candidate in
             if candidate == historyRecord {
@@ -13177,8 +12605,6 @@ import UserNotifications
         let profileGetsBefore = await phaseServer.exact("GET /v1/account/profile")
         let profilePutsBefore = await phaseServer.exact("PUT /v1/account/profile")
 
-        // Release `GET /v1/account/settings`: the expired flush task must NOT start any settings
-        // PUT, history POST, or profile GET/PUT while quarantined, and must keep all local data.
         await phaseServer.release("GET /v1/account/settings")
         let expiredFlush = await device.engine.signOutFlushTask
         let flushHandle = try #require(expiredFlush)
@@ -13198,7 +12624,6 @@ import UserNotifications
         #expect(profileGetsAfterRelease == profileGetsBefore)
         #expect(profilePutsAfterRelease == profilePutsBefore)
 
-        // All local pending data must remain intact after the local fence refusal.
         let pendingSettingsAfterRelease = await device.engine.pendingSettings()
         let profilePendingAfterRelease = await device.engine.session?.profilePending
         let deviceStoreOpt = await device.engine.store
@@ -13210,7 +12635,6 @@ import UserNotifications
         #expect(profilePendingAfterRelease == .saved)
         #expect(historyRowsAfterRelease == [recordID])
 
-        // Clear the leftover fault and foreground-activate: retry completes Sign Out and flushes.
         MessagesEngine.historyRecordSealerOverride = nil
         await device.engine.setActive(true)
         try await eventually("foreground retry completes Sign Out") {
@@ -13241,11 +12665,9 @@ import UserNotifications
         await device.probe.stop()
     }
 
-    /// Round 17, item 1: with the Keychain `.session` item temporarily unreadable (owner known from
-    /// `session.json`'s stored `tokenID`) AND shared-session file writes failing, remembering Sign
-    /// Out still publishes `MessagesSignOutMark` keyed by `tokenID`. Restoring only Keychain access
-    /// before any app activation must still block notification fetch/decide and Share state/send
-    /// with zero fetches, zero network requests, Share `.signedOut`, and nothing sent.
+    /// The Keychain token is unreadable and shared writes fail, so only `MessagesSignOutMark`,
+    /// keyed by `session.json`'s `tokenID`, tells the extensions. Restoring the Keychain alone must
+    /// not let them in.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutWithUnreadableTokenAndFailedSharedWriteBlocksExtensions() async throws {
         final class FetchCounter: Sendable {
@@ -13367,7 +12789,6 @@ import UserNotifications
             ],
         ]
 
-        // Baseline: notification opens and fetches before Sign Out.
         let preFetchCounter = FetchCounter()
         let preProcessor = NotificationProcessor(
             secrets: anaSecrets.view(as: .appExtension), files: shared,
@@ -13391,8 +12812,6 @@ import UserNotifications
         await ana.engine.closeStore()
         await ana.probe.stop()
 
-        // Cold-launch with Keychain `.session` unreadable (owner still known from `session.json`'s
-        // stored `tokenID`) AND shared-session file write failing (and trust.snapshot kept on disk).
         let relaunchStore: any SecretStore = SyncedSecretStore(local: anaSecrets, cloud: anaCloud)
         var relaunchConfig = MessagesEngineConfiguration(
             server: .dev, directory: anaDir, clientHeader: "ios/1/1", secrets: relaunchStore,
@@ -13418,7 +12837,6 @@ import UserNotifications
         #expect(tokenAtBoot == nil)
         #expect(storedTokenID == anaTokenID.hex)
 
-        // Remember Sign Out while both Keychain `.session` and shared-file writes are failing.
         try await within("remember Sign Out with unreadable token and failed shared write") {
             try await relaunched.signOut()
         }
@@ -13438,8 +12856,7 @@ import UserNotifications
             Issue.record("expected tokenID-keyed MessagesSignOutMark on disk")
         }
 
-        // Restore ONLY Keychain access (and trust.snapshot readability) WITHOUT activating the app:
-        // `Messages/session` is still the old signed-in file, and extensions must still refuse.
+        // `Messages/session` is still the old signed-in file.
         anaSecrets.refusesRead = nil
         FileRead.FaultSeam.clear(shared.trustSnapshot)
 
@@ -13497,7 +12914,6 @@ import UserNotifications
         #expect(requestsAfter == requestsBefore)
         #expect(bundlesAfter == bundlesBefore)
 
-        // Clean shutdown: restore shared writes and finish Sign Out on activation.
         await relaunched.setSessionFileWriteFails(false)
         await relaunched.setActive(true)
         try await eventually("foreground retry finishes Sign Out") {
@@ -13514,12 +12930,9 @@ import UserNotifications
         await ben.probe.stop()
     }
 
-    /// Round 17, item 2: unreadable `Messages/session`, unreadable `Messages/sign-out`, and an
-    /// ended session with an applicable `Messages/sign-out` mark all route message, request, and
-    /// account-update pushes with nonzero badges to `.signedOut` (generic presentation, badge 0,
-    /// zero fetches). For a normal signed-in user with NO Sign Out, a transient unreadable
-    /// `Messages/session` also fails closed to `.signedOut` (badge 0), and once the read recovers
-    /// the app's next foreground restores the badge to the real unread count.
+    /// Every push goes to `.signedOut` (generic, badge 0) while the shared session or the mark is
+    /// unreadable, or an ended session has a mark. With no Sign Out, the next foreground restores
+    /// the real badge.
     @Test(.timeLimit(.minutes(2)))
     func unreadableSharedSessionAndSignOutMarkNeverRestoreBadge() async throws {
         final class FetchCounter: Sendable {
@@ -13725,7 +13138,6 @@ import UserNotifications
             #endif
         }
 
-        // Background Ana first with NO Sign Out.
         await ana.engine.setActive(false)
         try await eventually("Ana offline after backgrounding") {
             let conn = await ana.probe.connection
@@ -13735,14 +13147,12 @@ import UserNotifications
         #expect(quarantinedNormal == false)
         #expect(!FileManager.default.fileExists(atPath: shared.signOutMark.path))
 
-        // (d) Normal signed-in user with NO Sign Out: transient shared-file read failure fails
-        // closed to `.signedOut` (badge 0); once the read recovers, next foreground restores the
-        // badge to the real unread count (2).
+        // (d) No Sign Out: a transient read failure fails closed, and the next foreground restores
+        // the badge (2).
         FileRead.FaultSeam.fail(shared.session)
         await assertAllThreeSignedOut(label: "(d) transient unreadable shared session")
         FileRead.FaultSeam.clear(shared.session)
 
-        // Confirm extension recovers immediately once `Messages/session` is readable again.
         let recoveredFetches = FetchCounter()
         let recoveredProcessor = NotificationProcessor(
             secrets: anaSecrets.view(as: .appExtension), files: shared,
@@ -13762,7 +13172,6 @@ import UserNotifications
         }
         #expect(recoveredFetches.value == 1)
 
-        // Drive the app's next foreground through `MessagesService` + `NotificationBadge` (+ `MessagesNotifications` on iOS).
         let service = await MainActor.run { MessagesService(backend: ana.engine) }
         await ana.engine.setActive(true)
         try await eventually("foreground service reports ready, connected, and 2 unread") {
@@ -13797,10 +13206,9 @@ import UserNotifications
                 badgeCenter: badgeCenter
             )
             notifications.clearIfSignedOut()
-            // Calling `apply()` on a ready service reaches `UNUserNotificationCenter.current()`
-            // via `registerIfAuthorized()`, which crashes the unhosted package xctest runner;
-            // drive `applyBadge(...)` from the live service values here instead (the hosted app
-            // target `PlainTests` covers the real `apply()` path).
+            // `apply()` reaches `UNUserNotificationCenter.current()`, which crashes the unhosted
+            // package test runner, so `applyBadge(...)` is called here; `PlainTests` covers
+            // `apply()`.
             notifications.applyBadge(NotificationBadge.rule(
                 account: service.account,
                 connection: service.connection,
@@ -13818,19 +13226,17 @@ import UserNotifications
             return conn == .offline
         }
 
-        // (a) Shared file unreadable (with sign-out mark unreadable too).
         FileRead.FaultSeam.fail(shared.session)
         FileRead.FaultSeam.fail(shared.signOutMark)
         await assertAllThreeSignedOut(label: "(a) shared file unreadable")
         FileRead.FaultSeam.clear(shared.session)
         FileRead.FaultSeam.clear(shared.signOutMark)
 
-        // (b) Sign-out mark unreadable with readable signed-in shared session.
         FileRead.FaultSeam.fail(shared.signOutMark)
         await assertAllThreeSignedOut(label: "(b) sign-out mark unreadable")
         FileRead.FaultSeam.clear(shared.signOutMark)
 
-        // (c) Ended session + applicable sign-out mark present (must evaluate mark before ended shortcut).
+        // (c) The mark must be read before the shortcut for an ended session.
         let endedSession = MessagesSessionFile(
             signedIn: true, generation: preSession.generation,
             accountID: preSession.accountID, deviceID: preSession.deviceID, ended: .signInAgain
@@ -13840,7 +13246,6 @@ import UserNotifications
         #expect(mark.publish(in: shared) == true)
         await assertAllThreeSignedOut(label: "(c) ended session + sign-out mark present")
 
-        // Restore files and shut down cleanly.
         _ = MessagesSignOutMark.remove(in: shared, ifStill: nil)
         try preSessionBytes.write(to: shared.session, options: [.atomic])
         try await ana.engine.closeForTest()
@@ -13850,10 +13255,8 @@ import UserNotifications
     }
 
     #if os(iOS)
-    /// Round 17, item 3: if a Sign Out becomes remembered (`MessagesSignOutMark` published) while
-    /// `NotificationPresenter.content(for:...)` is suspended in `previewsShow()`, the presenter
-    /// re-checks the session and mark before starting `picture(...)`: zero picture-loader calls,
-    /// generic notification, and badge 0.
+    /// Sign Out is remembered while the presenter is suspended in `previewsShow()`: it checks again
+    /// before it starts the picture.
     @Test(.timeLimit(.minutes(2)))
     func notificationPictureDoesNotStartAfterRememberedSignOut() async throws {
         final class OneShotGate: Sendable {
@@ -13976,13 +13379,11 @@ import UserNotifications
         }
         #expect(pictureCalls.value == 0)
 
-        // Remember Sign Out by publishing `MessagesSignOutMark` while suspended in `previewsShow`.
         let mark = MessagesSignOutMark(generation: openedSession.generation, tokenID: tokenID)
         #expect(mark.publish(in: w.files) == true)
         #expect(processor.isSessionSignedOut == true)
         #expect(processor.validatedSessionToken(for: openedSession) == nil)
 
-        // Resume preview authorization: picture fetch must NOT start, and output must be signed-out.
         releasePreviews.signal()
         let shown = await presenterTask.value
         #expect(pictureCalls.value == 0)
@@ -13996,10 +13397,8 @@ import UserNotifications
     }
     #endif
 
-    /// Round 17, item 4: a signed-in shared session file at `generation == UInt64.max` must not
-    /// trap on Sign Out or relaunch; extensions treat the exhausted generation as unreadable (fail
-    /// closed), the increment saturates without reusing an old generation, Sign Out invalidation
-    /// completes, and a cold-launch retry finishes Sign Out cleanly.
+    /// The generation is `UInt64.max`: the increment saturates instead of trapping, and extensions
+    /// treat that value as unreadable.
     @Test(.timeLimit(.minutes(2)))
     func pendingSignOutHandlesMaximumSharedGeneration() async throws {
         final class FetchCounter: Sendable {
@@ -14109,15 +13508,13 @@ import UserNotifications
             "p": ["k": "m", "r": pushRef, "s": 42, "rs": 41, "n": 1, "w": 0, "f": 99],
         ]
 
-        // Seed a signed-in shared session file at `UInt64.max`.
         let maxSignedIn = MessagesSessionFile(
             signedIn: true, generation: .max, accountID: anaOwn.account, deviceID: anaOwn.device
         )
         try maxSignedIn.write(to: shared.session)
 
-        // Exhausted generation fails closed in extensions even before Sign Out. Only the Share
-        // sheet's requests are counted (its `Plain-Client`) and the extension's fetches: Ana's and
-        // Ben's engines stay connected and may make requests of their own meanwhile.
+        // Only the Share sheet's requests are counted (its `Plain-Client`) and the extension's
+        // fetches: Ana's and Ben's engines stay connected and make requests of their own.
         let preExhaustedRequests = await phaseServer.count("/", by: ShareSendTests.sheet)
         let preExhaustedFetches = FetchCounter()
         let preExhaustedProcessor = NotificationProcessor(
@@ -14140,8 +13537,6 @@ import UserNotifications
         let postExhaustedRequests = await phaseServer.count("/", by: ShareSendTests.sheet)
         #expect(postExhaustedRequests == preExhaustedRequests)
 
-        // Defer Sign Out (fault `signouts.json`): invalidation must NOT crash on `UInt64.max + 1`,
-        // must saturate generation to `UInt64.max`, and must complete shared invalidation.
         let signOutsURL = anaDir.appending(path: PendingSignOuts.fileName)
         let sessionURL = anaDir.appending(path: "session.json")
         let storeURL = anaDir.appending(path: "messages.sqlite")
@@ -14167,8 +13562,6 @@ import UserNotifications
         await ana.engine.closeStore()
         await ana.probe.stop()
 
-        // Re-seed signed-in `UInt64.max` shared file + snapshot and cold-launch again: boot's
-        // quarantine invalidation must not crash, must refuse extensions, and foreground retry must succeed.
         try maxSignedIn.write(to: shared.session)
         try preSnapshotBytes.write(to: shared.trustSnapshot, options: [.atomic])
 
@@ -14196,7 +13589,6 @@ import UserNotifications
         #expect(!FileManager.default.fileExists(atPath: shared.trustSnapshot.path))
         #expect(!FileManager.default.fileExists(atPath: shared.signOutMark.path))
 
-        // Verify extensions refuse after cold launch.
         let blockedRequestsBefore = await phaseServer.count("/", by: ShareSendTests.sheet)
         let blockedFetches = FetchCounter()
         let blockedProcessor = NotificationProcessor(
@@ -14220,7 +13612,6 @@ import UserNotifications
         let blockedRequestsAfter = await phaseServer.count("/", by: ShareSendTests.sheet)
         #expect(blockedRequestsAfter == blockedRequestsBefore)
 
-        // Clear fault and activate: foreground Sign Out retry succeeds cleanly.
         let relaunchedProbe = Probe()
         await relaunchedProbe.attach(relaunched)
         FileRead.FaultSeam.clear(signOutsURL)
@@ -14254,11 +13645,7 @@ import UserNotifications
         await ben.probe.stop()
     }
 
-    /// Round 17e: when writing the durable Keychain `.signOutToken(id)` item itself fails,
-    /// explicit Sign Out aborts before erasing, throws `MessagesError.server(code: "keychain")`,
-    /// erases nothing, remembers no intent, does not quarantine, and sends zero server sign-outs
-    /// (matching the unreadable-owner ruling). Once Keychain writes recover, calling `signOut()`
-    /// again completes with local state erased and exactly one server sign-out.
+    /// The Keychain refuses `.signOutToken`: Sign Out throws, erases nothing and remembers nothing.
     @Test(.timeLimit(.minutes(2)))
     func signOutFailsVisiblyWhenSignOutTokenWriteFails() async throws {
         let phaseServer = FakeServer()
@@ -14294,7 +13681,6 @@ import UserNotifications
             return engineState.isReady && probeState.isReady
         }
 
-        // Refuse only Keychain `.signOutToken` writes so `keepPendingSignOut` aborts before erasing.
         secrets.refusesWrite = { item in
             if case .signOutToken = item { return true }
             return false
@@ -14328,7 +13714,6 @@ import UserNotifications
         #expect(try secrets.pendingAccountKey(accountA)?.key == pendingKey)
         #expect(signOutsAfterFail == 0)
 
-        // Clear the Keychain write refusal and call `signOut()` again: completes with one server sign-out.
         secrets.refusesWrite = nil
         try await within("Sign Out completes after signOutToken write refusal clears") {
             try await phone.engine.signOut()
@@ -14371,9 +13756,8 @@ import UserNotifications
         await phone.probe.stop()
     }
 
-    /// A history flush scheduled while a Sign Out is remembered is refused without uploading
-    /// Ana's history, and it never blocks the next account's history uploads on the same engine,
-    /// because the scheduled flag belongs to the old account's session.
+    /// The scheduled flag belongs to the old account's session, so it must not block the next
+    /// account's uploads.
     @Test(.timeLimit(.minutes(2)))
     func aRefusedHistoryFlushDuringRememberedSignOutDoesNotBlockTheNextAccount() async throws {
         let phaseServer = FakeServer()
@@ -14387,7 +13771,6 @@ import UserNotifications
             try? FileManager.default.removeItem(at: directory)
         }
 
-        // 1. Ana signs up with `TestDevice.make` (`config.historyUploadDelay = 0.02`).
         let phone = await TestDevice.make(
             transport: phaseServer, baseURL: Self.base, secret: "x", secrets: secrets,
             directory: directory, cloud: cloud, keyWait: 0.1
@@ -14407,7 +13790,6 @@ import UserNotifications
         let storeA = try #require(storeAOpt)
         try await phone.engine.closeForTest()
 
-        // Seed a pending `history_out` row for Ana while idle so an unblocked flush would upload it.
         let recordA = HistoryRecord.snapshot(.init(
             conversation: ID16.random(),
             seq: 1,
@@ -14425,7 +13807,6 @@ import UserNotifications
             )
         }
 
-        // 2. Defer Ana's Sign Out into the remembered (quarantined) state via unreadable `signouts.json`.
         let signOutsURL = directory.appending(path: PendingSignOuts.fileName)
         let intentURL = directory.appending(path: "pending-signout-intent")
         FileRead.FaultSeam.fail(signOutsURL)
@@ -14450,9 +13831,8 @@ import UserNotifications
         #expect(anaHistoryBefore == 0)
         #expect(historyPostsBefore == 0)
 
-        // 3. Schedule a history flush while quarantined; the timer fires with Ana's session key
-        // and is refused whether it fires before or after Sign Out completes. Ana's history must
-        // not upload meanwhile.
+        // The timer fires with Ana's session key and is refused, whether before or after Sign Out
+        // completes.
         let scheduledBefore = await phone.engine.historyFlushScheduled
         #expect(scheduledBefore == false)
         await phone.engine.scheduleHistoryFlush()
@@ -14467,7 +13847,6 @@ import UserNotifications
         }
         #expect(keptRowsA == [recordAID])
 
-        // 4. Clear the fault, activate, and wait until Ana's Sign Out completes.
         FileRead.FaultSeam.clear(signOutsURL)
         await phone.engine.setActive(true)
         try await eventually("Ana Sign Out completes after signouts.json fault clears") {
@@ -14497,7 +13876,6 @@ import UserNotifications
         #expect(intentAfterSignOut == nil)
         #expect(signOutsAfterAna == 1)
 
-        // 5. On the same engine, sign up account B ("ben") and schedule a history upload.
         try await within("Ben signs up on the same engine") {
             try await phone.signUp(name: "ben", handle: "ben")
         }
@@ -14538,7 +13916,6 @@ import UserNotifications
         }
         await phone.engine.scheduleHistoryFlush()
 
-        // 6. Ben's scheduled history upload reaches the server (fails if the old account's scheduled flag carried over).
         try await eventually("Ben's scheduled history flush reaches the server") {
             let count = await phaseServer.historyCount("ben")
             return count >= 1
@@ -14550,7 +13927,6 @@ import UserNotifications
         #expect(uploadedB.id == recordBID)
         #expect(keysB.openRecord(id: uploadedB.id, blob: uploadedB.blob) == .record(recordB))
 
-        // 7. Close the engine and stop the probe cleanly.
         try await phone.engine.closeForTest()
         await phone.probe.stop()
     }

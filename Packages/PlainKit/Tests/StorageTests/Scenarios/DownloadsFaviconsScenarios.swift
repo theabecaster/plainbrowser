@@ -3,7 +3,6 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// The Downloads list and the favicon cache.
 struct DownloadsFaviconsScenarios {
     func downloadsAndFavicons() async throws {
         let run = try ScenarioRun("DownloadsFavicons")

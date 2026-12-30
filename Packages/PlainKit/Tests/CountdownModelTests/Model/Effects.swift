@@ -1,29 +1,22 @@
-// The countdown's effects on one phone (§13.3, §13.4), decided in one place (round 10).
+// The countdown's effects on one phone (§13.3, §13.4), decided in one place.
 //
-// `desired` says what the effects should be, from durable facts and the clock only: the reminder
-// request (none, and why; or one at the end with the message's words), whether the delivered row
-// may stay, the cards Plain ends (each with its table row), whether the App Group record is needed
-// and whether a local card starts. `effectWork` compares it with what the system holds (the pending
-// request, an add on its way, the delivered row, the live cards, the record, the open intents) and
-// returns the next call. Every trigger runs this same diff: the serial queue's pass (launch,
-// foreground, a drained entry, a tick, a read, crash recovery), the stop's fast path and its
-// deadline, a person's action (Can't, Hide, sign-out, block, leave, Delete Conversation), the
-// removals a running Plain makes at once after any event (§13.9: an NSE mark, a stored change),
-// and an add's or a card start's second check. A trigger only chooses how far it reaches (`Scope`,
-// `Reach`); whether a call may bypass the effect lock is a property of the call the diff chose
-// (`AtOnce`), never a decision of the trigger.
+// `desired` says what the effects should be, from durable facts and the clock only. `effectWork`
+// compares it with what the system holds and returns the next call. Every trigger runs this same
+// diff and only chooses how far it reaches (`Scope`, `Reach`); whether a call may bypass the effect
+// lock is a property of the call the diff chose (`AtOnce`), never of the trigger.
 //
 // The reminder's record `rem` is written by exactly three functions: `recordIntent` (a call is
 // issued), `recordResult` (its result) and `reconciled` (the read-back from iOS's lists).
 
 /// How a removal of the reminder is recorded when it is read back (§13.3 step 1).
 enum Readback: Hashable, Sendable {
-    /// Consumed when it fired (a delivered row, a fire moment past, a fire during the call), else none.
+    /// Consumed when it fired (a delivered row, a fire moment past, a fire during the call), else
+    /// none.
     case fired
     /// Consumed whatever the read-back says: the late grace, an NSE mark, a reminder consumed or
     /// rung already.
     case consumed
-    /// Consumed only if it rang (its row delivered), else none: a stored +5 made it early (round 9).
+    /// Consumed only if it rang (its row delivered), else none: a stored +5 made it early.
     case rang
 }
 
@@ -34,7 +27,7 @@ enum Removal: Hashable, Sendable {
     case hiddenDue
     /// Its words would show while the message is hidden: Hide acts at once (§13.9, R4).
     case words
-    /// A stored +5 makes it ring before the end (round 6; round 9: inside the due window too).
+    /// A stored +5 makes it ring before the end.
     case early
     /// The removal half of a replace (§13.3 step 4, the late grace's next moment).
     case replace
@@ -72,8 +65,8 @@ enum Removal: Hashable, Sendable {
         }
     }
 
-    /// The same check run right after an add's call (§13.3, "checks the mark again after the add
-    /// returns"): its tag, by the rule that removes what the add made.
+    /// The tag of the same check run right after an add's call (§13.3), by the rule that removes
+    /// what the add made.
     var afterAddRule: String {
         switch self {
         case .nseMark: "13.3.nseMarkAfterAdd"
@@ -85,15 +78,14 @@ enum Removal: Hashable, Sendable {
     }
 }
 
-/// A removal Plain makes at once, without the effect lock (§13.9): the request (pending, or an
-/// add on its way, which the removal follows in iOS's queue) and the delivered row.
+/// A removal Plain makes without the effect lock (§13.9): the request (pending, or an add on its
+/// way, which the removal follows in iOS's queue) and the delivered row.
 struct AtOnce: Hashable, Sendable {
     var why: Removal
     var request: Bool
     var row: Bool
 }
 
-/// What the countdown's effects on a phone should be now (§13.3, §13.4).
 struct Desired: Sendable {
     enum Request: Hashable, Sendable {
         /// None may be pending. `atOnce`: a running Plain removes a pending one without the lock.
@@ -119,12 +111,11 @@ struct Desired: Sendable {
     var start = false
 }
 
-/// What a trigger runs of the diff.
 enum Scope: Sendable {
     /// The serial queue's pass: everything, in the order of §13.3 and §13.4.
     case pass
-    /// What the queue runs before it drains its journal: the removals owed at once, a sign-out's
-    /// and a stop's open intents (§13.3 Sign-out, §13.7).
+    /// What the queue runs before it drains its journal: the removals owed at once, then a
+    /// sign-out's and a stop's open intents (§13.3 Sign-out, §13.7).
     case first
     /// A stop's open intents only (its fast path; with `.owned`, its deadline).
     case stop
@@ -141,8 +132,7 @@ enum Reach: Sendable {
     /// Also an add on its way and a delivered row alone: a person's action that ends Wants, the
     /// stop's first step and its deadline.
     case owned
-    /// Hide: words (a request with words, an add with words on its way, a row with words) as
-    /// `owned`, the rest as `pending`.
+    /// Hide: what holds words as `owned`, the rest as `pending`.
     case hide
 }
 
@@ -155,10 +145,9 @@ extension World {
         let n = now(p)
         let w = wants(p, cfg)
         var d = Desired()
-        // The reminder (§13.3): none while a rule forbids it, else one at the end with the words.
-        // In priority order: the marks and a Wants that ended on a held countdown first (a running
-        // Plain removes for them at once), then consumed and rung (G8, at once too), then the
-        // late grace, then a countdown no longer held (both left to the pass).
+        // In priority order (§13.3): the marks and a Wants that ended on a held countdown, then
+        // consumed and rung (G8), all removed at once; then the late grace, then a countdown no
+        // longer held, both left to the pass.
         var why: Removal?
         if ph.account != .r { why = .notSignedIn }
         else if ph.nseMark { why = .nseMark }
@@ -180,9 +169,9 @@ extension World {
             d.request = .unknown(redacted: ph.hidden)
         }
         d.add = why == nil && ph.rem == .none && armable(p, cfg)
-        // The delivered row (§13.3 "Delivered rows"): an account not signed in keeps none of R's;
-        // for R it goes at Hide (its words), chat open, settle, a late extension, when Wants stops
-        // holding, and when an action on it answered nothing (§13.7).
+        // The delivered row (§13.3 "Delivered rows"): an account not signed in keeps none of R's.
+        // For R it goes at Hide, chat open, settle, a late extension, when Wants stops holding, and
+        // when an action on it answered nothing (§13.7).
         if ph.deliveredRow != nil {
             if ph.account != .r { d.rowGoes = "signOut.rowRemoved" }
             else if ph.rowAnsweredNothing || (ph.hidden && ph.deliveredRow == .full) || ph.chatOpened
@@ -195,16 +184,15 @@ extension World {
         for c in ph.cards where c.a != ph.account || ph.account != .r || (c.a == .r && !c.stray && ph.stopMark) {
             d.ends.append(.init(id: c.id, rule: "13.4#8a"))
         }
-        // Row 8left (lead ruling 2026-12-13): a card (pushed or local, stray or not) for a
-        // conversation the signed-in account has left ends at the first pass with no wait for a
-        // read or check, winning over row 8's keep-until-read and over row 7.
+        // Row 8left: a card for a conversation the signed-in account has left ends at the first
+        // pass, before row 8's wait for a read and before row 7.
         if ph.account == .r, !f.member {
             for c in ph.cards where c.a == .r {
                 d.ends.append(.init(id: c.id, rule: "13.4#8left"))
             }
         }
         // Row 8: an unmatched pushed card is kept until a queue read that began after Plain first
-        // saw it has reached the head (its start lc at least the card's `seenLc`); then it ends.
+        // saw it (start lc at least the card's `seenLc`) has reached the head.
         for c in ph.cards where c.pushed && (c.stray || !f.held) && ph.fullReadLc >= (c.seenLc ?? Int.max) {
             d.ends.append(.init(id: c.id, rule: "13.4#8end"))
         }
@@ -214,7 +202,7 @@ extension World {
         // Row 3: a local card under a pushed one. Row 14: a second pushed card.
         if !pushed.isEmpty, let l = local.first { d.ends.append(.init(id: l.id, rule: "13.4#3")) }
         if pushed.count > 1 { d.ends.append(.init(id: pushed[1].id, rule: "13.4#14")) }
-        // Row 7: CardKept fails (an unmatched pushed card is row 8's: the countdown not held).
+        // Row 7: CardKept fails. A card of a countdown not held is row 8's.
         if f.held, !mine.isEmpty {
             let keptPushed = cardKept(p, pushed: true, cfg)
             let keptLocal = cardKept(p, pushed: false, cfg)
@@ -258,8 +246,8 @@ extension World {
     }
 
     /// The removals owed at once, without the lock (§13.9): whatever `desired` forbids that a
-    /// running Plain must not leave for its pass (a mark, Wants ended, consumed or rung already), a
-    /// request a stored +5 made early, and words while the message is hidden.
+    /// running Plain must not leave for its pass, a request a stored +5 made early, and words while
+    /// the message is hidden.
     func owedAtOnce(_ p: Int, _ cfg: Config, reach: Reach) -> AtOnce? {
         let ph = phones[p]
         let held = pending(p)
@@ -271,8 +259,8 @@ extension World {
                 let row = ph.deliveredRow != nil && (why.row || d.rowGoes != nil)
                 if req || row { return AtOnce(why: why, request: req, row: row) }
             } else if atOnce, held, why != .consumed || !callbackPending(p, add: true) {
-                // A request pending under consumed while an add's result is still to run is left
-                // to that add's second check.
+                // A request pending under consumed while an add's result is still to run is left to
+                // that add's second check.
                 return AtOnce(why: why, request: true, row: why.row && ph.deliveredRow != nil)
             }
         }
@@ -280,8 +268,7 @@ extension World {
         if held, ph.rem == .armed, let r = ph.request, earlyFor(p, r, cfg) {
             return AtOnce(why: .early, request: true, row: false)
         }
-        // Words while the message is hidden: Hide removes them at once; afterwards the pass does
-        // (a due request removed, one not due replaced with no words, §13.3 step 2).
+        // Hide removes the words at once; afterwards the pass does (§13.3 step 2).
         if ph.hidden, reach != .pending {
             let words = (held && ph.request?.redacted == false) || (reach != .pending && addComing(p, words: true))
             let row = ph.deliveredRow == .full && (words || reach != .pending)
@@ -290,9 +277,8 @@ extension World {
         return nil
     }
 
-    /// The stop's open intents (§13.7), each until done: its removal, then its ends. An open stop
-    /// intent comes with a stop mark, under which `desired` keeps no request, no row and no card of
-    /// the countdown. Its deadline (`.owned`) removes without the lock, an add on its way included.
+    /// The stop's open intents (§13.7), each until done: its removal, then its ends. Its deadline
+    /// (`.owned`) removes without the lock, an add on its way included.
     func stopStep(_ p: Int, reach: Reach) -> Work? {
         let ph = phones[p]
         if ph.stopRemoveOpen {
@@ -318,7 +304,6 @@ extension World {
         }
         let f = fold(p, cfg)
         guard let req = ph.request, pending(p) else {
-            // Nothing pending: an add (step 3) for the end, with the words as they are now.
             if d.add, let n = now(p) { return .begin(.remAdd(fire: server.now + (f.end - n), redacted: ph.hidden), "13.3.add") }
             return nil
         }
@@ -332,8 +317,8 @@ extension World {
             if redacted && !req.redacted && due(p) { return remove(.hiddenDue) }
             guard let n = now(p), let fv = fireView(p) else { return nil }
             if late {
-                // The late grace (step 4): ring once, at the next moment, within the grace; a ring
-                // that cannot come before the grace ends is removed.
+                // The late grace (step 4): ring once, at the next moment. A ring that cannot come
+                // before the grace ends is removed.
                 if fv > n {
                     if n + 1 >= f.end + cfg.grace { return remove(.pastGrace) }
                     if fv > n + 1 {
@@ -343,8 +328,8 @@ extension World {
                 }
                 return nil
             }
-            // Before the end: a request not at the end, or with other words, is replaced; a due one
-            // is left as it is, unless it would ring before the end.
+            // Before the end, a request not at the end, or with other words, is replaced. A due one
+            // stays, unless it would ring before the end.
             if !due(p) || fv < f.end, fv != f.end || req.redacted != redacted {
                 return .begin(.remRemove(Removal.replace.readback, stop: false, delivered: false,
                                          andThen: Op.Then(fire: server.now + (f.end - n), redacted: redacted)), Removal.replace.rule)
@@ -399,8 +384,8 @@ extension World {
 
     // MARK: Executing a removal at once
 
-    /// Makes an owed removal at once, without the effect lock, and records its result, except for
-    /// the Can't's first removal (`record` false: its record changes with its journal append, R1b).
+    /// Makes an owed removal at once, without the effect lock, and records its result. `record` is
+    /// false for the Can't's first removal: its record changes with its journal append (R1b).
     mutating func removeAtOnce(_ p: Int, _ a: AtOnce, _ cfg: Config, _ cov: inout Coverage, record: Bool = true) {
         let ph = phones[p]
         let fired = firedEvidence(p)
@@ -420,14 +405,13 @@ extension World {
         default:
             cov.hit(a.why.rule)
             cov.hit("13.9.firstRemoval")
-            // §13.3 row 3 (armed, Wants fails: Plain's removal), made at once without the lock.
+            // §13.3 row 3 (armed, Wants fails), made at once without the lock.
             if record, ph.rem == .armed, a.request, !fired, a.why.readback == .fired { cov.hit("13.3#3") }
         }
     }
 
-    /// A person's action that ends Wants (sign-out, block, leave, Delete Conversation), or a Hide:
-    /// the removals it owes go first, at once, without the lock, before anything waits (§13.9), so
-    /// a stalled call never holds them back.
+    /// The removals a person's action owes (one that ends Wants, or a Hide) go first, without the
+    /// lock (§13.9), so a stalled call never holds them back.
     mutating func removeFirst(_ p: Int, _ cfg: Config, _ cov: inout Coverage, reach: Reach = .owned) {
         while case .now(let a)? = effectWork(p, cfg, .atOnce, reach: reach) {
             removeAtOnce(p, a, cfg, &cov)
@@ -437,7 +421,7 @@ extension World {
     // MARK: The reminder's record: its three writers (G13)
 
     /// (a) The intent, written as a call is issued: `arming` with the fire moment before an add,
-    /// `removing` (with its outcome when decided) before a removal.
+    /// `removing` before a removal.
     mutating func recordIntent(_ p: Int, _ k: Op.Kind, _ cfg: Config) {
         let new: Rem
         switch k {
@@ -449,7 +433,7 @@ extension World {
         case .remRemove(let rb, _, _, _):
             guard phones[p].rem != .consumed else { return }
             new = .removing(decidedConsumed: rb == .consumed)
-            // Ghost (round 12): the facts at the decision, for the write that resolves it.
+            // Ghost: the facts at the decision, for the write that resolves it.
             phones[p].trace.intentCause = consumeCause(p, cfg)
         default:
             return
@@ -462,7 +446,6 @@ extension World {
         /// An add's read-back: pending, failed (an error, notifications off), or gone (it fired, or
         /// a removal took it).
         case added(pending: Bool, failed: Bool, fired: Bool)
-        /// A removal's read-back.
         case removed(Readback, fired: Bool, rang: Bool)
     }
 
@@ -480,8 +463,7 @@ extension World {
             case .consumed, .arming: break
             case .armed: new = consumed ? .consumed : .none
             case .removing: if byOp { new = consumed ? .consumed : .none }
-            // A removal over none consumes when it rang (a delivered row, or an action on it):
-            // the reminder already rang once (G8).
+            // A removal over none consumes when it rang: the reminder already rang once (G8).
             case .none: if rb == .consumed || rang { new = .consumed }
             }
         }

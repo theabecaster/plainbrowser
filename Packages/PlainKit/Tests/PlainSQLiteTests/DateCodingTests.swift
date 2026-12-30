@@ -2,7 +2,7 @@ import Foundation
 import PlainSQLite
 import Testing
 
-/// The copied GRDB date writer and parser (design section 6, "Dates" and "Parser").
+/// The date writer and parser copied from GRDB.
 @Suite struct DateCodingTests {
     func utc(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0, _ second: Int = 0, ms: Int = 0) -> Date {
         var calendar = Calendar(identifier: .gregorian)
@@ -22,7 +22,7 @@ import Testing
     @Test func readsBackTheCalendarResultNotTheNearestDouble() {
         let date = parse("1970-01-01 00:00:01.002")!
         #expect(date.timeIntervalSince1970 == 1.0019999742507935)
-        // A date read, written and read again is the same Date (Sync's localWins relies on it).
+        // Sync's localWins relies on it.
         #expect(Date.fromDatabaseValue(date.databaseValue) == date)
     }
 
@@ -44,7 +44,6 @@ import Testing
         #expect(parse("2024-01-02 03:04:05+01:00") == utc(2024, 1, 2, 2, 4, 5))
         #expect(parse("2024-01-02 03:04:05.5-02:30") == utc(2024, 1, 2, 5, 34, 5, ms: 500))
         #expect(parse("2024-01-02Z") == nil)
-        // GRDB 7.12 accepts only ±HH:MM (SQLiteDateParser.swift, parseTimeZone).
         #expect(parse("2024-01-02 03:04:05+0100") == nil)
     }
 
@@ -59,7 +58,6 @@ import Testing
     @Test func numbersAreSecondsSince1970() {
         #expect(Date.fromDatabaseValue(.integer(86400)) == Date(timeIntervalSince1970: 86400))
         #expect(Date.fromDatabaseValue(.real(1.5)) == Date(timeIntervalSince1970: 1.5))
-        // The strict path reads date text from a BLOB too (via String.fromDatabaseValue).
         #expect(Date.fromDatabaseValue(.blob(Data("2024-01-02".utf8))) == utc(2024, 1, 2))
     }
 
@@ -74,7 +72,7 @@ import Testing
             #expect(fast == strict, "\(text)")
             #expect(fast == parse(text))
         }
-        // Fast path: BLOB gives nil, so the fetch throws; numbers are seconds.
+        // The fast path: a BLOB gives nil, so the fetch throws; numbers are seconds.
         await #expect(throws: DatabaseError.self) {
             try await database.writer.read { db in try Date.fetchOne(db, sql: "SELECT CAST('2024-01-02' AS BLOB)") }
         }
@@ -82,7 +80,6 @@ import Testing
     }
 
     @Test func sampledMillisecondsRoundTripBitForBit() {
-        // Every written date reads back to one Date, and that Date writes the same text.
         var seconds = 0.0
         while seconds < 4_102_444_800 { // 1970 to 2100
             let text = Date(timeIntervalSince1970: seconds + 0.123).databaseValue
@@ -94,7 +91,7 @@ import Testing
         }
     }
 
-    /// A valid date followed by a NUL is not a date, on every path and storage class (C1).
+    /// On every path and storage class.
     @Test func aValidDatePrefixFollowedByNULIsNotADate() async throws {
         #expect(parse("2024-01-02\u{0}junk") == nil)
         #expect(parse("2024-01-02 03:04:05\u{0}") == nil)
@@ -137,10 +134,9 @@ import Testing
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
 
         let samples: [Date] = [
-            // Pre-1583 Julian cutover fallback
+            // Before the 1583 cutover from the Julian calendar: the fallback.
             Date(timeIntervalSince1970: -62_135_596_800 + 86_400),
             Date(timeIntervalSince1970: -12_219_292_800), // 1582-10-15
-            // First and last fast-path years, leap days, pre-1970 negative timestamps, rollover
             utc(1583, 1, 1, 0, 0, 0, ms: 0),
             utc(1900, 2, 28, 23, 59, 59, ms: 999),
             utc(1969, 12, 31, 23, 59, 59, ms: 999),
@@ -164,7 +160,6 @@ import Testing
                 #expect(reparsed?.databaseValue == .text(expected), "\(expected)")
             }
         }
-        // Out-of-range components and pre-1583 text still fall back to Calendar identically.
         for text in ["0001-01-01 00:00:00.000", "1582-10-04 12:00:00.000", "2024-02-30", "2024-13-01", "2024-01-02 25:00"] {
             #expect(parse(text) != nil, "\(text)")
         }
@@ -180,9 +175,8 @@ import Testing
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
 
-        // Direct bit-for-bit comparison of `timeIntervalSinceReferenceDate.bitPattern` against
-        // UTC Gregorian Calendar across boundary years, negative timestamps, dates right around
-        // 2001-01-01 (reference date zero), leap days, and timezone offsets.
+        // Bit for bit against the UTC Gregorian Calendar: boundary years, negative timestamps,
+        // dates around 2001-01-01 (reference date zero), leap days, and timezone offsets.
         let componentCases: [(text: String, components: DateComponents)] = [
             ("1583-01-01 00:00:00.000", DateComponents(year: 1583, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0)),
             ("1583-01-01 00:00:00.123", DateComponents(year: 1583, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 123_000_000)),
@@ -211,9 +205,8 @@ import Testing
             )
         }
 
-        // Adjacent IEEE-754 doubles around half-millisecond boundaries across negative, near-1970,
-        // near-2001, current, and distant-future dates must match DateFormatter exactly. Step
-        // through `timeIntervalSinceReferenceDate` directly so dates around 1970 stay distinct.
+        // The doubles next to half-millisecond boundaries must match DateFormatter exactly. Stepped
+        // through `timeIntervalSinceReferenceDate`, so dates around 1970 stay distinct.
         let halfMillisBases: [Date] = [
             Date(timeIntervalSince1970: -12_212_553_599.9995), // 1583
             Date(timeIntervalSince1970: -1.0005),

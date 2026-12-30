@@ -3,9 +3,7 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// History through its one writer (`HistoryRecorder`): visits, titles, reads for the History
-/// screen and the address bar, deletes and clears (sync off; the Sync scenario covers clears
-/// while tracking).
+/// Sync is off; the Sync scenario covers clears while tracking.
 struct HistoryScenarios {
     func history() async throws {
         let run = try ScenarioRun("History")
@@ -63,9 +61,8 @@ struct HistoryScenarios {
         try run.finish()
     }
 
-    /// The background move into the frecency-ordered index (`HistorySearchIndex`), driven by hand
-    /// on a history big enough to take v12's background branch is in the fixtures; this covers the
-    /// first index being read while forced, and the ordered one after.
+    /// The first index read while forced, then the ordered one. The background move into the
+    /// ordered index is covered on the fixtures.
     func historyIndexes() async throws {
         let run = try ScenarioRun("HistoryIndexes")
         let db = run.database, i = run.inputs

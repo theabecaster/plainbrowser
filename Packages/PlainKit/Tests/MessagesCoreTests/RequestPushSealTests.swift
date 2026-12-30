@@ -3,14 +3,13 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// A friend-request push's sealed `h` (wire §13, kind `r`), against a seal made by the server's
-/// own `devices.SealRequest` (Go), and the kind's members.
+/// A friend-request push's sealed `h` (docs/messages-api.md §13, kind `r`), against a seal made by
+/// the server's own `devices.SealRequest` (Go).
 @Suite struct RequestPushSealTests {
     static let secret = Data(repeating: 0x11, count: 32)
     /// `devices.SealRequest(0x11 × 32, 05… , C5…, "plain.ana_1")`, made by the server's code.
     static let fromServer = "IFe0uQn55s9kP4abjUECrse4OxFQ_OoIfZ52n0dX63_yknYPbYHSLD1G_4rw2JFnyGhNvgi4ggO_d24UwvJqGQUS8Gk5HrevcoNVNuFXF_7Letylm9NLDHu-POAZn2C9VL2uNW3TnaNO2Q4QbkVLi3No-XR7aGiHNsWFimJnn14yfko8JA"
 
-    /// Seals as the server does, for the cases the server never makes.
     static func seal(_ json: String, secret: Data = secret) throws -> Data {
         var w = ByteWriter()
         w.label("plain.pushreq.v1")
@@ -31,7 +30,6 @@ import Testing
 
     @Test func anythingElseDoesNotOpen() throws {
         let sealed = try #require(Base64URL.decode(Self.fromServer))
-        // Another device's secret, a changed byte, a cut box.
         #expect(RequestPushSeal.open(sealed, pushSecret: Data(repeating: 0x12, count: 32)) == nil)
         var changed = sealed
         changed[changed.count - 1] ^= 1

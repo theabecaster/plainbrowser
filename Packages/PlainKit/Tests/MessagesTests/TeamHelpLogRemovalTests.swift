@@ -3,13 +3,12 @@ import Foundation
 import MessagesCore
 import Testing
 
-/// Review r21: removing the help log after a delete tells a failure, so the erase stays owed
-/// (`MessagesService.eraseTeamHelpIfOwed`). Reviews r22 and r23: the log has one owner
-/// (`TeamLogStore`) with leases, so a delete is never undone by a write, an owed or unknown
-/// erase keeps the old log unread, and a chat opened during the erase keeps its new entries.
+/// Removing the help log after a delete tells a failure, so the erase stays owed. The log has one
+/// owner (`TeamLogStore`) with leases: a write never undoes a delete, an owed or unknown erase
+/// keeps the old log unread, and a chat opened during the erase keeps its new entries.
 struct TeamHelpLogRemovalTests {
     private struct Log: Codable, Equatable { var text: String }
-    /// The class test's entries: "chat<id>-<revision>".
+    /// "chat<id>-<revision>".
     struct Entry: Codable, Equatable, Sendable { var text: String }
 
     private func folder() throws -> URL {
@@ -27,7 +26,6 @@ struct TeamHelpLogRemovalTests {
         (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Log.self, from: $0) }
     }
 
-    /// A store over a test engine, with short waits.
     private func store(_ engine: FakeEngine) -> TeamLogStore {
         TeamLogStore(
             eraseState: { await engine.state() }, acknowledge: { await engine.acknowledge($0) },
@@ -35,13 +33,12 @@ struct TeamHelpLogRemovalTests {
         )
     }
 
-    /// Runs the erase the engine owes to its end.
     private func eraseNow(_ store: TeamLogStore, _ file: URL) async {
         await store.eraseIfOwed(file) { _ in }
         await store.erased()
     }
 
-    /// The removal itself: gone, or never there, is done; a folder it may not write is not.
+    /// Gone, or never there, is done; a folder it may not write is not.
     @Test func helpLogRemovalTellsAFailure() throws {
         let folder = try folder()
         defer { clean(folder) }
@@ -56,8 +53,7 @@ struct TeamHelpLogRemovalTests {
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
-    /// A write a chat made before the delete, arriving after it, never brings the log back; a
-    /// chat opened after the erase is done writes again.
+    /// A write that arrives after the delete. A chat opened once the erase is done writes again.
     @Test func aWriteFromBeforeADeleteIsDropped() async throws {
         let folder = try folder()
         defer { clean(folder) }
@@ -80,8 +76,6 @@ struct TeamHelpLogRemovalTests {
         #expect(read(file) == Log(text: "after"))
     }
 
-    /// While the engine owes an erase (here: its removal failed), or cannot say, the old log is
-    /// neither read nor written.
     @Test func anOwedOrUnknownEraseKeepsTheOldLogUnread() async throws {
         let folder = try folder()
         defer { clean(folder) }
@@ -95,8 +89,8 @@ struct TeamHelpLogRemovalTests {
         await store.write(Log(text: "new"), to: file, lease: lease)
         #expect(read(file) == Log(text: "deleted chat"), "a write while the erase is owed")
 
-        // While the engine cannot say, an open waits; one cancelled meanwhile reads nothing and
-        // its lease never writes (review r25).
+        // While the engine cannot say, an open waits; one cancelled meanwhile reads nothing and its
+        // lease never writes.
         await engine.setFailing(true)
         let waiting = Task { await store.open(file) }
         var spins = 0
@@ -114,8 +108,6 @@ struct TeamHelpLogRemovalTests {
         #expect(read(file) == Log(text: "deleted chat"), "a cancelled open's lease wrote")
     }
 
-    /// Review r23: a chat opened while the erase is owed keeps its new entries once the erase is
-    /// done, and never before.
     @Test func aChatOpenedWhileTheEraseIsOwedWritesOnceItIsDone() async throws {
         let folder = try folder()
         defer { clean(folder) }
@@ -129,14 +121,12 @@ struct TeamHelpLogRemovalTests {
         await store.write(Log(text: "too soon"), to: file, lease: lease)
         #expect(read(file) == Log(text: "deleted chat"), "a write landed while the erase was owed")
         await eraseNow(store, file)
-        // Review r24: its write while the erase was owed is saved then, with no new write.
+        // Its write while the erase was owed is saved then, with no new write.
         #expect(read(file) == Log(text: "too soon"), "the chat's entries from during the erase were lost")
         await store.write(Log(text: "new chat"), to: file, lease: lease)
         #expect(read(file) == Log(text: "new chat"), "the chat opened during the erase never saves")
     }
 
-    /// Review r26: a save while the engine cannot say waits and lands once it can, so the last
-    /// exchange is never lost to a read that failed for a moment.
     @Test func aSaveWhileTheEngineCannotSayLandsOnceItCan() async throws {
         let folder = try folder()
         defer { clean(folder) }
@@ -149,9 +139,9 @@ struct TeamHelpLogRemovalTests {
         #expect(read(file) == Log(text: "answer"), "a save during an unknown read was dropped")
     }
 
-    /// Review r27: a chat that closed while its erase was owed leaves nothing for the settle to
-    /// save; a sign-out (retire) ends every lease and held write; and a write after the account's
-    /// files went (the folder removed) brings nothing back.
+    /// A chat that closed while its erase was owed leaves nothing for the settle to save; a
+    /// sign-out (retire) ends every lease and held write; a write after the account's files went
+    /// brings nothing back.
     @Test func nothingClosedRetiredOrSignedOutIsSavedLater() async throws {
         let folder = try folder()
         defer { clean(folder) }
@@ -169,7 +159,6 @@ struct TeamHelpLogRemovalTests {
         let (_, signedOut) = await store.open(file)
         await store.write(Log(text: "signed out"), to: file, lease: signedOut, revision: 1)
         await store.retire()
-        // The same account signs in again: its erase runs.
         await eraseNow(store, file)
         #expect(read(file) == nil, "a held write was saved after a sign-out")
 
@@ -179,8 +168,8 @@ struct TeamHelpLogRemovalTests {
         #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path), "a write made the folder again")
     }
 
-    /// Review r25: one chat's saves reach the owner out of order; an older one never lands after
-    /// a newer one, also when it waited for the engine.
+    /// One chat's saves reach the owner out of order, also when the older one waited for the
+    /// engine.
     @Test func anOlderSaveNeverLandsAfterANewerOne() async throws {
         let folder = try folder()
         defer { clean(folder) }
@@ -200,8 +189,7 @@ struct TeamHelpLogRemovalTests {
         #expect(read(file) == Log(text: "question and answer"))
     }
 
-    /// An open waits while the engine cannot say, however long, and reads the log once it can:
-    /// no chat starts on a lease that cannot save (review r25).
+    /// However long: no chat starts on a lease that cannot save.
     @Test func anOpenWaitsOutAShortUnknown() async throws {
         let folder = try folder()
         defer { clean(folder) }
@@ -216,9 +204,8 @@ struct TeamHelpLogRemovalTests {
         #expect(read(file) == Log(text: "more"))
     }
 
-    /// Seed 2124687589 of the class test: a chat made before a delete, whose open reaches the log's
-    /// owner only after it, gets no lease. It held the deleted chat: what it was asked before the
-    /// delete is never saved after it. A chat made after the delete opens and saves.
+    /// Its open reaches the log's owner only after the delete, so it gets no lease: what it held
+    /// from before the delete is never saved after it.
     @Test func aChatMadeBeforeADeleteNeverOpensAfterIt() async throws {
         let folder = try folder()
         defer { clean(folder) }
@@ -226,7 +213,7 @@ struct TeamHelpLogRemovalTests {
         let engine = FakeEngine()
         let store = store(engine)
         let made = store.account
-        // The delete, as the engine records it: the gate moves, then the erase is owed.
+        // As the engine records it: the gate moves, then the erase is owed.
         store.gate.chatDeleted()
         await engine.owe("1.d1")
         let (data, lease) = await store.open(file, account: made)
@@ -241,8 +228,7 @@ struct TeamHelpLogRemovalTests {
         #expect(read(file) == Log(text: "new"))
     }
 
-    /// Review r23: an open whose read of the engine was under way across owe, removal, the
-    /// engine's acknowledgement and settle never leaves the chat unable to save.
+    /// The open's read of the engine is under way across owe, removal, acknowledgement and settle.
     @Test func anOpenSuspendedAcrossTheEraseStillSaves() async throws {
         let folder = try folder()
         defer { clean(folder) }
@@ -263,13 +249,12 @@ struct TeamHelpLogRemovalTests {
         #expect(read(file) == Log(text: "saved"), "a read from before the erase blocked saving")
     }
 
-    /// The lead's class test (Codex r22 ruling, r28 single owner), on the real store: an engine
-    /// whose every call waits until the test lets it go, in a random order, a read answering with
-    /// the state from when it was asked. Random chat opens, writes, closes, deletes (with and
-    /// without the engine's event), removals that fail, acknowledgements not stored, reads that
-    /// fail, sign-outs and relaunches. Invariants: no chat ever reads what a chat deleted before it
-    /// opened wrote; nothing is written for a signed-out account until it opens a chat again; and
-    /// a chat opened after the last delete is never closed by an erase and keeps its entries.
+    /// The real store over an engine whose every call waits until the test lets it go, in a random
+    /// order, a read answering with the state from when it was asked. The steps are random: opens,
+    /// writes, closes, deletes, failures, sign-outs and relaunches. No chat ever reads what a chat
+    /// deleted before it opened wrote. Nothing is written for a signed-out account until it opens a
+    /// chat again. A chat opened after the last delete is never closed by an erase and keeps its
+    /// entries.
     @MainActor @Test func noSuspensionOrderReadsADeletedChat() async throws {
         for run in 0..<400 {
             let seed = UInt64(0x7EA4_2800) &+ UInt64(run)
@@ -280,7 +265,7 @@ struct TeamHelpLogRemovalTests {
         }
     }
 
-    /// One random run; the first broken invariant, or nil.
+    /// The first broken invariant, or nil.
     @MainActor private func suspended(seed: UInt64, steps: Int) async throws -> String? {
         let folder = try folder()
         defer { clean(folder) }
@@ -290,12 +275,10 @@ struct TeamHelpLogRemovalTests {
         let engine = SuspendingEngine()
         let removal = Removal()
         let world = ChatWorld()
-        /// A relaunch stops the old process at once: a call it had under way (a queued delete event
-        /// that was already past its check, an erase step) never reaches the engine or the disk
-        /// again. The app has one store per process (`MessagesService.live`), so only a test keeps
-        /// the old store's work running; without this it removed the file and told the engine of a
-        /// newer delete in the new process's place, and the new store closed a chat opened after
-        /// that delete (mac2 under load, seed 2124687697).
+        /// A relaunch stops the old process at once: a call it had under way never reaches the
+        /// engine or the disk again. The app has one store per process (`MessagesService.live`), so
+        /// only a test keeps the old store's work running, and it could remove the file in the new
+        /// process's place.
         func makeStore(open: Bool = true, alive: ProcessAlive) -> TeamLogStore {
             TeamLogStore(
                 gate: TeamLogGate(open: open),
@@ -314,15 +297,14 @@ struct TeamHelpLogRemovalTests {
             { leases in world.closeByErase(leases, store: id) }
         }
         func fail(_ what: String) -> String { "\(what) (ops \(trace.joined(separator: ",")))" }
-        /// Delete events not yet delivered.
         var events = 0
-        /// The service on a delete's event (MessagesService.teamChatDeleted): it reads the erase the
-        /// engine owes; the log's owner ends the leases from before that delete, and the service
-        /// closes those chats (one made before it and still opening ends by itself); then the erase.
+        /// The service on a delete's event (MessagesService.teamChatDeleted): it reads the erase
+        /// the engine owes; the log's owner ends the leases from before that delete, and the
+        /// service closes those chats; then the erase.
         func deliver() {
             let now = store, id = storeID, close = closer(storeID)
             world.queue { process in
-                // The service reads the engine (it may wait), and a stopped process acts no more.
+                // The read may wait, and a stopped process acts no more.
                 let state = await engine.state()
                 guard await world.process == process else { return }
                 switch state {
@@ -344,25 +326,20 @@ struct TeamHelpLogRemovalTests {
             trace.append("\(op)")
             switch op {
             case 0, 1:
-                // A chat opens, if none is open on this store.
                 guard world.live(store: storeID) == nil else { continue }
                 world.open(store, file: file, storeID: storeID)
             case 2:
                 if let chat = world.live(store: storeID) { world.write(chat, store: store, file: file) }
             case 3:
-                // The person closes the chat.
                 if let chat = world.live(store: storeID) { world.release(chat, store: store, file: file) }
             case 4:
-                // A delete, here or on another phone: the engine owes the erase under a new token,
-                // and every chat so far held the deleted chat. The engine's event reaches the
-                // service now, later (chats may open and write before it, Codex r30), or never
-                // (the erase then runs from the account's ready).
+                // A delete, here or on another phone: the engine owes the erase under a new token.
+                // Its event reaches the service now, later (chats may open and write before it), or
+                // never (the erase then runs from the account's ready).
                 deletes += 1
                 // The engine moves the gate in the delete's transaction, before the erase it owes
-                // can be read: a chat made before now never opens after it (seed 2124687589: one
-                // did, waited on this erase like a chat made after it, and its entries came back).
-                // The chats so far held the deleted chat, marked with the gate's move, before any
-                // open can land on it.
+                // can be read, so a chat made before now never opens after it. The chats so far are
+                // marked with the gate's move, before any open can land on it.
                 world.deleteAll()
                 store.gate.chatDeleted()
                 await engine.owe(TeamEraseToken.make(serial: deletes, id: "d\(deletes)"))
@@ -376,7 +353,6 @@ struct TeamHelpLogRemovalTests {
                     deliver()
                 }
             case 12, 13:
-                // A delete's event that came late.
                 if events > 0 {
                     events -= 1
                     deliver()
@@ -392,9 +368,9 @@ struct TeamHelpLogRemovalTests {
             case 9:
                 // A sign-out and a sign-in of the same account, in production's order: the engine
                 // closes the gate and removes the files; later the service closes the chats, moves
-                // the turn and queues the retire; the sign-in opens the gate, before or after the
-                // service hears of the sign-out (Codex r29).
-                // The service hears of every delete before the sign-out.
+                // the turn and queues the retire. The sign-in opens the gate before or after the
+                // service hears of the sign-out. The service hears of every delete before the
+                // sign-out.
                 while events > 0 {
                     events -= 1
                     deliver()
@@ -416,11 +392,10 @@ struct TeamHelpLogRemovalTests {
                     service()
                 }
                 world.queue { _ in await now.eraseIfOwed(file, close: close) }
-                // The person opens Plain Team again at once, while the service's calls may still
-                // wait on the engine: the chat opens after them.
+                // The person opens Plain Team again at once: the chat opens after the service's
+                // calls, which may still wait on the engine.
                 if rng.next() % 2 == 0, world.live(store: storeID) == nil { world.open(now, file: file, storeID: storeID) }
             case 10:
-                // A relaunch: the old process stops, and the account's ready starts the erase.
                 alive.stop()
                 await store.retire()
                 world.relaunched()
@@ -440,8 +415,6 @@ struct TeamHelpLogRemovalTests {
             }
         }
 
-        // The end: every call goes through, nothing fails, the erase finishes, and every chat's
-        // calls end.
         await engine.release()
         removal.reset()
         await store.eraseIfOwed(file, close: closer(storeID))
@@ -452,7 +425,6 @@ struct TeamHelpLogRemovalTests {
         if world.mustStayGone, FileManager.default.fileExists(atPath: account.path) {
             return fail("the signed-out account's log came back, at the end")
         }
-        // Every chat still on screen can save (Codex r31): none was left open by a delete.
         for chat in world.chats.values where chat.store == storeID && !chat.closed {
             if !(await store.holds(file, lease: chat.lease)) {
                 return fail("chat \(chat.id) is still open but cannot save (lease \(chat.lease))")
@@ -467,7 +439,6 @@ struct TeamHelpLogRemovalTests {
                 return fail("chat \(chat.id), opened after the last delete, lost its entries: \(saved ?? "nothing")")
             }
         }
-        // A last chat opens: it reads nothing deleted.
         world.open(store, file: file, storeID: storeID)
         await world.finish()
         if let broken = world.failure { return fail(broken + " on the last open") }
@@ -475,7 +446,6 @@ struct TeamHelpLogRemovalTests {
     }
 }
 
-/// The engine's record of an erase owed, as a test drives it.
 private actor FakeEngine {
     private var token: String?
     private var failing = false
@@ -484,9 +454,7 @@ private actor FakeEngine {
     private var held: [CheckedContinuation<Void, Never>] = []
 
     var isHeld: Bool { !held.isEmpty }
-    /// Reads so far.
     private(set) var reads = 0
-    /// The record as it is, without a read failing.
     var truth: TeamHelpEraseState { token.map { .owed($0) } ?? TeamHelpEraseState.none }
 
     func state() async -> TeamHelpEraseState {
@@ -508,7 +476,6 @@ private actor FakeEngine {
     func acknowledge(_ token: String) { if self.token == token { self.token = nil } }
     func settle() { token = nil }
     func setFailing(_ on: Bool) { failing = on }
-    /// The next `count` reads fail, then reads work again.
     func failNext(_ count: Int) { failures = count }
     func setHolding(_ on: Bool) { holding = on }
     func releaseHeld() {
@@ -518,7 +485,7 @@ private actor FakeEngine {
     }
 }
 
-/// A small seeded generator, so a failing run can be replayed from its seed.
+/// Seeded, so a failing run can be replayed.
 private struct SplitMix64 {
     private var state: UInt64
     init(seed: UInt64) { state = seed }
@@ -531,8 +498,7 @@ private struct SplitMix64 {
     }
 }
 
-/// The engine for the class test: every call waits until the test lets it go; a read answers
-/// with the record as it was when asked (an answer that comes late).
+/// Every call waits until the test lets it go; a read answers with the record as it was when asked.
 private actor SuspendingEngine {
     private var token: String?
     private var failReads = 0
@@ -564,13 +530,11 @@ private actor SuspendingEngine {
         await withCheckedContinuation { parked.append($0) }
     }
 
-    /// Lets one waiting call go, picked by `pick`.
     func resume(_ pick: UInt64) {
         guard !parked.isEmpty else { return }
         parked.remove(at: Int(pick % UInt64(parked.count))).resume()
     }
 
-    /// Lets every call go, now and from now on, with nothing failing.
     func release() {
         free = true
         failReads = 0
@@ -595,7 +559,6 @@ private final class ProcessAlive: @unchecked Sendable {
     func stop() { lock.withLock { running = false } }
 }
 
-/// The file removal for the class test: the next one may fail.
 private final class Removal: @unchecked Sendable {
     private let lock = NSLock()
     private var failing = false
@@ -612,7 +575,6 @@ private final class Removal: @unchecked Sendable {
     }
 }
 
-/// The help chats of the class test and what each may read.
 @MainActor private final class ChatWorld {
     struct Chat {
         let id: Int
@@ -620,23 +582,19 @@ private final class Removal: @unchecked Sendable {
         var lease = 0
         var revision = 0
         var closed = false
-        /// Opened after the last delete, sign-out and relaunch.
         var fresh = true
-        /// Deletes made before it opened.
         var seen = 0
     }
 
     private(set) var chats: [Int: Chat] = [:]
     private var nextID = 0
-    /// Chats whose entries were deleted.
     private var deleted: Set<Int> = []
     private(set) var closedByErase: Set<Int> = []
     private(set) var failure: String?
-    /// Signed out, and no chat opened since: the account's folder must stay gone.
     private(set) var mustStayGone = false
     private var tasks: [Task<Void, Never>] = []
-    /// The service's calls on the store, in order (`MessagesService.inTeamLog`). A call may wait
-    /// on the engine, so later calls wait too.
+    /// The service's calls on the store, in order (`MessagesService.inTeamLog`). A call may wait on
+    /// the engine, so later calls wait too.
     private(set) var queued: Task<Void, Never>?
     /// Moves when the process stops: its queued calls never run.
     private(set) var process = 0
@@ -658,10 +616,9 @@ private final class Removal: @unchecked Sendable {
     }
 
     func open(_ store: TeamLogStore, file: URL, storeID: Int) {
-        // A chat opened after the sign-out may make the account's folder again. Cleared here, when
-        // the open starts, not when its answer reaches this actor: an open that made the folder
-        // has not told us yet. An open from before the sign-out never gets a lease
-        // (TeamLogEraseTests.aSignOutStopsTheEraseAndAnOpenUnderWay).
+        // A chat opened after the sign-out may make the account's folder again. Cleared when the
+        // open starts, not when its answer reaches this actor: the open may have made the folder
+        // already. An open from before the sign-out never gets a lease.
         mustStayGone = false
         nextID += 1
         let id = nextID
@@ -669,7 +626,7 @@ private final class Removal: @unchecked Sendable {
         let gone = deleted
         // As TeamChat does: the account's turn and the service's queue are taken when the chat is
         // made; the open runs in its own task after that queue, and may reach the store after a
-        // later sign-out (job 20, Codex r29).
+        // later sign-out.
         let account = store.account
         let after = queued
         tasks.append(Task {
@@ -714,11 +671,10 @@ private final class Removal: @unchecked Sendable {
         tasks.append(Task { await store.release(file, lease: lease) })
     }
 
-    /// Deletes made so far.
     private var commits = 0
 
-    /// A delete's event closes the chats holding these leases. A chat made after that delete is
-    /// never closed by it (Codex r30), also while it is still opening.
+    /// A delete's event closes the chats holding these leases, never one made after that delete,
+    /// also while it is still opening.
     func closeByEvent(_ leases: Set<Int>, serial: UInt64, store: Int, file: URL) {
         for chat in chats.values where chat.store == store && !chat.closed && leases.contains(chat.lease) {
             if UInt64(chat.seen) >= serial {
@@ -728,19 +684,18 @@ private final class Removal: @unchecked Sendable {
         }
     }
 
-    /// A delete: every chat so far held the deleted chat.
+    /// Every chat so far held the deleted chat.
     func deleteAll() {
         commits += 1
         deleted.formUnion(chats.keys)
         for id in chats.keys { chats[id]?.fresh = false }
     }
 
-    /// The service closes every chat on screen (a delete's event, a sign-out).
+    /// A delete's event or a sign-out.
     func closeAll(store: TeamLogStore, storeID: Int, file: URL) {
         for chat in chats.values where chat.store == storeID && !chat.closed { release(chat, store: store, file: file) }
     }
 
-    /// An erase step closes the chats holding these leases.
     func closeByErase(_ leases: Set<Int>, store: Int) {
         for chat in chats.values where chat.store == store && !chat.closed && leases.contains(chat.lease) {
             chats[chat.id]?.closed = true
@@ -753,7 +708,6 @@ private final class Removal: @unchecked Sendable {
         for id in chats.keys { chats[id]?.fresh = false }
     }
 
-    /// The old process is gone with its chats and its queued calls.
     func relaunched() {
         process += 1
         queued = nil
@@ -763,7 +717,6 @@ private final class Removal: @unchecked Sendable {
         }
     }
 
-    /// Waits for every chat's calls.
     func finish() async {
         while !tasks.isEmpty {
             let waiting = tasks

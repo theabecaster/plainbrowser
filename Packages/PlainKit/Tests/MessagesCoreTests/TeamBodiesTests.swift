@@ -2,13 +2,11 @@ import Foundation
 @testable import MessagesCore
 import Testing
 
-/// Plain Team's wire shapes (docs/research/team-friend-design.md §18).
 @Suite struct TeamBodiesTests {
     @Test func aTextsTeamMarkReads() {
         let body = Data(#"{"t":"text","text":"Hi","team":{"v":1,"by":"owner","kind":"reply","place":"settings.autofill","in_reply_to":"r1"}}"#.utf8)
         let mark = TeamMark.of(textBody: body)
         #expect(mark == TeamMark(by: .owner, kind: .reply, place: "settings.autofill", inReplyTo: "r1"))
-        // The text itself still reads as any text.
         #expect((try? Body.parse(body)) == .text(text: "Hi", mentions: []))
     }
 
@@ -65,7 +63,6 @@ import Testing
         #expect(c["t"] as? String == "team_consent" && c["state"] as? String == "off" && c["card_v"] as? Int == 1)
     }
 
-    // Device details on request (docs/research/team-assistant-next.md §2).
 
     @Test func aDeviceAskReadsOnlyWithAReasonTheAppKnows() {
         func parse(_ members: String) -> TeamAnswer? {
@@ -74,7 +71,6 @@ import Testing
         for reason in TeamDeviceReason.allCases {
             #expect(parse(#","kind":"device","reason":"\#(reason.rawValue)""#)?.reason == reason)
         }
-        // A device ask with no reason, or one the app does not know, is no answer at all.
         #expect(parse(#","kind":"device""#) == nil)
         #expect(parse(#","kind":"device","reason":"imei""#) == nil)
         // Another kind never carries a reason, whatever the server put there.
@@ -87,7 +83,7 @@ import Testing
         let details = TeamDeviceDetails(version: "1.3", build: 2612101200, ios: "27.2", model: "iPhone 17 Pro", device: "phone-large", lang: "es")
         #expect(details.rows == ["Plain 1.3 (2612101200)", "iOS 27.2", "iPhone 17 Pro", "Spanish"])
         let shared = try #require(try JSONSerialization.jsonObject(with: TeamBodies.device(details, inReplyTo: "q1")) as? [String: Any])
-        // The card's rows and nothing else: the kind of device is not one (policy, Plain Team).
+        // The card's rows and nothing else: the kind of device is not one.
         #expect(Set(shared.keys) == ["t", "v", "in_reply_to", "version", "build", "ios", "model", "lang"])
         #expect(shared["t"] as? String == "team_device" && shared["v"] as? Int == 1 && shared["in_reply_to"] as? String == "q1")
         #expect(shared["version"] as? String == "1.3" && shared["build"] as? Int == 2612101200 && shared["ios"] as? String == "27.2")
@@ -112,7 +108,6 @@ import Testing
         #expect(TeamDeviceModels.name(for: "iPhone18,1") == "iPhone 17 Pro")
         #expect(TeamDeviceModels.name(for: "iPhone19,4") == "iPhone Duo")
         #expect(TeamDeviceModels.name(for: "iPad16,2") == "iPad mini (A17 Pro)")
-        // Unknown: shown as it is, never a guess.
         #expect(TeamDeviceModels.name(for: "iPhone99,9") == "iPhone99,9")
         // The simulator stands for a device; on hardware, the machine's own name.
         #expect(TeamDeviceModels.currentIdentifier(environment: ["SIMULATOR_MODEL_IDENTIFIER": "iPhone18,3"]) == "iPhone18,3")

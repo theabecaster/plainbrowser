@@ -5,9 +5,7 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
-/// A card's picture that failed for a passing reason is tried again within the run (owner,
-/// 2026-12-16: "a person on a train sees a card without its picture until the next launch").
-/// Before, one try per run: a lost fetch left the stand-in until Plain started again.
+/// A card's picture that failed for a passing reason is tried again within the run.
 @Suite(.serialized) struct CardPictureRetryTests {
     let server = FakeServer()
     let root = FileManager.default.temporaryDirectory.appending(path: "plain-card-retry-\(UUID().uuidString)")
@@ -61,7 +59,7 @@ import Testing
         return nil
     }
 
-    /// Ana and Ben in a chat; Ana sends a card with its picture. Returns Ben and the chat.
+    /// Ana sends Ben a card with its picture.
     private func setUp(_ waits: Waits) async throws -> (TestDevice, TestDevice, String) {
         let ana = await device(Waits())
         try await ana.signUp(name: "ana", handle: "ana")
@@ -115,7 +113,6 @@ import Testing
         await server.refuse("GET /v1/attachments/", times: 1, status: 429, code: "rate_limited", retryAfter: 30)
         try await sendCard(ana, conversation)
         try await eventually("Ben shows the picture after the wait", seconds: 30) { await card(ben, conversation)?.imageFile != nil }
-        // The server's wait in full: jitter never shortens it.
         #expect(waits.all.contains { $0 >= 30 && $0 <= 31 }, "Retry-After waited out: \(waits.all)")
         await stop(ana, ben)
     }
@@ -127,7 +124,6 @@ import Testing
         try await sendCard(ana, conversation)
         try await eventually("Ben has the card", seconds: 30) { await card(ben, conversation) != nil }
         try await eventually("Ben asked once", seconds: 30) { await server.count("GET /bucket/") == 1 }
-        // Final: the picture's row says so, and no retry is armed or asked for.
         try await eventually("the picture is final", seconds: 30) { await pictureState(ben) == 3 }
         let first = try #require(FixedChoices.messagesCardPictureRetryDelays.first)
         #expect(await ben.engine.cardImageRetriesArmed == 0)

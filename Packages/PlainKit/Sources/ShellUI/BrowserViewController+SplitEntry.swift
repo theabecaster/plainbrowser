@@ -243,6 +243,7 @@ extension BrowserViewController {
         show(session.tabs.tab(id))
     }
 
+    /// Makes the panes match the store after it changed them on its own. Cheap when nothing changed.
     func settlePanesWithStore() {
         guard isViewLoaded else { return }
         // Every change of the store comes here (a title, a load's progress).

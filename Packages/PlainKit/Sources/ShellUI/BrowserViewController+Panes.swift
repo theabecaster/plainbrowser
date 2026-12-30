@@ -182,6 +182,7 @@ extension BrowserViewController {
         duo.laidOutPanes.map { $0.count != session.tabs.panes.count || $0.focused != session.tabs.focusedPane } ?? true
     }
 
+    /// Decides the layout for the current geometry and applies what changed. Called before every layout pass.
     func updateDuoLayout() {
         applyDuoLayout(noteSizes: true)
     }

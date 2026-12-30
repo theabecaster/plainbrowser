@@ -2165,6 +2165,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
     }
 
+    /// A newer hold than `generation` is left alone. `delay` 0: once this turn of the run loop is through.
     private func endPageHold(_ generation: Int, of scrollView: UIScrollView, after delay: TimeInterval) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak scrollView] in
             guard let self, let scrollView, let mark = pageMarks.object(forKey: scrollView),

@@ -4,15 +4,13 @@ import Messages
 import PlainShared
 import UIKit
 
-/// DEBUG-only device proof for 0xdead10cc (`-PlainSuspendLockProbe assert|raw`, docs/decisions.md,
-/// "No file lock across a suspension"). When the app goes to the background it holds the App
-/// Group's countdown locks (journal, records, one effect lock) for 8 s each, longer than iOS's
-/// grace before it suspends an app with no background time. `assert`: through `SharedFileLock`
-/// (the app stays awake until the last lock is let go, then suspends: no kill). `raw`: the journal
-/// lock with no assertion, as before the fix (iOS kills the app, 0xdead10cc in its crash logs).
-/// `bench`: lock and unlock timings through `SharedFileLock` on the real assertion, written to
-/// the app's `tmp/suspend-bench.txt`: 300 cold rounds (each after the linger has ended) and 300 warm
-/// ones in the foreground, then 20 of each right after the app goes to the background.
+/// Debug-only device proof for 0xdead10cc (`-PlainSuspendLockProbe assert|raw|bench`,
+/// docs/decisions.md, "No file lock across a suspension"). In the background it holds the App Group's
+/// countdown locks for 8 s each, longer than iOS's grace for an app with no background time.
+/// `assert`: through `SharedFileLock` (the app stays awake until the last lock is let go: no kill).
+/// `raw`: with no assertion (iOS kills the app, 0xdead10cc in its crash logs). `bench`: lock and
+/// unlock timings to `tmp/suspend-bench.txt`, cold (after the linger) and warm, in front and in the
+/// background.
 @MainActor
 enum SuspendLockProbe {
     static let argument = "-PlainSuspendLockProbe"
@@ -27,8 +25,7 @@ enum SuspendLockProbe {
         if arguments[index + 1] == "bench" {
             DispatchQueue.global(qos: .userInitiated).async { bench(label: "foreground", rounds: 300) }
             NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-                // A background task keeps the app awake between the cold rounds (each waits out the
-                // linger with no lock); without it iOS suspends the bench at the first wait.
+                // Without a background task iOS suspends the bench at the first wait between cold rounds.
                 let task = UIApplication.shared.beginBackgroundTask(withName: "Plain lock bench")
                 DispatchQueue.global(qos: .userInitiated).async {
                     bench(label: "background", rounds: 20)
@@ -45,7 +42,7 @@ enum SuspendLockProbe {
     nonisolated private static func bench(label: String, rounds: Int) {
         guard let dir = AppGroup.realContainerURLForProbe?.appending(path: "countdowns", directoryHint: .isDirectory).appending(path: "locks", directoryHint: .isDirectory)
         else { return }
-        // The app's own tmp folder: the one devicectl may copy from (not the App Group).
+        // The app's own tmp folder: devicectl may copy from it, not from the App Group.
         let out = FileManager.default.temporaryDirectory.appending(path: "suspend-bench.txt")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let fd = open(dir.appending(path: "bench-probe.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)

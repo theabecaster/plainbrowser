@@ -2,11 +2,10 @@
 import BrowserCore
 import UIKit
 
-/// Debug's offline switch for a UI test (`-PlainOfflineSwitch`, `DebugNetwork`): one small button,
-/// `debug.offline`, in a window over every screen at the middle of the leading edge (not the top
-/// corner: the status bar takes touches there, and a test's tap never reached it, live run
-/// 2026-12-16). Its value says
-/// "online" or "offline"; a tap flips Messages' network. Nothing else in the window takes a touch.
+/// Debug's offline switch for a UI test (`-PlainOfflineSwitch`, `DebugNetwork`): a small button,
+/// `debug.offline`, in a window over every screen. It sits at the middle of the leading edge because
+/// the status bar takes touches in the top corner. Its value says "online" or "offline"; a tap flips
+/// Messages' network.
 enum DebugOfflineWindow {
     private static var window: UIWindow?
 

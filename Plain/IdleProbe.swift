@@ -6,19 +6,16 @@ import UIKit
 /// `-PlainIdleProbe` (Debug builds only): finds what keeps the app from going idle.
 ///
 /// XCUITest waits for the app's animations before each action, up to 60 s, then logs "App
-/// animations complete notification not received". What it waits on is UIKit's own count:
-/// XCTAutomationSupport counts `-[UIViewAnimationState animationDidStart:]` against
-/// `animationDidStop:finished:`, and the app is idle only when they match. Plain Core Animation
-/// (the caret's blink, the glass's matching animations, a `CABasicAnimation` added by hand) is not
-/// in that count; a UIKit animation (`UIView.animate`, a property animator, the system's own) is.
+/// animations complete notification not received". It waits on UIKit's own count:
+/// `-[UIViewAnimationState animationDidStart:]` against `animationDidStop:finished:`. Plain Core
+/// Animation (a `CABasicAnimation` added by hand) is not in that count; a UIKit animation is.
 ///
 /// Once a second the probe writes to `tmp/plain-idle-probe.log` in the app's container:
-/// - `openState`: a UIKit animation state started 2 s ago or more that has not stopped (exactly
-///   what XCUITest waits on), with each of its animations' key path, layer, view chain and the
-///   stack that added it;
-/// - `animator`: a `UIViewPropertyAnimator` still active after 2 s, with where it was first
-///   started or paused;
-/// - `anim`: a layer animation on a layer for 2 s or more, in any window (the keyboard's too);
+/// - `openState`: a UIKit animation state open for 2 s or more, with each animation's key path,
+///   layer, view chain and the stack that added it;
+/// - `animator`: a `UIViewPropertyAnimator` still active after 2 s, with where it was first started
+///   or paused;
+/// - `anim`: a layer animation on a layer for 2 s or more, in any window;
 /// - `link` and `updateLink`: a display link still unpaused, or an update link still enabled
 ///   (`continuous=` says whether it asks for frames), after 2 s.
 /// Each repeats every 10 s while it lasts. Read the file with `xcrun simctl get_app_container
@@ -44,8 +41,8 @@ enum IdleProbe {
         DisplayLinkLedger.install()
         UpdateLinkLedger.install()
         write("=== launch pid \(ProcessInfo.processInfo.processIdentifier)")
-        // A hardware keyboard coming or going: iOS then minimizes or restores the software
-        // keyboard, whose minimize can leave UIKit animation states open.
+        // A hardware keyboard coming or going makes iOS minimize or restore the software keyboard,
+        // which can leave UIKit animation states open.
         NotificationCenter.default.addObserver(forName: nil, object: nil, queue: nil) { note in
             let name = note.name.rawValue
             guard name.localizedCaseInsensitiveContains("hardwarekeyboard") else { return }
@@ -57,7 +54,6 @@ enum IdleProbe {
         }
     }
 
-    /// Whether the probe is currently running (`-PlainIdleProbe`).
     static var isRunning: Bool { timer != nil }
 
     /// A line from elsewhere in the app (`TestAnimationIdle`), only while the probe runs.
@@ -66,8 +62,8 @@ enum IdleProbe {
         write("t=\(fmt(CACurrentMediaTime())) \(line)")
     }
 
-    /// Since when XCTest's own counter has said an animation is in progress: the very flag its
-    /// "Wait for <app> to idle" waits on (`+[XCTAnimationsIdleNotifier isAnimationInProgress]`).
+    /// Since when XCTest's own counter has said an animation is in progress: the flag its "Wait for
+    /// <app> to idle" waits on (`+[XCTAnimationsIdleNotifier isAnimationInProgress]`).
     private static var busySince: TimeInterval?
     private static var busyReported: TimeInterval = 0
 
@@ -103,9 +99,8 @@ enum IdleProbe {
         if !lines.isEmpty { write("t=\(fmt(now)) " + lines.joined(separator: "\n  ")) }
     }
 
-    /// What the keyboard makes of a hardware keyboard: the text input preference
-    /// (`TIPreferencesController.automaticMinimizationEnabled`) and UIKit's answer
-    /// (`+[UIKeyboard shouldMinimizeForHardwareKeyboard]`). Private API, Debug probe only.
+    /// Whether UIKit minimizes the software keyboard for a hardware one: the text input preference and
+    /// UIKit's answer. Private API, Debug probe only.
     private static func keyboardMinimizing() -> String {
         var parts: [String] = []
         if let type = NSClassFromString("TIPreferencesController") as? NSObject.Type,
@@ -201,7 +196,7 @@ enum IdleProbe {
         return "\(chain.joined(separator: " < ")) frame=\(layer.frame) window=\(type(of: window))"
     }
 
-    /// The log stops growing at this size: a stall that lasts hours repeats its lines every 10 s.
+    /// The log stops growing at this size.
     private static let largestLog: UInt64 = 32 << 20
 
     private static func write(_ line: String) {
@@ -221,9 +216,9 @@ enum IdleProbe {
 
 // MARK: - UIKit animation states (what XCUITest counts)
 
-/// Each `UIViewAnimationState` from its first `animationDidStart:` until its starts and stops
-/// match, with a short history of both. UIKit starts and stops a block that changed nothing with
-/// a nil animation, and XCUITest counts those too, so they count here.
+/// Each `UIViewAnimationState` from its first `animationDidStart:` until its starts and stops match.
+/// UIKit starts and stops a block that changed nothing with a nil animation; XCUITest counts those,
+/// so they count here.
 @MainActor
 enum ViewAnimationLedger {
     private final class Open {
@@ -245,8 +240,8 @@ enum ViewAnimationLedger {
     private static var unmatchedStops = 0
     private static let historyLimit = 12
 
-    /// Wraps both callbacks with blocks (the class is private, so no Swift method can be swapped
-    /// in). XCTest wraps them again when its session starts; both wrappers call through.
+    /// Wraps both callbacks with blocks: the class is private, so no Swift method can be swapped in.
+    /// XCTest wraps them again when its session starts; both wrappers call through.
     nonisolated static func install() {
         guard let state = NSClassFromString("UIViewAnimationState") else { return }
         let startSelector = NSSelectorFromString("animationDidStart:")
@@ -321,9 +316,8 @@ enum ViewAnimationLedger {
     }
 }
 
-/// Where each layer animation was added (`-[CALayer addAnimation:forKey:]`), keyed by the layer's
-/// own copy, the object its delegate's callbacks name. Held weakly: entries go with their
-/// animations.
+/// Where each layer animation was added (`-[CALayer addAnimation:forKey:]`), keyed by the layer's own
+/// copy, the object its delegate's callbacks name. Held weakly.
 enum AnimationAddLedger {
     nonisolated private final class Addition {
         weak var animation: CAAnimation?
@@ -372,8 +366,7 @@ enum AnimationAddLedger {
 }
 
 extension CALayer {
-    /// Swapped with `addAnimation:forKey:` by `AnimationAddLedger.install()`: calling itself
-    /// calls the original.
+    /// Swapped with `addAnimation:forKey:`: calling itself calls the original.
     @objc nonisolated func plainProbeAdd(_ animation: CAAnimation, forKey key: String?) {
         plainProbeAdd(animation, forKey: key)
         AnimationAddLedger.record(self, key: key, animation: animation)
@@ -382,8 +375,8 @@ extension CALayer {
 
 // MARK: - Property animators
 
-/// Every `UIViewPropertyAnimator` from its first start or pause, held weakly: one that stays
-/// active (running, or paused like a drag's lift) keeps its UIKit animation state open.
+/// Every `UIViewPropertyAnimator` from its first start or pause, held weakly: one that stays active
+/// (running, or paused) keeps its UIKit animation state open.
 @MainActor
 enum AnimatorLedger {
     private final class Record {
@@ -399,8 +392,7 @@ enum AnimatorLedger {
 
     private static var records: [Record] = []
 
-    /// Swaps `startAnimation` and `pauseAnimation` (an init swap would break ARC's rules for init
-    /// methods).
+    /// Swaps `startAnimation` and `pauseAnimation`: an init swap would break ARC's rules for init methods.
     static func install() {
         let pairs = [
             (#selector(UIViewPropertyAnimator.startAnimation as (UIViewPropertyAnimator) -> () -> Void),
@@ -449,8 +441,8 @@ extension UIViewPropertyAnimator {
 
 // MARK: - Display links and update links
 
-/// Every display link made through `+[CADisplayLink displayLinkWithTarget:selector:]`, held
-/// weakly: a link the run loop let go of (invalidated) drops out.
+/// Every display link made through `+[CADisplayLink displayLinkWithTarget:selector:]`, held weakly, so
+/// an invalidated one drops out.
 @MainActor
 enum DisplayLinkLedger {
     private final class Record {
@@ -506,8 +498,7 @@ enum DisplayLinkLedger {
 }
 
 extension CADisplayLink {
-    /// Swapped with `displayLinkWithTarget:selector:` by `DisplayLinkLedger.install()`: calling
-    /// itself calls the original.
+    /// Swapped with `displayLinkWithTarget:selector:`: calling itself calls the original.
     @objc nonisolated class func plainProbeDisplayLink(withTarget target: Any, selector: Selector) -> CADisplayLink {
         let link = plainProbeDisplayLink(withTarget: target, selector: selector)
         DisplayLinkLedger.record(link, target: target, selector: selector)
@@ -515,8 +506,8 @@ extension CADisplayLink {
     }
 }
 
-/// Every `UIUpdateLink` enabled (`setEnabled:`), held weakly with where it was enabled from: one
-/// that stays enabled asks for frames, as a running display link does.
+/// Every `UIUpdateLink` enabled, held weakly with where it was enabled from: one that stays enabled
+/// asks for frames.
 @MainActor
 enum UpdateLinkLedger {
     private final class Record {

@@ -4,10 +4,9 @@ import Foundation
 import Messages
 import PlainShared
 
-/// Thin iOS `ActivityKitLike` wrapper over `CountdownActivityKitCore` (plan §3.2; §5.3, §13.4).
-/// Delegates handle tracking, lagging-list unioning, lagging read-back handling, and record render
-/// metadata to `CountdownActivityKitCore` in `Messages`, while keeping ActivityKit's `events()`
-/// streams and watchers here in the app target.
+/// Thin `ActivityKitLike` wrapper over `CountdownActivityKitCore`, which tracks the handles, the
+/// lagging lists and the render metadata. ActivityKit's `events()` streams and watchers stay here in
+/// the app target.
 actor SystemActivityKit: ActivityKitLike {
     private let core: CountdownActivityKitCore
 
@@ -49,7 +48,7 @@ actor SystemActivityKit: ActivityKitLike {
         try await core.end(cardID: cardID, timestampSeconds: timestampSeconds)
     }
 
-    /// Plain's own mark on a card (countdown-answer-pending), ordered with every other update.
+    /// Plain's own mark on a card, ordered with every other update.
     @discardableResult
     func mark(
         key: String, accountTag: String?,

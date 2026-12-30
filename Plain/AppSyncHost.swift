@@ -6,8 +6,7 @@ import ShellUI
 import Storage
 
 /// What iCloud sync asks of the app (`SyncHost`), done on the main actor where the owners live:
-/// the profile list is `TabStore`'s, a profile's deletion is the browser's (its tabs, pages,
-/// history database and website data), and each profile's database is `AppStores`'.
+/// `TabStore` has the profile list, the browser deletes a profile, `AppStores` has the databases.
 final class AppSyncHost: SyncHost, @unchecked Sendable {
     // Only touched on the main actor (every method hops there first).
     private weak var services: AppServices?
@@ -24,12 +23,12 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
             services?.stores.tabs.applyRemoteProfiles(ordered.map { Profile(id: $0.id, name: $0.name) })
             return Dictionary(services?.stores.tabs.store.profiles.map { ($0.id, $0.name) } ?? [], uniquingKeysWith: { a, _ in a })
         }
-        // Names too: a rename that was not written fails the check.
+        // Names too: an unwritten rename fails the check.
         return await saved { $0 == expected }
     }
 
-    /// Whether the tab list on disk, once written, names the profiles `check` expects: the
-    /// engine's state, saved after this, must never be ahead of what is on disk.
+    /// Whether the tab list on disk names the profiles `check` expects: the engine's state, saved after
+    /// this, must never be ahead of the disk.
     private func saved(_ check: ([ProfileID: String]) -> Bool) async -> Bool {
         guard let main = await database(for: Profile.defaultID) else { return false }
         await main.tabSession.flush()
@@ -57,7 +56,7 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
         return await profileData.database(for: id)
     }
 
-    /// The switcher's More shows for On Other Devices alone: each window reads them again.
+    /// The switcher's More shows for On Other Devices alone, so each window reads them again.
     func otherDevicesChanged() async {
         await MainActor.run {
             for browser in services?.browsers.allObjects ?? [] { browser.refreshOtherDevices() }
@@ -72,8 +71,8 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
         }
     }
 
-    /// Sync started or stopped: Clear History's wording, and the other devices' tabs it held
-    /// back until the account was known (the switcher's More reads them again).
+    /// Sync started or stopped: Clear History's wording follows it, and the other devices' tabs, held
+    /// back until the account was known, are read again.
     func syncRunning(_ running: Bool) async {
         await MainActor.run {
             CloudSyncStatus.isOn = running

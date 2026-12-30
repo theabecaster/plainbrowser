@@ -3,11 +3,10 @@ import BrowserCore
 import Foundation
 import PlainShared
 
-// Plain's actions for Shortcuts, Siri, Spotlight and the Action button
-// (docs/research/system-integration.md). Each one opens Plain and hands a `PlainCommand` to the
-// scene through `CommandInbox`; the browser does the rest, as for a tap. They live in the app
-// target because App Intents reads its metadata from the target that declares the types.
-// `OpenPlainIntent`, the controls' action, is in PlainWidgets/ (compiled into both targets).
+// Plain's actions for Shortcuts, Siri, Spotlight and the Action button. Each opens Plain and hands a
+// `PlainCommand` to the scene through `CommandInbox`. They live in the app target because App Intents
+// reads its metadata from the target that declares the types. The controls' action is in
+// PlainWidgets/, compiled into both targets.
 
 /// Search the web with the engine chosen in Settings (`FixedChoices.intentsUseSettingsEngine`).
 /// The `system.searchInApp` schema lets Siri and Apple Intelligence say "search in Plain".
@@ -94,8 +93,8 @@ struct ShowTabsIntent: AppIntent {
 
 // MARK: Favorites
 
-/// A favorite, as Shortcuts and Siri see it. Read from the file the app shares with its widgets
-/// (`SharedFavoritesFile`), so a query never opens the database.
+/// A favorite, as Shortcuts and Siri see it. Read from the file the app shares with its widgets, so a
+/// query never opens the database.
 nonisolated struct FavoriteEntity: AppEntity {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Favorite"
     static let defaultQuery = FavoriteQuery()
@@ -117,7 +116,7 @@ nonisolated struct FavoriteEntity: AppEntity {
 }
 
 nonisolated struct FavoriteQuery: EntityStringQuery {
-    /// Reads the shared file (a small JSON file); never on the main thread.
+    /// Reads the shared file; never on the main thread.
     var favorites: @Sendable () -> [SharedFavorite] = { SharedFavoritesFile.shared?.read() ?? [] }
 
     func entities(for identifiers: [FavoriteEntity.ID]) async throws -> [FavoriteEntity] {
@@ -161,10 +160,9 @@ struct OpenFavoriteIntent: OpenIntent {
 
 // MARK: App Shortcuts
 
-/// Ready-made shortcuts: Siri phrases, the Shortcuts app's Plain section and Spotlight's action
-/// tiles, with no setup. Every phrase names the app, as Siri requires. No phrase takes a
-/// favorite's name: a parameter phrase puts one tile per favorite in Spotlight, and Plain's pages
-/// stay out of it (`FixedChoices.spotlightGetsNoPages`). Open Favorite asks which one when run.
+/// Ready-made shortcuts for Siri, Shortcuts and Spotlight. Every phrase names the app, as Siri
+/// requires. No phrase takes a favorite's name: a parameter phrase puts one tile per favorite in
+/// Spotlight, and Plain's pages stay out of it (`FixedChoices.spotlightGetsNoPages`).
 nonisolated struct PlainShortcuts: AppShortcutsProvider {
     static let shortcutTileColor: ShortcutTileColor = .blue
 

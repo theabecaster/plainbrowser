@@ -3,18 +3,16 @@ import os
 import PerfSignposts
 import WebKit
 
-/// Finds a page's main article with Mozilla Readability.
-///
-/// Everything runs in the reader's own `WKContentWorld` (`ReaderWorld`), never the page world, so
-/// page scripts can neither see nor tamper with it.
+/// Finds a page's main article with Mozilla Readability, in the reader's own `WKContentWorld`
+/// (`ReaderWorld`), so page scripts can neither see nor tamper with it.
 ///
 /// Two steps, so ordinary browsing pays almost nothing:
 /// 1. **Availability.** `install(in:)` adds only `Readability-readerable.js` (about 4 KB) as a
 ///    main-frame user script at document end (DOMContentLoaded). It runs `isProbablyReaderable`
-///    and reports the answer; `onAvailability` hears it, so the shell can offer reader mode.
+///    and reports the answer to `onAvailability`.
 /// 2. **Extraction.** `article(in:)`, when the user opens reader mode, injects the full
-///    `Readability.js` (about 90 KB) into that document's reader world and parses a clone of the
-///    page. The page returns one JSON string, decoded off the main thread.
+///    `Readability.js` (about 90 KB) and parses a clone of the page. The page returns one JSON
+///    string, decoded off the main thread.
 @MainActor public final class ReaderExtractor: NSObject, WKScriptMessageHandler {
     /// Called on the main thread when a page's readerable check reports: `true` when the page
     /// probably has an article.
@@ -96,9 +94,9 @@ import WebKit
     }
 
     /// Asks a page that loaded before its controller had the check: it reports as any page does.
-    /// Nothing for a page that has reported. One still being parsed reports at its end by itself,
-    /// and so does the page a load on its way will bring: `url` is that one's already, so the
-    /// document still there is left alone.
+    /// Nothing for a page that has reported, or one still being parsed (it reports at its end by
+    /// itself). While a load is on its way `url` is already the next page's, so the document still
+    /// there is left alone.
     public func checkLoadedPage(in webView: WKWebView) {
         guard let checkScript, let url = webView.url, isAvailable(in: webView) == nil else { return }
         webView.callAsyncJavaScript(
@@ -219,9 +217,8 @@ import WebKit
 
     /// A copy of the page in the site's own words, an expression. A translated page (WebEngine's
     /// `PageTranslation`) puts its original text in place for the copy and its translation back
-    /// inside the two dispatches, before anything paints; an untranslated page just clones. So
-    /// the reader and a reading-list copy keep the original, and the reader follows the
-    /// translation itself.
+    /// inside the two dispatches, before anything paints. So the reader and a reading-list copy keep
+    /// the original, and the reader follows the translation itself.
     static let originalCopy = """
         (() => { document.dispatchEvent(new Event("plain-translate-original"));
           try { return document.cloneNode(true); }

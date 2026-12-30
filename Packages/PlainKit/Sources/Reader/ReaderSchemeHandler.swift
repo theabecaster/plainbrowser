@@ -88,7 +88,7 @@ import WebKit
         let handler = ReaderSchemeHandler()
         configuration.setURLSchemeHandler(handler, forURLScheme: ReaderRenderer.scheme)
         // Its own preferences object: a copied configuration shares `defaultWebpagePreferences`
-        // with the one it was copied from, so changing it in place turned JavaScript off for
+        // with the one it was copied from, so changing it in place would turn JavaScript off for
         // every page loaded after the reader opened once.
         let page = WKWebpagePreferences()
         page.allowsContentJavaScript = false

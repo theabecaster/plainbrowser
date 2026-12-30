@@ -33,7 +33,7 @@
       ]
     },
     "intro": {
-      "about": "The first-run intro and the update intro (docs/research/update-intro.md).",
+      "about": "The first-run intro and the update intro.",
       "paths": [
         "Packages/PlainKit/Sources/FeatureUI/Intro/**",
         "Packages/PlainKit/Sources/BrowserCore/IntroSetup.swift",
@@ -344,7 +344,7 @@
       ]
     },
     "swipe-back": {
-      "about": "Back by touch on every screen with a Back: the edge and full-width swipes in stacks, Reader's edge swipe, a swipe down on sheets and the media viewer (docs/research/gestures-audit.md).",
+      "about": "Back by touch on every screen with a Back: the edge and full-width swipes in stacks, Reader's edge swipe, a swipe down on sheets and the media viewer.",
       "paths": [
         "Packages/PlainKit/Sources/FeatureUI/SwipeBack.swift",
         "Packages/PlainKit/Sources/FeatureUI/Style.swift",
@@ -845,7 +845,7 @@
       ]
     },
     "in-app-notices": {
-      "about": "The card for a message that arrives while Plain is in front (docs/research/in-app-notices.md): its rules, the card, the held chat. The capture runs on request only.",
+      "about": "The card for a message that arrives while Plain is in front: its rules, the card, the held chat. The capture runs on request only.",
       "paths": [
         "Packages/PlainKit/Sources/Messages/Notifications/InAppNotice.swift",
         "Packages/PlainKit/Sources/FeatureUI/Messages/InApp/**",
@@ -860,7 +860,7 @@
       ]
     },
     "store-listing": {
-      "about": "The App Store screenshots: their captures, frames and copy (docs/app-store-submission.md). Captures run on request only.",
+      "about": "The App Store screenshots: their captures, frames and copy (docs/app-review-guide.md). Captures run on request only.",
       "paths": [
         "scripts/store-shots.sh",
         "scripts/store-frame.swift",
@@ -874,7 +874,7 @@
       ]
     },
     "postView": {
-      "about": "Post View: a social post's official embed in place of its page, Show Website, Back (docs/research/post-viewing.md).",
+      "about": "Post View: a social post's official embed in place of its page, Show Website, Back.",
       "paths": [
         "Packages/PlainKit/Sources/WebEngine/WebViewPool+PostView.swift",
         "Packages/PlainKit/Sources/WebEngine/PostFrame.swift",
@@ -899,7 +899,7 @@
       ]
     },
     "help-places": {
-      "about": "Plain Team's places: a card's Open, the route to every catalog place and its arrival mark (docs/research/team-friend-design.md §6).",
+      "about": "Plain Team's places: a card's Open, the route to every catalog place and its arrival mark.",
       "paths": [
         "Packages/PlainKit/Sources/BrowserCore/HelpPlace.swift",
         "Packages/PlainKit/Sources/BrowserCore/HelpPlaceOpening.swift",
@@ -980,7 +980,7 @@
       ]
     },
     "packages": {
-      "about": "Package tracking codes: recognition in chats, the strip, saving with a name, the Packages place, the page row, live status (docs/research/tracking-codes.md).",
+      "about": "Package tracking codes: recognition in chats, the strip, saving with a name, the Packages place, the page row, live status.",
       "paths": [
         "Packages/PlainKit/Sources/BrowserCore/PackageCodes.swift",
         "Packages/PlainKit/Sources/BrowserCore/FixedChoices+Packages.swift",

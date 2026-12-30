@@ -1,5 +1,5 @@
 {
-  "_": "App Store screenshot copy, one headline per shot, in the order App Store Connect shows them; *word* gets the coral underline. scripts/store-shots.sh frames the captures of PlainUITests/StoreShotsTests with these. Short, plain, true for the app as it is (docs/app-store-submission.md).",
+  "_": "App Store screenshot copy, one headline per shot, in the order App Store Connect shows them; *word* gets the coral underline. scripts/store-shots.sh frames the captures of PlainUITests/StoreShotsTests with these. Short, plain, true for the app as it is (docs/app-review-guide.md).",
   "shots": [
     { "id": "store-1-browse",    "headline": "The web, *plainly*." },
     { "id": "store-2-blocking",  "headline": "Blocks ads\nand *trackers*." },

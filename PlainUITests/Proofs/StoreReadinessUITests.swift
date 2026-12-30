@@ -1,6 +1,6 @@
 import XCTest
 
-/// App Store guidelines 1.2 and 5.1.1(i) in the app (docs/app-store-readiness.md). Each test
+/// App Store guidelines 1.2 and 5.1.1(i) in the app (docs/app-review-guide.md). Each test
 /// attaches its screen for review.
 @MainActor
 final class StoreReadinessUITests: XCTestCase {

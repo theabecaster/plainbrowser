@@ -77,7 +77,7 @@ if ! python3 scripts/lib/check_select.py --lint; then
   print -u2 "check.sh: fix PlainUITests/features.json, the plans or quarantine.txt first (docs/testing.md)"
   exit 2
 fi
-# Plain Team's help (docs/research/team-friend-design.md §5.4): the articles, their quoted control
+# Plain Team's help: the articles, their quoted control
 # names, nothing internal, the compiled bundle up to date, and every control the code makes
 # explained by an article (docs/help/coverage-code.tsv). The self-test proves rule 6 still fails
 # on a gap row before the lint trusts it.

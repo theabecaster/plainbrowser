@@ -155,7 +155,7 @@ targets:
         SKIP_INSTALL: YES
         # The intent's perform runs on the main actor in both targets.
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-  # Messages' Notification Service Extension (docs/research/messages-notifications.md §4): it opens
+  # Messages' Notification Service Extension: it opens
   # a message push for display with the shared Keychain group and the App Group's trust snapshot,
   # and writes nothing. A thin wrapper over PlainKit's Messages (Notifications/).
   PlainNotifications:
@@ -188,7 +188,7 @@ targets:
         PLAIN_MESSAGES_API_HOST_: api.plainbrowser.com
         PLAIN_MESSAGES_API_HOST__dev: api.dev.plainbrowser.com
         PLAIN_MESSAGES_API_HOST: $(PLAIN_MESSAGES_API_HOST_$(PLAIN_BUNDLE_SUFFIX:identifier))
-  # "Plain" in every app's share sheet (docs/research/messages-placement.md §4): a link into a
+  # "Plain" in every app's share sheet: a link into a
   # Plain chat. It seals and posts the message itself (docs/decisions.md, "Share sheet: Send
   # sends"); a record it could not send goes through the App Group to the app's outbox.
   PlainShare:

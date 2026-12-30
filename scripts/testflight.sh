@@ -13,7 +13,7 @@
 #                  MARKETING_VERSION and is still open for edits (Prepare for Submission or
 #                  rejected), in place of the build that is there. It never submits for review,
 #                  never releases: the owner does that in App Store Connect
-#                  (docs/app-store-submission.md, "The 1.0 build")
+#                  (docs/app-review-guide.md, "Order of a submission")
 #   --dry-run      check the setup with read-only calls; builds, uploads and changes nothing
 #
 # The cut: docs/help/releases/next.md (Plain Team's release notes) becomes <build>.md and a fresh
@@ -79,7 +79,7 @@ if (( ! SKIP_UPLOAD && ! DRY )); then
     [[ -z $same ]] || die "the app is the same as in build $same; nothing to send (--build N sends it anyway)"
   fi
 fi
-# Plain Team's release notes (docs/help/releases, docs/research/team-assistant-next.md §1): the cut
+# Plain Team's release notes (docs/help/releases): the cut
 # renames next.md to <build>.md and starts a fresh one. A build whose next.md has no lines is not
 # cut: every build's note says what it changed.
 HB="${0:A:h}/help-build.sh" CUT=0 NOTE_LINES=0
@@ -223,7 +223,7 @@ if [[ $WHERE == cloud ]]; then
 fi
 [[ $WHERE == cloud ]] || use_group $TESTFLIGHT_GROUP_ID
 # Plain Team's help ships only once the lead has read what changed in it since the last TestFlight
-# build (scripts/help-build.sh --diff, then --approve; docs/research/team-friend-design.md §5.2).
+# build (scripts/help-build.sh --diff, then --approve).
 # Checked once the build's place is known. Xcode Cloud archives the committed bundle unstamped, so
 # an article not out yet (exit 3) sends an --auto build here, where stamping leaves it out.
 if (( ! SKIP_UPLOAD )); then

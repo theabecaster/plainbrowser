@@ -1,7 +1,7 @@
 # Bossa nova comping timing from GuitarSet (Xi et al., CC BY 4.0): its JAMS annotations only, no audio.
 # usage: python3 scripts/soundtrack-guitarset.py DIR   (DIR holds annotation.zip of Zenodo record 3371780, unzipped)
 # Prints the numbers scripts/soundtrack.swift plays the guitar by: the pinch, thumb against fingers,
-# note lengths, and the timing of each eighth of the bar. See docs/research/intro-sound.md.
+# note lengths, and the timing of each eighth of the bar.
 import json, glob, statistics as st, sys
 spreads=[]; thumb_minus_fingers=[]; order_up=0; order_n=0; pos_off={i:[] for i in range(8)}; pos_thumb={i:[] for i in range(8)}; pos_fing={i:[] for i in range(8)}
 dur_ratio=[]; sizes=[]; resid=[]; byplayer={}

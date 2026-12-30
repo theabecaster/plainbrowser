@@ -2,7 +2,7 @@
 # Fetches the sample libraries the intro soundtrack is rendered from, and builds sfizz.
 # usage: scripts/soundtrack-samples.sh DIR
 # About 2.5 GB. Render tools only: nothing here ships or is committed; delete DIR afterwards.
-# Licenses: docs/research/intro-sound.md §9. Needs git, curl, cmake (brew install cmake).
+# Licenses: docs/decisions.md, "Intro soundtrack". Needs git, curl, cmake (brew install cmake).
 set -euo pipefail
 dir=${1:?usage: soundtrack-samples.sh DIR}
 mkdir -p "$dir" && cd "$dir"

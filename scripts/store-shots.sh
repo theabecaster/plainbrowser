@@ -1,7 +1,7 @@
 #!/bin/zsh
 # The App Store screenshots, regenerated: real captures of Plain (PlainUITests/StoreShotsTests)
 # on the Mac's simulator set (one device per required display size), framed with the headlines in
-# scripts/store-shots.json (scripts/store-frame.swift). docs/app-store-submission.md, "Screenshots".
+# scripts/store-shots.json (scripts/store-frame.swift). docs/app-review-guide.md, "Screenshots".
 #
 #   scripts/store-shots.sh [--only iphone,ipad,duo] [--no-build] [--out <dir>]
 #

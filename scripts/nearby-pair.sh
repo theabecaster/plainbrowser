@@ -1,6 +1,6 @@
 #!/bin/zsh
-# People Nearby end to end on two simulators at once (docs/research/nearby.md, "Two-simulator
-# test"): builds Plain for testing, claims sets 1 and 2 (two iPhone 17 simulators from the Mac's
+# People Nearby end to end on two simulators at once:
+# builds Plain for testing, claims sets 1 and 2 (two iPhone 17 simulators from the Mac's
 # sets), and runs PlainUITests/NearbyPairTests on both in parallel against the dev server. Two
 # fresh accounts sign up, open People Nearby, find each other; a adds b, and b accepts in place.
 #

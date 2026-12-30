@@ -75,7 +75,7 @@ import UIKit
         #expect(PassportEnvironment.prod.supportURL.absoluteString == "https://plainbrowser.com/support")
     }
 
-    /// Guidelines 1.2 and 5.1.1(i) (docs/app-store-readiness.md). Both names open the documents on
+    /// Guidelines 1.2 and 5.1.1(i) (docs/app-review-guide.md). Both names open the documents on
     /// the build's own host; About links the same documents and the support page.
     @Test func signingUpAgreesToTermsThatAreOneTapAway() throws {
         for environment in [PassportEnvironment.dev, .prod] {

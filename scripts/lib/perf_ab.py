@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The simulator A/B's decision (scripts/perf-ab.sh, docs/research/sim-accuracy.md).
+"""The simulator A/B's decision (scripts/perf-ab.sh).
 
 Reads the runs' samples (JSON lines: {"arm": "base"|"cand", "round": n, "metric": m, "values": [...]})
 and perf/budgets.json, and decides per metric whether the candidate is better, the same, worse or

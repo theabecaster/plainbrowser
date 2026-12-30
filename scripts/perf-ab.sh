@@ -1,6 +1,6 @@
 #!/bin/zsh
 # The simulator perf A/B: is <candidate> slower than <base>? Run against the tag perf-baseline,
-# alongside a release, never holding it (docs/testing.md, docs/research/sim-accuracy.md).
+# alongside a release, never holding it (docs/testing.md).
 # perf-gate.sh is the device gate, once at the end of a body of work.
 #
 # Usage: scripts/perf-ab.sh <base-ref> [<candidate-ref>] [--host <test Mac>|auto]

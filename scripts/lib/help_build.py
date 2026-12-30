@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compiles docs/help into the help bundle (docs/research/team-friend-design.md §5, §18).
+"""Compiles docs/help into the help bundle.
 
 Run through scripts/help-build.sh, which explains the modes. Also loaded by scripts/help-lint.py
 (by path: python3 -I puts no script folder on sys.path).
@@ -150,7 +150,7 @@ def _paragraphs(text):
     return paras
 
 
-# --- troubleshooting flows (docs/research/team-app-knowledge-plan.md, part 2) ------------------
+# --- troubleshooting flows ------------------
 #
 # An article of kind `fix` is a flow: the answer paragraph, then at most FLOW_MAX_STEPS numbered
 # steps, one a line ("1. <a check the person can do>? <answer>: <what it means> [end]. <answer>:
@@ -403,7 +403,7 @@ def bot_bundle(build=0):
     return b
 
 
-# --- the app map (docs/research/team-app-knowledge-plan.md, part 1) ---------------------------
+# --- the app map ---------------------------
 #
 # docs/help/map.tsv: one line per control the person can see, keyed to its coverage-code.tsv row
 # ("<area> › <control>"), tab-separated:

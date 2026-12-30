@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// App Store Connect refuses an upload without them (docs/app-store-readiness.md, "Privacy
+/// App Store Connect refuses an upload without them (docs/app-review-guide.md, "Privacy
 /// manifests"). The test reads the sources each target links and its `PrivacyInfo.xcprivacy`, so a
 /// new use of, say, `systemUptime` fails here, not at upload.
 @Suite struct PrivacyManifestTests {
@@ -74,7 +74,7 @@ import Testing
         }
     }
 
-    /// The App Store privacy answers in docs/app-store-readiness.md repeat it.
+    /// The App Store privacy answers in docs/app-review-guide.md repeat it.
     @Test func theAppDeclaresWhatItCollectsAndNeverTracks() throws {
         let manifest = try Self.manifest(of: "Plain")
         let collected = try #require(manifest["NSPrivacyCollectedDataTypes"] as? [[String: Any]])

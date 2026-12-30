@@ -1,5 +1,5 @@
 #!/bin/zsh
-# The Messages phase 0 proofs on the device (docs/research/messages-proofs.md). The proofs exist
+# The Messages phase 0 proofs on the device. The proofs exist
 # only in Debug builds, so this builds a Debug "Plain Dev" (dev.abrahamgonzalez.plainbrowser.dev),
 # installed beside the TestFlight app, never over it. Every launch is isolated (-PlainTestStore):
 # the proofs' tabs, history and website data never touch Plain Dev's own. Reinstall the Release

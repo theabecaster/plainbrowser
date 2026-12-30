@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The App Store screenshots' made-up web (docs/app-store-submission.md, "Screenshots").
+"""The App Store screenshots' made-up web (docs/app-review-guide.md, "Screenshots").
 
 An HTTP CONNECT proxy on this Mac's loopback that serves the sites in scripts/store-site/sites/
 (one folder per host, all under the reserved .example domain) over TLS, with a certificate made

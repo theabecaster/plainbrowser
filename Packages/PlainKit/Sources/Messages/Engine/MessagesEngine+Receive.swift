@@ -1735,9 +1735,13 @@ extension MessagesEngine {
                     messageID, Int64(now),
                 ]
             )
-            if let heldID { try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID]) }
-            try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
-            try self.commitQueue(row.q, in: db)
+            if let heldID {
+                // Its row was processed when it came, maybe in a queue that was reset since.
+                try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID])
+            } else {
+                try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
+                try self.commitQueue(row.q, in: db)
+            }
         }
     }
 
@@ -1971,6 +1975,7 @@ extension MessagesEngine {
                     )
                 }), inUse == 0, s.live else { continue }
                 await end(0)
+                touched.insert(conversation)
                 continue
             }
             // Still behind a commit that waits, or that cannot be read now: it stays.
@@ -1993,7 +1998,8 @@ extension MessagesEngine {
                 )
             }
             var outcome = check(chain)
-            if outcome == .unverified, expired {
+            // Not while an identity change waits: the Accept may make its device known.
+            if outcome == .unverified, expired, pin?.state != .changed {
                 // Its time is over only against the newest list: the row that brings it may still be
                 // in the queue.
                 if !listed.contains(account) {
@@ -2010,7 +2016,7 @@ extension MessagesEngine {
                     guard s.live else { return }
                     outcome = check(chain)
                 }
-                if outcome == .unverified {
+                if outcome == .unverified, pin?.state != .changed {
                     await end(0)
                     touched.insert(conversation)
                     continue

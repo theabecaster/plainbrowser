@@ -244,11 +244,14 @@ import Testing
         await g.ben.engine.resumeHeld(from: nil)
         #expect(await g.held() == 1)
         #expect(await g.ben.texts(in: g.text).last == "before")
+        // A place in a queue that was reset since: the queue's own place stays.
+        try await g.ben.engine.store?.write { db in try db.execute(sql: "UPDATE held_envelope SET queue_number = 1 << 40") }
         g.pair.clock.advance(2 * 86_400)
         await g.ben.engine.resumeHeld(from: nil)
         #expect(await g.held() == 0)
         #expect(await g.failures() == [0])
         #expect(await g.ben.texts(in: g.text).suffix(2) == ["before", "<unreadable>"])
+        #expect(await g.int("SELECT queue_committed FROM account") < 1 << 40)
         await g.pair.stop()
     }
 
@@ -272,6 +275,24 @@ import Testing
         await g.ben.engine.resumeHeld(from: nil)
         #expect(await g.held() == 0)
         #expect(await g.ben.texts(in: g.text).suffix(2) == ["before", "<unreadable>"])
+        await g.pair.stop()
+    }
+
+    /// The Accept may still make its device known.
+    @Test func anOldEnvelopeStaysWhileAnIdentityChangeWaits() async throws {
+        let g = try await group()
+        let ana = try #require(await g.pair.ana.engine.own).account
+        let old = try await made(g, version: 1, device: .random())
+        await g.ben.engine.matchCode(of: ana, key: try #require(await g.ben.engine.pin(of: ana)).pinnedKey)
+        await g.pair.ana.engine.setActive(false)
+        let ana2 = try await Pair.replaceKey(of: "ana", on: g.pair.server)
+        _ = try await g.ben.engine.refreshDevices(ana)
+        #expect(await g.ben.engine.pin(of: ana)?.state == .changed)
+        try await hold(old, g, reason: 0, days: 8)
+        await g.ben.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 1)
+        await ana2.engine.setActive(false)
+        await ana2.probe.stop()
         await g.pair.stop()
     }
 

@@ -850,7 +850,7 @@ Accepted limits:
     `seq`, when the list arrives or the user accepts, and then ends as one of the other outcomes;
     a row is deleted only when that check fails. One received more than 7 days ago whose check
     still says `unverified` against a freshly fetched list ends as `undecryptable` ("This message
-    couldn't be opened."), and so does one whose conversation is not here;
+    couldn't be opened."), unless the sender's identity change waits for Accept, and so does one whose conversation is not here;
   - **applied**: the replay record, then the message, edit, reaction, unsend, receipt, `sync` or
     other effect (S6.6). A message kind whose `seq` is at or below `cleared_seq` writes the
     replay record only (R4's gate);

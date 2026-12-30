@@ -1,10 +1,9 @@
 import BrowserCore
 import Foundation
 
-/// The Netscape bookmark file every browser exports (Safari's Bookmarks.html, Chrome, Edge,
-/// Firefox, Arc, Brave): nested `<DL>` lists of `<DT><H3>` folders and `<DT><A HREF>` links. A
-/// tolerant scanner, not an HTML parser: the format is loose (unclosed `<DT>` and `<p>`), and only
-/// folders, links and their attributes matter.
+/// The Netscape bookmark file every browser exports: nested `<DL>` lists of `<DT><H3>` folders
+/// and `<DT><A HREF>` links. A tolerant scanner, not an HTML parser: the format is loose (unclosed
+/// `<DT>` and `<p>`), and only folders, links and their attributes matter.
 nonisolated struct NetscapeBookmarks {
     struct Link: Equatable {
         var url: URL
@@ -114,8 +113,8 @@ nonisolated struct NetscapeBookmarks {
     /// The `>` that ends the tag starting at `start` (after its `<`), skipping a `>` inside a quoted
     /// attribute value (`TITLE="a > b"`). A quote opens a value only right after `=`, as in
     /// `forEachAttribute`. A value whose quote does not close before the next `<` (exporters write
-    /// `&lt;` in values) falls back to the first `>`, as before, so one broken tag never takes the
-    /// next bookmark with it.
+    /// `&lt;` in values) falls back to the first `>`, so one broken tag never takes the next
+    /// bookmark with it.
     private static func tagEnd(_ bytes: UnsafeRawBufferPointer, from start: Int) -> Int? {
         guard let firstClose = find(UInt8(ascii: ">"), in: bytes, from: start) else { return nil }
         var index = start
@@ -258,10 +257,9 @@ nonisolated struct NetscapeBookmarks {
         }
     }
 
-    /// Scans the tag's attributes at the byte level, yielding raw byte ranges so unused attributes
-    /// (such as multi-KB base64 `ICON` data) are skipped without decoding. Falls back to Swift's
-    /// Unicode `Character.isWhitespace` scanner from the current attribute if a non-ASCII byte
-    /// appears outside a quoted value.
+    /// Scans the tag's attributes as bytes, yielding raw ranges so unused attributes (multi-KB
+    /// base64 `ICON` data) are never decoded. A non-ASCII byte outside a quoted value switches to
+    /// the `Character.isWhitespace` scanner from the current attribute on.
     private static func forEachAttribute(
         in bytes: UnsafeRawBufferPointer, _ start: Int, _ end: Int,
         _ body: (_ name: TextSlice, _ value: TextSlice) -> Void

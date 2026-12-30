@@ -98,9 +98,8 @@ public struct ImportResult: Sendable, Equatable {
     public var added: Int { favorites + historyPages + readingList }
 }
 
-/// Builds `ImportContents` from items arriving one by one (the system's import stream, which
-/// delivers another browser's data as objects rather than files), with the same rules as the
-/// files: web pages only, a year of history, titles cleaned, a record cap.
+/// Builds `ImportContents` from items arriving one by one (the system's import stream), with the
+/// same rules as the files: web pages only, a year of history, titles cleaned, a record cap.
 public nonisolated struct ImportCollector: Sendable {
     private var favorites: [ImportedFavorite] = []
     private var readingList: [ImportedReadingItem] = []

@@ -7,9 +7,8 @@ import Storage
 /// Both are recognized by their content, never their file name (Safari's names are localized).
 nonisolated enum HistoryFile {
     /// Safari's history file: `metadata.data_type == "history"`, a `history` array.
-    /// - Parameters:
-    ///   - now: pages last seen before a year ago (`FixedChoices.historyMaxAge`) are left out:
-    ///     maintenance would remove them.
+    /// - Parameter now: pages last seen over a year before it (`FixedChoices.historyMaxAge`) are
+    ///   left out, since maintenance would remove them.
     static func safari(_ object: [String: Any], now: Date, limit: Int = FixedChoices.importMaxRecords) -> [ImportedPage]? {
         guard let metadata = object["metadata"] as? [String: Any], metadata["data_type"] as? String == "history",
               let entries = object["history"] as? [Any]
@@ -67,7 +66,7 @@ nonisolated enum HistoryFile {
 nonisolated enum ImportURL {
     /// `text` as a web page's URL: `http` or `https` with a host, at most
     /// `FixedChoices.importMaxURLLength` long. Bookmarklets, `place:`, `chrome://`, `file:` and
-    /// the like are left out: they aren't pages Plain can open.
+    /// the like are left out.
     static func page(_ text: String) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.utf8.count <= FixedChoices.importMaxURLLength, let url = URL(string: trimmed),

@@ -45,9 +45,9 @@ nonisolated public enum MessagesRule {
     }
 }
 
-/// One message a report could send: a message this device received and keeps evidence for
-/// (storage D6). Own messages are never items: they were not sealed to the reporter, so they
-/// could not be verified (protocol §12).
+/// One message a report could send: one this device received and keeps evidence for. Own messages
+/// are never items: they were not sealed to the reporter, so they could not be verified
+/// (protocol §12).
 nonisolated public struct ReportCandidate: Identifiable, Hashable, Sendable {
     public let id: String
     public let senderID: String
@@ -65,16 +65,15 @@ nonisolated public struct ReportCandidate: Identifiable, Hashable, Sendable {
 
 /// Which messages a report sends (moderation §5.1): the reporter's chosen ones, and up to 20 around
 /// each as context (10 before, 10 after). Counted in items, as the server counts them: an edited
-/// message is its envelope plus one per edit. At most 10 chosen items from at most 5 people, 40
-/// context items, so at most 50 in all. Shown in full before Send, so the reporter sees exactly
-/// what goes.
+/// message is its envelope plus one per edit. At most 10 chosen items from at most 5 people, and 40
+/// context items. Shown in full before Send.
 nonisolated public struct ReportSelection: Equatable, Sendable {
     /// Oldest first.
     public let candidates: [ReportCandidate]
     /// Oldest first, the order sent.
     public private(set) var chosen: [String] = []
-    /// The last chosen message can't be unchosen: a report needs one. False when the report has
-    /// other evidence (a People Nearby profile, report-gaps): every message may go.
+    /// The last chosen message can't be unchosen: a report needs one. False when the report has other
+    /// evidence (a People Nearby profile).
     public let keepsOne: Bool
 
     public init(candidates: [ReportCandidate], chosen: [String], keepsOne: Bool = true) {
@@ -85,8 +84,7 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
 
     public enum Refusal: Equatable, Sendable { case tooManyMessages, tooManyPeople, notReportable }
 
-    /// Chooses or unchooses a message. The last chosen message can't be unchosen: a report needs
-    /// one (the sheet's Cancel is the way out).
+    /// Chooses or unchooses a message (the last one: `keepsOne`).
     @discardableResult
     public mutating func toggle(_ id: String) -> Refusal? {
         if let index = chosen.firstIndex(of: id) {
@@ -143,10 +141,10 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
     }
 }
 
-/// The note's normal form (moderation §5.1): escaped line breaks and tabs become spaces, every character the
-/// owner's tool would escape (C0 and C1 controls, bidi controls, U+FEFF) goes, white space at
-/// either end goes, and it is cut to 280 scalars and 1,120 UTF-8 bytes. Nothing else changes,
-/// and no Unicode normalization form: the device signs these exact bytes.
+/// The note's normal form (moderation §5.1): escaped line breaks and tabs become spaces, every
+/// character the moderation tool would escape (C0 and C1 controls, bidi controls, U+FEFF) goes,
+/// white space at either end goes, and it is cut to 280 scalars and 1,120 UTF-8 bytes. No Unicode
+/// normalization: the device signs these exact bytes.
 nonisolated public enum ReportNote {
     public static func escaped(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
@@ -191,7 +189,7 @@ nonisolated public enum MessagesLimit: Sendable {
     /// The words for a `429 rate_limited` with `retry_after_s`.
     public func message(retryAfter seconds: TimeInterval) -> String {
         switch self {
-        // The spec's words: a report's day ends at midnight UTC, close enough to "tomorrow".
+        // A report's day ends at midnight UTC, close enough to "tomorrow".
         case .reports: String(localized: "You can send more reports tomorrow. You can still block.")
         case .requests: String(localized: "You can message more new people \(Self.when(seconds)).")
         case .groups: String(localized: "You can create more groups \(Self.when(seconds)).")
@@ -200,8 +198,8 @@ nonisolated public enum MessagesLimit: Sendable {
         }
     }
 
-    /// "in a minute", "in 12 minutes", "in 3 hours": always rounded up, so the promise holds. Each
-    /// is a whole phrase ("en un minuto"), so the sentence around it reads in any language.
+    /// "in a minute", "in 12 minutes", "in 3 hours": rounded up, so the promise holds, and each a whole
+    /// phrase, so the sentence around it reads in any language.
     static func when(_ seconds: TimeInterval) -> String {
         let minutes = Int((max(seconds, 1) / 60).rounded(.up))
         if minutes <= 1 { return String(localized: "in a minute") }

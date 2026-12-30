@@ -6,18 +6,17 @@ import SwiftUI
 import UIKit
 import os
 
-/// What Plain Team's cards on screen read from the window: compared to redraw them only when
-/// it changed.
+/// What Plain Team's cards on screen read from the window: they are redrawn only when it changed.
 struct TeamCardsShown: Equatable {
     var context: HelpPlaceContext
     var values: [HelpPlace: String?]
 }
 
-// Plain Team's chat inside the conversation screen (docs/research/team-friend-design.md §2, §6,
-// §9.2, §10.5): what its cards do, the facts a report carries, and the report's edit sheet.
+// Plain Team's chat inside the conversation screen: what its cards do, the facts a report carries,
+// and the report's edit sheet.
 extension ConversationViewController {
-    /// The build and the window, as a report and a question carry them (§9.2). A device card adds
-    /// the exact model itself (`TeamChat.deviceDetails`).
+    /// The build and the window, as a report and a question carry them. A device card adds the exact
+    /// model itself (`TeamChat.deviceDetails`).
     func deviceFacts() -> TeamDeviceFacts {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -31,9 +30,8 @@ extension ConversationViewController {
         return TeamDeviceFacts(version: version, build: build, ios: ios, device: TeamDeviceFacts.deviceClass(width: width, isPad: isPad), lang: lang)
     }
 
-    /// The shell's places, read when a card shows.
-    /// Each screen keeps its own (its cells hold it weakly), so a second window's chat never
-    /// takes it from this one.
+    /// The shell's places, read when a card shows. Each screen keeps its own (its cells hold it
+    /// weakly), so a second window's chat never takes it from this one.
     var teamCardPlaces: (any TeamCardPlaces)? {
         guard let opener = helpPlaces else { return nil }
         if let teamPlacesBridge, teamPlacesBridge.isFor(opener) { return teamPlacesBridge }
@@ -42,9 +40,8 @@ extension ConversationViewController {
         return bridge
     }
 
-    /// Redraws the visible cards when what they show changed since they were drawn: whether each
-    /// place opens (the window's context) or its value (a page's zoom, a setting). One check per
-    /// run loop, and only on Plain Team's chat while it shows.
+    /// Redraws the visible cards when a place's opening or its value changed since they were drawn. One
+    /// check per run loop, and only on Plain Team's chat while it shows.
     func helpPlacesMayHaveChanged(force: Bool = false) {
         if force { teamShown = nil }
         guard team != nil, !teamContextCheckPending, isViewLoaded, view.window != nil else { return }
@@ -66,10 +63,9 @@ extension ConversationViewController {
         }
     }
 
-    /// The AI card asks before anything is answered, so it needs to be read whole: when it opens
-    /// (a first question, or its folded line tapped) taller than what the keyboard leaves of
-    /// the chat (landscape, the Duo's side pane), the keyboard goes down. Elsewhere the keyboard
-    /// stays for the next question.
+    /// The AI card asks before anything is answered, so it must be read whole: when it opens taller
+    /// than what the keyboard leaves of the chat, the keyboard goes down. Elsewhere the keyboard stays
+    /// for the next question.
     func teamAICardMayNeedTheRoom(_ id: UUID) {
         guard team != nil, composer.textView.isFirstResponder, let index = indexByMessage[id], index < rows.count,
               case .bubble(_, let bubble) = rows[index].row, let card = bubble.message.team?.aiCard, card.answer == nil
@@ -113,7 +109,6 @@ extension ConversationViewController {
             teamFolds = true
             team.answerDevice(share, entry: message.id)
         case .ai(let allow):
-            // The card folds to its quiet line where it is, and what is below closes up with it.
             animateNextLayout = true
             teamFolds = true
             team.update(facts: deviceFacts())
@@ -121,13 +116,12 @@ extension ConversationViewController {
             teamCardAnswered(message.id)
             team.answerAICard(allow, entry: message.id)
         case .privacy:
-            // The policy names who processes the questions and what is kept (owner, 2026-12-10). It
-            // opens in a tab, like a link in any chat.
+            // The policy names who processes the questions and what is kept. It opens in a tab, like a link
+            // in any chat.
             Signposts.signposter.emitEvent(Signposts.teamPrivacyOpen)
             host?.conversation(self, openLink: PassportEnvironment.current().privacyPolicyURL)
         case .aiReopen:
-            // The folded line opens the card again where it is (owner, 2026-12-27), its question
-            // in sight below the header.
+            // The folded line opens the card again where it is, its question in sight below the header.
             animateNextLayout = true
             teamFolds = true
             showTeamCard(message.id)
@@ -136,10 +130,9 @@ extension ConversationViewController {
     }
 
     /// Send to the Team: refused here (its key, the day's five) is felt at once and the chat says why;
-    /// one on its way is felt when it ends, success as its card says Sent, failure if it did not go.
+    /// one on its way is felt when it ends.
     private func sendTeamReport(_ team: TeamChat, entry: UUID, subject: String, words: String) {
-        // The card folds to its capsule where it is, and what is below closes up with it
-        // (`teamFolds`), as a device card after a choice.
+        // The card folds to its capsule where it is, and what is below closes up with it (`teamFolds`).
         animateNextLayout = true
         teamFolds = true
         // This screen's own report: its end is felt here, only while this chat shows.
@@ -154,10 +147,9 @@ extension ConversationViewController {
         }
     }
 
-    /// An empty Plain Team chat (opened before its welcome came, or started again after a
-    /// delete) shows Plain Team's picture, the app icon, in the middle of the room the messages
-    /// would take: the chat is never a blank page, and no words are added (team-chat-ui). It fades
-    /// in (`Motion.crossfadeDuration`) and its ink goes first when the first message comes.
+    /// An empty Plain Team chat (opened before its welcome came, or started again after a delete) shows
+    /// the app icon in the middle of the messages' room, so the chat is never a blank page. It fades in
+    /// and goes first when the first message comes.
     func showTeamEmpty(_ person: ChatPerson?) {
         guard let person else {
             guard let shown = teamEmptyView, shown.alpha > 0 else { return }
@@ -182,7 +174,6 @@ extension ConversationViewController {
             picture.alpha = 1
             return
         }
-        // Nothing moved to make it: it fades in where it stands (ui-motion §3, a crossfade).
         UIView.animate(withDuration: Motion.crossfadeDuration) { picture.alpha = 1 }
     }
 
@@ -193,7 +184,7 @@ extension ConversationViewController {
         picture.center = CGPoint(x: room.midX, y: room.midY)
     }
 
-    /// Opens a place a card names, if it can open now (checked again at the tap, §6.2).
+    /// Opens a place a card names, if it can open now (checked again at the tap).
     func open(_ place: HelpPlace) {
         guard let opener = helpPlaces else { return }
         let availability = place.availability(in: opener.helpPlaceContext())
@@ -206,8 +197,7 @@ extension ConversationViewController {
         opener.openHelpPlace(place)
     }
 
-    /// The card's subject and words, editable (§9.2: every part the person can see and change).
-    /// A sheet: low-frequency, so SwiftUI (AGENTS.md).
+    /// The card's subject and words: every part the person can see and change.
     private func presentReportEditor(_ draft: TeamReportDraft, entry: UUID, line: String) {
         let editor = TeamReportEditor(subject: draft.subject, words: draft.words, line: line) { [weak self] subject, words in
             guard let self else { return }

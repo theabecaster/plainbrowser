@@ -3,10 +3,9 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// A held notice (docs/research/in-app-notices.md): the card grows into its chat, the same screen
-/// Messages shows (`ConversationViewController`), so the message is there in full with what came
-/// before it, the reply field sends, a held bubble reacts, and what is hidden stays covered. Under
-/// it, Mute (the chat list's menu) and Open.
+/// A held notice: the card grows into its chat, the same screen Messages shows
+/// (`ConversationViewController`), with everything it can do. Under it, Mute (the chat list's menu)
+/// and Open.
 public final class InAppNoticeHeld: UIViewController {
     private let messages: MessagesViewController
     private let model: any MessagesUIModel
@@ -164,12 +163,13 @@ public final class InAppNoticeHeld: UIViewController {
 
     @objc private func unmute() { model.setMute(nil, for: conversation) }
 
-    /// The chat, once this is in the window and has its text size: rows measured at another size
-    /// first may keep a line of it. Its own size before anything in it is made, for the same reason.
+    /// Opens the chat once this is in the window and has its text size: rows measured at another size
+    /// first may keep a line of it. Its own size is set before anything in it is made, for the same
+    /// reason.
     private func openChat() {
         addChild(messages)
-        // Its size is given (`settle`), never the panel's change added to it: from the panel's
-        // first, empty size that made the chat twice as wide, and its own messages were cut off.
+        // Its size is given (`settle`): autoresizing would add the panel's change from its first,
+        // empty size and make the chat twice as wide.
         messages.view.autoresizingMask = []
         messages.view.frame = CGRect(x: 0, y: 0, width: from.width, height: Self.height)
         panel.addSubview(messages.view)
@@ -179,10 +179,9 @@ public final class InAppNoticeHeld: UIViewController {
 
     // MARK: Coming and going
 
-    /// Over the browser as its child, not presented: a presented screen makes iOS lay the status
-    /// items out again on the Duo's inner screen, and the page's top band moves with them. The
-    /// browser and not the window's root, a navigation controller, whose children are its stack.
-    /// Over a sheet it has to be presented.
+    /// Over the browser as its child, not presented: a presented screen makes iOS lay the status items
+    /// out again on the Duo's inner screen, and the page's top band moves with them. Not the window's
+    /// root, a navigation controller, whose children are its stack. Over a sheet it has to be presented.
     public func show(over browser: UIViewController) -> Bool {
         guard let sheet = browser.presentedViewController else {
             browser.addChild(self)
@@ -225,8 +224,8 @@ public final class InAppNoticeHeld: UIViewController {
             UIView.animate(withDuration: Motion.crossfadeDuration) { for view in [self.panel, self.shadow, self.bar, self.scrim] { view.alpha = 1 } }
             return
         }
-        // The same sheet of paper, opaque from the first frame and as tall as its card: the chat's
-        // picture and name are where the card had them.
+        // The same sheet of paper, opaque from the first frame: the chat's picture and name are where
+        // the card had them.
         UIView.performWithoutAnimation {
             panel.frame = from
             messages.view.alpha = 0
@@ -243,8 +242,7 @@ public final class InAppNoticeHeld: UIViewController {
     }
 
     @objc private func scrimTapped() {
-        // The keyboard first, as everywhere: a stray tap never loses a reply being written (the
-        // draft is kept either way).
+        // The keyboard first: a stray tap never closes a chat while a reply is being written.
         if panel.holdsFirstResponder {
             view.endEditing(true)
             return

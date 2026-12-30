@@ -2,11 +2,10 @@ import Foundation
 import simd
 
 /// How a sticker leaves by itself: a sheet of paper whose glue gives up. A coarse grid of points
-/// with stiffness, weight, damping and glue that breaks under load, solved at a fixed step. No
-/// pose is written down anywhere: what it looks like is what the numbers below do.
+/// with stiffness, weight, damping and glue that breaks under load, solved at a fixed step.
 ///
 /// Solved once, off the main thread, while the sticker still lies flat; each frame then only reads
-/// the points. The same seed gives the same leaving, and no two seeds the same.
+/// the points. The same seed gives the same leaving.
 nonisolated struct NoticeStickerPaper: Sendable {
     static let columns = 33, rows = 7
     static let count = columns * rows

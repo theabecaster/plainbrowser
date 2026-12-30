@@ -2,8 +2,8 @@ import Foundation
 import simd
 
 /// Where a sticker is in its life, and the sheet's shape at that moment: pure, one clock in, one
-/// set of uniforms out, so the app and the still frames draw the same thing. Points, seconds,
-/// radians; y down, z toward the eye.
+/// set of uniforms out, so the app and the still frames draw the same. Points, seconds, radians;
+/// y down, z toward the eye.
 nonisolated struct NoticeStickerMotion: Sendable {
     enum Phase: Sendable, Equatable {
         /// Pressed on; the time since it came into view.

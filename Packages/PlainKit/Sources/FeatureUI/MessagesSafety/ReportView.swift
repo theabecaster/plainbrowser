@@ -6,8 +6,7 @@ import MessagesCore
 import SwiftUI
 
 /// Report: why, exactly which messages go to Plain, an optional note, and Block with it
-/// (docs/messages-moderation.md §5; placement §5: "These messages are sent to Plain."). The
-/// preview is the confirmation: nothing goes until Send.
+/// (docs/messages-moderation.md §5). The preview is the confirmation: nothing goes until Send.
 struct ReportView: View {
     @Bindable var model: ReportModel
     let onClose: () -> Void
@@ -77,8 +76,7 @@ struct ReportView: View {
         return String(localized: "Report sent. Thank you.")
     }
 
-    /// Nearby messages opening: the reflow, or nothing under Reduce Motion, where the sheet
-    /// crossfades instead (`crossfadesUnderReduceMotion`).
+    /// Nearby messages opening; under Reduce Motion the sheet crossfades instead.
     private var motion: Animation? { reduceMotion ? nil : Motion.reflow }
 
     private var form: some View {
@@ -101,8 +99,7 @@ struct ReportView: View {
                                 withAnimation(motion) { showsContext.toggle() }
                             } label: {
                                 HStack {
-                                    // What goes with the report, said as what it is: the messages next to the
-                                    // ones picked, so Plain sees what led up to them.
+                                    // The messages next to the ones picked, so Plain sees what led up to them.
                                     Text(showsContext ? String(localized: "Hide Nearby Messages") : String(localized: "Show Nearby Messages"))
                                         .foregroundStyle(Style.accent)
                                     Spacer(minLength: Spacing.s)
@@ -120,8 +117,7 @@ struct ReportView: View {
                     } header: {
                         Text(String(localized: "What Plain gets"))
                     } footer: {
-                        // Said before Send: what leaves the conversation, in numbers. A profile
-                        // alone needs no count: the row above is all that goes.
+                        // Said before Send: what leaves the conversation, in numbers. A profile alone needs no count.
                         if !model.selection.chosen.isEmpty {
                             Text(sentLine).foregroundStyle(Style.inkSecondary)
                         }
@@ -144,7 +140,7 @@ struct ReportView: View {
                             .accessibilityIdentifier("report.category.\(item.rawValue)")
                         }
                     } header: {
-                        // Send stays dimmed until a reason is picked: the question says what to do.
+                        // Send stays dimmed until a reason is picked.
                         Text(String(localized: "Why are you reporting this?"))
                     }
 
@@ -161,11 +157,10 @@ struct ReportView: View {
                             }
                             .accessibilityIdentifier("report.note")
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noteHeight = $0 }
-                            // The note, and Block under it, above the keyboard (it rose over them on
-                            // the iPhone SE).
+                            // The note, and Block under it, above the keyboard.
                             .revealsAboveKeyboard(ReportField.note, in: scroll, when: noteFocused, growth: noteHeight)
                     }
-                    // On the section: the row inside it was no target the list scrolled to.
+                    // On the section: the list does not scroll to an id on the row inside it.
                     .id(ReportField.note)
 
                     if let person = model.person, !person.isBlocked {
@@ -193,9 +188,8 @@ struct ReportView: View {
 
     private enum ReportField: Hashable { case note }
 
-    /// "Plain gets this message and 10 nearby ones, so it can see what happened." The nearby
-    /// ones go whether or not they are shown; a tap on one reports it too.
-    /// Whole sentences, one per case, so each translates as a sentence.
+    /// "Plain gets this message and 10 nearby ones, so it can see what happened." The nearby ones go
+    /// whether or not they are shown. Whole sentences, one per case, so each translates as a sentence.
     private var sentLine: String {
         let chosen = model.selection.chosen.count, nearby = model.selection.context.count
         switch (chosen == 1, nearby) {
@@ -214,8 +208,7 @@ struct ReportView: View {
             // The block asked with the report went through; only the report waits for tomorrow.
             Text(String(localized: "You can send more reports tomorrow. \(model.person?.atHandle ?? "") is blocked.")).foregroundStyle(Style.ink)
         case .limited where model.blockFailed:
-            // Both outcomes: the report waits for tomorrow, and the block asked with it failed
-            // (Block above tries again).
+            // The report waits for tomorrow, and the block asked with it failed (Block above tries again).
             Text(String(localized: "You can send more reports tomorrow. Couldn't block \(model.person?.atHandle ?? "").")).foregroundStyle(Style.ink)
         case .limited:
             Text(MessagesLimit.reports.message(retryAfter: 0)).foregroundStyle(Style.ink)
@@ -320,8 +313,8 @@ struct ReportView: View {
     }
 }
 
-/// A person as their People Nearby row showed them: their username and name, always reported
-/// (report-gaps). Not a choice: it is what the report is about.
+/// A person as their People Nearby row showed them: their username and name. Not a choice: it is
+/// what the report is about.
 private struct ReportProfileRow: View {
     let profile: ReportedProfile
 
@@ -359,7 +352,6 @@ private struct ReportMessageRow: View {
     var body: some View {
         Button(action: toggle) {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-                // Picked or not, as every list of choices shows it (docs/ui-motion.md §2.1).
                 Image(glyph: isChosen ? .checked : .unchecked)
                     .foregroundStyle(isChosen ? Style.accent : Style.inkSecondary)
                     .font(.body)
@@ -370,8 +362,8 @@ private struct ReportMessageRow: View {
                         Text(message.sentAt, format: .dateTime.month(.abbreviated).day().hour().minute())
                             .font(.footnote).foregroundStyle(Style.inkSecondary)
                     }
-                    // Everything that goes, in full: the text, a card's text fields, and the
-                    // earlier versions of an edited message (each edit is an item of its own).
+                    // Everything that goes, in full: the text, a card's text fields, and the earlier versions of an
+                    // edited message.
                     Text(message.reportFullText)
                         .font(.subheadline)
                         .foregroundStyle(isChosen ? Style.ink : Style.inkSecondary)

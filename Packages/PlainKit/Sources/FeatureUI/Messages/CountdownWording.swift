@@ -1,8 +1,7 @@
 import Foundation
 import MessagesCore
 
-/// The words of countdowns (docs/research/chat-timer-plan.md §4.1). Plain's style: short, plain,
-/// every word earns its place; no hints.
+/// The words of countdowns.
 nonisolated public enum CountdownWording {
     /// A preset as the menus and the line old builds read say it: "5 min", "1 hour".
     public static func duration(_ seconds: Int) -> String {
@@ -34,8 +33,7 @@ nonisolated public enum CountdownWording {
         }
     }
 
-    /// The word on an answer button, after its emoji (owner, 2026-12-16, countdown-answers-clear:
-    /// "👍 I'm in", "⏳ Late", "👎 Can't").
+    /// The word on an answer button, after its emoji: "I'm in", "Late", "Can't".
     public static func capsule(_ a: CountdownAnswer) -> String {
         switch a {
         case .going: String(localized: "I'm in", comment: "Countdown answer button")
@@ -44,8 +42,8 @@ nonisolated public enum CountdownWording {
         }
     }
 
-    /// Someone else's answer said after their name ("Ana Reyes: In"): the short word, as the
-    /// chips' answers were always said (the buttons say "I'm in", which is the user's own voice).
+    /// Someone else's answer after their name ("Ana Reyes: In"): the short word, since "I'm in" is the
+    /// user's own voice.
     static func spokenShort(_ a: CountdownAnswer) -> String {
         switch a {
         case .going: String(localized: "In", comment: "Someone's countdown answer to VoiceOver")
@@ -54,12 +52,11 @@ nonisolated public enum CountdownWording {
         }
     }
 
-    /// The emoji on an answer button: the reaction the answer becomes (answers-as-reactions), so
-    /// the button shows what tapping it makes. VoiceOver never says it.
+    /// The emoji on an answer button: the reaction the answer becomes. VoiceOver never says it.
     public static func emoji(_ a: CountdownAnswer) -> String { a.emoji }
 
-    /// The one-time line over the first countdown a person can answer (owner, 2026-12-16): who
-    /// started it (first name) and that the buttons are theirs to tap.
+    /// The one-time line over the first countdown a person can answer: who started it (first name) and
+    /// that the buttons are theirs to tap.
     public static func intro(sender: String) -> String {
         let first = sender.split(separator: " ").first.map(String.init) ?? ""
         return first.isEmpty
@@ -75,9 +72,8 @@ nonisolated public enum CountdownWording {
             : String(localized: "Answer to \(first)'s countdown")
     }
 
-    /// Why Countdown is dimmed in the composer, as its menu's second line (owner, 2026-12-15):
-    /// whose countdown runs here and its time left, "Ana · 18:32 left" (their first name), or
-    /// "18:32 left" when the name is not known yet.
+    /// Why Countdown is dimmed in the composer, as its menu's second line: whose countdown runs here
+    /// and its time left, "Ana · 18:32 left", or "18:32 left" when the name is not known yet.
     public static func othersRunning(name: String, remaining: TimeInterval) -> String {
         let time = clock(remaining)
         let first = name.split(separator: " ").first.map(String.init) ?? ""
@@ -91,7 +87,7 @@ nonisolated public enum CountdownWording {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
-    /// VoiceOver (§14 A1): "Countdown, 18 minutes left"; "Now"; "Ended"; "Cancelled".
+    /// VoiceOver: "Countdown, 18 minutes left"; "Now"; "Ended"; "Cancelled".
     public static func spoken(_ c: ChatCountdown, at now: Date) -> String {
         if c.phase == .cancelled { return String(localized: "Countdown cancelled") }
         if c.phase == .replaced { return String(localized: "Countdown replaced") }
@@ -119,9 +115,8 @@ nonisolated public enum CountdownWording {
         }
     }
 
-    /// The answers to VoiceOver, by name, each once: "Ana Reyes: In, Leo Park: Late" (the user's
-    /// own is said apart, "Your answer: I'm in"). On screen the 👍, ⏳ and 👎 chips say it
-    /// (answers-as-reactions, owner 2026-12-15).
+    /// The answers to VoiceOver, by name, each once: "Ana Reyes: In, Leo Park: Late" (the user's own
+    /// is said apart, "Your answer: I'm in").
     public static func answersByName(_ c: ChatCountdown) -> String {
         c.answers.filter { !$0.isMe }.map { "\($0.person.name): \(spokenShort($0.answer))" }.joined(separator: ", ")
     }
@@ -144,7 +139,7 @@ nonisolated public enum CountdownWording {
     }
 }
 
-/// What a countdown's VoiceOver actions ask the conversation to do (§14 A2).
+/// What a countdown's VoiceOver actions ask the conversation to do.
 nonisolated enum CountdownCellAction: Hashable, Sendable {
     case answer(CountdownAnswer)
     case extend, cancel, nudge, answers

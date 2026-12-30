@@ -3,14 +3,12 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// Someone is typing: a bubble on the other side's edge under the last message, three dots in it
-/// (docs/decisions.md, "Messages: typing indicators"). In a group the faces of who is typing
-/// stand beside it where a message's avatar would, overlapping when several write at once.
+/// Someone is typing: a bubble on the other side's edge under the last message, three dots in it;
+/// in a group with the faces of who is typing beside it, overlapping when several write at once.
 ///
 /// It is not a row: it sits in the room `ChatCollectionLayout.footer` keeps under the rows, so a
 /// signal coming or going never measures a message again. The dots are one Core Animation loop
-/// (`Motion.typingDot…`), running only while the bubble is in a window; under Reduce Motion they
-/// stand still.
+/// that runs only while the bubble is in a window, and stands still under Reduce Motion.
 final class ChatTypingView: UIView {
     private let bubble = UIView()
     private let dots = (0..<3).map { _ in UIView() }
@@ -73,8 +71,8 @@ final class ChatTypingView: UIView {
 
     // MARK: Showing
 
-    /// - Parameter animated: who is typing changed while the bubble shows: a face arrives or
-    ///   leaves in place and the bubble makes room on `Motion.content`.
+    /// - Parameter animated: a face arrives or leaves in place while the bubble shows, and the bubble
+    ///   makes room on `Motion.content`.
     func show(_ people: [ChatPerson], isGroup: Bool, fonts: ChatFonts, animated: Bool) {
         self.people = people
         self.isGroup = isGroup
@@ -134,8 +132,8 @@ final class ChatTypingView: UIView {
     }
 
     private func place() {
-        // Before the conversation gives it its room there is nothing to place, and a negative
-        // height would move the bubble's bounds origin, and the dots with it.
+        // Before the conversation gives it room, a negative height would move the bubble's bounds
+        // origin, and the dots with it.
         guard bounds.height > ChatMetrics.turnSpacing else { return }
         let size = CGSize(
             width: 3 * dotSide + 2 * (dotSide * 0.6).rounded() + 2 * (ChatMetrics.bubbleInsets.left + 2),
@@ -143,8 +141,7 @@ final class ChatTypingView: UIView {
         )
         for index in faces.indices { faces[index].view.frame = faceFrame(index) }
         let stack = faces.isEmpty ? 0 : ChatMetrics.smallAvatar + CGFloat(faces.count - 1) * Self.faceStep + ChatMetrics.avatarGap
-        // `center` and `bounds`, never `frame`: the dots' loop moves nothing here, but a frame
-        // set during the arrival's transform would be wrong.
+        // `center` and `bounds`, never `frame`: a frame set during the arrival's transform is wrong.
         let frame = mirrored(CGRect(x: ChatMetrics.margin + stack, y: ChatMetrics.turnSpacing, width: size.width, height: size.height))
         bubble.bounds = CGRect(origin: .zero, size: frame.size)
         bubble.center = CGPoint(x: frame.midX, y: frame.midY)
@@ -165,8 +162,8 @@ final class ChatTypingView: UIView {
 
     // MARK: Arriving and leaving
 
-    /// The bubble's own view, for the conversation's arrival and leave: it grows from the corner
-    /// by the avatar's side (ui-motion §4.2, "scale only for growth from a source").
+    /// The bubble's own view, for the conversation's arrival and leave: it grows from the corner by
+    /// the avatar's side.
     var bubbleView: UIView { bubble }
 
     /// How small the bubble starts, and ends: enough to read as growing out of the edge.
@@ -210,7 +207,7 @@ final class ChatTypingView: UIView {
     }
 
     /// One dot's part of the wave: up and to full ink, back down, then rest for the period's
-    /// remainder. The render server runs it; the app does nothing per frame.
+    /// remainder.
     private static func wave(delay: TimeInterval, on layer: CALayer) -> CAAnimation {
         let period = Motion.typingDotPeriod
         let peak = NSNumber(value: Motion.typingDotActive / 2 / period), end = NSNumber(value: Motion.typingDotActive / period)

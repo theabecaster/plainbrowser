@@ -31,7 +31,7 @@ final class NoticeStickerFace {
         self.kit = kit
     }
 
-    /// Its window went away without a word: the render thread never outlives the card.
+    /// The render thread never outlives the card, even when its window goes away without a word.
     deinit { renderer?.stop() }
 
     private static func newSeed() -> UInt64 {
@@ -80,9 +80,8 @@ final class NoticeStickerFace {
 
     var isReady: Bool { first != nil }
 
-    /// The drawn area in the card: from the window's top edge to well under the card, or to the
-    /// bottom for the fall, and as far aside as it may drift, so nothing it does is cut. Its top
-    /// left corner is the same for both.
+    /// The drawn area in the card: from the window's top edge to well under the card, or to the bottom
+    /// for the fall, and as far aside as it may drift. Its top left corner is the same for both.
     private func area(of card: UIView, toTheBottom: Bool = false) -> CGRect {
         guard let window = card.window else { return card.bounds }
         let frame = card.frame
@@ -190,9 +189,8 @@ final class NoticeStickerFace {
         return true
     }
 
-    /// Room to fall, just before its glue fails: in the middle of the fall the frames missed as the
-    /// area grows would show. Fewer pixels a point would be cheaper, but its words went soft in one
-    /// frame (docs/perf-log.md, 2026-12-23).
+    /// Room to fall, just before its glue fails: the frames missed as the area grows would show in the
+    /// middle of the fall. Fewer pixels a point would be cheaper, but the words go soft in one frame.
     private func makeRoom(on card: UIView, scale: CGFloat, number: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + NoticeStickerPaper.dries - NoticeStickerPaper.roomAhead) { [weak self, weak card] in
             guard let self, let card, number == self.leavings, let layer = self.renderer?.layer else { return }

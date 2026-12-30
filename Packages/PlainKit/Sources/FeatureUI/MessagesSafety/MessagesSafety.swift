@@ -8,10 +8,6 @@ import UIKit
 /// Messages' safety, as the other Messages screens use it (docs/messages-moderation.md): the
 /// report sheet, Block and Unblock for menus, the Blocked list and privacy rows for the Passport,
 /// and the ban notice. One per Messages surface; it holds no state of its own.
-///
-/// Msg-ui's message, conversation and profile menus call `reportSheet(for:)` and
-/// `blockAction(for:presenter:)`; msg-passport links `blockedPeopleViewController()` or puts
-/// `privacyModel()` in `MessagesPrivacyRows`.
 public final class MessagesSafety {
     private let engine: any MessagesSafetyEngine
     /// The account was banned while acting (a `403 account_banned`): show `bannedNotice`.
@@ -30,9 +26,8 @@ public final class MessagesSafety {
         model.onBanned = { [weak self] rule in
             host?.dismiss(animated: true) { self?.onBanned(rule) }
         }
-        // The sheet's content ends at the keyboard's top: hosted as is, the report's list kept no
-        // room for the keyboard and the note stayed under it (keyboard pass, 2026-12-05).
-        // Its room follows the keyboard live (`KeyboardFittingSheet.followsKeyboardLive`).
+        // Hosted as is, the list keeps no room for the keyboard and the note stays under it; this
+        // sheet's content ends at the keyboard's top and follows it live.
         let controller = KeyboardFittingSheet(rootView: ReportView(model: model) { host?.dismiss(animated: true) }, followsKeyboardLive: true)
         host = controller
         controller.modalPresentationStyle = .formSheet
@@ -79,7 +74,7 @@ public final class MessagesSafety {
         return action
     }
 
-    /// Asks once: a block stops messages both ways and is not undone by itself (placement §5).
+    /// Asks once: a block stops messages both ways and is not undone by itself.
     public func confirmBlock(_ person: Friend, from presenter: UIViewController, completion: ((Bool) -> Void)? = nil) {
         let alert = UIAlertController(
             title: String(localized: "Block \(person.atHandle)?"),
@@ -177,8 +172,8 @@ public final class MessagesSafety {
         try? await engine.banRule()
     }
 
-    /// The ban notice in place of Messages: the rule, where to ask, Sign Out and Delete Account.
-    /// The Passport shows its own (`PassportBannedView`); this one is for captures.
+    /// The ban notice in place of Messages: the rule, where to ask, Sign Out and Delete Account. For
+    /// captures: the Passport shows its own (`PassportBannedView`).
     public func bannedNotice(
         rule: Int?, supportURL: URL = PassportEnvironment.current().supportURL,
         onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void

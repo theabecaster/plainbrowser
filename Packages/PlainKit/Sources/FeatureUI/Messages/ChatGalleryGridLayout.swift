@@ -5,16 +5,14 @@ import UIKit
 /// Supplies per-section layout specs and lightweight change keys to `ChatGalleryGridLayout`.
 @MainActor
 protocol ChatGalleryGridLayoutDelegate: AnyObject {
-    /// Cheap O(1) identity and version for `section`, used to detect which sections changed
-    /// without re-measuring untouched sections.
+    /// Identity and version for `section`, O(1), so changed sections are found without measuring.
     func gridLayout(_ layout: ChatGalleryGridLayout, sectionKeyFor section: Int) -> ChatGalleryGridLayout.SectionKey?
-    /// Computes the layout specification for `section` at `width`.
     func gridLayout(_ layout: ChatGalleryGridLayout, specForSection section: Int, width: CGFloat) -> ChatGalleryGridLayout.Spec
 }
 
-/// Custom collection view layout for Info's Media tab: O(changed sections) `prepare()`,
-/// binary-searched visible section lookup, and O(1) index math for square media tiles so
-/// landings on a large gallery never re-solve untouched sections.
+/// Info's Media tab: O(changed sections) `prepare()`, binary-searched visible sections, and O(1)
+/// index math for square media tiles, so a landing on a large gallery never re-solves untouched
+/// sections.
 @MainActor
 final class ChatGalleryGridLayout: UICollectionViewLayout {
     static let cardDecorationKind = "ChatGalleryGridLayout.card"
@@ -69,14 +67,14 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
     /// subsequent `prepare(forCollectionViewUpdates:)` only re-measures explicitly reloaded sections.
     private var syncedInCurrentBatch = false
     private var measuredInCurrentBatch = Set<Int>()
-    /// Optional section-level delta hint supplied before a diffable section apply so
-    /// `recomputeIncremental` splices and visits only changed/inserted sections.
+    /// Section changes supplied before a diffable apply, so `recomputeIncremental` visits only changed
+    /// and inserted sections.
     private var pendingUpdateHint: UpdateHint?
 
     #if DEBUG
-    /// Cumulative count of sections whose `Spec` was recomputed during `prepare()` or updates.
+    /// Sections whose `Spec` was recomputed so far.
     private(set) var sectionsMeasuredForTest = 0
-    /// Cumulative count of `sectionKeyFor` delegate calls made by the layout.
+    /// `sectionKeyFor` calls made so far.
     private(set) var sectionsVisitedForTest = 0
     #endif
 
@@ -89,8 +87,7 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Drops cached section layouts so the next `prepare()` performs a full recompute (used on
-    /// Dynamic Type trait changes and tab layout swaps).
+    /// Makes the next `prepare()` a full recompute (Dynamic Type changes, tab layout swaps).
     func invalidateCaches() {
         needsFullRecompute = true
         needsDataSourceSync = false
@@ -104,8 +101,7 @@ final class ChatGalleryGridLayout: UICollectionViewLayout {
         hasPrepared = false
     }
 
-    /// Supplies section-level delta indices before a diffable section apply so
-    /// `recomputeIncremental` splices `sections` and visits only changed/inserted sections.
+    /// Call before a diffable section apply (`pendingUpdateHint`).
     func setUpdateHint(_ hint: UpdateHint) {
         guard let existing = pendingUpdateHint else {
             pendingUpdateHint = hint

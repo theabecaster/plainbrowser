@@ -1,17 +1,14 @@
 import Foundation
 import MessagesCore
 
-/// Who reacted to a message with what: what the reactions' card lists (a tap on a message's
-/// reactions). One list for every message: on a countdown the same rows read as its answers, the
-/// 👍, ⏳ and 👎 of each person under "In", "Late" and "Can't".
+/// Who reacted to a message with what: what the reactions' card lists. On a countdown the same rows
+/// read as its answers, 👍, ⏳ and 👎 under "In", "Late" and "Can't".
 ///
-/// Order, stable while the card is open: the reactions in the order of the chips (the first
-/// reaction of each emoji first), the user's own reaction's group first; inside a group, the user
-/// first, then everyone else by when they reacted. On a countdown the answers come first, In,
-/// Late, Can't, then any other reaction.
+/// Order, stable while the card is open: the reactions in the order of the chips, the user's own
+/// reaction's group first; inside a group, the user first, then everyone else by when they
+/// reacted. On a countdown the answers come first, In, Late, Can't, then any other reaction.
 nonisolated struct ChatReactors: Equatable {
     struct Row: Equatable, Identifiable {
-        /// The user's own row has the user's own id.
         var person: ChatPerson
         var emoji: String
         var isMine: Bool
@@ -23,8 +20,8 @@ nonisolated struct ChatReactors: Equatable {
         /// The countdown's word for it ("In", "Late", "Can't"); nil for a reaction.
         var title: String?
         var rows: [Row]
-        /// People counted beyond the rows: the counts-only card's one row for "3 people" stands
-        /// for 3, so the filter's counts stay the chips'.
+        /// People counted beyond the rows: the one row "3 people" stands for 3, so the filter's counts
+        /// stay the chips'.
         var extra = 0
         var id: String { emoji }
         /// How many reacted with it, as the chips say.
@@ -39,9 +36,7 @@ nonisolated struct ChatReactors: Equatable {
     var count: Int { groups.reduce(0) { $0 + $1.count } }
     var isEmpty: Bool { groups.isEmpty }
 
-    /// The card's filter by emoji (All, then each emoji with its count, as Apple's Messages
-    /// has): only where there are two kinds or more; with one, the one tab would say what the
-    /// list already says.
+    /// The card's filter by emoji (All, then each emoji with its count): only with two kinds or more.
     var filters: Bool { groups.count > 1 }
 
     /// The groups a filter shows: `emoji` nil (All), or one that is gone, shows every group.
@@ -52,8 +47,7 @@ nonisolated struct ChatReactors: Equatable {
 
     init(groups: [Group]) { self.groups = groups }
 
-    /// The card's list for `reactions` (a message's, as the chips show them). `me`: the user, for
-    /// their own row. `countdown`: the message is a countdown.
+    /// `reactions`: a message's, as the chips show them. `me`: the user, for their own row.
     init(_ reactions: [ChatReaction], me: ChatPerson, countdown: Bool) {
         var groups: [Group] = []
         for reaction in reactions {
@@ -72,9 +66,9 @@ nonisolated struct ChatReactors: Equatable {
         self.groups = Self.ordered(groups, countdown: countdown)
     }
 
-    /// The card when the read names nobody (the store has no one for this message): the chips'
-    /// emoji and counts, the user's own row, and the rest as "3 people". Never an empty card
-    /// while the message shows reactions.
+    /// The card when the read names nobody (the store has no one for this message): the chips' emoji
+    /// and counts, the user's own row, and the rest as "3 people". Never an empty card while the
+    /// message shows reactions.
     static func counts(_ reactions: [ChatReaction], me: ChatPerson, countdown: Bool) -> ChatReactors {
         var groups: [Group] = []
         for reaction in reactions where reaction.count > 0 {

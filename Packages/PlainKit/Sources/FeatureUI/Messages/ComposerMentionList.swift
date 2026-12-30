@@ -3,13 +3,11 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// The people a group's composer offers after `@` (docs/research/group-mentions-design.md §3.2):
-/// one paper card above the field, a row each (avatar, name, @username), up to
-/// `FixedChoices.messagesMentionRows` before it scrolls. A tap or Return picks.
+/// The people a group's composer offers after `@`: one paper card above the field, up to
+/// `FixedChoices.messagesMentionRows` rows before it scrolls. A tap or Return picks.
 ///
-/// A table: only the rows on screen exist, reused as it scrolls, so `@` with hundreds of friends
-/// (or an arrow that wraps to the last of them) does a screenful of work on the main thread, not
-/// a row for each person.
+/// A table: only the rows on screen exist, so `@` with hundreds of friends does a screenful of work
+/// on the main thread, not a row for each person.
 final class ComposerMentionList: UIView, UITableViewDataSource {
     var onPick: (ChatPerson) -> Void = { _ in }
     /// The tallest the card may be (a share of the conversation's height, set by the composer).
@@ -25,8 +23,8 @@ final class ComposerMentionList: UIView, UITableViewDataSource {
     private lazy var sizingRow = MentionRow(ChatPerson(id: UUID(), name: "", handle: ""), traits: traitCollection)
     private var height: NSLayoutConstraint!
     private(set) var people: [ChatPerson] = []
-    /// The row a hardware keyboard's arrows have reached (Return picks it): the first until an
-    /// arrow moves it. Drawn only once an arrow was used, so a touch screen shows no highlight.
+    /// The row Return picks: the first until a hardware keyboard's arrow moves it. Drawn only once an
+    /// arrow was used, so a touch screen shows no highlight.
     private(set) var highlighted = 0
     private(set) var arrowsUsed = false
     var scrollOffset: CGPoint { table.contentOffset }
@@ -65,9 +63,8 @@ final class ComposerMentionList: UIView, UITableViewDataSource {
             height,
         ])
         accessibilityIdentifier = "chat.mention.list"
-        // A text size reaches the card before its rows' labels (the 2026-12-11 tier 1 measured
-        // their old fonts both ways): the card gives its rows their fonts for the new size, then
-        // measures them, in the same pass.
+        // A text size reaches the card before its rows' labels: the card gives its rows their fonts for
+        // the new size, then measures them, in the same pass.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ComposerMentionList, _) in
             view.sizingRow.setTextSize(view.traitCollection)
             for case let cell as MentionCell in view.table.visibleCells { cell.row.setTextSize(view.traitCollection) }
@@ -79,13 +76,11 @@ final class ComposerMentionList: UIView, UITableViewDataSource {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Shows `people`, the first highlighted. The rows on screen are reused, so typing more
-    /// letters never builds more than a screenful. False when nothing changed.
+    /// Shows `people`, the first highlighted. False when nothing changed.
     @discardableResult
     func show(_ people: [ChatPerson], reset: Bool = false) -> Bool {
         if people == self.people {
-            // Reopening from hidden resets highlight and scroll even when the candidate rows did
-            // not change (independent round 45, item 4).
+            // Reopening from hidden resets highlight and scroll even when the rows did not change.
             if isHidden || reset {
                 highlighted = 0
                 arrowsUsed = false
@@ -140,7 +135,7 @@ final class ComposerMentionList: UIView, UITableViewDataSource {
     }
 
     #if DEBUG
-    /// The rows that exist: those on screen (and UIKit's few kept for reuse are not counted).
+    /// The rows on screen; UIKit's few kept for reuse are not counted.
     var builtRowCountForTest: Int { table.visibleCells.count }
     /// The row views on screen, top to bottom.
     var visibleRowsForTest: [UIView] {
@@ -208,7 +203,6 @@ private final class MentionCell: UITableViewCell {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// One person in the suggestions.
 private final class MentionRow: UIControl {
     var onTap: () -> Void = {}
     private(set) var person: ChatPerson
@@ -259,8 +253,8 @@ private final class MentionRow: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The fonts for the card's text size. The card sets them when the size changes, before it
-    /// measures, so a measure never reads the old size (the labels do not adjust on their own).
+    /// The fonts for the card's text size. The card sets them before it measures, as the labels do not
+    /// adjust on their own.
     func setTextSize(_ traits: UITraitCollection) {
         name.font = .preferredFont(forTextStyle: .body, compatibleWith: traits)
         handle.font = .preferredFont(forTextStyle: .footnote, compatibleWith: traits)
@@ -280,7 +274,6 @@ private final class MentionRow: UIControl {
     }
 
     private func setHighlightLook() {
-        // The press and the keyboard's place look the same: the row's own wash, no motion.
         backgroundColor = isHighlighted || isKeyHighlighted ? Palette.pressed : .clear
     }
 }

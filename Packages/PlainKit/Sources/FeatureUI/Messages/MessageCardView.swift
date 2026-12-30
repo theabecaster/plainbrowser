@@ -5,10 +5,9 @@ import ImageIO
 import PerfSignposts
 import UIKit
 
-/// The decoded pictures of a conversation's cards. A picture is decoded off the main thread at
-/// the size a card shows it, kept while there is room (`FixedChoices.messagesPictureCacheBytes`)
-/// and decoded again when scrolled back to. The main thread only ever hands a ready bitmap to an
-/// image view.
+/// The decoded pictures of a conversation's cards, decoded off the main thread at the size a card
+/// shows them, kept while there is room (`FixedChoices.messagesPictureCacheBytes`) and decoded
+/// again when scrolled back to.
 final class ChatPictures {
     private let cache = NSCache<NSUUID, UIImage>()
     private var waiting: [UUID: [(UIImage?) -> Void]] = [:]
@@ -36,7 +35,7 @@ final class ChatPictures {
     func cached(_ id: UUID) -> UIImage? { cache.object(forKey: id as NSUUID) }
 
     /// A memory warning: every picture goes but those of `visible`, which their cards hold anyway
-    /// (and a card's zoom takes its picture from here). The rest decode again when scrolled back to.
+    /// (and a card's zoom takes its picture from here).
     func empty(keeping visible: [UUID]) {
         let kept = visible.compactMap { id in cached(id).map { (id, $0) } }
         cache.removeAllObjects()
@@ -50,7 +49,7 @@ final class ChatPictures {
 
     private let thumbs = NSCache<NSUUID, UIImage>()
 
-    /// The blurred stand-in, decoded off the main thread too (a few KB, once per message).
+    /// The blurred stand-in, decoded off the main thread, once per message.
     func loadThumb(_ message: ChatMessage, then done: @escaping (UIImage?) -> Void) {
         let id = message.id
         if let image = thumbs.object(forKey: id as NSUUID) { return done(image) }
@@ -87,8 +86,8 @@ final class ChatPictures {
         decode(.data(data), maxPixels: maxPixels)
     }
 
-    /// Through ImageIO, as a thumbnail no larger than a card at 3x, fully decoded here so the
-    /// first draw costs nothing.
+    /// Through ImageIO, as a thumbnail no larger than a card at 3x, fully decoded here so the first
+    /// draw costs nothing.
     nonisolated static func decode(_ source: Source, maxPixels: Int = 900) -> UIImage? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         let imageSource: CGImageSource? = switch source {
@@ -107,11 +106,10 @@ final class ChatPictures {
     }
 }
 
-/// A shared post's card, drawn natively from the message's data (docs/research/messages.md §4,
-/// "The card"): the platform's mark and the author, the picture at its own shape with a play
-/// glyph and the length for a video, three lines of caption; or, when nothing could be read, the
-/// mark, what it is and its address. The card shows as soon as its text is known and never moves:
-/// the picture fades into the place the card kept for it.
+/// A shared post's card, drawn natively from the message's data: the platform's mark and the
+/// author, the picture with a play glyph and the length for a video, three lines of caption; or,
+/// when nothing could be read, the mark, what it is and its address. The card shows as soon as its
+/// text is known and never moves: the picture fades into the place kept for it.
 final class MessageCardView: UIView {
     /// The picture's place: where a post's tab zooms from and back to.
     let pictureView = UIImageView()
@@ -210,9 +208,8 @@ final class MessageCardView: UIView {
         setNeedsLayout()
     }
 
-    /// Shows the picture. `fades`: it has just been decoded for a card already on screen, so it
-    /// fades into its place (`Motion.crossfadeDuration`; a fade under Reduce Motion too: nothing
-    /// moves).
+    /// Shows the picture. `fades`: it was just decoded for a card already on screen, so it fades into
+    /// its place, under Reduce Motion too: nothing moves.
     func setPicture(_ image: UIImage?, fades: Bool) {
         guard pictureView.image !== image else { return }
         if fades, image != nil, window != nil {

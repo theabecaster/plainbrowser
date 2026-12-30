@@ -4,9 +4,9 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// A chat video as it plays (owner, 2026-12-22: "there's two X's on the top left"): the system's
-/// player brings its own Close with its controls, so the viewer plays on a bare layer and has one
-/// row of its own. `VideoPlayback` owns the player, its sound and picture in picture.
+/// A chat video as it plays, on a bare layer: the system's player brings its own Close with its
+/// controls, a second one beside the viewer's. `VideoPlayback` owns the player, its sound and
+/// picture in picture.
 @MainActor
 final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
     let surface = VideoSurface()
@@ -83,8 +83,8 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
     func play() {
         if duration > 0, time >= duration - 0.1 { seek(to: 0) }
         wantsToPlay = true
-        // Heard with the ring switch off, as a video opened in Messages is; set off the main
-        // thread, and before the player starts (a session set later cuts its first sound).
+        // Heard with the ring switch off. Set off the main thread, and before the player starts: a
+        // session set later cuts its first sound.
         hasSound = true
         VideoSound.claim(source) { [weak self, source] in
             guard let self, wantsToPlay else { return VideoSound.release(source) }
@@ -166,8 +166,7 @@ final class VideoSurface: UIView {
 }
 
 /// A video's last frame on its way back into its tile: the surface it played on, never a copy, cut
-/// to the flight's shape as a tile cuts its picture. Only the scale moves, so nothing is laid out
-/// again on the way.
+/// to the flight's shape. Only the scale moves, so nothing is laid out again on the way.
 final class VideoFlight: UIView {
     private let surface: VideoSurface
     private let picture: CGSize
@@ -223,7 +222,7 @@ nonisolated enum VideoSound {
     }
 }
 
-/// The viewer's one row for a playing video: play or pause, the time line over both times, sound,
+/// The viewer's row for a playing video: play or pause, the time line over both times, sound,
 /// AirPlay, and picture in picture where the phone allows it.
 final class VideoRow: UIView {
     var playback: VideoPlayback? {
@@ -267,7 +266,7 @@ final class VideoRow: UIView {
         let middle = UIStackView(arrangedSubviews: [line, times])
         middle.axis = .vertical
         let route = AVRoutePickerView()
-        // Its own icon keeps one size: ours is under it, as large as the others at every text size.
+        // The system's icon keeps one size: ours is under it, scaling with the text size as the others do.
         route.tintColor = .clear
         route.activeTintColor = .clear
         airPlay.preferredSymbolConfiguration = Self.symbol

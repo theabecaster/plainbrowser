@@ -6,10 +6,9 @@ import PerfSignposts
 import UIKit
 #endif
 
-/// The intro's background music (docs/research/intro-sound.md): a quiet bossa loop played by five
-/// stems in sync. A screen begins a run, moves it to a cue on each slide and ends it; the music
-/// follows the UI and the UI never waits for it. Everything audible happens off the main thread
-/// (`SoundtrackPlayer`); this is only the main actor's face of it.
+/// The intro's background music: a quiet bossa loop played by five stems in sync. A screen begins a run,
+/// moves it to a cue on each slide and ends it; the UI never waits for the music. This is only the main
+/// actor's face of it; everything audible happens off the main thread (`SoundtrackPlayer`).
 ///
 /// Nothing here runs unless a screen with music shows: `shared` is made on first use.
 @MainActor
@@ -20,8 +19,8 @@ public final class Soundtrack {
     /// Off, running with no sound (UI tests), or on.
     public enum Mode: Sendable { case off, silent, on }
 
-    /// What an intro sounds, feels and shows now. (The ringer does not matter: the session is
-    /// `.playback`, mixed with others.)
+    /// What an intro sounds, feels and shows now. The ringer does not matter: the session is `.playback`,
+    /// mixed with others.
     public private(set) var sound = IntroSound() {
         didSet { if sound != oldValue { onSoundChange?(sound) } }
     }
@@ -49,17 +48,16 @@ public final class Soundtrack {
     @ObservationIgnored private var nextRun = 0
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
 
-    /// - Parameter mode: nil reads it from the launch: off when `FixedChoices.soundtrackEnabled`
-    ///   is false and in isolated test runs, unless `-PlainSoundtrack silent` asks for the whole
-    ///   engine with its output at zero (the test Macs stay quiet).
+    /// - Parameter mode: nil reads it from the launch: off when `FixedChoices.soundtrackEnabled` is false and
+    ///   in isolated test runs, unless `-PlainSoundtrack silent` asks for the whole engine with its output at
+    ///   zero.
     public init(mode: Mode? = nil, volume: SystemVolume = .shared, defaults: UserDefaults = TestIsolation.defaults) {
         self.mode = mode ?? Self.launchMode(arguments: ProcessInfo.processInfo.arguments)
         self.volume = volume
         Self.forgetSavedChoices(in: defaults)
     }
 
-    /// The music's and the haptic music's choices were saved until 2026-12-05; now neither is.
-    /// Whatever an earlier build stored is deleted.
+    /// Keys of saved choices from older builds, deleted here: neither choice is saved.
     nonisolated static let retiredKeys = ["PlainIntroMusic", "PlainIntroHapticsOff"]
 
     nonisolated static func forgetSavedChoices(in defaults: UserDefaults) {
@@ -68,9 +66,8 @@ public final class Soundtrack {
 
     // MARK: The button
 
-    /// The music button's tap: Off to On, and any other face to Off. The button follows at once; a
-    /// run on screen fades its sound and the haptic music out or in with it (or starts from bar 1
-    /// where it had no sound). Held for the app's session only.
+    /// The music button's tap: Off to On, and any other face to Off. A run on screen fades its sound and the
+    /// haptic music out or in (or starts from bar 1 where it had no sound).
     public func toggleMusic() {
         let choice: SoundtrackMusic = IntroSound.decide(readings).button == .off || readings.isOff ? .on : .off
         readings.choice = choice
@@ -94,8 +91,7 @@ public final class Soundtrack {
     public nonisolated static func launchMode(arguments: [String]) -> Mode {
         guard FixedChoices.soundtrackEnabled else { return .off }
         #if DEBUG
-        // Debug builds: `-PlainSoundtrack off` keeps a launch that is not isolated silent (a
-        // device test that needs the real app, such as real pushes, at night).
+        // Debug builds: `-PlainSoundtrack off` keeps a launch that is not isolated silent.
         if let index = arguments.firstIndex(of: "-PlainSoundtrack"), index + 1 < arguments.count, arguments[index + 1] == "off" {
             return .off
         }
@@ -107,8 +103,8 @@ public final class Soundtrack {
         return .off
     }
 
-    /// Opens the music's files off the main thread, so the first note needs no disk. Call it
-    /// once the first frame is on screen; `begin` does the same work if it was not called.
+    /// Opens the music's files off the main thread, so the first note needs no disk. Call it once the first
+    /// frame is on screen; `begin` does it if it was not called.
     public func prepare() {
         send(.prepare)
     }
@@ -123,8 +119,7 @@ public final class Soundtrack {
         return run
     }
 
-    /// Whatever is sounding goes at once, a ringing end included: a link (or another command)
-    /// arrived and its page is the change. Does nothing when no music was ever started.
+    /// Whatever is sounding goes at once, a ringing end included: a link (or another command) arrived.
     public func cut() {
         messages?.yield(.event(.cutAll))
     }
@@ -191,13 +186,12 @@ public final class Soundtrack {
     }
 }
 
-/// One presentation's music (the intro, an update intro, one Passport sign-up). Made by
-/// `Soundtrack.begin`.
+/// One presentation's music (the intro, an update intro, one Passport sign-up).
 ///
-/// End it once, from the exit taken: `.resolve` or `.fade` for the user's own exits, `.cut` for a
-/// link arriving or the scene going away. After a resolve or a fade the ring-out belongs to the
-/// soundtrack, so the screen may go away at once; only a `.cut` (or a new run) silences it early.
-/// A run released without being ended is cut.
+/// End it once: `.resolve` or `.fade` for the user's own exits, `.cut` for a link arriving or the scene
+/// going away. After a resolve or a fade the ring-out belongs to the soundtrack, so the screen may go
+/// away at once; only a `.cut` (or a new run) silences it early. A run released without being ended is
+/// cut.
 @MainActor
 public final class SoundtrackRun {
     let id: Int
@@ -213,7 +207,6 @@ public final class SoundtrackRun {
     }
 
     /// A slide change: the mix moves at once and a short figure lands on the next eighth note.
-    /// A scene holds until the next move.
     public func move(to cue: SoundtrackCue) {
         messages?.yield(.event(.move(run: id, cue: cue)))
     }

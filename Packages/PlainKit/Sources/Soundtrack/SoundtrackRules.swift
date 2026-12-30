@@ -21,12 +21,11 @@ public enum SoundtrackStopReason: String, Sendable {
     case ended, replaced, otherAudio, inactive, interrupted, routeLost, pageAudio, failed, routeChanged
 }
 
-/// The soundtrack's decisions, with no audio and no clock in it: events in, commands out
-/// (docs/research/intro-sound.md §6). The player owns one and does what it says. Whether there is
-/// sound is `IntroSound.decide`'s answer; this keeps its readings and brings the transport to it.
+/// The soundtrack's decisions, with no audio and no clock in it: events in, commands out. Whether there
+/// is sound is `IntroSound.decide`'s answer; this keeps its readings and brings the transport to it.
 ///
-/// A *run* is one presentation's music. While it is live, a *transport* (the clock and its sound)
-/// runs whenever the answer allows; each transport has its own generation.
+/// A *run* is one presentation's music. While it is live, a *transport* (the clock and its sound) runs
+/// whenever the answer allows; each transport has its own generation.
 struct SoundtrackRules: Sendable {
     enum Phase: Sendable, Equatable {
         case idle
@@ -51,8 +50,8 @@ struct SoundtrackRules: Sendable {
         case interrupted(Bool)
         /// A call began (it rings, or is dialled) or the last one ended.
         case call(Bool)
-        /// Who else is heard now. `due`: the look that comes `soundtrackLook` after a silence
-        /// began: another app still reported is believed, and a failed engine is tried again.
+        /// Who else is heard now. `due`: the look that comes `soundtrackLook` after a silence began: another app
+        /// still reported is believed, and a failed engine is tried again.
         case look(otherAudio: Bool, pageSound: Bool, due: Bool)
         case routeLost
         /// The engine or a file failed for this transport.
@@ -148,8 +147,8 @@ struct SoundtrackRules: Sendable {
             if value { readings.interrupted = false }
         case let .active(value):
             readings.active = value
-            // Active again (a lock and unlock that kept Plain in memory, Siri gone): the same.
-            // A call is no such guess: it says itself when it is over.
+            // Active again (a lock and unlock that kept Plain in memory, Siri gone): the same. A call says
+            // itself when it is over.
             if value { readings.interrupted = false }
         case let .interrupted(value):
             readings.interrupted = value
@@ -168,8 +167,8 @@ struct SoundtrackRules: Sendable {
             }
             if due {
                 readings.failed = false
-                // Its end is not always reported: in front, with no call and nothing else heard,
-                // the start is tried again. The session refuses it while it is still taken.
+                // Its end is not always reported: in front, with no call and nothing else heard, the start is
+                // tried again. The session refuses it while it is still taken.
                 if readings.active, readings.foreground, !readings.call, !otherAudio { readings.interrupted = false }
             }
         case .routeLost:
@@ -208,8 +207,8 @@ struct SoundtrackRules: Sendable {
         return stop(reason, fade)
     }
 
-    /// Brings the transport to the answer: stopped, started from bar 1 with a new generation, or
-    /// running on at another level. An ending is never started again.
+    /// Brings the transport to the answer: stopped, started from bar 1 with a new generation, or running on at
+    /// another level. An ending is never started again.
     private mutating func reconcile() -> [Command] {
         guard phase != .idle else { return [] }
         let answer = answer

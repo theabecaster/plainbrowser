@@ -5,13 +5,12 @@ import Observation
 import AVFAudio
 #endif
 
-/// The device's output volume, for the screens with music: at zero the music is not heard, so
-/// the haptic music stops and the music button shows Off (`FixedChoices.introHapticsSilentVolume`).
-/// It follows the volume buttons both ways. Plain never sets the volume: the glyph opens the
-/// system's own slider for that.
+/// The device's output volume, for the screens with music: at zero the haptic music stops and the music
+/// button shows Off (`FixedChoices.introHapticsSilentVolume`). Plain never sets the volume: the glyph
+/// opens the system's own slider.
 ///
-/// The session is read off the main thread; only the level arrives here. Nothing is observed
-/// until a screen with music calls `start`.
+/// The session is read off the main thread; only the level arrives here. Nothing is observed until a
+/// screen with music calls `start`.
 @MainActor
 @Observable
 public final class SystemVolume {
@@ -30,11 +29,10 @@ public final class SystemVolume {
     }
     /// Runs on every change of `level`, the first reading included.
     @ObservationIgnored var onChange: ((SystemVolume) -> Void)?
-    /// The device's volume is at zero: nothing Plain plays is heard. False until known (the glyph
-    /// never flashes Off at a run's start).
+    /// The device's volume is at zero. False until known, so the glyph never flashes Off at a run's start.
     public var isSilent: Bool { level.map { $0 <= FixedChoices.introHapticsSilentVolume } ?? false }
-    /// The level is a stand-in (`-PlainSystemVolume`): the glyph shows its own slider in place of
-    /// the system's, which a simulator cannot draw.
+    /// The level is a stand-in (`-PlainSystemVolume`): the glyph shows its own slider, since a simulator cannot
+    /// draw the system's.
     public var isFake: Bool { source.isFake }
 
     @ObservationIgnored private let source: Source
@@ -51,7 +49,7 @@ public final class SystemVolume {
         self.level = level
     }
 
-    /// Starts following the volume. Once per launch; the observation is tiny and stays.
+    /// Starts following the volume, once per launch.
     public func start() {
         guard !started else { return }
         started = true
@@ -83,8 +81,7 @@ public final class SystemVolume {
     /// The session's `outputVolume`, observed with KVO (Apple: key-value observable).
     nonisolated static let live = Source { report in
         #if os(iOS)
-        // The change's own value: the session is never read again here, whatever thread KVO
-        // calls back on.
+        // The change's own value: the session is never read again here, whatever thread KVO calls on.
         let observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.initial, .new]) { _, change in
             if let level = change.newValue { report(level) }
         }

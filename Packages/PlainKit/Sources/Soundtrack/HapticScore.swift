@@ -4,7 +4,7 @@ import CoreHaptics
 #endif
 import Foundation
 
-/// One touch of the haptic music (docs/research/intro-haptics.md §2.1).
+/// One touch of the haptic music.
 struct HapticNote: Sendable, Equatable {
     /// Which part of the music it is. At a clash the lower one wins: a slide change's figure,
     /// then the bass, then the rhythm.
@@ -22,8 +22,8 @@ struct HapticNote: Sendable, Equatable {
     var duration = 0.0
     /// Core Haptics' decay time for a pluck.
     var decay = 0.0
-    /// A pluck struck with a tap on its onset: the tap defines the beat, the pluck is its tail
-    /// (at `introHapticsBassTailLevel` of the tap).
+    /// A pluck struck with a tap on its onset: the tap defines the beat, the pluck is its tail (at
+    /// `introHapticsBassTailLevel` of the tap).
     var struck = false
     /// The bass note nearest its bar's first beat: the chord change, struck harder
     /// (`introHapticsDownbeat`).
@@ -54,11 +54,10 @@ struct HapticArrangement: Sendable, Equatable {
     var stingers: [HapticStinger] = []
 }
 
-/// The soundtrack's notes as touches: the bass as struck plucks (the downbeat's the strongest),
-/// the cross-stick as taps (the guitar's strums where the brushes rest), each slide change's
-/// figure as four rising taps, the ending as one pluck. Pure: notes in, touches out.
-/// The musical values (tempo, loop, notes, each scene's stems) come from score.json; what Plain
-/// decides about the feel is in `FixedChoices` (`introHaptics…`).
+/// The soundtrack's notes as touches: the bass as struck plucks (the downbeat's the strongest), the
+/// cross-stick as taps (the guitar's strums where the brushes rest), each slide change's figure as four
+/// rising taps, the ending as one pluck. The musical values come from score.json; what Plain decides
+/// about the feel is in `FixedChoices` (`introHaptics…`).
 struct HapticScore: Sendable {
     struct Voices: Sendable, Equatable {
         var bass: Bool
@@ -208,9 +207,8 @@ struct HapticScore: Sendable {
 
     // MARK: A scene's felt life
 
-    /// The scene's touches from `from` (inclusive) to `until`, with beats counted from the
-    /// transport's start, for at most `introHapticsPatternLength` seconds: a scene is felt as
-    /// long as it plays, one pattern at a time.
+    /// The scene's touches from `from` (inclusive) to `until`, with beats counted from the transport's
+    /// start, for at most `introHapticsPatternLength` seconds.
     func life(_ span: HapticSpan, from: Double, until: Double = .infinity) -> [HapticNote] {
         guard let voices = scenes[span.scene], !FixedChoices.introHapticsQuietScenes.contains(span.scene),
               voices.bass || voices.rhythm || voices.strums else { return [] }
@@ -250,11 +248,11 @@ struct HapticScore: Sendable {
         return HapticNote(beat: clipBeat + endingChordBeats, voice: .ending, intensity: c.intensity, sharpness: c.sharpness, duration: c.duration, decay: c.decay)
     }
 
-    /// Everything felt from `from` on: the outgoing scene until the new one's beat, the new
-    /// scene's life, the figures; merged so no two touches are closer than the rule allows, and
-    /// thinned where figures on top of a full scene would keep the motor on too long.
-    /// - Parameter history: the touches already handed to the engine before `from` (each one's
-    ///   beat and how long it sounds), so both rules also hold across a swap of patterns.
+    /// Everything felt from `from` on: the outgoing scene until the new one's beat, the new scene, the
+    /// figures; no two touches closer than the rule allows, and thinned where the motor would be on too
+    /// long.
+    /// - Parameter history: the touches already handed to the engine before `from` (each one's beat and how
+    ///   long it sounds), so both rules also hold across a swap of patterns.
     func touches(_ arrangement: HapticArrangement, from: Double, history: [(beat: Double, length: Double)] = []) -> [HapticNote] {
         var notes: [HapticNote] = []
         guard let current = arrangement.current else { return [] }
@@ -269,10 +267,9 @@ struct HapticScore: Sendable {
         return withinDuty(merge(notes, carry: history.last), history: history)
     }
 
-    /// Drops touches where the motor would otherwise be on for more than `introHapticsMaxDuty`
-    /// of any window, counting what was already handed over. The lowest voice goes first:
-    /// rhythm taps, then bass plucks, and only then a figure's taps (slide changes that fast
-    /// for that long have said enough). A scene alone is always under the limit.
+    /// Drops touches where the motor would otherwise be on for more than `introHapticsMaxDuty` of any
+    /// window, counting what was already handed over. The lowest voice goes first: rhythm taps, then bass
+    /// plucks, then a figure's taps. A scene alone is always under the limit.
     func withinDuty(_ notes: [HapticNote], history: [(beat: Double, length: Double)] = []) -> [HapticNote] {
         typealias Interval = (start: Double, end: Double)
         let window = FixedChoices.introHapticsDutyWindow, budget = FixedChoices.introHapticsMaxDuty * window
@@ -348,8 +345,7 @@ struct HapticScore: Sendable {
     }
 }
 
-/// The haptic music's level over time, on the sound's equal-power curve (owner, 2026-12-05:
-/// haptics follow the music's fades by intensity). Host-clock seconds.
+/// The haptic music's level over time, on the sound's equal-power curve. Host-clock seconds.
 struct HapticEnvelope: Sendable, Equatable {
     var from: Double
     var to: Double
@@ -385,9 +381,8 @@ struct HapticEnvelope: Sendable, Equatable {
     }
 }
 
-/// A pattern for the haptic engine: touches with times in seconds from the pattern's start.
-/// Its dictionary and JSON are AHAP (Apple Haptic and Audio Pattern), so a golden file opens in
-/// any AHAP previewer.
+/// A pattern for the haptic engine, with times in seconds from its start. Its dictionary and JSON are
+/// AHAP (Apple Haptic and Audio Pattern), so a golden file opens in any AHAP previewer.
 struct HapticPattern: Sendable, Equatable {
     struct Touch: Sendable, Equatable {
         var time: Double
@@ -424,8 +419,7 @@ struct HapticPattern: Sendable, Equatable {
         }
     }
 
-    /// The touches at or after `seconds`, with time 0 moved there (a late start drops what has
-    /// passed; it never plays it late).
+    /// The touches at or after `seconds`, with time 0 moved there: a late start drops what has passed.
     func dropping(before seconds: Double) -> HapticPattern {
         guard seconds > 0 else { return self }
         return HapticPattern(
@@ -446,8 +440,7 @@ struct HapticPattern: Sendable, Equatable {
         let events: [[String: Any]] = touches.flatMap { touch -> [[String: Any]] in
             guard touch.duration > 0 else { return [tap(touch)] }
             let level = touch.struck ? touch.intensity * FixedChoices.introHapticsBassTailLevel : touch.intensity
-            // A pluck: full at once, then dying away; never held. A struck one is a tap with
-            // the pluck as its tail.
+            // A pluck: full at once, then dying away. A struck one is a tap with the pluck as its tail.
             let pluck: [String: Any] = ["Event": [
                 "Time": Self.rounded(touch.time), "EventType": "HapticContinuous", "EventDuration": Self.rounded(touch.duration),
                 "EventParameters": [
@@ -486,15 +479,13 @@ struct HapticPattern: Sendable, Equatable {
         try JSONSerialization.data(withJSONObject: ahap, options: [.prettyPrinted, .sortedKeys])
     }
 
-    /// Four decimals: 0.1 ms and 0.0001 of a level, so the golden files do not churn on the
-    /// last bits of a double.
+    /// Four decimals, so the golden files do not churn on the last bits of a double.
     private static func rounded(_ value: Double) -> Double { (value * 10000).rounded() / 10000 }
 }
 
 #if canImport(CoreHaptics)
 extension HapticPattern {
-    /// The pattern as Core Haptics takes it. Needs no engine, so `swift test` checks every
-    /// pattern the generator makes.
+    /// The pattern as Core Haptics takes it. Needs no engine, so `swift test` checks every pattern.
     func coreHapticsPattern() throws -> CHHapticPattern {
         try CHHapticPattern(dictionary: Self.keyed(ahap))
     }

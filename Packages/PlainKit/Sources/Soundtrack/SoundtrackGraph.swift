@@ -1,10 +1,10 @@
 import AVFAudio
 import Foundation
 
-/// The audio: one engine, a player per stem and four one-shot voices, all started on the same
-/// sample so their player times are one clock (the music clock: 48 kHz frames, frame 0 = beat 0).
-/// It knows nothing about why it plays; `SoundtrackPlayer` drives it in real time and the tests
-/// drive it offline. Not thread-safe: one owner, one queue.
+/// The audio: one engine, a player per stem and four one-shot voices, all started on the same sample so
+/// their player times are one clock (the music clock: 48 kHz frames, frame 0 = beat 0).
+/// `SoundtrackPlayer` drives it in real time and the tests drive it offline. Not thread-safe: one owner,
+/// one queue.
 final class SoundtrackGraph {
     /// What a stem plays, over and over.
     enum Source {
@@ -21,8 +21,7 @@ final class SoundtrackGraph {
         }
     }
 
-    /// The one-shot voices: stingers alternate between two, so one's ring never cuts the next;
-    /// the stamp and the ending each have their own.
+    /// The one-shot voices: stingers alternate between two, so one's ring never cuts the next.
     enum Voice: Int, CaseIterable { case stingerA, stingerB, stamp, ending }
 
     static let sampleRate = 48_000.0
@@ -53,7 +52,6 @@ final class SoundtrackGraph {
     private var cut = SoundtrackRamp(1)
     /// The music glyph: off fades the sound out, the players running on.
     private var mute = SoundtrackRamp(1)
-    /// A run held by its owner: silent, the players running on.
     /// VoiceOver: the music sits under speech (`FixedChoices.soundtrackVoiceOverLevel`).
     private var speech = SoundtrackRamp(1)
     private var applied: [Float]
@@ -100,8 +98,8 @@ final class SoundtrackGraph {
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
     }
 
-    // The engine's throwing calls are new in the 27 SDKs; macOS 15 (where `swift test` builds
-    // this) has only the older ones.
+    // The engine's throwing calls are new in the 27 SDKs; macOS 15, where `swift test` builds this,
+    // has only the older ones.
     private static func connect(_ engine: AVAudioEngine, _ node: AVAudioNode, format: AVAudioFormat) throws {
         #if os(macOS)
         engine.connect(node, to: engine.mainMixerNode, format: format)
@@ -118,10 +116,9 @@ final class SoundtrackGraph {
         #endif
     }
 
-    /// Starts the engine and every player on one sample: `lead` seconds after the engine is
-    /// running and the loops are queued (so the moment is still ahead however long that took),
-    /// or (offline, nil) at the first rendered frame. Returns that moment's host time: beat 0.
-    /// Two passes of each loop are queued; each one taken queues one more.
+    /// Starts the engine and every player on one sample: `lead` seconds after the engine is running and the
+    /// loops are queued, or (offline, nil) at the first rendered frame. Returns that moment's host time:
+    /// beat 0. Two passes of each loop are queued; each one taken queues one more.
     @discardableResult
     func start(lead: Double?) throws -> UInt64 {
         applyLevels(at: 0)
@@ -173,9 +170,9 @@ final class SoundtrackGraph {
         voiceStarts[voice.rawValue] = frame
     }
 
-    /// Silences the stingers for good (an ending): a ringing one fades over `frames`; one that
-    /// has not started is taken off its player, because a player that starts to sound after its
-    /// volume changed plays its first few milliseconds at the old volume.
+    /// Silences the stingers for good (an ending): a ringing one fades over `frames`; one that has not
+    /// started is taken off its player, because a player that starts to sound after its volume changed plays
+    /// its first few milliseconds at the old volume.
     func clearStingers(at frame: Int64, over frames: Int64) {
         stingerLevel.move(to: 0, at: frame, over: frames)
         for voice in [Voice.stingerA, .stingerB] where voiceStarts[voice.rawValue] > frame {

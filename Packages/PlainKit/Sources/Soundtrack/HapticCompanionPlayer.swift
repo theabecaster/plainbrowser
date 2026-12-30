@@ -22,7 +22,7 @@ protocol HapticOutput: AnyObject {
     /// false: the engine refused it.
     func play(_ segment: HapticSegment) -> Bool
     func setMuted(_ muted: Bool)
-    /// The music's fade: applied to what plays now (new patterns carry their own curve).
+    /// The music's fade, applied to what plays now (new patterns carry their own curve).
     func setLevel(_ envelope: HapticEnvelope)
     func stopPlayer()
     func stopEngine()
@@ -30,11 +30,11 @@ protocol HapticOutput: AnyObject {
 
 /// Where the companion plays.
 struct HapticBackend: Sendable {
-    /// Whether this device has a Taptic Engine. Asked once, on the player's queue.
+    /// Asked once, on the player's queue.
     var supportsHaptics: @Sendable () -> Bool
     var make: @Sendable () -> any HapticOutput
 
-    /// The Taptic Engine. `log`: every call, for the device proofs.
+    /// The Taptic Engine. `log`: every call.
     static func engine(log: (@Sendable (String) -> Void)? = nil) -> HapticBackend {
         #if os(iOS)
         HapticBackend(
@@ -145,18 +145,17 @@ enum HapticClock {
 }
 
 #if os(iOS)
-/// The Taptic Engine: one `CHHapticEngine`, haptics only, and one pattern player at a time.
-/// Nothing here is Sendable and nothing leaves the player's queue; the engine's handlers only
-/// send a report.
+/// The Taptic Engine: one `CHHapticEngine`, haptics only, and one pattern player at a time. Nothing
+/// here leaves the player's queue; the engine's handlers only send a report.
 final class CoreHapticsOutput: HapticOutput {
     private let log: (@Sendable (String) -> Void)?
     private var engine: CHHapticEngine?
     private var player: (any CHHapticAdvancedPatternPlayer)?
-    /// Patterns that were replaced and play on until their stop time (the engine's clock): they
-    /// are still muted and stopped with the rest.
+    /// Replaced patterns that play on until their stop time (the engine's clock): still muted and stopped
+    /// with the rest.
     private var retiring: [(player: any CHHapticAdvancedPatternPlayer, until: Double)] = []
-    /// After a late swap (the engine's clock): no new touch before this, in this pattern or the
-    /// next ones, because the old pattern played past the planned swap.
+    /// After a late swap (the engine's clock): no new touch before this, because the old pattern played
+    /// past the planned swap.
     private var clearUntil = -Double.infinity
     private var muted = false
 
@@ -216,14 +215,12 @@ final class CoreHapticsOutput: HapticOutput {
             // A late swap a moment ago still keeps its room.
             var pattern = HapticPattern(touches: segment.pattern.touches.filter { start + $0.time >= clearUntil }, level: segment.pattern.level)
             var new = try pattern.touches.isEmpty ? nil : engine.makeAdvancedPlayer(with: pattern.coreHapticsPattern())
-            // Read after the pattern was made, just before it is submitted. Its moment has passed
-            // (this queue was held up): what is late is dropped, the rest keeps its time.
-            // Nothing plays late.
+            // Read just before it is submitted. If its moment has passed (this queue was held up), what
+            // is late is dropped and the rest keeps its time.
             let late = engine.currentTime - start
             if late > 0 {
-                // The old pattern played on past the planned swap, so its last touches are not
-                // in the rules' history: new touches keep a pluck's length clear of now, in this
-                // pattern and in any that replaces it before then.
+                // The old pattern played on past the planned swap, and its last touches are not in the
+                // rules' history: new touches keep a pluck's length clear of now.
                 clearUntil = start + late + FixedChoices.introHapticsMaxContinuous
                 pattern = HapticPattern(touches: pattern.touches.filter { start + $0.time >= clearUntil }, level: pattern.level).dropping(before: late)
                 start += late
@@ -231,7 +228,7 @@ final class CoreHapticsOutput: HapticOutput {
             }
             let dropped = segment.pattern.touches.count - pattern.touches.count
             if dropped > 0 { Signposts.signposter.emitEvent(Signposts.introHapticsDrop, "\(dropped)") }
-            // Before its start is sent: its first touch can never escape a duck or a hold.
+            // Before its start is sent, so its first touch can never escape a duck or a hold.
             new?.isMuted = muted
             try new?.start(atTime: start)
             // A submitted stop is never moved: the old pattern ends where the new one begins.
@@ -315,9 +312,8 @@ final class CoreHapticsOutput: HapticOutput {
 }
 #endif
 
-/// Owns the haptic engine and the companion's rules, on its own serial queue: no Core Haptics
-/// call ever runs on the main thread. The main actor's `HapticCompanion` and the soundtrack's
-/// events only send it messages, which it handles in the order sent.
+/// Owns the haptic engine and the companion's rules, on its own serial queue: no Core Haptics call
+/// ever runs on the main thread. It handles messages in the order sent.
 actor HapticCompanionPlayer {
     enum Message: Sendable {
         /// Find out whether this device can play (the hardware, the score), ahead of a run.
@@ -348,7 +344,7 @@ actor HapticCompanionPlayer {
         self.inbox = inbox
     }
 
-    /// Handles messages until the stream ends (the facade went away): then the engine goes.
+    /// Handles messages until the stream ends, then lets the engine go.
     func run(_ messages: AsyncStream<Message>) async {
         defer { output?.stopEngine() }
         for await message in messages {
@@ -370,8 +366,7 @@ actor HapticCompanionPlayer {
         }
     }
 
-    /// Once: is there a Taptic Engine, and can the notes be read. With neither, nothing else is
-    /// ever made.
+    /// Once: is there a Taptic Engine, and can the notes be read. With neither, nothing else is made.
     private func check() {
         guard !checked else { return }
         checked = true

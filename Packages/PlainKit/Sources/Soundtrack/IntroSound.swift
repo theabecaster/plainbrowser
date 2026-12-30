@@ -1,9 +1,8 @@
 import BrowserCore
 import Foundation
 
-/// The music button's choice, for the music and the haptic music together: one for onboarding,
-/// every update intro and Passport, held for the app's session only and never saved (owner,
-/// 2026-12-05).
+/// The music button's choice, for the music and the haptic music together: one for onboarding, every
+/// update intro and Passport, held for the app's session only and never saved.
 public enum SoundtrackMusic: String, Sendable, Equatable {
     /// Heard, also over audio another app is reported to play.
     case on
@@ -11,15 +10,15 @@ public enum SoundtrackMusic: String, Sendable, Equatable {
     case off
 }
 
-/// What an intro sounds, feels and shows right now (docs/research/intro-sound.md, "One answer").
-/// `decide` is the only place that says so: the music, the haptic music, the opening's taps and
-/// the music button read its answer and keep no state of their own about it.
+/// What an intro sounds, feels and shows right now. `decide` is the only place that says so: the music,
+/// the haptic music, the opening's taps and the music button read its answer and keep no state of their
+/// own about it.
 public struct IntroSound: Sendable, Equatable {
     public enum Sound: Sendable, Equatable {
         /// The music does not run.
         case none
-        /// It runs on at no level and comes back where it is (Off, or an alert over Plain). It is
-        /// never started for Off.
+        /// It runs on at no level and comes back where it is (Off, or an alert over Plain). Never started for
+        /// Off.
         case faded
         case playing
     }
@@ -54,7 +53,7 @@ public struct IntroSound: Sendable, Equatable {
     public var sound = Sound.none
     public var haptics = false
     public var button = Button.hidden
-    /// The opening's own taps: played over another app's audio and in a call (owner, 2026-12-24).
+    /// The opening's own taps: played over another app's audio and in a call.
     public var openingTaps = true
     /// nil: heard and felt, or no intro is up.
     public var reason: Reason?

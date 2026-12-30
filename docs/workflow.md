@@ -7,7 +7,7 @@ Each feature or milestone goes through one loop. Reviews are lean: one Codex rou
 - **Lead** (the main session): writes the brief, runs the gates, decides what counts as blocking, merges, and runs the perf A/B and the device gate, so neither is contended.
 - **Implementer** (one per feature, in its own worktree off `dev`): builds the feature and fixes findings. Commits to its branch.
 - **Code and performance reviewer** (Codex, fresh each round, adversarial: the change is broken until the code proves otherwise): reads the diff against AGENTS.md, the architecture rules and the perf numbers. Looks for main-thread work, extra layout passes, state with more than one owner, layering breaks, leaks and missing signposts.
-- **Design reviewer** (Codex, fresh each round): looks only at the result on screen. It compares screenshots of both Duo screens (simulator) and of a regular iPhone simulator, plus frames from a screen recording of each interaction, against `docs/ui-reference.md` and the motion table in the plan. Looks for alignment, spacing, chrome that shouldn't be there, wording, motion timing, and fold behavior.
+- **Design reviewer** (Codex, fresh each round): looks only at the result on screen. It compares screenshots of both Duo screens (simulator) and of a regular iPhone simulator, plus frames from a screen recording of each interaction, against `docs/ui-reference.md` and `docs/ui-motion.md`. Looks for alignment, spacing, chrome that shouldn't be there, wording, motion timing, and fold behavior.
 
 All reviews run on Codex, never on Claude subagents. Reviewers get the brief, the diff or the captures, and the rules. They never see the implementer's reasoning or the other reviewer's findings, so their reviews stay independent.
 
@@ -41,7 +41,7 @@ Run both from the feature's worktree, with output to files under `build/reviews/
 - **Perf never holds a release.** The check is `scripts/perf-ab.sh perf-baseline`: the candidate
   against the tag `perf-baseline` (not `origin/dev`, not the last release), both builds measured in
   alternating rounds on one simulator of one test Mac, which it holds alone while measuring
-  (docs/research/sim-accuracy.md). It runs alongside the merge and the TestFlight build. A metric
+  (`docs/development.md`, "Perf A/B"). It runs alongside the merge and the TestFlight build. A metric
   worse beyond its margin (exit 1) or still inconclusive (exit 4) gets a quick follow-up build that
   fixes it, so nothing slower stays on `dev`. Test-, script- and doc-only changes skip it.
 - **Simulators first, the device last.** Perf and the A/B run on simulators. The device gate,
@@ -60,20 +60,9 @@ makes the TestFlight build. It skips the queue of bigger work; the perf A/B foll
 
 ## Branches
 
-The release process is in `AGENTS.md`, "Git" (its new form, owner, 2026-12-28, from the version after 1.1.0).
-Where things stand (owner, 2026-12-23):
-
-| Branch | Holds |
-|---|---|
-| `main`, tag `v1.0` | What is in production: 1.0, released 2026-12-22, build 2612220022 |
-| `release/1.0.0` | The same commit; closed |
-| `dev` | The next release, `1.1.0`: features and bug fixes; TestFlight builds |
-
-There is no 1.0.1: its fixes are in `dev` and ship with 1.1.0. `release/1.1.0` is cut from `dev` when the
-owner says it is ready. The number says what changed: the middle one goes up for a release with new
-features, the last one for bug fixes alone, the first for a new kind of Plain (2.0.0). After a release
-`dev` carries a higher version than any release branch. TestFlight also got builds called 1.0.1 on
-2026-12-22 and 2026-12-23; none went to the App Store.
+The release process is in `AGENTS.md`, "Git". The version number says what changed: the middle number goes
+up for a release with new features, the last one for bug fixes alone, the first for a new kind of Plain.
+After a release `dev` carries a higher version than any release branch.
 
 ## Keeping it lean
 

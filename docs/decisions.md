@@ -405,6 +405,23 @@ A new decision goes under its area, in a few sentences. When it replaces an olde
   - [Sign-up caps for the App Store launch: 500 a day, 5,000 in total](#sign-up-caps-for-the-app-store-launch-500-a-day-5000-in-total)
   - [Server push and alert fixes](#server-push-and-alert-fixes)
   - [plain-dev: agents write to the owner](#plain-dev-agents-write-to-the-owner)
+- [Site Comments and moderation](#site-comments-and-moderation)
+  - [Site Comments: the shipping feature](#site-comments-the-shipping-feature)
+  - [The app maps Unicode hosts as the server does](#the-app-maps-unicode-hosts-as-the-server-does)
+  - [Site Comment hearts follow the account](#site-comment-hearts-follow-the-account)
+  - [Site Comments: a tap on a person](#site-comments-a-tap-on-a-person)
+  - [Site Comments: mentions of friends](#site-comments-mentions-of-friends)
+  - [Site claims: a site's owner manages its comments, by a DNS record](#site-claims-a-sites-owner-manages-its-comments-by-a-dns-record)
+  - [Site claims in the app](#site-claims-in-the-app)
+  - [Site Comments: the word filter seeded, and matched by whole words](#site-comments-the-word-filter-seeded-and-matched-by-whole-words)
+  - [Reports: email alerts, a daily digest, an automatic hold, rule 11](#reports-email-alerts-a-daily-digest-an-automatic-hold-rule-11)
+  - [Moderation notices and appeals: the server](#moderation-notices-and-appeals-the-server)
+  - [Moderation notices in the app](#moderation-notices-in-the-app)
+  - [Constraints to the keyboard guide exist only while they are needed](#constraints-to-the-keyboard-guide-exist-only-while-they-are-needed)
+  - [App Review: the review accounts](#app-review-the-review-accounts)
+  - [App Review server fixes: handles, the request gate, team_dms, one provider](#app-review-server-fixes-handles-the-request-gate-team_dms-one-provider)
+  - [The App Store listing](#the-app-store-listing)
+  - [App Store header and search results assets](#app-store-header-and-search-results-assets)
 
 ## Foundations: shell, storage, build and tests
 
@@ -2772,264 +2789,104 @@ The daily number is in `server/internal/auth/limits.go`. The total is a database
 - A sender's name is `<project>/<task>`. The project is read from the git repository and never typed, so one session cannot speak for another project.
 - How to run it: `docs/messages-operations.md`.
 
+## Site Comments and moderation
+
+### Site Comments: the shipping feature
+
+- **Reading is a session of its own.** `CommentsClient` reads without an account, cookies or cache, so no signed-in request ever says which site someone reads. Only writing uses the account. A test holds both.
+- **Nothing before the tap.** The pill works out a page's thread key (`CommentHost`) from the address alone.
+- **The list of top-level domains is a Swift literal** made from the server's copy, because `BrowserCore` has no resource bundle. A test compares the two.
+- `FeatureUI` does not depend on `Messages`: an adapter in `ShellUI/SiteComments` joins them, and tests use a scripted client.
+- A post still on its way when the sheet closes stays as that site's draft.
+- One like request runs per comment at a time, and the last state is the one sent.
+- The thread is flat text on paper, with one quiet line of actions per comment, because a thread is for reading.
+
+The wire: `docs/messages-api.md` §16a.
+
+### The app maps Unicode hosts as the server does
+
+A Unicode host becomes ASCII as browsers do it, through Foundation's `URL`, and each `xn--` label is checked. The server uses the same rules, and `docs/messages-fixtures/comment-host-idna.json` holds shared examples both sides test. Old-style labels the server once accepted still open their thread.
+
+### Site Comment hearts follow the account
+
+The server's list of liked comments is the truth and `CommentLikes` is a cache of it. It is refreshed after launch, at sign-in and now and then, never when a sheet opens, so its timing says nothing about which site is read. A tap made during a refresh wins.
+
+### Site Comments: a tap on a person
+
+The username opens the same person card a scan or a link opens. The card is built from the phone's own lists, so the tap tells the server nothing; only the card's button does. The lookup before an Add must find the commenter's own account, or nothing is added. Report on that card reports the comment.
+
+### Site Comments: mentions of friends
+
+- Only friends can be mentioned, and the server checks it. The body keeps `@username` as plain words, and the server stores who is meant and the name shown.
+- Anyone mentioned can remove their name from a comment for good, and a list in the Passport shows every comment that carries it. A block or Delete Account removes the mentions too.
+- The friend is told by an encrypted card in the chat, never by the server.
+
+### Site claims: a site's owner manages its comments, by a DNS record
+
+- A site is proved with a DNS record only. A file on the site could be served by whoever took over a subdomain, and with DNS the server never connects to an address a stranger picks.
+- The owner may hide, pin, slow or turn off a thread. Only Plain removes a comment, and a hidden one stays readable, so a wrong claim does little harm.
+- The powers are a lease that each check renews. They stop when the record is gone, and the settings wait a while for it to return.
+- **Nobody ever learns which account manages a site:** no mark, no name in any answer, record or push.
+
+### Site claims in the app
+
+- The first look at the DNS waits two minutes, because resolvers remember "no such record" for a long time.
+- The phone keeps the account's own claims in a small file and asks only on those sites. Asking on every claimed thread would tell the server what people read.
+- The owner's acts go one after another, and no read is shown while one is on its way.
+- A link to a hidden comment opens the hidden list.
+
+### Site Comments: the word filter seeded, and matched by whole words
+
+Posts and usernames pass a word list, matched as whole words after folding, so ordinary words that contain one pass. The filter is a floor; reports and people do the rest.
+
+**Licence:** the list is adapted from "List of Dirty, Naughty, Obscene, and Otherwise Bad Words" (LDNOOBW), files `en` and `es`, © 2012-2020 Shutterstock, Inc., CC-BY-4.0, which is compatible with AGPL-3.0-only. The attribution is in `server/internal/wordlist/NOTICE.txt`.
+
+### Reports: email alerts, a daily digest, an automatic hold, rule 11
+
+- Reports are read in the moderation terminal app; email is a second way. A mail holds ids, kinds and public comment text, never a message or a reporter.
+- Enough reporters hold a comment until a person decides. A hold can be undone, so it is the only automatic action. Nothing is removed and nobody is banned by a machine.
+
+How it works: `docs/messages-moderation.md` and `docs/moderation-cli.md`.
+
+### Moderation notices and appeals: the server
+
+- Every hold, removal, ban and its reversal is recorded in the same transaction that does it.
+- **Only a person bans**, and `ops/invariant_test.go` fails on any other path to a ban.
+- A command acts only on what its operator just read: it carries a token that changes with every change of its target. The tokens come from one database sequence, which never gives a value twice, so no single path needs its own argument.
+- Reporters learn that a report was reviewed, never what was done.
+
+### Moderation notices in the app
+
+- Notices are a row in the Passport, only while there is one.
+- An entry is drawn only after the server has agreed it was shown, because the time to appeal starts there.
+- One toast shows per open, the gravest. A toast that is owed is kept across a quit until it shows, its row is drawn or its entry is gone.
+- `NoticeLedger` keeps the newest fact per entry, and the list is derived from it. Guards spread over the screen each missed one more order of answers.
+- An appeal's text lives in memory only.
+
+### Constraints to the keyboard guide exist only while they are needed
+
+A toast or bar that rides the keyboard is tied to `keyboardLayoutGuide` only while it shows. A tie that was always active moved the address field's text on the Duo's inner screen.
+
+### App Review: the review accounts
+
+A reviewer reads none of our mail, so two accounts made and marked by `plain-server review setup` sign in with a fixed code set in production's configuration. The code works on no other account and never creates one, nothing is mailed to those addresses, and removing the setting turns it off. The addresses and codes are never committed. Plain Team is the reviewer's friend, and it is a real client, because messages are encrypted to devices and the server could not answer. Guide: `docs/app-review-guide.md`.
+
+### App Review server fixes: handles, the request gate, team_dms, one provider
+
+- A username passes the comment word list too, because it is public.
+- A request's sender may send only a few control messages before the accept, as with the one message. The count is per request and has no day window.
+- Delete Account also removes the record of Plain Team's chat.
+- The bot and the server must name the same AI provider. The bot checks that with the server.
+
+### The App Store listing
+
+The name is "Plain: Web Browser", since "Plain" was taken; on the Home Screen it is "Plain". Releases are manual. China mainland is left out, because it needs a filing number. Screenshots are real captures of sites we made ourselves (`scripts/store-site`), never of other people's, through a proxy that only isolated Debug runs know (`-PlainDemoProxy`).
+
+### App Store header and search results assets
+
+Two pictures and not one for all: the header carries the brand and the search picture shows the app. `scripts/store-creative.swift` draws both, so a new capture or headline makes them again. The search picture leaves out the address row, which could read as an advertised website.
+
 # Not yet reviewed
-
-## Site Comments: the design, as a Debug-only prototype (2026-12-04, comments-design lane)
-
-- **What:** Site Comments' interface is designed in Plain's own components on fake data, before
-  the feature is built: `FeatureUI/SiteComments/` (the sheet, composer, report sheet, Messages
-  card, a model with a client protocol and a scripted client) and `ShellUI/Design/` (the
-  `-PlainDesign` launch flag, a list of states, the page sheet's row). All of it is under
-  `#if DEBUG`: nothing is compiled into Release (checked with a Release build). Phase 1b builds
-  on it. Captures and the index: `docs/research/site-comments-design.md`.
-- **A flat thread on paper, not cards.** Comments are text in one column (16 pt margins, at most
-  680 pt wide, as the summary's), hairlines between top-level comments, replies indented 16 pt.
-  Why: a thread is for reading; a card, avatar or badge per comment would be chrome on every row.
-- **One action line per comment, quiet.** The sub-thread's button ("2 Replies") leads it; Reply,
-  the heart and the menu end it, in ink secondary. The accent marks state and the way in: a
-  liked heart, the sub-thread's button, links, Post. Why: Reply in the accent on every row read
-  as noise, and a second line for "2 Replies" cost 44 pt per comment.
-- **"Public. Not affiliated with this site." scrolls with the thread** as its first line. Why:
-  pinned, it cost every screen a line for good; at the top it is read at every opening.
-- **No new motion values.** Rows arrive on `suggestionFade`, the list makes and closes room on
-  `reflow`, small changes on `quick`, the heart's pop returns on `cardReturn`, a state replaces
-  another as the import screen's steps do (`stepFadeOut`, then `suggestionFade`).
-- **The sheet:** medium and large detents with a grabber in a compact window (large at once
-  under 700 pt), the one centered form sheet in a regular one (with a medium detent a form sheet
-  hangs from the bottom edge).
-- **Left for phase 1b** (the prototype stands in): `CommentHost` and `ControlRules.siteComments`,
-  the shared link parser and Plain's link menu on a link (the text becomes a `UITextView`),
-  links opening through the shared entry point, the Passport screen, signposts and the
-  `commentsSheetMs` budget, VoiceOver focus returning to the invoking control, the haptics
-  inventory rows.
-
-## Site Comments: the shipping feature (2026-12-05, site-comments lane)
-
-Spec `docs/research/site-comments.md`; design `docs/research/site-comments-design.md`. The Debug
-prototype became the feature: `FeatureUI/SiteComments/` is out of `DEBUG`, `ShellUI/Design/` and
-`-PlainDesign` are gone. What the spec left open, and what was chosen:
-
-- **Where the pieces live.** `BrowserCore/SiteComments/`: `CommentHost` (the key), `CommentLinks`
-  (the link parser), `CommentRank`, `SiteCommentLink` (the card's address),
-  `ControlRules.siteComments`, `FixedChoices` values. `Messages/SiteComments/`: `CommentsClient`
-  (the calls), `CommentFriends` (the lookup), `CommentLikes`, `SiteCommentsFeed` (ranking, blocks,
-  hearts). `ShellUI/SiteComments/`: the row, the sheet's presentation, and the adapter from the
-  feed to the sheet's `SiteCommentsClient`. Why the adapter: `FeatureUI` does not depend on
-  `Messages`, and the sheet stays testable on a scripted client.
-- **Reads are a separate session by construction.** `CommentsClient` owns an ephemeral
-  `URLSession` with no cookie store, no credential store and no cache; read requests are built
-  without `Authorization` and never pass through `MessagesService.authorizedData`. Writes only go
-  through it. A test with a `URLProtocol` stub holds both.
-- **The top-level domain list is a Swift literal** generated from the server's copy of IANA's
-  list (`server/internal/handles/tlds-alpha-by-domain.txt`), not a bundled resource. Why:
-  `BrowserCore` has no resource bundle, and a bundle would reach the widget extension too. A
-  test fails when the two lists differ. The set is built once, on the first page sheet that asks.
-- **The host comes from Foundation's `URL`**, which gives it in IDNA's ASCII form. A host with
-  an escaped ASCII character has no key (the server would read it differently).
-- **The row needs Messages wired** (`BrowserViewController.siteCommentsHooks.messages`): it gives
-  the API host and the session. A window without it has no row.
-- **The liked hearts are one small file** (`SiteComments/likes.json` in Plain's data folder, which
-  the app names through `SiteCommentsHooks.dataDirectory`; a temporary one in an isolated run), not rows in the
-  Messages database: the database is msg-core's this phase, and the data is a set of ids. It
-  holds one account's ids; another account, a sign-out (seen at the next read) and Clear History
-  and Data erase it. At most 5,000 ids.
-- **A draft per host and "came from this comment"** are dictionaries on the window's
-  `SiteCommentsUIState`: in memory, gone with the app.
-- **What an answer says beyond its action** (`SiteCommentsChange`): `read_only` on a post turns
-  the composer into "Commenting is paused right now." and keeps the draft; `comments_off` reads
-  the thread again, so the off state shows alone; `session_invalid` shows "Sign In to Comment";
-  `account_banned` the ban's line; `not_found` on a like, a reply or a report removes the
-  comment with "This comment is no longer here.". None of these shows a failure line.
-- **`host_busy` reads as a limit:** "You can post again in 40 s." with the server's wait.
-  `malformed` and `too_large` read as "This comment can't be posted." (the app's counter keeps
-  both from happening).
-- **A ban whose rule is not known yet** reads "Your account was ended."; the rule's sentence
-  replaces it when `MessagesService.bannedRule` arrives.
-- **Block failed:** the comments stay hidden for this sheet, and a toast says "Couldn't block
-  @ana.".
-- **A read gives up after 15 s** (`commentsReadTimeout`), then "Site Comments couldn't load."
-- **The friends lookup drops what is not a friend's.** The eight answers include fillers and
-  can include a stranger sharing a friend's 4-byte tag: only comments whose author is a friend
-  join the first page. A failed lookup is silent; the page stands without it.
-- **Mode precedence on a read:** `global_off`, then `opted_out`, `off`, `read_only`, `slow`,
-  `open`. With the service off everywhere the sheet says so, also for an opted-out host.
-- **`replies`, `get` and `one` answer `403 comments_off`** for a hidden thread; only `read`
-  names the mode. The sheet then reads again and shows the state `read` names.
-- **One like request per comment at a time** (review): taps during a request change the heart
-  at once, and the last state is sent when the request has answered, so the server never sees
-  an unlike before its like.
-- **A sign-in in the open sheet marks one's own comments by handle** (handles are unique), so
-  Delete shows and Report goes on rows read signed out. Their hearts stay empty until tapped
-  (the heart is the phone's memory; accepted in the spec).
-- **A post still away when the sheet closes** leaves its words as the host's draft. If it did
-  arrive, sending them again answers "You already posted this.".
-- **A page of which nothing shows** (every comment by a blocked account) is followed by the
-  next, at most 5 times in a row.
-- **Coming back from a link** to a comment that was not on the first page fetches it with `one`
-  (no account), with no tint and no "no longer here" line if it has gone.
-- **The word filter ships empty.** `blocked-words.txt` is the owner's list; the alpha's writers
-  are invited. The owner fills it before any wider build.
-- **Server:** `reply_count` counts replies a reader can see (a hold, a ban and their reversals
-  move it); an existing comment id is resolved before the body is checked; every comment route
-  has the 16 KiB limit.
-- **Signposts:** `comments.open`, `comments.sheet` (the budgeted part: tap to the sheet's first
-  frame), `comments.page`, `comments.replies`, `comments.post`, `comments.like`,
-  `comments.friends`, `comments.link` (an event; the new tab's load has its own intervals).
-- **UI tests:** `-PlainTestComments <state>` gives the sheet a scripted client (Debug only);
-  `-PlainTestCommentsOpen` opens it by itself, `-PlainTestCommentsHost` names the host.
-- **No dependency added.**
-- **Left for later:** the long press on a link (Plain's link menu); VoiceOver focus after a
-  delete; the `commentsSheetMs` budget's perf test; the haptics inventory's rows.
-
-## Site Comments: the word filter seeded, and matched by whole words (2026-12-06, word-filter lane)
-
-Closes App Store readiness B5 (guideline 1.2 asks for "a method for filtering objectionable
-material from being posted"); the owner chose a standard open list, trimmed (2026-12-06). This
-replaces "The word filter ships empty." above.
-
-- **Source:** "List of Dirty, Naughty, Obscene, and Otherwise Bad Words" (LDNOOBW,
-  github.com/LDNOOBW), the `en` and `es` files at commit 5faf2ba4, fetched 2026-12-06.
-  (c) 2012-2020 Shutterstock, Inc., CC-BY-4.0, which is compatible with AGPL-3.0-only. The
-  attribution is in `server/internal/comments/NOTICE.txt` and the list's header. It is data
-  embedded in the server binary; nothing from the source runs.
-- **Trimmed, 467 distinct entries to 249.** Kept: slurs, hate terms, sexually explicit terms and
-  strong profanity. Dropped: every entry with a common innocent meaning or use (anatomy and
-  medical terms, names, places, brands and titles, everyday English and Spanish words, mild
-  profanity, crime and news vocabulary people discuss, phrases that occur in ordinary
-  sentences). Where a slur also has a common innocent use (a cat breed, a Latin phrase, a
-  surname), the innocent use won; reports do the rest. Kept sorted and deduplicated; a test
-  checks both.
-- **Whole words, not substrings.** The old matcher looked for an entry anywhere in the body with
-  spaces and punctuation removed, so a seeded list would have refused "Scunthorpe", "classic",
-  "assistant" and the Spanish "computadora". Now body and entries are folded the same way
-  (NFKD, lowercase, accents dropped; marks, invisible format characters such as a zero-width
-  space, and the other default-ignorable characters such as the Hangul fillers, which count as
-  letters, removed without splitting a word) and split at every other non-letter, non-digit. A
-  one-word entry matches an equal word or its plural (+s; +es only after n, r, l, d, z, s, x, ch,
-  sh, so "spices" passes); a phrase matches its words in a row or run together as one word. A run
-  of 2 or more one-character words is joined, so dotted or spaced letters read as the word they
-  spell, and any stretch inside such a run counts too, so a stray "a" before them cannot hide them
-  (stretches capped at the longest entry, so the work stays linear). A refusal is still `422 blocked_text` ("This comment can't be posted.").
-- **Not matched, on purpose:** digits or symbols for letters ("sh1t") and repeated letters
-  ("fuuuck"). Both refuse ordinary text when folded (numbers, "book", "llama"); reports, holds and
-  bans cover them. The filter is a floor, not a judge.
-- **Review:** one Codex round on the matcher found two evasions, both fixed with tests: a
-  one-letter word next to dotted letters, and a Hangul filler appended to a word.
-- **Changing the list:** edit `blocked-words.txt` and deploy; `TestBlockedWordsFileLoads` pins
-  the count, so update it with the list.
-
-## The App Store listing (2026-12-07, store-listing lane)
-
-The listing for 1.0 is set through the App Store Connect API; `docs/app-store-submission.md` has
-every value and the owner's checklist.
-
-- **Name "Plain: Web Browser".** "Plain" and "Plain Browser" belong to other accounts. The Home
-  Screen name stays "Plain". Owner may pick "Plain Web Browser" or "Plain – Web Browser" instead.
-- **Utilities, then Productivity:** where the other browsers sit; Messages is a part of Plain, not
-  its category.
-- **Manual release:** an approval never publishes by itself; the owner presses Release.
-- **Every storefront but China mainland**, which needs an ICP filing number Plain doesn't have.
-- **Screenshots are real captures, framed:** `scripts/store-shots.sh` (StoreShotsTests on
-  `plain-store-*` simulators, then `scripts/store-frame.swift`: Paper, a New York headline with one
-  word on the Coral underline, the capture with the display's corners). The pages are made-up
-  sites of our own (`scripts/store-site`, `*.example`, own text and drawn pictures) served through
-  a Debug-only HTTP CONNECT proxy (`-PlainDemoProxy`, isolated runs only) with a root certificate
-  trusted by the capture simulator alone, so the field shows a host on a secure page; never
-  third-party sites. Not plainbrowser.com: its home page names another platform (App Review
-  2.3.10). Messages shows the `store` world (made-up friends, no link cards, which show other
-  companies' names).
-- **Copy says only what the code does:** "known" ads and trackers, private site data cleared with
-  the last private tab, the lock only with a passcode, a report shares messages with Plain.
-## App Review: the review accounts (2026-12-07, review-ready)
-
-App Review must reach Messages, Site Comments and Delete Account without our help (Guideline
-2.1(a): "include demo account info (and turn on your back-end service!)"; the demo account "must
-not expire"). Plain signs in with Apple or an emailed 6-digit code, and a reviewer reads no inbox
-of ours. Guide: `docs/app-review-guide.md`.
-
-- **Chosen: a fixed code for two allowlisted addresses** (`auth/review.go`, migration 0024).
-  `PLAIN_REVIEW_EMAIL`/`PLAIN_REVIEW_CODE` (the reviewer) and `PLAIN_REVIEW_TEAM_EMAIL`/
-  `PLAIN_REVIEW_TEAM_CODE` (the bot) are production variables. The address goes in App Store
-  Connect's user name, the code in its password, and the notes say no email arrives.
-- **Why this is safe on production:**
-  - The code works only on an account `plain-server review setup` made and marked
-    (`email_identities.review`). A review code never creates an account. An address that belongs
-    to a person is never marked: setup refuses it, and the code refuses it, even when the setting
-    names that address by mistake.
-  - Config takes only an address at the web host's domain (plainbrowser.com), so a typo can never
-    point the code at a stranger's mailbox. It refuses a repeated or sequential code and two equal
-    codes.
-  - Nothing is ever emailed to a review address, and its starts don't spend the email budget.
-  - Guessing is bounded by the email flow's limits (5 tries a code, 5 starts an hour and 10 a day
-    per address, 15 failures an hour per source) plus one budget of 10 wrong codes a day per
-    review address across every source. That is at most 10 guesses a day in 10^6.
-  - Every issue, sign-in, wrong code and lockout is logged as `kind: review_sign_in`, without the
-    address or code.
-  - The wrong-code budget is checked again and counted inside the finish's transaction, under the
-    code row's lock, so concurrent finishes can't all pass it (Codex security round).
-  - Removing the four variables turns it off. `scripts/review-account.sh rotate` replaces both
-    codes and keeps the addresses, because the accounts belong to them. `plain-server review
-    unlock` then clears a lockout.
-  - The variables are set only once the build with migration 0024 runs everywhere. An older
-    build would take a stored fixed code without the review checks.
-- **The cost, accepted:** someone who learns the reviewer's address can spend its 10 wrong codes
-  a day and lock App Review out for that day. So the address is random
-  (`review-<8 random>@plainbrowser.com`), lives only in the Keychain, Railway and App Store
-  Connect, and is never committed. The repo is public under the AGPL.
-- **Rejected:**
-  - *A test Apple Account:* Apple's two-factor prompt goes to the owner's phone.
-  - *A real inbox the reviewer reads:* we'd have to share an inbox's password.
-  - *A password field:* the app has none, and adding one is a new sign-in method for one user.
-  - *A code that also creates accounts:* it would let anyone holding the code mint accounts.
-- **Someone to talk to: Plain Team, a real client** (`tools/plain-friends -review`, a LaunchAgent
-  on test Mac 2). Messages are end-to-end encrypted to devices, so a canned server reply is
-  impossible. The existing test-friend bot already speaks the protocol (keys, prekeys, envelopes,
-  receipts). In review mode it:
-  - signs in with the team's code;
-  - says hello in a DM once @plain.review has keys;
-  - answers only that account, with plain, true lines (no cards, edits, unsends or groups);
-  - never accepts a request, so it can't become a public chatbot;
-  - seeds three comments on plainbrowser.com once.
-
-  The lighter alternative, the owner's phone signed in as the friend, depends on the owner being
-  awake during review. It was kept as the fallback.
-- **"Already friends", honestly.** `review setup` writes `accepted` both ways, so the bot's DM is
-  a conversation, not a request. It does not publish keys for the reviewer. A key made by a script
-  would sit in no reviewer's iCloud Keychain, and their phone would stop at "Your Messages key
-  hasn't arrived" (protocol §6). So the reviewer's phone publishes the first identity, as any new
-  account's does, and the hello follows within about 15 seconds.
-- **Repeatable:** `scripts/review-account.sh reset` deletes the reviewer through the API's Delete
-  Account, so the running service's devices layer cleans up. `railway ssh -- plain-server review
-  setup` then makes a fresh, key-less account with the same handle. Reset before each submission:
-  a second reviewer on another Apple Account would otherwise meet the first reviewer's key.
-- **Handles:** `plain.review` and `plain.team` are reserved words (handles rule 6). Only this
-  command assigns them, so setup takes a held one back after a deletion.
-## App Store header and search results assets (2026-12-07, store-assets lane)
-
-iOS 27's App Store shows an optional creative asset in the product page header and in search
-results (specs and ids in `docs/app-store-submission.md`, "Header and search results").
-
-- **Two dedicated assets, not one universal.** Apple asks different things of them: the header
-  carries the brand, the search asset shows the app at a glance. A universal 16:9 asset would
-  have to do both inside a 1402x962 safe area.
-- **Header: the mark's dawn, full bleed.** The view inside the icon's ring and the view the splash
-  dives into: night violet to peach, the sun just risen over the planet's mint rim, the headline
-  "The web, plainly." on Paper. The dark planet below gives the App Store's own title and button
-  room to read, in Light and Dark Mode alike. The sun's corona is held back at this size (Codex:
-  the full corona reads as a blur). No icon or mark: the App Store shows the icon beside it.
-- **Search: Plain itself.** Paper and the screenshots' headline style, "Browse without the
-  clutter.", and the Duo's inner screen on the long read: the landscape capture stays legible in
-  a card about 360 pt wide, where a portrait phone would be a sliver. It dissolves into the paper
-  below the safe area rather than ending in an edge.
-- **No toolbar row in the search asset** (lead, 2026-12-07, the safer path): the field showed the
-  made-up site's host, which App Review could read as a website URL (Codex flagged it too), and
-  the Duo inner screen's status time and Wi-Fi ring sit in that row and read as noise in a
-  marketing image. Cropping the row is cleaner and more honest than writing a title into the
-  field: the tab strip below already carries the page title, and the tab, the page and its
-  sunrise still say "browser". `captureTop` in `scripts/store-creative.json` sets the cut.
-- **Rendered, not drawn by hand:** `scripts/store-creative.swift` (SunArt's stops and the brand
-  colors, ±1 level of dither against banding), so a new capture or headline regenerates them.
-
 
 ## Swipe back everywhere Back is (2026-12-07, swipe-back)
 
@@ -3089,416 +2946,6 @@ results (specs and ids in `docs/app-store-submission.md`, "Header and search res
   - **On the Duo's inner screen** (Device Hub): the side pane's Back, the Passport's pops on its
     centered sheet, Reader and the reply all pass. The pane's leading edge stays the divider's;
     Back in the pane is the swipe across.
-## Site Comment hearts follow the account (2026-12-08, messages-audit; FE-136)
-
-The server's `GET /v1/comments/liked` (api §16a, server-audit lane) gives the account's liked
-ids. The app's side:
-
-- **`CommentLikes` is a cache of it.** `refresh` fetches the pages (1,000 each, newest like
-  first, up to the cache's 5,000) and replaces the stored list. A tap answered while the pages
-  came is kept as answered (each answer carries a generation newer than the refresh's start), so
-  no like is lost to a refresh that began before it. A failed refresh changes nothing. A sign-out
-  or Clear History and Data while it ran keeps nothing. The old per-phone file is the cache's
-  first contents and is replaced at the first refresh: every id in it was a server answer, so the
-  server's list already holds the ones still visible.
-- **When.** 5 s after launch (`commentsLikesLaunchDelay`), at every sign-in, and when Plain comes
-  to the front if the last refresh is an hour old (`commentsLikesRefresh`). Never when a sheet
-  opens, so the call's timing says nothing about which site is read; the reads stay without an
-  account. Off the main thread (actors).
-- The open sheet keeps the hearts it drew; the next page or opening reads the refreshed cache.
-- Tests: `SiteCommentsClientTests` (`theLikedListGoesSignedInAndPages`,
-  `aRefreshReplacesThePhonesHeartsWithTheAccounts`, `aRefreshNeverLosesATapAnsweredMeanwhile`).
-## Site Comments: a tap on a person (2026-12-09, comment-person lane)
-
-Owner, 2026-12-09, testing as an App Review reviewer: "I should be able to tap on a person in Site
-Comments and it opens Messages or Passport appropriately to request them as a friend."
-
-- **What existed:** a comment shows "@ana" and the age, no avatar (a thread is for reading). The
-  row has no tap of its own; its menu (long press, •••, VoiceOver's actions) had Reply, Like, Copy
-  Text, Send in Messages, "Add @ana" (Add Friends over the sheet with Ana looked up) or "Message
-  @ana" (a friend), Report and "Block @ana". The person card (`FoundCardView`, add-friends-redesign
-  §3.4) was what a scan or a link opens: picture, name, "@username", one button.
-- **The username is a button** (`SiteCommentRow.author`, `SiteCommentsModel.authorTap`): it opens
-  the person card over the thread, the same card a scan or a link opens, never a new screen. By
-  state: a stranger, Add (the card then says Requested, with Message); a request already sent,
-  Requested with Message (no second Add); they asked you, Accept (then Friends, with Message); a
-  friend, their name and Message, which closes the thread for the conversation; blocked, "You
-  blocked @ana." and Unblock (blocked wins over their request); one's own username, one's own
-  Passport; signed out, the Passport's sign-in, then the card; this phone still setting up
-  Messages, the Passport, which says where it stands (Start Fresh when the account key is not on
-  this phone, as "Finish Setting Up to Comment" opens it). Not a button on a deleted comment, a
-  comment still posting, for a banned reader, or in a window without Messages.
-- **The card opens from the phone's own lists, with no request** (`PassportFoundModel(commenter:)`):
-  the comment carries the author's account id and username; friends, requests and blocks are on
-  the phone. So a tap tells the server nothing, and the card is there at once (no "Checking…").
-  Only the card's button reaches the server, with the same calls Add Friends makes for a typed
-  username: a lookup by username (60 an hour) right before Add, then the ordinary request (one
-  hidden message, 20 new people a day in an account's first week and 50 after, one quiet
-  notification per person). The lookup must find
-  the commenter's own account: a username that changed hands since the thread loaded is refused
-  ("No account found for @ana."), never added. An account gone since the thread loaded reads the
-  same line, calm, with no button and no Share My Link.
-- **What the server learns:** nothing at the tap. At Add, what it learns from Add by username:
-  this account looked up that username, then asked that person. The request carries no host, no
-  comment and no sign of where they met. Honest limit, as for "Add @ana" before: the lookup is
-  signed in and the thread's read is not, so the server could guess from the timing that an
-  account read a thread its new contact wrote in.
-- **No faster way to find people:** a card shows only who the thread already shows (its author's
-  username), opening one sends nothing, and the lookups and requests keep the server's limits.
-- **Blocks hold both ways:** the card reads Messages' blocks (`PassportService.blockedAccountIDs`,
-  new on the seam) live, so a block from anywhere turns its button to Unblock at once; a person
-  who blocked you meets the server's refusal ("Couldn't add @ana."), as by username.
-- **Report and Block stay one tap away on the card**, in the header's ••• (the one a request's row
-  has): Report… reports the comment the person was met through, on the comment's own report sheet,
-  once the card has gone (Plain reports content, never a profile: moderation §14); Block @ana is
-  the comment menu's Block. The ••• is left out once they are blocked. The comment's own menu is
-  unchanged, except that its "Add @ana" now opens the same card (one way to a person): Add Friends
-  would turn People Nearby on and look the name up before any tap.
-- **A 44 pt target without a second tap target on the row:** the username sits at the foot of a
-  44 pt tall, at least 44 wide button that takes the row's top margin (the row is 14 pt taller);
-  the text stays right under it. The row itself still has no tap.
-- **VoiceOver:** the username is its own element, "@ana, commenter", a button with the hint
-  "Double-tap to open."; the comment's element after it reads the age, the text, likes and
-  replies (the username no longer repeats there). The username follows Dynamic Type, so it needs
-  no Large Content Viewer.
-- **Motion:** the system sheet's own (UIKit's, never re-timed; its Reduce Motion form); the card's
-  answers in place as on a scan's card. A phone's half-height thread first takes its full height
-  (as when the field takes the caret): over a half-height sheet the card hid the thread (design
-  review 1). The ••• leaves out Block for an account that is gone; Report stays for its comment.
-- **Signposts:** `comments.person` (the tap to the card's first frame; its message says where the
-  tap went: card, own, signIn, setup) and `comments.person.action` (the card's button until it
-  answers).
-- **No setting to refuse strangers' requests**, as decided for Messages ("No 'who can add me'"):
-  a commenter's username was already public in the thread and already reachable from its menu.
-  For the owner: if comments bring unwanted requests, the lever is the server's (a lower daily
-  limit for requests to people met nowhere else, or no push for them), not a switch.
-- **Tests:** `CommentPersonTests` (FeatureUITests: the card's action for each relation and what
-  each sends, the tap's route for each reader), `CommentPersonTests` and
-  `CommentPersonCaptureTests` (PlainUITests, on `-PlainTestComments loaded` with
-  `-PlainPassport comments`: the scripted reader Robin and one commenter per state).
-
-## Reports: email alerts, a daily digest, an automatic hold, rule 11 (2026-12-09, report-alerts)
-
-The owner asked what really happens to a reported comment. Before: a report was stored, a push
-went to the owner's phone (at most one per 10 minutes), and nothing else acted. Now
-(`docs/messages-moderation.md` §5.5, §6.1a; `docs/moderation-cli.md`):
-
-- **Email is optional** (owner, 2026-12-09): the moderation terminal app (lane `mod-tui`) over
-  `railway ssh` is the main way to see reports; email is second. `PLAIN_REPORT_ALERT_EMAIL`
-  unset means no mail and one start log line. Alerts coalesce (15 minutes) and cap at 8 a day,
-  so with the sign-in budget of 90 the service stays under Resend's free 100 a day. Sends run in
-  a job, never in a report request; a failed send marks nothing and retries with a growing wait,
-  and the failing job turns `/readyz` red. Reports carry `alerted_at` (migration 0030, additive).
-- **What an email may hold:** ids, kinds, categories, ages, reported handles, and a comment's
-  public text and host. Never a message, a reporter, a note, or an AI summary's text, page or
-  search. The privacy policy's processor line now says Resend carries these alerts.
-- **Automatic hold, Site Comments only:** 3 reporters whose accounts are active, unbanned, 7+
-  days old and not blocked by the author hold the comment until a person restores or removes it;
-  20 a day at most; logged in `ops_log` as `comments auto-hold`. Why not automatic removal or
-  bans: a brigade of old accounts could then silence someone for good; a hold is reversible and
-  bounded by the 24-hour review. Why not Messages: messages are private and encrypted.
-- **Rule 11:** the terms list 11 rules; `comments remove` and `ban` took 1 to 10 and 1 to 9.
-  Both take 1 to 11 now; a ban resting on a Messages report keeps 1 to 9 (10 and 11 are Site
-  Comments rules). No column has a range constraint, so no migration. The app's ban notice
-  names rules 1 to 9 and falls back to "Plain's rules" for 10 and 11 (app unchanged).
-- **Machine-readable CLI:** `--json` on `reports list|show|summary`, `comments show|held` and
-  the new `log`; human output unchanged. New: `reports summary`, `comments held`, `log`.
-
-## Moderation notices and appeals: the server (2026-12-09, mod-notices)
-
-Owner, 2026-12-09: "the whole appeals thing and moderation TUI has to be properly set up with
-limitations and properly designed and planned"; "only ban on my command from the TUI, never
-automated"; "do allow me to unban from the TUI"; "I do want to be able to see when a user keeps
-getting these so I can ban them". Design: `docs/research/mod-notices-design.md` (three review
-rounds; §15 lists where the build differs).
-
-- **Decisions always recorded.** Migration `0032_mod_notices`, after `0031_report_revisions` (whose insert triggers refuse a new comment or report an id a decision still names, from either build, once 0032's tables exist; additive; numbered after `0030`, as the loader refuses a gap; whichever of this and `new-device-journey` lands second renumbers)
-  adds `mod_events`, `mod_appeals`, `report_holds`, `mod_outbox` and backfills what stands
-  (bans, held comments, removals of the last 90 days). Every hold, automatic hold, removal,
-  restore, ban and unban changes its decision in the same transaction. `PLAIN_MOD_NOTICES`
-  (`off` default, `routes`, `all`) only opens the app's four routes (wire §12b) and the push
-  and email. Why one variable with three values: the email must not start before its privacy
-  sentence is published (R4), while the routes can be on earlier (R1).
-- **Only a person bans**, as a test: `ops/invariant_test.go` fails on any non-ops path to a ban.
-  The terms' "Only a person ends an account, never a machine." holds for sanctions. Two
-  machine deletions exist and are not sanctions: an account that never picks a handle is
-  deleted after 30 days, and Apple's account-delete notice deletes an Apple-only account.
-- **The operator names the target** (`--account`, `--rev`) on every change, and repeats are safe
-  (`ban` of a banned account, `unban` of an unbanned one change nothing; `comments remove`
-  refuses a removed comment). Why: a wrong id or a stale screen must not act, and a command
-  retried after a lost answer must not tell the person twice.
-- **Appeals reach the operator by email only** (owner, 2026-12-09: "don't push anything to my
-  phone, just email"): the report alert mail and the digest name each waiting appeal by
-  decision id, kind, age and handle; never its text or who reported. `reports summary --json`
-  counts them for the terminal client.
-- **Reporters** get a quiet "Report reviewed" entry ("Plain acted on it." or "No rule was
-  broken."), never which action.
-- **Comment commands log the author's account id** in `ops_log` (ids only), so the 12-month
-  counts behind the `Repeat` marker cover holds and removals and survive Delete Account.
-- **The person's push and email**: generic push text, 2 a day; email only to an email sign-in
-  address, for a ban, unban and ban appeal answer, text only, no sign-in link, with an
-  idempotency key; 10 minutes held so `--mistake` retracts.
-- **One rule for the deploy overlap** (2026-12-10). The previous build changes comments and bans
-  without decisions while the new one starts. Triggers count every change of a target
-  (`target_changes`: a comment's insert, delete, state and text; an account's ban), and a
-  decision notes the count at each revision (`changes_seen`). A decision is its target's while
-  the two agree, or while the only change since is its comment's deletion. Every command,
-  answer and send checks that in one place (`modevents.Lock`); anything else is refused or
-  cancelled until the backfill decides it again. Why: twenty review rounds added a check per
-  transition (lifted holds, the author, `banned_at` in the outbox) and each round found one
-  more; a count does not care which transition happened. Cost: `0031` takes a short share lock
-  on `accounts` for its trigger, capped at 3 seconds a wait and retried; a `ban` of an account
-  whose standing decision the previous build moved past waits for the backfill.
-- **A command acts only on what was just read** (lead, 2026-12-11, reviews 88 to 96). A verb
-  that changes a person's content or standing passes the token of the read the operator just
-  made, and every token changes on every change of its target: a comment's (`--incarnation`:
-  the comment in its state, with its decisions), an account's (`--generation`), a decision's or
-  a report's (`--rev`). The tokens are opaque. Why: per-verb checks each left a replay (after
-  retention, after the previous build's change, after a repost) that the next review found; one
-  property test (`TestEveryTokenGoesStaleOnEveryChange`) holds every verb to the rule.
-- **A token is a stamp from one sequence** (lead, 2026-12-11, after reviews 97 and 99). A
-  comment's and an account's token name the target's stamp (`target_stamps`), which triggers
-  set to the next value of one database sequence on every change of the target and on every
-  decision made, changed or deleted, by either build. An account with no stamp reads the stamp
-  floor, which takes a fresh value whenever retention forgets a stamp; a comment's stamp stays
-  while the comment does. Why: the token had been a tuple of counts, revisions and a floor;
-  each could be reset or left unmoved by some path, and rounds 91 to 99 each found one more. A
-  sequence gives no value twice, so no path needs its own argument
-  (`TestATokenMovesWithEveryWrite`). Cost: a stamp row per moderated target, gone with it,
-  and a stamp is a row every writer of its target locks: retention, which deleted decisions in
-  one statement with no target lock, now deletes them one target per transaction under the
-  locks that target's writers take, in Delete Account's order (reviews 108-3 and 110), and
-  forgets a count before its stamp. A deleted account's sanction takes the floors' lock too.
-- **`invite hold|release` and `moderators add|remove` take no `--generation`** (lead,
-  2026-12-11): they are operator set-up verbs with no person's content at stake, and they set
-  the value they name. They refuse the flag rather than ignore it.
-- **No switch for moderation notices (2026-12-12).** Owner rule: no feature flags or off
-  switches; the feature ships on. `PLAIN_MOD_NOTICES` and its three modes (`off`, `routes`,
-  `all`) are removed: the four app routes always answer, and the account push and ban emails
-  always run (the variable is ignored if still set in an environment). The iOS app keeps
-  treating a 404 for Notices as an older server without the routes.
-
-## Moderation notices in the app (2026-12-09, mod-notices-app)
-
-The app side of design step 3 (`docs/research/mod-notices-design.md`, branch `mod-notices`),
-coded against `docs/messages-api.md` §12b with a fixture server, not merged with the server lane.
-
-- **Where Notices live: the Passport, only while there is an entry.** One row, no count, no
-  dot, no empty state; the 99% never see it (owner: "don't overdo it"). The Passport is the
-  account's one place (Settings opens it too) and where a banned person already lands; a second
-  place (Settings, Messages) would be clutter. The toast's Show and the account push open it.
-- **An entry is drawn only after the server agrees it was shown** (`seen` before draw): the
-  appeal window starts when the person could read it, a retracted slip never shows, and seen
-  is per revision, so another device's later change still shows here. The cost is a moment's
-  wait for a new entry, which arrives in place.
-- **Each activation reads once** (design §7); in-app opens read at most every 30 s
-  (`FixedChoices.noticesRefreshInterval`). A read is one of 120 an hour.
-- **One toast per open, the gravest, no haptic.** A hold and a report's outcome are quiet. The
-  shell's toast and its 4 s; it waits under a sheet or the gallery.
-- **The appeal is a field in place,** with every limit the server keeps mirrored in
-  `FixedChoices` (10 to 1,000 characters, the counter only from 900). No local draft store: a
-  draft lives in memory until sent (an appeal is short and rare; writing it to disk would keep
-  a person's case on the phone after a sign-out).
-- **Any session of the account** (`MessagesBackend.accountData`), banned or unbound: the routes
-  are `NeedBanOK`; a 401 ends the session as any call does, nothing else does.
-- **A server without Notices hides everything** (`404` on the list or `seen`): no row, no
-  toast, and the banned Passport keeps its support link.
-- **Design round 2 (lead, after the sheets):** the banned Passport's "For messages you sent." on a
-  line of its own, under "Your comments are hidden.", read as that sentence's reason; it joins the
-  reason line ("Reason: Harassment, for messages you sent."), in the design's words (§3). In the
-  list it goes under the rule it qualifies. The banned Passport reads top to bottom: what
-  happened and why, the appeal and its date, Notices, Sign Out, then Delete Account as quiet red
-  words (as on the signed-in Passport); at the accessibility sizes the glyph goes and the margin
-  shrinks so the appeal is above the fold on an iPhone 17 at AX3. The support line and Rules open
-  in a Plain tab, the Passport closing first (`PassportHost.onOpenURL`); production shows
-  plainbrowser.com/support (`FixedChoices.messagesSupportURL`, tested). The send arrow is cut in
-  the card's color: white on the dark accent was 2:1.
-- **Design round 3 (lead): the ban says where the rule was broken, in plain words.** "For
-  messages you sent." (and ", for messages you sent." after the reason) did not say what it was
-  about. The rule and the place now read as one phrase: "Reason: Harassment in messages you
-  sent." on the banned Passport, and "Harassment in messages you sent · Rules" as the list's rule
-  line; "…in comments you posted", "…on this account". No line of its own.
-- **The toast under a top bar rides the keyboard:** a cold launch into search on an iPad or the
-  Duo open put the address keyboard over the toast's place (the safe area's bottom), so a
-  claimed notice toast was never seen. `toastLow` now pins to the keyboard layout guide, whose
-  top is the safe area's bottom when no keyboard is up: every toast there, not only Notices'.
-- **Only while a toast shows (2026-12-14):** the low toast rides the keyboard only while it shows;
-  at rest it sits at the safe area's bottom (`toastLowRest`) and the root view's keyboard guide is
-  not made (`toastLow` is lazy and deactivated on hide), because an always-active tie to it moved
-  the address field's text on the Duo inner screen in TestFlight builds (build 2612121405 on).
-- **AutoFill and Hide Items bars follow the same rule (2026-12-14):** their ties to the root
-  view's keyboard guide (`AutoFillUIState.keyboardTies`, `HiddenItemsUIState.keyboardTie`) activate
-  only while each bar shows and deactivate once its hide animation completes, falling back to a
-  low-priority safe-area rest constraint while hidden.
-- **Address field framed with its glass in one pass (2026-12-14):** `AddressPill.placeGlass()` sets
-  `textField`'s frame with `glass`, because constraints to a hand-framed glass lagged a pass behind
-  and a keyboard layout forced in between once left its text off-centre for good.
-- **Review rounds 6 and 7 (Codex):** the low toast rides the keyboard except while the AutoFill bar
-  is up: the bar holds that place and is in front, so the toast keeps its old place then rather than
-  lie under the bar and take its taps (`placeLowToast`). A held toast for an entry past the pages
-  read since asks the server for that entry before it shows, so a decision that moved on never
-  toasts. A notice toast waits while the AutoFill bar is up. Notices shown while a claim was still
-  on its way keep that toast from being held. The ban notice drops only the ban's held toast, never
-  another entry's. An appeal's 404 while the entry still stands (the list, else the entry's own
-  route) keeps it and its words. The banned Passport takes the rule and the basis from the ban's
-  entry together, the service's rule only without one. Left: the toast looks 3 pages deep per open
-  and does not continue across opens, so a removal behind 150 newer unseen holds and report outcomes
-  is listed in Notices without a toast; that many quiet entries is not a real account's state, and
-  each open reading further would cost every open.
-- **A notice toast goes when its entry is on screen:** on an iPad the Passport is a form sheet
-  over the page, so a toast that came just before it stayed in view beside the same answer. When
-  Notices or the ban notice shows the entry, the toast leaves (`NoticesCenter.onTold`).
-- **Review round 11 (Neon), all five blocking findings fixed:**
-  - A held toast is kept across a quit (`notices.pendingToast` in the app's defaults). The server
-    counts its entry seen when it answers the claim, so a toast lost with the process never came
-    again. It is saved before the claim is sent: an answer lost to a quit or a dropped connection
-    may still have counted. The next open shows it only if the server says the entry is seen at
-    that revision; if the server never got the claim, the entry is claimed again like any
-    unseen one. A sign-out forgets it.
-  - A toast shows only for an entry the server agreed was seen (`stillCurrent` checks it).
-  - A placeholder asks for the entry at the revision held now, not the one it appeared with. A read
-    that moved the entry on meanwhile left the placeholder up for good.
-  - A new appeal field on an entry starts from its own draft, never from the words already sent.
-  - A 404 clears the page spinner and the first-read state: once Notices came back, later pages
-    stayed unreachable.
-  - An appeal's 404 keeps the field sending while the server is asked what happened. Before, it
-    showed a failure for a moment and allowed a second send.
-- **Review rounds 11 to 16 (Codex), a toast owed across a quit.** Each round found another way to
-  lose or repeat the kept toast, so it was redesigned rather than patched: one kept toast (a toast
-  held for later, or a claim under way at the revision it sends) ends only on positive evidence.
-  That is the toast shown, its entry's row drawn (at each revision), or the server's word that the
-  entry moved on, was never counted seen, or is gone. An entry past the pages read is read on to,
-  page by page, before anything else decides; a 404 while doing so means Notices are off, and the
-  toast stays. The toast belongs to the account's session, not to the request counter a 404
-  bumps. Accepted limit: past `noticesToastPages` (20) pages, a one-entry 404 decides "gone". The
-  server answers 404 `not_found` both for a gone entry and for Notices turned off (messages-api
-  §12b), so only an operator switching Notices off in the instant of that one read, on an account
-  with over 150 entries, could drop a toast. Telling the two apart needs a distinct server error
-  (the server lane's spec).
-- **Review round 18 (Codex), toasts owed by the screen and a list read in this open.** The
-  Notices screen's own acknowledgments now keep a toast too: each entry that deserves one keeps
-  it, at the revision sent, until its row is drawn. An answer lost to a closed screen or a quit
-  may still have counted the entry seen, and a later open then shows it. So more than one toast
-  can be owed: they are kept as a list, gravest first, and each open shows the first that still
-  stands (still one toast per open). A kept toast is checked only against a list read in this
-  open: a failed read leaves an older list, where a decision since reversed still looks as it
-  was, so the toast waits.
-- **Review round 19 (Codex), "unseen" is not an answer.** A `seen` call that has left can still
-  land after a later read, so a kept toast whose entry reads unseen stays owed instead of ending.
-  It ends only when it shows, when its row is drawn, when the entry moves on or is gone, or when
-  the entry, unseen, is claimed and shown as any other. This also covers a quit while the call is
-  on its way: nothing about the call needs to be known.
-- **Review round 21 (Codex, whole lane).** The account update's tap, overtaken by a
-  conversation's tap while Notices are read, no longer opens the Passport over the conversation
-  (`NoticesCenter.openFromNotification` returns nil once its task is cancelled). The toast's
-  signpost moved to the shell's show, so a toast owed from an earlier open counts and one held
-  under a sheet does not; opening and cancelling an appeal's field get their own events.
-- **The banned Passport's Notices link arrives on an explicit animation (strip, 2026-12-10).**
-  Its arrival still stepped Sign Out and Delete Account 27 pt in one 90 ms frame at a quarter
-  speed: the value-scoped `.animation` on the stack did not carry that relayout. The link now
-  shows from local state set in `withAnimation`. Under Reduce Motion the buttons take their
-  place at once and the link alone fades in (round 23).
-- **A late iPad keyboard, not the app, made the banned appeal test flaky.** On the iPad
-  simulator the full keyboard can rise a second after the typing and slide the sheet up; a tap
-  computed before the slide lands on nothing (log: field shot without a keyboard at 12.38 s, tap
-  at 12.93 s, keyboard up at 14.15 s, no send). The Notices tests wait for the full keyboard,
-  tap Send where it rests, and tap again only when the first changed nothing (rounds 23 to 28:
-  a send that started, or failed, is never sent again by the test). The rest of the flake is
-  XCUITest's: on a loaded iPad simulator its typing can leave its wait for the app to idle stuck
-  at 60 s before every later action, while the app's main thread is idle (spindump), so the test
-  ran past 2 minutes. The same signature shows on origin/dev in AutoFillTests (typing into the
-  search field). The banned appeal gets a 300 s ceiling, the runner's cap, which its four
-  idle-waiting actions fit (rounds 29 to 31). No plan runs NoticesTests on an iPad.
-- Notices under Reduce Motion use the project's own form (`crossfadesUnderReduceMotion` with no
-  animation on the change), not `Motion.crossfadeAnimation` on the change: a frame strip with
-  Reduce Motion on showed Sign Out sliding as the ban's entry arrived, because an ease still moves
-  what changes place (docs/ui-motion.md §4.4). The list, an entry, the appeal field and the banned
-  Passport now take their places at once inside a 0.2 s crossfade (rounds 35 to 39). The
-  Passport's own screen change and its scan line (`PassportView.swift`, from dev) still use the
-  crossfade curve: left to the Passport's owner.
-- The Notices tests leave Plain for Settings (`leaveForAnotherApp`), not Home: Home does not
-  background Plain on the iPhone Duo simulator, and two tests failed there.
-- **The banned Passport's buttons move with the ban's entry.** The strip showed Sign Out and
-  Delete Account jump 41 pt in one frame while the notice above eased in. The animation now sits
-  on the stack that holds both.
-- **Review round 4 (two Codex reads; Neon out of quota):** a toast the server agreed to but
-  that could not show (a sheet came up, or Plain left the front, while it answered) is held and
-  shows at the next free open with no second claim; Notices or the ban notice showing first drops
-  it. The open's toast reads on while the server counts unseen entries not yet read, up to
-  `noticesToastPages` (20) pages, so quiet entries can't bury a removal: nothing caps how many are
-  unseen, so three pages could (review 105-3). An appeal's 404 is
-  checked against the list: routes turned off keep the words for when Notices return; only an
-  entry that really went drops them. Left as they are: two devices of one account opening in the
-  same second can both show one toast (the `seen` route grants no exclusive claim; the server
-  would have to answer which device told it), and the arrow is on while offline until a send
-  says "You're offline." (no reachability watch for one rare field).
-- **Review rounds 96 to 103: one ledger of server facts, the list derived from it.** Each round
-  found another way a later or partial answer removed an entry someone still saw, or let one
-  back, through guards spread over the center (ticks, write marks, removal stamps, page-read
-  marks). They are replaced by `NoticeLedger`, a value type that keeps the newest fact per entry
-  and one rule: between two presences the higher revision stands (one revision merges forward);
-  between a presence and an absence the later-started request stands. Only the server's word on
-  the entry itself (a 404, or an acknowledgment that leaves it out) or a complete first page
-  newer than its last presence makes an entry absent. One missing from a partial or later page is
-  unplaced: it stays drawn, in place, while a row, a placeholder, an open field or a toast's
-  claim still shows it, and rows in view are placed by reading on page by page (one read a page,
-  then one entry read only past the list's end). A toast's claim is decided by its own
-  acknowledgment's answer (seen, at the revision claimed), not by the list. `NoticesClient` checks
-  every answer about one entry names that entry (a 409's too) and an `appeal_exists` carries
-  its appeal; anything else is "Couldn't send.", words kept.
-- **Matrix sheets are auto-oriented:** the Duo open's screenshots are a portrait buffer marked
-  RightTop; `pick_shots` now applies the mark (`magick -auto-orient`), so the duo-inner sheets
-  are upright for every lane.
-- **Not in this lane:** the terms and privacy sentences of design §10 (R3) belong with the server
-  lane's `docs/privacy.md` edits; Spanish strings come with the catalog pass.
-
-## Site claims: a site's owner manages its comments, by a DNS record (2026-12-09, site-claim-design lane)
-
-For after 1.0: `docs/research/site-claim-design.md`. The owner's ask:
-"a way for users to claim a page domain so they can manage the comments themselves ... with some
-sort of DNS record verification". He decided its open questions the same day:
-
-- **Hidden is one tap away; only Plain removes.** A site owner can hide a comment, pin one, slow
-  the thread or turn it off. A hidden comment leaves the thread and stays readable under "3
-  Hidden by nytimes.com". Why: threads stay worth reading, Plain stays the one moderator (App
-  Review 1.2), and a wrong or stolen claim does little harm, since everything it did is undone
-  when it ends.
-- **The DNS record only**, no file on the site: `TXT _plain.<host>` = `plain-site=<token>`, the
-  token random per account and host. Why: a taken-over subdomain can serve a file but not that
-  record, and with DNS the server never connects to an address a stranger picks (it asks three
-  public resolvers over HTTPS and goes by two).
-- **One claim per thread**, the host key Site Comments already uses. The domain's DNS can add a
-  record for each subdomain it wants.
-- **Powers stop when Plain sees the record gone; the claim and its settings wait 7 days** for it
-  to return, 1 day if someone else has proven the site. A claim is a 72-hour lease renewed by
-  each confirmation and checked by the clock, so a late job keeps nobody in power.
-- **No approval by Plain.** A push per new claim, and `claims revoke`.
-- **Nobody ever learns which account owns a site** (owner: "the site comments should show no
-  indication of who the owner is, ever"). No mark on the owner's comments, no handle on the
-  thread, no field in any answer, no name in the record, in a push or to a rival claimant. Acts
-  are the site's. Only the account itself and `plain-server` can tell. Speaking as the site is
-  out of scope.
-- **Build order:** the server first, and a
-  build already on someone's phone never sees a difference (new fields and behaviour only for a
-  build whose `Plain-Client` version knows them).
-- **Reviewed** by Codex and by Neon (Gemini 4), adversarially, twice; findings, fixes and what was
-  rejected are in the document's "Review history".
-- **Round 3 (2026-12-09, site-claim lane): did not converge, so simplified.** Two Codex rounds (an
-  abuse brief and a builder brief; Neon's quota was out) found 26 blocking issues, mostly in the
-  round-2 fixes. Cut: one-tap add (its own design later), `claims grant`, `claims adopt-optout`,
-  the SOA lookup and provider detection at the start (step 10), the "no look until the Value is
-  copied" rule, the per-domain caps, lowering `effects_until` on replacement. Fixed: clock events
-  before proof events (expired settings never return), one `claimed` predicate, exact hidden-list
-  rules, a lock order for several accounts, leases with a sequence number. The doc's new §9 holds
-  the limits, the state machines and the edge-case table (one test per row).
-- **Phase 1 = steps 1, 2, 3 and 5**: prove a site and see it is yours; nothing public changes, so
-  "nytimes.com can hide comments." waits for Hide. Server steps 1 to 3 are built on branch
-  `site-claim`.
-- **2026-12-22, for 1.0.1:** brought up to `dev` as migration 0051, without `claims_mode` or
-  `claims_powers`: the owner's rule of 2026-12-11 (no feature flags, no off switches) is newer than
-  the design. Plain keeps `claims revoke` and `claims deny`. What else changed is in the design,
-  "Changed on 2026-12-22".
-
 ## Plain Team on the server: friendship, greeting, watchdog, sign-in (2026-12-09, team-friend-server)
 
 - **Chosen:** the server parts of `research/team-friend-design.md` §7, §8.2, §8.4, §8.6, §11 and
@@ -3712,42 +3159,6 @@ in `makeMessagesController`, so the chat reaches the browser only through it.
   list of what each id must mark (`HelpPlaceDriver.expectedTargets`), so a wrong route or a
   fallback fails, and the marked element must be hittable. `PlainTeamTests` taps a real card
   (`testAPlaceCardOpensItsPlace`), with no hook, and finds its Settings row on screen.
-
-## Site Comments: mentions of friends (owner, 2026-12-10, comment-mentions)
-
-Owner, 2026-12-09 night: "I should also be able to tag my friends in site comments and they get a
-notification from it that when tapped it opens the site comments for that page and opens a new
-tab." Design: docs/research/comment-mentions-design.md. The owner answered on 2026-12-10:
-
-- **D1, what the public sees: the friend's display name, as a mention, to everyone.** Not the
-  design's first recommendation (plain-text `@username`). So the comment carries a reference: the
-  body keeps the words `@robin` (what old builds, filters and limits read) and the server stores
-  `(comment, account, range, name)`, the name copied from the writer's phone at Post. A copied name
-  with no reference was refused: it could never be found to remove on Delete Account, a block or
-  the friend's ask, and the server could not check that the person is a friend. A name published by
-  the friend's own phone was refused: a new public profile field, published on its own.
-- **Only friends, checked by the server:** accepted both ways, no block either way, active, not
-  banned, not oneself. A mention that fails is dropped and the comment is stored with its words.
-- **Remove My Name:** anyone mentioned can remove their mention from any comment, at any time, for
-  good, from the comment's menu or the mention card's; the words `@robin` stay, plain. A block
-  either way deletes the mentions between the two for good; a ban hides them while it stands;
-  Delete Account deletes them.
-- **The person card from a mention** shows what a commenter's card shows (`@username`, and the
-  reader's own name for the person when they are friends), never the name the comment carries.
-- **D2, notify:** an end-to-end encrypted Site Comments card in the DM; no server mention push. The
-  server's record is the public mention itself, not the alert.
-- **D3, page:** the exact page, shown whole above the field, sent unless the writer removes it.
-- **D4 (not asked):** no switch to refuse mentions; mute or block the friend.
-- **D5, deleting the comment:** a Delete tapped within 2 minutes of the comment's post takes back
-  its mention cards (durably, through the existing unsend); later the friend keeps the copy.
-- **Server:** migration 0039 (provisional: after reset-extra 0037 and countdowns 0038; the reinstall hotfix needs none; set by landing order at merge). No flag: the feature is simply
-  on (owner, 2026-12-11: no feature ships switched off, and no flags or off switches unless he
-  asks for one). The `PLAIN_COMMENT_MENTIONS` flag that the lane first built is gone.
-- **Your Name in Comments (Passport, design §1.4a):** Q1 = yes (owner, 2026-12-11). Every comment
-  that shows your name (site, who wrote it, when) with Remove My Name, served only to your own
-  account (`GET /v1/comments/mentions`). It ships in the same merge as the mentions.
-- **Privacy:** both texts (design §7: the Site Comments sentences, owner 2026-12-10; the Messages
-  item's added line, owner 2026-12-11) are in `docs/privacy.md` with this merge.
 
 ## Plain Team's retrieval: embeddings beside BM25, on dev first (owner, 2026-12-10, team-friend-design)
 
@@ -4206,52 +3617,6 @@ question" (2026-12-17).
   automatically and nothing goes to the provider.
 - **Deploy:** the bot first, then the app. No plain-server change.
 
-## App Review server fixes: handles, the request gate, team_dms, one provider (2026-12-20, server-review-fixes)
-
-The 2026-12-20 App Store audit's server items A6, A11, A12 and B3 (`docs/app-store-readiness.md`,
-"Audit of 2026-12-20").
-
-- **Handles pass the word list (A6, 1.2).** A handle is public (Site Comments, `/@handle`), so the
-  Site Comments word list now refuses it, with the comment filter's own whole-word rule: no new
-  list, no second matcher. A handle's `.` and `_` end a word, so `bad_word` is two words; and the
-  handle is checked again without its trailing digits, since `word123` is one word to the filter
-  and handles often end in a number. The refusal is the reserved list's (`reserved`,
-  `handle_reserved`), which the app already shows as "unavailable": no new reason code, no new
-  string, and nothing says which word. Handles taken before are not checked again: a sweep would
-  take a name from someone with no notice, and moderation already handles a reported handle.
-- **The request gate counts control bundles (A11, 1.2).** A request's sender had one message
-  bundle but unlimited control bundles, so edits, profiles and the rest could keep changing what
-  the person asked sees. Now at most two per request generation (`requestControlMax`): the app
-  sends exactly one, the profile that goes with the message, and one more is room for a resend.
-  A third is 403 `request_pending`, the answer the app already gives every outbox item a hold
-  until the accept, so an older app neither crashes nor retries in a loop. The server cannot tell
-  a profile from an edit (both are encrypted control bundles), so a sender who edits twice before
-  the profile is queued has the profile wait for the accept: the request then shows the handle
-  without the name, an accepted cost. A retract always goes when it is one (every envelope to
-  another device says retract, not just a `retract_seq`): it only takes the sender's own message
-  back. A deleted request counts the same way. Groups are
-  unchanged: they have no one-message gate, so a control bundle there is no worse than a message.
-  The server cannot see a message's kind, so the one message may still be a reaction.
-  - **Why a table (migration 0050) and not `rate_counters`:** those windows end after a day, which
-    would give two more every day; the gate is per request. No foreign key, so the previous
-    build's history purge cannot fail on it during the overlap.
-- **`team_dms` goes with the account (A12, 5.1.1(v)).** Delete Account deletes the row of Plain
-  Team's DM with the account, and the history purge deletes it with the conversation. A reply the
-  bot had on its way never records a DM whose other member's identity is deleted. The daily
-  `expire_history` job also sweeps rows an older build left (production's existing ones, and any
-  a previous build's Delete Account leaves during a deploy's overlap), with the `request_controls`
-  rows of a gone sender or conversation.
-- **One provider for the policy and the bot (B3, 5.1.2).** The bot and the server are two services
-  with their own copy of `PLAIN_TEAM_AI_PROVIDER`. The server is the source (its value fills the
-  policy's processor), so it answers `GET /v1/team/provider` with no session, and `plain-team
-  check-config` exits 2 when the bot's own value differs, when the server has none, or when it
-  cannot be read. The route tells nothing new: the policy page names the company already, and the
-  route names no company. At run time a mismatch was already safe: the app's consent carries the
-  server's provider and the bot answers no question whose provider is not its own.
-  - **Considered:** the bot reading the provider from the server at start instead of its own
-    variable. Rejected: the bot needs its provider's key and model anyway, and a start that
-    depends on the server's answer would keep the bot down whenever the server is.
-
 ## Plain Team answers a build newer than its help (2026-12-21, team-new-build-help)
 
 The owner asked Plain Team from a ten-minute-old TestFlight build and got "Can't answer right now".
@@ -4265,20 +3630,6 @@ The bot had no help file for that build until its next deploy, so it sent no ans
   when the notes on both sides of the build agree.
 - **The cost:** the bot does not know what the new build changed, until the deploy after the cut.
 - **The bot hash moves:** picking the help decides an answer, so the eval records are made again.
-
-## Plain Team: 20 questions a minute, 100 a day, and a line for each limit (2026-12-21, team-new-build-help)
-
-The owner was told "That's a lot for today" after three quick questions (owner, 2026-12-21).
-
-- **Per person: 20 a minute (was 3) and 100 a day (was 10).** The separate minute cap of a
-  troubleshooting flow (6) is gone: it only ever raised the old 3.
-- **The minute limit has its own stage** (`rate_minute`) and line (`tooFast`): "One sec, ask me
-  that again in a minute." / "Un momento, pregúntamelo otra vez en un minuto." The day limit keeps
-  `rate` and its line, and wins when both are reached. The bot sends the words, so builds already
-  out show them.
-- **What can stop a person sooner:** the shared caps, 1,000 answers a day for everyone
-  (`PLAIN_TEAM_AI_TOTAL_DAY`: ten people at their limit), the day's and month's dollars, and 4
-  calls at once.
 
 ## Plain Team: a redeploy is never a false crash (2026-12-21, team-clean-stop)
 
@@ -4307,37 +3658,6 @@ On a phone with the 1.0 code, after Not Now, "How do I open a private tab?" got 
 - **An answer that ends with a colon** (What Plain can do) comes with its list: the whole article (`wholeAnswer`).
 - **The help's own words did not change.** A changed article shuts production's AI until the paid evals are recorded, so the questions only new keys can fix ("Is Plain free?", "¿Cómo envío un mensaje?") wait for the next help change.
 - **The list's row.** The help chat's questions and answers live in its log on the phone, not among the messages, so the engine's row kept the welcome. The model lays the log's newest words and time over the row. A chat not opened in this run has its log read once, off the main thread, when the Messages list first shows; nothing is read at launch.
-
-## Site claims in the app (2026-12-22)
-
-A site's owner proves the site with a DNS record and manages its comments
-(`research/site-claim-design.md`; "Changed on 2026-12-22" there has the server's changes).
-
-- **Found fast.** The server looks again 5, 15, 30 and 60 minutes after a claim begins, every 30
-  minutes to 6 hours, every 2 hours to 72, then every 12. While the claim screen is open the app
-  asks for a look every 30 seconds, the server's shortest gap, for ten looks, then every 6 minutes.
-- **The first look waits two minutes.** DNS services remember "no such record" for as long as the
-  zone says, often 5 to 60 minutes. A look before the record can exist therefore delays the moment
-  it is seen. Coming back to Plain after Copy or Send to Someone looks at once: that is when a
-  record is likely there.
-- **Opening a thread says nothing new.** Reads carry no account. The phone keeps the account's own
-  claims in one small file and asks the server about them only on a thread whose site is in it, so
-  no signed-in request ever follows the reading of another site. Rejected: asking because the
-  thread says `claimed`; every reader of a managed site would then send one.
-- **Hidden is not deleted.** Anyone can open what an owner hid, from the count in the thread. The
-  list is the comments sheet over another read, so a hidden comment keeps every action: Report
-  still goes to Plain.
-- **Hide is optimistic and asks nothing.** The row leaves at the tap and Unhide is its undo. A refused
-  hide reads the thread again and says "Couldn't hide."
-- **The owner's acts go one after another,** in the order they were tapped, and no read is put on
-  screen while one is on its way. Rejected: sending each at once; two quick pins could reach the
-  server in the other order, and a read from before a hide brought the comment back.
-- **A link to a hidden comment opens the hidden list.** "This comment is no longer here." would be
-  untrue, and showing it in the thread would undo the owner's hide for whoever has the link.
-- **A pin is one comment,** repeated at the top of the first page and taken out of its own place on
-  the phone, so the server's pages and cursors stay as they were.
-- **"Remove Site"** puts away a claim nobody proved; "Stop Managing" would be untrue there.
-- **No off switch.** Plain's protection is `claims revoke` and `claims deny`, which are moderation.
 
 ## Plain Team's answers can be reported (App Review 1.2, 2026-12-29, team-report)
 

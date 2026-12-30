@@ -9,19 +9,18 @@ public protocol SyncInstallIDStore: Sendable {
     func write(_ id: String) throws
 }
 
-/// The Keychain, whose items outlive the app on iOS (Messages relies on the same,
-/// `FreshInstallSecrets`). This device only and never synced: another device has its own id.
+/// The Keychain, whose items outlive the app on iOS. This device only and never synced: another
+/// device has its own id.
 public struct KeychainSyncInstallID: SyncInstallIDStore {
     private let service = "plain.sync.device"
     private let account = "deviceID"
 
-    /// Internal: the app gets one through `make(...)`, which keeps an isolated test run away
-    /// from the owner's Keychain.
+    /// Internal: the app gets one through `make(...)`, which keeps isolated test runs out of the
+    /// Keychain.
     init() {}
 
-    /// The store the app uses: the Keychain, except in an isolated test run (UI and perf tests run
-    /// on the owner's phone), which gets none and never calls `SecItem*`. `isolated` is a
-    /// parameter so a test can ask for either; the app passes nothing.
+    /// The store the app uses: the Keychain, except in an isolated test run, which gets none and
+    /// never calls `SecItem*`. `isolated` is a parameter for tests only.
     public static func make(isolated: Bool = TestIsolation.isActive) -> (any SyncInstallIDStore)? {
         isolated ? nil : KeychainSyncInstallID()
     }

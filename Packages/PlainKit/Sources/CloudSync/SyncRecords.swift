@@ -5,8 +5,7 @@ import Storage
 
 /// Plain's zones in the user's private database (docs/decisions.md, "iCloud sync"): `plain`
 /// holds the profile list and each device's open tabs; each profile has a zone of its own for its
-/// favorites, reading list, saved packages and history, so deleting a profile is one zone delete
-/// everywhere.
+/// favorites, reading list, saved packages and history, so deleting a profile is one zone delete.
 public enum SyncZone {
     public static let plainName = "plain"
     static let profilePrefix = "profile-"
@@ -69,10 +68,9 @@ enum FetchedRecord {
 }
 
 /// Plain values to CloudKit records and back. Everything that names a page or a person (URLs,
-/// titles, profile and device names, visit lists, tabs, package codes, carriers and names) is in
-/// `encryptedValues`: end-to-end encrypted on the device with keys in the user's iCloud Keychain
-/// (end to end with Advanced Data Protection). Only dates, positions and kinds are plain fields
-/// (CloudKit's own metadata is plain either way).
+/// titles, profile and device names, visit lists, tabs, package codes, carriers and names) goes
+/// in `encryptedValues`: encrypted on the device, end to end with Advanced Data Protection. Only
+/// dates, positions and kinds are plain fields, like CloudKit's own metadata.
 enum SyncRecordCodec {
     private static let encoder = JSONEncoder()
     private static let decoder = JSONDecoder()

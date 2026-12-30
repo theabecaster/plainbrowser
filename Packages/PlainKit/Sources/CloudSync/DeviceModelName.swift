@@ -1,8 +1,8 @@
 import Foundation
 
 /// The name other devices list this one by: its model ("iPhone 17 Pro", "iPad mini"). iOS gives
-/// apps only "iPhone" or "iPad" for the device's own name, so four phones would read the same.
-/// An identifier missing from the table (a model newer than this build) keeps the generic name.
+/// apps only "iPhone" or "iPad" for the device's own name, so several phones would read the same.
+/// An identifier missing from the table keeps the generic name.
 public enum DeviceModelName {
     /// This device's model name, or `fallback`.
     public static func current(fallback: String) -> String {
@@ -21,7 +21,7 @@ public enum DeviceModelName {
 
     static func name(forIdentifier identifier: String) -> String? { names[identifier] }
 
-    /// iPhones by model; iPads by family only, which is short and enough to tell them apart.
+    /// iPhones by model; iPads by family only, which is enough to tell them apart.
     private static let names: [String: String] = {
         var table: [String: String] = [
             "iPhone12,1": "iPhone 11", "iPhone12,3": "iPhone 11 Pro", "iPhone12,5": "iPhone 11 Pro Max", "iPhone12,8": "iPhone SE",

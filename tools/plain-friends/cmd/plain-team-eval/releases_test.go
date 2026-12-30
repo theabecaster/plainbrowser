@@ -10,7 +10,7 @@ import (
 	"plainbrowser.com/plain-friends/assist"
 )
 
-// Release rows carry a fixture build (docs/research/team-assistant-next.md §1).
+// Release rows carry a fixture build.
 func TestReleaseRowsLoad(t *testing.T) {
 	rows, err := loadRows("../../eval/cases", "")
 	if err != nil {

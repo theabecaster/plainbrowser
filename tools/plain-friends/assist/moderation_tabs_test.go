@@ -12,7 +12,7 @@ import (
 
 // A question flagged for violence only because of "pestañas" gets the whole
 // safety line first and one sentence of help after it; every other flagged
-// question gets exactly what it got before (lead, 2026-12-27).
+// question gets exactly what it got before.
 func TestTheTabsLineComesAfterTheSafetyLine(t *testing.T) {
 	const browser = "del navegador"
 	h := seedHelp(t)

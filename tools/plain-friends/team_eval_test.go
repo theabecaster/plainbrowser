@@ -258,10 +258,9 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// A question the bot drops leaves a line with its reason, and an eval
-// question its trace (lead, batch 5: four questions of smoke 3 got no answer
-// and left no line): one past its deadline when it arrives, and one no worker
-// took before its deadline.
+// A question the bot drops leaves a line with its reason, and an eval question
+// its trace: one past its deadline when it arrives, and one no worker took
+// before its deadline.
 func TestADroppedQuestionLeavesALine(t *testing.T) {
 	fx := newTeamFixture(t)
 	p := fx.fs.person()
@@ -314,9 +313,8 @@ func TestADroppedQuestionLeavesALine(t *testing.T) {
 }
 
 // Every trace the assistant writes is a body the protocol reads (§9: whole
-// numbers only): moderation scores in parts per 10,000, never fractions (dev,
-// 2026-12-16: fractional scores made every trace "malformed" for the eval
-// client). A trace that is not a valid body still goes, as its stage alone.
+// numbers only): moderation scores in parts per 10,000, never fractions. A
+// trace that is not a valid body still goes, as its stage alone.
 func TestEveryTraceIsAValidBody(t *testing.T) {
 	full := assist.Trace{Run: "r1", Stage: "sent", Reason: "", Sent: true, Answer: &assist.TraceReply{Kind: "answer", Text: "It's in Settings."},
 		Raw: &assist.TraceReply{Kind: "answer", Text: "It's in Settings."}, Articles: []string{"a"}, Places: []string{"settings"}, Lang: "es",

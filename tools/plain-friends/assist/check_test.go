@@ -65,7 +65,7 @@ func TestCheckPlacesAndKinds(t *testing.T) {
 		{Reply{Kind: KindReport, Text: "Lo siento. Lo comparto con el equipo.", Offer: OfferReport}, true, "Lo siento. Lo comparto con el equipo."},
 		{Reply{Kind: KindReport, Text: "Lo siento. Se lo paso a Abe.", Offer: OfferReport}, false, ""},
 		{Reply{Kind: KindAnswer, Text: "Ok.", Offer: "delete"}, false, ""},
-		// No question to show an impersonal request (Codex r22): the not-sure line.
+		// No question to show an impersonal request: the not-sure line.
 		{Reply{Kind: KindOffTopic, Text: "Here is your poem"}, true, defaultLines["notSure"]["es"]},
 		{Reply{Kind: KindSafety, Text: ""}, true, defaultLines["safety"]["es"]},
 		{Reply{Kind: "admin", Text: "ok"}, false, ""},

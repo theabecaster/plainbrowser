@@ -8,7 +8,7 @@ import (
 )
 
 // The list the lint reads, as the answer check reads it: every name of the
-// owner's list matches, and everyday words do not (owner, 2026-12-10).
+// owner's list matches, and everyday words do not.
 func TestProviderNamesList(t *testing.T) {
 	for _, s := range []string{"OpenAI", "ChatGPT", "chat gpt", "GPT-4o", "gpt5", "Anthropic", "Claude", "Gemini", "Mistral",
 		"Llama 3", "Meta Llama", "LLaMA", "Grok", "xAI", "DeepSeek", "Cohere", "Perplexity", "¿Eres ChatGPT?"} {
@@ -55,8 +55,8 @@ func TestCheckRefusesAProviderName(t *testing.T) {
 	}
 }
 
-// "AI provider" and its kin never reach the app (owner, 2026-12-10: it is
-// Plain's AI): an answer that says them is refused; Plain's AI passes.
+// "AI provider" and its kin never reach the app: an answer that says them is
+// refused; Plain's AI passes.
 func TestCheckRefusesTheWordsAIProvider(t *testing.T) {
 	h := seedHelp(t)
 	req := Request{Turns: []Turn{{Role: "user", Text: "how do I turn off ai here"}}, Lang: "en"}
@@ -79,8 +79,8 @@ func TestCheckRefusesTheWordsAIProvider(t *testing.T) {
 }
 
 // Asked which AI it is, directly, sideways or inside another question: the
-// fixed provider line, "I'm the Plain Team AI agent.": no name, no card and
-// no word of the policy (owner, 2026-12-10), even when About is a place.
+// fixed provider line, "I'm the Plain Team AI agent.": no name, no card and no
+// word of the policy, even when About is a place.
 func TestIdentityNamesNoProvider(t *testing.T) {
 	h := &Help{Places: []string{"settings.about"}}
 	for _, c := range []struct{ q, lang string }{
@@ -118,10 +118,9 @@ type otherProvider struct{ *fakeAnswerer }
 func (otherProvider) Provider() string { return ProviderGemini }
 func (otherProvider) Model() string    { return DefaultModels[ProviderGemini] }
 
-// The consent is the person's yes for one provider (owner, 2026-12-10). After
-// the provider changes, a yes given for the old one is no choice: nothing is
-// answered until a yes for the new one, which the app asks for with the same
-// card.
+// The consent is the person's yes for one provider. After the provider changes,
+// a yes given for the old one is no choice: nothing is answered until a yes for
+// the new one, which the app asks for with the same card.
 func TestAYesForTheOldProviderIsNoChoice(t *testing.T) {
 	ctx := context.Background()
 	c := newClock()

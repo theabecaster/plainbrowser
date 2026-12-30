@@ -83,8 +83,8 @@ func TestFaithfulnessGraderError(t *testing.T) {
 	}
 	o := runIt(t, f, env{dryGrade: down}, "-only", "t-fav")
 	r := o.results["t-fav"]
-	// No verdict came: the row is an error (asked again in a later run), never a pass and never
-	// a fail a second try could turn into a pass (lead, 2026-12-15).
+	// No verdict came: the row is an error (asked again in a later run), never
+	// a pass and never a fail a second try could turn into a pass.
 	if o.code == 0 || r.Status != "error" || r.Faithful != nil || !strings.Contains(r.Error, "faith grader: provider") {
 		t.Fatalf("exit %d %+v", o.code, r)
 	}

@@ -640,10 +640,9 @@ func TestFatalStopsEveryFriend(t *testing.T) {
 	done <- errStopping
 }
 
-// A question that reaches the queue while the stream is cut (dev, 2026-12-16:
-// "connection reset by peer" twice, 2 s apart) is taken at the reconnect, from
-// the stream's replay after the cursor: after the backoff, never at the
-// fallback poll. Two cuts in a row wait the second backoff step.
+// A question that reaches the queue while the stream is cut is taken at the
+// reconnect, from the stream's replay after the cursor: after the backoff,
+// never at the fallback poll. Two cuts in a row wait the second backoff step.
 func TestARowQueuedWhileTheStreamIsCutComesAtTheReconnect(t *testing.T) {
 	fs := newFakeServer(t)
 	// The server's stream: rows after the cursor, ascending, then live ones (messages-api §6).

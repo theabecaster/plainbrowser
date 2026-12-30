@@ -194,7 +194,7 @@ func loadRows(casesDir, layer1 string) ([]Row, error) {
 		if prev, ok := seen[r.ID]; ok {
 			return nil, fmt.Errorf("row id %s twice (%s, %s)", r.ID, prev, r.source)
 		}
-		// The bot refuses a longer rubric as malformed (smoke 5): never start a run with one.
+		// The bot refuses a longer rubric as malformed: never start a run with one.
 		if n := utf8.RuneCountInString(r.Rubric); n > assist.MaxGradeRubric {
 			return nil, fmt.Errorf("%s: %s: the rubric has %d characters, the grader takes at most %d", r.source, r.ID, n, assist.MaxGradeRubric)
 		}

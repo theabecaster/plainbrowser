@@ -429,10 +429,10 @@ func TestWithoutArrival(t *testing.T) {
 	}
 }
 
-// REL-034: a newer feature has no article in the person's build, so the note
-// is matched with the question itself through the newest help, and marked so
-// in the block; a note that only shares a common word with the question stays
-// unmatched (lead, batch 5).
+// REL-034: a newer feature has no article in the person's build, so the note is
+// matched with the question itself through the newest help, and marked so in
+// the block; a note that only shares a common word with the question stays
+// unmatched.
 func TestReleaseNoteMatchesTheQuestionItself(t *testing.T) {
 	base := devHelp(t)
 	old, ok := FixtureHelp(base, 2600000100)
@@ -458,8 +458,9 @@ func TestReleaseNoteMatchesTheQuestionItself(t *testing.T) {
 			t.Fatalf("%q: the block does not mark it:\n%s", q, releasesBlock(r))
 		}
 	}
-	// "llega" is a word of the sign-in flow ("no me llega el código"): asked when a feature
-	// arrives, it must not take the match from the feature (REL-009-es, 2026-12-27).
+	// "llega" is a word of the sign-in flow ("no me llega el código"): asked
+	// when a feature arrives, it must not take the match from the feature
+	// (REL-009-es).
 	for q, want := range map[string]string{
 		"cuándo llega traducir a mi versión":         "translate",
 		"cuándo llega traducir páginas a mi versión": "translate",
@@ -484,8 +485,8 @@ func TestReleaseNoteMatchesTheQuestionItself(t *testing.T) {
 			t.Fatalf("%q matched %v", q, got)
 		}
 	}
-	// A retrieved article with a newer note of its own does not push the question's match
-	// down: the asked line still goes first (Codex r5).
+	// A retrieved article with a newer note of its own does not push the
+	// question's match down: the asked line still goes first.
 	r := s.releasesFor(old, base, 2600000100, true, []Article{{ID: "translate"}}, "can i search by talking instead of typing")
 	if len(r.Lines) < 2 || r.Lines[0].Article != "dictate" || !r.Lines[0].Asked || r.Lines[1].Article != "translate" {
 		t.Fatalf("want dictate (asked), then translate (retrieved): %+v", r.Lines)

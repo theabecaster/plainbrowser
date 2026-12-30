@@ -10,7 +10,7 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
-// Device details on request (team.go, onDevice; docs/research/team-assistant-next.md §2).
+// Device details on request (team.go, onDevice).
 
 func TestParseDevice(t *testing.T) {
 	id := proto.NewV4().String()
@@ -82,8 +82,8 @@ func deviceAskCan(t *testing.T, fx *teamFixture, p *testPerson, text, can string
 	return id
 }
 
-// A build before 2026-12-15 says "device": its Share also sent the kind of device, which is in
-// neither the card nor the policy, so it is never asked (Codex r40).
+// A build that says "device" also sends the kind of device in its Share, which
+// is in neither the card nor the policy, so it is never asked.
 func TestAnOlderCardIsNeverAsked(t *testing.T) {
 	fx, ans, _ := deviceFixture(t)
 	p := fx.fs.person()

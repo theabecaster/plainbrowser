@@ -170,7 +170,7 @@ func (t *Team) report(num int64) (Report, error) {
 	return r, err
 }
 
-// ---- Suggested groups (§9.3) ----
+// ---- Suggested groups ----
 
 var stopWords = map[string]bool{}
 
@@ -380,7 +380,7 @@ func (t *Team) groups() ([]reportGroup, error) {
 	return out, rows.Err()
 }
 
-// ---- Abe's replies and "fixed" lines (§9.4) ----
+// ---- Abe's replies and "fixed" lines ----
 
 // reply queues Abe's words to the person who filed report num, as
 // `by: owner`, kind reply, with an optional place.
@@ -532,7 +532,7 @@ func (t *Team) closeReport(num, fixedIn int64, version string) (closed []int64, 
 	return closed, fixed, tx.Commit()
 }
 
-// ---- Deletion and retention (§9.5) ----
+// ---- Deletion and retention ----
 
 // errForget: the assistant could not forget the account; nothing was
 // deleted, and the purge runs again.

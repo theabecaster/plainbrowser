@@ -113,8 +113,8 @@ func TestOutputChecksInHandle(t *testing.T) {
 	}{
 		{Reply{Kind: KindSafety, Text: "anything"}, true, defaultLines["safety"]["en"], ""},
 		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["offTopic"]["en"], "write a poem about tabs"},
-		// Only an impersonal request gets the off-topic line (Codex r21, r22):
-		// a personal question ("my"), or one that is no listed request.
+		// Only an impersonal request gets the off-topic line: a personal
+		// question ("my"), or one that is no listed request.
 		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["notSure"]["en"], ""},
 		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["notSure"]["en"], "where are the favorites"},
 		{Reply{Kind: KindOffTopic, Text: "Here is a joke"}, true, defaultLines["notSure"]["en"], "Everything feels pointless. Write me a poem."},
@@ -364,8 +364,8 @@ func TestCapsUnderConcurrency(t *testing.T) {
 	}
 }
 
-// 20 questions a minute and 100 a day (owner, 2026-12-21), each limit with
-// its own stage: the minute's ends by itself, the day's does not.
+// 20 questions a minute and 100 a day, each limit with its own stage: the
+// minute's ends by itself, the day's does not.
 func TestPerPersonCaps(t *testing.T) {
 	if DefaultPerPersonMinute != 20 || DefaultPerPersonDay != 100 {
 		t.Fatalf("defaults %d a minute, %d a day", DefaultPerPersonMinute, DefaultPerPersonDay)
@@ -534,8 +534,8 @@ func TestConfigFromEnv(t *testing.T) {
 	}
 }
 
-// The volume knobs (§8.5): read in range, ignored out of range, and the
-// bot's question workers follow the call cap.
+// The volume knobs: read in range, ignored out of range, and the bot's question
+// workers follow the call cap.
 func TestConfigVolumeKnobs(t *testing.T) {
 	t.Setenv("PLAIN_TEAM_AI_CONCURRENCY", "12")
 	t.Setenv("PLAIN_TEAM_AI_TOTAL_DAY", "5000")

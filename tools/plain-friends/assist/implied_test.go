@@ -6,10 +6,9 @@ import (
 	"testing"
 )
 
-// A provider "auto" question passes only under the account's own current
-// yes (team-ai-consent, 2026-12-20): ImplyConsent never writes one. A yes
-// implied in the AI-only days (card 2) still counts (owner: people who
-// already talked to it are allowed), and a no or an off stops it.
+// A provider "auto" question passes only under the account's own current yes:
+// ImplyConsent never writes one. A yes implied under card 2 still counts, and a
+// no or an off stops it.
 func TestImplyConsentNeedsARealYes(t *testing.T) {
 	c := newClock()
 	s := newService(t, &fakeAnswerer{}, c, nil)

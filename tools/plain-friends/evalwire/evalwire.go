@@ -30,7 +30,7 @@ const (
 const (
 	DevName    = "plain_team_eval"
 	Handle     = "team_eval_runner"
-	TeamHandle = "plain.team" // Plain Team's handle (design §7.4)
+	TeamHandle = "plain.team" // Plain Team's handle
 )
 
 // AccountNames is an account file's dev sign-in name and handle: the

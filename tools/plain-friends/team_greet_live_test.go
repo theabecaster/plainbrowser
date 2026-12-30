@@ -1,24 +1,21 @@
 package main
 
-// What a new person sees from Plain Team, against the real dev server and
-// its deployed bot (owner, 2026-12-16: "all users should have plain team as
-// a thread on messages"):
+// What a new person sees from Plain Team, against the real dev server and its
+// deployed bot:
 //
 //	PLAIN_TEAM_GREET_LIVE=https://<dev server> PLAIN_DEV_AUTH_SECRET=… go test -run TestTeamGreetLive -v
 //
-// Three new accounts, each a dev sign-in with a handle, as the app makes
-// them:
+// Three new accounts, each a dev sign-in with a handle, as the app makes them:
 //
 //   - open: publishes its keys (opens Messages) and reads its queue at once;
-//   - closed: publishes its keys, then reads nothing for 90 s (the app
-//     closed), then reads;
-//   - later: signs up (Passport) but publishes no keys for 60 s (Messages
-//     never opened): nothing may come; then it opens Messages.
+//   - closed: publishes its keys, then reads nothing for 90 s (the app closed),
+//     then reads;
+//   - later: signs up (Passport) but publishes no keys for 60 s (Messages never
+//     opened): nothing may come; then it opens Messages.
 //
 // Each must end with the Plain Team chat in its list: a DM that is not a
-// request (no friend request to accept, no search), holding the welcome, a
-// plain text message every build shows. Each account is deleted at the end
-// (a dev account deletes without a second step).
+// request, holding the welcome, a plain text message every build shows. Each
+// account is deleted at the end (a dev account deletes without a second step).
 
 import (
 	"context"

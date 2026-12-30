@@ -75,7 +75,6 @@ func TestARenamesNewerStepsStillGo(t *testing.T) {
 		{"a place only the newer version has", checkMoved, "en", "In Plain 0.8, it's called Read Aloud, in the page tools."},
 		{"Spanish: that place, with the newer name right", checkMoved, "es", "Se llama Read Aloud, en Page Tools; en Plain 0.9 se llama Listen to Page."},
 		{"the newer place of Reopen Closed Tab", check, "en", "In your version it's called Undo Close Tab: touch and hold Tabs, then tap it."},
-		// Codex's counterexamples.
 		{"the new name again, as theirs", check, "en", "Read Aloud is called Listen to Page in Plain 0.9; in yours it's also Listen to Page."},
 		{"Spanish: the new name again, as theirs", check, "es", "Read Aloud se llama Listen to Page en Plain 0.9; en la tuya también se llama Listen to Page."},
 		{"the new name's steps after it", check, "en", "Read Aloud is called Listen to Page in Plain 0.9; open More and select the option Listen to Page."},

@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// Round 2, finding 5: a revocation or deletion during the call stops the
-// answer, cancels the call, and keeps nothing; dispatch re-checks consent.
+// A revocation or deletion during the call stops the answer, cancels the call,
+// and keeps nothing; dispatch re-checks consent.
 func TestRevocationDuringCall(t *testing.T) {
 	ctx := context.Background()
 	for _, how := range []string{"off", "older off", "deleted"} {

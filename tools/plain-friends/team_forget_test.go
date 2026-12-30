@@ -11,8 +11,7 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
-// The person deletes the Plain Team chat (team_forget; owner, 2026-12-10,
-// "Delete my copy too").
+// The person deletes the Plain Team chat (team_forget).
 
 const forgetBody = `{"t":"team_forget","v":1}`
 

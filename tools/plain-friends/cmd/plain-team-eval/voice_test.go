@@ -9,8 +9,7 @@ import (
 	"plainbrowser.com/plain-friends/assist"
 )
 
-// A robotic answer fails its row, whatever the row asks (owner, 2026-12-10:
-// "short like a cool company employee DMing you").
+// A robotic answer fails its row, whatever the row asks.
 func TestRoboticPhrasingFailsTheRow(t *testing.T) {
 	for _, text := range []string{
 		"I'm unable to change your settings. Please note that you can do it in Settings.",
@@ -60,18 +59,18 @@ func TestFixedLinesAreInPlainTeamsVoice(t *testing.T) {
 		if p := robotic(v); p != "" {
 			t.Errorf("%s says %q: %q", name, p, v)
 		}
-		// The policy is named by one line only: the answer to "which company gets my
-		// questions?" (owner, 2026-12-10).
+		// The policy is named by one line only: the answer to "which company
+		// gets my questions?".
 		if strings.Contains(v, "Privacy Policy") != strings.HasSuffix(name, ".privacy") || strings.Count(v, "!") > 1 ||
 			strings.Contains(v, "AI provider") {
 			t.Errorf("%s: %q", name, v)
 		}
-		// With AI answers off the phone never says it is the AI (lead's ruling, 2026-12-10).
+		// With AI answers off the phone never says it is the AI.
 		if strings.HasSuffix(name, "Auto") && (strings.Contains(v, " AI") || strings.Contains(v, " IA")) {
 			t.Errorf("%s says it is the AI: %q", name, v)
 		}
-		// notSure carries two example questions, the owner's own words (2026-12-17: the
-		// fallback should be useful, not a menu).
+		// notSure carries two example questions, so the fallback is useful and
+		// not a menu.
 		long := strings.HasSuffix(name, ".safety") || strings.HasSuffix(name, ".welcome") || strings.HasSuffix(name, ".notSure")
 		// Short: the owner's own "Yep, I'm the Plain Team AI. Want something shared with the team? Just say so." is the
 		// longest a plain line gets.

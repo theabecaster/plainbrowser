@@ -42,10 +42,12 @@ public enum SuggestionPolicy {
     private static let longNumber = 9
 
     /// A word with something before its `@` (`ana@`, `user:pass@host`; a bare `@name` is a search), or a long number,
-    /// typed with or without spaces and hyphens.
+    /// whatever spaces, hyphens, round brackets and dots between two digits it is written with.
     private static func hasPersonalText(_ text: String) -> Bool {
         var digits = 0
         var isInWord = false
+        var endsInDigit = false
+        var endsInDot = false
         for scalar in text.unicodeScalars {
             if scalar == "@", isInWord { return true }
             let properties = scalar.properties
@@ -53,9 +55,15 @@ public enum SuggestionPolicy {
             if properties.numericType == .decimal {
                 digits += 1
                 if digits == longNumber { return true }
-            } else if isInWord, properties.generalCategory != .dashPunctuation {
-                digits = 0
+                endsInDigit = true
+                endsInDot = false
+                continue
             }
+            let isDot = scalar == "." && endsInDigit
+            let keepsRun = isDot || !isInWord || scalar == "(" || scalar == ")" || properties.generalCategory == .dashPunctuation
+            if endsInDot || !keepsRun { digits = 0 }
+            endsInDigit = false
+            endsInDot = isDot
         }
         return false
     }

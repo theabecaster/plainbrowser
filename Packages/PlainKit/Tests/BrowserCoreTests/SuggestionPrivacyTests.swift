@@ -39,6 +39,7 @@ import Testing
         // Card and phone numbers.
         "123456789", "4242424242424242", "4242 4242 4242 4242", "4242-4242-4242-4242", "4242 - 4242 4", "555-123-4567",
         "+1 555 123 4567", "card 4242 4242 4242 4242 visa", "555\u{2011}123\u{2011}4567", "4242\u{A0}4242\u{A0}4242",
+        "(555) 123-4567", "+1 (555) 123-4567", "call (555)123-4567", "555.123.4567", "call 555.123.4567", "+1 555.123.4567 ana",
         "call 5551234567", "٤٢٤٢٤٢٤٢٤",
     ])
     func personalTextStaysLocal(text: String) {
@@ -48,7 +49,8 @@ import Testing
     @Test(arguments: [
         "@name", "who is @name", "@", "a @ b", "@ana @ben", "2026-12-30", "events 2026-12-30", "1939-1945", "war 1939 - 1945",
         "12345678", "iphone 17 vs iphone 16", "1984 book 1949 author", "10 20 30 40", "12345 a 67890", "windows 11 24h2",
-        "2026-12-30 weather 2026-12-31",
+        "2026-12-30 weather 2026-12-31", "iphone 17 (2026)", "python 3.14.2", "3.14159", "ios 27.2.1 (24B8117)",
+        "born 12345. 67890", "from 1234...56789",
     ])
     func handlesDatesAndShortNumbersGoToTheEngine(text: String) {
         #expect(SuggestionPolicy.allowsRemote(text), "\(text)")
@@ -57,7 +59,8 @@ import Testing
     /// Everything typed up to `sent` may go out; from the next character on, nothing does.
     @Test(arguments: [
         ("ana@example.com", "ana"), ("mail ana@example.com", "mail ana"), ("user:pass@host", "user:pass"),
-        ("4242 4242 4242 4242", "4242 4242 "), ("555-123-4567", "555-123-45"), ("4242424242424242", "42424242"),
+        ("4242 4242 4242 4242", "4242 4242 "), ("555-123-4567", "555-123-45"), ("(555) 123-4567", "(555) 123-45"),
+        ("call 555.123.4567", "call 555.123.45"), ("4242424242424242", "42424242"),
     ])
     func typedOneCharacterAtATime(text: String, sent: String) {
         for end in 1...text.count {

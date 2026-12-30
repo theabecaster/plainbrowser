@@ -3,8 +3,8 @@ import BrowserCore
 import Foundation
 import Reader
 
-/// A stand-in model for tests (`-PlainTestSummaries`): it writes a fixed summary word by word at
-/// a steady pace, citing the sources it was given.
+/// For tests (`-PlainTestSummaries`): a fixed summary, word by word at a steady pace, citing the
+/// sources it was given.
 @MainActor public final class ScriptedSummaryModel: SummaryModel {
     public var answer: AIAvailability
     public var contextTokens: Int
@@ -12,10 +12,9 @@ import Reader
     public var pace: Duration
     /// Thrown after the first point, when set.
     public var failure: SummaryModelError?
-    /// `failure` comes before any words instead (a prompt over the room, a refusal up front).
+    /// As for a prompt over the room or a refusal up front.
     public var failsBeforeWriting = false
-    /// Only the first this many writes fail; the ones after write the summary (a busy model
-    /// that frees up, for the retry).
+    /// Writes after this many succeed (a busy model that frees up, for the retry).
     public var failingWrites = Int.max
     /// The first this many writes send nothing and never end (a model that is stuck).
     public var stuckWrites = 0
@@ -120,9 +119,8 @@ private extension Array where Element: Hashable {
     }
 }
 
-/// Results and pages without a network, for tests: a results page with six results (one an ad,
-/// one a video site), pages that read after a short delay, one page too slow for the budget and
-/// one with no text, so every source state shows.
+/// For tests: six results (one an ad, one a video site), one page too slow for the budget and one
+/// with no text, so every source state shows.
 @MainActor public final class ScriptedBrowsing: ResultsReading, PageReading {
     public var resultsDelay: Duration
     public var pageDelay: Duration

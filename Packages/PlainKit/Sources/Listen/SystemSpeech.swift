@@ -2,9 +2,8 @@ import AVFAudio
 import BrowserCore
 import Foundation
 
-/// The system's voice (`AVSpeechSynthesizer`). Made on the first Listen, never before. Sentences
-/// go to it two at a time, so the next one is already queued when one ends (no gap between
-/// sentences) and a skip or a pause throws away at most one.
+/// Made on the first Listen, never before. Sentences go to the synthesizer two at a time, so there
+/// is no gap between them and a skip or a pause throws away at most one.
 @MainActor final class SystemSpeech: NSObject, ListenSpeaking, AVSpeechSynthesizerDelegate {
     var onEvent: ((ListenSpeechEvent) -> Void)?
 
@@ -14,8 +13,8 @@ import Foundation
     private var next = 0
     private var rate: Float = AVSpeechUtteranceDefaultSpeechRate
     private var voice: AVSpeechSynthesisVoice?
-    /// Utterances given to the synthesizer and not yet finished, with their sentence. Kept (not
-    /// their addresses), so a late report about one thrown away can never match a new one.
+    /// Kept as objects (not their addresses), so a late report about one thrown away can never
+    /// match a new one.
     private var queued: [(utterance: AVSpeechUtterance, index: Int)] = []
     private static let window = 2
 
@@ -86,8 +85,7 @@ import Foundation
     }
 }
 
-/// Lists the system's voices off the main thread (the first call loads them) and picks one by
-/// `ListenVoicePick`.
+/// Off the main thread: the first call loads the system's voices.
 enum SystemVoices {
     @concurrent static func pick(language: String?) async -> String? {
         guard let language else { return nil }

@@ -1,7 +1,5 @@
 import Foundation
 
-/// Builds the reader page for an article from the bundled template (`reader.html`).
-///
 /// There are no reader settings: text size follows Dynamic Type and colors follow light and dark
 /// mode, both in `reader.css`. The page loads from the `plain-reader:` scheme
 /// (`ReaderSchemeHandler`), so the template and stylesheet never touch the network.
@@ -9,22 +7,19 @@ public struct ReaderRenderer: Sendable {
     /// The scheme the reader page and its stylesheet are served from.
     public static let scheme = "plain-reader"
 
-    /// The page's content security policy: no scripts, no frames, styles only from the reader
-    /// scheme (with the paper tile under the page). Article images and video may still load from
-    /// the web.
+    /// No scripts, no frames, styles only from the reader scheme. Article images and video may
+    /// still load from the web.
     static let contentSecurityPolicy =
         "default-src 'none'; style-src \(scheme):; img-src \(scheme): https: http: data:; media-src https: http:; "
         + "base-uri 'none'; form-action 'none'"
 
     public init() {}
 
-    /// The root class that flattens the paper while Reduce Transparency is on. WebKit has no
-    /// `prefers-reduced-transparency`, so the reader sets it from the system setting.
+    /// Flattens the paper. WebKit has no `prefers-reduced-transparency`, so the reader sets this
+    /// root class from the system setting.
     static let reduceTransparencyClass = "reduce-transparency"
 
-    /// The full reader page for `article`. Reads the template on first use and builds the page off
-    /// the main thread. `reduceTransparency` is the system setting, read by the caller on the main
-    /// thread.
+    /// `reduceTransparency` is the system setting, read by the caller on the main thread.
     @concurrent public func page(for article: ReaderArticle, reduceTransparency: Bool = false) async throws -> String {
         try await ReaderResources.template().render(Self.values(for: article, reduceTransparency: reduceTransparency))
     }
@@ -34,14 +29,12 @@ public struct ReaderRenderer: Sendable {
         Data(try await page(for: article, reduceTransparency: reduceTransparency).utf8)
     }
 
-    /// Whether `url` is a reader page or its stylesheet. The reader web view's navigation
-    /// delegate allows only these in the reader view and opens every other link in the tab.
+    /// The reader view allows only these and opens every other link in the tab.
     public static func isReaderURL(_ url: URL?) -> Bool {
         url?.scheme == scheme
     }
 
-    /// The template slots for `article`. Text values are escaped; `content` is Readability's
-    /// cleaned HTML and goes in as is.
+    /// Text values are escaped; `content` is Readability's cleaned HTML and goes in as is.
     static func values(for article: ReaderArticle, reduceTransparency: Bool = false) -> [String: String] {
         let site = clean(article.siteName) ?? article.url?.host().map(Self.displayHost)
         var byline = clean(article.byline)
@@ -103,8 +96,8 @@ public struct ReaderRenderer: Sendable {
     }
 }
 
-/// A page template with `{{name}}` slots, parsed once. Rendering fills every slot in one pass, so
-/// a value that happens to contain `{{…}}` is never filled again.
+/// Rendering fills every `{{name}}` slot in one pass, so a value that happens to contain `{{…}}` is
+/// never filled again.
 struct ReaderTemplate: Sendable {
     private enum Part: Sendable {
         case text(String)

@@ -4,12 +4,10 @@ import os
 import PerfSignposts
 
 /// Listen to Page (docs/decisions.md, "Listen to Page"): one voice for the whole app, reading one
-/// page at a time. The voice, the audio session and the lock screen are made on the first Listen
-/// and never before, so a launch pays nothing.
+/// page at a time. Its parts are made on the first Listen, so a launch pays nothing.
 ///
-/// `ListenRules` decides; this type runs its commands and turns the voice's, the session's and
-/// the lock screen's reports into its events. Every change posts `didChange` (each window's
-/// chrome follows it).
+/// `ListenRules` decides; this type runs its commands and turns the parts' reports into its events.
+/// Every change posts `didChange`.
 @MainActor public final class ListenPlayer {
     public static let didChange = Notification.Name("PlainListenDidChange")
 
@@ -64,8 +62,8 @@ import PerfSignposts
         var nowPlaying: any ListenNowPlaying
         /// The voice for a language (`SystemVoices.pick`).
         var pickVoice: @Sendable (String?) async -> String?
-        /// A new voice after the system's media services were reset (the old synthesizer is
-        /// dead); nil keeps the one there is.
+        /// After the system's media services were reset the old synthesizer is dead; nil keeps the
+        /// one there is.
         var remakeSpeech: (@MainActor () -> any ListenSpeaking)? = nil
     }
 
@@ -83,8 +81,7 @@ import PerfSignposts
     private var startInterval: OSSignpostIntervalState?
     /// The audio session's calls, one after another in the order they were made.
     private var sessionChain: Task<Bool, Never>?
-    /// Bumped by every speak and silence: a speak waiting for the session is dropped when a
-    /// newer one (or a silence) came meanwhile.
+    /// A speak waiting for the session is dropped when a newer one (or a silence) came meanwhile.
     private var speakGeneration = 0
     private var observers: [any NSObjectProtocol] = []
     /// Where each page was left, newest last (regular pages only, this launch only).
@@ -107,8 +104,8 @@ import PerfSignposts
         self.init(makeParts: Self.systemParts, defaults: TestIsolation.defaults)
     }
 
-    /// Where a page's sound (`PageAudio.began`) is heard and Listen's own is posted: `.default` in
-    /// the app, a test's own center, so a test's page sound never pauses another test's player.
+    /// Where a page's sound (`PageAudio.began`) is heard and Listen's own is posted. A test has its
+    /// own center, so its page sound never pauses another test's player.
     private let notices: NotificationCenter
 
     init(makeParts: @escaping @MainActor () -> Parts, defaults: UserDefaults, notices: NotificationCenter = .default) {
@@ -118,8 +115,8 @@ import PerfSignposts
         rules = ListenRules(speed: defaults.object(forKey: Self.speedKey) as? Double ?? FixedChoices.listenDefaultSpeed)
     }
 
-    /// The system's voice, session and lock screen; in a UI test or capture
-    /// (`TestIsolation`, `-PlainTestListen`), a silent voice that keeps the real timing.
+    /// In a UI test or capture (`TestIsolation`, `-PlainTestListen`), a silent voice that keeps the
+    /// real timing.
     private static func systemParts() -> Parts {
         let arguments = ProcessInfo.processInfo.arguments
         if TestIsolation.mode(for: arguments) != .off || arguments.contains("-PlainTestListen") {
@@ -134,9 +131,8 @@ import PerfSignposts
 
     // MARK: Starting and stopping
 
-    /// Reads `page` aloud: `read` gets its text (on the main thread; its heavy work off it), then
-    /// the text is cut into sentences and the voice is picked off the main thread. A page read
-    /// before in this launch goes on where it was left. Another page being read stops first.
+    /// `read` runs on the main thread, its heavy work off it. A page read before in this launch
+    /// goes on where it was left. Another page being read stops first.
     public func start(_ page: Page, pageLanguage: String?, read: @escaping @MainActor () async -> Text?) {
         let parts = connect()
         if rules.isActive, let old = self.page {
@@ -345,8 +341,8 @@ import PerfSignposts
         if !rules.isActive { finished("failed") }
     }
 
-    /// The media services restarted: every audio object made before is dead. The next sentence
-    /// goes to a new synthesizer; what was reading ends, and plays again only when the user asks.
+    /// The media services restarted: every audio object made before is dead. What was reading ends,
+    /// and plays again only when the user asks.
     private func remakeSpeech() {
         guard var parts, let make = parts.remakeSpeech else { return }
         parts.speech.onEvent = nil
@@ -366,8 +362,6 @@ import PerfSignposts
         }
     }
 
-    /// Ended by itself (the last sentence, a failure): the signpost, and nothing kept of the page
-    /// on screen.
     private func finished(_ reason: String) {
         Signposts.signposter.emitEvent(Signposts.listenEnd, "\(reason, privacy: .public)")
     }
@@ -394,14 +388,14 @@ import PerfSignposts
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 
-    /// A page read to its end starts from the top next time. A private page never had a place,
-    /// and must not take a regular one at the same address with it.
+    /// A page read to its end starts from the top next time. A private page never had a place, and
+    /// must not take a regular one at the same address with it.
     private func forgetPlace(of page: Page?) {
         guard let page, !page.isPrivate, let url = page.url else { return }
         places.removeAll { $0.url == url }
     }
 
-    /// Keeps where `page` is (regular pages, the newest `FixedChoices.listenRememberedPages`).
+    /// Regular pages only, the newest `FixedChoices.listenRememberedPages`.
     private func remember(_ page: Page) {
         guard !page.isPrivate, let url = page.url, let script = rules.script,
               script.sentences.indices.contains(rules.index) else { return }

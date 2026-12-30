@@ -16,8 +16,8 @@ extension FixedChoices {
     public static let messagesReportChosenMax = 10
     /// At most 5 people named per report: the server refuses more.
     public static let messagesReportAccountsMax = 5
-    /// Context: up to 20 messages around each chosen one, 10 before and 10 after, so the owner
-    /// reads it as it was said (plan §10).
+    /// Context: up to 20 messages around each chosen one, 10 before and 10 after, so it
+    /// is read as it was said.
     public static let messagesReportContextEachSide = 10
     /// At most 40 context messages per report (50 items in all with the chosen ones).
     public static let messagesReportContextMax = 40

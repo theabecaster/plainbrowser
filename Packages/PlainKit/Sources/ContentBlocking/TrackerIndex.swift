@@ -3,26 +3,24 @@ import Foundation
 import os
 import PerfSignposts
 
-/// Which failed loads Plain's own rule lists blocked for certain: the Privacy Report's counting
-/// (docs/decisions.md, "Privacy Report").
+/// Which failed loads Plain's own rule lists blocked for certain (docs/decisions.md, "Privacy
+/// Report"). WebKit reports nothing about what a content rule list blocked, so a page script
+/// reports the loads that failed (`UserScripts.blockedLoads`), and this index, built from the same
+/// lists, says which of them a rule blocked.
 ///
-/// WebKit reports nothing about what a content rule list blocked (the notify action is private
-/// API). So a page script reports the subresource loads that failed (`UserScripts.blockedLoads`),
-/// and this index, built from the same lists (`tools/blocklists`, `plain-tracker-index`), says
-/// which of them a rule blocked. It is built to undercount, never to inflate:
+/// It is built to undercount, never to inflate:
 /// - Only rules anchored at a host (`||host…`) whose trigger has no other condition than
 ///   third-party loads and resource types are known.
-/// - A third-party rule counts only when the two hosts can't share a registrable domain under any
-///   public suffix list (their last two labels differ).
+/// - A third-party rule counts only when the two hosts' last two labels differ, so they can't share
+///   a registrable domain.
 /// - A resource-type rule counts only when the page told the load's type.
-/// - No count where an exception (`ignore-previous-rules`) could unblock the load: its url-filter
-///   matches and its `if-domain` and `unless-domain` allow the page; its load and resource-type
-///   conditions are taken as met.
+/// - No count where an exception (`ignore-previous-rules`) could unblock the load; its load and
+///   resource-type conditions are taken as met.
 /// - No count for an address with a port, user info or a trailing dot, or for an `http:` load on an
 ///   `https:` page (mixed content WebKit may refuse by itself).
 ///
-/// The caller also counts only while every bundled blocking list is attached to the page's web
-/// view (`ContentBlocker.countingToken(for:)`).
+/// The caller also counts only while every blocking list is attached
+/// (`ContentBlocker.countingToken(for:)`).
 public final class TrackerIndex: Sendable {
     /// Exceptions from `tracker-exceptions.json`.
     struct Exception: Decodable, Sendable {
@@ -58,7 +56,7 @@ public final class TrackerIndex: Sendable {
         }
     }
 
-    /// Prepared exception metadata; its regex is compiled on first use (unless `matchesAll`).
+    /// The regex is compiled on first use (unless `matchesAll`).
     private struct PreparedException: Sendable {
         let id: Int
         let filter: String
@@ -89,7 +87,7 @@ public final class TrackerIndex: Sendable {
     private let exceptionsByHost: [String: [PreparedException]]
     /// Generic exceptions with no `ifDomain` restriction.
     private let genericExceptions: [PreparedException]
-    /// Generic exceptions indexed by wildcard `ifDomain` (`*domain`, matching `domain` and subdomains).
+    /// By wildcard `ifDomain` (`*domain`, matching `domain` and subdomains).
     private let genericByWildcardPageDomain: [String: [PreparedException]]
     /// Generic exceptions indexed by exact `ifDomain` (`domain`, matching only `domain`).
     private let genericByExactPageDomain: [String: [PreparedException]]
@@ -167,8 +165,7 @@ public final class TrackerIndex: Sendable {
         )
     }
 
-    /// The tracker a rule blocked `load` by, for a page at `pageHost`, or nil when Plain can't
-    /// say for certain that one did.
+    /// Nil when Plain can't say for certain that a rule blocked `load`.
     public func tracker(for load: BlockedLoad, pageHost: String, pageIsSecure: Bool) -> BlockedTracker? {
         guard let host = Self.host(of: load.url, pageIsSecure: pageIsSecure) else { return nil }
         // "example.com." is example.com's page: its exceptions apply (none missed by the dot).
@@ -400,9 +397,8 @@ public final class TrackerIndex: Sendable {
         return result
     }
 
-    /// True only when `a` and `b` can't have the same registrable domain under any public suffix
-    /// list: a registrable domain has at least two labels, so hosts that share one share their
-    /// last two labels.
+    /// A registrable domain has at least two labels under any public suffix list, so hosts that
+    /// share one share their last two labels.
     static func isCertainlyThirdParty(_ a: String, _ b: String) -> Bool {
         lastTwoLabels(a) != lastTwoLabels(b)
     }
@@ -428,8 +424,7 @@ public final class TrackerIndex: Sendable {
     }
 }
 
-/// Matches pages' failed loads off the main thread, loading the index on first use (never at
-/// launch). The app's `TrackerJudging`.
+/// Off the main thread, loading the index on first use (never at launch).
 public actor TrackerJudge: TrackerJudging {
     private var index: TrackerIndex?
     private var failed = false

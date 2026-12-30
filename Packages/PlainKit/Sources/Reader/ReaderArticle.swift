@@ -7,8 +7,8 @@ public struct ReaderArticle: Sendable, Equatable, Codable {
     public var byline: String?
     /// The publication's name, if the page names one.
     public var siteName: String?
-    /// The article body as cleaned HTML. Readability has removed scripts and made links and image
-    /// sources absolute. Show it only in the reader web view, where page JavaScript is off.
+    /// Readability has removed scripts and made links and image sources absolute. Show it only in
+    /// the reader web view, where page JavaScript is off.
     public var contentHTML: String
     /// In characters.
     public var textLength: Int
@@ -18,8 +18,8 @@ public struct ReaderArticle: Sendable, Equatable, Codable {
     public var dir: String?
     /// A short summary: the page's description, or the first paragraph.
     public var excerpt: String?
-    /// The section label some sites put over the title ("Biz & IT —"), taken out of the body so it
-    /// doesn't read as a heading.
+    /// The label some sites put over the title ("Biz & IT —"), taken out of the body so it doesn't
+    /// read as a heading.
     public var eyebrow: String?
     /// The one-sentence summary under the title (a "deck" or "dek"), taken out of the body.
     public var dek: String?

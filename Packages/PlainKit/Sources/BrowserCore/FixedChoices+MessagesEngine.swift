@@ -131,10 +131,10 @@ extension FixedChoices {
     /// long side at low quality fits with room to spare and blurs well.
     public static let messagesCardThumbPixels = 32
 
-    /// A code's `n` is live this long from issue (share-profile §5.1): long enough to hold a phone
+    /// A code's `n` is live this long from issue: long enough to hold a phone
     /// out and be scanned, short enough that a photo of the code is useless later.
     public static let messagesCodeLife: TimeInterval = 600
-    /// Live codes kept at once; a fifth drops the oldest (share-profile §5.1).
+    /// Live codes kept at once; a fifth drops the oldest.
     public static let messagesCodesMax = 4
 }
 
@@ -242,7 +242,7 @@ extension FixedChoices {
     /// stream, so its size costs time and the disk its copy takes, not memory.
     public static let messagesVideoSourceMaxBytes: Int64 = 4 << 30
     /// Videos up to this size load by themselves on arrival; larger ones on a tap, with their size
-    /// shown (plan §8, storage S12.3). Photos always load by themselves.
+    /// shown. Photos always load by themselves.
     public static let messagesAutoLoadVideoBytes = 25 << 20
     /// How often the app looks whether what was being sent when it left the screen has gone, to
     /// give iOS its background time back.
@@ -251,7 +251,7 @@ extension FixedChoices {
     /// cellular, no hotspot, no Low Data Mode): the newest ones only, so a chat with years of
     /// videos never fills the phone because it was opened once. Older ones load on a tap.
     public static let messagesOpenChatVideos = 3
-    /// Downloads at once (storage S12.3).
+    /// Downloads at once.
     public static let messagesMaxDownloads = 3
     /// An upload or download that fails for the network tries again on this ladder (seconds)
     /// and on each reconnect; an upload past its last step marks the message Not Delivered.

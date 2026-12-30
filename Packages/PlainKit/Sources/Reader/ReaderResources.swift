@@ -3,22 +3,18 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// The files the reader bundles: Readability's scripts, the page template and its stylesheet, plus
-/// the paper tiles under the page, made from the app's own `PaperTexture`.
-///
 /// Each file is read from the bundle once, on first use, never on the main thread.
 enum ReaderResources {
     enum Failure: Error {
         case missing(String)
     }
 
-    /// `Readability-readerable.js` alone (about 4 KB): the only part that runs on every page.
+    /// About 4 KB: the only part that runs on every page.
     @concurrent static func readerableScript() async throws -> String {
         try readerable.get()
     }
 
-    /// `Readability-readerable.js` followed by `Readability.js`, which define `isProbablyReaderable`
-    /// and `Readability`. Injected only when the user opens reader mode.
+    /// Injected only when the user opens reader mode.
     @concurrent static func readabilityScript() async throws -> String {
         try readability.get()
     }
@@ -32,14 +28,14 @@ enum ReaderResources {
         try css.get()
     }
 
-    /// The paper tile for `sheet` as a PNG (256 px square), for the page's background. Made on
-    /// each request rather than kept: WebKit caches the decoded image itself.
+    /// A PNG, 256 px square. Made on each request rather than kept: WebKit caches the decoded image
+    /// itself.
     @concurrent static func paperTile(_ sheet: PaperTexture.Sheet) async throws -> Data {
         try png(sheet)
     }
 
-    // Static lets are initialized lazily and exactly once, on the first caller's thread, which is
-    // always one of the `@concurrent` accessors above.
+    // Static lets are initialized on the first caller's thread, which is always one of the
+    // `@concurrent` accessors above.
 
     private static let readerable: Result<String, any Error> = Result {
         try text("Readability-readerable", "js")

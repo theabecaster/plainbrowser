@@ -1,9 +1,8 @@
 import BrowserCore
 import Foundation
 
-/// The words the model gets. Instructions are fixed per kind and never hold page text: they
-/// outrank the prompt, and untrusted content (web pages) belongs only in the prompt. The pages are
-/// fenced and labeled as material, not orders.
+/// Instructions are fixed per kind and never hold page text: they outrank the prompt, and untrusted
+/// content (web pages) belongs only in the prompt, fenced and labeled as material, not orders.
 public nonisolated enum SummaryPrompt {
     public static func instructions(_ kind: SummaryKind) -> String {
         let common = """
@@ -31,8 +30,8 @@ public nonisolated enum SummaryPrompt {
         }
     }
 
-    /// The answer's layout, read back by `SummaryText`. A model that won't summarize writes Plain's
-    /// decline mark, which reads the same in every language.
+    /// Read back by `SummaryText`. A model that won't summarize writes Plain's decline mark, which
+    /// reads the same in every language.
     static let layout = """
         Layout: 1 to \(FixedChoices.summaryMaxSections) sections. Each section is a line starting \
         with "## " and a heading of 2 to 5 words, then 1 to \(FixedChoices.summaryMaxPoints) \
@@ -40,7 +39,6 @@ public nonisolated enum SummaryPrompt {
         reply with only \(FixedChoices.summaryDeclineMark) and nothing else.
         """
 
-    /// The prompt: the search (or the page's title) and then each source, numbered and fenced.
     public static func prompt(_ request: SummaryRequest) -> String {
         var parts: [String] = []
         switch request.subject {
@@ -62,8 +60,7 @@ public nonisolated enum SummaryPrompt {
         return parts.joined(separator: "\n\n")
     }
 
-    /// The same instructions and the prompt's opening, for `prewarm(promptPrefix:)`: everything
-    /// known before the sources arrive.
+    /// Everything known before the sources arrive, for `prewarm(promptPrefix:)`.
     public static func prefix(_ subject: SummarySubject) -> String {
         switch subject {
         case .search(let query): "Search: \(query)\n\nSources:"

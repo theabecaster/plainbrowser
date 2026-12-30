@@ -3,9 +3,8 @@ import Foundation
 import PerfSignposts
 import Storage
 
-/// Reads the files the person picked (Safari's export zip, bookmark HTML, history JSON) into
-/// `ImportContents`, off the caller's actor. Files are recognized by their content: Safari's
-/// names are localized. Passwords and payment cards in an export are skipped, never kept.
+/// Files are recognized by their content: Safari's names are localized. Passwords and payment cards
+/// in an export are skipped, never kept.
 public nonisolated enum ImportReader {
     /// - Parameter now: history older than a year from it is left out.
     @concurrent
@@ -35,8 +34,7 @@ public nonisolated enum ImportReader {
         return contents
     }
 
-    /// One file's contents; nil when it isn't a kind Plain reads. `budget`: bytes still allowed
-    /// to inflate from zips.
+    /// Nil when it isn't a kind Plain reads. `budget`: bytes still allowed to inflate from zips.
     static func read(_ data: Data, name: String, now: Date, budget: inout Int) throws -> ImportContents? {
         if ZipReader.isZip(data) {
             let zip = try ImportFailure.mapping { try ZipReader(data) }
@@ -80,9 +78,8 @@ public nonisolated enum ImportReader {
         return nil
     }
 
-    /// Favorites and the reading list from a bookmark file: the toolbar's links first, then the
-    /// rest in the file's order (Plain's favorites have no folders); Safari's Reading List folder
-    /// goes to the reading list. Reading list pages with no date keep the file's order.
+    /// The toolbar's links first, then the rest in the file's order (Plain's favorites have no
+    /// folders); Safari's Reading List folder goes to the reading list.
     static func contents(of file: NetscapeBookmarks, now: Date) -> ImportContents {
         var toolbar: [ImportedFavorite] = []
         var others: [ImportedFavorite] = []

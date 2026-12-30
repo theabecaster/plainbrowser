@@ -8,36 +8,22 @@ import WebKit
 /// Ad, tracker and cookie-banner blocking. Always on; the page menu turns it off per site.
 ///
 /// Three kinds of list (`RuleListManifest.Kind`): the blocking lists follow Content Blocking's
-/// per-site switch; the cookie lists (the EasyList Cookie List) follow Cookie Banner Blocking's,
-/// which the caller passes to `apply`; the pages list (block rules for pages only, `$document`)
-/// follows Content Blocking too, but stays off on a site where the user chose Open Anyway
-/// (`openPageAnyway`). Private tabs layer their own choices over the regular ones, in memory,
-/// for the private session only.
+/// per-site switch; the cookie lists follow Cookie Banner Blocking's, which the caller passes to
+/// `apply`; the pages list (`$document` rules) follows Content Blocking too, but stays off on a
+/// site where the user chose Open Anyway. Private tabs layer their own choices over the regular
+/// ones, in memory, for the private session only.
 ///
-/// Lifecycle:
-/// 1. Create one `ContentBlocker` at launch. `init` does no work.
-/// 2. After the first frame, call `prepare()`. It looks each bundled list up in the
-///    `WKContentRuleListStore` by `<name>-f<format>-<hash>`, compiles only the missing ones, then
-///    removes old versions. Each list is attached as soon as it is ready.
-///    - **No gap on update:** while new lists compile, the previous `blocklist-*` lists of the same
-///      format (`RuleListManifest.formatVersion`) stay attached as stand-ins, each as the kind its
-///      name says (`RuleListManifest.Kind(inferredFrom:)`). They are detached in one step when the
-///      compiles end, because an update can move rules between lists. If a compile failed, that
-///      list stays off until the next launch tries again, and the old lists wait in the store.
-///    - **Format change:** a list of an older format never stands in (it could block what a fix
-///      opened, and its kind is unknown), so until the priority list compiles only the lists the
-///      change left alone (`RuleListManifest.keptIdentifiers`) are attached.
-///    - **Most valuable first:** `FixedChoices.priorityBlocklist` compiles first, then
-///      `FixedChoices.cosmeticBlocklist`, then the rest in manifest order.
-/// 3. Call `apply(to:forMainFrameURL:isPrivate:cookieBannersOff:)` for a web view's
-///    `WKUserContentController` before its first real navigation and again in `decidePolicyFor
-///    navigationAction` for each main-frame navigation. Lists that finish compiling later are
-///    attached to every controller already registered.
+/// Create one at launch (`init` does no work), call `prepare()` after the first frame, and `apply`
+/// before a web view's first real navigation and for each main-frame navigation.
+/// - **No gap on update:** while new lists compile, the previous lists of the same format stay
+///   attached as stand-ins. They go in one step when the compiles end, because an update can move
+///   rules between lists. A list that failed to compile stays off until the next launch.
+/// - **Format change:** a list of an older format never stands in: it could block what a fix
+///   opened, and its kind is unknown.
 ///
 /// Per-site off works by detaching, not by an allow-list rule list: WebKit applies
-/// `ignore-previous-rules` only to rules in the same compiled list. Detaching needs each web view
-/// to have its own `WKUserContentController`; on a shared one it would turn blocking off for
-/// every tab.
+/// `ignore-previous-rules` only to rules in the same compiled list. So each web view needs its own
+/// `WKUserContentController`; on a shared one it would turn blocking off for every tab.
 @MainActor
 public final class ContentBlocker {
     /// What `prepare()` did, for logs and tests.
@@ -61,18 +47,16 @@ public final class ContentBlocker {
         public internal(set) var duration: Duration = .zero
     }
 
-    /// Awaited right before each compile once a restored page may load (`prepare()`), so the
-    /// main-thread part of a compile (WebKit parses the JSON there) runs when the app is quiet: no
-    /// launch animation and no recent touch (`MainThreadQuiet`). Compiles a waiting page needs go at
-    /// once. Nil compiles them back to back (tests).
+    /// Awaited right before each compile once a restored page may load, so the main-thread part
+    /// (WebKit parses the JSON there) runs when the app is quiet (`MainThreadQuiet`). Compiles a
+    /// waiting page needs go at once. Nil compiles them back to back (tests).
     public var compileGate: (@MainActor () async -> Void)?
 
-    /// The compiled lists, in manifest order. Empty until `prepare()` has found or compiled them.
+    /// In manifest order. Empty until `prepare()` has found or compiled them.
     public private(set) var ruleLists: [WKContentRuleList] = []
     /// True once `prepare()` has finished.
     public private(set) var isReady = false
-    /// The Privacy Report's judge of pages' failed loads, over the index built from these lists.
-    /// It loads the index the first time a page reports, never at launch.
+    /// For the Privacy Report. It loads its index the first time a page reports, never at launch.
     public let trackerJudge: (any TrackerJudging)? = TrackerJudge()
 
     private let store: WKContentRuleListStore
@@ -86,19 +70,17 @@ public final class ContentBlocker {
     /// Each list's kind, by identifier: the manifest's, or a stand-in's from its name.
     private var listKinds: [String: RuleListManifest.Kind] = [:]
     private var allowListLoaded = false
-    /// Sites where the user chose Open Anyway (`openPageAnyway`), as `SiteKey` entries; saved.
+    /// Where the user chose Open Anyway, as `SiteKey` entries; saved.
     private var openedSites: Set<String> = []
-    /// Private tabs' Open Anyway choices over `openedSites`, kept applied. Memory only, gone with
-    /// the private session.
+    /// Private tabs' choices over `openedSites`. Memory only, gone with the private session.
     private var privateOpened = SiteOverlay()
     private var openedSaveTask: Task<Void, Never>?
     /// Allow-list edits made before the stored list finished loading, replayed on top of it.
     private var editsBeforeLoad: [(inout Set<String>) -> Void] = []
-    /// Open Anyway edits made before the stored set loaded, replayed on top of it the same way.
+    /// Edits made before the stored set loaded, replayed on top of it.
     private var openedEditsBeforeLoad: [(inout Set<String>) -> Void] = []
-    /// The stored choices' reads at launch, one per set, so one failure never holds the other back.
-    /// A failed read leaves its set unread (blocking stays on where a stored choice would turn it
-    /// off) and goes again until it works (`LaunchRead`).
+    /// One read per set, so one failure never holds the other back. A failed read leaves its set
+    /// unread (blocking stays on) and goes again until it works (`LaunchRead`).
     private let allowListRead: LaunchRead
     private let openedRead: LaunchRead
     /// The stored Open Anyway set is in (`openedEditsBeforeLoad` replayed on it).
@@ -107,8 +89,7 @@ public final class ContentBlocker {
     private var allowListTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
 
-    /// The controllers this blocker manages and what it attached to each. Weak keys: a controller
-    /// that goes away drops out on its own.
+    /// Weak keys: a controller that goes away drops out on its own.
     private let controllers = NSMapTable<WKUserContentController, ControllerState>.weakToStrongObjects()
 
     private final class ControllerState {
@@ -125,11 +106,8 @@ public final class ContentBlocker {
     /// The identifiers of the bundled blocking lists, once the manifest is read.
     private var blockingIdentifiers: Set<String> = []
 
-    /// - Parameters:
-    ///   - allowListStore: persists the sites where blocking is off.
-    ///   - store: where compiled lists live. Defaults to `WKContentRuleListStore.default()`.
-    ///   - resourceDirectory: the folder with `manifest.json` and the lists. Defaults to the
-    ///     lists bundled with this module.
+    /// `store` and `resourceDirectory` default to WebKit's own store and the lists bundled with
+    /// this module.
     public init(
         allowListStore: any SiteAllowListStore,
         store: WKContentRuleListStore? = nil,
@@ -145,9 +123,8 @@ public final class ContentBlocker {
 
     // MARK: - Preparing
 
-    /// Loads the allow-list and every bundled list: a store lookup when the list's identifier is
-    /// there, a compile when it is not. Never call it before the first frame. Safe to call more
-    /// than once; later calls wait for the first and return its report.
+    /// Never call it before the first frame. Safe to call more than once; later calls wait for the
+    /// first and return its report.
     @discardableResult
     public func prepare() async -> PrepareReport {
         if let prepareTask { return await prepareTask.value }
@@ -163,8 +140,8 @@ public final class ContentBlocker {
         let start = clock.now
         var report = PrepareReport()
 
-        // The stored choices load beside the manifest and the lookups. Nothing is attached before
-        // they are in, so a site with blocking off never gets the lists for a moment.
+        // Nothing is attached before the stored choices are in, so a site with blocking off never
+        // gets the lists for a moment.
         startAllowListLoad()
 
         guard let directory = resourceDirectory ?? RuleListManifest.bundledDirectory else {
@@ -187,8 +164,7 @@ public final class ContentBlocker {
         blockingIdentifiers = Set(manifest.lists.filter { $0.kind == .blocking }.map(\.identifier))
         let currentIdentifiers = Set(manifest.lists.map(\.identifier))
 
-        // 1. Every list already compiled is attached as soon as its lookup returns. A restored
-        //    page waits for all of them (`firstRulesAttached`).
+        // 1. Every list already compiled is attached as soon as its lookup returns.
         var ready: [String: WKContentRuleList] = [:]
         var missing: [RuleListManifest.List] = []
         for list in ordered {
@@ -206,8 +182,7 @@ public final class ContentBlocker {
         }
         await ensureAllowListLoaded()
 
-        // 2. While anything has to compile, the previous versions of the same format stand in, so
-        //    pages stay blocked during an ordinary update.
+        // 2. While anything has to compile, the previous versions of the same format stand in.
         var standIns: [WKContentRuleList] = []
         if !missing.isEmpty {
             // Only lists of the current format: an older one could block what a fix opened.
@@ -221,8 +196,8 @@ public final class ContentBlocker {
             report.standIns = standIns.compactMap(\.identifier)
         }
         // A restored page may load now when nothing has to compile, when the previous lists stand
-        // in, or once a network list is attached (the priority list, unless it failed); never with
-        // only the cosmetic list or the cookie lists.
+        // in, or once a network list is attached; never with only the cosmetic list or the cookie
+        // lists.
         let protects = { (list: RuleListManifest.List) in
             ready[list.identifier] != nil && list.kind != .cookieBanners && list.name != FixedChoices.cosmeticBlocklist
         }
@@ -230,8 +205,8 @@ public final class ContentBlocker {
             ordered.compactMap { ready[$0.identifier] } + standIns,
             releasingWaiters: missing.isEmpty || !standIns.isEmpty || ordered.contains(where: protects))
 
-        // 3. Compile what is missing, most valuable first, attaching each as it lands: at once until
-        //    a restored page may load, then each when the main thread is quiet (`compileGate`).
+        // 3. Compile what is missing, most valuable first: at once until a restored page may load,
+        //    then each when the main thread is quiet (`compileGate`).
         var compileFailed = false
         for list in missing {
             let listStart = clock.now
@@ -250,7 +225,7 @@ public final class ContentBlocker {
                 releasingWaiters: ordered.contains(where: protects))
         }
 
-        // 4. Swap: the stand-ins go, after a failed compile too (they stay in the store for the next
+        // 4. The stand-ins go, after a failed compile too (they stay in the store for the next
         //    launch's retry).
         publish(ordered.compactMap { ready[$0.identifier] })
         report = finish(report, start: start)
@@ -260,8 +235,7 @@ public final class ContentBlocker {
         return report
     }
 
-    /// `lists` in compile order: the priority list, the cosmetic list, then the rest in manifest
-    /// order (`FixedChoices.priorityBlocklist`, `cosmeticBlocklist`).
+    /// The priority list, the cosmetic list, then the rest in manifest order.
     nonisolated static func compileOrder(_ lists: [RuleListManifest.List]) -> [RuleListManifest.List] {
         func rank(_ list: RuleListManifest.List) -> Int {
             switch list.name {
@@ -273,8 +247,8 @@ public final class ContentBlocker {
         return lists.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     }
 
-    /// Makes `lists` the attached set for every managed controller. With `releasingWaiters`, a
-    /// load waiting in `firstRulesAttached()` goes on, once any list is attached.
+    /// With `releasingWaiters`, a load waiting in `firstRulesAttached()` goes on, once any list is
+    /// attached.
     private func publish(_ lists: [WKContentRuleList], releasingWaiters: Bool = false) {
         ruleLists = lists
         syncAllControllers()
@@ -285,10 +259,9 @@ public final class ContentBlocker {
     private var firstRulesWaiters: [CheckedContinuation<Void, Never>] = []
     private var hasPublishedRules = false
 
-    /// Returns once the first lists are attached (on a warm launch, every list; during an update,
-    /// the previous lists standing in; after a format change, the priority list once compiled), or
-    /// once `prepare()` has finished without any. Starts `prepare()` if it has not run. For loads
-    /// that must not go out unblocked, such as a tab restored at launch.
+    /// For loads that must not go out unblocked, such as a tab restored at launch. Returns once the
+    /// first lists are attached, or once `prepare()` has finished without any. Starts `prepare()`
+    /// if it has not run.
     public func firstRulesAttached() async {
         if hasPublishedRules || isReady { return }
         if prepareTask == nil { Task { await prepare() } }
@@ -316,10 +289,9 @@ public final class ContentBlocker {
     // A lookup miss throws (WKError.contentRuleListStoreLookUpFailed), as does a list compiled by
     // an older WebKit (contentRuleListStoreVersionMismatch). Both mean: compile it.
     //
-    // WebKit parses the JSON on the calling (main) thread inside the compile call, then compiles
-    // on its own queue. Moving the call to another Swift task would not change that;
-    // `compileGate` picks when. With `gated`, the gate is awaited after the read, right before
-    // that call, so nothing can start between the gate's check and the parse.
+    // WebKit parses the JSON on the main thread inside the compile call, whatever Swift task calls
+    // it; `compileGate` picks when. The gate is awaited after the read, right before that call, so
+    // nothing can start between the gate's check and the parse.
     private func compile(_ list: RuleListManifest.List, in directory: URL, gated: Bool) async throws -> WKContentRuleList {
         let json = try await RuleListManifest.readJSON(of: list, in: directory)
         if gated, let compileGate { await compileGate() }
@@ -334,8 +306,8 @@ public final class ContentBlocker {
         return compiled
     }
 
-    /// Removes store entries for bundled lists that the manifest no longer names: old hashes and
-    /// lists that are no longer produced. Entries other code added (other prefixes) are left alone.
+    /// Old hashes and lists that are no longer produced. Entries other code added (other prefixes)
+    /// are left alone.
     private func removeStaleLists(keeping current: Set<String>) async -> [String] {
         let stale = await staleIdentifiers(keeping: current)
         var removed: [String] = []
@@ -350,7 +322,6 @@ public final class ContentBlocker {
         return removed
     }
 
-    /// Bundled-list entries in the store that the manifest no longer names, sorted.
     private func staleIdentifiers(keeping current: Set<String>) async -> [String] {
         (await store.availableIdentifiers() ?? []).filter {
             $0.hasPrefix(RuleListManifest.namePrefix) && !current.contains($0)
@@ -359,13 +330,11 @@ public final class ContentBlocker {
 
     // MARK: - Attaching
 
-    /// Attaches the lists to `controller`, or detaches them where they are off for the site of
-    /// `mainFrameURL`: the blocking lists where Content Blocking is off (the private session's
-    /// choice in a private tab), the cookie lists where `cookieBannersOff`. Call it before a web
-    /// view's first real navigation and for every main-frame navigation (in `decidePolicyFor
-    /// navigationAction`, before allowing it). Cheap and idempotent: only what changed is touched.
+    /// Attaches the lists, or detaches them where they are off for the site of `mainFrameURL`. Call
+    /// it before a web view's first real navigation and in `decidePolicyFor navigationAction` for
+    /// every main-frame navigation. Cheap and idempotent.
     ///
-    /// `controller` must belong to a single web view. See the type's documentation.
+    /// `controller` must belong to a single web view (see the type's documentation).
     public func apply(
         to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool,
         cookieBannersOff: Bool
@@ -381,7 +350,7 @@ public final class ContentBlocker {
         sync(controller, state)
     }
 
-    /// A page with Cookie Banner Blocking on (`UserContentRules`); a regular tab's by default.
+    /// For a page with Cookie Banner Blocking on.
     public func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool = false) {
         apply(to: controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate, cookieBannersOff: false)
     }
@@ -418,10 +387,10 @@ public final class ContentBlocker {
         state.attached = wanted
     }
 
-    /// For the Privacy Report: a token while exactly this version's bundled blocking lists are
-    /// attached to `controller` (all compiled, none off for the page's site, no stand-in), nil
-    /// otherwise. It changes whenever what is attached changes, so a page whose token at commit
-    /// still holds when its failed loads arrive was blocked by these lists for its whole life.
+    /// A token while exactly this version's blocking lists are attached (all compiled, none off for
+    /// the page's site, no stand-in), else nil. It changes whenever what is attached changes, so a
+    /// page whose token at commit still holds when its failed loads arrive was blocked by these
+    /// lists for its whole life.
     public func countingToken(for controller: WKUserContentController) -> Int? {
         guard !blockingIdentifiers.isEmpty, let state = controllers.object(forKey: controller) else { return nil }
         let attachedBlocking = Set(state.attached.compactMap(\.identifier).filter {
@@ -439,8 +408,6 @@ public final class ContentBlocker {
         }
     }
 
-    /// Whether a list of `kind` belongs on a page: blocking on or off for its site, the user chose
-    /// Open Anyway there, Cookie Banner Blocking off there.
     nonisolated static func attaches(
         _ kind: RuleListManifest.Kind, blocking: Bool, pageOpened: Bool, cookieBannersOff: Bool
     ) -> Bool {
@@ -453,22 +420,21 @@ public final class ContentBlocker {
 
     // MARK: - Open Anyway
 
-    /// True when the user chose Open Anyway on this URL's site or a parent of it (`SiteKey`): the
-    /// pages list stays off there. In a private tab, the private session's choices come first.
+    /// On this URL's site or a parent of it. In a private tab, the private session's choices come
+    /// first.
     public func isPageOpenedAnyway(_ url: URL?, isPrivate: Bool = false) -> Bool {
         let sites = isPrivate && privateOpened.isActive ? privateOpened.sites : openedSites
         return SiteKey.host(url?.host(), isIn: sites)
     }
 
-    /// Open Anyway on a page the pages list blocked (WebKit error 104): the pages list stays off
-    /// on the site of `host` from now on, and every other list stays on. Takes effect at once; load
-    /// the page again to see it. From a private tab the choice holds for the private session only.
+    /// For a page the pages list blocked (WebKit error 104): that list stays off on the site of
+    /// `host`, and every other list stays on. Load the page again to see it. From a private tab the
+    /// choice holds for the private session only.
     public func openPageAnyway(host: String, isPrivate: Bool = false) {
         setPageOpened(true, host: host, isPrivate: isPrivate)
     }
 
-    /// Forgets Open Anyway for the site of `host` (Site Settings): the pages list blocks there
-    /// again. Removes an entry for a parent domain that covered `host` too.
+    /// Removes an entry for a parent domain that covered `host` too.
     public func forgetOpenedPage(host: String, isPrivate: Bool = false) {
         setPageOpened(false, host: host, isPrivate: isPrivate)
     }
@@ -514,14 +480,12 @@ public final class ContentBlocker {
 
     // MARK: - Per-site off
 
-    /// False when the user turned blocking off for this URL's site (in a private tab: the
-    /// private session's choice, else the regular one).
+    /// In a private tab: the private session's choice, else the regular one.
     public func isBlockingEnabled(for url: URL?, isPrivate: Bool = false) -> Bool {
         let sites = isPrivate && privateAllowed.isActive ? privateAllowed.sites : allowedSites
         return !SiteKey.host(url?.host(), isIn: sites)
     }
 
-    /// Turns blocking on or off for the site of `host` ("Content Blocking" in the page menu).
     /// Takes effect at once for every managed controller; reload the page to see it. Turning it
     /// back on also removes an entry for a parent domain that covered `host`.
     ///
@@ -558,24 +522,21 @@ public final class ContentBlocker {
         syncAllControllers()
     }
 
-    /// Clear History and Data: every site gets blocking and the cookie lists back, the private
-    /// session's too, on open pages as well. The empty list is saved after any save already
-    /// running, so no earlier save lands over it.
+    /// Clear History and Data: the private session's choices go too, on open pages as well. The
+    /// empty list is saved after any save already running, so no earlier save lands over it.
     public func removeAllSiteChoices() {
         allowedSites = []
         privateAllowed.removeAll()
         openedSites = []
         privateOpened.removeAll()
-        // Empty sets are saved now, read or not, and a read still to come is not taken over them
-        // (each set counts as loaded from here).
+        // Each set counts as loaded from here, so a read still to come is not taken over them.
         editsBeforeLoad = []
         openedEditsBeforeLoad = []
         allowListLoaded = true
         openedLoaded = true
         persistOpenedSites()
         persistAllowList()
-        // The clear took Cookie Banner Blocking's choices too: the cookie lists return to pages
-        // that had them left out, as the blocking lists do.
+        // The clear took Cookie Banner Blocking's choices too, so the cookie lists return as well.
         for case let controller as WKUserContentController in controllers.keyEnumerator().allObjects {
             controllers.object(forKey: controller)?.cookieBannersOff = false
         }
@@ -591,8 +552,8 @@ public final class ContentBlocker {
         }
     }
 
-    /// Waits until every allow-list change so far is saved. For tests and app suspension. Loads
-    /// the stored allow-list first if `prepare()` has not, so edits made before it are saved too.
+    /// For tests and app suspension. Loads the stored allow-list first if `prepare()` has not, so
+    /// edits made before it are saved too.
     public func waitForPendingSaves() async {
         await ensureAllowListLoaded()
         await saveTask?.value
@@ -622,8 +583,8 @@ public final class ContentBlocker {
         await openedRead.finished()
     }
 
-    /// The stored allow-list, with the edits made meanwhile on top. A failed read throws before
-    /// anything is taken, and nothing is saved over the stored list until it is in.
+    /// A failed read throws before anything is taken, and nothing is saved over the stored list
+    /// until it is in.
     private func readAllowedSites() async throws {
         // A clear came first: nothing left to read (and no retry after a failure).
         guard !allowListLoaded else { return }

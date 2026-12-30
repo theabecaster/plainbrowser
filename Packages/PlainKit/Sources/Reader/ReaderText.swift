@@ -3,8 +3,8 @@ import os
 import PerfSignposts
 import WebKit
 
-/// A page's readable text, for a summary: the article Readability finds, or, on a page without
-/// one, the main content's text blocks with navigation, headers, footers and forms left out.
+/// For a summary: the article Readability finds, or, on a page without one, the main content's text
+/// blocks with navigation, headers, footers and forms left out.
 public struct ReaderText: Sendable, Equatable, Codable {
     public var title: String
     public var siteName: String?
@@ -28,10 +28,8 @@ public struct ReaderText: Sendable, Equatable, Codable {
 }
 
 extension ReaderExtractor {
-    /// The readable text of the document `webView` shows, at most `limit` characters, or nil when
-    /// it has none. Runs in the reader's own content world, like `article(in:)`, so it works with
-    /// the page's JavaScript off and page scripts never see it. Readability is injected on first
-    /// use in that document. The JSON is decoded off the main thread.
+    /// Nil when the document has none. Runs in the reader's own content world, so it works with the
+    /// page's JavaScript off and page scripts never see it.
     public static func text(in webView: WKWebView, limit: Int) async throws -> ReaderText? {
         let world = WKContentWorld.world(name: ReaderWorld.contentWorldName)
         var result = try await callText(in: webView, limit: limit, world: world)
@@ -61,12 +59,10 @@ extension ReaderExtractor {
         try JSONDecoder().decode(ReaderText.self, from: Data(json.utf8))
     }
 
-    /// The body of an async function run in the reader world, with `limit` as an argument. It
-    /// returns "missing" before Readability is in this world, "none" for a page with no text, or
-    /// the `ReaderText` as JSON. The text is read in document order, one part per block: each
-    /// text goes to its nearest block (a paragraph, a list item, a heading, or a `div` holding
-    /// prose of its own), so a list item holding paragraphs gives its paragraphs, and prose held
-    /// in `div`s is kept. Script, style and template text is never read.
+    /// Returns "missing" before Readability is in this world, "none" for a page with no text, or
+    /// the `ReaderText` as JSON. The text is read in document order, each text going to its nearest
+    /// block (a paragraph, a list item, a heading, or a `div` holding prose of its own), so a list
+    /// item holding paragraphs gives its paragraphs, and prose held in `div`s is kept.
     private static let textBody = """
         if (typeof Readability !== "function" || typeof isProbablyReaderable !== "function") return "missing";
         const clean = s => s.replace(/[ \\t\\u00a0\\u200b]+/g, " ").replace(/\\s*\\n\\s*/g, "\\n").trim();

@@ -1,9 +1,8 @@
 import BrowserCore
 import Foundation
 
-/// A silent voice for UI tests and captures (`-PlainTestListen`, and every isolated test run):
-/// each sentence "speaks" for a fixed time, so the chrome, the state and the timing are the real
-/// ones. Also the audio session and lock screen that do nothing.
+/// For UI tests and captures (`-PlainTestListen`, and every isolated test run): each sentence
+/// "speaks" for a fixed time, so the chrome, the state and the timing are the real ones.
 @MainActor final class ScriptedSpeech: ListenSpeaking {
     var onEvent: ((ListenSpeechEvent) -> Void)?
     private var task: Task<Void, Never>?

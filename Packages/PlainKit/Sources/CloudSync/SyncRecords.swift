@@ -3,9 +3,9 @@ import CloudKit
 import Foundation
 import Storage
 
-/// Plain's zones in the user's private database (docs/decisions.md, "iCloud sync"): `plain`
-/// holds the profile list and each device's open tabs; each profile has a zone of its own for its
-/// favorites, reading list, saved packages and history, so deleting a profile is one zone delete.
+/// In the user's private database (docs/decisions.md, "iCloud sync"): `plain` holds the profile
+/// list and each device's open tabs; each profile has a zone of its own, so deleting a profile is
+/// one zone delete.
 public enum SyncZone {
     public static let plainName = "plain"
     static let profilePrefix = "profile-"
@@ -22,8 +22,6 @@ public enum SyncZone {
         return UUID(uuidString: String(zone.zoneName.dropFirst(profilePrefix.count)))
     }
 
-    /// The kinds of things `zone` holds: the profile list and devices for `plain`, the rest for a
-    /// profile's zone.
     static func kinds(in zone: CKRecordZone.ID) -> Set<SyncKind> {
         let plainKinds: Set<SyncKind> = [.profile, .device]
         return zone == plain ? plainKinds : Set(SyncKind.allCases).subtracting(plainKinds)
@@ -67,10 +65,9 @@ enum FetchedRecord {
     case device(OtherDevice)
 }
 
-/// Plain values to CloudKit records and back. Everything that names a page or a person (URLs,
-/// titles, profile and device names, visit lists, tabs, package codes, carriers and names) goes
-/// in `encryptedValues`: encrypted on the device, end to end with Advanced Data Protection. Only
-/// dates, positions and kinds are plain fields, like CloudKit's own metadata.
+/// Everything that names a page or a person goes in `encryptedValues`: encrypted on the device, end
+/// to end with Advanced Data Protection. Only dates, positions and kinds are plain fields, like
+/// CloudKit's own metadata.
 enum SyncRecordCodec {
     private static let encoder = JSONEncoder()
     private static let decoder = JSONDecoder()
@@ -88,8 +85,8 @@ enum SyncRecordCodec {
         }
     }
 
-    /// The record for `payload`, over the server's last system fields when there are any (so the
-    /// save carries its change tag).
+    /// Built over the server's last system fields when there are any, so the save carries its
+    /// change tag.
     static func record(
         for payload: SyncPayload, id: CKRecord.ID, type: String, modifiedAt: Date, systemFields: Data?,
         device: SyncDeviceInfo? = nil
@@ -199,8 +196,7 @@ enum SyncRecordCodec {
             }
             let name = (secret["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? unnamed
             let id = record.recordID.recordName
-            // The server's clock first, so a sender whose local clock is off neither ages out
-            // early nor outlives its lifetime.
+            // The server's clock first: a sender's local clock may be off.
             let updatedAt = record.modificationDate ?? record["modifiedAt"] as? Date ?? .distantPast
             return .device(OtherDevice(
                 id: id, name: name, kind: kind, updatedAt: updatedAt, tabs: tabs,

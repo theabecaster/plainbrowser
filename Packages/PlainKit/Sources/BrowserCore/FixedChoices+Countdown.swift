@@ -8,7 +8,7 @@ extension FixedChoices {
     /// The times offered when Send is held or under + › Countdown: game nights are minutes away. No
     /// custom time and no date picker.
     public static let messagesCountdownPresets: [Int] = [300, 600, 1200, 1800, 3600]
-    /// "Now" becomes the quiet record 15 minutes after zero (§4.1), long enough to see who came.
+    /// "Now" becomes the quiet record 15 minutes after zero, long enough to see who came.
     public static let messagesCountdownSettle = 15 * 60
     /// A card's longest life, from its start: a Live Activity's 8 hours (server `countdowns.Life`).
     /// A record with no end of its own (written before ends were kept) is over after this.
@@ -17,7 +17,7 @@ extension FixedChoices {
     public static let messagesCountdownExtendStep = 300
     /// The +5s one countdown takes (server `countdowns.MaxExtensions`).
     public static let messagesCountdownMaxExtensions = 3
-    /// The ring's line, as a share of its side: thin, the bubble's text leads (§4.1).
+    /// The ring's line, as a share of its side: thin, the bubble's text leads.
     public static let messagesCountdownRingLine = 0.14
     /// How many frames a second the ring's fill may ask for: it moves a fraction of a point a
     /// second, so the picture is the same as at the full rate and the screen may rest.

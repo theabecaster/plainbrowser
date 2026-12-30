@@ -2,13 +2,12 @@ import BrowserCore
 import Foundation
 import Storage
 
-/// History files Plain reads: Safari's export (`History.json`, one entry per address with its
-/// visit count) and Google Takeout's Chrome history (`BrowserHistory.json`, one entry per visit).
-/// Both are recognized by their content, never their file name (Safari's names are localized).
+/// Safari's export (`History.json`, one entry per address with its visit count) and Google
+/// Takeout's Chrome history (`BrowserHistory.json`, one entry per visit), recognized by their
+/// content: Safari's file names are localized.
 nonisolated enum HistoryFile {
-    /// Safari's history file: `metadata.data_type == "history"`, a `history` array.
-    /// - Parameter now: pages last seen over a year before it (`FixedChoices.historyMaxAge`) are
-    ///   left out, since maintenance would remove them.
+    /// Pages last seen over a year before `now` (`FixedChoices.historyMaxAge`) are left out, since
+    /// maintenance would remove them.
     static func safari(_ object: [String: Any], now: Date, limit: Int = FixedChoices.importMaxRecords) -> [ImportedPage]? {
         guard let metadata = object["metadata"] as? [String: Any], metadata["data_type"] as? String == "history",
               let entries = object["history"] as? [Any]
@@ -33,8 +32,6 @@ nonisolated enum HistoryFile {
         return newest(Array(pages.values), limit: FixedChoices.historyMaxPlaces)
     }
 
-    /// Google Takeout's Chrome history: a `Browser History` array, one entry per visit, kept as
-    /// visits at their own dates.
     static func takeout(_ object: [String: Any], now: Date, limit: Int = FixedChoices.importMaxRecords) -> [ImportedPage]? {
         guard let entries = object["Browser History"] as? [Any] else { return nil }
         let cutoff = now.addingTimeInterval(-FixedChoices.historyMaxAge)
@@ -64,9 +61,8 @@ nonisolated enum HistoryFile {
 
 /// Addresses Plain imports: web pages only.
 nonisolated enum ImportURL {
-    /// `text` as a web page's URL: `http` or `https` with a host, at most
-    /// `FixedChoices.importMaxURLLength` long. Bookmarklets, `place:`, `chrome://`, `file:` and
-    /// the like are left out.
+    /// `http` or `https` with a host. Bookmarklets, `place:`, `chrome://`, `file:` and the like are
+    /// left out.
     static func page(_ text: String) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.utf8.count <= FixedChoices.importMaxURLLength, let url = URL(string: trimmed),
@@ -93,8 +89,7 @@ nonisolated enum ImportDates {
 }
 
 nonisolated enum ImportText {
-    /// A title as Plain keeps it: tags and entities gone, white space folded, cut to
-    /// `FixedChoices.importMaxTitleLength`; nil when nothing is left.
+    /// Tags and entities gone, white space folded; nil when nothing is left.
     static func title(_ raw: String?) -> String? {
         guard var text = raw else { return nil }
         if text.contains("<") { text = text.replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression) }

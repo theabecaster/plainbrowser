@@ -6,15 +6,15 @@ import Reader
 
 /// Reads a results page's links in a hidden view (`HiddenResultsReader`).
 @MainActor public protocol ResultsReading: AnyObject, Sendable {
-    /// The links on `page`, in page order. Throws `BrowseReadError` or a `URLError` when the page
-    /// can't be read, `CancellationError` when cancelled (the view is torn down either way).
+    /// In page order. Throws `BrowseReadError` or a `URLError` when the page can't be read,
+    /// `CancellationError` when cancelled (the view is torn down either way).
     func links(on page: BrowseForMe.ResultsPage) async throws -> [BrowseForMe.Link]
 }
 
 /// Reads one page's text in a hidden view (`HiddenPageReader`).
 @MainActor public protocol PageReading: AnyObject, Sendable {
-    /// The page's readable text, or nil when it has none. Throws when it can't load; cancelling
-    /// tears its view down at once.
+    /// Nil when the page has none. Throws when it can't load; cancelling tears its view down at
+    /// once.
     func text(of url: URL) async throws -> ReaderText?
 }
 
@@ -50,20 +50,15 @@ public struct SummaryBudgets: Sendable {
     }
 }
 
-/// One summary, from the tap to the last word: Browse for Me (results page, sources in parallel,
-/// then the model) or Summarize Page (the page's text, then the model). Every step reports a new
-/// `SummaryProgress` through `onProgress`, on the main actor. `cancel()` stops everything at once
-/// and tears down every hidden view; nothing is reported after it.
-///
-/// It owns no web view itself: the readers make and release them through the pool.
+/// One summary, from the tap to the last word: Browse for Me or Summarize Page. `cancel()` stops
+/// everything at once and tears down every hidden view; nothing is reported after it. The readers
+/// make and release the web views through the pool.
 @MainActor public final class SummaryRun {
     public enum Input: Sendable {
         case search(String, engine: SearchEngine)
-        /// Summarize Page: `read` gets the page's text (`ReaderExtractor.text`), within
-        /// `FixedChoices.summaryPageReadTimeout`. When the text is too thin to summarize, `settle`
-        /// waits for a page still loading (up to `FixedChoices.summaryLoadWait`) and says whether
-        /// a second read is worth it: true only when it was loading and still shows the same
-        /// page. Both reads and the wait share the one read timeout.
+        /// When the text is too thin to summarize, `settle` waits for a page still loading and says
+        /// whether a second read is worth it: only when it was loading and still shows the same
+        /// page. Both reads and the wait share `FixedChoices.summaryPageReadTimeout`.
         case page(
             title: String, url: URL, read: @MainActor @Sendable () async throws -> ReaderText?,
             settle: (@MainActor @Sendable () async -> Bool)? = nil
@@ -86,9 +81,9 @@ public struct SummaryBudgets: Sendable {
     /// The read texts, by index into `progress.sources`.
     private var texts: [Int: ReaderText] = [:]
 
-    /// `modelIsFree` returns once whatever holds the phone's speech and language models has let go
-    /// (dictation that is still ending). Only the model waits for it, never the search or the
-    /// pages, and the caller keeps the wait short.
+    /// `modelIsFree` returns once dictation that is still ending has let go of the phone's speech
+    /// and language models. Only the model waits for it, never the search or the pages, and the
+    /// caller keeps the wait short.
     public init(
         _ input: Input, model: any SummaryModel, results: (any ResultsReading)? = nil, pages: (any PageReading)? = nil,
         budgets: SummaryBudgets = SummaryBudgets(), modelIsFree: (@MainActor () async -> Void)? = nil,
@@ -132,7 +127,6 @@ public struct SummaryBudgets: Sendable {
         }
     }
 
-    /// Stops the run: hidden views are torn down, the model stops writing, nothing more is reported.
     public func cancel() {
         guard let task else { return }
         task.cancel()
@@ -141,8 +135,8 @@ public struct SummaryBudgets: Sendable {
         endSignposts(.cancelled)
     }
 
-    /// Ends a run that can't go on (Apple Intelligence became unavailable on the way): it stops
-    /// like `cancel()`, then shows `failure`'s one line in place of what was being written.
+    /// For a run that can't go on (Apple Intelligence became unavailable on the way): `failure`'s
+    /// one line takes the place of what was being written.
     public func end(with failure: SummaryFailure) {
         guard task != nil else { return }
         cancel()
@@ -169,8 +163,8 @@ public struct SummaryBudgets: Sendable {
             update { $0.stage = .writing }
             await write(SummaryRequest(subject: progress.subject, sources: read))
         case .page(let title, let url, let read, let settle):
-            // Three endings, each its own line: the read ran out of time (outer nil), it failed
-            // (a script error: a second try can work), or it found too little text (inner nil).
+            // The read ran out of time (outer nil), it failed (a second try can work), or it found
+            // too little text (inner nil).
             let answer: ReaderText??
             do {
                 answer = try await abandoning(after: budgets.pageRead) {
@@ -199,16 +193,14 @@ public struct SummaryBudgets: Sendable {
 
     // MARK: Results
 
-    /// The organic results of the first results page that has any, or nil after reporting why
-    /// none could be found.
+    /// From the first results page that has any; nil after reporting why none could be found.
     private func search(_ query: String, engine: SearchEngine) async -> [BrowseForMe.Result]? {
         guard let results else {
             finish(.failed(.noResults))
             return nil
         }
-        // Why the results pages gave nothing: offline first; then an engine that answered with no
-        // results (the search has none); else none could be read (a challenge, a timeout, a load
-        // error), which searching by hand gets past.
+        // Offline first; then an engine that answered with no results; else none could be read (a
+        // challenge, a timeout, a load error), which searching by hand gets past.
         var offline = false, unreadable = false, answered = false
         for page in BrowseForMe.resultsPages(for: query, engine: engine) {
             update { $0.stage = .searching(engine: page.engineName) }
@@ -237,10 +229,9 @@ public struct SummaryBudgets: Sendable {
 
     // MARK: Sources
 
-    /// Reads up to `FixedChoices.browseSources` results in parallel within the read budget. A
-    /// result that fails early is replaced by the next one while the budget lasts; past it,
-    /// whatever was read is used, or, with nothing read, the first page to arrive within the
-    /// grace period.
+    /// In parallel, within the read budget. A result that fails early is replaced by the next one
+    /// while the budget lasts; with nothing read by its end, the first page to arrive within the
+    /// grace period is used.
     private func read(_ found: [BrowseForMe.Result]) async {
         guard let pages else { return }
         update { progress in
@@ -309,8 +300,8 @@ public struct SummaryBudgets: Sendable {
         }
     }
 
-    /// One source's text, or nil when it can't be read (a failure is a skip, not an error). A
-    /// read that failed because the connection went is noted, for the line if nothing is read.
+    /// A failure is a skip, not an error. One because the connection went is noted, for the line if
+    /// nothing is read.
     private func readOne(_ index: Int, _ url: URL, with pages: any PageReading) async -> (Int, ReaderText?) {
         do {
             return (index, try await pages.text(of: url))
@@ -384,8 +375,8 @@ public struct SummaryBudgets: Sendable {
                 guard let scale = smaller.popFirst(), !Task.isCancelled else {
                     signposter.endInterval(Signposts.summaryWrite, writeState, "too long")
                     guard !Task.isCancelled else { return }
-                    // A page's text is all one source: past the last step it is simply too long.
-                    // A search's room is shared by its sources, so this is a plain failure there.
+                    // A page's text is all one source: past the last step it is simply too long. A
+                    // search's room is shared by its sources, so this is a plain failure there.
                     return finish(.failed(SummaryKind(request.subject) == .page ? .tooLong : .failed))
                 }
                 fitted = await fit(request, condense: condense, scale: scale)
@@ -420,13 +411,12 @@ public struct SummaryBudgets: Sendable {
                 signposter.emitEvent(Signposts.summaryRecovery, "\(reason, privacy: .public)")
             } catch {
                 signposter.endInterval(Signposts.summaryWrite, writeState, "failed")
-                // Only this run's own cancel ends it without a word. A `CancellationError` the
-                // model threw by itself (the run goes on) is a failure like any other: the sheet
-                // must not stay on "writing".
+                // A `CancellationError` the model threw by itself is a failure like any other: the
+                // sheet must not stay on "writing".
                 guard !Task.isCancelled else { return }
                 let failure = Self.failure(for: error)
-                // A summary cut short (the answer's room or the model's time ran out) is still
-                // worth reading when it has a point; one the model declined is not shown at all.
+                // A summary cut short is still worth reading when it has a point; one the model
+                // declined is not shown at all.
                 if failure.keepsWrittenPoints, progress.draft.hasPoints { return finish(.done) }
                 update { $0.draft = SummaryDraft() }
                 return finish(.failed(failure))
@@ -434,17 +424,15 @@ public struct SummaryBudgets: Sendable {
         }
     }
 
-    /// Whether the first words reached the screen (the first-words interval then ends there).
+    /// The first-words interval then ends.
     private var firstWordsShown = false
     /// When the run started, for `FixedChoices.summaryRecoveryWindow`.
     private var startedAt = ContinuousClock.now
     /// The run's one model retry (`retryReason`) is spent.
     private var retried = false
 
-    /// Whether a model that failed with `error` before writing a point gets its one more try:
-    /// only for a failure that can pass (busy, out of time, a model service that stopped or was
-    /// held back), once a run, and early enough in the run. Returns the signpost's reason, or nil
-    /// for no retry.
+    /// Only for a failure that can pass, before a point was written, once a run, and early enough
+    /// in it. Returns the signpost's reason, or nil for no retry.
     private func retryReason(after error: any Error) -> String? {
         guard !retried, !progress.draft.hasPoints, ContinuousClock.now - startedAt < budgets.recoveryWindow else {
             return nil
@@ -471,9 +459,9 @@ public struct SummaryBudgets: Sendable {
         }
     }
 
-    /// The model's drafts, ending as `.timedOut` when it sends nothing for `budgets.modelSilence`: a
-    /// model that is stuck never answers and never fails. The silence is counted in short sleeps,
-    /// so time Plain spends suspended does not count as the model's.
+    /// Ends as `.timedOut` when the model sends nothing for `budgets.modelSilence`: a stuck model
+    /// never answers and never fails. The silence is counted in short sleeps, so time Plain spends
+    /// suspended does not count.
     private func drafts(for request: SummaryRequest) -> AsyncThrowingStream<SummaryDraft, any Error> {
         let source = model.write(request)
         let beats = 12
@@ -511,8 +499,8 @@ public struct SummaryBudgets: Sendable {
         var beats = 0
     }
 
-    /// The request with each source cut to its share of the context: the estimate first, then the
-    /// model's own count, shrinking once if the real prompt is over.
+    /// Each source is cut to its share of the context: the estimate first, then the model's own
+    /// count, shrinking once if the real prompt is over.
     private func fit(_ request: SummaryRequest, condense: Bool, scale: Double) async -> SummaryRequest {
         let contextTokens = model.contextTokens
         let budget = Int(Double(BrowseForMe.sourceCharacters(contextTokens: contextTokens)) * scale)
@@ -538,7 +526,7 @@ public struct SummaryBudgets: Sendable {
     // MARK: Reporting
 
     private func update(_ change: (inout SummaryProgress) -> Void) {
-        // After `cancel()` the run's task sees the cancellation: nothing more reaches the screen.
+        // After `cancel()` nothing more reaches the screen.
         guard !Task.isCancelled else { return }
         change(&progress)
         onProgress(progress)
@@ -568,7 +556,7 @@ public struct SummaryBudgets: Sendable {
         self.signpost = nil
     }
 
-    /// `operation`'s result, or nil when it takes longer than `limit` (it is then cancelled).
+    /// Nil when `operation` takes longer than `limit` (it is then cancelled).
     static func within<Value: Sendable>(
         _ limit: Duration, _ operation: @escaping @Sendable @MainActor () async throws -> Value
     ) async throws -> Value? {

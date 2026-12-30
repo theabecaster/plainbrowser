@@ -7,10 +7,9 @@ import PerfSignposts
 import Storage
 import Synchronization
 
-/// iCloud sync over CKSyncEngine (docs/decisions.md, "iCloud sync"). The engine moves records
-/// between the user's private database and `SyncCoordinator`, which holds every rule. Made once
-/// per app, after launch has settled, and only when the app has its iCloud container. The off
-/// switch is the system's (Settings > Apple Account > iCloud > Plain); Plain has none.
+/// iCloud sync over CKSyncEngine (docs/decisions.md, "iCloud sync"); `SyncCoordinator` holds every
+/// rule. Made once per app, after launch has settled, and only when the app has its iCloud
+/// container. The off switch is the system's (Settings > Apple Account > iCloud > Plain).
 public final class CloudKitSync: Sendable {
     /// The engine's state, kept in the main database.
     static let engineStateKey = "engine"
@@ -21,8 +20,8 @@ public final class CloudKitSync: Sendable {
     private let state = OSAllocatedUnfairLock<Engine?>(initialState: nil)
     private let observer = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
-    /// The container the app is signed for (`PlainCloudContainer` in Info.plist), or nil: in a build
-    /// without the container, and in an isolated test run, which must never sync.
+    /// `PlainCloudContainer` in Info.plist. Nil in a build without the container, and in an
+    /// isolated test run, which must never sync.
     public static func containerIdentifier(bundle: Bundle = .main) -> String? {
         guard !TestIsolation.isActive,
               let identifier = bundle.object(forInfoDictionaryKey: "PlainCloudContainer") as? String,
@@ -31,7 +30,7 @@ public final class CloudKitSync: Sendable {
         return identifier
     }
 
-    /// What iCloud sync sets on the database as part of its opening (`AppServices.openDatabase`).
+    /// Part of opening the database (`AppServices.openDatabase`).
     public static func holdCachedDevices(in main: AppDatabase) {
         main.holdOtherDevices()
         let cachedInstallID = CachedInstallID()
@@ -45,8 +44,7 @@ public final class CloudKitSync: Sendable {
         coordinator = SyncCoordinator(main: main, host: host, device: device, installID: KeychainSyncInstallID.make())
     }
 
-    /// Starts when iCloud is available for Plain, and again whenever the account changes. Returns
-    /// at once.
+    /// Starts when iCloud is available for Plain, and again whenever the account changes.
     public func start() {
         observer.withLock { task in
             guard task == nil else { return }
@@ -59,13 +57,12 @@ public final class CloudKitSync: Sendable {
         Task(priority: .background) { await checkAccount() }
     }
 
-    /// Asks the engine to fetch now (the app came to the foreground): iCloud's pushes can be late.
-    /// Not in Low Power Mode, where the engine's own schedule is enough.
+    /// iCloud's pushes can be late, so the app fetches when it comes to the foreground. Not in Low
+    /// Power Mode, where the engine's own schedule is enough.
     public func fetchSoon() {
         Task(priority: .utility) { [weak self] in
             guard let self else { return }
-            // A start that an outage stopped (the account status or record id unknown) is tried
-            // again on each return.
+            // A start that an outage stopped is tried again on each return.
             guard let engine = state.withLock({ $0 })?.engine else { return await checkAccount() }
             guard await coordinator.isRunning else { return await startCoordinator() }
             guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
@@ -129,8 +126,7 @@ public final class CloudKitSync: Sendable {
     }
 }
 
-/// This phone's kept sync install id, read from the Keychain on demand (off the main thread);
-/// the first non-nil value is cached.
+/// Read from the Keychain on demand (off the main thread); the first non-nil value is cached.
 private final class CachedInstallID: Sendable {
     private let cached = Mutex<String?>(nil)
 
@@ -144,15 +140,13 @@ private final class CachedInstallID: Sendable {
     }
 }
 
-/// What a look at the iCloud account leads to (`CloudKitSync.checkAccount`): at launch, on every
-/// account change and on a return to the app after an outage.
 enum AccountCheck: Equatable {
     /// Signed in and no engine yet: make it and start the coordinator.
     case start
-    /// A confirmed sign-out (or iCloud off for Plain, or restricted): sync stops and lets go of
-    /// what it kept, also on a launch after the user signed out while Plain was not running.
+    /// A confirmed sign-out (or iCloud off for Plain, or restricted), also one made while Plain was
+    /// not running: sync lets go of what it kept.
     case stop
-    /// Nothing changes: the engine is made already, or iCloud could not tell (offline, an outage).
+    /// The engine is made already, or iCloud could not tell (offline, an outage).
     case keep
 
     static func after(_ status: CKAccountStatus, engineMade: Bool) -> AccountCheck {
@@ -164,7 +158,6 @@ enum AccountCheck: Equatable {
     }
 }
 
-/// CKSyncEngine and its delegate: hands events to the coordinator and keeps the engine's state.
 final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
     private let coordinator: SyncCoordinator
     private let main: AppDatabase
@@ -223,9 +216,9 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
         let signposter = Signposts.signposter
         switch event {
         case .stateUpdate(let update):
-            // Events arrive in order and each is awaited, so this is written after the fetched changes
-            // it follows: a crash refetches rather than skips. Not written once a fetched change failed
-            // to store, nor while one waits for the account: the next launch fetches it again.
+            // Events arrive in order, so this is written after the fetched changes it follows: a
+            // crash refetches rather than skips. Not once a fetched change failed to store, nor
+            // while one waits for the account: the next launch fetches it again.
             guard await coordinator.savesEngineState else { return }
             if let data = try? JSONEncoder().encode(update.stateSerialization) {
                 await coordinator.saveEngineState(data, from: self)

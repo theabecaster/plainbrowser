@@ -1,8 +1,7 @@
 import Foundation
 
-/// The name other devices list this one by: its model ("iPhone 17 Pro", "iPad mini"). iOS gives
-/// apps only "iPhone" or "iPad" for the device's own name, so several phones would read the same.
-/// An identifier missing from the table keeps the generic name.
+/// iOS gives apps only "iPhone" or "iPad" for the device's own name, so other devices list this one
+/// by its model. An identifier missing from the table keeps the generic name.
 public enum DeviceModelName {
     /// This device's model name, or `fallback`.
     public static func current(fallback: String) -> String {

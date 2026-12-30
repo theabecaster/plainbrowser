@@ -1,17 +1,17 @@
 import BrowserCore
 import Foundation
 
-/// The Netscape bookmark file every browser exports: nested `<DL>` lists of `<DT><H3>` folders
-/// and `<DT><A HREF>` links. A tolerant scanner, not an HTML parser: the format is loose (unclosed
-/// `<DT>` and `<p>`), and only folders, links and their attributes matter.
+/// The bookmark file every browser exports: nested `<DL>` lists of `<DT><H3>` folders and `<DT><A
+/// HREF>` links. A tolerant scanner, not an HTML parser: the format is loose (unclosed `<DT>` and
+/// `<p>`).
 nonisolated struct NetscapeBookmarks {
     struct Link: Equatable {
         var url: URL
         var title: String?
         /// `ADD_DATE`, when the file has one.
         var added: Date?
-        /// Inside the toolbar folder (`PERSONAL_TOOLBAR_FOLDER`: Chrome's Bookmarks Bar, Safari's
-        /// Favorites, Firefox's Bookmarks Toolbar).
+        /// `PERSONAL_TOOLBAR_FOLDER`: Chrome's Bookmarks Bar, Safari's Favorites, Firefox's
+        /// Bookmarks Toolbar.
         var inToolbar: Bool
         /// Inside Safari's Reading List folder (`com.apple.ReadingList`).
         var inReadingList: Bool
@@ -19,8 +19,6 @@ nonisolated struct NetscapeBookmarks {
 
     var links: [Link] = []
 
-    /// Whether `data` looks like a bookmark file: the doctype, or a `<DL>` list with links in its
-    /// first few KB.
     static func matches(_ data: Data) -> Bool {
         let head = String(decoding: data.prefix(4_096), as: UTF8.self).lowercased()
         return head.contains("netscape-bookmark-file") || (head.contains("<dl") && head.contains("<a "))
@@ -110,11 +108,9 @@ nonisolated struct NetscapeBookmarks {
         return base.distance(to: UnsafeRawPointer(found))
     }
 
-    /// The `>` that ends the tag starting at `start` (after its `<`), skipping a `>` inside a quoted
-    /// attribute value (`TITLE="a > b"`). A quote opens a value only right after `=`, as in
-    /// `forEachAttribute`. A value whose quote does not close before the next `<` (exporters write
-    /// `&lt;` in values) falls back to the first `>`, so one broken tag never takes the next
-    /// bookmark with it.
+    /// Skips a `>` inside a quoted attribute value (`TITLE="a > b"`). A quote opens a value only
+    /// right after `=`. A value whose quote does not close before the next `<` falls back to the
+    /// first `>`, so one broken tag never takes the next bookmark with it.
     private static func tagEnd(_ bytes: UnsafeRawBufferPointer, from start: Int) -> Int? {
         guard let firstClose = find(UInt8(ascii: ">"), in: bytes, from: start) else { return nil }
         var index = start
@@ -257,9 +253,9 @@ nonisolated struct NetscapeBookmarks {
         }
     }
 
-    /// Scans the tag's attributes as bytes, yielding raw ranges so unused attributes (multi-KB
-    /// base64 `ICON` data) are never decoded. A non-ASCII byte outside a quoted value switches to
-    /// the `Character.isWhitespace` scanner from the current attribute on.
+    /// Yields raw byte ranges so unused attributes (multi-KB base64 `ICON` data) are never decoded.
+    /// A non-ASCII byte outside a quoted value switches to the `Character.isWhitespace` scanner
+    /// from the current attribute on.
     private static func forEachAttribute(
         in bytes: UnsafeRawBufferPointer, _ start: Int, _ end: Int,
         _ body: (_ name: TextSlice, _ value: TextSlice) -> Void

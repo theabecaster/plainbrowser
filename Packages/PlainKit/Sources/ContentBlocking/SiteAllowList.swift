@@ -1,31 +1,26 @@
 import Foundation
 
-/// Persists the sites where the user turned blocking off in the page menu.
-///
-/// The store owns persistence only. `ContentBlocker` keeps the set in memory and calls `save`
-/// after every change, one save at a time, in order.
+/// Persistence only: `ContentBlocker` keeps the set in memory and calls `save` after every change,
+/// one save at a time, in order.
 public protocol SiteAllowListStore: Sendable {
     func loadAllowedSites() async throws -> Set<String>
     func saveAllowedSites(_ sites: Set<String>) async throws
-    /// The sites where the user chose Open Anyway on a page the pages list blocked
-    /// (`ContentBlocker.openPageAnyway`): there that list stays off, the others stay on.
+    /// Where the user chose Open Anyway (`ContentBlocker.openPageAnyway`): there the pages list
+    /// stays off, the others stay on.
     func loadOpenedPages() async throws -> Set<String>
     func saveOpenedPages(_ sites: Set<String>) async throws
 }
 
 extension SiteAllowListStore {
-    /// A store that keeps no pages opened anyway (tests, previews).
+    /// For stores that keep none (tests, previews).
     public func loadOpenedPages() async throws -> Set<String> { [] }
     public func saveOpenedPages(_ sites: Set<String>) async throws {}
 }
 
-/// How a page's host maps to an allow-list entry.
-///
-/// A site is a host without a leading `www.`. An entry covers that host and its subdomains, so
-/// turning blocking off on `www.example.com` also covers `example.com` and `m.example.com`, but
-/// turning it off on `m.example.com` does not cover `example.com`.
+/// A site is a host without a leading `www.`. An entry covers that host and its subdomains: turning
+/// blocking off on `www.example.com` also covers `m.example.com`, but not the other way round.
 public enum SiteKey {
-    /// The allow-list key for `host`, or nil when there is no host (for example `about:blank`).
+    /// Nil when there is no host (for example `about:blank`).
     public static func site(forHost host: String?) -> String? {
         guard var host = host?.lowercased(), !host.isEmpty else { return nil }
         if host.hasSuffix(".") { host.removeLast() }
@@ -45,8 +40,7 @@ public enum SiteKey {
 }
 
 extension SiteKey {
-    /// Calls `body` with each entry that covers `site` (`host(_:isIn:)`): `site` itself, then
-    /// each parent domain (`m.example.com`, `example.com`, `com`). One call per label.
+    /// `site` itself, then each parent domain (`m.example.com`, `example.com`, `com`).
     static func forEachEntry(covering site: String, _ body: (String) -> Void) {
         var candidate = Substring(site)
         while true {
@@ -56,19 +50,15 @@ extension SiteKey {
         }
     }
 
-    /// Takes `site` and every entry that covers it out of `sites`: one lookup per label, whatever
-    /// the set's size.
+    /// One lookup per label, whatever the set's size.
     static func removeEntries(covering site: String, from sites: inout Set<String>) {
         forEachEntry(covering: site) { sites.remove($0) }
     }
 }
 
-/// A private session's site choices layered over a regular set of `SiteKey` entries: the
-/// session's latest choice decides each entry it touched, the regular set decides the rest. The
-/// result is kept, and rebuilt only when the regular set changes (`rebase`). Memory only.
-///
-/// Same result as replaying every choice in order over the regular set: a choice touches only its
-/// own entries, so each entry ends as its last choice left it.
+/// A private session's choices layered over the regular set of `SiteKey` entries: its latest choice
+/// decides each entry it touched, the regular set decides the rest. Rebuilt only when the regular
+/// set changes (`rebase`). Memory only.
 struct SiteOverlay {
     /// The entries the session decided: true in the set, false out of it.
     private var choices: [String: Bool] = [:]
@@ -85,7 +75,7 @@ struct SiteOverlay {
         sites.insert(site)
     }
 
-    /// Takes `site` and the entries covering it out of the set. `base` is the regular set now.
+    /// `base` is the regular set now.
     mutating func removeEntries(covering site: String, over base: Set<String>) {
         if choices.isEmpty { sites = base }
         SiteKey.forEachEntry(covering: site) { entry in

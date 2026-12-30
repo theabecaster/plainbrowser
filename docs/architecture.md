@@ -43,30 +43,33 @@ session file and the shared Keychain group, never the app's browsing data.
 | Target | Isolation | Imports | Holds |
 |---|---|---|---|
 | `BrowserCore` | nonisolated (`TabStore` MainActor) | Foundation | `AddressBarInput` (URL vs search rules), `SearchEngine`, `TabStore` (tabs, windows, panes, recently closed, auto-archive) and its value types (`TabModel.swift`), `TabPersistence` seam, `ControlRules`/`GalleryRules` (docs/state-rules.md as plain values: which control shows, dims or hides in each state) |
-| `PlainSQLite` | nonisolated | Foundation, SQLite3 (`Backend/` over the SQLite C API; `PlainSQLiteShim`, a C shim for `sqlite3_db_config`) | `Database`, `DatabaseWriter` (`DatabasePool` for files, `InMemoryDatabase`), `Row`, `StatementArguments`, value conversions, the `StoredRecord` protocol, `Migrator` (`grdb_migrations` format), observation; all `package` access (docs/research/own-sqlite-design.md) |
+| `PlainSQLite` | nonisolated | Foundation, SQLite3 (`Backend/` over the SQLite C API; `PlainSQLiteShim`, a C shim for `sqlite3_db_config`) | `Database`, `DatabaseWriter` (`DatabasePool` for files, `InMemoryDatabase`), `Row`, `StatementArguments`, value conversions, the `StoredRecord` protocol, `Migrator` (`grdb_migrations` format), observation; all `package` access (docs/messages-storage.md, "4. Connections and the one writer") |
 | `Storage` | nonisolated | PlainSQLite | `AppDatabase` (one `DatabaseWriter`, migrations, async reads/writes), `HistoryVisit`, `TabSessionWriter` (the one tab writer), `loadTabSession`, archive reads and search, `TabStateStore` |
 | `WebEngine` | MainActor | WebKit | `WebViewPool` (owns every `WKWebView`: warm-up, tiers, popups, crash recovery), `Tab` (observed page state), `TabWebViewHandler` (navigation/UI delegate), `NavigationRules` (pure policy), `DownloadCoordinator`, `ThumbnailService`, `FaviconService` (site icons: fetched once per site off the main thread, stored per profile, decoded at the size shown; rules in `FaviconRules`), `EngineChoices`, seams in `EngineProtocols`, `PageTranslation` (Translate Page's scripts in their own world, `PageTranslator` seam, `+Translation` on the pool), `PageExport` (print formatter, paginated PDF) |
 | `ContentBlocking` | nonisolated | CryptoKit, WebKit | `ContentBlocker` and `RuleListSource` (content-hash identifiers for compiled lists), `CookieBanners` (DuckDuckGo autoconsent in its own world, per-site off, `SiteCookieBannersStore` seam) |
 | `Reader` | nonisolated; WebKit types MainActor | WebKit, DesignSystem (`PaperTexture` only) | `ReaderExtractor` (Readability in its own content world), `ReaderRenderer` (page template), `ReaderSchemeHandler` (`plain-reader:` scheme), `ReaderArticle` |
 | `Intelligence` | MainActor by default | Reader, WebEngine, BrowserCore, PerfSignposts, FoundationModels | `SummaryRun` (Browse for Me and Summarize Page: results page, sources in parallel within a time budget, fit to the context, stream), `SummaryModel` (`FoundationSummaryModel`: Apple's on-device model, a plain-text answer read by BrowserCore's `SummaryText`; `ScriptedSummaryModel` for tests), `HiddenBrowsing` (results and sources in the pool's hidden views, one non-persistent store per run), `SummaryPrompt` |
 | `ShellUI` | MainActor | UIKit, WebKit, Storage, FeatureUI, TabGalleryUI, WebEngine, ContentBlocking, Reader | `BrowserViewController` (page, URL pill, search sheet, page buttons; the tab on screen in `+Tab`, the engine's questions in `+EngineHost`, the gallery in `+Gallery`, the tabs button, archive and link menu in `+Tabs`, zoom, PDF and downloads in `+PageFeatures`), `TabSwipe` (bar swipe between tabs, swipe up to the gallery), `GalleryTabs` (the gallery's data source over `EngineTabs`), `ShellToast`, `BrowserSession` (pool, `EngineTabs`, `ContentBlocker`, `CookieBanners`, `ReaderExtractor`, the translator, wired once), `PageTranslators` (`AppleTranslator` over the Translation framework; a Debug stand-in for UI tests), `EngineTabs` (engine `Tab`s in step with BrowserCore's `TabStore` by id), Storage adapters for the engine seams (`SiteStores`), `ReaderPresenter`, `PageStateView`, `AddressBarData` seam + `LiveAddressBarData`, `FeatureSheets` (Settings, History, Reading List, favorites editor, Downloads, archive), `PageSheet` (the page sheet: address row, tiles, rows), `+AddressFocus` (what the focused field shows before typing, the copied link, editing the page's address), `ChromeModel` (collapse, pull to refresh, chrome geometry: plain values tested on macOS), the Duo layout: `DuoLayout` (panes, sidebar, chrome lane, folds: plain values tested on macOS), `PanesController` (`UIArrangementViewController` with two `PaneSlot`s), `+Panes` (split, focus, fold resize), `+SideTabs` and `SideTabs` (the sidebar's data source), `+SidePane` and `SidePane` (Reader, Find and History beside the page), `AppStores`/`AppTabs` (what every window shares), `Windows` and `+Windows` (Open in New Window, switching) |
-| `TabGalleryUI` | MainActor | UIKit | `TabGalleryViewController` (app-switcher cascade on compact width, sideways grid pages on regular width, one `UIScrollView` whose cards are placed every frame by position and transform only; swipe up to close, menus), `TabCardView`, `CardMotion` (springs for gaps, new cards and scroll shifts on one update link), `TabGalleryReorder` (drag to reorder, edge auto-scroll), `EmptyTabView` + `MarkView` (the start screen with the spinnable Stem mark; the shell shows it for an empty tab), `TabGalleryDataSource` seam (the shell implements it over `TabStore`) + `TabGalleryDemoData` fake, `TabGalleryTransition` (snapshot animator page <-> card; zooms the cards about the card; `track`/`release` for the swipe up from the bar), `ThumbnailPipeline` (off-main decode), `TabGalleryLayout`: `CascadeCurve`/`TabGalleryMetrics`/`CardSwipe` (plain values tested on macOS; numbers in `docs/research/arc-tab-switcher.md`), side tabs: `SideTabsViewController` + `SideTabCell`, `SideTabsDataSource` seam, `SidebarState`/`SidebarDrag` (plain values), the Above strip: `TabStripViewController` + `TabStripCell` |
+| `TabGalleryUI` | MainActor | UIKit | `TabGalleryViewController` (app-switcher cascade on compact width, sideways grid pages on regular width, one `UIScrollView` whose cards are placed every frame by position and transform only; swipe up to close, menus), `TabCardView`, `CardMotion` (springs for gaps, new cards and scroll shifts on one update link), `TabGalleryReorder` (drag to reorder, edge auto-scroll), `EmptyTabView` + `MarkView` (the start screen with the spinnable Stem mark; the shell shows it for an empty tab), `TabGalleryDataSource` seam (the shell implements it over `TabStore`) + `TabGalleryDemoData` fake, `TabGalleryTransition` (snapshot animator page <-> card; zooms the cards about the card; `track`/`release` for the swipe up from the bar), `ThumbnailPipeline` (off-main decode), `TabGalleryLayout`: `CascadeCurve`/`TabGalleryMetrics`/`CardSwipe` (plain values tested on macOS), side tabs: `SideTabsViewController` + `SideTabCell`, `SideTabsDataSource` seam, `SidebarState`/`SidebarDrag` (plain values), the Above strip: `TabStripViewController` + `TabStripCell` |
 | `FeatureUI` | MainActor | SwiftUI | `SettingsView`, `HistoryView`, `ReadingListView`, `FavoritesEditor`, `AboutView`, `ImportView` and their `@Observable` models; store protocols in `Stores.swift`; the first-run intro (`Intro/`) and the launch splash (`Splash/`: `LaunchSplash`, `SplashArt`, `SplashTimeline`, `SplashRenderer`, plain values tested on macOS; Core Animation and Metal, no SwiftUI) |
 | `DesignSystem` | MainActor | UIKit, SwiftUI | `Palette` (brand + semantic colors), `Spacing`/`Radius`/`Metrics`/`TabPlateEdge`, `Motion` (named springs, Reduce Motion crossfade), `SpringDriver` (frame-by-frame spring at 80–120 Hz), `Haptic` (eight kinds on per-window generators, throttled and recorded; `ThresholdLatch` for both-ways thresholds), `Glass` (the one Liquid Glass helper and its container), `ChromeScrim` (the paper glow under floating glass), `Paper` (the textured Paper background: `apply(to:)`, `PaperBackground`) and `PaperTexture` (the tile, CoreGraphics only) |
 | `PerfSignposts` | nonisolated | os | signpost subsystem, category and names |
-| `Soundtrack` | nonisolated; `Soundtrack` and `SoundtrackRun` MainActor, `SoundtrackPlayer` an actor on its own serial queue | AVFAudio, BrowserCore (`FixedChoices`), PerfSignposts | The intro's music (docs/research/intro-sound.md): `Soundtrack` (begin a run, events, audibility), `SoundtrackRun` (move to a cue, accent, end), `SoundtrackRules` (pure: conditions in, commands out), `SoundtrackGraph` (one engine, a player per stem and four one-shot voices on one clock), `SoundtrackTimeline` and `SoundtrackEvent` (the clock a follower reads), `SoundtrackScore` (score.json beside the clips). A leaf the UI calls; nothing below the UI does |
+| `Soundtrack` | nonisolated; `Soundtrack` and `SoundtrackRun` MainActor, `SoundtrackPlayer` an actor on its own serial queue | AVFAudio, BrowserCore (`FixedChoices`), PerfSignposts | The intro's music (docs/decisions.md, "Intro soundtrack"): `Soundtrack` (begin a run, events, audibility), `SoundtrackRun` (move to a cue, accent, end), `SoundtrackRules` (pure: conditions in, commands out), `SoundtrackGraph` (one engine, a player per stem and four one-shot voices on one clock), `SoundtrackTimeline` and `SoundtrackEvent` (the clock a follower reads), `SoundtrackScore` (score.json beside the clips). A leaf the UI calls; nothing below the UI does |
 | `PlainShared` | nonisolated (`CommandInbox` MainActor) | Foundation, BrowserCore (TestIsolation) | `PlainCommand` (what the system asks for), `PlainLink` (`plainbrowser:` links both ways), `CommandInbox` (App Intents to the scene), `AppGroup`, `SharedFavorite`/`SharedFavoritesFile` (the App Group file), `SearchWidgetContent` |
-| `BrowserImport` | nonisolated | Storage, BrowserCore, PerfSignposts, Compression | Import from another browser (docs/research/import.md): `ImportReader` (files recognized by content: Safari's export zip, bookmark HTML, Safari and Takeout history JSON), `ZipReader` (central directory, raw deflate, ZIP64, CRC, caps), `NetscapeBookmarks`, `HistoryFile`, `ImportContents`/`ImportCollector` (also the system's BrowserKit stream), `BrowserImporter` (writes through Storage's `importFavorites`, `importReadingList`, `importHistory`) |
+| `BrowserImport` | nonisolated | Storage, BrowserCore, PerfSignposts, Compression | Import from another browser (docs/research/notes.md, "Import from another browser"): `ImportReader` (files recognized by content: Safari's export zip, bookmark HTML, Safari and Takeout history JSON), `ZipReader` (central directory, raw deflate, ZIP64, CRC, caps), `NetscapeBookmarks`, `HistoryFile`, `ImportContents`/`ImportCollector` (also the system's BrowserKit stream), `BrowserImporter` (writes through Storage's `importFavorites`, `importReadingList`, `importHistory`) |
 | `SystemSync` | actor | Storage, PlainShared, BrowserCore, CoreSpotlight, WidgetKit | `SystemSync` (follows `AppDatabase.favoritesChanges()`: the App Group file, widget timelines; empties Spotlight once per installed build of what older builds indexed, and on Clear History), `SpotlightClearing` seam + `CoreSpotlightIndex` (clear only: Plain indexes nothing), `WidgetReloading` seam, `SystemActivity` (Handoff activities to commands) |
-| `Nearby` | `NearbySession` MainActor; the Bonjour transport on its own serial queue | Messages, MessagesCore, Network, BrowserCore, PerfSignposts | People Nearby (docs/research/nearby.md): `NearbyTransport` seam + `BonjourNearbyTransport` (Network.framework Bonjour on Wi-Fi and peer-to-peer Wi-Fi, foreground only, presence checks), `NearbyDirectory` seam + `NearbyServerDirectory` (wire §8A over Messages' session), `NearbySession` (token rotation, resolving heard tokens, opening cards), Debug `ScriptedNearbyTransport`/`ScriptedNearbyDirectory`. FeatureUI's `PassportNearby` holds its state and Add Friends shows it (the Passport's drop-down was removed 2026-12-08) |
+| `Nearby` | `NearbySession` MainActor; the Bonjour transport on its own serial queue | Messages, MessagesCore, Network, BrowserCore, PerfSignposts | People Nearby (docs/research/notes.md, "People Nearby"): `NearbyTransport` seam + `BonjourNearbyTransport` (Network.framework Bonjour on Wi-Fi and peer-to-peer Wi-Fi, foreground only, presence checks), `NearbyDirectory` seam + `NearbyServerDirectory` (wire §8A over Messages' session), `NearbySession` (token rotation, resolving heard tokens, opening cards), Debug `ScriptedNearbyTransport`/`ScriptedNearbyDirectory`. FeatureUI's `PassportNearby` holds its state and Add Friends shows it |
 | `CloudSync` | nonisolated | Storage, BrowserCore, PerfSignposts, CloudKit | iCloud sync (docs/decisions.md, "iCloud sync"): `CloudKitSync` (`CKSyncEngine` over the app's databases), `SyncCoordinator`, `SyncRecords` (record mapping, fields encrypted on the device). The app wires it to the shell (`AppSyncHost`) |
 | `MessagesCore` | nonisolated | Foundation, CryptoKit, BrowserCore (TestIsolation) | Messages' protocol core (docs/messages-protocol.md, docs/messages-api.md): keys, canonical bytes, seal and open, device lists, membership, trust and its snapshot, `ResetProofVault`, `AccountLifecycle`, the wire models (`Wire/`), as pure code |
-| `Messages` | nonisolated (UI-facing `MessagesService` MainActor) | MessagesCore, PlainSQLite, BrowserCore, PerfSignposts, PlainShared (the countdown card's attributes and App Group record, 2026-12-13) | Messages' engine (`Engine/`: `MessagesEngine` and its store, outbox, receive, history, groups, trust; `API`, `Transport`), `MessagesService` (the seam FeatureUI and ShellUI read), `CardBuilder` (link cards), `Notifications/` (the notification extension's opening, the Share extension's `ShareSession` and handoff records), `SiteComments/` (the Site Comments client and feed), `AIReportClient` (Report a summary) |
+| `Messages` | nonisolated (UI-facing `MessagesService` MainActor) | MessagesCore, PlainSQLite, BrowserCore, PerfSignposts, PlainShared (the countdown card's attributes and App Group record) | Messages' engine (`Engine/`: `MessagesEngine` and its store, outbox, receive, history, groups, trust; `API`, `Transport`), `MessagesService` (the seam FeatureUI and ShellUI read), `CardBuilder` (link cards), `Notifications/` (the notification extension's opening, the Share extension's `ShareSession` and handoff records), `SiteComments/` (the Site Comments client and feed), `AIReportClient` (Report a summary) |
 | `WidgetUI` | views MainActor | SwiftUI, WidgetKit, PlainShared, DesignSystem | `SearchWidget` (small, medium, Lock Screen), `SearchProvider` (one entry, `.never`), `SearchWidgetView` and its parts (`DawnWindow`, `SearchField`, `FavoriteDisc`) |
 
 `BrowserCore` and `Storage` never import UIKit or WebKit, so `swift test` runs their tests on macOS.
 `swift test` builds every target, so files that import UIKit are wrapped in `#if canImport(UIKit)`
 and compile to nothing on macOS.
+
+Protocols stand only at seams that a test or a swap needs. Nothing is made abstract for a use that does
+not exist yet.
 
 ## Data flow
 
@@ -183,10 +186,9 @@ and compile to nothing on macOS.
   ("Or swipe up from the address bar"), Reopen Closed Tab, Archived Tabs, Close Tab (with a Reopen
   toast). A one-time TipKit tip teaches the long press (`TabsMenuTip`); More carries the same
   items on top.
-- **Empty tabs.** An empty tab is a tab (docs/decisions.md, "An empty tab is a tab",
-  2026-11-29): it stays when left, New Tab always adds one, and the gallery lists it as a card. A
+- **Empty tabs.** An empty tab is a tab (docs/decisions.md, "An empty tab is a tab"): it stays when left, New Tab always adds one, and the gallery lists it as a card. A
   list's last close leaves its fallback tab, which counts as no tab (`TabStore.loneFallback`;
-  "No tabs in either list", 2026-12-07).
+  docs/decisions.md, "No tabs in either list").
 - **Toast.** `ToastView` (DesignSystem; the page's, the switcher's, the Passport's, Site Comments' and
   Messages' are the same view) floats above the pill for a few seconds: Reopen after Close Tab, a
   finished or failed download (Show opens Downloads), a link opened in the background (Show).
@@ -209,9 +211,9 @@ and compile to nothing on macOS.
   changes only once that item is recorded, so a title never renames an earlier visit. History
   reads and deletes first write what the shell has queued (`ShellHistoryStore`). A private tab records nothing (`recordsHistory(for:)`).
 
-### System integration (v0.2)
+### System integration
 
-docs/research/system-integration.md has the API facts and choices.
+docs/research/notes.md, "System integration", has the API facts.
 
 1. **One way in.** Everything the system asks for is a `PlainCommand`: App Intents (Shortcuts,
    Siri, Spotlight action tiles, the controls) send one to `CommandInbox`; widget taps are
@@ -226,8 +228,8 @@ docs/research/system-integration.md has the API facts and choices.
 3. **Favorites leave the app one way.** `SystemSync` follows the favorites table through a
    database observation (`AppDatabase.favoritesChanges`), so no writer calls it. Each change writes
    the App Group file and reloads widget timelines; nothing goes to Spotlight. Operations run one
-   at a time, to the end, in order. The first follow of a launch empties what builds before
-   2026-12-18 put in Spotlight, once per installed build (marker `spotlight-cleared` in the App Group; a
+   at a time, to the end, in order. The first follow of a launch empties what older
+   builds put in Spotlight, once per installed build (marker `spotlight-cleared` in the App Group; a
    failed clear is tried at the next launch). An unchanged list on launch costs one small file
    read. It starts
    `FixedChoices.systemSyncLaunchDelay` after the database opens, at background priority.
@@ -311,7 +313,6 @@ exactly what the app emits.
 | `tab.archive` | interval | shell, around `archiveIdleTabs` (launch, foreground) |
 | `tab.unarchive` / `tab.reopen` / `tab.closeAll` | event | archive restore / Reopen Closed Tab / Close All Tabs |
 | `tab.sessionLoad` / `tab.save` | interval | Storage: launch read / one batched write, off main |
-
 | `linkMenu.build` | interval | WebKit asks for a link menu → menu built (includes the pressed-image lookup) |
 | `linkMenu.action` / `linkMenu.preview` | event / interval | a link menu item chosen / a preview web view made |
 | `page.zoom` / `page.save` | event | zoom changed (message: percent) / Save PDF to Files |
@@ -338,14 +339,14 @@ exactly what the app emits.
 
 1. **Launch:** off main, `database.loadTabSession()` reads windows, open tabs and the recently
    closed stack (not the archive). On main, `TabStore(session:persistence: database.tabSession)`
-   builds the store. Measured on macOS with 100 open + 1,000 archived tabs: read 1.5–1.6 ms off
-   main, store build 0.14 ms on main (budget 5 ms).
+   builds the store. Measured on macOS with 100 open + 1,000 archived tabs: the read takes about 1.5 ms off
+   main and the store build well under 1 ms on main.
 2. **Model:** windows in order; each has regular tabs (pinned first), private tabs, and one or two
    panes, each showing a tab or the start page, with one focused pane. `open`, `select`, `close`,
    `closeAllTabs`, `move`, `setPinned`, `split`/`closePane`/`focusPane`/`swapPanes`,
    `separate`/`swapSplit`/`moveSplit` (a window's `splits`: the pairs of tabs that are side by
    side, on screen or not, kept in step with the panes by one function, `settleSplits`;
-   docs/research/split-tab-entry.md),
+   docs/decisions.md, "A split is one tab entry"),
    `reopenLastClosed`, `restoreArchived`. Rules and their reasons are in `FixedChoices` ("Tabs").
 3. **Engine in step:** `EngineTabs` makes engine `Tab`s on first use (a saved tab through
    `makeSavedTab`, which reads its state file when it first attaches) and follows each one's
@@ -400,8 +401,7 @@ BrowserCore's `SystemAccess.swift`).
    loads and detaches (debounced), on discard and on `willResignActive` (`saveAllTabs()`). At
    launch, decode each file with `TabRestorationState(encoded:)` and pass it to
    `makeTab(id:restoring:)`.
-
-5. **Page features (M4):**
+5. **Page features:**
    - *Link menu:* `TabWebViewHandler` answers `contextMenuConfigurationFor` with
      `WebViewPool.contextMenuConfiguration`. Items come from `LinkMenuRules`; the pressed image
      from a passive `pointerdown` listener in the engine's content world (WebKit's public element
@@ -421,7 +421,26 @@ BrowserCore's `SystemAccess.swift`).
    - *Downloads UI:* FeatureUI's `DownloadsView` and `FilePreviewController` (Quick Look) read
      `DownloadListSource`/`DownloadListItem`, which `DownloadCoordinator`/`Download` match exactly.
 
-### AutoFill (2026-12-07)
+### Engine rules
+
+- **Tab tiers.** Live tabs have a full `WKWebView`: the visible ones, their neighbours and a few recent
+  ones. Kept tabs are detached, and WebKit suspends them. Discarded tabs are `interactionState`,
+  sessionStorage and a thumbnail. A memory warning discards all but the visible tabs. A tab that plays
+  media, is in picture in picture or fullscreen, uses the camera or microphone, or downloads is never
+  discarded.
+- **Thumbnails** are taken once, when a tab leaves the screen, at about twice the card's size.
+- **The bar collapses without a page relayout.** `obscuredContentInsets` change once, at the end of a
+  snap, never per frame, and wait while the page bounces.
+- **WebKit may never answer.** `takeSnapshot`, `fetchData` and `restoreData` have a timeout, and a
+  restore goes on with `interactionState` alone. A restored POST page asks before it sends again.
+- **After a crash** a visible tab reloads, with a guard against a loop. A hidden one counts as discarded.
+- **Content blocking has no gap on an update.** The last compiled lists stay attached until the new ones
+  are ready. `blocklist-01` holds the rules worth most and compiles first.
+- **Reader's check stays small:** only `isProbablyReaderable` runs on each page.
+- **Suggestions.** Nothing that looks like an address or an intranet name goes to the search engine, and
+  nothing at all from a private tab. The top hit is a site until the text reaches a path.
+
+### AutoFill
 
 Addresses and cards for web forms (docs/decisions.md, "AutoFill for addresses and cards"). Each
 layer does one thing:
@@ -446,7 +465,7 @@ Data flow of a fill: focus in the page → script posts field descriptions → c
 → `AutoFillOffer` to the shell → store read (off main) → bar → tap → Keychain ask (cards) →
 `Tab.fill` → `AutoFillPlan` → one `callAsyncJavaScript` into the field's frame.
 
-## Messages engine (phase 1)
+## Messages engine
 
 `Messages` is an engine-layer target (Foundation, ImageIO, CryptoKit through `MessagesCore`; no
 UIKit, no WebKit). The UI talks to one class and never sees the store, the network or a key.
@@ -472,8 +491,7 @@ UIKit, no WebKit). The UI talks to one class and never sees the store, the netwo
 
 ## The post frame
 
-A shared post of Instagram, TikTok or X opens in its tab as Plain's post frame, not as a page
-(`docs/research/messages.md` §4, §6).
+A shared post of Instagram, TikTok or X opens in its tab as Plain's post frame, not as a page.
 
 - **BrowserCore** (`PostFrame/`): `FramedPost` (the post, from Plain's recognizer and the card's
   text), `EmbedHostPage` (the local page around the official embed, one fixed template per
@@ -493,7 +511,7 @@ A shared post of Instagram, TikTok or X opens in its tab as Plain's post frame, 
 ## The post viewer
 
 A post card's tap in a conversation opens its post in a viewer over the chat
-(`docs/research/post-viewing.md`), and "Open as Tab" makes that page a tab without a reload.
+(docs/decisions.md, "The post viewer"), and "Open as Tab" makes that page a tab without a reload.
 
 - **BrowserCore** (`PostViewer/PostViewerRules.swift`, pure): `PostViewerPlacement` (over
   Messages, or the page area beside the side pane), `PostViewerState` (phases, the post shown,
@@ -509,7 +527,7 @@ A post card's tap in a conversation opens its post in a viewer over the chat
   `FixedChoices.postViewerWarmSeconds`, released on a memory warning). `Tab.onVisit` is not set
   on a viewer's page, so History starts at promotion.
 
-## Duo layouts (M3)
+## Duo layouts
 
 - **Layout.** Before every layout pass `updateDuoLayout()` builds a `DuoLayoutInput` from the root
   view (page area inside the safe area, size classes, `reservedRegions` for the fold and the
@@ -552,7 +570,7 @@ A post card's tap in a conversation opens its post in a viewer over the chat
   at their frames out of sight), and `+SidePaneDivider` (`SidePaneDividerController`: the handle,
   the strip's pan, the `SpringDriver` settle, the commits, the menu, VoiceOver, the pointer, keys).
 
-## Tab gallery, bar swipe and private tabs (M2)
+## Tab gallery, bar swipe and private tabs
 
 - **Gallery:** the tabs button (or a swipe up from the expanded bar) adds `TabGalleryViewController`
   as a child over the page, under the chrome and the search sheet. `TabGalleryTransition` zooms a
@@ -562,7 +580,7 @@ A post card's tap in a conversation opens its post in a viewer over the chat
   card's thumbnail into the page, then the gallery leaves and the live page shows. New Tab goes
   straight to the search field. Closing a list's last tab, Close All or the last card rests on
   the fallback's start screen with no field, in both modes (docs/decisions.md, "No tabs in either
-  list", 2026-12-07). `GalleryTabs` is the data source: lists, thumbnails from the pool's
+  list"). `GalleryTabs` is the data source: lists, thumbnails from the pool's
   `ThumbnailService`, actions handed to the browser (`GalleryHost`).
 - **Bar swipe (`TabSwipe`):** a pan on the expanded pill and the glass bar (never the collapsed
   pill). Sideways, the page container moves 1:1; the neighbour is its own web view re-parented

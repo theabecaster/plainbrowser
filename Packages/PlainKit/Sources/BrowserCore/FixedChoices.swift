@@ -107,8 +107,8 @@ public enum FixedChoices {
     /// The dive starts no sooner than this after the process started, so the mark is seen for a
     /// moment on a fast launch and never lingers on a slow one.
     public static let splashMinimumTime: TimeInterval = 0.55
-    /// ...and no sooner than this after the first frame: iOS crossfades from the launch screen to
-    /// it, and a dive begun inside the fade would show both at once.
+    /// The dive starts no sooner than this after the first frame: iOS crossfades from the launch
+    /// screen to it, and a dive begun inside the fade would show both at once.
     public static let splashHandoff: TimeInterval = 0.3
     /// Short: the dive is the way in, not a show.
     public static let splashDive: TimeInterval = 0.66

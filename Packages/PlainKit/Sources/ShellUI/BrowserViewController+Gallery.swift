@@ -202,6 +202,7 @@ extension BrowserViewController: GalleryHost {
             }
             Signposts.signposter.endInterval(Signposts.galleryShowFirstFrame, firstFrameInterval, "none")
             gallery.view.alpha = 0
+            // cosmetic completion: ends a signpost interval only; nothing waits on it.
             Motion.animate(Motion.quick, changes: { gallery.view.alpha = 1 }) {
                 Signposts.signposter.endInterval(Signposts.galleryShow, showInterval)
             }

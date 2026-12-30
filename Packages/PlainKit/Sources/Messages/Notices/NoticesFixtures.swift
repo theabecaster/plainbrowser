@@ -1,13 +1,11 @@
 import Foundation
 
-/// Made-up Notices for a fixtures run (`-PlainNotices <scenario>`) and for captures. Times are
-/// relative to the moment the server is made, so a run's dates stay stable.
+/// Made-up Notices for a fixtures run (`-PlainNotices <scenario>`) and for captures. Times are relative to the moment the server is made.
 public enum NoticesFixtures {
     public static let argument = "-PlainNotices"
 
-    /// The scenario a launch asked for, if any.
     public static var requested: String? {
-        // Debug builds only: Release never reads it (App Store audit A13).
+        // Debug builds only: Release never reads it.
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: argument), index + 1 < arguments.count else { return nil }
@@ -33,7 +31,7 @@ public enum NoticesFixtures {
     static let removedText = "Honestly the best deal I've found on these headphones, link in my profile if anyone wants the code."
     static let hiddenText = "This is the third time this site has run the same story with a new headline."
 
-    /// The scenarios. Unknown names give the full list (`notices`).
+    /// Unknown names give the full list (`notices`).
     public static func server(_ scenario: String, now: Date = Date()) async -> NoticesFixtureServer {
         let server = NoticesFixtureServer(now: { Date() })
         func day(_ n: Double) -> Date { now.addingTimeInterval(-n * 86_400) }
@@ -71,7 +69,6 @@ public enum NoticesFixtures {
         case "empty":
             break
         case "removed":
-            // One removal, unseen, with its toast.
             await server.add(removed, toast: true)
         case "hidden":
             await server.add(hidden)
@@ -117,8 +114,8 @@ public enum NoticesFixtures {
             await server.add(removed, toast: true)
             await server.setDelay(.seconds(2))
         case "removed-held":
-            // The toast's same-open retry: every list read waits until the test releases it (`releaseHeldReads`).
-            // A second unseen removal proves at most one toast shows per open (review 132-5).
+            // Every list read waits until the test releases it (`releaseHeldReads`). A second unseen removal proves at most one toast shows per
+            // open.
             await server.add(removed, toast: true)
             await server.add(removed2, toast: true)
             await server.hold("list", at: [.arrived])
@@ -132,12 +129,10 @@ public enum NoticesFixtures {
             await server.setDelay(.seconds(2))
         case "answer-later":
             await server.add(removed, seen: true)
-            // At the next open: a read while Notices is still in front (the appeal's own reads)
-            // would bring the answer there, drawn and seen, and the open would owe no toast.
+            // At the next open: a read while Notices is still in front would bring the answer there, and the open would owe no toast.
             await server.answerNextAppeal(note: "The link went to a shop selling the same headphones.", afterLeaving: true)
         case "reverse-later":
             await server.add(removed, seen: true)
-            // At the next open: reversed with a note, restoring the comment.
             await server.answerNextAppeal(reverse: true, note: "Our mistake: the link was the site's own store.", afterLeaving: true)
         case "changed":
             await server.add(hidden, seen: true)
@@ -152,7 +147,6 @@ public enum NoticesFixtures {
             }
             await server.add(waiting, seen: true)
         default:
-            // Every kind of entry, for the list's captures.
             await server.add(removed, toast: true)
             await server.add(hidden)
             await server.add(waiting, seen: true)
@@ -164,7 +158,6 @@ public enum NoticesFixtures {
     }
 }
 
-/// A scenario's server behind the transport the app takes, made on first use.
 public actor NoticesFixtureTransport: NoticesTransport {
     public nonisolated let apiBaseURL = URL(string: "https://api.fixtures.plainbrowser.invalid")!
     public nonisolated let clientHeader = "ios/0/1"

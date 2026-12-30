@@ -13,34 +13,26 @@ public struct FacebookCheck: Sendable, Codable {
     public var error: String?
 }
 
-/// One card build and where its time went (the card build proof, docs/research/messages-proofs.md).
+/// One card build and where its time went.
 public struct CardBuild: Sendable, Codable {
     public var card: PostCard
     /// Request to the answer read (the page's head or the oEmbed JSON).
     public var fetchMs: Double
-    /// Parsing the answer.
     public var parseMs: Double
-    /// Fetching and decoding the image.
     public var imageMs: Double
     /// The whole build, the picture included.
     public var totalMs: Double
     /// Where it read the card from: "oembed", "opengraph", "wall" (a sign-in page answered), or "none".
     public var source: String
-    /// Why something was not read, when it was not.
     public var failure: String?
-    /// The card ready to show: its platform, author and caption read (`fetchMs` and `parseMs`
-    /// and what lies between). §14's 1.5 s is for this; the picture follows and fades in. Nil
-    /// when the text was never read.
+    /// The card ready to show without its picture. Nil when the text was never read.
     public var textMs: Double? = nil
-    /// The picture ready, from the build's start; nil when the post has none or it did not come.
     public var pictureMs: Double? = nil
-    /// Why the picture did not come, when the text did (the card stands without it).
     public var pictureFailure: String? = nil
 }
 
 extension MessageCard {
-    /// A built card as the message carries it. The picture travels beside it
-    /// (`OutgoingMessage.cardImage`).
+    /// The picture travels beside the card (`OutgoingMessage.cardImage`).
     public init(_ post: PostCard) {
         self.init(
             url: post.url, title: post.title, caption: post.caption, authorName: post.authorName, handle: post.handle,
@@ -49,29 +41,25 @@ extension MessageCard {
     }
 }
 
-/// Builds a card for a pasted or shared link (§6, step 2 and 3): one fetch on an ephemeral
-/// session (no cookies, no cache), then the image. Runs off the main thread throughout.
+/// Builds a card for a pasted or shared link: one fetch on an ephemeral session (no cookies, no
+/// cache), then the image. Runs off the main thread throughout.
 public final class CardBuilder: Sendable {
     private let session: URLSession
     private let fetchDelegate: FetchDelegate
-    /// Instagram serves Open Graph to a phone browser logged out.
+    /// Instagram serves Open Graph only to a logged-out phone browser.
     static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
     /// The most pixels a picture this builder decodes whole may have (`LinkFetchRules`).
     let wholeDecodePixels: Int
-    /// The longest a build may take: `LinkFetchRules.totalSeconds`. Only tests change it, so a
-    /// machine slowed by a full test run does not cut a build that checks what is read.
+    /// `LinkFetchRules.totalSeconds`; only tests change it.
     let budgetSeconds: Double
-    /// `LinkFetchRules.shareExtensionWholeDecodePixels`, for the Share extension's own code.
     public static let shareExtensionWholeDecodePixels = LinkFetchRules.shareExtensionWholeDecodePixels
 
-    /// `protocols`: tests answer the builder's requests from saved pages (`URLProtocol` classes).
     /// `wholeDecodePixels`: `LinkFetchRules.shareExtensionWholeDecodePixels` in the Share extension.
     public convenience init(protocols: [AnyClass]? = nil, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels) {
         self.init(protocols: protocols, wholeDecodePixels: wholeDecodePixels, budgetSeconds: LinkFetchRules.totalSeconds)
     }
 
-    /// `budgetSeconds`: tests only (`budgetSeconds`).
     init(protocols: [AnyClass]?, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels, budgetSeconds: Double) {
         self.wholeDecodePixels = wholeDecodePixels
         self.budgetSeconds = budgetSeconds
@@ -92,12 +80,8 @@ public final class CardBuilder: Sendable {
     deinit { session.invalidateAndCancel() }
 
     /// Builds `url`'s card within `LinkFetchRules.totalSeconds`; on any failure the fallback card.
-    /// The card is ready when its text is: `textReady` gets it then (platform, author, caption,
-    /// and the picture's place when the answer tells its shape), once, off the main thread; the
-    /// returned build has the picture too, when one came in time. A picture that fails or is
-    /// late leaves the text card standing (`pictureFailure`).
-    /// Signposts: `proof.cardBuild` for the whole build, `proof.cardFetch`, `proof.cardParse` and
-    /// `proof.cardImage` for its phases, `proof.cardText` when the text is ready.
+    /// `textReady` gets the card once, off the main thread, as soon as its text is read; the returned
+    /// build has the picture too. A picture that fails or is late leaves the text card standing.
     @concurrent
     public func build(
         _ url: URL, within seconds: Double? = nil, textReady: (@Sendable (CardBuild) -> Void)? = nil
@@ -113,7 +97,6 @@ public final class CardBuilder: Sendable {
             fetchMs: 0, parseMs: 0, imageMs: 0, totalMs: 0, source: "none"
         )
         let deadline = start + .seconds(min(seconds ?? budgetSeconds, budgetSeconds))
-        // What has been read so far: kept when the deadline cuts the build short.
         let box = BuildBox(build)
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -129,7 +112,6 @@ public final class CardBuilder: Sendable {
             }
         } catch {
             let reason = (error as? BuildError)?.rawValue ?? String(describing: type(of: error))
-            // With the text read, only the picture is missing: the card is whole without it.
             box.update { build in
                 if build.textMs != nil { build.pictureFailure = reason } else { build.failure = reason }
             }
@@ -146,8 +128,6 @@ public final class CardBuilder: Sendable {
         textReady: (@Sendable (CardBuild) -> Void)?
     ) async throws {
         let signposter = Signposts.signposter
-        // One phase's interval: begun here, ended once by the returned closure (a throw ends it
-        // through the `defer` below).
         func phase(_ name: StaticString) -> () -> Void {
             let state = signposter.beginInterval(name, id: signposter.makeSignpostID())
             let ended = OSAllocatedUnfairLock(initialState: false)
@@ -161,7 +141,6 @@ public final class CardBuilder: Sendable {
         var endPhase = phase(Signposts.proofCardFetch)
         defer { endPhase() }
         // X's own page gives the post's picture as well as its text; its oEmbed, the text only.
-        // The page is read first and the oEmbed answers when the page says nothing.
         var pageRead = false
         if let link, link.platform == .x, let page = try? await fetch(url, limit: LinkFetchRules.pageBytes, stopAtHead: true),
            !CardRead.leftItsSite(original: url, final: page.final) {
@@ -221,8 +200,8 @@ public final class CardBuilder: Sendable {
             endPhase()
             endPhase = phase(Signposts.proofCardParse)
             let parseStart = ContinuousClock.now
-            // A sign-in page, or the site's front page in the post's place, says nothing of the link.
-            // Nor does another site's page, reached through a known site's link.
+            // A sign-in page, the site's front page in the post's place, or another site's page reached
+            // through a known site's link says nothing of the link.
             let read = OpenGraph.parse(String(decoding: page.data, as: UTF8.self))
             // A short or share link is the post it leads to (`CardRead.link`).
             let resolved = link ?? CardRead.link(original: url, final: page.final, tags: read)
@@ -245,8 +224,8 @@ public final class CardBuilder: Sendable {
                 build.parseMs = parseMs
             }
             endPhase()
-            // Reddit's short link (`redd.it`) ends on a post: its title comes from the oEmbed, as
-            // a post's own address does (whatever the page there said: Reddit's is often a check page).
+            // Reddit's short link (`redd.it`) ends on a post, whose title comes from the oEmbed: the page
+            // there is often a check page.
             if link == nil, let final = page.final, final != url, let endpoint = CardRead.redditOEmbed(final),
                let answer = try? await fetch(endpoint, limit: 512 * 1024, stopAtHead: false).data,
                let oembed = try? JSONDecoder().decode(OEmbed.self, from: answer) {
@@ -258,7 +237,6 @@ public final class CardBuilder: Sendable {
             }
         }
         try Task.checkCancellation()
-        // The card is ready: its text shows now, the picture follows.
         box.update { $0.textMs = Self.ms(since: start) }
         signposter.emitEvent(Signposts.proofCardText)
         textReady?(box.value)
@@ -266,8 +244,7 @@ public final class CardBuilder: Sendable {
             endPhase = phase(Signposts.proofCardImage)
             let imageStart = ContinuousClock.now
             let data = try await fetch(imageURL, limit: LinkFetchRules.imageBytes, stopAtHead: false).data
-            // The decode cannot be interrupted: it starts only with time left (a 2400 px
-            // thumbnail takes tens of milliseconds).
+            // The decode cannot be interrupted, so it starts only with time left.
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else { throw BuildError.timedOut }
             let thumbnail = Self.thumbnail(data, wholeDecodePixels: wholeDecodePixels)
@@ -276,8 +253,7 @@ public final class CardBuilder: Sendable {
             box.update { build in
                 if let (jpeg, aspect) = thumbnail {
                     build.card.imageData = jpeg
-                    // The place the text card gave the picture stays (the picture fills it); only
-                    // a card that did not know its picture's shape takes it from the picture.
+                    // The place the text card gave the picture stays.
                     if build.card.imageAspect == nil { build.card.imageAspect = aspect }
                     build.pictureMs = pictureMs
                 } else {
@@ -291,9 +267,8 @@ public final class CardBuilder: Sendable {
         }
     }
 
-    /// Facebook's tokenless oEmbed (§14, "Facebook oEmbed"): Graph's `oembed_post` with no access
-    /// token. Checked 2026-12-04: it answers 200 with the embed's HTML (no author or picture), so
-    /// a card still needs Open Graph.
+    /// Facebook's tokenless oEmbed: it answers with the embed's HTML but no author or picture, so a
+    /// card still needs Open Graph.
     @concurrent
     public func facebookOEmbed(_ post: URL) async -> FacebookCheck {
         let start = ContinuousClock.now
@@ -312,8 +287,8 @@ public final class CardBuilder: Sendable {
         }
     }
 
-    /// GETs `url` (redirects re-checked by the delegate), reading at most `limit` bytes, or up to
-    /// the end of `<head>` when `stopAtHead`. `final` is where the redirects ended.
+    /// GETs `url`, reading at most `limit` bytes, or up to the end of `<head>` when `stopAtHead`.
+    /// `final` is where the redirects ended.
     private func fetch(_ url: URL, limit: Int, stopAtHead: Bool) async throws -> (data: Data, final: URL?) {
         guard LinkFetchRules.isAllowed(url) else { throw BuildError.refusedHost }
         let handler = FetchHandler(limit: limit, stopAtHead: stopAtHead)
@@ -329,17 +304,15 @@ public final class CardBuilder: Sendable {
         }
     }
 
-    /// The image decoded through ImageIO only, as a thumbnail of the card's size
-    /// (`LinkFetchRules.cardPixels`, never the picture's full size), after checking the declared
-    /// size, then re-encoded as JPEG. Nil for anything that is not a sane image, and for a
-    /// picture ImageIO would decode whole (a GIF, a WebP) past `wholeDecodePixels`.
+    /// The image as a JPEG thumbnail of the card's size (`LinkFetchRules.cardPixels`), decoded by ImageIO
+    /// after checking the declared size. Nil for anything that is not a sane image, and for a picture
+    /// ImageIO would decode whole (a GIF, a WebP) past `wholeDecodePixels`.
     public static func thumbnail(_ data: Data, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels) -> (Data, Double)? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         return CGImageSourceCreateWithData(data as CFData, options).flatMap { thumbnail($0, wholeDecodePixels: wholeDecodePixels) }
     }
 
-    /// The same from a file, read by ImageIO as it decodes: the whole file is never in memory
-    /// (the Share extension's picture). Nil past `LinkFetchRules.imageBytes`.
+    /// The same from a file, never held whole in memory. Nil past `LinkFetchRules.imageBytes`.
     public static func thumbnail(file: URL, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels) -> (Data, Double)? {
         guard let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 0, size <= LinkFetchRules.imageBytes else {
             return nil
@@ -373,8 +346,7 @@ public final class CardBuilder: Sendable {
 
     // MARK: Redirects and chunked fetching
 
-    /// Shared redirect policy for both chunked card fetches and `facebookOEmbed`: each redirect is
-    /// re-checked against `LinkFetchRules.isAllowed`, and the sixth is refused.
+    /// Each redirect is re-checked against `LinkFetchRules.isAllowed`, and the sixth is refused.
     private struct RedirectCounter: Sendable {
         private var count = 0
 
@@ -387,8 +359,6 @@ public final class CardBuilder: Sendable {
         }
     }
 
-    /// Per-call redirect delegate for `session.data(from:delegate:)` in `facebookOEmbed`: owns its
-    /// own `RedirectCounter` and is released when the call finishes, leaking no task IDs.
     private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
         private let counter = OSAllocatedUnfairLock(initialState: RedirectCounter())
 
@@ -400,9 +370,7 @@ public final class CardBuilder: Sendable {
         }
     }
 
-    /// Task-keyed chunked `URLSessionDataDelegate` for `CardBuilder.fetch`: checks redirects,
-    /// enforces exact byte limits, and stops early at `</head>` on contiguous chunks without
-    /// per-byte async suspension.
+    /// Checks redirects, enforces exact byte limits, and stops early at `</head>`.
     private final class FetchDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         private let lock = NSLock()
         private var handlers: [Int: FetchHandler] = [:]

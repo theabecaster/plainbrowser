@@ -1,8 +1,7 @@
 import Foundation
 
-// Use Another Device (docs/research/key-recovery-design.md §2, §4): what the interface is told.
 
-/// Why setting up is not moving: the card's line (key-recovery-design §2).
+/// Why setting up is not moving.
 public enum SetupProblem: Hashable, Sendable {
     case offline
     case unreachable
@@ -20,18 +19,14 @@ public enum JoinAvailability: Hashable, Sendable {
 
 /// The new device's code screen.
 public enum JoinCodeState: Hashable, Sendable {
-    /// No code on screen.
     case idle
-    /// Registering a code.
     case starting
-    /// The code to show (`DeviceJoin.Code.text`); `generation` grows with each new code, so the
-    /// screen crossfades only when the code changes.
+    /// `generation` grows with each new code, so the screen crossfades only when the code changes.
     case code(text: String, generation: Int, didFail: Bool)
     /// The answer came: opening it and setting Messages up.
     case bringing
     case offline
     case unreachable
-    /// Too many codes for now; `retryAfter` seconds.
     case tooManyCodes(retryAfter: TimeInterval)
 }
 
@@ -48,7 +43,6 @@ public struct PendingJoin: Hashable, Sendable, Identifiable {
     }
 }
 
-/// A scanned join code the person may allow.
 public struct JoinRequest: Hashable, Sendable {
     public let joinID: String
     public let isPad: Bool
@@ -61,7 +55,6 @@ public struct JoinRequest: Hashable, Sendable {
     }
 }
 
-/// Why a scanned code cannot be allowed; one line each (the tightened strings, §0.1).
 public enum JoinRefusal: Error, Hashable, Sendable {
     case otherAccount
     case expired
@@ -73,16 +66,14 @@ public enum JoinRefusal: Error, Hashable, Sendable {
     case failed
 }
 
-/// How Allow ended.
 public enum JoinOutcome: Hashable, Sendable {
     /// The new device enrolled.
     case done
     /// It did not finish: it failed, and shows a new code.
     case notFinished
-    /// The new device closed its code before the key reached it (the person closed the sheet or
-    /// left the app): it shows its setup card again, with no code until Use Another Device.
+    /// The new device closed its code before the key reached it.
     case stopped
-    /// No word before the wait ran out (`messagesJoinAllowWait`): the new device may have the key
-    /// and still be setting up, which it finishes by itself.
+    /// No word before the wait ran out (`messagesJoinAllowWait`): the new device may have the key and finish by
+    /// itself.
     case unconfirmed
 }

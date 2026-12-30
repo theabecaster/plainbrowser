@@ -5,10 +5,7 @@ import Synchronization
 
 extension MessagesService {
     /// A working in-memory Messages with fixed people and conversations, for UI work and UI tests
-    /// (`-PlainMessagesFixtures`). No network, no Keychain, no disk. Sends, edits, unsends,
-    /// reactions, drafts, requests and blocks all behave; nothing answers back.
-    ///
-    /// `signedIn: false` starts at the signed-out screen; `signInForDevelopment` then signs in.
+    /// (`-PlainMessagesFixtures`). No network, no Keychain, no disk; nothing answers back.
     public static func preview(signedIn: Bool = true) -> MessagesService {
         let service = MessagesService(backend: PreviewBackend(signedIn: signedIn))
         #if DEBUG
@@ -18,10 +15,8 @@ extension MessagesService {
     }
 
     #if DEBUG
-    /// `-PlainTeamPreview <what>` beside `-PlainMessagesFixtures` (UI tests, captures): Messages
-    /// with Plain Team's chat alone, on the real model. `fresh`: after Start Fresh, the chat made a
-    /// minute ago and no message in it. `new`: a new account, its chat made now, its hello after 12 s.
-    /// Nothing answers: a question gets the AI card, and Not Now the phone's own answer.
+    /// `-PlainTeamPreview <what>` beside `-PlainMessagesFixtures`: Plain Team's chat alone. `fresh`: after Start Fresh, with
+    /// no message in it. `new`: a new account, whose hello comes after 12 s.
     private func startPlainTeamPreviewIfAsked() {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: "-PlainTeamPreview"), index + 1 < arguments.count else { return }
@@ -43,39 +38,36 @@ extension MessagesService {
         }
     }
 
-    /// Preview only (tests): a new DM's list publish waits until `false` releases it.
+    /// Preview only: a new DM's list publish waits until `false` releases it.
     public func debugPreviewHoldNewDMList(_ hold: Bool) async {
         await (backend as? PreviewBackend)?.debugHoldNewDMList(hold)
     }
 
-    /// Preview only (tests): whether a new DM's list publish is being held now.
     public func debugPreviewHoldsNewDM() async -> Bool {
         await (backend as? PreviewBackend)?.heldNewDMList ?? false
     }
 
-    /// Preview only (tests): Accept on a key change row fails, as on a full disk, until `false`.
+    /// Preview only: Accept on a key change row fails until `false`.
     public func debugPreviewRefuseAccept(_ refuse: Bool) async {
         await (backend as? PreviewBackend)?.debugRefuseAccept(refuse)
     }
 
-    /// Preview only (tests): a message comes for a chat (`BrowserViewController.startOnScreenProbeIfAsked`).
     public func debugPreviewArrive(in conversationID: String) async {
         await (backend as? PreviewBackend)?.debugArrive(in: conversationID)
     }
 
-    /// Preview only (tests): a friend's key change waits in a DM; its conversation id.
+    /// Preview only: a friend's key change waits in a DM; returns its conversation id.
     public func debugPreviewKeyChange() async -> String? {
         await (backend as? PreviewBackend)?.debugKeyChange()
     }
 
-    /// Preview only (tests): a friend with no chat yet; its account id.
+    /// Preview only: a friend with no chat yet; returns its account id.
     public func debugPreviewFriendWithoutChat() async -> String? {
         await (backend as? PreviewBackend)?.debugFriendWithoutChat()
     }
 
-    /// Preview only (tests): the chat with Plain Team (`accountID`, its pinned key `accountKey`),
-    /// deleted here and started again: listed, cleared, no message in it.
-    /// `cleared: false`: never deleted, but empty since `date` (after Start Fresh).
+    /// Preview only: the chat with Plain Team, deleted here and started again. `cleared: false`: never deleted, but empty since
+    /// `date` (after Start Fresh).
     public func debugPreviewPlainTeamChatStartedAgain(
         conversationID: String, accountID: String, accountKey: String, date: Date = Date(), cleared: Bool = true
     ) async {
@@ -84,8 +76,8 @@ extension MessagesService {
         )
     }
 
-    /// Preview only (tests): the chat with Plain Team as it starts, its `welcome` at `date` its only
-    /// message (`asMessage`: in its thread too, not only on its row).
+    /// Preview only: the chat with Plain Team as it starts, with its `welcome` at `date`. `asMessage`: in its thread too, not
+    /// only on its row.
     public func debugPreviewPlainTeamChat(
         conversationID: String, accountID: String, accountKey: String, welcome: String, date: Date, asMessage: Bool = false
     ) async {
@@ -96,8 +88,8 @@ extension MessagesService {
     #endif
 }
 
-/// The fixtures behind `MessagesService.preview()`. Times are relative to its creation, so
-/// captures stay stable within a run.
+/// The fixtures behind `MessagesService.preview()`. Times are relative to its creation, so captures stay stable within a
+/// run.
 actor PreviewBackend: MessagesBackend {
     static let me = MessagesAccount(id: "00000000-0000-7000-8000-000000000001", handle: "abe", memberNumber: 1)
 
@@ -111,11 +103,10 @@ actor PreviewBackend: MessagesBackend {
     private var order: [String] = []
     private var byID: [String: Conversation] = [:]
     private var outgoingWaiting: Set<String> = []
-    /// Friends whose chat was deleted: still friends (api §8 "Friends").
+    /// Friends whose chat was deleted: still friends.
     private var friendsWithoutChats: [Friend] = []
     private var blocked: Set<String> = []
     private var drafts: [String: String] = [:]
-    /// Plain Team's pinned key: none, unless a test gives the preview a chat with it.
     private var plainTeamKey: String?
 
     func plainTeamAccountKey() async -> String? { plainTeamKey }
@@ -200,7 +191,6 @@ actor PreviewBackend: MessagesBackend {
             message(c1, me, minutesAgo: 185, .text("That view. Okay, I'm in for the long route."), edits: ["That view. Okay I'm in"]),
             message(c1, sender(ana), minutesAgo: 60, .unsent),
         ]
-        // A long history, so paging and scroll have something to do.
         let lines = [
             "Did you see the forecast?", "Clear until four, then wind.", "Then we start early.", "Seven at the car park?",
             "Seven works.", "I'll take the stove.", "And coffee. Please.", "Obviously.",
@@ -313,7 +303,6 @@ actor PreviewBackend: MessagesBackend {
     private func touch(_ id: String) {
         guard var c = byID[id] else { return }
         let last = c.messages.last
-        // Hidden messages: the line names only what it is, as the engine's does.
         let hiddenLine: String? = last.flatMap { item in
             if item.isHidden { return HiddenLines.message }
             guard c.summary.hidesMedia else { return nil }
@@ -327,8 +316,7 @@ actor PreviewBackend: MessagesBackend {
         c.summary.preview = hiddenLine ?? last.map(Self.preview)
         c.summary.previewIsOwn = last?.sender.isMe ?? false
         c.summary.previewDelivery = last?.delivery
-        // The marks, as the engine's list carries them: a Hide made here settles on them
-        // (MessagesService.settle), as with the engine.
+        // A Hide made here settles on these marks (`MessagesService.settle`).
         c.summary.previewMessageID = last?.id
         c.summary.previewIsHidden = hiddenLine != nil
         c.summary.hiddenMessageIDs = Set(c.messages.filter(\.isHidden).map(\.id))
@@ -350,14 +338,11 @@ actor PreviewBackend: MessagesBackend {
     #if DEBUG
     // MARK: Tests
 
-    /// Recorded `setVisible` calls, in order (`MessagesAdapterTests`).
     private(set) var visibilityCallsForTests: [(visible: Bool, conversationID: String)] = []
-    /// Recorded `setTyping` calls, in order (`MessagesAdapterTests`).
     private(set) var typingCallsForTests: [(typing: Bool, conversationID: String)] = []
 
-    /// The conversation's history grown to `count` messages, older than what it holds: text
-    /// short and long from its members and the user, every fifth with a reaction, every seventh a
-    /// reply (the chat-send-scroll lane's cost tests: a long chat on the real adapter path).
+    /// Grows the conversation's history to `count` messages, older than what it holds: every fifth with a reaction, every
+    /// seventh a reply.
     func growForTests(conversationID: String, to count: Int) {
         guard var c = byID[conversationID], c.messages.count < count else { return }
         let me = MessageItem.Sender(accountID: Self.me.id, handle: Self.me.handle, isMe: true)
@@ -387,7 +372,6 @@ actor PreviewBackend: MessagesBackend {
         touch(conversationID)
     }
 
-    /// A message from one of the people comes in.
     @discardableResult
     func receiveForTests(_ content: MessageItem.Content, in conversationID: String) -> String? {
         guard var c = byID[conversationID], let person = directory.values.sorted(by: { $0.handle < $1.handle }).first else { return nil }
@@ -401,21 +385,16 @@ actor PreviewBackend: MessagesBackend {
         return id
     }
 
-    /// The user's newest message there.
     func lastOwnForTests(in conversationID: String) -> String? {
         byID[conversationID]?.messages.last { $0.sender.isMe }?.id
     }
 
-    /// One of the user's messages as the server has it now (`.failed`: a send that did not go).
     func setDeliveryForTests(_ delivery: MessageItem.Delivery, messageID: String, in conversationID: String) {
         try? change(messageID, in: conversationID) { $0.delivery = delivery }
     }
 
-    /// Running countdown override for `MessagesAdapterTests` (`countdownStart(in:)`).
     private var runningCountdownForTests: [String: RunningCountdown] = [:]
 
-    /// A countdown running in the chat until `end`: another member's (`mine: false`), or this
-    /// account's own.
     func setRunningCountdownEndForTests(_ end: Date?, mine: Bool = false, in conversationID: String) {
         let sender = mine ? Self.me.id : "00000000-0000-0000-0000-00000000a0a0"
         runningCountdownForTests[conversationID.lowercased()] = end.map {
@@ -539,7 +518,6 @@ actor PreviewBackend: MessagesBackend {
         order.append(id)
         outgoingWaiting.insert(id)
         #if DEBUG
-        // A test holds the list a beat behind the new DM's id, as the engine's next publish is.
         if holdsNewDMList {
             heldNewDMList = true
             return id
@@ -550,8 +528,6 @@ actor PreviewBackend: MessagesBackend {
     }
 
     #if DEBUG
-    /// Test hooks (`MessagesService.debugPreview…`): a new DM's list publish waits until released,
-    /// and a person from the directory is a friend with no chat yet.
     private var holdsNewDMList = false
     private(set) var heldNewDMList = false
     private var friendsWithoutChat: [Friend] = []
@@ -560,7 +536,6 @@ actor PreviewBackend: MessagesBackend {
 
     func debugRefuseAccept(_ refuse: Bool) { debugRefusesAccept = refuse }
 
-    /// A key change waits in the first DM: its conversation.
     func debugKeyChange() -> String? {
         guard let id = order.first(where: { byID[$0]?.summary.peer != nil && byID[$0]?.isRequest == false }), let peer = byID[id]?.summary.peer else { return nil }
         byID[id]?.summary.keyChanged = [peer]
@@ -627,7 +602,6 @@ actor PreviewBackend: MessagesBackend {
 
     func setBlocked(_ isBlocked: Bool, accountID: String) throws {
         if isBlocked { blocked.insert(accountID) } else { blocked.remove(accountID) }
-        // A blocked request leaves Requests.
         if isBlocked, let request = byID.values.first(where: { $0.isRequest && $0.summary.peer?.id == accountID }) {
             byID[request.summary.id] = nil
             order.removeAll { $0 == request.summary.id }
@@ -689,7 +663,6 @@ actor PreviewBackend: MessagesBackend {
     func cancelAccountSwitch() {}
     func backgroundRefresh() {}
 
-    // Use Another Device: the fixtures' answers (key-recovery-design §4).
     func refreshJoinAvailability() { emit(.joinAvailability(PreviewJoin.availability)) }
 
     func startJoinCode(isPad: Bool) async {
@@ -704,7 +677,6 @@ actor PreviewBackend: MessagesBackend {
 
     func stopJoinCode() { emit(.joinCode(.idle)) }
 
-    /// The fixture's scan landed: Messages is ready, the chats there.
     func finishPreviewJoin() {
         account = .ready(Self.me)
         emit(.account(account))
@@ -882,7 +854,6 @@ actor PreviewBackend: MessagesBackend {
         return true
     }
 
-    /// The fixtures' group photos, kept as files in the temporary folder (avatars read files).
     func setGroupPhoto(conversationID: String, jpeg: Data?) throws -> Bool {
         guard byID[conversationID] != nil else { throw MessagesError.notFound }
         if let jpeg {
@@ -893,14 +864,12 @@ actor PreviewBackend: MessagesBackend {
         } else {
             groupPhotos[conversationID.lowercased()] = nil
         }
-        // This one photo only: the people's photos stay.
         emit(.photo(id: ProfilePhotos.groupKey(conversationID), file: groupPhotos[conversationID.lowercased()]))
         return true
     }
 
     func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) {
         var all = byID[conversationID]?.messages ?? []
-        // A quote of a hidden message says so, as the engine's do.
         let hidesMedia = byID[conversationID]?.summary.hidesMedia ?? false
         let hidden = Set(all.filter { item in
             if item.isHidden { return true }
@@ -982,14 +951,12 @@ actor PreviewBackend: MessagesBackend {
         return true
     }
 
-    /// Who reacted with what (reaction-who), as the engine's read gives it: each reaction's people,
-    /// in the order they reacted. Ids in lowercase, as the service passes them.
+    /// Each reaction's people, in the order they reacted.
     func reactors(conversationID: String, messageID: String) -> [MessageItem.Reaction] {
         let conversation = byID[conversationID] ?? byID.first { $0.key.lowercased() == conversationID }?.value
         guard let item = conversation?.messages.first(where: { $0.id.lowercased() == messageID }) else { return [] }
         return item.reactions.compactMap { reaction in
             var reaction = reaction
-            // Nobody this account blocked, as the engine's read.
             reaction.senders.removeAll { blocked.contains($0) }
             reaction.count = reaction.senders.count
             guard reaction.count > 0 else { return nil }
@@ -1054,8 +1021,7 @@ actor PreviewBackend: MessagesBackend {
     }
 
     #if DEBUG
-    /// A message comes from someone else, read at once only while its chat is on screen, as with the
-    /// engine.
+    /// Read at once only while its chat is on screen, as with the engine.
     func debugArrive(in conversationID: String) {
         if !visibleForTests.contains(conversationID) { byID[conversationID]?.summary.unreadCount += 1 }
         _ = receiveForTests(.text("Are you there?"), in: conversationID)
@@ -1112,14 +1078,13 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func setHidden(_ hidden: Bool, messageID: String, conversationID: String) -> Bool {
-        // A message this backend does not hold: nothing was written (a Hide stays covered).
         guard let index = byID[conversationID]?.messages.firstIndex(where: { $0.id == messageID }) else { return false }
         byID[conversationID]?.messages[index].isHidden = hidden
         touch(conversationID)
         return true
     }
 
-    // The preview world has no gallery of its own: the interface's fixtures model has one.
+    // The preview has no gallery: the interface's fixtures model has one.
     func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) -> GalleryPage {
         GalleryPage(items: [], next: nil)
     }
@@ -1133,7 +1098,7 @@ actor PreviewBackend: MessagesBackend {
     func packageMentions(key: String) -> [PackageMention] { [] }
 
     func deleteConversation(conversationID: String) throws {
-        // A friend stays one with no chat (api §8 "Friends"), as the engine keeps the server's list.
+        // A friend stays one with no chat.
         if let c = byID[conversationID], !c.isRequest, !outgoingWaiting.contains(conversationID), c.summary.kind == .dm, var peer = c.summary.peer {
             peer.conversationID = nil
             friendsWithoutChats.removeAll { $0.id == peer.id }

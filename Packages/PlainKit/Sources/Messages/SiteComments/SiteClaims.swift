@@ -2,11 +2,9 @@ import BrowserCore
 import Foundation
 import Observation
 
-// Site claims (docs/research/site-claim-design.md; docs/messages-api.md §16b): a person proves a
-// site is theirs with a DNS record, and can then manage its comments. Everything here is about
-// the signed-in account's own claims; no answer says who holds a site.
+// Site claims (docs/messages-api.md §16b): a person proves a site is theirs with a DNS record, and can then manage its comments. Everything here
+// is about the signed-in account's own claims; no answer says who holds a site.
 
-/// One claim of this account, as the server answers it. Also what the phone keeps.
 public struct SiteClaim: Codable, Hashable, Sendable, Identifiable {
     public enum State: String, Codable, Sendable {
         /// Waiting for the record.
@@ -27,7 +25,6 @@ public struct SiteClaim: Codable, Hashable, Sendable, Identifiable {
         case unreadable
     }
 
-    /// What the owner set for the whole thread.
     public enum Mode: String, Codable, Sendable { case open, slow, off }
 
     public struct Record: Codable, Hashable, Sendable {
@@ -58,7 +55,6 @@ public struct SiteClaim: Codable, Hashable, Sendable, Identifiable {
     public var endReason: String?
     /// For a waiting claim: the record of whoever holds the site now, to delete.
     public var otherValue: String?
-    /// The account can hide, pin and switch the thread now.
     public var canManage: Bool
     public var mode: Mode
     /// The thread is off, and only by this claim: Turn On Comments reopens it.
@@ -84,10 +80,9 @@ public struct SiteClaim: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// Why a claim call gave no claim.
 public enum SiteClaimError: Error, Hashable, Sendable {
     case offline, server, notSignedIn
-    /// This site can't be claimed: a public suffix, a site Plain keeps out, not a site's name.
+    /// A public suffix, a site Plain keeps out, or not a site's name.
     case notClaimable
     /// Too many new claims today.
     case daily
@@ -99,7 +94,6 @@ public enum SiteClaimError: Error, Hashable, Sendable {
     case gone
 }
 
-/// The claim calls: `SiteClaimsClient` over Messages' signed-in session, a script in tests.
 public protocol SiteClaimsCalls: Sendable {
     func list() async throws(SiteClaimError) -> [SiteClaim]
     /// The open claim for `host`, made now if there is none.
@@ -110,7 +104,7 @@ public protocol SiteClaimsCalls: Sendable {
     func setMode(_ mode: SiteClaim.Mode, claim id: UUID) async throws(SiteClaimError) -> SiteClaim
 }
 
-/// The claim calls on the server. Each is signed in; the site goes in the body, never in a path.
+/// Each call is signed in; the site goes in the body, never in a path.
 public struct SiteClaimsClient: SiteClaimsCalls {
     private let session: any SiteCommentsSession & Sendable
 
@@ -231,7 +225,6 @@ public struct SiteClaimsClient: SiteClaimsCalls {
     }
 }
 
-/// Whose claims these are: Messages' account in the app, a script in tests.
 @MainActor public protocol SiteClaimsAccount: AnyObject {
     /// The signed-in account's id. Observable.
     var sessionAccountID: String? { get }
@@ -239,14 +232,10 @@ public struct SiteClaimsClient: SiteClaimsCalls {
 
 extension MessagesService: SiteClaimsAccount {}
 
-/// This account's claims: the one owner of what the claim screen, the Passport's Sites, and the
-/// thread's menus show. The phone keeps a copy, so a thread knows its owner the moment it opens
-/// and asks the server nothing for a site that is not in it: opening a thread sends no signed-in
-/// request that would tie the account to the site read. The copy is one small file, read on the
-/// first use and written off the main thread. Sign Out erases it; Clear History and Data leaves it,
-/// as it leaves the account's other data.
+/// This account's claims, in one owner for the claim screen, the Passport's Sites and the thread's menus. The phone keeps a copy, so opening a
+/// thread sends no signed-in request that would tie the account to a site it does not claim. The copy is one small file, written off the main
+/// thread. Sign Out erases it; Clear History and Data leaves it.
 @MainActor @Observable public final class SiteClaims {
-    /// The claims and whose they are; another account's are never shown.
     private var stored: [SiteClaim] = []
     private var owner: String?
     /// The server answered the list for this account at least once (now, or in the kept copy).
@@ -266,7 +255,7 @@ extension MessagesService: SiteClaimsAccount {}
     @ObservationIgnored private var released: Set<UUID> = []
     @ObservationIgnored private var writes = 0
 
-    /// The site whose claim screen is up: its push says nothing the screen does not.
+    /// The site whose claim screen is up: its push is not shown.
     @ObservationIgnored public var onScreen: String?
 
     public init(account: any SiteClaimsAccount, calls: any SiteClaimsCalls, directory: URL? = nil) {
@@ -277,8 +266,7 @@ extension MessagesService: SiteClaimsAccount {}
 
     @ObservationIgnored private static var shared: [ObjectIdentifier: SiteClaims] = [:]
 
-    /// The app's one list per Messages service: the thread, the claim screen and the Passport
-    /// show the same claims.
+    /// One list per Messages service.
     public static func shared(for messages: MessagesService) -> SiteClaims {
         let key = ObjectIdentifier(messages)
         if let claims = shared[key] { return claims }
@@ -287,17 +275,15 @@ extension MessagesService: SiteClaimsAccount {}
         return claims
     }
 
-    /// The app's data folder, once known. Until then the claims are kept in memory only.
+    /// The app's data folder. Until it is set the claims are kept in memory only.
     public func use(directory: URL) async {
         await file.use(directory: directory)
         await loading?.value
         guard let owner else { return }
-        // Asked for before the folder was known: what the server said is kept now, and a copy
-        // that could not be read then is read.
+        // Asked for before the folder was known: what the server said is kept now, or the copy is read.
         if isKnown { keep(stored, for: owner) } else { self.owner = nil; await prepare() }
     }
 
-    /// The signed-in account's claims: open ones first, by site.
     public var list: [SiteClaim] {
         guard let owner, owner == account.sessionAccountID else { return [] }
         return stored
@@ -309,7 +295,6 @@ extension MessagesService: SiteClaimsAccount {}
         return own.first { $0.state != .ended } ?? own.first
     }
 
-    /// The server or the kept copy has said what this account claims.
     public var hasAnswer: Bool { isKnown && owner == account.sessionAccountID }
 
     // MARK: Reading
@@ -335,20 +320,19 @@ extension MessagesService: SiteClaimsAccount {}
         }
     }
 
-    /// The account's claims from the server, unless the phone already knows them: a sign-in on a
-    /// new phone.
+    /// Asks the server only when the phone does not know the claims yet (a sign-in on a new phone).
     public func fetchIfUnknown() async {
         await prepare()
         if account.sessionAccountID != nil, !isKnown { _ = await refresh() }
     }
 
-    /// A thread opened: its claim read anew if the account has one, else nothing is asked.
+    /// Reads this site's claim anew if the account has one; else nothing is asked.
     public func refresh(ifClaims host: String) async {
         await prepare()
         if claim(for: host) != nil { _ = await refresh() }
     }
 
-    /// The whole list from the server. False: it did not answer, and the list stays as it was.
+    /// False: the server did not answer, and the list stays as it was.
     @discardableResult public func refresh() async -> Bool {
         await prepare()
         guard let id = account.sessionAccountID else { return false }
@@ -379,7 +363,7 @@ extension MessagesService: SiteClaimsAccount {}
         try await take { [calls] () async throws(SiteClaimError) in try await calls.setMode(mode, claim: claim.id) }
     }
 
-    /// Stop Managing, or a claim nobody finished put away: it leaves the list.
+    /// Stop Managing, or an unfinished claim put away.
     public func release(_ claim: SiteClaim) async throws(SiteClaimError) {
         await prepare()
         guard let id = account.sessionAccountID else { throw .notSignedIn }
@@ -393,7 +377,6 @@ extension MessagesService: SiteClaimsAccount {}
         keep(stored.filter { $0.id != claim.id }, for: id)
     }
 
-    /// Sign Out.
     public func erase() async {
         generation += 1
         (stored, owner, isKnown) = ([], nil, false)
@@ -401,7 +384,7 @@ extension MessagesService: SiteClaimsAccount {}
         await file.erase(writes)
     }
 
-    /// One claim's answer, put in the list if the account that asked is still signed in.
+    /// Keeps the answer only if the account that asked is still signed in.
     private func take(_ call: () async throws(SiteClaimError) -> SiteClaim) async throws(SiteClaimError) -> SiteClaim {
         await prepare()
         guard let id = account.sessionAccountID else { throw .notSignedIn }
@@ -409,7 +392,6 @@ extension MessagesService: SiteClaimsAccount {}
         let order = asked
         let claim: SiteClaim
         do throws(SiteClaimError) { claim = try await call() } catch {
-            // The claim is gone on the server: the list says what is there.
             if error == .gone { Task { await self.refresh() } }
             throw error
         }
@@ -435,8 +417,7 @@ extension MessagesService: SiteClaimsAccount {}
         Task { [file, writes] in await file.write(claims, account: id, writes) }
     }
 
-    /// Open claims first, each group by its site; a site's ended ones stay in the order given,
-    /// which is the newest first.
+    /// Open claims first, each group by its site; a site's ended ones stay in the order given.
     private static func ordered(_ claims: [SiteClaim]) -> [SiteClaim] {
         claims.enumerated().sorted { a, b in
             let ended = (a.element.state == .ended, b.element.state == .ended)
@@ -447,7 +428,6 @@ extension MessagesService: SiteClaimsAccount {}
     }
 }
 
-/// The kept copy: one small file beside the liked comments'. Off the main thread.
 actor SiteClaimsFile {
     private struct Stored: Codable {
         var account: String

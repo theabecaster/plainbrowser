@@ -2,10 +2,8 @@ import BrowserCore
 import Foundation
 import PerfSignposts
 
-/// Who is reading, as the phone knows it. Never sent: reads carry no account, and the friends
-/// and blocks are used only here (docs/research/site-comments.md, section 5).
+/// Who is reading, as the phone knows it. Never sent: the friends and blocks are used only here.
 public struct SiteCommentsViewer: Sendable, Equatable {
-    /// The signed-in account, nil signed out.
     public var accountID: String?
     /// The accounts sharing a conversation with this one that is not a pending request.
     public var friends: Set<String>
@@ -18,7 +16,6 @@ public struct SiteCommentsViewer: Sendable, Equatable {
     }
 }
 
-/// A comment as the sheet shows it: the server's, with what only this phone knows.
 public struct SiteCommentItem: Hashable, Sendable {
     public var comment: Comment
     public var isOwn: Bool
@@ -28,23 +25,19 @@ public struct SiteCommentItem: Hashable, Sendable {
     public var isPinned = false
 }
 
-/// Comments a site's owner hid: those they hid themselves, and hidden replies under the comment
-/// they answer, which is not hidden.
+/// Comments a site's owner hid, and hidden replies under the comment they answer.
 public struct SiteCommentsHiddenPage: Sendable {
     public var roots: [SiteCommentItem]
-    /// The hidden replies by the comment they are under, newest first as listed.
+    /// By the comment they are under, newest first.
     public var replies: [UUID: [SiteCommentItem]]
     public var next: String?
 }
 
-/// A page of a thread, ranked and filtered for this reader.
 public struct SiteCommentsFeedPage: Sendable {
     public var items: [SiteCommentItem]
     public var next: String?
-    /// `read_only`: the list shows, and nobody posts, replies or likes.
     public var isReadOnly: Bool
-    /// The thread's answer said `"mentions": true` (comment mentions, design §1.1): the field
-    /// may offer mentions. Only a page of top-level comments says it.
+    /// The field may offer mentions. Only a page of top-level comments says it.
     public var mentionsOn = false
     /// The first page of a thread only (`CommentsReadAnswer`).
     public var hasSiteTools = false
@@ -52,11 +45,8 @@ public struct SiteCommentsFeedPage: Sendable {
     public var hiddenCount = 0
 }
 
-/// One host's thread for one reader: the calls, plus what the phone adds to them. Comments by
-/// blocked accounts are left out, friends' comments rise (ranked here, and looked up deeper in
-/// the thread without naming them), and the hearts this phone filled are remembered.
-///
-/// An actor: decoding, ranking and the lookup all run off the main thread.
+/// One host's thread for one reader. Comments by blocked accounts are left out, friends' comments rise (ranked here, and looked up deeper in the
+/// thread without naming them), and the hearts this phone filled are remembered. An actor, so decoding and ranking run off the main thread.
 public actor SiteCommentsFeed {
     private let client: CommentsClient
     private let likes: CommentLikes
@@ -68,9 +58,8 @@ public actor SiteCommentsFeed {
         self.viewer = viewer
     }
 
-    /// A page of top-level comments. The first page also brings friends' comments from deeper in
-    /// the thread. Each page is ranked within itself, so nothing on screen moves when the next
-    /// one is appended.
+    /// A page of top-level comments. The first page also brings friends' comments from deeper in the thread. Each page is ranked within itself, so
+    /// nothing on screen moves when the next one is appended.
     public func page(host: String, cursor: String?) async throws(CommentsError) -> SiteCommentsFeedPage {
         let answer = try await client.read(host: host, cursor: cursor)
         guard !answer.mode.isOff else { throw .off(answer.mode) }
@@ -98,7 +87,6 @@ public actor SiteCommentsFeed {
         )
     }
 
-    /// A page of what the site's owner hid.
     public func hidden(host: String, cursor: String?) async throws(CommentsError) -> SiteCommentsHiddenPage {
         let answer = try await client.hidden(host: host, cursor: cursor)
         let viewer = await viewer()
@@ -117,12 +105,10 @@ public actor SiteCommentsFeed {
         return SiteCommentsHiddenPage(roots: await self.items(roots, viewer), replies: items, next: answer.next)
     }
 
-    /// Hide or Pin, or its undoing, by the site's owner; answers how many comments are hidden now.
     public func setOwnerAct(_ act: CommentOwnerAct, _ on: Bool, comment id: UUID) async throws(CommentsError) -> Int {
         try await client.setOwnerAct(act, on, comment: id)
     }
 
-    /// A page of a sub-thread's replies, oldest first.
     public func replies(host: String, parent: UUID, cursor: String?) async throws(CommentsError) -> SiteCommentsFeedPage {
         let answer = try await client.replies(host: host, parent: parent, cursor: cursor)
         let viewer = await viewer()
@@ -145,7 +131,6 @@ public actor SiteCommentsFeed {
         return SiteCommentItem(comment: comment, isOwn: true, isLiked: false)
     }
 
-    /// Remove My Name from a comment (design §1.4).
     public func removeMention(_ id: UUID) async throws(CommentsError) {
         try await client.removeMention(id)
     }
@@ -154,10 +139,8 @@ public actor SiteCommentsFeed {
         try await client.delete(id)
     }
 
-    /// Likes or unlikes; the server's answer is the truth, and the phone remembers it.
     public func setLiked(_ liked: Bool, comment id: UUID) async throws(CommentsError) -> (isLiked: Bool, count: Int) {
-        // The heart belongs to the account that tapped: if another signed in while the request
-        // was away, nothing is remembered for it.
+        // If another account signed in while the request was away, nothing is remembered for it.
         let account = await viewer().accountID
         let answer = try await client.setLiked(liked, comment: id)
         if let account, await viewer().accountID == account { await likes.set(answer.isLiked, comment: id, account: account) }
@@ -170,7 +153,7 @@ public actor SiteCommentsFeed {
 
     // MARK: Pieces
 
-    /// A deleted parent has no author and stays (its sub-thread keeps its place).
+    /// A deleted parent has no author and stays, so its sub-thread keeps its place.
     private func isHidden(_ comment: Comment, _ viewer: SiteCommentsViewer) -> Bool {
         comment.authorID.map(viewer.blocked.contains) ?? false
     }
@@ -182,9 +165,8 @@ public actor SiteCommentsFeed {
         }
     }
 
-    /// The friends lookup: one `get` whenever the index holds enough distinct authors, with or
-    /// without a friend among them. Only comments a friend really wrote join the page (a tag is 4
-    /// bytes: another author can share it). A failure costs nothing: the page stands without them.
+    /// One `get` whenever the index holds enough distinct authors, with or without a friend among them. Only comments a friend really wrote join the
+    /// page: a tag is 4 bytes, so another author can share it.
     private func friendsDeeper(host: String, index: [CommentIndexEntry], viewer: SiteCommentsViewer) async -> [Comment] {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.commentsFriends, id: signposter.makeSignpostID())

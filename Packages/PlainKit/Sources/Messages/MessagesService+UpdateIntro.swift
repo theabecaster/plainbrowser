@@ -2,13 +2,11 @@ import BrowserCore
 import Foundation
 import MessagesCore
 
-// Lane msg-update-intro: what the Messages update intro's check reads (docs/research/
-// messages-update-intro.md §1.2), from the same Keychain store `live` uses, with no engine: no
-// store opened, no network, nothing written.
+// What the Messages update intro's check reads, from the same Keychain store `live` uses: no engine, no store opened, no
+// network, nothing written.
 extension MessagesService {
-    /// Keychain reads for the update intro. Each returns true (present), false (absent) or nil
-    /// (unreadable now: locked, an error). Call them off the main thread. An isolated test run
-    /// reads its in-memory store, which starts empty.
+    /// Each returns true (present), false (absent) or nil (unreadable now: locked, an error). Call them off the main thread. An
+    /// isolated test run reads its in-memory store, which starts empty.
     public struct UpdateIntroReads: Sendable {
         /// A session token (unbound or bound) or an enrolled device's key.
         public let session: @Sendable () -> Bool?
@@ -39,6 +37,6 @@ extension MessagesService {
         )
     }
 
-    /// Signed in on this device (any state with an account): the update intro's `stillDue`.
+    /// Signed in on this device (any state with an account).
     public var hasSession: Bool { account.account != nil }
 }

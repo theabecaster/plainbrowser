@@ -30,6 +30,18 @@ struct AddressPillLeadFitTests {
         try #require(pill.restingHostText).string
     }
 
+    /// `https` here is a page opened past a certificate warning.
+    @Test(arguments: ["http://longwalk.example/a", "https://longwalk.example/a"], [false, true])
+    func voiceOverHearsNotSecure(url: String, isPrivate: Bool) {
+        let pill = pill(width: 230, url: url, notSecure: true, isPrivate: isPrivate)
+        #expect(pill.accessibilityValue == "Not Secure, \(url)")
+        pill.setMode(reader: true, translated: false)
+        #expect(pill.accessibilityValue == "Reader, \(url)", "the word the pill shows")
+        pill.setMode(reader: false, translated: false)
+        pill.display(url: URL(string: url), notSecure: false)
+        #expect(pill.accessibilityValue == url)
+    }
+
     @Test func aNarrowReaderPillKeepsItsSymbolAndTheWholeHost() throws {
         for width in [CGFloat(230), 260, 290] {
             let pill = pill(width: width, reader: true)

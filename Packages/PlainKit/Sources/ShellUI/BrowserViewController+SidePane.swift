@@ -251,6 +251,8 @@ final class SidePaneUIState {
     private(set) var widthChoice = WidthChoice()
     /// The page shows although the layout has the pane take over: a drag or a settle is giving the width back.
     var revealsPage = false
+    /// The pane lies over all the pages.
+    var hidesPages = false
     /// The status items sit over the open pane: they take its paper's style.
     var holdsStatusItems = false
     var divider: SidePaneDividerController?
@@ -423,7 +425,8 @@ extension BrowserViewController {
             setSidePaneHoldsStatusItems(false)
             if !sidePaneUI.isAnimating { controller.view.isHidden = true }
             panes.slots[1].view.isHidden = false
-            if panes.view.accessibilityElementsHidden { panes.view.accessibilityElementsHidden = false }
+            sidePaneUI.hidesPages = false
+            updatePagesAccessibility()
             sidePaneUI.divider?.place(column: nil, layout: layout)
             return
         }
@@ -461,10 +464,18 @@ extension BrowserViewController {
         panes.slots[1].view.isHidden = sidePaneUI.isRequested && layout.sidePaneCoversSecondPane
         // The pages stay drawn under the opaque pane: a hidden web view stops painting and comes back blank for a
         // moment. Only VoiceOver leaves them.
-        let hidesPages = sidePaneUI.isRequested && layout.sidePaneTakesOver && !sidePaneUI.revealsPage
-        if panes.view.accessibilityElementsHidden != hidesPages { panes.view.accessibilityElementsHidden = hidesPages }
+        sidePaneUI.hidesPages = sidePaneUI.isRequested && layout.sidePaneTakesOver && !sidePaneUI.revealsPage
+        updatePagesAccessibility()
         darkPagesFollowCover()
         sidePaneUI.divider?.place(column: sidePaneUI.isRequested ? column : nil, layout: layout)
+    }
+
+    /// The one place that hides the pages from VoiceOver: under a pane with the whole width, or behind the open search
+    /// sheet. A post in the page's place follows them.
+    func updatePagesAccessibility() {
+        let hidden = sidePaneUI.hidesPages || isEditingAddress
+        if panes.view.accessibilityElementsHidden != hidden { panes.view.accessibilityElementsHidden = hidden }
+        updatePostViewerAccessibility()
     }
 
     /// On the top bar's row beside it, under it where the bar is over the column, or on the status items' row if the room

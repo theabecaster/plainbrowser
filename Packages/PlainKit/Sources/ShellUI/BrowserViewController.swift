@@ -1502,6 +1502,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func applyEditingLayout(_ editing: Bool, animated: Bool) {
         let changed = editing != isEditingAddress
         isEditingAddress = editing
+        updatePagesAccessibility()
         // A fresh search lasts as long as its field: closing it uncovers the page.
         if !editing {
             launchUI.isFreshSearch = false

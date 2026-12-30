@@ -16778,6 +16778,28 @@
      "text": "A message sent just before you delete its chat on another device no longer stays on this one."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "Email addresses, logins and long numbers you type in the address bar are no longer sent for search suggestions."
+    },
+    {
+     "kind": "Fixed",
+     "article": "not-secure",
+     "text": "VoiceOver now says Not Secure when it reads the address of a page that is not secure."
+    },
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "While you search from the address bar, VoiceOver no longer reads the page behind it."
+    }
+   ]
   }
  ]
 }

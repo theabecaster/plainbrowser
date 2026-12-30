@@ -437,8 +437,8 @@ BrowserCore's `SystemAccess.swift`).
 - **Content blocking has no gap on an update.** The last compiled lists stay attached until the new ones
   are ready. `blocklist-01` holds the rules worth most and compiles first.
 - **Reader's check stays small:** only `isProbablyReaderable` runs on each page.
-- **Suggestions.** Nothing that looks like an address or an intranet name goes to the search engine, and
-  nothing at all from a private tab. The top hit is a site until the text reaches a path.
+- **Suggestions.** Nothing that looks like an address or an intranet name goes to the search engine, no
+  e-mail address, login or long number either (`SuggestionPolicy`), and nothing at all from a private tab. The top hit is a site until the text reaches a path.
 
 ### AutoFill
 

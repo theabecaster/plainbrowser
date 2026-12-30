@@ -595,10 +595,10 @@ final class StateRulesTests: XCTestCase {
         app.launchArguments += ["-PlainTestStore"]
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
-        // Back on the tab the user left: the empty one, its start screen.
-        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 5), "the empty tab came back on screen")
+        // Back on the tab the user left: the empty one, its start screen, out of reach while the search sheet is open.
         let field = app.textFields["searchField"]
         if field.exists, field.hasKeyboardFocus { closeSearch(app) }
+        XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 5), "the empty tab came back on screen")
         app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))

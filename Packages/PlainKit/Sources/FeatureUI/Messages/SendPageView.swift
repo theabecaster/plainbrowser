@@ -43,8 +43,8 @@ nonisolated private enum SendWording {
     static func noMatch(_ query: String) -> String { String(localized: "No one matches “\(query)”.") }
 }
 
-/// Send in Plain: who gets the page, as a grid of faces (docs/state-rules.md, "Send in Plain and
-/// the share sheet: the people grid"). The card never gates a send.
+/// Send in Plain: who gets the page, as a grid of faces (docs/decisions.md, "Send in Plain: a
+/// grid of people"). The card never gates a send.
 public struct SendPageView: View {
     let model: any MessagesUIModel
     let url: URL

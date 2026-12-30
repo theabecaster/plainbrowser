@@ -201,9 +201,8 @@ final class PaneSlot: UIViewController {
         ring.layer.borderColor = Palette.accentOnGlass.resolvedColor(with: traitCollection).cgColor
     }
 
-    /// The outer bottom corners meet the screen's own round corners, so they take the display's radius
-    ///; the rest stay at `Radius.large`. Under a top bar the top corner beside the gutter
-    /// stays square, so behind the bar the two pages meet (`gutterCap`).
+    /// The outer bottom corners meet the screen's own round corners, so they take the display's
+    /// radius; the rest stay at `Radius.large`. Under a top bar the top corner beside the gutter stays square, so behind the bar the two pages meet (`gutterCap`).
     private func applyCorners() {
         guard isSplit else {
             clip.cornerConfiguration = .corners(radius: .fixed(0))

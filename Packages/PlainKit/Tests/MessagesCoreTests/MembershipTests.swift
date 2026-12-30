@@ -98,7 +98,6 @@ struct TestGroup {
         #expect(!CommitRules.isValid(commit(.create, actor: a, after: nil, members: [admin(a)]), after: s))
     }
 
-    /// Protocol §15.
     @Test func bootstrapValidatesTheWholeChain() throws {
         var g = TestGroup()
         let a = g.account(1), b = g.account(2), c = g.account(3)

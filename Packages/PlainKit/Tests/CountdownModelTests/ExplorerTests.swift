@@ -99,7 +99,6 @@ struct ExplorerTests {
         let maxStates: Int
         /// Every seed of every scenario is searched completely at least this deep.
         let minDepth: Int
-        /// `walkNumerator / walkDenominator` scales the `full` walk count.
         let walkNumerator: Int
         let walkDenominator: Int
         /// Random walks per seed for `coverage()`. `quick` leaves rare orderings to the fixed

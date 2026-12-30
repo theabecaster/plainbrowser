@@ -1589,7 +1589,6 @@ extension World {
                 o.phase = 1
             }
         } else if o.phase == 1 {
-            // Waiting for the system's callback.
             return
         } else {
             done = true

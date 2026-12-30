@@ -14,7 +14,6 @@ import Testing
         #expect(clock.wallTime(ofServer: 1_600_000, continuousNs: 50_000_000_000, boot: 7, wallMs: wallFast) == 1_900_000)
     }
 
-    /// T3.
     @Test func wallClockJumpIgnored() {
         var clock = ServerClock()
         clock.observe(.init(serverMs: 1_000_000, continuousNs: 10_000_000_000, boot: 1))

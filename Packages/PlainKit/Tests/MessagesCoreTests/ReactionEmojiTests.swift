@@ -65,7 +65,7 @@ import Testing
         #expect(parse("🇲🇽") != nil)
         #expect(parse("x") == nil)
         #expect(parse("lol") == nil)
-        // More than one emoji: the first, as before.
+        // More than one emoji: the first.
         #expect(parse("🔥😂") == .reaction(target: ID16(uuidString: id)!, targetAuthor: ID16(uuidString: id)!, emoji: "🔥", remove: false))
     }
 }

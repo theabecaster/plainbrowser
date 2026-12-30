@@ -100,7 +100,7 @@ import Testing
         #expect(EnvelopeMatrix.effectiveNotify(.ping, header: header, body: parsed, ownAccount: ana, ownHandle: "robin", ownName: "Robin", mentionRanges: ranges) == .normal)
         #expect(EnvelopeMatrix.effectiveNotify(.ping, header: header, body: parsed, ownAccount: ana, ownHandle: "ana", ownName: "Ana", mentionRanges: ranges, isGroup: false) == .normal)
         #expect(EnvelopeMatrix.effectiveNotify(.ping, header: header, body: parsed, ownAccount: leo, ownHandle: "leo", ownName: "Leo", mentionRanges: ranges) == .normal)
-        // No ranges, no @handle: lowered, as before.
+        // No ranges, no @handle: lowered.
         #expect(EnvelopeMatrix.effectiveNotify(.ping, header: header, body: parsed, ownAccount: ana, ownHandle: "ana") == .normal)
         // Never raised.
         #expect(EnvelopeMatrix.effectiveNotify(.normal, header: header, body: parsed, ownAccount: ana, ownHandle: "ana", ownName: "Ana", mentionRanges: ranges) == .normal)

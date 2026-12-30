@@ -30,7 +30,6 @@ import Testing
         #expect(CountdownTimeline.fold(midnight, events: []).end == 1_796_860_860_000)
     }
 
-    /// T5, T7.
     @Test func storedAfterEndIsEnded() {
         let s = CountdownTimeline.fold(origin, events: [])
         #expect(!s.isRunning(now: end + 5_000))
@@ -44,20 +43,17 @@ import Testing
         #expect(s.phase(now: end + 10_000) == .running)
     }
 
-    /// T10.
     @Test func extensionAfterEndRefused() {
         let s = CountdownTimeline.fold(origin, events: [e(11, end, sender, .extend)])
         #expect(s.end == end)
         #expect(s.extensions == 0)
     }
 
-    /// T11.
     @Test func lateCancelStillCancels() {
         let s = CountdownTimeline.fold(origin, events: [e(12, end - 1, sender, .cancel)])
         #expect(s.phase(now: end + 60_000) == .cancelled)
     }
 
-    /// T12, T13.
     @Test func orderIsSeqNotArrival() {
         let events = [e(14, 1_200_000, sender, .cancel), e(12, 1_100_000, sender, .extend), e(13, 1_150_000, ana, .reaction(.going))]
         let a = CountdownTimeline.fold(origin, events: events)
@@ -96,7 +92,6 @@ import Testing
         #expect(CountdownTimeline.fold(origin, events: [e(15, 1_300_000, ana, .replacedBy)]).terminal == nil)
     }
 
-    /// G4.
     @Test func onlySenderChangesNeverAnswers() {
         let s = CountdownTimeline.fold(origin, events: [
             e(11, 1_100_000, ana, .extend), e(12, 1_100_000, ana, .cancel), e(13, 1_100_000, sender, .reaction(.going)),
@@ -104,7 +99,6 @@ import Testing
         #expect(s.extensions == 0 && s.terminal == nil && s.answers.isEmpty)
     }
 
-    /// L4.
     @Test func atMostThreeExtensions() {
         let s = CountdownTimeline.fold(origin, events: (11...15).map { e(UInt64($0), 1_100_000, sender, .extend) })
         #expect(s.extensions == 3)

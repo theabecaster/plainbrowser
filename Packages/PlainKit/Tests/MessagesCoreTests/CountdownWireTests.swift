@@ -8,7 +8,6 @@ import Testing
         try #require(JSONSerialization.jsonObject(with: try JSONEncoder().encode(value)) as? [String: Any])
     }
 
-    /// S16.
     @Test func tokenLifecycle() throws {
         let base = Wire.PushRegistration(token: "ab", environment: .sandbox, pushSecret: Data([1]), filtering: false)
         #expect(try json(base)["activity_token"] == nil)

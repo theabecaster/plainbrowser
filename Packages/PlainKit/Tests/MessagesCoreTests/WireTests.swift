@@ -315,7 +315,6 @@ let wireFixtureNames: [String] = {
         #expect(throws: (any Error).self) { try Wire.decode(Wire.RetiredPrekey.self, from: Data(padded.utf8)) }
         let std = #"{"prekey_id":"50J5CHcUHL9BatQAsI+WUA","watermark":1}"#
         #expect(throws: (any Error).self) { try Wire.decode(Wire.RetiredPrekey.self, from: Data(std.utf8)) }
-        // A wrong length decodes but fails where the length matters.
         let r = try Wire.decode(Wire.RetiredPrekey.self, from: Data(#"{"prekey_id":"AAAA","watermark":1}"#.utf8))
         #expect(throws: CanonicalError.badLength) { try r.prekeyID.id16() }
         // Attachment `sha256` is standard base64 with padding, and nothing else.

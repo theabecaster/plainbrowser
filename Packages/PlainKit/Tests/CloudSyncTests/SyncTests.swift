@@ -40,7 +40,6 @@ import Testing
         await a.sync(server)
         await b.sync(server)
         #expect(try await b.database.favorites().map(\.title) == ["Uno"])
-        // Nothing B applied goes back as its own change.
         #expect(try await b.database.syncOutbox().isEmpty)
     }
 

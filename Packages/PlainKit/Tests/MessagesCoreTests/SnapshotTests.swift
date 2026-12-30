@@ -142,7 +142,6 @@ import Testing
         #expect(open(good) == .generic)
     }
 
-    /// Protocol §15.
     @Test func nseUnsendRebuildsOnlyFromTheUnsendersOwnWords() throws {
         let w = World()
         let snapshot = try w.snapshot(now: now)

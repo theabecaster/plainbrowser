@@ -40,7 +40,6 @@ import Testing
         #expect(throws: BodyError.malformed) { _ = try Body.parse(data(#"{"t":"text","text":"x","countdown":{"duration_s":600.5}}"#)) }
     }
 
-    /// §14 S19.
     @Test func oldBuildReadsText() throws {
         let text = "I'm on\n⏱ 10 min"
         let body = try Body.parse(data(#"{"t":"text","text":"I'm on\n⏱ 10 min","countdown":{"duration_s":600,"line":9}}"#))

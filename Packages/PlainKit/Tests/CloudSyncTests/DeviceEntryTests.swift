@@ -327,7 +327,6 @@ import Testing
         await a.sync(server)
         let sent = try #require(deviceRecords.first?["modifiedAt"] as? Date)
 
-        // Within a day and no tab changed: nothing goes.
         clock.advance(12 * 3600)
         await a.coordinator.willEnterBackground()
         #expect(a.transport.pendingSaves.isEmpty)
@@ -1078,7 +1077,6 @@ import Testing
         }
         #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
 
-        // Starting for another account deletes cached rows before releasing the hold.
         await b.start(account: "account-2")
         #expect(try await b.database.otherDevices(now: clock.now).isEmpty)
         let afterSwitch = try await b.database.writer.read { db in
@@ -1154,7 +1152,6 @@ import Testing
         await b.coordinator.purged()
         #expect(deviceRecords.isEmpty)
 
-        // A day later, backgrounding does not republish the purged device record.
         clock.advance(FixedChoices.otherDeviceRefreshInterval + 3600)
         await b.coordinator.willEnterBackground()
         await b.transport.send(b.coordinator, to: server, as: b.name)
@@ -1197,7 +1194,6 @@ import Testing
         await relaunched.coordinator.purged()
         #expect(try await relaunched.database.syncState(AppDatabase.syncDevicePurgedKey) != nil)
 
-        // Past a day later, starting and backgrounding do not queue or re-save B's record.
         clock.advance(FixedChoices.otherDeviceRefreshInterval + 3600)
         await relaunched.start()
         await relaunched.coordinator.willEnterBackground()
@@ -1281,7 +1277,6 @@ import Testing
         let workEntity = SyncEntity(.favorite, url("work-before").absoluteString)
         #expect(try await workDatabase.syncRecordName(for: workEntity, creating: false) != nil)
 
-        // Queue a daily refresh before the purge arrives, holding the send.
         clock.advance(FixedChoices.otherDeviceRefreshInterval + 3600)
         await b.coordinator.willEnterBackground()
         #expect(b.transport.pendingSaves.contains(id))
@@ -1435,7 +1430,6 @@ import Testing
         await b.sync(server)
         let id = try #require(deviceRecords.first?.recordID)
 
-        // A device save is already pending in the engine before an early purge arrives.
         b.transport.addPending(saves: [id], deletes: [])
         #expect(b.transport.pendingSaves.contains(id))
 

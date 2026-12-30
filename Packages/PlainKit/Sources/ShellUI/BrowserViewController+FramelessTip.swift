@@ -4,9 +4,10 @@ import DesignSystem
 import UIKit
 import WebEngine
 
-/// The lesson that the address can be pushed off its edge (docs/state-rules.md, "Frameless"; docs/ui-motion.md,
-/// "The dip"): the address dips toward its edge twice, with a line of words beside the bar. It comes to a still
-/// screen, takes no touch but its ×, and changes nothing of the bar: the dip is drawn over where it rests.
+/// The lesson that the address can be pushed off its edge (docs/state-rules.md, "Frameless";
+/// docs/ui-motion.md, "The dip"): the address dips toward its edge twice, with a line of words
+/// beside the bar. It takes no touch but its ×, and changes nothing of the bar: the dip is drawn
+/// over where it rests.
 @MainActor
 enum FramelessTip {
     /// One for all windows.
@@ -18,8 +19,8 @@ enum FramelessTip {
         return arguments.contains("-PlainFramelessTip") || !arguments.contains { $0.hasPrefix("-Plain") }
     }()
 
-    /// Read once a launch, never before its first frame, then kept here as it changes. Set from
-    /// outside by a test only: it is the process's, and another suite may have read it.
+    /// Read once a launch, never before its first frame, then kept here as it changes. Only a test
+    /// sets it from outside.
     static var loadedRecord: FramelessTipRecord?
     private static var record: FramelessTipRecord {
         if let loadedRecord { return loadedRecord }
@@ -65,8 +66,8 @@ extension BrowserViewController {
         onTop ? String(localized: "Push the address bar up to hide controls") : String(localized: "Push the address bar down to hide controls")
     }
 
-    /// The whole bar is here, on a page that may be alone: once both have been still for a moment the lesson comes.
-    /// Called at every such change; it costs nothing once the lesson is done.
+    /// The whole bar is here, on a page that may be alone: once both have been still for a moment the
+    /// lesson comes. Called at every such change; it costs nothing once the lesson is done.
     func awaitFramelessTip() {
         // The record is read last: before the first frame there is no window in front.
         guard framelessUI.tip.watch == nil, framelessUI.tip.since == nil, mayAwaitFramelessTip, FramelessTip.mayShow else { return }
@@ -170,8 +171,8 @@ extension BrowserViewController {
 
     // MARK: The dip
 
-    /// Drawn over the address where it rests, by the render server: the bar's state, its neighbours, the page and what
-    /// a touch finds stay as they are.
+    /// Drawn by the render server over the address where it rests: the bar's state, its neighbours,
+    /// the page and what a touch finds stay as they are.
     private func dipAddress() {
         guard !Motion.prefersCrossfade else { return }
         let way = CGFloat(FixedChoices.framelessDip) * (chromeOnTop ? -1 : 1), steps = Int(FramelessDip.duration * 120)

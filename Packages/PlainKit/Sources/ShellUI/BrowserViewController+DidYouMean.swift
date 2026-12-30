@@ -29,7 +29,7 @@ final class AddressCorrectionState {
     /// The "Did you mean" pages shown.
     var pages: [UUID: DidYouMeanPage] = [:]
     /// The tab whose page failed while the device was offline, and what was typed there: back
-    /// online, it loads again (and is corrected then if it still can't be found).
+    /// online, it loads again.
     var offline: (tab: UUID, typed: TypedAddress?)?
     /// The failed load that could go again since the network came back, while the person was flying
     /// the lost page: it waits for their tap.
@@ -52,10 +52,10 @@ final class AddressCorrectionState {
     }
 }
 
-/// A typed or pasted address whose site can't be found (`LoadFailure.notFound`) is never a dead
-/// end (owner, 2026-12-07): Plain goes to the site meant when it is sure, offers the likely ones on
-/// a "Did you mean" page, or searches for what was typed (docs/decisions.md, "An address that
-/// can't be found: correct, suggest or search").
+/// A typed or pasted address whose site can't be found is never a dead end: Plain goes to the
+/// site meant when it is sure, offers the likely ones on a "Did you mean" page, or searches for
+/// what was typed (docs/decisions.md, "An address that can't be found: correct, suggest or
+/// search").
 extension BrowserViewController {
     // MARK: Typed loads
 
@@ -81,14 +81,13 @@ extension BrowserViewController {
         }
     }
 
-    /// The tab's load ended in a failure: when it is the typed address and its site can't be
-    /// found, the check starts. Called once per failure, before the page state updates.
+    /// The tab's load failed: when it is the typed address and its site can't be found, the check
+    /// starts. Called once per failure, before the page state updates.
     private func loadDidFail(in tab: Tab) {
         let corrections = engineUI.corrections
-        // A check for an earlier failure is for a load that is gone.
         corrections.checks.removeValue(forKey: tab.id)?.cancel()
-        // Only the typed address's own load: the failed address is the one typed (a redirect or
-        // a page's own navigation that replaced it is another address).
+        // Only the typed address's own load: a redirect or a page's own navigation that replaced it
+        // is another address.
         guard let typed = corrections.typed.removeValue(forKey: tab.id), let error = tab.loadError,
               let tried = error.url, Self.sameAddress(tried, typed.url)
         else { return }
@@ -132,7 +131,7 @@ extension BrowserViewController {
               let tried = error.url, Self.sameAddress(tried, typed.url)
         else { return updatePageState() }
         // The network went while Plain checked: the lookups failed for that, not for the names.
-        // The offline page, and the typed address loads again once back online.
+        // The offline page shows, and the typed address loads again once back online.
         guard session.pool.systemAccess.isOnline else {
             engineUI.corrections.offline = (tab.id, typed)
             return updatePageState()
@@ -163,10 +162,8 @@ extension BrowserViewController {
         }
     }
 
-    /// The quiet note over the bar that says what Plain did instead (a toast: gone by itself, or
-    /// at once with any other). Only for the tab on screen.
-    /// `shorter` where the message would take more than two lines (the narrowest phones): never
-    /// cut (`Toast.shorter`).
+    /// The toast that says what Plain did instead. Only for the tab on screen. `shorter` shows
+    /// where the message would take more than two lines, so it is never cut (`Toast.shorter`).
     private func showCorrectionNote(_ message: String, shorter: String, in tab: Tab) {
         guard tab === currentTab else { return }
         showToastWhenFree { [weak self, weak tab] in
@@ -178,8 +175,7 @@ extension BrowserViewController {
     // MARK: The page
 
     /// Shows the "Did you mean" page for `tab` when it has one for its failed load, or holds
-    /// the error page back while the check runs. Returns false when neither applies, so the
-    /// error page shows as before.
+    /// the error page back while the check runs. Returns false when neither applies.
     func showsAddressCorrection(for tab: Tab, error: LoadError) -> Bool {
         let corrections = engineUI.corrections
         if corrections.checks[tab.id] != nil {
@@ -257,9 +253,9 @@ extension BrowserViewController {
         reloadFailedPage(tab, address: error.url ?? tab.url)
     }
 
-    /// Loads a failed page again (Reload, back online, cellular data back on): an address that
-    /// was typed stays typed, so it is still corrected if its site can't be found. The one way
-    /// every retry goes, so a retry never loses that, and the offline note is used once.
+    /// Loads a failed page again (Reload, back online, cellular data back on). Every retry goes
+    /// this way: an address that was typed stays typed, so it is still corrected if its site can't
+    /// be found, and the offline note is used once.
     func reloadFailedPage(_ tab: Tab, address: URL?) {
         let offline = engineUI.corrections.offline
         engineUI.corrections.offline = nil

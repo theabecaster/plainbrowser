@@ -5,20 +5,16 @@ import WebKit
 
 // MARK: - The bar as the screen draws it, frame by frame (`-PlainChromeProbe`)
 
-/// What a screenshot cannot show and a UI test cannot sample: the bottom bar's drawn place on
-/// every display frame while the page scrolls. Each frame it notes the page's offset, whether a
-/// finger is on it, the bar's collapse progress, the pill's glass as drawn (the presentation
-/// layers) and as set (the model layers, which the drawn one must follow with no animation of
-/// its own), the button bar's drawn top, the animations attached to the bar's views, and the
-/// page's bottom inset, the host's text as drawn (the resting label and the small pill's, their
-/// opacity and frames, and the text each shows), and whether the search sheet's morph scales the
-/// pill. `BarScrollMotionTests` reads the frames from the element `chrome.probe`, whose value is
-/// one sample per frame, `;`-separated, once a gesture is
-/// over; while it waits for that it reads `chrome.probe.state`, a few numbers about the last
-/// frames. Each sample also carries every place the bar set for the glass since the last one
-/// (`sets`, noted by `applyCollapse` and `applyFocusProgress` as they set it, with the time): a
-/// commit held up by a stall draws a place set between two samples, and the test then reads it
-/// as set, not as guessed. Debug builds, on request. Observes only: it lays nothing out.
+/// Records the bottom bar's drawn place on every display frame while the page scrolls, for
+/// `BarScrollMotionTests`: the page's offset, the finger, the collapse progress, the pill's
+/// glass as drawn (presentation layers) and as set (model layers, which the drawn one must
+/// follow with no animation of its own), the button bar, the animations on the bar's views, the
+/// host labels, and the sheet's morph.
+///
+/// Tests read `chrome.probe` once a gesture is over (one sample per frame, `;`-separated) and
+/// wait on `chrome.probe.state`. Each sample also carries every place set for the glass since
+/// the last one (`sets`): a commit held up by a stall draws a place set between two samples.
+/// Debug builds, on request. Observes only: it lays nothing out.
 @MainActor
 final class ChromeProbe: UIView {
     struct Sample {
@@ -64,8 +60,8 @@ final class ChromeProbe: UIView {
         pendingSets.append((CACurrentMediaTime(), rect))
     }
 
-    /// Notes frames while the probe is in a window; the link (which retains the probe) goes when
-    /// it leaves one, so a closed window leaves nothing ticking.
+    /// The display link retains the probe, so it goes when the probe leaves its window: a closed
+    /// window leaves nothing ticking.
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
@@ -120,8 +116,8 @@ final class ChromeProbe: UIView {
     }
 
     /// For `chrome.probe.state`: the last frame's time, and how long the bar, the page and the
-    /// finger have been still (no finger, no animation, nothing drawn or scrolled differently):
-    /// "<time>,<still seconds>,<progress>". A test waits on this, not on the whole record.
+    /// finger have been still: "<time>,<still seconds>,<progress>". A test waits on this, not on
+    /// the whole record.
     var stateSummary: String {
         let frames = ordered
         guard let last = frames.last else { return "0,0,0" }
@@ -167,8 +163,7 @@ extension BrowserViewController {
         view.addSubview(state)
     }
 
-    /// The bar set the glass's place (`applyCollapse`, `applyFocusProgress`): the probe, when it
-    /// runs, notes it as set, in its own coordinates (`chromeProbeSample`'s model).
+    /// The bar set the glass's place: the probe, when it runs, notes it in its own coordinates.
     func noteChromeSet() {
         guard let probe = chromeProbe else { return }
         let glass = pill.glassView
@@ -180,8 +175,8 @@ extension BrowserViewController {
         guard let scrollView = pageScrollView else { return nil }
         let glass = pill.glassView
         let root = view.layer
-        // The glass as set (the collapse places it by frame, so the model is whole without a
-        // layout here), and as drawn: the presentation tree is what the frame shows.
+        // The collapse places the glass by frame, so the model is whole without a layout here; the
+        // presentation tree is what the frame shows.
         let model = glass.layer.convert(glass.layer.bounds, to: root)
         func presented(_ layer: CALayer) -> CGRect {
             guard let shown = layer.presentation(), let rootShown = root.presentation() else { return layer.convert(layer.bounds, to: root) }

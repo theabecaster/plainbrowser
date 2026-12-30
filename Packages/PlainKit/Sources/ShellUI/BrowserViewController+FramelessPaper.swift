@@ -5,10 +5,10 @@ import FeatureUI
 import UIKit
 import WebEngine
 
-/// The paper of the way in and back is there before the push: made at a quiet moment, kept for as long as Plain
-/// is on screen (docs/decisions.md, "Frameless: the frame opens"). One tile of 256 KB for the look in use, on
-/// top of the 5 to 6 MB of pipelines the first one makes, which stay; the
-/// window's size and the bar's side change nothing of it.
+/// The paper of the way in and back, made at a quiet moment before the push and kept for as long
+/// as Plain is on screen (docs/decisions.md, "Frameless: the frame opens"). One tile of 256 KB
+/// for the look in use, on top of the 5 to 6 MB of pipelines the first one makes, which stay.
+/// The window's size and the bar's side change nothing of it.
 struct FramelessPaperState {
     /// The quiet moment is being waited for.
     fileprivate(set) var watch: Task<Void, Never>?
@@ -35,8 +35,9 @@ extension BrowserViewController {
         center.addObserver(self, selector: #selector(framelessSceneWentBehind(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
     }
 
-    /// Asks for the paper of the tab on screen where there is none, at the next quiet moment. Called whenever the
-    /// bar comes to rest, the page or the look changes and the window is back; two comparisons once it is there.
+    /// Asks for the paper of the tab on screen where there is none, at the next quiet moment. Called
+    /// whenever the bar comes to rest, the page or the look changes and the window is back; cheap
+    /// once it is there.
     func keepFramelessPaper() {
         framelessUI.fold.dropOtherLook(private: isFramelessPaperPrivate)
         guard framelessUI.paper.watch == nil, wantsFramelessPaper else { return }
@@ -66,8 +67,9 @@ extension BrowserViewController {
 
     private var isFramelessPaperPrivate: Bool { currentTab?.isPrivate == true }
 
-    /// Nothing folds under Reduce Motion, in Low Power Mode and on a hot phone. The private shield's leaving holds
-    /// paper back for half a second only: that is waited for, as nothing says when it is over.
+    /// Nothing folds under Reduce Motion, in Low Power Mode and on a hot phone. The private shield's
+    /// leaving holds paper back for half a second only: that is waited for, as nothing says when it
+    /// is over.
     private var lacksFramelessPaper: Bool {
         framelessUI.fold.lacksPaper(private: isFramelessPaperPrivate) && (Motion.playsPaper || Motion.crossfadesAtOnce)
     }

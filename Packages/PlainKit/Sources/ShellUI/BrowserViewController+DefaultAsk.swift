@@ -8,10 +8,10 @@ import UIKit
 import WebEngine
 
 /// The later default-browser ask in one window (docs/decisions.md, "The default-browser reminder
-/// really shows"). Whether it may show is `DefaultBrowserPrompts.laterAsk()`'s; this holds what this
-/// window's start screen and open field make of it.
+/// really shows"). `DefaultBrowserPrompts.laterAsk()` decides whether it may show; this holds
+/// what this window's start screen and open field make of it.
 final class DefaultAskState {
-    /// Whether the ask may show; the package tests stand a kept phone in here.
+    /// Whether the ask may show. Tests replace it.
     var read: () -> Bool = { DefaultBrowserPrompts.laterAsk() == .shows }
     /// The ask may show, as last read; `isRead` false: not read yet.
     var mayShow = false
@@ -43,9 +43,9 @@ extension BrowserViewController {
         defaultAsk.isRead = true
     }
 
-    /// The ask may have changed: the start screen's card leaves or arrives with its usual motion
-    /// (the empty tabs' cards are drawn again), and an open field's row leaves if its ask is over.
-    /// `rows` false: a new day began while the field is open, which moves nothing in it.
+    /// The ask may have changed: the start screen's card leaves or arrives with its usual motion,
+    /// and an open field's row leaves if its ask is over. `rows` false: a new day began while the
+    /// field is open, which moves nothing in it.
     func defaultAskMayHaveChanged(rows: Bool = true) {
         // Not read yet: nothing shows it, and a launch to a page never pays for the read.
         if defaultAsk.isRead {
@@ -66,8 +66,8 @@ extension BrowserViewController {
     }
 
     /// The empty field of a regular tab, in any profile: over a start screen, or the fresh search
-    /// Plain opens by itself after hours away, where nobody was reading the page behind it. Never the
-    /// field a person opens from a page, and never in a private tab.
+    /// Plain opens by itself after hours away. Never the field a person opens from a page, and
+    /// never in a private tab.
     private var isDefaultAskPlace: Bool {
         guard !showsPrivateMode else { return false }
         // The launch's own search, its tab not in yet: an empty one, or a fresh search over the saved one.
@@ -77,8 +77,8 @@ extension BrowserViewController {
 
     // MARK: The row in the field
 
-    /// The field opens: whether this opening has the row, before its first frame.
-    /// Under the launch splash it waits for the tab (`startSession`), or for the splash to go
+    /// Decides, before its first frame, whether this opening of the field has the row. Under the
+    /// launch splash it waits for the tab (`startSession`), or for the splash to go
     /// (`releaseLaunchKeyboard`): the row adds no read before the first frame.
     func decideDefaultAskForOpening() {
         guard currentTab != nil || !isFieldUnderSplash else { return endDefaultAskRow() }
@@ -108,8 +108,8 @@ extension BrowserViewController {
     /// Nobody has seen the launch's field yet: the splash, or an intro, is over it.
     private var isFieldUnderSplash: Bool { !launchUI.keyboardHolds.isEmpty }
 
-    /// The saved tabs or the system's answer came in while the splash still covers the launch's field,
-    /// or the splash goes before the tabs came: its opening is decided again. Later, they wait for the next opening.
+    /// The saved tabs or the system's answer came in, or the splash goes before the tabs came: a
+    /// field still under the splash is decided again. Later, they wait for the next opening.
     func decideDefaultAskOnceMore() {
         guard isEditingAddress, isFieldUnderSplash else { return }
         let before = defaultAsk.isInField
@@ -168,8 +168,7 @@ extension BrowserViewController {
             let answer = await DefaultBrowserPrompts.answer(to: trip)
             guard let self, isEditingAddress, defaultAsk.trip == trip else { return }
             guard answer == .isDefault else { return dropDefaultAskRow() }
-            // The ask itself is over: news of that (iOS can say late that Settings opened) leaves
-            // the row saying so.
+            // The ask itself is over: late news of that from iOS leaves the row saying so.
             defaultAsk.isInField = false
             defaultAsk.trip = nil
             defaultAsk.isDone = true

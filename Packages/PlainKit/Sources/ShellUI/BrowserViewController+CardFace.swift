@@ -6,10 +6,10 @@ import PerfSignposts
 import UIKit
 import WebEngine
 
-/// A picked card's face held over its page while that page has not drawn anything: a tab that was
-/// asleep, whose web view starts its load at the pick. The zoom lands on it and it stays, so the
-/// person sees the card become its page, never a blank sheet between them (`PictureHold`, the
-/// launch picture's rules, with an end of its own: `FixedChoices.cardFaceMaxHold`).
+/// A picked card's face held over its page until that page draws something: a tab that was
+/// asleep starts its load at the pick. The zoom lands on the face and it stays, so the person
+/// never sees a blank sheet between the card and its page. Same rules as `PictureHold`, with
+/// an end of its own (`FixedChoices.cardFaceMaxHold`).
 @MainActor
 final class CardFaceHold {
     let tabID: TabID
@@ -37,9 +37,9 @@ extension BrowserViewController {
         return !tab.showsPostFrame && !(tab.tier == .live && session.pool.hasWebView(for: tab))
     }
 
-    /// Puts the card's face (`face`: a tab's, in a size) over the page of each of `tabs` that a pane
-    /// shows, under the switcher, before the zoom starts. A face still held over a page picked again
-    /// before it drew stays.
+    /// Puts each tab's card face (`face`: a tab's, in a size) over its page in the panes, under
+    /// the switcher, before the zoom starts. A face still held over a page picked again before it
+    /// drew stays.
     func holdCardFaces(of tabs: [TabID], face: (TabID, CGSize) -> UIView) {
         dropCardFaces { shownContainer(of: $0.tabID) == nil || tabs.contains($0.tabID) }
         guard launchUI.cover == nil else { return }

@@ -9,9 +9,9 @@ import WebEngine
 /// certificate warnings, form resubmission, other apps, permissions and crashes. Downloads and
 /// the link menu are in `+PageFeatures` and `+Tabs`.
 ///
-/// Every question is a system alert with one sentence (docs/ui-reference.md, "Wording"), shown
-/// one at a time over whatever is on screen. Answers to permission prompts are remembered per
-/// site by the engine (`SitePermissionStore`), so each site asks once.
+/// Every question is a system alert with one sentence (docs/ui-reference.md, "Wording"), one at
+/// a time over whatever is on screen. The engine remembers answers to permission prompts per
+/// site (`SitePermissionStore`).
 extension BrowserViewController: EngineHost {
     // MARK: TabPresenter
 
@@ -23,9 +23,9 @@ extension BrowserViewController: EngineHost {
         let cause: PaneCause = .late(ticket ?? sidePaneUI.ticket(), door: "popup.child")
         // A page in the post viewer opened a window: the viewer's page becomes a tab first, so
         // the new one has an opener in the list to sit beside and go back to.
-        // While the viewer is still opening or explicitly closing it cannot: the window is refused.
-        // An automatic close triggered when Messages left the side pane finishes synchronously only
-        // for a pop-up replay requested before that close; fresh requests after the close are refused.
+        // While the viewer is opening or being closed by hand it cannot: the window is refused.
+        // An automatic close, when Messages left the side pane, finishes synchronously only for a
+        // pop-up replay requested before it; requests after it are refused.
         if isPostViewerTab(opener),
            !(opener === messagesUI.viewer.tab && promotePostViewer(cause: cause)),
            !adoptAutomaticallyClosedPostViewerTab(opener, ticket: ticket, cause: cause) {
@@ -34,10 +34,10 @@ extension BrowserViewController: EngineHost {
         }
         session.tabs.add(child, after: opener)
         // A popup of a page of another profile (one the window left) waits in that profile's list:
-        // only an explicit pick moves the window to another profile (F14 of the tab model).
+        // only an explicit pick moves the window to another profile.
         guard !session.tabs.isOfOtherProfile(child) else { return }
-        // A page out of sight (a site allowed to open pop-ups by itself, in a background tab)
-        // never takes the screen: its pop-up waits beside it in the list.
+        // A page out of sight (a background tab allowed to open pop-ups) never takes the screen:
+        // its pop-up waits beside it in the list.
         guard opener === currentTab || session.pool.isOnScreen(opener) else { return }
         // The popup takes the screen; Back (or the page's window.close()) returns to the opener.
         if isShowingGallery { dismissGalleryFading() }
@@ -150,8 +150,8 @@ extension BrowserViewController: EngineHost {
 
     // MARK: ExternalAppPresenter
 
-    /// A custom-scheme link (docs/research/app-links.md, 4.3). The question names no app: any
-    /// app may register a scheme, and Plain cannot learn which one would open.
+    /// A custom-scheme link. The question names no app: any app may register a scheme, and Plain
+    /// cannot learn which one would open.
     public func tab(_ tab: Tab, openExternally url: URL, asking: Bool) async -> ExternalOpenResult {
         await openExternally(url, asking: asking, about: tab)
     }
@@ -225,9 +225,9 @@ extension BrowserViewController: EngineHost {
     }
 
     /// Shows the alert `make` builds once the questions before it are answered, and returns the
-    /// answer its actions pass to `finish`. When it can't be shown (the screen is busy leaving) or
-    /// goes away unanswered (the scene closed), the fallback `make` returned is the answer, so the
-    /// engine never waits forever and the next question is not stuck behind it.
+    /// answer its actions pass to `finish`. When it can't be shown or goes away unanswered (the
+    /// scene closed), the answer is the fallback `make` returned, so the engine never waits forever
+    /// and the next question is not stuck behind it.
     ///
     /// `tab`: the one that asks, nil for Plain's own. The window is made ready for the question first
     /// (`showAddressForQuestion`); one that may not be asked there gets the fallback too.
@@ -274,9 +274,8 @@ extension BrowserViewController: EngineHost {
         return url.port.map { "\(name):\($0)" } ?? name
     }
 
-    /// "Allow example.com to use your camera?": one whole sentence for each thing WebKit asks for
-    /// (the camera, the microphone, or both at once; location; motion), so a language words each
-    /// its own way.
+    /// "Allow example.com to use your camera?": one whole sentence for each thing WebKit asks for,
+    /// so a language words each its own way.
     static func permissionQuestion(_ permissions: [SitePermission], site: String) -> String {
         if permissions.contains(.camera) && permissions.contains(.microphone) {
             // In the order WebKit asked, as the English always read.

@@ -1365,7 +1365,8 @@ and the session token are this-device-only Keychain items.
 ### Disk full
 
 - **S11.5** `SQLITE_FULL`, or a failed local attachment write, rolls the batch back; nothing is
-  acknowledged; receiving pauses until the next foreground or 60 s, sends stay queued. The UI
+  acknowledged; receiving pauses until the next foreground or 60 s, sends stay queued. Only an
+  error about the row's own values files the row as failed (api §6 "Rows that fail"). The UI
   names the cause (string: D11).
 
 ### Sign Out and Delete Account

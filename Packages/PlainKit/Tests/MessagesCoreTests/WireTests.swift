@@ -272,6 +272,12 @@ let wireFixtureNames: [String] = {
             event: row
             data: {"kind":"envelope","q":1}
 
+            event: row
+            data: {"kind":"envelope","q":2,"se
+
+            event: row
+            data: {"kind":"envelope"}
+
             event: revoked
             data: {}
 
@@ -282,7 +288,7 @@ let wireFixtureNames: [String] = {
 
             """
         let events = p.feed(Data(text.utf8))
-        #expect(events == [.unknown("future_thing"), .resync(head: 40), .replaced(generation: 9), .malformed("row"), .revoked, .unknown("message")])
+        #expect(events == [.unknown("future_thing"), .resync(head: 40), .replaced(generation: 9), .row(.unknown(kind: "envelope", q: 1)), .malformed("row"), .malformed("row"), .revoked, .unknown("message")])
         // An event with no data is not dispatched, and a partial line waits for its end.
         let partial = p.feed(Data("event: row\ndata: {\"kind\":\"void\",\"q\":5,\"at\":1}".utf8))
         let rest = p.feed(Data("\n\n".utf8))
@@ -306,6 +312,27 @@ let wireFixtureNames: [String] = {
         #expect(throws: (any Error).self) { try Wire.decode(Wire.QueueRow.self, from: Data(#"{"kind":"future"}"#.utf8)) }
         let page = Data(#"{"rows":[{"kind":"void","q":1,"at":2},{"kind":"x","q":2}],"head":2,"expired_through":0,"retired_prekeys":[]}"#.utf8)
         #expect(try Wire.decode(Wire.QueuePage.self, from: page).rows.map(\.q) == [1, 2])
+    }
+
+    @Test func aRowThatDoesNotReadKeepsItsPlaceInThePage() throws {
+        let page = try decode(Wire.QueuePage.self, "queue-page.json")
+        guard case .envelope(let whole) = page.rows[0] else { Issue.record("no envelope"); return }
+        func damaged(_ member: String, _ value: Any) throws -> Wire.QueueRow {
+            var row = try #require(try JSONSerialization.jsonObject(with: Fixtures.data("queue-row.json")) as? [String: Any])
+            row[member] = value
+            return try Wire.decode(Wire.QueueRow.self, from: JSONSerialization.data(withJSONObject: row))
+        }
+        for (member, value) in [("ct", "!!" as Any), ("enc", 1), ("prekey_id", NSNull()), ("notify", "later"), ("retract_seq", "x")] {
+            guard case .envelope(let row) = try damaged(member, value) else { Issue.record("\(member) lost the envelope"); continue }
+            #expect(row.q == whole.q && row.seq == whole.seq && row.clientID == whole.clientID && row.senderAccount == whole.senderAccount)
+            #expect(throws: (any Error).self) { try row.sealed() }
+            #expect(throws: (any Error).self) { try row.prekey() }
+        }
+        #expect(try damaged("class", "later") == .unknown(kind: "envelope", q: whole.q))
+        #expect(try damaged("client_id", "x") == .unknown(kind: "envelope", q: whole.q))
+        #expect(throws: (any Error).self) { try damaged("q", "x") }
+        let block = Data(#"{"kind":"block","q":4,"at":1,"account_id":"x","blocked":true}"#.utf8)
+        #expect(try Wire.decode(Wire.QueueRow.self, from: block) == .unknown(kind: "block", q: 4))
     }
 
     @Test func idsAndBinaryAreStrict() throws {

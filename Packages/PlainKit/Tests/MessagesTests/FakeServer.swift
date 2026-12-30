@@ -916,14 +916,29 @@ actor FakeServer: MessagesTransport {
         }
     }
 
+    /// The next message envelope queued for `name` carries these members instead, on the stream and
+    /// in the queue alike.
+    private var damages: [String: [String: String]] = [:]
+    func damageNextMessage(to name: String, _ members: [String: String]) { damages[name] = members }
+    /// The next message envelope reaches `name`'s streams cut off; the queue has it whole.
+    private var cuts: Set<String> = []
+    func cutNextMessage(to name: String) { cuts.insert(name) }
+
     private func enqueue(_ row: [String: Any], to device: ID16) {
         let q = (heads[device] ?? 0) + 1
         heads[device] = q
         var row = row
         row["q"] = q
+        var isCut = false
+        if row["class"] as? String == "message", let name = accounts.first(where: { $0.value.devices[device] != nil })?.key {
+            for (member, value) in damages.removeValue(forKey: name) ?? [:] { row[member] = value }
+            isCut = cuts.remove(name) != nil
+        }
         queues[device, default: []].append(row)
         allRows[device, default: []].append(row)
-        for c in streams[device, default: [:]].values { c.yield(event("row", row, id: q)) }
+        for c in streams[device, default: [:]].values {
+            c.yield(isCut ? Data("event: row\nid: \(q)\ndata: {\"kind\":\"envelope\",\"q\":\(q),\"se\n\n".utf8) : event("row", row, id: q))
+        }
     }
 
     private func accountJSON(_ a: Account) -> [String: Any] {
@@ -1527,6 +1542,7 @@ actor FakeServer: MessagesTransport {
                 return (200, ["membership_version": (extraCommits[id]?.last?.version ?? 1), "commits": all])
             }
             if method == "GET", tail.isEmpty {
+                guard conversation.members.contains(me.id) else { return error(404, "not_found") }
                 return (200, [
                     "id": id.uuidString, "kind": conversation.isGroup ? "group" : "dm", "membership_version": extraCommits[id]?.last?.version ?? 1,
                     "last_seq": conversation.seq,

@@ -66,7 +66,7 @@ extension Wire {
     }
 
     /// `unknown` is an event type this client ignores; `malformed` is a known type whose data did
-    /// not decode, which the client treats as a broken stream.
+    /// not decode; for a `row` the client treats the stream as broken.
     public enum Event: Equatable, Sendable {
         case meta(MetaEvent)
         case row(QueueRow)

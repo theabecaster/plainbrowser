@@ -1,0 +1,208 @@
+import Foundation
+@testable import Messages
+import MessagesCore
+import PlainSQLite
+import SQLite3
+import Synchronization
+import Testing
+
+/// Rows that do not read, or that the store or the server refuses for good (messages-api.md §6
+/// "Rows that fail"): never passed over in silence, and never in the way of the rows behind them.
+@Suite(.serialized, .timeLimit(.minutes(2))) struct QueueRowFailureTests {
+    private func seeded() async throws -> Pair {
+        let pair = try await Pair.make()
+        _ = await pair.ana.send("seed", in: pair.conversation)
+        try await eventually("ben has seed") { await pair.ben.texts(in: pair.conversation) == ["seed"] }
+        try await eventually("seed acknowledged") { await pair.server.queuedEnvelopes("ben") == 0 }
+        return pair
+    }
+
+    private func send(_ texts: [String], _ pair: Pair) async throws {
+        for text in texts {
+            _ = await pair.ana.send(text, in: pair.conversation)
+            try await eventually("\(text) is sent") { await pair.ana.item(text, in: pair.conversation)?.delivery ?? .sending >= .sent }
+        }
+    }
+
+    /// Ben's store refuses a message with these words, as a value a constraint does not allow.
+    private func refuse(_ words: String, _ pair: Pair) async throws {
+        let store = try #require(await pair.ben.engine.store)
+        try await store.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER refuse_words BEFORE INSERT ON message WHEN new.body = '\(words)'
+                BEGIN SELECT RAISE(ABORT, 'refused'); END
+                """)
+        }
+    }
+
+    private func block(_ id: String, _ pair: Pair) async {
+        await pair.server.inject(["kind": "block", "at": await pair.ben.engine.nowMs, "account_id": id, "blocked": true], to: "ben")
+    }
+
+    private func blocks(_ pair: Pair) async throws -> [String] {
+        let store = try #require(await pair.ben.engine.store)
+        return try await store.read { db in try String.fetchAll(db, sql: "SELECT account_id FROM block") }
+    }
+
+    // MARK: Rows that do not read
+
+    @Test func aRowCutOffOnTheStreamIsReadFromTheQueue() async throws {
+        let pair = try await seeded()
+        await pair.server.cutNextMessage(to: "ben")
+        let connects = await pair.server.streamConnects
+        try await send(["cut", "after"], pair)
+        try await eventually("ben has both", seconds: 10) { await pair.ben.texts(in: pair.conversation) == ["seed", "cut", "after"] }
+        try await eventually("acknowledged") { await pair.server.queuedEnvelopes("ben") == 0 }
+        try await eventually("connected again") { await pair.ben.probe.connection == .connected }
+        // Ana's stream stays; Ben's opens once more.
+        #expect(await pair.server.streamConnects == connects + 1)
+        await pair.stop()
+    }
+
+    @Test func anEnvelopeThatNeverReadsLeavesItsPlaceholderOnTheStream() async throws {
+        let pair = try await seeded()
+        await pair.server.damageNextMessage(to: "ben", ["ct": "!!"])
+        let connects = await pair.server.streamConnects
+        try await send(["lost", "after"], pair)
+        try await eventually("ben sees where it was", seconds: 10) { await pair.ben.texts(in: pair.conversation) == ["seed", "<unreadable>", "after"] }
+        try await eventually("acknowledged") { await pair.server.queuedEnvelopes("ben") == 0 }
+        #expect(await pair.server.streamConnects == connects, "a row that never reads must not end the stream")
+        await pair.stop()
+    }
+
+    @Test func anEnvelopeThatNeverReadsDoesNotFailItsPage() async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        try await send(["one"], pair)
+        // A value of a newer format.
+        await pair.server.damageNextMessage(to: "ben", ["notify": "later"])
+        try await send(["lost", "two"], pair)
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(await pair.ben.texts(in: pair.conversation) == ["seed", "one", "<unreadable>", "two"])
+        #expect(await pair.server.queuedEnvelopes("ben") == 0)
+        await pair.stop()
+    }
+
+    @Test func anotherKindThatNeverReadsDoesNotFailItsPage() async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        let blocked = ID16.random().uuidString
+        await block("no account", pair)
+        await block(blocked, pair)
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(try await blocks(pair) == [blocked])
+        await pair.stop()
+    }
+
+    // MARK: Rows that are refused
+
+    @Test func aRowTheStoreRefusesDoesNotHoldBackItsPage() async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        try await send(["one", "bad", "two"], pair)
+        try await refuse("bad", pair)
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(await pair.ben.texts(in: pair.conversation) == ["seed", "one", "<unreadable>", "two"])
+        #expect(await pair.server.queuedEnvelopes("ben") == 0)
+        await pair.stop()
+    }
+
+    @Test func aRowTheStoreRefusesDoesNotHoldBackTheStream() async throws {
+        let pair = try await seeded()
+        try await refuse("bad", pair)
+        try await send(["bad", "after"], pair)
+        try await eventually("ben has the next one", seconds: 10) { await pair.ben.texts(in: pair.conversation) == ["seed", "<unreadable>", "after"] }
+        try await eventually("acknowledged") { await pair.server.queuedEnvelopes("ben") == 0 }
+        await pair.stop()
+    }
+
+    @Test func anotherKindTheStoreRefusesDoesNotHoldBackItsPage() async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        let refused = ID16.random().uuidString, taken = ID16.random().uuidString
+        let store = try #require(await pair.ben.engine.store)
+        try await store.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER refuse_block BEFORE INSERT ON block WHEN new.account_id = '\(refused)'
+                BEGIN SELECT RAISE(ABORT, 'refused'); END
+                """)
+        }
+        await block(refused, pair)
+        await block(taken, pair)
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(try await blocks(pair) == [taken])
+        await pair.stop()
+    }
+
+    /// A full disk or a locked file says nothing about the row: it stays the server's.
+    @Test(arguments: [SQLITE_FULL, SQLITE_BUSY, SQLITE_LOCKED, SQLITE_IOERR, SQLITE_ERROR])
+    func aStoreThatFailsForNowKeepsEveryRow(code: Int32) async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        try await send(["one", "two"], pair)
+        let queued = await pair.server.queuedEnvelopes("ben")
+        let fails = Mutex(true)
+        await pair.ben.engine.setQueueBatchBeforeCommitForTest {
+            if fails.withLock({ $0 }) { throw DatabaseError(resultCode: code) }
+        }
+        #expect(await pair.ben.engine.drainQueue() == false)
+        #expect(await pair.ben.texts(in: pair.conversation) == ["seed"])
+        #expect(await pair.server.queuedEnvelopes("ben") == queued)
+        fails.withLock { $0 = false }
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(await pair.ben.texts(in: pair.conversation) == ["seed", "one", "two"])
+        #expect(await pair.server.queuedEnvelopes("ben") == 0)
+        await pair.ben.engine.setQueueBatchBeforeCommitForTest(nil)
+        await pair.stop()
+    }
+
+    /// Only the server's own word that a thing is not there is final. A refusal that may pass, or
+    /// one from something in front of the server, keeps the row.
+    @Test func onlyErrorsAboutTheRowAreFinal() {
+        func http(_ status: Int, _ code: String) -> APIError { .http(status: status, code: code, body: Data(), retryAfter: nil) }
+        #expect(MessagesEngine.isFinalForRow(http(404, "not_found")))
+        for error in [http(404, "http_404"), http(401, "session_invalid"), http(403, "account_banned"), http(426, "upgrade_required"),
+                      http(429, "rate_limited"), http(503, "unavailable"), http(0, "decode"), .transport, .notStored, .noLocalToken] {
+            #expect(!MessagesEngine.isFinalForRow(error))
+        }
+        for code in [SQLITE_CONSTRAINT, SQLITE_CONSTRAINT | (8 << 8), SQLITE_MISMATCH, SQLITE_TOOBIG] {
+            #expect(MessagesEngine.isFinalForRow(DatabaseError(resultCode: code)))
+        }
+        #expect(!MessagesEngine.isFinalForRow(StoreRetired()))
+        #expect(!MessagesEngine.isFinalForRow(CancellationError()))
+    }
+
+    /// The server answers 404 for a group this account is no longer in.
+    @Test func aGroupLeftBeforeItsRowIsReadDoesNotHoldBackTheQueue() async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        let ben = await pair.ben.accountID
+        let group = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [ben])
+        try await pair.ana.engine.changeGroup(conversationID: group, change: .remove([ben]))
+        try await send(["after"], pair)
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(await pair.ben.texts(in: pair.conversation) == ["seed", "after"])
+        #expect(await pair.server.queuedEnvelopes("ben") == 0)
+        await pair.stop()
+    }
+
+    // MARK: The drain's end
+
+    @Test func aPageWithNothingNewEndsTheDrain() async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        let committed = await pair.ben.engine.committedQueue()
+        #expect(committed > 0)
+        let page = #"{"rows":[{"kind":"void","q":1,"at":1}],"head":\#(committed + 5),"expired_through":0,"retired_prekeys":[]}"#
+        await pair.server.answerRaw("/v1/queue", Data(page.utf8))
+        let asked = await pair.server.exact("GET /v1/queue")
+        let ben = pair.ben
+        let drain = Task { await ben.engine.drainQueue() }
+        let ended = try? await within("the drain ends", seconds: 5) { await drain.value }
+        drain.cancel()
+        #expect(ended == false)
+        #expect(await pair.server.exact("GET /v1/queue") <= asked + 2)
+        #expect(await pair.ben.engine.committedQueue() == committed)
+        await pair.stop()
+    }
+}

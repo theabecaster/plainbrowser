@@ -7,11 +7,11 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | Command | What it does |
 |---|---|
 | `scripts/build.sh` | `xcodegen generate`, then a Debug simulator build of the app and UI tests (no simulator needed), for this Mac's architecture only (arm64). Log: `build/build.log`. |
-| `scripts/check.sh [--merge\|--all] [--dry-run] [--wide] [--host <name>]` | The way to test a change: picks the tests it needs and runs them on a test Mac through the job queue. Tier 1 by default, `--merge` before `dev`, `--all` nightly and before TestFlight. See `docs/testing.md`. |
+| `scripts/check.sh [--merge\|--all] [--dry-run] [--wide] [--host <name>]` | The way to test a change: picks the tests it needs and runs them on a test Mac through the job queue. Tier 1 by default, `--merge` for a risky merge, `--all` once per release. See `docs/testing.md`. |
 | `scripts/test.sh` | What `check.sh` runs on the test Mac: `swift test`, PlainKit's tests on an iOS simulator (`--package-ios`), and a test plan (`--plan`, `--only`) on the Duo, iPhone 17 or iPad (`--devices duo,17,ipad`). Failed tests run once more; a pass then is reported FLAKY. With no options: all of `swift test`, then the Smoke plan on the Duo and iPhone 17. Claims a simulator set on the Mac, resets each device before use and shuts it down after (see "Simulators"). |
 | `scripts/perf-ab.sh <base> [<candidate>]` | The simulator perf A/B, run against the tag `perf-baseline`: both builds measured in turns on one simulator of a test Mac. It runs alongside a merge or a release and never holds one. Measures only what the diff can move. See "Perf A/B". |
 | `~/.claude/scripts/plain-remote.zsh <host> <lane> '<cmd>'` | The shared job queue every build and test job goes through (source: `scripts/lib/plain-remote.zsh`; install with `scripts/install-plain-remote.sh`). See "Test Macs". |
-| `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once at the end of a body of work, on the spare test iPhone. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
+| `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once at the end of a body of work, on the spare test iPhone. The simulator mode (the default) is trend only. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
 | `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one simulator per screen class and setting from the Mac's set, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
 | `scripts/tf.sh before\|status\|phone\|record` | The lead's side of the TestFlight pipeline. See "TestFlight". |
@@ -55,8 +55,8 @@ lines.
 
 ## Test Macs
 
-Every build, test and perf job runs on a test Mac (test Mac 1 or test Mac 2), never on this one,
-so the owner can keep working here. Every job goes through the shared queue,
+Every build, test and perf job runs on a test Mac (test Mac 1 or test Mac 2), or in one of this
+Mac's shared slots, so the owner can keep working here. Every job goes through the shared queue,
 `~/.claude/scripts/plain-remote.zsh <host> <lane> '<command>'`: two job slots per test Mac (and one
 or two on this Mac, `local`, nice'd), taken in arrival order, one job per lane at a time, build and tests
 batched into one job. `scripts/check.sh` uses it for you.
@@ -95,40 +95,26 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
 - This Mac (`local`, or `auto:<name>` while a slot is free) has job slots shared by every lane,
   run with `nice -n 10` in the checkout itself: `/usr/bin/lockf` on `/tmp/plain-local.lock`
   (slot `local` in the log) and, once `PLAIN_LOCAL_SLOTS=2` is set in the main checkout's
-  `scripts/local.env` (or the environment), `/tmp/plain-local-2.lock` (slot `local-2`; owner,
-  2026-12-10: 14 cores and 36 GB free for it). One job per checkout runs here at a time (they would
+  `scripts/local.env` (or the environment), `/tmp/plain-local-2.lock` (slot `local-2`). One job per checkout runs here at a time (they would
   share its `build/`), under a checkout lock taken with the slot. The jobs of a checkout keep their
   own order too (`<checkout lock>.line`): one that waits for its checkout goes before the
   checkout's next job, even one queued right after the running job ended. After the job the matrix removes
   its build output (`build/sim`, `build/build.log`) and shuts down its simulators. `auto:` falls back to the
   test Mac at once when the slots are taken or other jobs wait for them.
-- Turn the second slot on (`PLAIN_LOCAL_SLOTS=2`) only when both hold: no job is waiting or
-  running on this Mac that started before the switch (a queue copy from before 2026-12-10 knows one
-  slot and no checkout lock, so a job of its checkout could start beside it; a newer one started
-  with one slot holds its place in line for a slot it cannot use, until it runs), and every lane that queues jobs here runs scripts
-  from this change or later: the Device Hub lock in `duo-fold.sh` and the per-slot simulator sets
-  in `scripts/lib/sim.zsh` (`test.sh`, `matrix.sh` and `perf-gate.sh`). Until
-  then two jobs here could press Device Hub at the same time or share a simulator. Unset it to go
-  back.
 - It copies the checkout's sources to `<host>:~/plain-lanes/<lane>` with rsync (no `.git`, no
   build output, no `.claude`, no `local.env`), adds the gitignored signing config from the main
   checkout, and commits a snapshot there, since the scripts call git.
 - **Keep one lane name per worktree** (its folder name; `PLAIN_LANE` for the scripts) and do not
   delete the lane or its `build/` after a job. The lane keeps `build/` and the package's `.build`
   between jobs, so only its first job builds clean (31 s); later ones build incrementally (2 to
-  4 s). Before 2026-12-06 every job paid the clean build, because jobs ended with `rm -rf build/...`
-  or used a new lane name each time. Remove the lane once, when the work is done. The queue
+  4 s). Remove the lane once, when the work is done. The queue
   itself removes lanes no job has used for 2 days (`.plain-lane` in the lane marks its last job).
 - It runs the command in a login shell (for Homebrew's PATH) in one of the host's two job slots
   (`/usr/bin/lockf` on `/tmp/plain-sim-1.lock` and `/tmp/plain-sim-2.lock`): whichever frees
   first, polled every 20 s. A priority job also leaves a mark (`/tmp/plain-priority.<lane>`)
-  holding its ticket; an empty mark under 3 hours old (from a queue copy older than 2026-12-10)
-  keeps the other lanes off that host, as before. Queue copies from before 2026-12-10 honor any
-  mark for 3 hours, so a mark of this version is dated 2 minutes short of that and written again
-  every round while its job waits: it lapses at most 2 minutes after the job starts, leaves the
+  holding its ticket, dated so that it lapses at most 2 minutes after the job starts, leaves the
   line to sync, or is killed. Expect to queue behind other lanes.
-- Waiting jobs run in arrival order on each host (2026-12-10; before, a lane that queued its next
-  job right after one ended took the slot ahead of jobs that had waited for hours). Before its
+- Waiting jobs run in arrival order on each host. Before its
   first try a job puts a ticket in `/tmp/plain-queue` (this Mac's own slots: `/tmp/plain-queue/local`)
   on every host it may use and refreshes it each round; it takes a slot only when the jobs with
   live tickets ahead of it there, oldest first, each taking a free slot they can use, leave one it
@@ -143,25 +129,17 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   job holds it, so a job whose go is old, or that an older job lined up behind meanwhile, lets the
   slot go and waits again. The slot locks still decide who runs, so a job never runs twice. There
   is no lock around a line, so a suspended job holds nothing but its ticket, which runs out.
-  Copies of the queue from before 2026-12-10 that
-  are still waiting have no ticket and take any free slot, as they did: they can go ahead of newer
-  jobs until each has run or hit its caller's time limit (not every caller sets one), and an old
-  both-slot waiter (perf A/B) can wait as long as one-slot jobs keep a slot busy, as before. Arrival
-  order holds fully once those have drained.
-- Simulator slots (2026-12-10): `PLAIN_SIM_SLOTS` in the main checkout's `scripts/local.env` (or
+- Simulator slots: `PLAIN_SIM_SLOTS` in the main checkout's `scripts/local.env` (or
   the environment), alias=count pairs (`"mac2=1"`; `local` is this Mac), says how many of a host's
   slots may run a simulator job; a host it does not name runs one in every slot. Test Mac 2 (16 GB)
   swaps with two simulators, so it gets `mac2=1`: its first slot runs any job, its second only
   build jobs. A job is a simulator job unless it says `PLAIN_REMOTE_KIND=build` (no simulator:
   builds, macOS package tests, lint); `scripts/check.sh` says so itself for a run of macOS package
   tests only. On a host with fewer simulator slots than slots, a build job runs only in the
-  build-only slot (2026-12-15: a build in the simulator slot made a priority simulator job wait
-  with the build-only slot empty) and may go past an older simulator job that waits for a simulator
+  build-only slot and may go past an older simulator job that waits for a simulator
   slot (it never needs that slot). Two build jobs there run one after the other. A running build job says so beside its
-  slot lock (`<lock>.build`, its pid and start time); any other running job counts as a simulator, a job of a
-  queue copy from before 2026-12-10 too, so no new simulator job starts beside it. Those copies know
-  no kinds, though: until the ones still waiting have drained, one of them may start a simulator in
-  the second slot beside a new simulator job.
+  slot lock (`<lock>.build`, its pid and start time); any other running job counts as a simulator, so no new
+  simulator job starts beside it.
 - Every job appends one line to the host's `~/plain-lanes/.queue.log` (this Mac:
   `~/Library/Logs/plain-queue.log`), tab-separated: lane, host, slot, queued, started and ended
   (epoch seconds), wait and run (seconds), exit status. The job ends with
@@ -270,19 +248,16 @@ the group from `$(PLAIN_APP_GROUP)`; both Info.plists carry it as `PlainAppGroup
 
 **Signing.** The App Groups need explicit App IDs (the team's wildcard profile can't hold a group),
 and the App Store Connect API key can't register a group. Xcode registered all four IDs and both
-groups on 2026-11-27, from a device build with `-allowProvisioningUpdates` while signed in with the
-team's Apple ID (Xcode > Settings > Accounts); the App Store profiles were made by an archive and
-export with the API key, as `scripts/testflight.sh` does. Nothing more to do unless an ID is
+groups from a device build with `-allowProvisioningUpdates` while signed in with the
+team's Apple ID (Xcode > Settings > Accounts); the App Store profiles are made by an archive and
+export with the API key. Nothing more to do unless an ID is
 deleted. If a new variant ever stops with "doesn't include the App Groups capability", sign in to
-Xcode with the team's Apple ID and build it once for the device with `-allowProvisioningUpdates`.
-Xcode Cloud's managed signing uses the registered IDs.
-On 2026-12-06 the Messages extensions needed the same: `.share` was registered and App Groups
-switched on for `.notifications` and `.share` through the API, then a device build with
-`-allowProvisioningUpdates` on test Mac 2 (Xcode signed in there) attached the group and made their
-development profiles. This Mac's Xcode has no account, so those two profiles were copied from
-Test Mac 2's `~/Library/Developer/Xcode/UserData/Provisioning Profiles`; the archive then signs here.
-Over plain ssh, test Mac 2's login keychain is locked (`errSecInternalComponent`), so archives stay
-on this Mac.
+Xcode with the team's Apple ID and build it once for the device with `-allowProvisioningUpdates`
+(for a new extension, first register its ID and switch App Groups on through the API).
+Xcode Cloud's managed signing uses the registered IDs. A Mac whose Xcode has no account needs the
+development profiles copied from one that has (`~/Library/Developer/Xcode/UserData/Provisioning
+Profiles`). Over plain ssh a test Mac's login keychain is locked (`errSecInternalComponent`), so
+archives never run there.
 
 Simulator builds sign without a team, and the group works there too. Tests:
 
@@ -314,17 +289,19 @@ reads the metrics with `xcrun xcresulttool get test-results metrics`, and append
 (device) and the regression check (simulator) compare only with rows of the same OS build, so an
 iOS update starts a fresh baseline.
 
-Budgets (target, fail, ratchet slack) and the reason for each are in `perf/budgets.json`; the
-sources are in `docs/research/perf-goals.md`. The gate reads the metrics, their tests and their
+Budgets (target, fail, ratchet slack) and the reason for each are in `perf/budgets.json`. The gate reads the metrics, their tests and their
 log columns from `perf/budgets.json`, in its order, and stops when `docs/perf-log.md`'s header
 does not match.
+
+How the metrics that need explaining are measured (the full list is `perf/budgets.json`; the tab close,
+card close, sheet drag, bar collapse and long chat hitch ratios are device only):
 
 | Metric | Test |
 |---|---|
 | `launchMs` | `testLaunch`: the `launch.firstFrame` interval, `main` to the first display-link callback after the first window is visible (the turn that showed it is done, the main thread running again). Not `XCTApplicationLaunchMetric`: on iOS 27 it records nothing for Plain on the device and only in some simulator runs. Pre-`main` time is not in it. |
 | `searchFieldMs` | `testLaunchToSearchFieldReady`: the `launch` signpost interval |
 | `hitchMsPerS` | `testPageScrollHitches`: `XCTHitchMetric` while scrolling a Wikipedia article (needs network). Device only: the simulator reports no hitch data. |
-| `galleryMs` | `testGalleryOpen`: the `gallery.show` interval, from the tabs button's action (the gallery made ready and the page snapshotted inside it, since 2026-11-27), ending when the page is within 0.5 pt of its card and moving less than 0.5 pt a frame (not at Core Animation's settle of the spring's tail); also reports `gallery.showFirstFrame`, the tap to the first frame the page moves (not budgeted) |
+| `galleryMs` | `testGalleryOpen`: the `gallery.show` interval, from the tabs button's action (the gallery made ready and the page snapshotted inside it), ending when the page is within 0.5 pt of its card and moving less than 0.5 pt a frame (not at Core Animation's settle of the spring's tail); also reports `gallery.showFirstFrame`, the tap to the first frame the page moves (not budgeted) |
 | `swipeMs` | `testBarSwipe`: the `tab.swipeSettle` interval, the finger lifting until the page is visibly at rest on the neighbour (within 0.5 pt, moving less than 0.5 pt a frame) and the new tab has taken the page (`tab.swipeHandoff`, also reported). The test's scripted drag is left out. Each iteration waits out the settle before it ends: the metric drops an interval that ends after the measure block. |
 | `lastTabMs` | `testLaunchToLastTab`: `launch.firstFrame` with a last tab, its picture and resting bar on the first frame |
 | `focusMs` | `testAddressBarFocus`: `urlBar.ready`, a tap on `addressPill` until `keyboardDidShow` (the system keyboard's rise is inside). The test also reports `urlBar.keyboardStart`, the tap until `keyboardWillShow`: the part before the rise starts (not budgeted) |
@@ -335,7 +312,7 @@ does not match.
 | `memoryMB` | `testMemoryWithTenTabs`: `XCTMemoryMetric`'s absolute physical footprint of the app process with ten local pages in tabs, after the gallery shows them. WebKit's processes are not counted. |
 | `heavyHitchMsPerS` | `testHeavyPageScrollHitches`: `XCTHitchMetric` while scrolling TestServer `/big` (6,300 elements, 4,000 rules) with Appearance set to Dark, so dark pages darken it. Device only. |
 
-- **Simulator (default):** trend only since 2026-12-04; the A/B below is the simulator check. Claims a simulator set, runs on its iPhone Duo (reset before the run), and shuts it down afterwards. Fails on a test failure or on a regression of more than 20%
+- **Simulator (default):** trend only; the A/B below is the simulator check. Claims a simulator set, runs on its iPhone Duo (reset before the run), and shuts it down afterwards. Fails on a test failure or on a regression of more than 20%
   (`simRegressionTolerance` in `perf/budgets.json`) against the previous `sim` row for the same
   metric. Simulator numbers are not comparable to the device budgets.
 - **Device:** `scripts/perf-gate.sh --device` or `PLAIN_PERF_TARGET=device`. Fails when a metric
@@ -367,8 +344,7 @@ experiment for an owner decision). The references launch a bare UIKit screen ins
 browser (`-PlainPerfReference`, isolated runs only, `Plain/PerfReference.swift`): one text field
 with the address field's traits and two buttons, measured by the same signposts and metrics. Its
 numbers are the floor UIKit, the keyboard and the test runner set on that device. The gate prints
-them, with the keyboard-start parts of focus and New Tab, under "report only"
-(docs/research/perf-pass-3.md). Without the variable they skip.
+them, with the keyboard-start parts of focus and New Tab, under "report only". Without the variable they skip.
 
 Exit codes: 0 pass, 1 budget breach, regression or test failure, 2 device not ready.
 
@@ -378,8 +354,18 @@ Exit codes: 0 pass, 1 budget breach, regression or test failure, 2 device not re
 `origin/dev`, not the last release). The lead runs it alongside the merge and the TestFlight build:
 it never holds either, and a metric it finds worse gets a quick follow-up build, so nothing slower
 stays on `dev` (`docs/workflow.md`, "Perf and devices"). `perf-gate.sh --device` runs once at the
-end of a body of work (`docs/device-matrix.md`, "Device pass"). Why and how it decides:
-`docs/research/sim-accuracy.md`.
+end of a body of work (`docs/device-matrix.md`, "Device pass").
+
+**How it decides.** One round, both builds measured in turns, is the unit: a metric's difference is
+the mean over the rounds of (candidate median minus base median), and its interval is a 95% Student t
+interval over those rounds, whose spread is the larger of the rounds' own variance and one round's
+bootstrapped variance. *Worse*: the whole interval is above 0 and the difference is past the margin.
+*Same*: the whole interval lies inside the margin. The order of the builds flips each round, and the
+warm-up launch is not counted.
+
+**What a simulator cannot tell:** hitch ratios, the absolute budgets and the ratchet, heat, touch
+latency, haptics and the cellular radio. Its launch reads about 2 to 3 times the phone's; animations
+and the keyboard read about the same.
 
 ```sh
 scripts/perf-ab.sh perf-baseline                    # HEAD against the baseline: what the diff can move
@@ -478,7 +464,7 @@ create, delete or boot simulators by hand, and never delete set devices.
   (poster) extensions the iOS 27.2 runtime keeps relaunching with `pluginkit -e ignore`. Every
   restore inherits these settings, while Settings, the Home Screen, Spotlight, App Intents and
   screenshots keep working. An idle booted simulator went from 178 to about 8 CPU-seconds per
-  minute (test Mac 2, 2026-12-06).
+  minute.
 - **Overrides.** `PLAIN_SIM_SET=<n>` (1..8) claims only set `n`; `PLAIN_SIM_SETS=<n>` (1..8) overrides the set
   count; `PLAIN_SIM_RESET=restore|erase` picks the reset mode (default `restore`). `PLAIN_SIM_SET`
   and `PLAIN_SIM_SETS` apply on the Mac that runs the job (`check.sh`, remote `matrix.sh` runs and
@@ -555,12 +541,12 @@ runs only: no drag lift under the menu).
 
 ## TestFlight
 
-Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once (owner, 2026-12-07). `dev` carries a higher version than any release branch, because TestFlight hides a lower version behind a live higher one: `1.1.0` since 1.0 was released (2026-12-22). Three builds were uploaded as 1.0 on 2026-12-09 and expired the same day; internal testers get every upload at once, external testers (Public Beta) only after beta review, which a known version passes immediately. App Store Connect takes no more builds of an approved version or a lower one.
+Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once. `dev` carries a higher version than any release branch, because TestFlight hides a lower version behind a live higher one. Internal testers get every upload at once, external testers (Public Beta) only after beta review, which a known version passes immediately. App Store Connect takes no more builds of an approved version or a lower one.
 
 Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, and a TestFlight build from `dev`, quickly. TestFlight builds come from `dev`; a release's builds come from its `release/<version>` branch (`AGENTS.md`, "Git").
 
 **Every push to `dev` that changes the app becomes a TestFlight build, on GitHub's Macs**
-(`.github/workflows/testflight.yml`; owner, 2026-12-28). None of our Macs is used. The jobs:
+(`.github/workflows/testflight.yml`). None of our Macs is used. The jobs:
 
 | Job | Where | Holds | What it does |
 |---|---|---|---|
@@ -570,7 +556,7 @@ Ship when the tests pass: the perf A/B runs alongside and never holds a build. A
 | record | Linux | a token that can write to the repository, no Apple key | Tag `tf/<build>`, then the note and the bot's help on `dev` (`scripts/lib/tf_record.py`) |
 | testers | Linux | the key | What to Test, Beta App Review, both groups (`scripts/tf-apple.mjs`) |
 
-- **Time,** measured on GitHub's Mac (Xcode 27.2, 2026-12-28): lint 6 minutes, archive 17. Signing, upload and Apple's side come on top.
+- **Time,** measured on GitHub's Mac (Xcode 27.2): lint 6 minutes, archive 17. Signing, upload and Apple's side come on top.
 - **Before you push:** `scripts/tf.sh before` gives the pipeline's own answer: ship or not, and whether the server must be promoted first. The approval of the help's text (`help-build.sh --approve`) lives on one Mac, so here **the merge is the approval**: read `scripts/help-build.sh --diff` first.
 - **After:** `scripts/tf.sh status`, `scripts/tf.sh phone` (`docs/testing.md`, "The phone check"), and pull `dev`, which has the record's commit.
 - **Pushes close together.** One run at a time; a run is never stopped half way. GitHub keeps one run waiting, the newest, and its build holds everything since the last one.
@@ -578,7 +564,7 @@ Ship when the tests pass: the perf A/B runs alongside and never holds a build. A
 - **Again, by hand.** "Re-run all jobs" on a run ships its commit again under a new number ("Re-run failed jobs" is only for the record and testers jobs; a build it stops, because the plan would be an old one); `gh workflow run testflight.yml --ref dev` ships `dev`'s head. Both skip only the "nothing to ship" test. A run whose commit is older than a build testers have stops: they would go back.
 - **The number** is the time in New York (yyMMddHHmm), or one more than the highest number Apple has, uploads in flight included. It is looked at again right before the upload; when a higher one went up meanwhile, the run stops and asks for a re-run.
 - **A closed version.** Apple takes no build of a version that is approved or out, or of a lower one. The run asks Apple first and stops before the archive, naming both versions. So `main` into `dev` and the higher `MARKETING_VERSION` go in one push.
-- **Production only** (owner, 2026-12-28: "testflight and prod builds always hit prod never dev"). The archived app and its three extensions are opened and checked before signing, and the signed ones again before the upload: production's bundle ids (they pick the server, `FixedChoices.MessagesServer`), a Release build, `PlainMessagesAPI`, domains, groups, push and entitlements. The dev address itself is in every correct build, because one list holds both, so looking for the text would prove nothing.
+- **Production only:** TestFlight and App Store builds always use the production server. The archived app and its three extensions are opened and checked before signing, and the signed ones again before the upload: production's bundle ids (they pick the server, `FixedChoices.MessagesServer`), a Release build, `PlainMessagesAPI`, domains, groups, push and entitlements. The dev address itself is in every correct build, because one list holds both, so looking for the text would prove nothing.
 - **Notes.** What to Test is this build's lines of `next.md`, as plain sentences. Without a line the build still goes, the run warns, and testers read that nothing is new.
 - **Waiting for Apple.** An hour at most for Beta App Review (a known version passes in minutes). When a newer build of the same version is ready while an older one still waits for its turn, the older one stays with the internal testers and its run says so. Then the run is red and says how to go on; internal testers have the build already.
 
@@ -602,7 +588,7 @@ Started by hand on the release branch, after the branch is pushed:
 gh workflow run testflight.yml --ref release/<version>
 ```
 
-The same jobs, and also: the branch's name must be the version in `project.yml`, the run must be of the branch's pushed head, and App Store Connect must have that version open for edits. The owner gets a notification, opens the run, presses **Review deployments**, ticks `app-store` and presses **Approve and deploy**: once a build, because one job alone names that environment. Then the build goes on the App Store version, in place of the one there, and to the testers. No code here submits to App Review or releases; the owner does both in App Store Connect. GitHub's docs say a workflow that has run once can be started on any branch, also when `main` lacks the file; that is not proved here yet, and if GitHub refuses, the file has to be on `main` first. If something after the upload fails, do not re-run the job (it would build again, harmless but slow): `scripts/testflight.sh <notes-file> --skip-upload --build <n> --app-store` finishes it.
+The same jobs, and also: the branch's name must be the version in `project.yml`, the run must be of the branch's pushed head, and App Store Connect must have that version open for edits. The owner gets a notification, opens the run, presses **Review deployments**, ticks `app-store` and presses **Approve and deploy**: once a build, because one job alone names that environment. Then the build goes on the App Store version, in place of the one there, and to the testers. No code here submits to App Review or releases; the owner does both in App Store Connect. If GitHub refuses to start the workflow on the branch, the file has to be on `main` first. If something after the upload fails, do not re-run the job (it would build again, harmless but slow): `scripts/testflight.sh <notes-file> --skip-upload --build <n> --app-store` finishes it.
 
 ### The key, and who can reach it
 
@@ -639,11 +625,11 @@ A check that can be required has to run on pull requests, and none does today (`
 4. For an external group, it submits the build to Beta App Review and waits for approval (up to 2 hours).
 5. It adds the build to the group.
 
-`--app-store` also puts the build on the App Store version: after step 2 it finds the iOS version whose string is `MARKETING_VERSION`, refuses unless that version is open for edits (Prepare for Submission, or rejected) and the build's own version matches, replaces the build that was there, and reads it back. It never submits for review and never releases; the owner does both in App Store Connect (`docs/app-store-submission.md`, "The 1.0 build"). With `--dry-run` it prints the version and the build it has now.
+`--app-store` also puts the build on the App Store version: after step 2 it finds the iOS version whose string is `MARKETING_VERSION`, refuses unless that version is open for edits (Prepare for Submission, or rejected) and the build's own version matches, replaces the build that was there, and reads it back. It never submits for review and never releases; the owner does both in App Store Connect (`docs/app-review-guide.md`). With `--dry-run` it prints the version and the build it has now.
 
 It reads `ASC_KEY_ID`, `ASC_ISS`, `ASC_KEY`, `TESTFLIGHT_APP_ID` and `TESTFLIGHT_GROUP_ID` from the environment or `scripts/local.env` (see `scripts/local.env.example`). `--dry-run` checks the key, app and group with read-only calls. `scripts/asc.mjs METHOD PATH [BODY]` makes one App Store Connect API call for anything else.
 
-**Notes for testers** (a cut on a Mac). Short and plain, like Pteron's: one line per change that this build adds since the previous upload, in plain words, nothing else. No headings, bullets, "what to test" or "not in yet" sections, and no internal work (refactors, tests, scripts, docs). Lines come from `git log --first-parent $(git describe --tags --match 'tf/*' --abbrev=0)..HEAD` (the script tags each upload `tf/<build>`).
+**Notes for testers** (a cut on a Mac). Short and plain: one line per change that this build adds since the previous upload, in plain words, nothing else. No headings, bullets, "what to test" or "not in yet" sections, and no internal work (refactors, tests, scripts, docs). Lines come from `git log --first-parent $(git describe --tags --match 'tf/*' --abbrev=0)..HEAD` (the script tags each upload `tf/<build>`).
 
 The API can't create the app record, so a person makes it once in App Store Connect. Every other step runs through the API.
 
@@ -668,7 +654,7 @@ Xcode Cloud builds for TestFlight when this Mac is busy. It uses only the 25 com
 
 **Budget guard.** `start` refuses when the hours used in the last 31 days plus 0.25 h for the new run would pass 20 h, leaving 5 h of margin under the 25. The API has no usage endpoint, so the script adds up the time every action of every run spent inside the window. It counts 31 days back because Apple does not say on which day the month resets, and those 31 days contain any monthly cycle. `start` also refuses while another run of the workflow is still going.
 
-**One-time setup by the owner** (done 2026-11-26; repeat only if the Xcode Cloud product is deleted). The API can't create the product:
+**One-time setup by the owner** (done; repeat only if the Xcode Cloud product is deleted). The API can't create the product:
 
 1. Run `xcodegen generate` and open `Plain.xcodeproj` in Xcode, signed in with the team's Admin or Account Holder Apple Account.
 2. Choose Integrate > Create Workflow (or Product > Xcode Cloud > Create Workflow) and select the Plain app.

@@ -4,12 +4,10 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// The download toasts (downloads lane design review, 2026-12-01): one line where it fits, else
-/// the file's name on the first line and the outcome on the second, never a break inside "didn't
-/// download"; a name too long for its line is cut in its middle, keeping its extension.
+/// One line where it fits, else the file's name on the first line and the outcome on the second; a
+/// name too long for its line is cut in its middle, keeping its extension.
 @MainActor
 struct ToastLinesTests {
-    /// 10 pt per character: easy to reason about.
     private let width: (String) -> CGFloat = { CGFloat($0.count * 10) }
 
     @Test func fitsOnOneLine() {
@@ -44,7 +42,6 @@ struct ToastLinesTests {
     }
 }
 
-/// The one toast's place, shape and turns.
 @MainActor
 @Suite(.serialized)
 struct ToastViewTests {
@@ -65,7 +62,7 @@ struct ToastViewTests {
         var words: UIView { toast.subviews[0].subviews[0] }
     }
 
-    /// Back as soon as `condition` holds; the deadline only guards against a hang.
+    /// The deadline only guards against a hang.
     private func until(_ condition: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(30)
         // A poll's interval (scripts/lib/test-sleeps.txt).
@@ -115,7 +112,6 @@ struct ToastViewTests {
         #expect(shadow.shadowPath?.boundingBox.width == host.paper.width)
     }
 
-    /// A closure written after `Toast(…)` is the button's, never the swipe's.
     @Test func theButtonRunsItsActionOnce() throws {
         let host = Host()
         var runs = 0

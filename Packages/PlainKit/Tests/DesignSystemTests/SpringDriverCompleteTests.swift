@@ -5,8 +5,7 @@ import SwiftUI
 import Testing
 import UIKit
 
-/// `SpringDriver.complete()`: a spring the app must not leave half way ends at its target at
-/// once, its last frame and completion called, as if it had settled.
+/// Its last frame and completion are called, as if it had settled.
 @MainActor @Suite struct SpringDriverCompleteTests {
     @Test func completeEndsARunningSpringAtItsTarget() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))

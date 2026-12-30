@@ -2,8 +2,8 @@ import DesignSystem
 import Metal
 import Testing
 
-/// The light on paper is written twice, once for shaders and once for pictures made on the CPU:
-/// both give the same light for every slope.
+/// Written twice, once for shaders and once for pictures made on the CPU: both must give the same
+/// light.
 @Suite struct PaperLightTests {
     @Test func flatPaperIsItsPicture() {
         #expect(abs(PaperLight.lit([0, 0, 1]) - 1) < 1e-6)

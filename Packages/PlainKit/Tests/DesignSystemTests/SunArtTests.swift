@@ -3,15 +3,14 @@ import Foundation
 import Testing
 @testable import DesignSystem
 
-/// The sun's one recipe (`SunArt`): a soft disc with a corona, no glossy hot spot, and the same
-/// stops as the app icon's art (Brand/tools/gen_icon.py writes them into each icon's view.svg).
+/// The same stops as the app icon's art (Brand/tools/gen_icon.py writes them into each icon's
+/// view.svg).
 struct SunArtTests {
     private let dawn = SunArt.Colors(
         core: SunArt.RGBA(hex: 0xFFF8E8), middle: SunArt.RGBA(hex: 0xFF9A78), edge: SunArt.RGBA(hex: 0xFF5A4C)
     )
 
-    /// A color in sRGB is read as it is, without a conversion; it gives what the conversion gives.
-    /// One from another space is still converted.
+    /// A color in sRGB is read without a conversion.
     @Test func aColorKeepsItsNumbers() throws {
         let numbers: [CGFloat] = [1, 154.0 / 255, 120.0 / 255, 1]
         for name in [CGColorSpace.sRGB, CGColorSpace.extendedSRGB] {
@@ -40,8 +39,7 @@ struct SunArtTests {
         #expect(zip(corona, corona.dropFirst()).allSatisfy { $0.color.a > $1.color.a })
     }
 
-    /// Limb darkening, not a specular highlight: the centre is the lightest point and the disc
-    /// only deepens toward its rim.
+    /// The centre is the lightest point and the disc only deepens toward its rim.
     @Test func theDiscDeepensTowardItsRim() {
         let disc = SunArt.sunStops(dawn).filter { $0.location < 1 / SunArt.reach }
         let light = disc.map { 0.2126 * $0.color.r + 0.7152 * $0.color.g + 0.0722 * $0.color.b }
@@ -64,7 +62,7 @@ struct SunArtTests {
         #expect(SunArt.sunRect(center: .zero, radius: 10).width == 2 * 10 * SunArt.reach)
     }
 
-    /// The icon's view.svg has the same sun and haze stops as the app draws, to the byte.
+    /// To the byte.
     @Test func theIconHasTheSameSun() throws {
         let brand = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

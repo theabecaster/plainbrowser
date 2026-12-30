@@ -3,12 +3,10 @@
 import SwiftUI
 import XCTest
 
-/// `Motion.ensured`: a bridged animation's required completion runs once, at the bridge's call or
-/// at the curve's end plus `ensuredMargin` when the bridge never calls (docs/decisions.md,
-/// "Bridged completions").
+/// The completion runs once, at the bridge's call or at the curve's end plus `ensuredMargin` when
+/// the bridge never calls (docs/decisions.md, "Bridged completions").
 @MainActor
 final class MotionEnsuredTests: XCTestCase {
-    /// Called back by the animation: the work runs then, and the deadline adds nothing.
     func testRunsOnceWhenCalledBack() {
         var runs = 0
         let missed = Motion.ensuredMissed
@@ -24,8 +22,6 @@ final class MotionEnsuredTests: XCTestCase {
         XCTAssertEqual(Motion.ensuredMissed, missed)
     }
 
-    /// Never called back (the bridge lost the call): the work runs at the deadline, once, and
-    /// not before it.
     func testRunsAtTheDeadlineWhenNeverCalledBack() {
         var runs = 0
         let missed = Motion.ensuredMissed
@@ -46,7 +42,7 @@ final class MotionEnsuredTests: XCTestCase {
         XCTAssertEqual(runs, 1, "a late call runs nothing")
     }
 
-    /// The deadline: the curve's end plus the margin, stretched by a frame strip's slower time.
+    /// Stretched by a frame strip's slower time.
     func testTheDeadlineIsTheCurvesEndPlusTheMargin() {
         XCTAssertEqual(Motion.ensuredWait(within: 0.5), 0.5 + Motion.ensuredMargin, accuracy: 1e-9)
         XCTAssertEqual(Motion.ensuredWait(within: -1), Motion.ensuredMargin, accuracy: 1e-9)
@@ -56,7 +52,6 @@ final class MotionEnsuredTests: XCTestCase {
         XCTAssertEqual(Motion.ensuredWait(within: 0.5), (0.5 + Motion.ensuredMargin) * 10, accuracy: 1e-9)
     }
 
-    /// The `Spring` twins the call sites pass are the tokens' own curves.
     func testSpringTwinsAreTheTokensCurves() {
         XCTAssertEqual(Motion.urlFocus, .spring(Motion.urlFocusSpring))
         XCTAssertEqual(Motion.backToOpener, .spring(Motion.backToOpenerSpring))
@@ -74,9 +69,8 @@ final class MotionEnsuredTests: XCTestCase {
         XCTAssertEqual(Motion.sidebarSettle(flicked: false), .spring(Motion.sidebarSettleSpring(flicked: false)))
     }
 
-    /// A working bridge calls back after its animation ran and before the fallback's deadline,
-    /// for every curve a call site pairs with a `Spring` twin, so the fallback never cuts into
-    /// motion still drawing and the motion stays the bridge's.
+    /// For every curve a call site pairs with a `Spring` twin, so the fallback never cuts into
+    /// motion still drawing.
     func testTheBridgeCallsBackBeforeTheDeadline() throws {
         try XCTSkipIf(Motion.prefersCrossfade, "Reduce Motion: nothing animates")
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))

@@ -3,22 +3,20 @@
 import Testing
 import UIKit
 
-/// An iPad window's controls and the top inset that clears them (`WindowControls`).
 @MainActor
 struct WindowControlsRuleTests {
     private func inset(clearTop: CGFloat = 53, left: CGFloat = 0, right: CGFloat = 0, iPad: Bool = true) -> CGFloat {
         WindowControls.topInset(safeTop: 10, clearTop: clearTop, leftReach: left, rightReach: right, hasControls: iPad, limit: 60)
     }
 
-    /// The numbers an iPad mini's narrow window reports: 66 pt in from the controls' side, 9.5 pt
-    /// from the other.
+    /// What an iPad mini's narrow window reports: 66 pt in from the controls' side, 9.5 pt from the
+    /// other.
     @Test func anIPadWindowClearsItsControlsOnEitherSide() {
         #expect(inset(left: 66, right: 9.5) == 43)
         #expect(inset(left: 9.5, right: 66) == 43, "an iPad in Arabic or Hebrew")
         #expect(inset(clearTop: 90, left: 66) == 60, "never past the limit")
     }
 
-    /// The tab sidebar at one edge clears only controls that are over it.
     @Test func onlyTheControlsSideCountsForAColumn() {
         func inset(left: CGFloat, right: CGFloat, onRight: Bool, iPad: Bool = true) -> CGFloat {
             WindowControls.topInset(
@@ -43,7 +41,7 @@ struct WindowControlsRuleTests {
         #expect(inset(left: 120, iPad: false) == 0)
     }
 
-    /// The regions read in iPad windows (narrow-ipad and wide-ipad, 2026-12-25), and the Duo's, which stay.
+    /// The Duo's regions stay.
     @Test func onlyAStatusBarTurnedOnItsSideIsDropped() {
         func turned(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, in view: CGFloat = 980) -> Bool {
             WindowControls.isTurnedStatusBar(CGRect(x: x, y: y, width: width, height: height), height: view)
@@ -60,7 +58,6 @@ struct WindowControlsRuleTests {
         #expect(!turned(399.7, 29.3, 37, 37, in: 678), "the Duo's camera")
     }
 
-    /// The window controls as reported in a 684 x 980 window after the iPad is turned over, and right.
     @Test func controlsLeftBehindByATurnGoBackToTheirCorner() {
         let window = CGSize(width: 684, height: 980)
         let controls = CGRect(x: 21, y: 43, width: 41, height: 22)
@@ -73,8 +70,8 @@ struct WindowControlsRuleTests {
         #expect(WindowControls.turnedBack(across, in: window) == across, "the status bar")
     }
 
-    /// What was added before never changes the answer: the rule reads the window, and a view
-    /// controller's own inset does not reach it. Fed back until it would settle, it stays put.
+    /// The rule reads the window, and a view controller's own inset does not reach it. Fed back
+    /// until it would settle, it stays put.
     @Test func whatWasAddedNeverChangesTheAnswer() throws {
         let controller = UIViewController()
         let window: UIWindow

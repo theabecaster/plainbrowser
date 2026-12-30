@@ -1,13 +1,11 @@
 import Foundation
 
-// Package tracking codes (docs/research/tracking-codes.md §2, §3, §7.1): Plain's own rules, ported
-// from the MIT-licensed `jkeen/tracking_number_data` (patterns and checksums; notice in
-// docs/decisions.md, "Tracking codes"). Pure and synchronous: the messages measurer runs it off
-// the main thread beside links and mentions, and `swift test` checks it on macOS.
+// Package tracking codes: patterns and checksums ported from the MIT-licensed
+// `jkeen/tracking_number_data` (notice in docs/decisions.md, "Tracking codes"). The messages
+// measurer runs this off the main thread.
 
-/// A carrier, by Plain's id: `ups`, `usps`, `fedex`, `dhl`, `amazon`, `correos`, `correosMX`,
-/// `estafeta`, `canadaPost`, or `post(XX)` for another country's post (an S10 code). The same ids
-/// Plain's server takes as a hint (docs/messages-api.md §16b).
+/// A carrier, by Plain's id: `ups`, `usps`, `correosMX`, or `post(XX)` for another country's post
+/// (an S10 code). The same ids Plain's server takes as a hint (docs/messages-api.md §16b).
 public struct PackageCarrier: RawRepresentable, Hashable, Sendable, Codable {
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
@@ -23,28 +21,26 @@ public struct PackageCarrier: RawRepresentable, Hashable, Sendable, Codable {
     public static let canadaPost = PackageCarrier(rawValue: "canadaPost")
     public static func post(_ country: String) -> PackageCarrier { PackageCarrier(rawValue: "post(\(country.uppercased()))") }
 
-    /// A code saved by hand that none of Plain's rules know (`PackageCodes.typed`): no carrier,
-    /// no page of its own. Track searches the code with the person's search engine.
+    /// A code saved by hand that none of Plain's rules know (`PackageCodes.typed`). Track searches
+    /// the code with the person's search engine.
     public static let other = PackageCarrier(rawValue: "other")
 
-    /// The carrier's name as people know it (proper names: the same in every language).
-    /// A carrier this build doesn't know (synced from a later one) reads as "Post" for a
-    /// country's post, else its id; a code with no carrier reads "Package".
+    /// The carrier's name as people know it. A carrier this build doesn't know (synced from a later
+    /// one) reads as "Post" for a country's post, else its id.
     public var name: String {
         if let entry = Self.table[rawValue] { return entry.name }
         if self == .other { return String(localized: "Package") }
         return rawValue.hasPrefix("post(") ? String(localized: "Post") : rawValue
     }
 
-    /// The carrier's own tracking page for `key` (Plain's template, never Apple's redirect or a
-    /// neutral tracker), or nil when the carrier has no address that takes the code.
+    /// The carrier's own tracking page for `key` (never Apple's redirect or a neutral tracker), or
+    /// nil when the carrier has no address that takes the code.
     public func trackingURL(for key: String) -> URL? {
         guard let template = Self.table[rawValue]?.template, key.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
         return URL(string: template.replacingOccurrences(of: "%s", with: key))
     }
 
-    /// The carrier's tracking page without the code, where the code is pasted (owner decision D3:
-    /// the tap opens it and copies the code).
+    /// The carrier's tracking page without the code: the tap opens it and copies the code.
     public var trackingPage: URL? { Self.table[rawValue].flatMap { URL(string: $0.page) } }
 
     /// Whether Plain knows this carrier (a synced package from a later build may name one it doesn't).
@@ -57,7 +53,7 @@ public struct PackageCarrier: RawRepresentable, Hashable, Sendable, Codable {
         let page: String
     }
 
-    /// Templates from the repository's courier files, checked 2026-12-18 (tracking-codes §3).
+    /// Templates from the repository's courier files.
     static let table: [String: Entry] = [
         "ups": Entry(name: "UPS", template: "https://www.ups.com/track?tracknum=%s", page: "https://www.ups.com/track"),
         "usps": Entry(name: "USPS", template: "https://tools.usps.com/go/TrackConfirmAction?tLabels=%s", page: "https://tools.usps.com/go/TrackConfirmAction"),
@@ -116,7 +112,6 @@ public struct PackageCarrier: RawRepresentable, Hashable, Sendable, Codable {
     }
 }
 
-/// A code found in a text.
 public struct PackageCode: Hashable, Sendable {
     /// Where it is, in the text's UTF-16 units (as links and mentions are).
     public var range: NSRange
@@ -125,8 +120,8 @@ public struct PackageCode: Hashable, Sendable {
     /// Uppercase, no spaces or dashes: the same package wherever it is written.
     public var key: String
     public var carrier: PackageCarrier
-    /// Letters or a fixed prefix and a check: recognized anywhere. Otherwise digits only, or no
-    /// check: recognized only with Apple's agreement and a cue word (§2.3).
+    /// Letters or a fixed prefix and a check: recognized anywhere. Otherwise recognized only with
+    /// Apple's agreement and a cue word.
     public var isStrong: Bool
 
     public init(range: NSRange, written: String, key: String, carrier: PackageCarrier, isStrong: Bool) {
@@ -139,15 +134,15 @@ public struct PackageCode: Hashable, Sendable {
 
     public var trackingURL: URL? { carrier.trackingURL(for: key) }
 
-    /// The code for a row or a strip: the start and the end, the middle cut ("1Z99…4784").
+    /// For a row or a strip: the start and the end, the middle cut ("1Z99…4784").
     public static func shortened(_ key: String) -> String {
         guard key.count > 12 else { return key }
         return "\(key.prefix(4))…\(key.suffix(4))"
     }
 }
 
-/// What Apple's `DataDetector` said about a text (`shipmentTrackingNumber` matches), in the same
-/// units: the agreement a weak code needs.
+/// What Apple's `DataDetector` said about a text (`shipmentTrackingNumber` matches): the agreement
+/// a weak code needs.
 public struct PackageAppleMatch: Hashable, Sendable {
     public var range: NSRange
     public var carrier: String
@@ -205,15 +200,15 @@ public enum PackageCodes {
         }
     }
 
-    /// Whether `text` holds a weak code that only Apple's agreement can confirm (and a cue word):
-    /// the one case worth asking Apple's detector about.
+    /// Whether `text` holds a weak code and a cue word: the one case worth asking Apple's detector
+    /// about.
     public static func needsAgreement(_ text: String, excluding excluded: [NSRange] = []) -> Bool {
         guard mightContain(text), hasCueWord(text) else { return false }
         return candidates(text, excluding: excluded).contains { !$0.isStrong }
     }
 
-    /// Every code `text` could hold for the mentions index: strong forms, and weak forms with a cue
-    /// word (no Apple needed: the index is only read for codes the user saved).
+    /// Every code `text` could hold for the mentions index: weak forms need no Apple agreement
+    /// here, since the index is only read for codes the user saved.
     public static func indexable(_ text: String) -> [PackageCode] {
         guard mightContain(text) else { return [] }
         let all = candidates(text, excluding: [])
@@ -222,9 +217,8 @@ public enum PackageCodes {
         return all.filter { $0.isStrong || cue }
     }
 
-    /// The one code `text` is, whitespace and line breaks aside, among the `codes` found in it:
-    /// a message that is only a tracking code shows as the package alone, with no text bubble
-    /// (packages-polish, owner 2026-12-19). Nil when the text holds anything else.
+    /// The one code `text` is, whitespace aside, among the `codes` found in it: such a message
+    /// shows as the package alone, with no text bubble.
     public static func codeOnly(_ text: String, codes: [PackageCode]) -> PackageCode? {
         guard codes.count == 1, let code = codes.first else { return nil }
         let ns = text as NSString
@@ -234,16 +228,12 @@ public enum PackageCodes {
         return before.allSatisfy(\.isWhitespace) && after.allSatisfy(\.isWhitespace) ? code : nil
     }
 
-    /// A code typed or pasted into Packages by hand. The person says it is a code, so a weak
-    /// form needs no Apple agreement: its own check is enough when it is all that was entered
-    /// (spaces and dashes allowed), or when a cue word is beside it in a pasted message. A
-    /// strong form is found anywhere in what was pasted. When none of Plain's rules know it, one
-    /// run of letters and digits shaped like a code (`packageTypedLength`,
-    /// `packageTypedMinimumDigits`) is a code with no carrier (`.other`). Nil for anything else.
-    /// Small and synchronous; Packages runs it off the main thread as the field changes.
+    /// A code typed or pasted into Packages by hand. The person says it is a code, so a weak form
+    /// needs no Apple agreement when it is all that was entered or a cue word is beside it. When
+    /// none of Plain's rules know it, one run of letters and digits shaped like a code
+    /// (`packageTypedLength`, `packageTypedMinimumDigits`) is a code with no carrier (`.other`).
     public static func typed(_ input: String) -> PackageCode? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        // A pasted message is a few lines; a page's text is not a code.
         guard !trimmed.isEmpty, trimmed.utf16.count <= FixedChoices.packageTypedInputLimit else { return nil }
         let whole = NSRange(location: 0, length: (trimmed as NSString).length)
         let found = candidates(trimmed, excluding: [])
@@ -273,7 +263,6 @@ public enum PackageCodes {
     private struct Rule: @unchecked Sendable {
         let regex: NSRegularExpression
         let strong: Bool
-        /// The carrier for a normalized key that passes, or nil.
         let accept: @Sendable (String) -> PackageCarrier?
     }
 

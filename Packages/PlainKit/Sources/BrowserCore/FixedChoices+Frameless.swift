@@ -1,4 +1,4 @@
-// Frameless mode (docs/research/frameless-plan.md): the values Plain decides, each with its reason.
+// Frameless mode: the values Plain decides, each with its reason.
 extension FixedChoices {
     /// A page that has drawn nothing yet is asked again after this long, in seconds: it answers at once as long as
     /// the next document is not there, and a tenth is not seen.
@@ -47,9 +47,8 @@ extension FixedChoices {
     /// Apple's smallest target, since it is the one way back that is always there. The page's bottom
     /// inset matches it, so no footer of the page sits under it.
     public static let framelessEdgeHeight: Double = 44
-    /// How much further than its own height a top bar goes off the screen, in points: the glass's soft
-    /// shadow reaches about 27 pt below it, and hung over the page's first lines on the Duo's inner
-    /// screen with the bar's bottom just off the edge.
+    /// How much further than its own height a top bar goes off the screen, in points: the glass's
+    /// soft shadow reaches about 27 pt below it.
     public static let framelessBandClearance: Double = 32
     /// The tap that brings the bars back is lifted within this many seconds and points: a finger that
     /// stays longer or moves further is scrolling, selecting or swiping home.

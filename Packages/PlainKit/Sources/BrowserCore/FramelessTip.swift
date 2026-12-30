@@ -1,10 +1,10 @@
 import Foundation
 
-// The lesson that the address can be pushed off its edge (docs/ui-motion.md, "The dip"): how often it comes,
-// when, and the way the address goes. Plain values; the shell shows it.
+// The lesson that the address can be pushed off its edge (docs/ui-motion.md, "The dip").
 
-/// How often it has shown on this device, and whether it is done for good: three times in all, and never again
-/// once a push has hidden the controls. More's Hide Controls says nothing about knowing the push.
+/// How often it has shown on this device, and whether it is done for good: three times in all, and
+/// never again once a push has hidden the controls. More's Hide Controls says nothing about knowing
+/// the push.
 public struct FramelessTipRecord: Equatable, Sendable {
     public private(set) var shows: Int
     public private(set) var isRetired: Bool
@@ -28,7 +28,7 @@ public struct FramelessTipRecord: Equatable, Sendable {
     static let showsKey = "framelessTip.shows"
     static let retiredKey = "framelessTip.retired"
 
-    /// From `defaults` (`TestIsolation.defaults`: an isolated run never sees the owner's record).
+    /// From `defaults` (`TestIsolation.defaults`: an isolated run never sees the user's record).
     public static func load(from defaults: UserDefaults) -> FramelessTipRecord {
         FramelessTipRecord(shows: defaults.integer(forKey: showsKey), isRetired: defaults.bool(forKey: retiredKey))
     }
@@ -66,7 +66,6 @@ public struct FramelessTipLaunch: Equatable, Sendable {
     public mutating func closed() { isUsed = true }
 }
 
-/// The screen as the lesson needs it.
 public struct FramelessTipMoment: Equatable, Sendable {
     /// Nothing is in the way of hiding the controls (`FramelessRules.mayHide`), nor over the bar.
     public var mayHide = true
@@ -92,7 +91,6 @@ public struct FramelessTipMoment: Equatable, Sendable {
     public var isStill: Bool { isRight && !isMoving }
 }
 
-/// Whether the screen has been still long enough on one page.
 public struct FramelessTipWait<Page: Equatable & Sendable>: Sendable {
     private var since: ContinuousClock.Instant?
     private var page: Page?

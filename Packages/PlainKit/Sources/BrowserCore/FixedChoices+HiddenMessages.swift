@@ -1,10 +1,9 @@
 import Foundation
 
-/// What hidden messages decide (docs/decisions.md, "Hidden messages"; lane `hidden-media`).
+/// What hidden messages decide (docs/decisions.md, "Hidden messages").
 extension FixedChoices {
     /// A shown hidden message covers again the moment its chat leaves the screen, its window goes
-    /// to the background or the device locks: the case is a phone handed over or seen over a
-    /// shoulder, and a visit is the one stretch the owner chose to look.
+    /// to the background or the device locks: the phone may be handed over next.
     public static let messagesHiddenCoverOnLeave = true
     /// No grace period after leaving: coming back asks again, as the private lock does. A few
     /// seconds is all an onlooker needs.
@@ -12,27 +11,20 @@ extension FixedChoices {
     /// As the app stops being active with a hidden message on show, a cover goes over the window
     /// so the app switcher's snapshot never shows it (as `privateCoverInSwitcher`).
     public static let messagesHiddenCoverInSwitcher = true
-    /// A tap on a cover shows that message alone; Show All (the header's word, a cover's menu)
-    /// shows the rest. Pointing at one thing asks for that thing, and someone may be looking over
-    /// the shoulder (docs/research/hidden-rework.md). The owner chose it (2026-12-10): a tap
-    /// shows only the one tapped. True would make a tap show every hidden message in the chat.
+    /// A tap on a cover shows that message alone; Show All shows the rest: someone may be looking
+    /// over the shoulder. True would make a tap show every hidden message in the chat.
     public static let messagesHiddenTapShowsAll = false
-    /// The most hidden marks the account's settings record carries. The record is sealed and
-    /// capped at 64 KiB; a mark is about 40 bytes and its chat's id 40 more, so 500 marks stay near
-    /// 40 KB even when each is in a chat of its own. Past it a mark stays on the phone that made it,
-    /// never dropped. Hide Media covers a whole chat for anyone who needs more.
+    /// The most hidden marks the account's settings record carries, which is capped at 64 KiB: 500
+    /// stay near 40 KB. Past it a mark stays on the phone that made it, never dropped.
     public static let messagesHiddenSyncedMarks = 500
     /// The cover's width as a multiple of its height (a one-line bubble's at the text size in
     /// use): wide enough to read as a bubble, not a dot, and the same for every covered message,
     /// so its size says nothing of what it holds.
     public static let messagesHiddenCoverAspect = 2.2
-    /// How often a Hide set on this device checks whether the published list and the open
-    /// thread show it yet (`MessagesService.settle`). It ends on what they show, never on time
-    /// (Codex code round 5); the list and a thread usually publish within a frame or two, so the
-    /// first check, right after the store took it, mostly ends it, and this only paces a slow one.
+    /// How often a Hide set on this device checks whether the published list and the open thread
+    /// show it yet (`MessagesService.settle`). It ends on what they show, never on time.
     public static let messagesHiddenAheadSeconds: TimeInterval = 0.5
     /// Checks an Unhide waits for the published state before the store's word wins (10 s): an
-    /// Unhide another phone undid meanwhile must not keep showing here. A Hide has no limit: it
-    /// stays covered until the published state shows it.
+    /// Unhide another phone undid must not keep showing here. A Hide has no limit.
     public static let messagesHiddenUnhideWaits = 20
 }

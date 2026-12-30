@@ -1,6 +1,6 @@
 import Foundation
 
-// The card for a message that arrives while Plain is in front (docs/research/in-app-notices.md).
+// The card for a message that arrives while Plain is in front.
 extension FixedChoices {
     /// How long the card stays: a name and a short line are read in about 4 s (a toast's time).
     public static let inAppNoticeDuration: TimeInterval = 4

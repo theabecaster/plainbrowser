@@ -1,8 +1,7 @@
 import Foundation
 
-/// A shared post's card, as "The card" describes it (docs/research/messages.md §4): every field
-/// but the address and the platform is optional. Built on the sender's phone (§6, "How a card is
-/// built"). Debug only until Messages is built (Messages phase 0 proofs).
+/// A shared post's card, built on the sender's phone. Every field but the address and the platform
+/// is optional.
 public struct PostCard: Hashable, Sendable, Codable {
     public var url: URL
     /// From Plain's recognizer, never from the page.
@@ -11,11 +10,10 @@ public struct PostCard: Hashable, Sendable, Codable {
     public var handle: String?
     public var caption: String?
     public var title: String?
-    /// The image's width over height, when an image came.
     public var imageAspect: Double?
     public var isVideo: Bool
     public var durationSeconds: Int?
-    /// The image re-encoded (JPEG), never a CDN link: those expire in days.
+    /// Re-encoded as JPEG, never a CDN link: those expire in days.
     public var imageData: Data?
 
     public init(
@@ -39,13 +37,12 @@ public struct PostCard: Hashable, Sendable, Codable {
         authorName == nil && caption == nil && title == nil && imageData == nil
     }
 
-    /// Open Graph into the self, by the site of the address (docs/research/post-previews.md has
-    /// each site's shapes, measured 2026-12-07). The platform comes from the recognizer only.
+    /// Open Graph into the card, by the site of the address. The platform comes from the recognizer
+    /// only.
     public mutating func apply(openGraph tags: [String: String], link: SocialLink?) {
-        // Entities first, so the quotes around Instagram's caption can be taken off.
-        // A known site's bare `<title>` and `description` are its own name and slogan when it
-        // shows no post ("TikTok - Make Your Day", "Reddit"): only a page of no known site is
-        // read from them.
+        // Entities first, so the quotes around Instagram's caption can be taken off. A known site's
+        // bare `<title>` and `description` are its own name and slogan when it shows no post
+        // ("TikTok - Make Your Day"), so only a page of no known site is read from them.
         let known = link != nil || CardSite(url) != nil
         let title = (tags["og:title"] ?? tags["twitter:title"] ?? (known ? nil : tags["title"])).map(HTMLEntities.decode)
         let description = (tags["og:description"] ?? tags["twitter:description"] ?? (known ? nil : tags["description"]))
@@ -128,7 +125,7 @@ public struct PostCard: Hashable, Sendable, Codable {
     }
 }
 
-/// The fallback lines, looked up once: a chat asks for them while it measures and fills its rows.
+/// Looked up once: a chat asks for them while it measures and fills its rows.
 private enum FallbackTitles {
     static let link = String(localized: "Link")
     static let reels = each { String(localized: "\($0.displayName) reel") }
@@ -228,13 +225,11 @@ enum HTMLEntities {
     }
 }
 
-/// Reads Open Graph tags (and the title) from a page's `<head>` only. A small scanner, not an
-/// HTML parser: `<meta property|name="og:…" content="…">` in either attribute order, either quote.
+/// Reads Open Graph tags (and the title) from a page's `<head>` only. A small scanner, not an HTML
+/// parser: `<meta property|name="og:…" content="…">` in either attribute order, either quote.
 public enum OpenGraph {
-    /// The `<head>`'s meta values by property (`og:title`, `og:image`, `twitter:image`…), first
-    /// one wins, plus `title` from `<title>`.
+    /// Meta values by property, first one wins, plus `title` from `<title>`.
     public static func parse(_ html: String) -> [String: String] {
-        // The head only: everything before `</head>` (or `<body`), whichever comes first.
         var end = html.endIndex
         if let range = html.range(of: "</head>", options: .caseInsensitive) { end = range.lowerBound }
         if let range = html.range(of: "<body", options: .caseInsensitive), range.lowerBound < end { end = range.lowerBound }
@@ -259,16 +254,15 @@ public enum OpenGraph {
         return values
     }
 
-    /// The card's picture: `og:image` (else `twitter:image`), its entities decoded (Instagram's
-    /// signed links carry `&amp;`, and a link left encoded is refused by the CDN).
+    /// The card's picture: `og:image` (else `twitter:image`), its entities decoded: Instagram's CDN
+    /// refuses a signed link left encoded.
     public static func imageURL(_ tags: [String: String]) -> URL? {
         (tags["og:image"] ?? tags["twitter:image"]).map(HTMLEntities.decode).flatMap(URL.init(string:))
     }
 
     /// The picture's width over height, known before the picture: from `og:image:width` and
-    /// `og:image:height` when the page gives them, else Instagram's own shapes (its Open Graph
-    /// picture is a square crop for a post and 9:16 for a reel; measured 2026-12-05). Nil when
-    /// nothing tells: the card then takes the shape from the picture when it lands.
+    /// `og:image:height`, else Instagram's own shapes (a square crop for a post, 9:16 for a reel).
+    /// Nil when nothing tells.
     public static func imageAspect(_ tags: [String: String], link: SocialLink?) -> Double? {
         if let width = tags["og:image:width"].flatMap(Double.init), let height = tags["og:image:height"].flatMap(Double.init),
            width > 0, height > 0, width.isFinite, height.isFinite {

@@ -1,11 +1,11 @@
 import Foundation
 
-/// Whether a page's language is one the user reads, from iOS's preferred languages. Pure, so it
-/// is tested on macOS; the language itself is recognized in WebEngine.
+/// Whether a page's language is one the user reads, from iOS's preferred languages. The language
+/// itself is recognized in WebEngine.
 public enum PageLanguage {
-    /// True when `page` (a BCP 47 code such as "fr", "pt-BR", "zh-Hant") is the same language as
-    /// one of `preferred` (`Locale.preferredLanguages`). Regions don't matter (a reader of "en-US"
-    /// reads "en-GB"); Chinese scripts do (Simplified and Traditional are read separately).
+    /// True when `page` (a BCP 47 code) is the same language as one of `preferred`
+    /// (`Locale.preferredLanguages`). Regions don't matter; Chinese scripts do (Simplified and
+    /// Traditional are read separately).
     public static func isRead(_ page: String, preferred: [String]) -> Bool {
         let pageKey = key(page)
         return preferred.contains { key($0) == pageKey }

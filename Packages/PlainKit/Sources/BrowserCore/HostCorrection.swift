@@ -2,15 +2,13 @@ import Foundation
 
 /// What Plain does when an address the person typed or pasted names a site that can't be found
 /// (`LoadFailure.notFound`): go to the site they almost certainly meant, offer the likely ones, or
-/// search for what they typed. The rules, with no network and no model, so they run at once and
-/// are tested on their own (docs/decisions.md, "An address that can't be found: correct, suggest
-/// or search"). The shell checks that the candidates resolve before it uses them.
+/// search (docs/decisions.md, "An address that can't be found: correct, suggest or search"). The
+/// shell checks that the candidates resolve before it uses them.
 ///
 /// Never the wrong site: only a fix that keeps the typed name and changes an ending that can't
 /// exist (`developer.apple.clm`), or a site the person has visited or saved, can open by itself.
 /// Every other guess is a row the person taps.
 public enum HostCorrection {
-    /// How sure Plain is that a candidate is the site meant.
     public enum Confidence: Int, Comparable, Sendable {
         /// Offered on the "Did you mean" page.
         case suggest
@@ -20,7 +18,6 @@ public enum HostCorrection {
         public static func < (lhs: Confidence, rhs: Confidence) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 
-    /// Why a host is a candidate.
     public enum Reason: Sendable, Equatable {
         /// The ending was mistyped (`.clm` for `.com`), or its dot was left out (`applecom`).
         case ending
@@ -42,25 +39,23 @@ public enum HostCorrection {
         }
     }
 
-    /// What to do once the candidates were checked.
     public enum Outcome: Sendable, Equatable {
         /// Open this host, with a note that Plain corrected the address.
         case go(String)
         /// Show the "Did you mean" page with these hosts, best first.
         case suggest([String])
-        /// Nothing likely: search for what was typed, as Safari does.
+        /// Nothing likely: search for what was typed.
         case search
-        /// A private or local name: the error page, as before.
+        /// A private or local name: the error page.
         case showError
     }
 
     // MARK: Which addresses
 
-    /// Whether `url`'s host is one Plain may correct or search for: a web address with a dotted
-    /// ASCII name under a public ending (`isPublicEnding`), no port, no user or password, not a
-    /// private name (`FixedChoices.privateNameEndings`). Anything else keeps the error page: an
-    /// intranet name under an ending of its own (`build.team`) must never reach the search engine,
-    /// and a password never goes into a search or to another host.
+    /// Whether `url`'s host is one Plain may correct or search for: a dotted ASCII name under a
+    /// public ending, no port, no user or password. Anything else keeps the error page: an intranet
+    /// name (`build.team`) must never reach the search engine, and a password never goes into a
+    /// search or to another host.
     public static func isPublicName(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               url.port == nil, url.user == nil, url.password == nil, let host = normalizedHost(url)
@@ -79,8 +74,7 @@ public enum HostCorrection {
             || FixedChoices.mistypedEndings[ending] != nil || FixedChoices.maybeMistypedEndings[ending] != nil
     }
 
-    /// The host, lowercased, without a trailing dot. Nil when there is none or it is not ASCII
-    /// (an internationalized name is left to the error page and the search).
+    /// The host, lowercased, without a trailing dot. Nil when there is none or it is not ASCII.
     public static func normalizedHost(_ url: URL) -> String? {
         guard var host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty, host.allSatisfy(\.isASCII) else {
             return nil
@@ -96,8 +90,8 @@ public enum HostCorrection {
 
     // MARK: Candidates
 
-    /// The likely sites for `host`, best first, each once with its strongest reason. `known` is
-    /// the person's visited and saved hosts (empty in a private tab: history is never read there).
+    /// The likely sites for `host`, best first, each once with its strongest reason. `known` is the
+    /// person's visited and saved hosts (empty in a private tab: history is never read there).
     /// Hosts compare without `www.`; a candidate keeps the `www.` the person typed.
     public static func candidates(for host: String, known: Set<String> = []) -> [Candidate] {
         let host = host.lowercased()
@@ -115,9 +109,8 @@ public enum HostCorrection {
         // The name before the ending: one key from a short one (`bbc.com`) is too many other names.
         let name = bare.split(separator: ".", omittingEmptySubsequences: false).dropLast().joined(separator: ".")
         if name.count >= FixedChoices.correctionMinimumLength {
-            // Visited sites first: the person's own. Compared without `www.`, but the candidate is
-            // the host exactly as visited, never one made from it (`www.customer.com` visited is
-            // no reason to open `customer.com`).
+            // Visited sites first. Compared without `www.`, but the candidate is the host exactly
+            // as visited (`www.customer.com` visited is no reason to open `customer.com`).
             var visited: [String] = []
             for site in known {
                 let site = site.lowercased()
@@ -210,9 +203,9 @@ public enum HostCorrection {
 
     // MARK: Outcome
 
-    /// What to do, once the shell knows which candidates resolve. A sure candidate that resolves
-    /// opens when it is the only one that does; any other set is offered. Nothing resolving means
-    /// a search, unless the name is private (`isPublicName`), where the error page stays.
+    /// What to do, once the shell knows which candidates resolve. A sure candidate opens only when
+    /// it is the only one that does; any other set is offered. Nothing resolving means a search,
+    /// unless the name is private (`isPublicName`).
     public static func outcome(
         for candidates: [Candidate], resolving: Set<String>, isPublicName: Bool = true
     ) -> Outcome {

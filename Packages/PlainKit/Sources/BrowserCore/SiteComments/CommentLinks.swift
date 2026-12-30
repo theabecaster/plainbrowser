@@ -1,15 +1,13 @@
 import Foundation
 
-/// The links in a comment's text (docs/research/site-comments.md, section 7): one parser, shared
-/// with the server as fixtures (docs/messages-fixtures/comment-links.json), not the system's data
-/// detector, whose rules differ.
+/// The links in a comment's text: one parser, shared with the server as fixtures
+/// (docs/messages-fixtures/comment-links.json), not the system's data detector, whose rules differ.
 ///
-/// A link is an `http://` or `https://` address, or a word starting `www.` (taken as `https://`),
-/// ending at white space; leading `(`, trailing `.,;:!?` and an unbalanced `)` are not part of it. A link whose
-/// host has no Site Comments key (an IP address, `localhost`, a private name, a port) stays text.
+/// A link is an `http://` or `https://` address, or a word starting `www.`, ending at white space;
+/// leading `(`, trailing `.,;:!?` and an unbalanced `)` are not part of it. A link whose host has
+/// no Site Comments key (an IP address, a private name, a port) stays text.
 public enum CommentLinks {
     public struct Link: Equatable, Sendable {
-        /// Where the link's text is in the comment.
         public let range: Range<String.Index>
         /// The address as the fixtures spell it: the text, with `https://` before a bare `www.`.
         public let address: String
@@ -36,7 +34,7 @@ public enum CommentLinks {
     }
 
     /// What a row shows in a link's place: the host, then the path and query cut to
-    /// `FixedChoices.commentLinkPathLength` characters, so the reader sees where a tap goes.
+    /// `FixedChoices.commentLinkPathLength` characters.
     public static func shown(_ link: Link) -> String {
         var rest = link.url.path(percentEncoded: true)
         if let query = link.url.query(percentEncoded: true) { rest += "?" + query }
@@ -73,8 +71,8 @@ public enum CommentLinks {
     }
 }
 
-/// The address a comment travels under in Messages (section 9): `https://plainbrowser.com/c#<host>/<id>`.
-/// The host and the id are in the fragment, so no web server or edge log ever sees them.
+/// The address a comment travels under in Messages: `https://plainbrowser.com/c#<host>/<id>`. The
+/// host and the id are in the fragment, so no web server or edge log ever sees them.
 public enum SiteCommentLink {
     public static func url(host: String, comment: UUID) -> URL? {
         guard CommentHost.isKey(host) else { return nil }

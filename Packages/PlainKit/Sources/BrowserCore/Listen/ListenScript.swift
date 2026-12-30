@@ -1,8 +1,7 @@
 import Foundation
 
 /// A page's text as Listen to Page reads it: the title, then the paragraphs, each cut into
-/// sentences, the units the voice speaks one at a time and the places it can go back to. Pure
-/// (Foundation's sentence breaks), so it is tested on macOS.
+/// sentences, the units the voice speaks one at a time and the places it can go back to.
 public struct ListenScript: Sendable, Equatable {
     public struct Sentence: Sendable, Equatable {
         public var text: String
@@ -13,7 +12,6 @@ public struct ListenScript: Sendable, Equatable {
     }
 
     public let sentences: [Sentence]
-    /// The index of each paragraph's first sentence, in order.
     public let paragraphStarts: [Int]
     public let characterCount: Int
 
@@ -46,15 +44,14 @@ public struct ListenScript: Sendable, Equatable {
         characterCount = max(0, offset - 1)
     }
 
-    /// The first sentence of the paragraph after the one `index` is in, or nil from the last one.
     public func nextParagraph(after index: Int) -> Int? {
         guard sentences.indices.contains(index) else { return nil }
         let next = sentences[index].paragraph + 1
         return paragraphStarts.indices.contains(next) ? paragraphStarts[next] : nil
     }
 
-    /// Back, as a player's Previous: to the start of the paragraph `index` is in, or, from its
-    /// first sentence, to the start of the one before (the first stays the first).
+    /// As a player's Previous: to the start of the paragraph `index` is in, or, from its first
+    /// sentence, to the start of the one before.
     public func previousParagraph(before index: Int) -> Int {
         guard sentences.indices.contains(index) else { return 0 }
         let paragraph = sentences[index].paragraph
@@ -63,7 +60,6 @@ public struct ListenScript: Sendable, Equatable {
         return paragraphStarts[max(0, paragraph - 1)]
     }
 
-    /// How far into the script `index` begins, 0 to 1.
     public func progress(at index: Int) -> Double {
         guard characterCount > 0, sentences.indices.contains(index) else { return 0 }
         return Double(sentences[index].offset) / Double(characterCount)
@@ -98,8 +94,8 @@ public struct ListenScript: Sendable, Equatable {
         return result.isEmpty && !paragraph.isEmpty ? [paragraph] : result
     }
 
-    /// `sentence` in parts of at most `limit` characters, each cut at its last space (a word longer
-    /// than the limit is cut where it reaches it).
+    /// Parts of at most `limit` characters, each cut at its last space (a longer word is cut where
+    /// it reaches it).
     static func split(_ sentence: String, limit: Int) -> [String] {
         guard limit > 0, sentence.count > limit else { return [sentence] }
         var parts: [String] = []

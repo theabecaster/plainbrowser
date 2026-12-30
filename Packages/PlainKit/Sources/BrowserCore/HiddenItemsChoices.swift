@@ -1,17 +1,14 @@
 import Foundation
 
-/// The items hidden on each site with Hide Distracting Items (docs/decisions.md, "Hide
-/// Distracting Items"): per site (a host without `www.`, as every per-site choice), the CSS
-/// selectors of what the user tapped away, in the order they hid them. Every page's start script
-/// carries these, so they stay small: `FixedChoices.hiddenItemsPerSite` per site,
-/// `FixedChoices.hiddenItemSelectorLimit` characters per selector, and
-/// `FixedChoices.hiddenItemsTotalLimit` bytes in all, the site changed longest ago forgotten first.
+/// The items hidden on each site with Hide Distracting Items (docs/decisions.md, "Hide Distracting
+/// Items"): per site (a host without `www.`), the CSS selectors in the order they were hidden.
+/// Every page's start script carries these, so they are capped (`FixedChoices.hiddenItems…`), the
+/// site changed longest ago forgotten first.
 public struct HiddenItemsChoices: Sendable, Equatable {
-    /// The mark that also lifts a scroll lock the hidden item held (an overlay hidden while the
-    /// page had stopped scrolling under it). Stored with the selectors; not a selector.
+    /// The mark that also lifts a scroll lock the hidden item held. Stored with the selectors; not
+    /// a selector.
     public static let unlockScroll = "@unlock-scroll"
 
-    /// Each site's selectors.
     public private(set) var sites: [String: [String]]
     /// The sites in the order their lists last changed, oldest first (which one goes past the cap).
     public private(set) var order: [String]

@@ -1,24 +1,18 @@
 import Foundation
 
-/// Finds open tabs by what the user types, with the same rules the address bar's history rows
-/// use (`HistoryQuery` in Storage, docs/decisions.md "Frecency-ordered history index"), so a tab
-/// and a visited page match the same text: the scheme and `www.` are dropped; text shorter than
-/// `FixedChoices.minTitleSearchLength` matches only addresses whose first word starts with it;
-/// longer text matches when every typed word, as a run of its words with the last one a prefix,
-/// is in the title's words or the address's (docs/decisions.md, "Find an open tab").
+/// Finds open tabs by what the user types, with the rules of the address bar's history rows
+/// (`HistoryQuery` in Storage), so a tab and a visited page match the same text (docs/decisions.md,
+/// "Find an open tab").
 ///
-/// Words are cut as SQLite's FTS5 `unicode61` tokenizer cuts them (letters and digits, the rest
-/// separates) with case and diacritics folded, so "Café" matches "cafe". Pure and in memory:
-/// tabs live in `TabStore`, never in the database (private tabs never touch it).
+/// Words are cut as SQLite's FTS5 `unicode61` tokenizer cuts them, with case and diacritics folded.
+/// In memory only: private tabs never touch the database.
 public enum OpenTabSearch {
-    /// One open tab that may be offered.
     public struct Candidate: Hashable, Sendable {
         public var id: TabID
         public var url: URL
         public var title: String?
         public var lastActiveAt: Date
-        /// The tab is in another window of the app (its row says so, and a pick brings that
-        /// window forward).
+        /// The tab is in another window of the app; a pick brings that window forward.
         public var isInOtherWindow: Bool
 
         public init(id: TabID, url: URL, title: String?, lastActiveAt: Date, isInOtherWindow: Bool = false) {
@@ -86,8 +80,7 @@ public enum OpenTabSearch {
         public var isEmpty: Bool { phrases.isEmpty }
     }
 
-    /// A tab's words, folded once and kept while its address and title stay the same
-    /// (`Index`): a keystroke then only compares words.
+    /// A tab's words, folded once and kept while its address and title stay the same (`Index`).
     struct Folded: Sendable {
         var url: URL
         var title: String?
@@ -96,28 +89,27 @@ public enum OpenTabSearch {
         /// The address as history keeps it (`searchableAddress`), lowercased.
         var address: String
 
-        /// Folded from `tab`'s present address and title, scalar for scalar: Swift's `==` takes
-        /// "ή" and "η" + U+0301 as equal, which the tokenizer cuts differently.
+        /// Compared scalar for scalar: Swift's `==` takes "ή" and "η" + U+0301 as equal, which the
+        /// tokenizer cuts differently.
         func isCurrent(for tab: Candidate) -> Bool {
             url == tab.url && title?.unicodeScalars.elementsEqual(tab.title?.unicodeScalars ?? "".unicodeScalars) ?? (tab.title == nil)
         }
     }
 
-    /// The folded words of the tabs seen so far, by tab. Reading it is all a keystroke costs;
-    /// a tab is folded again only when its address or title changed. Lives on the caller's
-    /// actor (the shell's main actor) for one search session.
+    /// The folded words of the tabs seen so far, by tab. Lives on the caller's actor (the shell's
+    /// main actor) for one search session.
     public struct Index: Sendable {
         private var folded: [TabID: Folded] = [:]
 
         public init() {}
 
-        /// The tabs in `candidates` that match `query`, best first: exact address, then addresses
-        /// starting with the text, then words; each group by most recently active. At most `limit`.
+        /// The tabs in `candidates` that match `query`, best first; each group by most recently
+        /// active.
         ///
-        /// `foldsMissing` false (the shell's keystrokes): nothing is folded here. A tab whose
-        /// title or address changed since it was folded matches by its words as they were, and a
-        /// tab never folded is left out; the caller folds `stale(in:)` off its actor and asks
-        /// again (`warmed`, `adopt`), so a keystroke only ever compares words.
+        /// `foldsMissing` false (the shell's keystrokes): nothing is folded here, so a keystroke
+        /// only compares words. A changed tab matches by its words as they were, and a tab never
+        /// folded is left out; the caller folds `stale(in:)` off its actor and asks again
+        /// (`warmed`, `adopt`).
         public mutating func matches(_ query: Query, in candidates: [Candidate], limit: Int, foldsMissing: Bool = true) -> [Match] {
             guard !query.isEmpty, limit > 0 else { return [] }
             var found: [Match] = []
@@ -148,7 +140,7 @@ public enum OpenTabSearch {
         }
 
         /// An index with `candidates` folded, made off the caller's actor ahead of the first
-        /// keystroke (the field taking focus), so that keystroke only compares words.
+        /// keystroke (the field taking focus).
         @concurrent
         public static func warmed(_ candidates: [Candidate]) async -> Index {
             var index = Index()
@@ -156,10 +148,9 @@ public enum OpenTabSearch {
             return index
         }
 
-        /// Takes from `other` (a warm-up) the folded tabs that are current for `tabs` (the tabs as
-        /// the store has them now) where this index has none current: whichever of the two folded
-        /// a tab's present title and address wins, so neither an older warm-up nor an older
-        /// keystroke's words stay in place of current ones.
+        /// Takes from `other` (a warm-up) the folded tabs that are current for `tabs` where this
+        /// index has none current, so neither an older warm-up nor older words stay in place of
+        /// current ones.
         public mutating func adopt(_ other: Index, current tabs: [Candidate]) {
             for tab in tabs {
                 if let mine = folded[tab.id], mine.isCurrent(for: tab) { continue }
@@ -168,8 +159,7 @@ public enum OpenTabSearch {
             }
         }
 
-        /// The tabs in `candidates` whose words are missing or out of date (a new tab, a title
-        /// that arrived or changed, a new address): what a warm-up folds.
+        /// The tabs whose words are missing or out of date: what a warm-up folds.
         public func stale(in candidates: [Candidate]) -> [Candidate] {
             candidates.filter { candidate in !(folded[candidate.id]?.isCurrent(for: candidate) ?? false) }
         }
@@ -227,7 +217,7 @@ public enum OpenTabSearch {
 
     /// Words as FTS5's `unicode61` tokenizer with `remove_diacritics 2` makes them: runs of
     /// letters, digits (and private-use characters), case-folded, diacritics removed only from
-    /// Latin letters ("Café" is "cafe", "Αθήνα" stays "αθήνα", "й" stays "й"), as SQLite does.
+    /// Latin letters ("Café" is "cafe", "Αθήνα" stays "αθήνα").
     static func words(of text: String) -> [String] {
         guard !text.isEmpty else { return [] }
         var words: [String] = []
@@ -273,15 +263,13 @@ public enum OpenTabSearch {
         return words
     }
 
-    /// Latin letters, whose diacritics `unicode61` removes (Basic Latin through Latin Extended-B,
-    /// and Latin Extended Additional).
+    /// Latin letters, whose diacritics `unicode61` removes.
     private static func isLatin(_ scalar: Unicode.Scalar) -> Bool {
         let value = scalar.value
         return value < 0x250 || (0x1E00...0x1EFF).contains(value)
     }
 
-    /// The address as history indexes it (Storage's `HistoryPlace.searchableAddress`): no
-    /// scheme, no `www.`, no fragment, no trailing slash, percent escapes decoded.
+    /// The address as history indexes it (Storage's `HistoryPlace.searchableAddress`).
     public static func searchableAddress(_ url: URL) -> String {
         var text = url.absoluteString
         if let scheme = url.scheme, let range = text.range(of: scheme + "://", options: [.anchored, .caseInsensitive]) {
@@ -294,10 +282,10 @@ public enum OpenTabSearch {
     }
 }
 
-/// The address bar's rows with open tabs among them (docs/state-rules.md, "Search field"): the
-/// tabs first, nearest the field, then the page rows left after any with a tab's address, then
-/// the searches. Tabs take page rows' places, so pages and tabs together stay within
-/// `FixedChoices.maxPageSuggestions` and the whole list within `maxAddressBarSuggestions`.
+/// The address bar's rows with open tabs among them (docs/state-rules.md, "Search field"): the tabs
+/// first, then the page rows left after any with a tab's address, then the searches. Pages and tabs
+/// together stay within `FixedChoices.maxPageSuggestions` and the whole list within
+/// `maxAddressBarSuggestions`.
 public enum OpenTabSuggestions {
     public static func merge(
         tabs: [OpenTabSearch.Match],

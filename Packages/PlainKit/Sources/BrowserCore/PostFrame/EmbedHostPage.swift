@@ -1,13 +1,11 @@
 import Foundation
 
-/// Plain's local host page around an official embed (docs/research/messages.md §6, "Rules for the
-/// post frame"): a fixed template per platform, loaded with base URL `https://plainbrowser.com/`
-/// so the embed sees Plain's page as its parent (YouTube needs that Referer; TikTok refuses a
-/// direct load). The page makes no request of its own; the embed is never restyled, hidden or
-/// scripted. Its one script (`bridge`) runs in its own content world and only listens.
-/// The post frame (`WebEngine.PostFrame`) and the Debug proofs load it.
+/// Plain's local host page around an official embed: a fixed template per platform, loaded with
+/// base URL `https://plainbrowser.com/` so the embed sees Plain's page as its parent (YouTube needs
+/// that Referer; TikTok refuses a direct load). The page makes no request of its own; the embed is
+/// never restyled, hidden or scripted. Its one script (`bridge`) runs in its own content world and
+/// only listens.
 public struct EmbedHostPage: Sendable {
-    /// The base URL the host page loads under.
     public static var baseURL: URL {
         #if DEBUG
         // The test site's embeds are its own pages: the host page shares their origin.
@@ -28,23 +26,17 @@ public struct EmbedHostPage: Sendable {
     public let aspectRatio: Double
     /// Whether the embed sizes itself by message (Instagram's `MEASURE`).
     public let measuresItself: Bool
-    /// Whether the embed, in the post frame, fills the frame as a player does (on the frame's
-    /// black ground). False: it keeps its own size at full width on Plain's ground (a post that
-    /// measures itself, Facebook's landscape video, whose player letterboxes in black when
-    /// stretched).
+    /// Whether the embed fills the post frame as a player does (on black ground). False: it keeps
+    /// its own size at full width on Plain's ground (a post that measures itself, or Facebook's
+    /// landscape video, whose player letterboxes in black when stretched).
     public let fillsFrame: Bool
-    /// The embed is white in Plain's light and dark look alike (Instagram's takes no theme): the
-    /// frame carries that white on below the post, so the post ends in no hard edge above the bar.
-    /// The other posts take Plain's look and keep Plain's ground under them.
+    /// Instagram's embed takes no theme: the frame carries its white on below the post, so the post
+    /// ends in no hard edge above the bar.
     public var isAlwaysWhite: Bool { link.platform == .instagram }
     /// Whether WebKit itself holds the embed's media until a touch in it
-    /// (`mediaTypesRequiringUserActionForPlayback`). True for Instagram and YouTube. False for
-    /// TikTok: its player starts the video's sound a moment after the tap's event has ended (it
-    /// waits for the video's data), and WebKit, asked to see the touch in that very call, refuses
-    /// the sound: on the Duo the video then ran without it (device runs of 2026-12-05). TikTok's
-    /// player starts nothing by itself (Plain never passes `autoplay`), and the embed proof fails
-    /// a link whose player reports playing before the first tap. A screen may set it for a look
-    /// at the other behavior (the TikTok variants driver).
+    /// (`mediaTypesRequiringUserActionForPlayback`). False for TikTok: its player starts the sound
+    /// a moment after the tap's event has ended, and WebKit, asked to see the touch in that very
+    /// call, refuses it. TikTok's player starts nothing by itself (Plain never passes `autoplay`).
     public var holdsMediaForTap: Bool
     #if DEBUG
     /// The probe's world and handler (`probe`), Debug diagnostics only.
@@ -52,7 +44,6 @@ public struct EmbedHostPage: Sendable {
     public static let probeHandlerName = "plainEmbedProbe"
     #endif
 
-    /// The host page for `link`. Every recognized platform has one.
     public init(_ link: SocialLink) {
         self.link = link
         switch link.platform {
@@ -74,10 +65,8 @@ public struct EmbedHostPage: Sendable {
             holdsMediaForTap = false
         case .youtube:
             // `playsinline`: else iOS plays it full screen. `enablejsapi` + `origin`: the IFrame
-            // API's messages (state, error 153) come to this page and only this page.
-            // The privacy-enhanced host: no personalized ads, and the view stays out of a
-            // YouTube history (support.google.com/youtube/answer/171780). The embed's store is
-            // not persistent either way (`WebViewPool.embedWebView`).
+            // API's messages (state, error 153) come to this page only. The privacy-enhanced host:
+            // no personalized ads, and the view stays out of a YouTube history.
             embedURL = URL(string: "https://www.youtube-nocookie.com/embed/\(link.id)?playsinline=1&enablejsapi=1&origin=https%3A%2F%2Fplainbrowser.com")!
             embedOrigin = "https://www.youtube-nocookie.com"
             aspectRatio = link.shape == .short ? 9.0 / 16.0 : 16.0 / 9.0
@@ -95,8 +84,8 @@ public struct EmbedHostPage: Sendable {
             fillsFrame = false
             holdsMediaForTap = true
         case .reddit:
-            // Reddit's embed (`widgets.js` makes the same frame): the post with its media, and
-            // its height in a `resize.embed` message. It needs the community (`scope`).
+            // The frame Reddit's `widgets.js` makes; its height comes in a `resize.embed` message.
+            // It needs the community (`scope`).
             let community = link.scope ?? ""
             embedURL = URL(string: "https://embed.reddit.com/r/\(community)/comments/\(link.id)/?embed=true&showmedia=true")!
             embedOrigin = "https://embed.reddit.com"
@@ -105,10 +94,8 @@ public struct EmbedHostPage: Sendable {
             fillsFrame = false
             holdsMediaForTap = true
         case .facebook:
-            // Facebook's video embed: a public video or reel plays signed out. It says no height
-            // of its own worth taking (its resize message is the size it was asked for). A reel
-            // fills the frame as a player does; a landscape video keeps 16:9 at full width, since
-            // stretched its player letterboxes in black (live runs, 2026-12-08).
+            // Its resize message is only the size it was asked for, so no height is taken from it.
+            // A reel fills the frame as a player does; a landscape video keeps 16:9 at full width.
             let href = link.canonicalURL.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
             embedURL = URL(string: "https://www.facebook.com/plugins/video.php?href=\(href)&show_text=false")!
             embedOrigin = "https://www.facebook.com"
@@ -125,8 +112,8 @@ public struct EmbedHostPage: Sendable {
             fillsFrame = false
             holdsMediaForTap = true
         case .spotify:
-            // Spotify's embed player: the same preview its page plays to a signed-out visitor,
-            // without the sign-in card over it.
+            // The same preview its page plays to a signed-out visitor, without the sign-in card
+            // over it.
             embedURL = URL(string: "https://open.spotify.com/embed/\(link.scope ?? "track")/\(link.id)")!
             embedOrigin = "https://open.spotify.com"
             aspectRatio = 1
@@ -156,15 +143,14 @@ public struct EmbedHostPage: Sendable {
         }
     }
 
-    /// The page's HTML. `dark`: the black ground for video, else paper. `framed` (the post
-    /// frame): the ground is the frame's own, seen through the page, and an embed that does not
-    /// size itself (a player) fills the page instead of keeping its ratio at full width, so the
-    /// whole player and its controls are on screen without a scroll (`fillsFrame`).
+    /// The page's HTML. `dark`: the black ground for video, else paper. `framed` (the post frame):
+    /// the ground is the frame's own, seen through the page, and a player fills the page instead of
+    /// keeping its ratio at full width (`fillsFrame`).
     public func html(dark: Bool, framed: Bool = false) -> String {
         let ground = framed ? "transparent" : dark ? "#000000" : "#FFF6E6"
         let ratio = String(format: "%.4f", aspectRatio)
-        // A player that keeps its shape in the frame fits both ways: full width, or as tall as
-        // the frame (a short landscape stage) with its controls on screen, centered.
+        // A player that keeps its shape in the frame fits both ways, so its controls stay on screen
+        // in a short landscape stage.
         let size = framed && fillsFrame ? "height:100vh;"
             : framed && !measuresItself ? "aspect-ratio:\(ratio);width:min(100vw,calc(100vh * \(ratio)));margin:0 auto;"
             : "aspect-ratio:\(ratio);"
@@ -185,10 +171,9 @@ public struct EmbedHostPage: Sendable {
         """
     }
 
-    /// The bridge, run at document end in `worldName`: reports the iframe's own load, and passes
-    /// on only the embed origin's known messages, already checked and clamped. For YouTube it
-    /// sends the IFrame API's `listening` handshake (the documented way its player starts
-    /// posting state); it never presses play or touches the embed.
+    /// The bridge, run at document end in `worldName`: reports the iframe's own load, and passes on
+    /// only the embed origin's known messages, checked and clamped. For YouTube it sends the IFrame
+    /// API's `listening` handshake; it never presses play or touches the embed.
     public func bridge() -> String {
         let origin = Self.jsString(embedOrigin)
         let platform = Self.jsString(link.platform.rawValue)
@@ -279,13 +264,10 @@ public struct EmbedHostPage: Sendable {
     }
 
     #if DEBUG
-    /// A listener for a look at what an embed does (Debug diagnostics, off unless a proof asks:
-    /// `-PlainProofEmbedDiagnostics`; never part of a pass). It runs in every frame, in a content
-    /// world of its own, and only listens: it shares the page's document but none of its script,
-    /// calls nothing in it and changes nothing, so the embed behaves as without it. It reports
-    /// each media element's own events with the element's state (muted, volume, ready state,
-    /// clock, decoded audio), errors and refused loads, the first touches, and a census of the
-    /// frame's media every two seconds for a minute.
+    /// A listener for what an embed does (Debug diagnostics, off unless a proof asks:
+    /// `-PlainProofEmbedDiagnostics`). It runs in every frame, in a content world of its own, and
+    /// changes nothing: it reports media events with the element's state, errors, refused loads,
+    /// the first touches, and a census of the frame's media every two seconds for a minute.
     public static func probe() -> String {
         """
         (() => {
@@ -371,18 +353,17 @@ public struct EmbedHostPage: Sendable {
 }
 
 /// A message from the host page's bridge, checked again on the Swift side: anything else is
-/// dropped (docs/research/messages.md §6, "Messages are untrusted").
+/// dropped.
 public enum EmbedMessage: Equatable, Sendable {
     /// The iframe finished loading, `ms` after the host page started.
     case frameLoad(ms: Double)
     /// Instagram's `MEASURE` or X's resize: the embed's height, clamped to 200...4000.
     case measure(height: Double, ms: Double)
-    /// A player's state or error (TikTok, YouTube). YouTube states: -1 unstarted, 0 ended,
-    /// 1 playing, 2 paused, 3 buffering, 5 cued; TikTok: -1 init, 0 ended, 1 playing, 2 paused,
-    /// 3 buffering. YouTube error 153: the embed got no Referer. TikTok also tells `mute` (1
-    /// muted, 0 not), `volume` (0 to 100), `clock` (the video's time in ms, at most once a
-    /// second) and `playerError` (its code: 1001 invalid video, 1002 embedding off, 2001 server,
-    /// 2005 too many requests, 3001 playback, 3002 autoplay).
+    /// A player's state or error. YouTube states: -1 unstarted, 0 ended, 1 playing, 2 paused, 3
+    /// buffering, 5 cued; TikTok: -1 init, 0 ended, 1 playing, 2 paused, 3 buffering. YouTube error
+    /// 153: the embed got no Referer. TikTok also tells `mute` (1 muted), `volume` (0 to 100),
+    /// `clock` (ms, at most once a second) and `playerError` (1001 invalid video, 1002 embedding
+    /// off, 2001 server, 2005 too many requests, 3001 playback, 3002 autoplay).
     case player(platform: SocialLink.Platform, event: PlayerEvent, value: Int?, ms: Double)
 
     public enum PlayerEvent: String, Sendable {

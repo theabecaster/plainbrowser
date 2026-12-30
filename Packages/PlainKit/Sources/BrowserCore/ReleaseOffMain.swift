@@ -58,9 +58,9 @@ public enum ReleaseOffMainStats {
 }
 #endif
 
-/// A long history let go of: its last reference goes on a background thread, a moment later (so
-/// the caller's own reference, still in use, goes first), and freeing thousands of messages or
-/// rows never costs the main thread a frame (chat-send-scroll lane).
+/// A long history let go of: its last reference goes on a background thread, a moment later (so the
+/// caller's own reference, still in use, goes first), and freeing it never costs the main thread a
+/// frame.
 public func releaseOffMain<T: Sendable>(_ value: T) {
     #if DEBUG
     ReleaseOffMainStats.recordRelease(onMain: Thread.isMainThread)

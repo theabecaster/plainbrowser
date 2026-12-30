@@ -1,13 +1,12 @@
 import Foundation
 
-// The Privacy Report's values (docs/decisions.md, "Privacy Report"). Plain counts a tracker only
-// when its own rule lists blocked it for certain: a load the page tried whose address an
-// unconditional rule blocks, seen failing in the page (`TrackerJudging`). A tracker is one rule
-// domain ("doubleclick.net"), however many loads it made.
+// The Privacy Report's values (docs/decisions.md, "Privacy Report"). A tracker is one rule domain
+// ("doubleclick.net"), however many loads it made, counted only when an unconditional rule of
+// Plain's lists blocked a load for certain (`TrackerJudging`).
 
-/// A subresource load that failed in a page, as the page's script saw it: the address WebKit
-/// was asked for and the kind of load (WebKit's rule names: "image", "script", "style-sheet",
-/// "media"), nil when it can't be told.
+/// A subresource load that failed in a page, as the page's script saw it: the address and the kind
+/// of load (WebKit's rule names: "image", "script", "style-sheet", "media"), nil when it can't be
+/// told.
 public struct BlockedLoad: Sendable, Hashable {
     public let url: String
     public let resourceType: String?
@@ -29,11 +28,9 @@ public struct BlockedTracker: Sendable, Hashable {
     }
 }
 
-/// Decides which failed loads Plain's rules blocked for certain. Never more than WebKit blocked:
-/// a load it can't judge for certain is left out.
+/// Decides which failed loads Plain's rules blocked. A load it can't judge for certain is left out.
 public protocol TrackerJudging: Sendable {
-    /// The trackers among `loads`, which the main document of `pageHost` made (`pageIsSecure`:
-    /// it was loaded over HTTPS).
+    /// `pageIsSecure`: the main document of `pageHost` was loaded over HTTPS.
     func trackers(in loads: [BlockedLoad], pageHost: String, pageIsSecure: Bool) async -> [BlockedTracker]
 }
 
@@ -44,10 +41,9 @@ public struct PageTrackers: Sendable, Equatable {
 
     public init() {}
 
-    /// How many trackers: rule domains, not loads.
+    /// Rule domains, not loads.
     public var count: Int { hosts.count }
 
-    /// The trackers by name.
     public var sorted: [(tracker: String, hosts: [String])] {
         hosts.keys.sorted().map { ($0, hosts[$0, default: []].sorted()) }
     }
@@ -78,9 +74,7 @@ public struct PrivacyReportSummary: Sendable, Equatable {
         }
     }
 
-    /// Distinct trackers blocked.
     public let trackerCount: Int
-    /// Distinct sites they were blocked on.
     public let siteCount: Int
     /// Most sites first, then by name.
     public let trackers: [Entry]
@@ -107,8 +101,8 @@ public enum PrivacyReportSite {
     }
 }
 
-/// The report's day number: whole days since 1970 where the user lives (the Gregorian calendar
-/// in the user's time zone, whatever calendar they read dates in), so "30 days" means local days.
+/// The report's day number: whole days since 1970 in the user's time zone, whatever calendar they
+/// read dates in.
 public enum PrivacyReportDay {
     public static func number(for date: Date, timeZone: TimeZone = .current) -> Int {
         var calendar = Calendar(identifier: .gregorian)
@@ -117,8 +111,7 @@ public enum PrivacyReportDay {
         return calendar.dateComponents([.day], from: epoch, to: calendar.startOfDay(for: date)).day ?? 0
     }
 
-    /// The first day the report keeps on `date`: today and the `FixedChoices.privacyReportDays - 1`
-    /// days before it.
+    /// Today and the `FixedChoices.privacyReportDays - 1` days before it are kept.
     public static func firstKept(on date: Date, timeZone: TimeZone = .current) -> Int {
         number(for: date, timeZone: timeZone) - (FixedChoices.privacyReportDays - 1)
     }

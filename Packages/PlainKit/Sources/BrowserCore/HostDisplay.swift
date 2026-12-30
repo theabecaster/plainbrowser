@@ -1,23 +1,19 @@
 import Foundation
 import Synchronization
 
-/// A host as the address pill shows it: the site's own name, and what stands before it.
+/// A host as the address pill shows it.
 ///
-/// `site` is the registrable domain ("apple.com" of "developer.apple.com", "bbc.co.uk" of
-/// "news.bbc.co.uk"): the part someone registered, which says whose page this is. `subdomain` is
-/// the rest ("developer.", with its dot), which the site's owner chose and an attacker can fill
-/// with any name ("apple.com.evil.example" is evil.example's). The pill shows the subdomain
-/// dimmed, drops it first when the room is short, and never cuts `site` while anything else can
-/// give way (docs/decisions.md, "The pill shows the site").
+/// `site` is the registrable domain ("bbc.co.uk" of "news.bbc.co.uk"), which says whose page this
+/// is. `subdomain` is the rest, which an attacker can fill with any name ("apple.com.evil.example"
+/// is evil.example's). The pill dims the subdomain, drops it first, and never cuts `site` while
+/// anything else can give way (docs/decisions.md, "The pill shows the site").
 public struct HostParts: Equatable, Sendable {
     /// What stands before the site, with its trailing dot; empty when the host is the site.
     public let subdomain: String
-    /// The registrable domain, or the whole host when none is known.
     public let site: String
     /// `site` is a registrable domain from the Public Suffix List. False for an IP address, a
-    /// one-label name (localhost), a name whose ending is not on the list (printer.lan) and a
-    /// public suffix itself (github.io): those are shown whole, and cut at the head when they
-    /// must be, as before.
+    /// one-label name (localhost), an ending not on the list (printer.lan) and a public suffix
+    /// itself (github.io): those are shown whole, and cut at the head when they must be.
     public let isRegistrable: Bool
 
     /// The host as shown when there is room: all of it, less a leading "www.".
@@ -31,10 +27,9 @@ public struct HostParts: Equatable, Sendable {
 }
 
 public enum HostDisplay {
-    /// `host` (as `URL.host()` gives it: lowercase, international names in their ASCII form) split
-    /// for the pill. A leading "www." is dropped, but never when it is part of the site itself
-    /// ("www.co.uk" is a registrable domain: shown as "co.uk" it would name a suffix, not a site).
-    /// Answers are kept per host: a page's pill asks on every chrome update.
+    /// `host` (as `URL.host()` gives it) split for the pill. A leading "www." is dropped, but never
+    /// when it is part of the site itself: "www.co.uk" shown as "co.uk" would name a suffix, not a
+    /// site. Answers are kept per host: a page's pill asks on every chrome update.
     public static func parts(of host: String) -> HostParts {
         if let known = cache.withLock({ $0[host] }) { return known }
         let parts = split(host)
@@ -48,33 +43,29 @@ public enum HostDisplay {
 
     private static let cache = Mutex<[String: HostParts]>([:])
 
-    /// The host the pill shows for `url`: as `URL.host()` gives it, always ASCII and never decoded
-    /// to Unicode, so no look-alike letter can show (docs/decisions.md, "International hosts in
-    /// the pill"). Every `xn--` label shows as it is, valid or not. One case is mapped: a URL
-    /// Foundation made from Unicode text ("https://bücher.de" before WebKit commits it) keeps its
-    /// host percent-escaped ("b%C3%BCcher.de"); it shows in the ASCII form WebKit will load
-    /// ("xn--bcher-kva.de"). An escaped ASCII character ("exa%2Emple.com": unescaped, another
-    /// name) or a host with no ASCII form stays escaped and is shown whole. Nil without a host.
+    /// The host the pill shows for `url`, always ASCII and never decoded to Unicode, so no
+    /// look-alike letter can show (docs/decisions.md, "International hosts in the pill"). A URL
+    /// Foundation made from Unicode text keeps its host percent-escaped ("b%C3%BCcher.de"); it
+    /// shows in the ASCII form WebKit will load ("xn--bcher-kva.de"). An escaped ASCII character
+    /// ("exa%2Emple.com": unescaped, another name) stays escaped.
     public static func host(of url: URL) -> String? {
         guard let encoded = url.host(), !encoded.isEmpty else { return nil }
         guard encoded.utf8.contains(UInt8(ascii: "%")) else { return encoded }
-        // The host as the address has it: `xn--…` for one Foundation made from Unicode text, the
-        // escapes themselves for one written with escapes (the same reading `CommentHost.key`
-        // takes). Never unescaped.
+        // The host as the address has it, never unescaped (the same reading `CommentHost.key`
+        // takes).
         guard let written = URLComponents(url: url, resolvingAgainstBaseURL: false)?.encodedHost, !written.isEmpty else { return encoded }
         return written
     }
 
     static func split(_ host: String) -> HostParts {
         let lowered = host.lowercased()
-        // A name written with its root dot ("example.com.") is the same site: looked up without
-        // it, shown with it.
+        // A name written with its root dot ("example.com.") is looked up without it, shown with it.
         let rooted = lowered.count > 1 && lowered.hasSuffix(".") && !lowered.hasSuffix("..")
         let name = rooted ? String(lowered.dropLast()) : lowered
         let labels = name.split(separator: ".", omittingEmptySubsequences: false)
-        // Only a name in its plain ASCII form is looked up: letters, digits and hyphens, at most a
-        // DNS name's 253 characters. A percent-encoded label ("%67ithub.io") or raw Unicode would
-        // miss its rule and be split at the wrong label, so such a host is shown whole.
+        // Only a plain ASCII name is looked up. A percent-encoded label ("%67ithub.io") or raw
+        // Unicode would miss its rule and be split at the wrong label, so such a host is shown
+        // whole.
         guard labels.count > 1, name.utf8.count <= 253, labels.allSatisfy(isPlainLabel),
               !isAddress(name, last: labels[labels.count - 1]),
               let suffixLabels = PublicSuffixList.suffixLabelCount(labels), suffixLabels < labels.count
@@ -95,7 +86,7 @@ public enum HostDisplay {
         }
     }
 
-    /// A host with no known site keeps the pill's older rule: "www." goes when a name follows it.
+    /// A host with no known site: "www." goes when a name follows it.
     private static func droppingWWW(_ host: String) -> String {
         host.hasPrefix("www.") && host.count > 4 ? String(host.dropFirst(4)) : host
     }
@@ -114,14 +105,13 @@ private extension Character {
     var isASCIIDigit: Bool { isASCII && isNumber }
 }
 
-/// The Public Suffix List (publicsuffix.org, MPL-2.0): the endings under which anyone can
-/// register a name ("com", "co.uk", and private ones such as "github.io"). The rules are text
-/// in the binary (`PublicSuffixRules`), sorted, so a lookup is a binary search over that text:
-/// nothing to load, parse or keep in memory, and no file to read.
+/// The Public Suffix List (publicsuffix.org, MPL-2.0): the endings under which anyone can register
+/// a name ("com", "co.uk", "github.io"). The rules are sorted text in the binary
+/// (`PublicSuffixRules`), so a lookup is a binary search with nothing to load or parse.
 enum PublicSuffixList {
     /// How many of `labels`' last labels are the public suffix; nil when no rule of the list
     /// matches. The list's own fallback (an unknown ending is a suffix of one label) is not
-    /// applied: an ending the list does not know is not a site the pill can vouch for.
+    /// applied: the pill can't vouch for an ending the list does not know.
     static func suffixLabelCount(_ labels: [Substring]) -> Int? {
         let count = labels.count
         // The name's suffixes, longest first: "a.b.co.uk", "b.co.uk", "co.uk", "uk".
@@ -140,14 +130,12 @@ enum PublicSuffixList {
         return nil
     }
 
-    /// `rule` is a line of the list.
     static func contains(_ rule: String) -> Bool {
         var rule = rule
         return rule.withUTF8 { wanted in
             PublicSuffixRules.text.withUTF8Buffer { text in
                 var low = 0, high = text.count
                 while low < high {
-                    // The line around the middle byte.
                     var start = low + (high - low) / 2
                     while start > low, text[start - 1] != newline { start -= 1 }
                     var end = start

@@ -1,18 +1,14 @@
 import Foundation
 
-/// A shared post's platform and canonical id, read from its address by Plain's own recognizer
-/// (Messages phase 0 proofs, docs/research/messages-proofs.md). The platform mark always comes
-/// from here, never from what a fetched page says (docs/research/messages.md §4, "Trust").
-/// Debug only until Messages is built.
+/// A shared post's platform and canonical id, read from its address by Plain's own recognizer: the
+/// platform mark always comes from here, never from what a fetched page says.
 public struct SocialLink: Hashable, Sendable, Codable {
     public enum Platform: String, Hashable, Sendable, Codable, CaseIterable {
-        // Reddit, Facebook, Threads and Spotify joined on 2026-12-08 (post-view-2). No sealed
-        // record carries a platform: a card on the wire is its address and its words, and each
-        // build reads the platform from the address itself (`BodyEncoder.Card`), so an older
-        // build shows these cards as their site's, as it always did.
+        // No sealed record carries a platform: a card on the wire is its address and its words, and
+        // each build reads the platform from the address itself (`BodyEncoder.Card`), so an older
+        // build shows a platform it does not know as its site's card.
         case instagram, tiktok, youtube, x, reddit, facebook, threads, spotify
 
-        /// The name a card and the frame show for the platform.
         public var displayName: String {
             switch self {
             case .instagram: "Instagram"
@@ -44,9 +40,9 @@ public struct SocialLink: Hashable, Sendable, Codable {
     public let id: String
     /// The author's handle when the address carries it (TikTok, X, Threads), without the `@`.
     public let handle: String?
-    /// What else the embed needs from the address: Reddit's community (`space` for r/space),
-    /// Spotify's kind (`track`, `album`, `playlist`, `episode`). `[A-Za-z0-9_-]` only. Nil for
-    /// the other platforms. Optional, so a frame saved before it existed still decodes.
+    /// What else the embed needs from the address: Reddit's community, Spotify's kind (`track`,
+    /// `album`, `playlist`, `episode`). `[A-Za-z0-9_-]` only. Optional, so a frame saved without it
+    /// still decodes.
     public let scope: String?
     /// The post's real address, rebuilt from the id (no tracking parameters).
     public let canonicalURL: URL
@@ -68,9 +64,8 @@ public struct SocialLink: Hashable, Sendable, Codable {
         let parts = url.pathComponents.filter { $0 != "/" }
         switch host {
         case "instagram.com", "instagr.am":
-            // /p/<code>, /reel/<code>, /reels/<code>, /tv/<code>, and /<user>/p/<code>.
-            // Not /share/reel/<code>: a share link's code is not the post's, and only its page
-            // says which post it is (`CardRead.link`).
+            // /p/<code>, /reel/<code>, /reels/<code>, /tv/<code>, and /<user>/p/<code>. Not
+            // /share/reel/<code>: a share link's code is not the post's (`CardRead.link`).
             guard parts.first != "share" else { return nil }
             let path = parts.count >= 3 && ["p", "reel", "reels", "tv"].contains(parts[1]) ? Array(parts.dropFirst()) : parts
             guard path.count >= 2, let shape = Self.instagramShape(path[0]), Self.isID(path[1]) else { return nil }
@@ -106,17 +101,16 @@ public struct SocialLink: Hashable, Sendable, Codable {
             self.init(platform: .x, shape: .post, id: parts[2], handle: parts[0],
                       url: "https://x.com/\(parts[0])/status/\(parts[2])")
         case "reddit.com", "old.reddit.com", "new.reddit.com":
-            // /r/<community>/comments/<id>[/<slug>[/<comment>]]. Not /comments/<id> alone or
-            // redd.it/<id>: Reddit's embed needs the community, and those addresses redirect to
-            // one that names it. Not /r/<community>/s/<code>: a share link, resolved the same way.
+            // /r/<community>/comments/<id>[/<slug>[/<comment>]]. Not /comments/<id> alone,
+            // redd.it/<id> or /r/<community>/s/<code>: Reddit's embed needs the community, and
+            // those addresses redirect to one that names it.
             guard parts.count >= 4, parts[0] == "r", parts[2] == "comments", Self.isRedditCommunity(parts[1]),
                   Self.isBase36(parts[3]) else { return nil }
             self.init(platform: .reddit, shape: .post, id: parts[3], handle: nil, scope: parts[1],
                       url: "https://www.reddit.com/r/\(parts[1])/comments/\(parts[3])/")
         case "facebook.com", "web.facebook.com":
-            // Videos and reels only: Facebook's video embed plays a public one signed out. A
-            // post's embed refuses most people's posts with no sign Plain could read, so a post
-            // stays its page (docs/research/post-viewing.md, "Post View, more sites").
+            // Videos and reels only: a post's embed refuses most people's posts with no sign Plain
+            // could read, so a post stays its page.
             guard let (id, reel) = Self.facebookVideo(url, parts: parts) else { return nil }
             self.init(platform: .facebook, shape: reel ? .reel : .post, id: id, handle: nil,
                       url: reel ? "https://www.facebook.com/reel/\(id)/" : "https://www.facebook.com/watch/?v=\(id)")

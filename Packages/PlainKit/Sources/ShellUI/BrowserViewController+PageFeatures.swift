@@ -17,14 +17,13 @@ extension DownloadCoordinator: DownloadListSource {}
 // MARK: - Page features: zoom, PDF, downloads
 
 extension BrowserViewController {
-    /// Zoom, the first row of the page sheet's Site Settings: − (Zoom Out), the percentage (back
-    /// to 100%), + (Zoom In), side by side (docs/ui-reference.md, page sheet). Remembered per site
-    /// by the engine. Each step keeps the menu open and the sheet redraws it with the new
-    /// percentage (`PageSheetController`): a tick per step, a light tap at 100% (the detent, as a
-    /// slider's).
+    /// Zoom, the first row of the page sheet's Site Settings: Zoom Out, the percentage (back to
+    /// 100%), Zoom In, side by side. The engine remembers it per site. Each step keeps the menu open
+    /// and the sheet redraws it with the new percentage (`PageSheetController`): a tick per step, a
+    /// light tap at 100%.
     func zoomActions(for tab: Tab) -> [UIAction] {
         let zoomOut = UIAction(
-            // The magnifier says zoom without a word beside it (clarity audit 21).
+            // The magnifier says zoom without a word beside it.
             title: String(localized: "Zoom Out"), image: UIImage(systemName: "minus.magnifyingglass"),
             attributes: tab.canZoomOut ? [.keepsMenuPresented] : [.disabled, .keepsMenuPresented]
         ) { [weak tab] _ in
@@ -74,9 +73,8 @@ extension BrowserViewController {
     // MARK: Translate Page
 
     /// Translate Page on a page in a language the user doesn't read, subtitled with the pair
-    /// ("French to English"); Show Original while it is translated (state rules §4). Under the
-    /// reader too: the reader is a view of the page and follows its translation
-    /// (`WebViewPool.setReader(_:for:)`), so the item acts on what the user reads.
+    /// ("French to English"); Show Original while it is translated. Under the reader too, which
+    /// follows its page's translation, so the item acts on what the user reads.
     func translateMenuItems(for tab: Tab, item: TranslateItem) -> [UIMenuElement] {
         switch item {
         case .hidden:
@@ -103,9 +101,9 @@ extension BrowserViewController {
         }
     }
 
-    /// Keeps the engine told which reader view is over the tab on screen, so the reader follows
-    /// the page's translation. Called with every chrome update (`updateButtons()`); the pool acts
-    /// only when something changed.
+    /// Keeps the engine told which reader view is over the tab on screen, so the reader follows the
+    /// page's translation. Called with every chrome update; the pool acts only when something
+    /// changed.
     func syncReaderTranslation() {
         guard let tab = currentTab else { return }
         session.pool.setReader(isShowingReader ? engineUI.reader.webView : nil, for: tab)
@@ -124,12 +122,12 @@ extension BrowserViewController {
         return Locale.current.localizedString(forLanguageCode: code)
     }
 
-    /// The one quiet hint (`FixedChoices.translateHintShownOnce`): the first time ever a page in a
-    /// language the user doesn't read shows, a toast names the language with a Translate button.
-    /// After that, Translate Page waits in the page menu. No banner, no badge (ui-reference).
+    /// The one quiet hint: the first time ever a page in a language the user doesn't read shows, a
+    /// toast names the language with a Translate button. After that, Translate Page waits in the
+    /// page menu.
     func offerTranslationOnce() {
         let key = "PlainTranslateHintShown"
-        // TestIsolation.defaults: a test run's own suite, never the owner's flag.
+        // A test run's own suite, never the person's flag.
         let defaults = TestIsolation.defaults
         guard FixedChoices.translateHintShownOnce, !defaults.bool(forKey: key),
               let tab = currentTab, let language = tab.pageLanguage.flatMap(Self.languageName)
@@ -148,9 +146,9 @@ extension BrowserViewController {
 
     // MARK: Print and Save as PDF
 
-    /// Print and Save as PDF in the share sheet (state rules §4: on what finished loading, or the
-    /// reader's article, which they act on instead of the page under it). Safari and Chrome keep
-    /// them there, and the page menu stays short enough for the Duo's outer screen.
+    /// Print and Save as PDF in the share sheet, on what finished loading, or on the reader's
+    /// article instead of the page under it. Here and not in the page menu, which stays short enough
+    /// for the Duo's outer screen.
     func exportActivities(_ rules: ControlRules) -> [UIActivity] {
         var activities: [UIActivity] = []
         if rules.print { activities.append(PageActivity.print) }
@@ -189,8 +187,8 @@ extension BrowserViewController {
         return current.webView === webView
     }
 
-    /// The system print sheet with the page's print formatter: paper, copies, range and printer
-    /// are the system's, and the page's `@media print` styles apply.
+    /// The system print sheet with the page's print formatter, so the page's `@media print` styles
+    /// apply.
     func printPage() {
         guard let (tab, webView) = exportTarget() else { return Haptic.nothingThere.play() }
         let document = webView.url
@@ -245,8 +243,8 @@ extension BrowserViewController {
                 return
             }
             guard let file, !data.isEmpty else {
-                // The user waited for it: the warning, with the sentence that says so.
-                // It takes the place of "Saving as PDF…", on screen, waiting or put aside.
+                // The user waited for it. It takes the place of "Saving as PDF…", on screen, waiting or
+                // put aside.
                 return self.showToastWhenFree(id: Self.pdfToast, isFailure: true) { [weak self] in
                     self?.tabsUI.toast.show(Toast(String(localized: "Couldn't save the PDF"), haptic: .failed, id: Self.pdfToast))
                 }
@@ -262,9 +260,8 @@ extension BrowserViewController {
         }
     }
 
-    /// Downloads, in the app section while the list has a row (kept from earlier launches or
-    /// from this one); "1 in progress" while one runs, so a download that started says so before
-    /// it ends.
+    /// Downloads, in the app section while the list has a row; "1 in progress" while one runs, so a
+    /// download that started says so before it ends.
     func downloadsMenuItems() -> [UIMenuElement] {
         let downloads = session.pool.downloads.downloads
         guard currentRules().downloads else { return [] }
@@ -277,8 +274,7 @@ extension BrowserViewController {
         return [item]
     }
 
-    /// The one way in to the Downloads sheet: the page sheet's row, the download toast's Show, and
-    /// any other place that offers Downloads (a sidebar footer) call this.
+    /// The one way in to the Downloads sheet, from every place that offers it.
     func showDownloads() {
         let sheet = sheets.downloads(source: session.pool.downloads) { [weak self] in self?.closeSheet() }
         present(sheet, signpost: Signposts.downloadsShow)
@@ -287,7 +283,7 @@ extension BrowserViewController {
     // MARK: DownloadPresenter
 
     /// The start's tap waits a moment: a small file finishes first, and its success with the
-    /// toast is then the one haptic (a tap glued to a success would read as one muddled event).
+    /// toast is then the one haptic (the two together would read as one muddled event).
     public func downloadDidStart(_ download: Download) {
         Task { [weak download] in
             try? await Task.sleep(for: FixedChoices.hapticDownloadStartDelay)
@@ -310,7 +306,7 @@ extension BrowserViewController {
         case .inProgress, .cancelled, .inWallet, .handedOff: return
         }
         // The outcome plays with its toast, not when the file lands: behind a sheet or the
-        // gallery the toast waits, and so does the haptic (docs/ui-reference.md, "Haptics").
+        // gallery the toast waits, and so does the haptic.
         showToastWhenFree(id: download.id.uuidString, isFailure: isFailure) { [weak self] in
             guard let self else { return }
             // The private session ended while it waited: nothing of it is named after.
@@ -353,11 +349,10 @@ nonisolated final class PageShareItem: NSObject, UIActivityItemSource {
     }
 }
 
-/// Add to Home Screen in the share sheet, as Safari and Chrome have it: the system's own action,
-/// which asks for the name and whether the icon opens the page as a web app of its own (on by
-/// default) or in the default browser, then puts the icon on the Home Screen (docs/decisions.md,
-/// "Add to Home Screen"). The tab's web view is never handed to the sheet: the pool owns every
-/// web view. Not offered in a private tab (`make`).
+/// Add to Home Screen in the share sheet: the system's own action, which asks for the name and
+/// whether the icon opens the page as a web app of its own (docs/decisions.md, "Add to Home
+/// Screen"). The tab's web view is never handed to the sheet: the pool owns every web view. Not
+/// offered in a private tab (`make`).
 nonisolated final class HomeScreenItem: NSObject, SFAddToHomeScreenActivityItem {
     let url: URL
     let title: String
@@ -371,11 +366,10 @@ nonisolated final class HomeScreenItem: NSObject, SFAddToHomeScreenActivityItem 
     }
 
     /// The item for a page, or nil where the sheet offers no Add to Home Screen: a private tab (an
-    /// icon on the Home Screen is a lasting trace of the private page, and its tap opens the page
-    /// outside the private tab, in a web app or the default browser that keep their own data), or
-    /// an address that is not a web page (the system takes http and https only). The name
-    /// is the page's title, else its site. `icon` loads the site's icon when the sheet asks for it;
-    /// nil, the system draws its own.
+    /// icon is a lasting trace of the page, and its tap opens it outside the private tab), or an
+    /// address that is not a web page (the system takes http and https only). The name is the page's
+    /// title, else its site. `icon` loads the site's icon when the sheet asks for it; nil, the system
+    /// draws its own.
     static func make(
         url: URL, title: String?, isPrivate: Bool, icon: (@MainActor @Sendable () async -> UIImage?)?
     ) -> HomeScreenItem? {

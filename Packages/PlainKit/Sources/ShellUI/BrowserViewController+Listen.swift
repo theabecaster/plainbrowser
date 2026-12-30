@@ -25,12 +25,10 @@ final class ListenUIState {
     /// The pill's menu: one deferred element, filled when it opens.
     var pillMenu: UIMenu?
     /// What the open menus last showed (the page, the face and the speed): a sentence that
-    /// changes none leaves them alone, so a submenu the person opened (Speed) is not redrawn
-    /// under them.
+    /// changes none leaves them alone, so an open submenu (Speed) is not redrawn under the person.
     var menuState: String?
 
     isolated deinit {
-        // The window went: what it was reading goes with it.
         if let observer { NotificationCenter.default.removeObserver(observer) }
         if let tabID { ListenPlayer.ifMade?.stop(tab: tabID, "closed") }
     }
@@ -96,8 +94,8 @@ extension BrowserViewController {
 
     // MARK: The tab it reads
 
-    /// Stops the voice when `tab` leaves the page (a new address, the fragment aside: a link, Back,
-    /// a site's own navigation) or closes (`applyListen`).
+    /// Stops the voice when `tab` leaves the page (a new address, the fragment aside) or closes
+    /// (`applyListen`).
     private func watchListenedTab(_ tab: WebEngine.Tab, url: URL) {
         listenUI.tab = tab
         listenUI.tabID = tab.id
@@ -137,9 +135,8 @@ extension BrowserViewController {
 
     // MARK: The pill's glyph
 
-    /// The glyph's face for the state on screen (`ControlRules.pillListen`), and the tab this
-    /// window reads checked against the tab list: one that closed or went to the archive stops the
-    /// voice. Called with every `updateButtons` and every change of the player.
+    /// The glyph's face for the state on screen. A tab this window reads that closed or went to the
+    /// archive stops the voice.
     func applyListen() {
         let player = ListenPlayer.ifMade
         if let id = listenUI.tabID {
@@ -171,16 +168,15 @@ extension BrowserViewController {
     private func listenDidChange() {
         applyListen()
         guard let player = ListenPlayer.ifMade, player.isActive else {
-            // It ended (Stop, the last paragraph, Next past it): an open menu of its controls
-            // closes, and the sheet's row turns back into Listen to Page.
+            // It ended: an open menu of its controls closes, and the sheet's row turns back into
+            // Listen to Page.
             pill.listenButton?.contextMenuInteraction?.dismissMenu()
             pageSheet?.retireMenu(identified: "menu.listenControls", replacement: "menu.listen")
             listenUI.menuState = nil
             return
         }
         // Every sentence posts a change; the menus show only the page (its title in the pill's),
-        // the face and the speed. A new Listen on another page, at the same face and speed, is a
-        // change.
+        // the face and the speed.
         let page = player.page.map { "\($0.tabID) \($0.title)" } ?? ""
         let state = "\(page) \(player.face) \(player.speed)"
         guard state != listenUI.menuState else { return }
@@ -200,18 +196,15 @@ extension BrowserViewController {
 
     // MARK: The controls
 
-    /// The controls, one menu wherever they show: the page's title (in the pill), then Previous
-    /// Paragraph, Pause or Play and Next Paragraph in one row, Speed, and Stop Listening. The
-    /// row's buttons keep the menu open (a skip is heard, and the next tap is near; Pause turns
-    /// into Play in place); Speed and Stop close it.
+    /// The controls, one menu wherever they show. The buttons in its row keep the menu open (a skip
+    /// is heard, and the next tap is near; Pause turns into Play in place); Speed and Stop close it.
     static let listenSpeedMenu = UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.listen.speed")
 
     func listenMenuElements(source: String) -> [UIMenuElement] {
         guard let player = ListenPlayer.ifMade, player.isActive else { return [] }
         let keep: UIMenuElement.Attributes = .keepsMenuPresented
         let playing = player.face == .playing
-        // The track symbols, as the lock screen's next and previous: a paragraph is the unit, not
-        // seconds of audio.
+        // The track symbols, as the lock screen's: a paragraph is the unit, not seconds of audio.
         let back = UIAction(
             title: String(localized: "Previous Paragraph"), image: UIImage(systemName: "backward.end.fill"), attributes: keep
         ) { _ in
@@ -232,8 +225,8 @@ extension BrowserViewController {
         }
         forward.accessibilityIdentifier = "listen.forward"
         // A private page is "Private Page" here as on the lock screen: the glyph shows in every
-        // window, regular ones and a locked private list's too.
-        // The page sheet is the page's own: its row already says "Listen to Page" over it.
+        // window, regular ones and a locked private list's too. The page sheet's row already names
+        // the page.
         let title = source == "pill" ? player.page.map { $0.isPrivate ? FixedChoices.listenPrivateTitle : $0.title } ?? "" : ""
         let controls = UIMenu(title: title, options: [.displayInline, .displayAsPalette], children: [back, toggle, forward])
         let speeds = FixedChoices.listenSpeeds.map { speed in
@@ -258,10 +251,10 @@ extension BrowserViewController {
     }
 
     #if DEBUG
-    /// `-PlainListenAfter <seconds>`: Debug builds only; once a page Listen can read is on screen,
-    /// Listen starts on it by the app itself `seconds` later, then stops 6 s after that (the window
-    /// slowed if `-PlainAnimationSpeed` asks), so a UI test's screenshots run through the glyph
-    /// arriving and leaving (XCUITest waits for the app to settle after its own taps).
+    /// `-PlainListenAfter <seconds>` (Debug builds): once a page Listen can read is on screen,
+    /// Listen starts on it `seconds` later, then stops 6 s after that, so a UI test's screenshots
+    /// run through the glyph arriving and leaving (XCUITest waits for the app to settle after its
+    /// own taps).
     public func debugListen(after delay: Double) {
         Task { [weak self] in
             while self?.currentRules().listenToPage == false {
@@ -276,7 +269,7 @@ extension BrowserViewController {
     }
     #endif
 
-    /// "1.25×": the multiple, as Podcasts writes it.
+    /// "1.25×".
     static func speedLabel(_ speed: Double) -> String {
         speed.formatted(.number.precision(.fractionLength(0...2))) + "×"
     }

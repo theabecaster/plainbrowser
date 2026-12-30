@@ -6,9 +6,8 @@ import os
 import UIKit
 import WebEngine
 
-/// What a cold launch opens to, decided by the app before the browser is built
-/// (`LaunchRules.opening`): the screen, the hint the window left, and its picture decoding off the
-/// main thread.
+/// What a cold launch opens to, decided before the browser is built (`LaunchRules.opening`): the
+/// screen, the hint the window left, and its picture decoding off the main thread.
 public struct LaunchPlan {
     public let opening: OpeningScreen
     public let hint: LaunchHint?
@@ -43,16 +42,15 @@ final class LaunchUIState {
     var postHolds: [PictureHold] = []
     /// The handoff's signpost interval, from the session's return to the picture's going.
     var handoffInterval: OSSignpostIntervalState?
-    /// A fresh search after time away is open over a page (state rules, "Launch and return"): a
-    /// submitted search opens a new tab. Only this field does; the pill's loads in its tab.
+    /// A fresh search after time away is open over a page: a submitted search opens a new tab. Only
+    /// this field does; the pill's loads in its tab.
     var isFreshSearch = false
     /// The tab the restored session showed first on a launch to the last tab (the update intro's
     /// launch screen, `isOnUntouchedLaunchScreen`).
     var restoredTabID: UUID?
     /// Between the page and the open search sheet: the page shows through, sharp and dimmed.
     let frost = FrostView()
-    /// What keeps the field's keyboard down at launch: the splash, and an update intro coming up
-    /// as the splash ends (docs/research/update-intro.md §3.5). It rises when the last goes.
+    /// What keeps the field's keyboard down at launch. It rises when the last goes.
     var keyboardHolds: Set<LaunchKeyboardHold> = []
     /// The field's keyboard bar items while the keyboard is held (`holdLaunchKeyboard`).
     var heldBarGroups: (leading: [UIBarButtonItemGroup], trailing: [UIBarButtonItemGroup])?
@@ -78,9 +76,9 @@ extension BrowserViewController {
     /// Whether this launch opens with the search field focused.
     var launchOpensSearch: Bool { launchUI.plan.opening != .lastTab && !Self.skipsLaunchSearch }
 
-    /// Isolated Debug runs with `-PlainNoLaunchSearch` start without the launch search (the hold
-    /// tests): no keyboard ever comes up, so none can be left drawn by a simulator on a Mac with no
-    /// real keyboard (docs/testing.md, "A keyboard with no first responder").
+    /// Isolated Debug runs with `-PlainNoLaunchSearch` start without the launch search: no keyboard
+    /// ever comes up, so none can be left drawn by a simulator on a Mac with no real keyboard
+    /// (docs/testing.md, "A keyboard with no first responder").
     static let skipsLaunchSearch: Bool = {
         #if DEBUG
         TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainNoLaunchSearch")
@@ -90,11 +88,10 @@ extension BrowserViewController {
     }()
 
     /// The launch splash is over the first screen (docs/state-rules.md, "Launch splash"). The
-    /// search field still takes focus before the first frame, so typing reaches it and the
-    /// `launch` interval means what it always did, but its keyboard stays down: iOS draws the
-    /// keyboard above every window of the app, and it would lie over the splash. An empty input
-    /// view stands in until `releaseLaunchKeyboard`. Call before the view appears.
-    /// A second hold only joins the first: the work is done once, when the first is taken.
+    /// search field still takes focus before the first frame, so typing reaches it, but its keyboard
+    /// stays down: iOS draws the keyboard above every window of the app, and it would lie over the
+    /// splash. An empty input view stands in until `releaseLaunchKeyboard`. Call before the view
+    /// appears. A second hold only joins the first.
     public func holdLaunchKeyboard(_ hold: LaunchKeyboardHold = .splash) {
         let first = launchUI.keyboardHolds.isEmpty
         launchUI.keyboardHolds.insert(hold)
@@ -102,11 +99,10 @@ extension BrowserViewController {
         if hold == .updateIntro { Signposts.signposter.emitEvent(Signposts.updateIntroHold) }
         guard first else { return }
         pill.textField.inputView = UIView()
-        // An iPad draws the keyboard's shortcuts bar (undo, paste, dictation) even with no
-        // keyboard: it would lie across the splash. It goes with the keyboard and comes back
-        // with it. Only where that bar exists: asking for the field's assistant item makes the
-        // system's default one, which a phone's first frame paid for nothing (docs/decisions.md,
-        // "Launch: the first-frame trims").
+        // An iPad draws the keyboard's shortcuts bar even with no keyboard: it would lie across the
+        // splash, so it goes and comes back with the keyboard. Only where that bar exists: asking
+        // for the field's assistant item makes the system's default one, which costs a phone's
+        // first frame (docs/decisions.md, "Launch: the first-frame trims").
         guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         let bar = pill.textField.inputAssistantItem
         launchUI.heldBarGroups = (bar.leadingBarButtonGroups, bar.trailingBarButtonGroups)
@@ -116,8 +112,8 @@ extension BrowserViewController {
     }
 
     /// An update intro comes in after the keyboard was given back (a late check, or a return to
-    /// Plain): the keyboard goes down under it now, and the field keeps its focus, so closing
-    /// the intro (`releaseLaunchKeyboard(.updateIntro)`) brings it back as a launch's does.
+    /// Plain): the keyboard goes down under it now, and the field keeps its focus, so
+    /// `releaseLaunchKeyboard(.updateIntro)` brings it back.
     public func holdKeyboardForLateUpdateIntro() {
         holdLaunchKeyboard(.updateIntro)
         pill.textField.reloadInputViews()
@@ -172,19 +168,17 @@ extension BrowserViewController {
     // MARK: Update intros (docs/research/update-intro.md §3.4, §3.5)
 
     /// Still in the launch search as the launch left it, with nothing over it: the field open and
-    /// empty, no sheet, gallery or menu up. Typing, a link, closing the field or a navigation all
-    /// change one of these (the spec's launch-search token, read as the state it stands for;
-    /// docs/decisions.md, "Update intros"). Focus comes back to it as the update intro closes.
+    /// empty, no sheet, gallery or menu up (docs/decisions.md, "Update intros"). Focus comes back to
+    /// it as the update intro closes.
     public var isInUntouchedLaunchSearch: Bool {
         launchOpensSearch && isEditingAddress && (pill.textField.text ?? "").isEmpty
             && presentedViewController == nil && !isShowingGallery
     }
 
-    /// Validation step 5, for every opening (owner, 2026-12-07): the screen is as the launch left
-    /// it, with nothing over it (no sheet, gallery or menu) and no page load a tapped link or form
-    /// started. The launch search open and empty (or the empty search a gone last tab fell back
-    /// to), or the last tab's page with the bar resting, still the tab the restore showed. Typing,
-    /// closing the search, opening the bar, a new tab or another tab all change it.
+    /// The screen is as the launch left it, with nothing over it (no sheet, gallery or menu) and no
+    /// page load a tapped link or form started: the launch search open and empty (or the empty
+    /// search a gone last tab fell back to), or the last tab's page with the bar resting, still the
+    /// tab the restore showed.
     public var isOnUntouchedLaunchScreen: Bool {
         guard presentedViewController == nil, !isShowingGallery, session.pool.tappedNavigations == 0 else { return false }
         if isEditingAddress { return (pill.textField.text ?? "").isEmpty }
@@ -196,17 +190,16 @@ extension BrowserViewController {
         return tab.id == (launchUI.restoredTabID ?? hint.tabID)
     }
 
-    /// An update intro tried again on a return to Plain (`UpdateIntroAttempt.resume`): nothing is
-    /// over the browser (no sheet, gallery or menu) and nothing is being typed. Whatever page or
-    /// search the person left is fine: the intro covers it and gives it back as it was. Never over
-    /// private tabs: their lock screen lies above every window, so the intro would be spent unseen.
+    /// Whether an update intro may be tried again on a return to Plain (`UpdateIntroAttempt.resume`):
+    /// nothing is over the browser and nothing is being typed. Never over private tabs: their lock
+    /// screen lies above every window, so the intro would be spent unseen.
     public var isCalmForUpdateIntro: Bool {
         presentedViewController == nil && !isShowingGallery && !showsPrivateContent
             && (!isEditingAddress || (pill.textField.text ?? "").isEmpty)
     }
 
-    /// Validation step 6: the launch's one tip slot (`FeatureTips`), so no tip follows the update
-    /// intro in the same launch.
+    /// Takes the launch's one tip slot (`FeatureTips`), so no tip follows the update intro in the
+    /// same launch.
     public func claimLaunchTipSlot() -> Bool {
         FeatureTips.claimLaunchSlot()
     }
@@ -234,11 +227,11 @@ extension BrowserViewController {
         webContainer.addSubview(cover)
         launchUI.cover = cover
         launchUI.coverShownAt = .now
-        // Background work that holds the main thread waits until the picture has faded to its
-        // page (`MainThreadQuiet`; released in `dropLaunchCover`).
+        // Background work that holds the main thread waits until the picture has faded to its page
+        // (released in `dropLaunchCover`).
         MainThreadQuiet.hold()
-        // It holds until the live page can take over, never to a blank page (`PictureHold`): a
-        // slow restore eases it back, a session that never comes back lets it go.
+        // It holds until the live page can take over, never to a blank page: a slow restore eases
+        // it back, a session that never comes back lets it go.
         let hold = PictureHold(cover: cover, tab: nil, pool: session.pool, shownAt: launchUI.coverShownAt, arrivedAt: nil)
         launchUI.hold = hold
         hold.run(isCurrent: { [weak self] tab in self?.currentTab === tab }) { [weak self, weak hold] reason in
@@ -292,9 +285,9 @@ extension BrowserViewController {
         }
     }
 
-    /// The restored session is in (`startSession`): the real tab takes over from the placeholder.
-    /// The picture stays over the restored page until it has loaded; a hint that no longer matches
-    /// (the tab is gone) gives way to search.
+    /// The restored session is in: the real tab takes over from the placeholder. The picture stays
+    /// over the restored page until it has loaded; a hint that does not match (the tab is gone)
+    /// gives way to search.
     func launchSessionRestored(_ restored: Tab?) {
         let hint = launchUI.placeholder
         launchUI.placeholder = nil
@@ -306,21 +299,20 @@ extension BrowserViewController {
                 dropLaunchCover(animated: true, reason: "dropped")
             }
             if currentTab.map({ session.tabs.isFallback($0.id) }) ?? true {
-                // The saved tab is gone (the store was reset): nothing to show behind the bar but
-                // the window's fallback (`showTabAfterRestore`).
+                // The saved tab is gone: nothing to show behind the bar but the window's fallback
+                // (`showTabAfterRestore`).
                 pill.display(url: nil)
                 launchUI.isFreshSearch = false
                 updateButtons()
                 updateStartScreen()
-                // Not under a sheet that came up meanwhile (a Passport link at launch): its
-                // keyboard would cover the sheet on a wide screen. A test that launches with no
-                // search (`skipsLaunchSearch`) gets none here either.
+                // Not under a sheet that came up meanwhile (a Passport link at launch): its keyboard
+                // would cover the sheet on a wide screen.
                 if !isEditingAddress, presentedViewController == nil, !Self.skipsLaunchSearch { beginAddressEditing() }
             }
         } else if restored != nil, currentTab === restored, isEditingAddress, launchOpensSearch,
                   (pill.textField.text ?? "").isEmpty {
-            // Search came first with no picture (a new window, or the first launch of this
-            // build): the restored tab shows through behind it, as a fresh search over it.
+            // Search came first with no picture (a new window, or no hint yet): the restored tab
+            // shows through behind it, as a fresh search over it.
             launchUI.isFreshSearch = true
             updateStartScreen()
         }
@@ -419,9 +411,8 @@ extension BrowserViewController {
         LaunchDiagnostics.noteSave("work=\(work == nil ? "none" : "held") hold=\(holdUp ? "up" : "no") same=\(same)")
         #endif
         Task { [weak self] in
-            // A picture only of a page that has painted (its first contentful paint, asked of the
-            // page as it is now; a paint before the ask counts).
-            // A post frame is the page: it has drawn once its embed is in or stood aside.
+            // A picture only of a page that has painted, asked of the page as it is now. A post frame
+            // is the page: it has drawn once its embed is in or stood aside.
             let frameReady = tab.showsPostFrame && tab.postFrame.map { $0.phase != .idle && $0.phase != .loading } == true
             let painted: Bool
             if holdUp {
@@ -454,9 +445,8 @@ extension BrowserViewController {
 
     /// The painted page's picture, for the next launch's first frame.
     private func saveLaunchPicture(of tab: Tab, hint: LaunchHint, generation: Int, in memory: LaunchMemory, work: BackgroundWork?) {
-        // The picture is taken now, while the page is still in the window, and written off the
-        // main thread; the system gives the write time to finish in the background (and ends it
-        // exactly once, on time or when the time runs out).
+        // Taken now, while the page is still in the window, and written off the main thread; the
+        // system gives the write time to finish in the background.
         session.pool.snapshot(of: tab, width: webContainer.bounds.width, timeout: LaunchChoices.snapshotTimeout) {
             [weak self] image in
             #if DEBUG
@@ -506,14 +496,13 @@ extension BrowserViewController {
         }
     }
 
-    /// The tab a submitted address loads in: the tab on screen (or a new one), as in Safari and
-    /// Chrome (owner, 2026-11-30: "Same tab"). The one exception is the fresh search after time
-    /// away (principle 4's exception, docs/research/tab-model-2026-11-30.md): a new tab, so the
-    /// page the user came back to stays as it was.
+    /// The tab a submitted address loads in: the tab on screen, or a new one. The one exception is
+    /// the fresh search after time away: a new tab, so the page the user came back to stays as it
+    /// was.
     func tabForSubmittedAddress() -> Tab {
         if launchUI.isFreshSearch, isEditingAddress, let tab = currentTab, !session.tabs.isEmpty(tab.id) {
             // Private stays private. The page is its opener: Back on the new tab's first page
-            // closes it and returns there (state rules §8).
+            // closes it and returns there.
             let fresh = session.tabs.newTab(isPrivate: tab.isPrivate, opener: tab)
             show(fresh)
             return fresh
@@ -559,9 +548,9 @@ final class LaunchCoverView: UIView {
     }
 }
 
-/// The dim over the page while the search sheet is open: the page stays sharp, a step darker
-/// (Arc Search dims it about a fifth), so it reads as "still there, tap to go back". Takes no
-/// touches: the search sheet above it handles them.
+/// The dim over the page while the search sheet is open: the page stays sharp, a step darker, so
+/// it reads as "still there, tap to go back". Takes no touches: the search sheet above it handles
+/// them.
 final class FrostView: UIView {
     init() {
         super.init(frame: .zero)

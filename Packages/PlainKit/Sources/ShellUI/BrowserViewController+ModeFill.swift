@@ -42,10 +42,10 @@ extension BrowserViewController {
     // MARK: Before the change
 
     /// The screen as it is now, before a change of mode, and how the change will go: as ink over the whole
-    /// window, or as the crossfade of the page area where nothing pours (Reduce Motion, Low Power Mode, a
-    /// hot phone, the GPU's part not ready). Pictures of the render server's (`afterScreenUpdates: false`):
-    /// nothing is drawn on the main thread. Nil where nothing is seen to change: before the launch is done,
-    /// off screen, under the switcher, whose own motion takes the screen, and under the private shield.
+    /// window, or as a crossfade of the page area where nothing pours (Reduce Motion, Low Power Mode, a
+    /// hot phone, the GPU's part not ready). The render server's pictures (`afterScreenUpdates: false`):
+    /// nothing is drawn on the main thread. Nil where no change is seen: before the launch is done, off
+    /// screen, under the switcher (whose own motion takes the screen) and under the private shield.
     /// `fieldFollows`: the search field opens with it, and rises in the new mode.
     func beginModeChange(fieldFollows: Bool) -> ModeCover? {
         modeFillUI.generation += 1
@@ -85,7 +85,7 @@ extension BrowserViewController {
             return nil
         }
         let parts = windowParts(of: window)
-        // Each picture waits for the render server, 6 ms on the test iPhone: one for all, where nothing is left out.
+        // Each picture waits for the render server, about 6 ms: one for all, where nothing is left out.
         if parts.count == window.subviews.count {
             guard let whole = window.snapshotView(afterScreenUpdates: false) else { return nil }
             modeFillUI.fills = true
@@ -106,9 +106,9 @@ extension BrowserViewController {
         window.subviews.prefix { $0 !== modeFillUI.ink } .filter { view.isDescendant(of: $0) || !(isPresentation($0) || isMenu($0)) }
     }
 
-    /// The menu the change was chosen from. It closes over the ink by itself: pictured, it stood still with
-    /// its dimmed page until the surface had passed it. The system gives no other sign of it than its name;
-    /// one it does not have any more is pictured again.
+    /// The menu the change was chosen from. It closes over the ink by itself: pictured, it would stand still
+    /// with its dimmed page until the surface had passed it. The system gives no other sign of it than its
+    /// name; without that it is pictured.
     private func isMenu(_ part: UIView) -> Bool {
         String(describing: type(of: part)).contains("ContextMenu")
     }
@@ -118,10 +118,10 @@ extension BrowserViewController {
         return presented.isDescendant(of: part)
     }
 
-    /// The ink is on the screen before the tap's work, which takes some 60 ms: a pour rises, a drain's picture
-    /// dims. Nothing under it is seen until `showUnderInk`. False: ink is on its way, and turns round with
-    /// the new screen; or leaving locks private, and there is no picture to dim: only ink, which would stand
-    /// black until the new screen is there.
+    /// Puts the ink on the screen before the tap's work, which takes some 60 ms: a pour rises, a drain's
+    /// picture dims. Nothing under it is seen until `showUnderInk`. False: ink is on its way already and
+    /// turns round with the new screen; or leaving locks private, and with no picture to dim the ink would
+    /// stand black until the new screen is there.
     private func startInk(_ picture: UIView, toPrivate: Bool) -> Bool {
         guard modeFillUI.ink?.superview == nil, toPrivate || !privateLock.closes(leaving: self) else { return false }
         pour(picture: picture, toPrivate: toPrivate, holds: true)
@@ -276,7 +276,7 @@ extension BrowserViewController {
         guard modeFillUI.clockStyle == nil else { return }
         if duo.topGeometry != nil {
             // As it already looks: a clock still on the system's own choice (private entered under the
-            // lock) faded out and in at the band's step.
+            // lock) fades out and in at the band's step.
             setClock(bandClock(inPrivate: !toPrivate))
         } else if !toPrivate {
             // The private start screen's is light until the surface passes. Over a page nobody knows
@@ -314,7 +314,7 @@ extension BrowserViewController {
     private func settleModeClock() {
         guard modeFillUI.holdsClock else { return }
         modeFillUI.holdsClock = false
-        // In one step with what is behind it: a fade took it off the screen on the way.
+        // In one step with what is behind it: a fade takes it off the screen on the way.
         updateStatusBarForStart()
         setClock(duo.topGeometry == nil ? clockAfterChange() : bandClock(inPrivate: showsPrivateMode))
     }
@@ -349,8 +349,8 @@ extension BrowserViewController {
     func endModeFill(isReplaced: Bool = false) {
         let heldClock = modeFillUI.holdsClock
         modeFillUI.holdsClock = isReplaced && heldClock
-        // The band stays dark while private does: left to the system there, the clock went black and
-        // out before it came back light. Said again here: ink dropped before its surface reached the
+        // The band stays dark while private does: left to the system there, the clock goes black and
+        // out before it comes back light. Said again here: ink dropped before its surface reached the
         // band still has the clock of the mode left.
         if !isReplaced { setClock(showsPrivateMode && duo.topGeometry != nil ? .lightContent : nil) }
         let ink = modeFillUI.ink

@@ -7,12 +7,10 @@ import PerfSignposts
 import UIKit
 import WebEngine
 
-// The pill's package glyph (packages-from-page, owner 2026-12-19): on a carrier's tracking page
-// with a code in its address, a tap adds that code to Packages, or opens it once saved. The
-// address is read off the main thread, once per address (`PackagePages`); nothing of the page's
-// content is read for it.
+// The pill's package glyph: on a carrier's tracking page with a code in its address, a tap adds
+// that code to Packages, or opens it once saved. The address is read off the main thread, once
+// per address (`PackagePages`); nothing of the page's content is read for it.
 
-/// The package glyph's state in a window.
 @MainActor final class PagePackageUIState {
     /// The last address read and its code (nil: no carrier page with a code).
     var answer: (url: URL?, code: PackageCode?)?
@@ -43,10 +41,10 @@ extension BrowserViewController {
         pill.setPackage(face, value: value)
     }
 
-    /// The code the tab's address tracks, from the last read; a new address starts a read off
-    /// the main thread and lands through `applyPagePackage`. While it reads, the last answer stands
-    /// for a page of the same site, so moving between a carrier's pages never blinks the glyph;
-    /// a tap only ever takes the answer for the address on screen (`pagePackageTapped`).
+    /// The code the tab's address tracks, from the last read; a new address starts a read off the
+    /// main thread and lands through `applyPagePackage`. While it reads, the last answer stands for a
+    /// page of the same site, so moving between a carrier's pages never blinks the glyph; a tap only
+    /// ever takes the answer for the address on screen.
     private func pagePackageCode(for tab: WebEngine.Tab) -> PackageCode? {
         let url = tab.url
         if let answer = pagePackageUI.answer, answer.url == url { return answer.code }

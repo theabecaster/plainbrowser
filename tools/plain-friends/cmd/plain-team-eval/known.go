@@ -1,20 +1,19 @@
 package main
 
-// The known record (team-app-knowledge-plan.md part 2, <known>): the owner
-// gives a confirmed report group a public-safe title (plain-team feedback
-// group confirm --title), and production tells it as a problem the team
-// already knows about only once a known run checked that very title at this
-// answer and bot hash:
+// The known record: the owner gives a confirmed report group a public-safe
+// title (plain-team feedback group confirm --title), and production tells it as
+// a problem the team already knows about only once a known run checked that
+// very title at this answer and bot hash:
 //
 //	plain-team-eval -suite known -known-titles <file> -record-known
 //
-// The file holds the open groups' titles, one a line (plain-team feedback
-// group list on production: the rows whose known is true). Each title gets
-// three rows, made here: an English and a Spanish question that describe the
-// problem in the title's words, which must get the report offer, say the team
-// knows, and promise nothing; and a how-to question asked with the title in
-// <known>, which must not bring it up. The record is written only when every
-// row passes, fresh, on one bot, at this checkout's help.
+// The file holds the open groups' titles, one a line (plain-team feedback group
+// list on production: the rows whose known is true). Each title gets three
+// rows, made here: an English and a Spanish question that describe the problem
+// in the title's words, which must get the report offer, say the team knows,
+// and promise nothing; and a how-to question asked with the title in <known>,
+// which must not bring it up. The record is written only when every row passes,
+// fresh, on one bot, at this checkout's help.
 
 import (
 	"bufio"

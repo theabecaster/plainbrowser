@@ -116,7 +116,6 @@ func TestPasskeySignUpAndSignIn(t *testing.T) {
 	e.gateOff()
 	begin = e.want(e.passkeyRegisterBegin("sign_up", "", ""), 200, "")
 	e.want(e.passkeyRegisterFinish(p, begin, ""), 409, "passkey_exists")
-	// GET /auth/methods.
 	m := e.want(e.call("GET", "/v1/auth/methods", tok, nil), 200, "")
 	list := m.Body["passkeys"].([]any)
 	if m.Body["apple"] != false || len(list) != 1 || list[0].(map[string]any)["id"] != b(p.id) || list[0].(map[string]any)["synced"] != true {
@@ -163,8 +162,8 @@ func TestPasskeyChallenges(t *testing.T) {
 	}), 401, "passkey_challenge")
 
 	e.resetLimits()
-	// P12: a reauth challenge finished with another session or none; a
-	// purpose in the finish body is ignored.
+	// A reauth challenge finished with another session or none; a purpose in
+	// the finish body is ignored.
 	tok2, _ := e.passkeySignIn(p)
 	begin = e.passkeyBegin("reauth", tok)
 	e.want(e.passkeyFinish(p, begin, tok2, nil), 401, "passkey_challenge")

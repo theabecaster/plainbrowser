@@ -76,13 +76,12 @@ type Trace struct {
 	Retrieval         string `json:"retrieval,omitempty"`
 	RetrievalFallback string `json:"retrieval_fallback,omitempty"`
 	EmbedNUSD         int64  `json:"embed_nusd,omitempty"`
-	// Device details on request: whether kind device was offered, and the
-	// block the prompt carried ("shared", "declined", "").
+	// Whether kind device was offered, and the block the prompt carried
+	// ("shared", "declined", "").
 	DeviceOffered bool   `json:"device_offered,omitempty"`
 	Device        string `json:"device,omitempty"`
-	// Where the time went (assist.Trace): queue, question moderation,
-	// retrieval, model, reply moderation; and each moderation call that did
-	// not pass, by kind ("out:timeout", "in:flagged:illicit").
+	// Where the time went (assist.Trace), and each moderation call that did not
+	// pass, by kind ("out:timeout", "in:flagged:illicit").
 	QueueMs int64 `json:"queue_ms,omitempty"`
 	// Hops: the runner's side of a question's way to the bot (bot.go); the
 	// trace's queue_ms is the server's accept to the bot's read.
@@ -159,9 +158,9 @@ type liveBot struct {
 	mu      sync.Mutex
 	waiters map[string]chan json.RawMessage
 	refused map[string]chan time.Duration
-	// hops: per question id, when the runner wrote it to the eval client,
-	// and when the client began and finished its send (the server's accept
-	// lies between those two): the report names the late hop (lead, 2026-12-16).
+	// hops: per question id, when the runner wrote it to the eval client, and
+	// when the client began and finished its send (the server's accept lies
+	// between those two): the report names the late hop.
 	hops map[string]*Hops
 	done chan struct{}
 	err  error
@@ -174,19 +173,18 @@ type liveBot struct {
 // send the server took.
 var ReplyWait = 60 * time.Second
 
-// SendGap paces the runner's sends: the eval account keeps a person's limit
-// of 30 messages a minute (the server's bundle_message rate), so one send
-// every 2.5 s (24 a minute) leaves room for the client's own. A send the
-// server refuses anyway is sent again after its Retry-After (SendTries in all).
+// SendGap paces the runner's sends: the eval account keeps a person's limit of
+// 30 messages a minute, so one send every 2.5 s leaves room for the client's
+// own. A send the server refuses anyway is sent again after its Retry-After
+// (SendTries in all).
 var (
 	SendGap   = 2500 * time.Millisecond
 	SendTries = 4
 )
 
 // QuestionLife is a question's deadline from its send, as the app gives one
-// from build b91 (FixedChoices.teamQuestionLifetime, 8 s).
-// -question-life sets it (5 s: the apps before b91), and the eval client's
-// resends follow it (PLAIN_TEAM_EVAL_QUESTION_LIFE).
+// (FixedChoices.teamQuestionLifetime). -question-life sets it, and the eval
+// client's resends follow it (PLAIN_TEAM_EVAL_QUESTION_LIFE).
 var QuestionLife = 8 * time.Second
 
 func startLive(ctx context.Context, client []string, dir string, build int64, stderr io.Writer) (*liveBot, error) {
@@ -312,7 +310,7 @@ func (b *liveBot) send(ctx context.Context, body map[string]any) error {
 	}
 	line, _ := json.Marshal(evalwire.Line{Op: "send", Body: mustJSON(body)})
 	// sendMu alone orders the writes: never b.mu, which the reader needs to
-	// hand a reply over while a write waits for the client (Codex fix1 r1).
+	// hand a reply over while a write waits for the client.
 	_, err := b.in.Write(append(line, '\n'))
 	return err
 }
@@ -325,7 +323,7 @@ func (b *liveBot) Ask(ctx context.Context, q Ask) (Trace, error) {
 	}
 	// "can" as the app sends it: this build can show the device card.
 	body := map[string]any{"t": "team_q", "v": 1, "id": id, "text": q.Text, "build": build, "lang": q.Lang,
-		"provider": "auto", "epoch": b.epoch, // as a build with no consent card asks (owner, 2026-12-17)
+		"provider": "auto", "epoch": b.epoch, // as a build with no consent card asks
 		"expires": time.Now().Add(QuestionLife).Unix(), "eval": evalObject(q),
 		"can": []string{"device-rows"}}
 	raw, err := b.exchange(ctx, id, body)
@@ -606,7 +604,7 @@ type Hops struct {
 }
 
 // handle is one line from the eval client: a reply for a waiting exchange, a
-// refused send (429) for it, or the client's error.
+// refused send for it, or the client's error.
 func (b *liveBot) handle(l evalwire.Line, stderr io.Writer) {
 	switch l.Op {
 	case "recv":

@@ -21,9 +21,8 @@ func policyEnv() map[string]string {
 		"PLAIN_TEAM_SERVER": "http://127.0.0.1:9"}
 }
 
-// No switches (lead ruling 2026-12-15): the production bot does not start
-// without its AI variables and says which; the operator commands read chats
-// with no variable at all.
+// No switches: the production bot does not start without its AI variables and
+// says which; the operator commands read chats with no variable at all.
 func TestBotRefusesToStartWithoutItsAIVariables(t *testing.T) {
 	env := policyEnv()
 	var out, errb bytes.Buffer
@@ -89,7 +88,7 @@ func TestChatReadPolicyFollowsThePublishedPolicy(t *testing.T) {
 }
 
 // teamPolicySentences is docs/privacy.md's Plain Team bullet as the owner
-// approved it (2026-12-20: Plain's AI once you allow it; team-ai-consent), one sentence each.
+// approved it, one sentence each.
 var teamPolicySentences = []string{
 	"every account starts with Plain Team as a friend: a chat where Plain's AI answers questions about Plain once you allow it, and each answer is marked as AI.",
 	"Each question you write there (as you typed it, up to 500 characters), with the version of Plain and your language, goes encrypted to Plain Team, a program Plain runs on Railway, which reads it and, once you allow Plain's AI, asks {PROVIDER} for the answer; with Not Now, Plain answers automatically instead and nothing goes to {PROVIDER}.",

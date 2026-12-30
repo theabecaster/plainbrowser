@@ -102,7 +102,7 @@ func (f *Friend) ready(ctx context.Context) error {
 	}
 	if f.keys != nil {
 		// Team mode: the device comes from a sealed seed, so a lost volume
-		// signs in as the same device, with the same prekeys (§7.3).
+		// signs in as the same device, with the same prekeys.
 		if bound, err := f.bindOwnDevice(ctx, *devs.List); err != nil || bound {
 			return err
 		}

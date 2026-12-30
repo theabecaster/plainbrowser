@@ -16,11 +16,10 @@ import (
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
-// Use Another Device: the sealed key relay of
-// docs/research/key-recovery-design.md §4.4 and §4.5. The server stores and
-// passes on bytes it cannot open: the account key's seed sealed by the old
-// device to the new device's one-time X25519 key, with a 32-byte secret
-// that only travelled through the camera as the HPKE PSK.
+// Use Another Device: the sealed key relay. The server stores and passes on
+// bytes it cannot open: the account key's seed sealed by the old device to the
+// new device's one-time X25519 key, with a 32-byte secret that only travelled
+// through the camera as the HPKE PSK.
 
 const (
 	joinLife        = 10 * time.Minute
@@ -57,17 +56,16 @@ const cond = `AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = device_joins.ses
 
 func sessionKey(prefix string, id ids.ID) []byte { return append([]byte(prefix+"\x00"), id[:]...) }
 
-// isReview reports whether the account is a review account (its address
-// is marked); review accounts never join by a code (§2: a reviewer's
-// "other device" is another reviewer's phone).
+// isReview reports whether the account is a review account, which never joins
+// by a code: a reviewer's "other device" is another reviewer's phone.
 func isReview(ctx context.Context, q db.Querier, account ids.ID) (bool, error) {
 	var review bool
 	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM email_identities WHERE account_id = $1 AND review)`, account).Scan(&review)
 	return review, err
 }
 
-// joinEvent tells the account's signed-in devices that a code is live or
-// gone (§4.1), so their "Scan Code" row comes and goes with it.
+// joinEvent tells the account's signed-in devices that a code is live or gone,
+// so their "Scan Code" row comes and goes with it.
 func joinEvent(ctx context.Context, q db.Querier, account ids.ID, name string, data map[string]any) error {
 	targets, err := devicesOf(ctx, q, account, nil)
 	if err != nil {
@@ -85,10 +83,10 @@ func joinIDParam(r *http.Request) ([]byte, bool) {
 	return raw, err == nil && len(raw) == 16
 }
 
-// HandleJoinStatus is GET /v1/account/joins/status: can_join for the card
-// (§2). "ready": a device of the account that is not signed out can scan;
-// "update": such devices exist but none runs a build that can; "none": no
-// device is left, or a review account.
+// HandleJoinStatus is GET /v1/account/joins/status: can_join is "ready" when a
+// device of the account that is not signed out can scan; "update" when such
+// devices exist but none runs a build that can; "none" when no device is left,
+// or for a review account.
 func (s *Service) HandleJoinStatus(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedEnroll)
@@ -155,10 +153,9 @@ func (s *Service) HandleJoinStart(w http.ResponseWriter, r *http.Request) error 
 	}
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		// Auth's account lock first (sign-out and Start Fresh end sessions
-		// under it), then lock 3, exclusive (enrollment publishes under it):
-		// a join is never registered for a session that just signed out,
-		// enrolled or was ended, and two registrations of one session never
-		// interleave. The same order as Start Fresh's.
+		// under it), then lock 3, exclusive (enrollment publishes under it): a
+		// join is never registered for a session that just ended or enrolled,
+		// and two registrations of one session never interleave.
 		if ok, err := auth.LockAccount(ctx, tx, sess.Account); err != nil {
 			return err
 		} else if !ok {
@@ -178,9 +175,9 @@ func (s *Service) HandleJoinStart(w http.ResponseWriter, r *http.Request) error 
 		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
 			return err
 		}
-		// Older joins of this session beyond the one just replaced go, except one already
-		// answered and still valid: its sealed key waits for this session to read it (a
-		// renewal whose answer was lost must not take a delivered answer with it).
+		// Older joins of this session beyond the one just replaced go, except
+		// one already answered and still valid: a renewal whose answer was lost
+		// must not take a delivered key with it.
 		rows, err := tx.Query(ctx, `DELETE FROM device_joins WHERE session_id = $1
 			AND NOT (blob IS NOT NULL AND expires_at > $2) AND join_id NOT IN (
 				SELECT join_id FROM device_joins WHERE session_id = $1 AND expires_at > $2 AND blob IS NULL
@@ -231,8 +228,7 @@ func (s *Service) HandleJoinStart(w http.ResponseWriter, r *http.Request) error 
 }
 
 // HandleJoinDelete is DELETE /v1/account/joins/{join}?reason=cancelled|failed:
-// the registering session ends its join (Cancel, leaving Plain, a blob that
-// did not open).
+// the registering session ends its join.
 func (s *Service) HandleJoinDelete(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedEnroll)
@@ -265,7 +261,7 @@ func (s *Service) HandleJoinDelete(w http.ResponseWriter, r *http.Request) error
 }
 
 // HandleJoinLive is GET /v1/account/joins/live: the account's live joins not
-// yet answered, for a device that opens Plain after the event (§4.1).
+// yet answered, for a device that opens Plain after the event.
 func (s *Service) HandleJoinLive(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -303,9 +299,8 @@ func (s *Service) HandleJoinLive(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// HandleJoinGet is GET /v1/account/joins/{join}: what a scanning device
-// checks before it asks (§4.4 step 3). One 404 for expired, answered or
-// another account's.
+// HandleJoinGet is GET /v1/account/joins/{join}: what a scanning device checks
+// before it asks. One 404 for expired, answered or another account's.
 func (s *Service) HandleJoinGet(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -341,8 +336,8 @@ func (s *Service) HandleJoinGet(w http.ResponseWriter, r *http.Request) error {
 }
 
 // atDeviceCap applies ordinary enrollment's rule (protocol §5): signed-out
-// entries are dropped and the oldest dormant one is evicted, so the account
-// is full only when MaxDevices devices are live.
+// entries are dropped and the oldest dormant one is evicted, so the account is
+// full only when MaxDevices devices are live.
 func (s *Service) atDeviceCap(ctx context.Context, account ids.ID, now time.Time) (bool, error) {
 	devs, err := DevicesOf(ctx, s.Pool, account, now)
 	if err != nil {
@@ -401,8 +396,7 @@ func (s *Service) HandleJoinPut(w http.ResponseWriter, r *http.Request) error {
 			return httpx.ErrForbidden
 		}
 		var written bool
-		// The registering session must still be a live sign-in waiting to
-		// enroll: a key is never sealed for a session that ended.
+		// A key is never sealed for a session that ended.
 		err := tx.QueryRow(ctx, `SELECT blob IS NOT NULL FROM device_joins
 			WHERE join_id = $1 AND account_id = $2 AND expires_at > $3
 			`+cond+` FOR UPDATE OF device_joins`, join, sess.Account, now).Scan(&written)
@@ -428,10 +422,9 @@ func (s *Service) HandleJoinPut(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// HandleJoinBlob is GET /v1/account/joins/mine/blob: the registering
-// session reads its answered join. Reading does not consume it: a lost
-// answer is read again until the session enrolls, cancels, or the join
-// expires (§4.4 step 4).
+// HandleJoinBlob is GET /v1/account/joins/mine/blob: the registering session
+// reads its answered join. Reading does not consume it: a lost answer is read
+// again until the session enrolls, cancels, or the join expires.
 func (s *Service) HandleJoinBlob(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedEnroll)
@@ -461,8 +454,8 @@ func (s *Service) HandleJoinBlob(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// HandleJoinsCapable is PUT /v1/devices/me/joins: this device can scan a
-// join code (a build with Use Another Device). Sent at every launch.
+// HandleJoinsCapable is PUT /v1/devices/me/joins: this device can scan a join
+// code. Sent at every launch.
 func (s *Service) HandleJoinsCapable(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -479,9 +472,9 @@ func (s *Service) HandleJoinsCapable(w http.ResponseWriter, r *http.Request) err
 	return nil
 }
 
-// SessionsEnded implements auth.Hooks: a session's join codes end with it
-// (Sign Out, an expiry, a replacement), and the other devices hear
-// "cancelled", so their Scan Code rows go at once instead of at expiry.
+// SessionsEnded implements auth.Hooks: a session's join codes end with it, and
+// the other devices hear "cancelled", so their Scan Code rows go at once
+// instead of at expiry.
 func (s *Service) SessionsEnded(ctx context.Context, tx pgx.Tx, account ids.ID, sessions []ids.ID) error {
 	for _, session := range sessions {
 		if err := endJoinsOf(ctx, tx, account, session, "cancelled"); err != nil {
@@ -491,8 +484,8 @@ func (s *Service) SessionsEnded(ctx context.Context, tx pgx.Tx, account ids.ID, 
 	return nil
 }
 
-// endSessionJoins deletes a session's joins when it enrolls, telling the
-// other devices (their rows go).
+// endSessionJoins deletes a session's joins when it enrolls, telling the other
+// devices.
 func endSessionJoins(ctx context.Context, tx pgx.Tx, account, session ids.ID) error {
 	return endJoinsOf(ctx, tx, account, session, "used")
 }

@@ -89,7 +89,6 @@ func (d *draft) wire() map[string]any {
 		"membership_hash": b(d.MembershipHash[:]), "excluded": excluded, "retract_seq": d.retract, "hash": b(h[:]), "envelopes": envs}
 }
 
-// commit signs a commit by the device.
 func (e *env) signCommit(d *device, k *protocol.Commit) (map[string]any, [32]byte) {
 	k.ActorDevice = d.id
 	k.IssuedAt = uint64(e.clock.Now().UnixMilli())
@@ -397,8 +396,9 @@ func TestPingCap(t *testing.T) {
 	}
 }
 
-// The hourly ping cap (group mentions): 10 pinging messages a clock hour per sender per
-// conversation; a message the minute cap lowered does not count toward the hour.
+// The hourly ping cap: 10 pinging messages a clock hour per sender per
+// conversation; a message the minute cap lowered does not count toward the
+// hour.
 func TestPingHourCap(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -546,7 +546,6 @@ func TestGroupCommits(t *testing.T) {
 	body, _ = e.signCommit(ad, &protocol.Commit{Conversation: conv, Kind: protocol.KindGroup, Op: protocol.OpLeave, PredVersion: 3,
 		PredHash: h3, ActorAccount: ana.account, Targets: []ids.ID{ana.account}, Members: members(admin(cat.account))})
 	e.want(e.call("POST", path, atok, body), 200, "")
-	// Reads.
 	r = e.want(e.call("GET", "/v1/conversations/"+conv.String(), ctok, nil), 200, "")
 	ms := r.Body["members"].([]any)
 	if r.Body["kind"] != "group" || r.Body["membership_version"] != float64(4) || r.Body["last_seq"] != float64(5) || len(ms) != 1 ||

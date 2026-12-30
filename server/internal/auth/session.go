@@ -32,9 +32,8 @@ type Session struct {
 // Bound reports whether the session is bound to a device.
 func (s *Session) Bound() bool { return s.Device != nil }
 
-// bearer returns SHA-256 of the 32 token bytes of the Authorization
-// header, or nil when the header is missing or not a 43-character
-// base64url token.
+// bearer returns SHA-256 of the 32 token bytes of the Authorization header, or
+// nil when there is no 43-character base64url token.
 func bearer(r *http.Request) []byte {
 	h := r.Header.Get("Authorization")
 	const prefix = "Bearer "
@@ -71,10 +70,9 @@ var (
 	NeedBound = Need{}
 )
 
-// Authenticate finds the request's session with one query (auth §7.3): by
-// token hash, joined to its account, with expires_at > now. It slides a
-// bound session's expiry when last_seen_at is over 24 hours old. No cache:
-// a revocation takes effect on the next request.
+// Authenticate finds the request's session with one query (auth §7.3). It
+// slides a bound session's expiry when last_seen_at is over 24 hours old. No
+// cache: a revocation takes effect on the next request.
 func (s *Service) Authenticate(ctx context.Context, r *http.Request, need Need) (*Session, error) {
 	hash := bearer(r)
 	if hash == nil {
@@ -99,15 +97,14 @@ func (s *Service) authenticateHash(ctx context.Context, hash []byte, need Need) 
 	if err != nil {
 		return nil, err
 	}
-	// An agents' session lives only while the server holds the hash it was
-	// made under, for its account (agent.go); checked before anything, its
-	// expiry included, moves.
+	// An agents' session lives only while the server holds the hash it was made
+	// under (agent.go); checked before anything, its expiry included, moves.
 	if (sess.AuthMethod == "agent" || strings.HasPrefix(sess.AuthMethod, agentMethodPrefix)) && !s.agentSessionLive(sess.AuthMethod, sess.Account) {
 		return nil, errSessionInvalid
 	}
 	if now.Sub(lastSeen) > slideAfter {
-		// A bound session slides to 90 days; an unbound one keeps its 24
-		// hours from creation and only records the use.
+		// A bound session slides to 90 days; an unbound one keeps its 24 hours
+		// from creation.
 		if sess.Bound() {
 			exp := now.Add(boundLife)
 			tag, err := s.Pool.Exec(ctx, `UPDATE sessions SET last_seen_at = $2, expires_at = $3
@@ -132,8 +129,8 @@ func (s *Service) authenticateHash(ctx context.Context, hash []byte, need Need) 
 	return sess, nil
 }
 
-// sessionLive rechecks, inside a transaction that holds the account lock,
-// that the session still exists and has not expired (auth §6.6).
+// sessionLive rechecks, in a transaction that holds the account lock, that the
+// session still exists and has not expired (auth §6.6).
 func sessionLive(ctx context.Context, tx pgx.Tx, id ids.ID, now time.Time) (bool, error) {
 	var ok bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND expires_at > $2)`, id, now).Scan(&ok)
@@ -141,8 +138,8 @@ func sessionLive(ctx context.Context, tx pgx.Tx, id ids.ID, now time.Time) (bool
 }
 
 // newSession inserts an unbound session for account, which the caller has
-// locked. At most 10 sessions per account: the 11th deletes the least
-// recently used unbound one; if all are bound, session_limit (auth §7.2).
+// locked. At most 10 per account: the 11th deletes the least recently used
+// unbound one; if all are bound, session_limit (auth §7.2).
 func (s *Service) newSession(ctx context.Context, tx pgx.Tx, account ids.ID, method string, now time.Time) (token string, expires time.Time, err error) {
 	if _, err = s.endSessions(ctx, tx, account, now, `expires_at <= $2`, now); err != nil {
 		return "", time.Time{}, err
@@ -167,12 +164,10 @@ func (s *Service) newSession(ctx context.Context, tx pgx.Tx, account ids.ID, met
 	}
 	raw := randomBytes(32)
 	expires = now.Add(unboundLife)
-	// A sign-in is itself a fresh proof of the account (auth §5.5): the new
-	// session holds a re-authentication grant for its first 5 minutes, so a
-	// new phone that must set Messages up again (protocol §6), or a Delete
-	// Account right after signing in, does not ask for a second sign-in.
-	// The agents' sessions get none (agent.go): nothing they do needs one,
-	// and without one they can never link a sign-in method.
+	// A sign-in is itself a fresh proof of the account (auth §5.5), so the new
+	// session holds a re-authentication grant for its first 5 minutes. The
+	// agents' sessions get none: without one they can never link a sign-in
+	// method.
 	grant := &now
 	if strings.HasPrefix(method, agentMethodPrefix) {
 		grant = nil
@@ -186,11 +181,10 @@ func (s *Service) newSession(ctx context.Context, tx pgx.Tx, account ids.ID, met
 	return b64.EncodeToString(raw), expires, nil
 }
 
-// endSessions deletes the account's sessions matching where (a SQL
-// condition over the sessions row; $1 is the account id, further
-// parameters follow), in the caller's transaction. For each it sends
-// NOTIFY session_revoked (auth §7.3) and, when it was bound, marks its
-// device signed out (auth §7.5: a session's end is its device's end).
+// endSessions deletes the account's sessions matching where (a SQL condition
+// over the sessions row; $1 is the account id, further parameters follow). For
+// each it sends NOTIFY session_revoked (auth §7.3) and, when it was bound,
+// marks its device signed out (auth §7.5).
 func (s *Service) endSessions(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time, where string, args ...any) (int, error) {
 	params := append([]any{account}, args...)
 	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 AND (`+where+`) RETURNING id, device_id`, params...)
@@ -240,9 +234,9 @@ func (s *Service) endSessions(ctx context.Context, tx pgx.Tx, account ids.ID, no
 	return len(gone), nil
 }
 
-// consumeReauth spends the session's re-authentication grant (auth §5.5):
-// fresh within 5 minutes and earned under the account's current
-// auth_version. One grant allows one guarded action.
+// consumeReauth spends the session's re-authentication grant (auth §5.5): fresh
+// within 5 minutes and earned under the account's current auth_version. One
+// grant allows one guarded action.
 func consumeReauth(ctx context.Context, tx pgx.Tx, session, account ids.ID, now time.Time) error {
 	tag, err := tx.Exec(ctx, `UPDATE sessions SET reauth_at = NULL, reauth_version = NULL
 		WHERE id = $1 AND account_id = $2 AND expires_at > $3 AND reauth_at > $4
@@ -258,8 +252,7 @@ func consumeReauth(ctx context.Context, tx pgx.Tx, session, account ids.ID, now 
 }
 
 // BindSession binds an unbound session to a device (auth §7.2), in the
-// enrolling transaction. Zero rows means it is already bound. A bound
-// session lives 90 days, sliding.
+// enrolling transaction. Zero rows means it is already bound.
 func BindSession(ctx context.Context, tx pgx.Tx, session, device ids.ID, now time.Time) error {
 	tag, err := tx.Exec(ctx, `UPDATE sessions SET device_id = $2, last_seen_at = $3, expires_at = $4
 		WHERE id = $1 AND device_id IS NULL AND expires_at > $3`, session, device, now, now.Add(boundLife))
@@ -275,13 +268,11 @@ func BindSession(ctx context.Context, tx pgx.Tx, session, device ids.ID, now tim
 	return nil
 }
 
-// passkeyMethod is a session's auth_method for a passkey row.
 func passkeyMethod(rowID int64) string { return "passkey:" + strconv.FormatInt(rowID, 10) }
 
 // The devices layer (wire §4) runs inside auth's rules through these.
 
-// ConsumeReauth spends the session's re-authentication grant in tx, which
-// holds the account lock (auth §5.5). No fresh grant: reauth_required.
+// ConsumeReauth is consumeReauth for other packages; tx holds the account lock.
 func ConsumeReauth(ctx context.Context, tx pgx.Tx, session, account ids.ID, now time.Time) error {
 	return consumeReauth(ctx, tx, session, account, now)
 }
@@ -293,16 +284,16 @@ func LockAccount(ctx context.Context, tx pgx.Tx, account ids.ID) (bool, error) {
 	return a != nil, err
 }
 
-// SessionStillLive rechecks a session under a transaction's locks (wire
-// §3 "Recheck under the locks"): the row exists, has not expired, and is
-// still bound to the device the request was authenticated with (nil:
-// still unbound). Otherwise session_invalid.
+// SessionStillLive rechecks a session under a transaction's locks (wire §3):
+// the row exists, has not expired, and is still bound to the device the request
+// was authenticated with (nil: still unbound). Otherwise session_invalid.
 func SessionStillLive(ctx context.Context, tx pgx.Tx, s *Session, now time.Time) error {
 	var device *ids.ID
 	err := tx.QueryRow(ctx, `SELECT device_id FROM sessions WHERE id = $1 AND expires_at > $2`, s.ID, now).Scan(&device)
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Ended since the request was authenticated (a Start Fresh that committed first): the
-		// phone learns why, and a reset proof's holder keeps it (§7.6, §7.8).
+		// Ended since the request was authenticated (a Start Fresh that
+		// committed first): the phone learns why, and a reset proof's holder
+		// keeps it (§7.6, §7.8).
 		answer, lookup := endedAnswer(ctx, tx, s.TokenHash, now)
 		if lookup != nil {
 			return lookup
@@ -318,10 +309,8 @@ func SessionStillLive(ctx context.Context, tx pgx.Tx, s *Session, now time.Time)
 	return nil
 }
 
-// MoveSession rebinds a bound session to a new device id in the
-// transaction that ends its old device (auth §7.2: account-key
-// replacement, and an enrollment whose list removes the session's own
-// device).
+// MoveSession rebinds a bound session to a new device id in the transaction
+// that ends its old device (auth §7.2).
 func MoveSession(ctx context.Context, tx pgx.Tx, session, device ids.ID, now time.Time) error {
 	tag, err := tx.Exec(ctx, `UPDATE sessions SET device_id = $2, last_seen_at = $3, expires_at = $4
 		WHERE id = $1 AND device_id IS NOT NULL AND expires_at > $3`, session, device, now, now.Add(boundLife))
@@ -344,22 +333,22 @@ const (
 // endedSession is the answer for a token no session holds: session_invalid,
 // with the reason when another phone or a deletion ended it (auth §7.6).
 //
-// "proof": true, with "account", tells the phone to keep the token (auth §7.8): its session had Messages set up and was ended by the first Start
-// Fresh of a run, so it can later ask for the one more Start Fresh a day.
+// "proof": true, with "account", tells the phone to keep the token (auth §7.8):
+// its session had Messages set up and was ended by the first Start Fresh of a
+// run, so it can later ask for one more Start Fresh a day.
 func (s *Service) endedSession(ctx context.Context, hash []byte, now time.Time) error {
 	answer, err := endedAnswer(ctx, s.Pool, hash, now)
 	if err != nil {
-		// A lookup that failed says nothing about the token: the phone keeps it and asks again,
-		// where a bare session_invalid would read as a token that is no proof (review rx-adv4).
+		// A failed lookup says nothing about the token: the phone must keep it
+		// and ask again, where a bare session_invalid would read as no proof.
 		s.Log.Error("ended session lookup", "err", err)
 		return httpx.ErrUnavailable
 	}
 	return answer
 }
 
-// endedAnswer is endedSession's answer, read through q (the pool, or a
-// transaction that found the session gone under its locks). err reports a
-// failed lookup; the answer is then a bare session_invalid.
+// endedAnswer is endedSession's answer, read through q. err reports a failed
+// lookup; the answer is then a bare session_invalid.
 func endedAnswer(ctx context.Context, q db.Querier, hash []byte, now time.Time) (*httpx.Error, error) {
 	var reason string
 	var proof bool
@@ -377,10 +366,9 @@ func endedAnswer(ctx context.Context, q db.Querier, hash []byte, now time.Time) 
 		}
 		return errSessionInvalid, err
 	}
-	// The account rides along: a phone that kept the token only as a pending sign-out (or a
-	// reinstall's old session) may no longer know whose it was. So does when the session ended:
-	// the phone keeps its newest proofs by this time, a fact of the token that no step on the
-	// phone can renew (auth §7.8).
+	// A phone that kept only the token may no longer know whose it was, so the
+	// account rides along. So does the end time: the phone keeps its newest
+	// proofs by it, a time no step on the phone can renew (auth §7.8).
 	if proof && account != nil {
 		return errSessionInvalid.With("reason", reason).With("proof", true).With("account", account.String()).
 			With("ended_ms", ended.UnixMilli()), nil
@@ -388,20 +376,19 @@ func endedAnswer(ctx context.Context, q db.Querier, hash []byte, now time.Time) 
 	return errSessionInvalid.With("reason", reason), nil
 }
 
-// ResetRunGap ends a run of Start Freshes (auth §7.8): one
-// that comes this long after the one before starts a new run.
+// ResetRunGap ends a run of Start Freshes (auth §7.8): one that comes this long
+// after the last starts a new run.
 const ResetRunGap = 24 * time.Hour
 
-// BoundLife is how long a bound session and its ended_sessions row live
-// (auth §7.2, §7.7, §7.8), the same lifetime SweepEnded uses.
+// BoundLife is how long a bound session and its ended_sessions row live (auth
+// §7.2, §7.7, §7.8).
 const BoundLife = boundLife
 
 // recordEnded keeps the reason for each ended session's token (auth §7.7).
-// account is the sessions' account while it still exists (a device-list
-// change), so a later deletion can reach a phone that shows "Sign in again"
-// (review N15); nil for a deletion's own rows, which keep no account id.
-// bound says, per hash, whether its session had Messages set up (bound to a
-// device); nil means none did.
+// account is the sessions' account while it still exists, so a later deletion
+// can reach their phones; nil for a deletion's own rows, which keep no account
+// id. bound says, per hash, whether its session was bound to a device; nil
+// means none was.
 func recordEnded(ctx context.Context, tx pgx.Tx, hashes [][]byte, bound []bool, reason string, account *ids.ID, now time.Time) error {
 	if len(hashes) == 0 || reason == "" {
 		return nil
@@ -417,9 +404,9 @@ func recordEnded(ctx context.Context, tx pgx.Tx, hashes [][]byte, bound []bool, 
 }
 
 // endedAccountDeleted turns the account's earlier ended sessions into
-// account_deleted, from the deletion's own time, and forgets the account id
-// (review N15): a phone still holding such a token erases what it holds at
-// its next check, and no row links a token to the deleted account.
+// account_deleted, from the deletion's own time, and forgets the account id: a
+// phone still holding such a token erases what it holds, and no row links a
+// token to the deleted account.
 func endedAccountDeleted(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error {
 	_, err := tx.Exec(ctx, `UPDATE ended_sessions SET reason = $2, ended_at = $3, account_id = NULL
 		WHERE account_id = $1`, account, EndDeleted, now)
@@ -432,10 +419,10 @@ func (s *Service) SweepEnded(ctx context.Context) error {
 	return err
 }
 
-// EndDeviceSessions deletes the sessions bound to devices that a list
-// removed (auth §7.5), except keep. The list removal already ended those
-// devices, so no device hook runs. Each ended session is announced with
-// NOTIFY session_revoked, and its reason is kept for its phone (§7.6).
+// EndDeviceSessions deletes the sessions bound to devices that a list removed
+// (auth §7.5), except keep. The list removal already ended those devices, so no
+// device hook runs. Each end is announced with NOTIFY session_revoked, and its
+// reason kept for its phone (§7.6).
 func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep ids.ID, reason string, now time.Time) error {
 	if len(devices) == 0 {
 		return nil
@@ -483,12 +470,10 @@ func EndDeviceSessions(ctx context.Context, tx pgx.Tx, devices []ids.ID, keep id
 	return nil
 }
 
-// EndOtherSessions deletes every session of the account except keep, bound
-// or not (an account-key replacement, docs/research/key-recovery-design.md
-// §7.1). Bound sessions of the old list's devices are already gone with
-// EndDeviceSessions; this reaches the rest, chiefly unbound sign-ins on
-// other phones. Each is announced with NOTIFY session_revoked and keeps its
-// reason for its phone (§7.6).
+// EndOtherSessions deletes every session of the account except keep, bound or
+// not, at an account-key replacement. After EndDeviceSessions this reaches
+// chiefly unbound sign-ins on other phones. Each end is announced with NOTIFY
+// session_revoked, and its reason kept for its phone (§7.6).
 func EndOtherSessions(ctx context.Context, tx pgx.Tx, account, keep ids.ID, reason string, now time.Time) error {
 	rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE account_id = $1 AND id <> $2 RETURNING id, token_hash, device_id IS NOT NULL`, account, keep)
 	if err != nil {

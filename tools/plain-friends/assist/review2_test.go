@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// Round 2, finding 5: a revocation or deletion during the call stops the
-// answer, cancels the call, and keeps nothing; dispatch re-checks consent.
+// A revocation or deletion during the call stops the answer, cancels the call,
+// and keeps nothing; dispatch re-checks consent.
 func TestRevocationDuringCall(t *testing.T) {
 	ctx := context.Background()
 	for _, how := range []string{"off", "older off", "deleted"} {
@@ -90,7 +90,6 @@ func TestDispatchRechecksConsent(t *testing.T) {
 	}
 }
 
-// Round 2, finding 9.
 func TestIdentityAndNavigationClaims(t *testing.T) {
 	h := seedHelp(t)
 	for _, text := range []string{
@@ -136,7 +135,7 @@ func TestIdentityAndNavigationClaims(t *testing.T) {
 	}
 }
 
-// Round 2, finding 10: small talk as help-eval.py decides it.
+// Small talk as help-eval.py decides it.
 func TestSmallTalkRule(t *testing.T) {
 	h := seedHelp(t)
 	cases := map[string]string{

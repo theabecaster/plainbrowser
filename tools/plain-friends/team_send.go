@@ -1,13 +1,13 @@
 package main
 
-// The sender (review round 2): the outbox is sent by a worker, never by
-// the receive loop. The protocol state has one owner lock (Friend.mu); the
-// sender takes it only for state work: reading a conversation, pinning
-// lists it has already read, sealing, applying commits. Every request it
-// makes itself (devices reads, posting a bundle or a commit, reading a
-// DM's commits) runs without the lock, with a client that carries a copy
-// of the session. The rare reads the state's own rules make while sealing
-// (a device list's history after a gap) still run under it.
+// The sender: the outbox is sent by a worker, never by the receive loop. The
+// protocol state has one owner lock (Friend.mu); the sender takes it only for
+// state work: reading a conversation, pinning lists it has already read,
+// sealing, applying commits. Every request it makes itself (devices reads,
+// posting a bundle or a commit, reading a DM's commits) runs without the lock,
+// with a client that carries a copy of the session. The rare reads the state's
+// own rules make while sealing (a device list's history after a gap) still run
+// under it.
 
 import (
 	"context"
@@ -308,11 +308,10 @@ func (t *Team) post(ctx context.Context, f *Friend, c *api.Client, s Send, clien
 	return 0, last
 }
 
-// openDM makes sure the bot holds the DM's chain: the server's commits if
-// the DM exists (the person or an earlier try opened it), else the bot's
-// own signed create (§7.1 step 3). Its reads and posts run without the
-// lock; the person's and the bot's lists are pinned first, so applying the
-// commits needs no request.
+// openDM makes sure the bot holds the DM's chain: the server's commits if the
+// DM exists (the person or an earlier try opened it), else the bot's own signed
+// create. Its reads and posts run without the lock; the person's and the bot's
+// lists are pinned first, so applying the commits needs no request.
 func (t *Team) openDM(ctx context.Context, f *Friend, c *api.Client, account proto.ID, create bool) error {
 	f.mu.Lock()
 	self := f.st.AccountID

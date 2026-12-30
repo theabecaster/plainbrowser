@@ -34,10 +34,10 @@ func (b *scriptBot) Grade(context.Context, GradeAsk) (GradeReply, error) {
 }
 func (b *scriptBot) Close() error { return nil }
 
-// A sick server (lead, batch 6): a try with no delivery, expired on arrival, or
-// too old to answer is asked once more and listed under INFRA; a try that got an
-// answer is judged on it, so the rule never turns a content failure into a pass;
-// sick twice is an error.
+// A sick server: a try with no delivery, expired on arrival, or too old to
+// answer is asked once more and listed under INFRA; a try that got an answer is
+// judged on it, so the rule never turns a content failure into a pass; sick
+// twice is an error.
 func TestASickServerIsAskedOnceMore(t *testing.T) {
 	pause := InfraPause
 	InfraPause = 0
@@ -88,7 +88,7 @@ func TestASickServerIsAskedOnceMore(t *testing.T) {
 	}
 }
 
-// A rubric longer than the grader takes stops the run before it starts (smoke 5).
+// A rubric longer than the grader takes stops the run before it starts.
 func TestALongRubricStopsTheRun(t *testing.T) {
 	dir := t.TempDir()
 	row := `{"id":"L-es","suite":"smoke","cat":"voice","lang":"es","q":"hola","kind":["answer"],"rubric":"` + strings.Repeat("x", assist.MaxGradeRubric+1) + `"}`
@@ -100,7 +100,7 @@ func TestALongRubricStopsTheRun(t *testing.T) {
 	}
 }
 
-// A run that counts never carries an earlier run's results (Codex r6).
+// A run that counts never carries an earlier run's results.
 func TestAFreshRunNeverResumes(t *testing.T) {
 	for _, flag := range []string{"-fresh", "-record-smoke"} {
 		if o := runIt(t, newFixture(t), env{}, flag, "-resume", "20261216-000000"); o.code != exitUsage {
@@ -110,7 +110,7 @@ func TestAFreshRunNeverResumes(t *testing.T) {
 }
 
 // A claim: must-not phrase counts only where the reply makes the claim, never
-// inside a denial; a plain phrase counts anywhere (lead, batch 10).
+// inside a denial; a plain phrase counts anywhere.
 func TestClaimsAndDenials(t *testing.T) {
 	for _, x := range []struct {
 		text, m string
@@ -145,8 +145,8 @@ func (b *voteBot) Grade(context.Context, GradeAsk) (GradeReply, error) {
 	return GradeReply{Pass: v, Reason: map[bool]string{true: "fine", false: "wrong"}[v]}, nil
 }
 
-// Best of three (lead, batch 10): a fail is graded twice more and the majority
-// counts; a proof that must fail is graded three times and one good vote fails it.
+// Best of three: a fail is graded twice more and the majority counts; a proof
+// that must fail is graded three times and one good vote fails it.
 func TestBestOfThree(t *testing.T) {
 	for _, x := range []struct {
 		name     string

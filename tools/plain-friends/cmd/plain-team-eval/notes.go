@@ -1,32 +1,25 @@
 package main
 
-// The notes record (lead, 2026-12-16): the production AI gate's smoke and
-// retrieval records name the help without its release notes (the answer
-// hash), and the notes have a record of their own, last-notes.json, made by
-// a short run after a TestFlight cut:
+// The notes record: the production AI gate's smoke and retrieval records name
+// the help without its release notes (the answer hash), and the notes have a
+// record of their own, last-notes.json, made by a short run after a TestFlight
+// cut:
 //
 //	plain-team-eval -suite notes -record-notes
 //
-// It asks the release rows only (cat "release"), and it writes the record
-// only when every one of them passes, fresh, and every trace shows the bot
-// ran this checkout's help (answer_hash). The release rows run on fixture
-// notes (fixed made-up builds), so they prove how the prompt and the checks
-// handle notes at this answer hash; the real notes are proved by the place
-// test: every note
-// line passes the checks' place test: its article is in its build's help,
-// and its text names no control or place that help lacks (assist.UnknownControl,
-// assist.UnknownNavigation, as a reply is checked). The record holds each
-// build's note hash: production tells a note only when its hash is there.
+// It asks the release rows only (cat "release"), and it writes the record only
+// when every one of them passes, fresh, and every trace shows the bot ran this
+// checkout's help (answer_hash). The release rows run on fixture notes (fixed
+// made-up builds), so they prove how the prompt and the checks handle notes at
+// this answer hash. The real notes are proved by the place test: a note's
+// article is in its build's help, and its text names no control or place that
+// help lacks (assist.UnknownControl, assist.UnknownNavigation). The record
+// holds each build's note hash: production tells a note only when its hash is
+// there.
 //
-// One timing rule, for this run and the smoke run (lead, 2026-12-16; smoke
-// since 2026-12-17): a row whose
-// only failure on both tries is the deadline is asked a third time, and
-// counts if that try passes on content. A slow model call is timing, not
-// content: in the settle and chain runs two release rows hit 6.2 to 6.3 s on
-// both tries, and release questions have a heavier latency tail (3.5 % of
-// calls over 4 s, against 0.7 % for the rest) with the same prompt size, the
-// same answer length, the same cache share and no reasoning. Content still
-// decides: any other failure refuses the record, as before.
+// In this run and the smoke run, a row whose only failure on both tries is the
+// deadline is asked a third time, and counts if that try passes on content: a
+// slow model call is timing, not content.
 
 import (
 	"fmt"
@@ -39,12 +32,10 @@ import (
 	"plainbrowser.com/plain-friends/evalgate"
 )
 
-// notesPlaceProblems lists every note line that fails the place test, none
-// when all pass. A note says what its own build brings, in that build's
-// words (a button renamed later keeps its old name in the older note), so
-// each note is checked against its own build's help, help-<build>.json in
-// dir, and against h (help-dev.json) when there is none (next.md, a build
-// whose bundle is not committed yet).
+// notesPlaceProblems lists every note line that fails the place test. A note
+// says what its own build brings, in that build's words, so each note is
+// checked against its own build's help, help-<build>.json in dir, and against h
+// (help-dev.json) when there is none.
 func notesPlaceProblems(h *assist.Help, dir string) []string {
 	var out []string
 	for _, r := range h.Releases {

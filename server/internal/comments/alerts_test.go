@@ -16,7 +16,7 @@ import (
 )
 
 // The report alerts, the digest and the automatic hold
-// (docs/messages-moderation.md §5.5, §6.1a), through the real app.
+// (docs/messages-moderation.md §5.5, §6.1a).
 
 const operator = "ops@example.com"
 
@@ -32,7 +32,6 @@ func newAlertEnv(t *testing.T, rec *mail.Recorder, change func(*config.ReportAle
 	})
 }
 
-// tryJob runs a job and returns its error.
 func (e *env) tryJob(name string) error {
 	return e.app.Jobs.RunNow(context.Background(), name)
 }

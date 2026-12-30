@@ -266,7 +266,7 @@ func TestCache(t *testing.T) {
 	if !strings.Contains(o.summary, fmt.Sprintf("Fresh: %d of %d rows", ran-cached, ran)) {
 		t.Fatalf("no fresh count:\n%s", o.summary)
 	}
-	// -fresh (and -record-smoke) take an empty cache: every row is asked again (lead, batch 7).
+	// -fresh (and -record-smoke) take an empty cache: every row is asked again.
 	f.out = filepath.Join(f.dir, "fresh")
 	before := calls.Load()
 	o = runIt(t, f, env{dryReply: count}, "-suite", "smoke", "-fresh")
@@ -537,7 +537,7 @@ func TestRows(t *testing.T) {
 }
 
 // A Spanish rubric goes to the release tier's grader in any run; English keeps
-// the run's tier, and the worst case prices the stronger grader (batch 5).
+// the run's tier, and the worst case prices the stronger grader.
 func TestSpanishRubricGetsTheStrongerGrader(t *testing.T) {
 	es, en := Row{ID: "X-es", Lang: "es", Rubric: "r"}, Row{ID: "X-en", Lang: "en", Rubric: "r"}
 	if got := rubricTier("smoke", es); got != "release" {

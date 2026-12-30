@@ -338,7 +338,6 @@ func TestWriteJSONOpsCancelAndLog(t *testing.T) {
 	if out := e.mustOps("ops", "cancel", "--op", e.tok("held")); !strings.HasPrefix(out, "op "+e.tok("held")+": done  ") || strings.Count(out, "\n") != 1 {
 		t.Fatalf("human cancel: %q", out)
 	}
-	// log --op.
 	l := decode(t, e.mustOps("log", "--op", e.tok("held"), "--json"))
 	row := l["row"].(map[string]any)
 	if l["status"] != "done" || row["command"] != "comments hold" || row["op_id"] != e.tok("held") || row["changed"] != true ||
@@ -380,7 +379,6 @@ func TestWriteJSONOpsCancelAndLog(t *testing.T) {
 		e.state(f) != "visible" || e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, f) != 0 {
 		t.Fatalf("expect-tells none: %v", m)
 	}
-	// capabilities.
 	caps := decode(t, e.mustOps("capabilities", "--json"))
 	found := false
 	for _, x := range caps["capabilities"].([]any) {

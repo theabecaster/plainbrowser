@@ -14,14 +14,11 @@ import (
 	"plainbrowser.com/server/internal/protocol"
 )
 
-// Plain Team, everyone's first friend (docs/research/team-friend-design.md
-// §7, §8.2, §8.4, §8.6, §11, §18).
-
 var teamSecret = bytes.Repeat([]byte{0x5a}, 32)
 
-// teamEnv is a device env whose Plain Team is @teamhelp with one device,
-// the server restarted with PLAIN_TEAM_* set. Every account made after that
-// starts friends with Plain Team (no switch, lead ruling 2026-12-15).
+// teamEnv is a device env whose Plain Team is @teamhelp with one device, the
+// server restarted with PLAIN_TEAM_* set. Every account made after that starts
+// friends with Plain Team.
 func teamEnv(t *testing.T, edit ...func(*config.Config)) (*env, *person, *device) {
 	t.Helper()
 	e := newDeviceEnv(t)
@@ -142,8 +139,8 @@ func TestTeamGreetingFirstIdentityOnly(t *testing.T) {
 	if e.greets(td, ana) != 1 || e.greets(td, eva) != 1 || e.count(`SELECT count(*) FROM team_greetings`) != 2 {
 		t.Fatal("a second greeting")
 	}
-	// An account from before Plain Team (owner, 2026-12-16: every account has
-	// the chat): its first identity makes it a friend and greets it.
+	// An account from before Plain Team: its first identity makes it a friend
+	// and greets it.
 	var ben *person
 	var btok string
 	e.beforeTeam(team, func() { ben, _, btok = e.signUp("ben") })
@@ -323,8 +320,8 @@ func TestTeamGreetingRequeue(t *testing.T) {
 	}
 }
 
-// Neon finding 3: a person who writes first ends their greeting: the bot
-// answers instead of welcoming, and the queued row is withdrawn.
+// A person who writes first ends their greeting: the bot answers instead of
+// welcoming, and the queued row is withdrawn.
 func TestTeamPersonWritesFirst(t *testing.T) {
 	e, team, td := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
@@ -337,8 +334,8 @@ func TestTeamPersonWritesFirst(t *testing.T) {
 	c.say(team, td.token, protocol.NotifyNormal) // the answer goes
 }
 
-// Neon finding 9: a clear mail waiting for the day's budget leaves no
-// problem behind; the status says the mail waits.
+// A clear mail waiting for the day's budget leaves no problem behind; the
+// status says the mail waits.
 func TestTeamWatchdogClearWaits(t *testing.T) {
 	e, _, td := teamEnv(t, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
 	e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id)
@@ -361,9 +358,9 @@ func TestTeamWatchdogClearWaits(t *testing.T) {
 	}
 }
 
-// Neon finding 6: a new Plain Team device enrolling at 10,000 DMs (a lost
-// volume and bucket, §8.2) re-sends every head commit in one transaction.
-// Measured only with PLAIN_TEST_TEAM_SCALE=1: it is slow by design.
+// A new Plain Team device enrolling at 10,000 DMs re-sends every head commit in
+// one transaction. Measured only with PLAIN_TEST_TEAM_SCALE=1: it is slow by
+// design.
 func TestTeamEnrollAtManyDMs(t *testing.T) {
 	if os.Getenv("PLAIN_TEST_TEAM_SCALE") == "" {
 		t.Skip("set PLAIN_TEST_TEAM_SCALE=1 to measure")
@@ -415,7 +412,6 @@ func TestTeamSignIn(t *testing.T) {
 	// A fresh device id: an unbound session, to enroll it.
 	r = e.want(call("", team.account, ids.NewV4(), secret), 200, "")
 	e.want(e.call("GET", "/v1/queue?after=0", e.secret(r.str("session_token")), nil), 403, "device_required")
-	// Refusals.
 	wrong := b(bytes.Repeat([]byte{1}, 32))
 	e.want(call("", team.account, td.id, wrong), 401, "team_secret_wrong")
 	e.want(call("", ids.NewV4(), td.id, secret), 401, "team_secret_wrong")
@@ -445,10 +441,8 @@ func TestTeamSignIn(t *testing.T) {
 	e.want(call("", team.account, td.id, secret), 404, "not_found")
 }
 
-// No switch (lead ruling 2026-12-15): with a Plain Team the app is told
-// "on" and the provider's id, never the processor's name (the policy page
-// names it); the old
-// switch command is gone; `team status` says the same.
+// With a Plain Team the app is told "on" and the provider's id, never the
+// processor's name (the policy page names it); `team status` says the same.
 func TestTeamAssistFollowsTheConfiguration(t *testing.T) {
 	e, _, _ := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
@@ -524,8 +518,8 @@ func TestTeamWatchdog(t *testing.T) {
 	}
 }
 
-// Backfill (§7.4): only eligible accounts, 200 a day, a dry run writes
-// nothing, --account limits it to one, and never twice.
+// Only eligible accounts, 200 a day, a dry run writes nothing, --account limits
+// it to one, and never twice.
 func TestTeamBackfill(t *testing.T) {
 	e, team, td := teamEnv(t)
 	var ana, ben, rev, bad, blk, dm, old *person
@@ -599,8 +593,8 @@ func TestTeamBackfill(t *testing.T) {
 	}
 }
 
-// The team account at 10,000 DMs (§7.2): GET /v1/conversations answers in
-// one unpaginated list; this measures it.
+// GET /v1/conversations answers in one unpaginated list; this measures it at
+// 10,000 DMs.
 func TestTeamAtManyDMs(t *testing.T) {
 	e, team, td := teamEnv(t)
 	const n = 10000
@@ -630,9 +624,9 @@ func TestTeamAtManyDMs(t *testing.T) {
 	}
 }
 
-// Review round 1, finding 2: a cancelled greeting is withdrawn from the
-// bot's queue (block, then unblock before the bot read it), and Plain Team
-// cannot open a DM toward an account whose greeting was cancelled.
+// A cancelled greeting is withdrawn from the bot's queue (block, then unblock
+// before the bot read it), and Plain Team cannot open a DM toward an account
+// whose greeting was cancelled.
 func TestTeamCancelWithdrawsQueuedGreeting(t *testing.T) {
 	e, team, td := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
@@ -660,8 +654,8 @@ func TestTeamCancelWithdrawsQueuedGreeting(t *testing.T) {
 	e.want(e.call("POST", "/v1/conversations/"+conv.String()+"/commits", ad.token, body), 200, "")
 }
 
-// Finding 3: an account that blocks Plain Team before any greeting is never
-// greeted later: not by backfill, not after an unblock.
+// An account that blocks Plain Team before any greeting is never greeted later:
+// not by backfill, not after an unblock.
 func TestTeamBlockBeforeGreetingIsForever(t *testing.T) {
 	e, team, td := teamEnv(t)
 	var ana *person
@@ -682,7 +676,7 @@ func TestTeamBlockBeforeGreetingIsForever(t *testing.T) {
 	}
 }
 
-// Finding 5: the day's 200 hold across runs at once.
+// The day's 200 hold across runs at once.
 func TestTeamBackfillCapConcurrent(t *testing.T) {
 	e, team, _ := teamEnv(t)
 	var people []*person
@@ -714,9 +708,8 @@ func TestTeamBackfillCapConcurrent(t *testing.T) {
 	}
 }
 
-// Finding 6 (round 1), and round 2's finding 3: the watchdog's mail takes
-// one place in the day's budget before its first try and keeps it through
-// failed tries; it never takes a second one.
+// The watchdog's mail takes one place in the day's budget before its first try
+// and keeps it through failed tries; it never takes a second one.
 func TestTeamWatchdogBudgetShared(t *testing.T) {
 	e, _, td := teamEnv(t, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
 	e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id)
@@ -737,10 +730,10 @@ func TestTeamWatchdogBudgetShared(t *testing.T) {
 	}
 }
 
-// Review round 2, finding 2: the bot may already hold a welcome when the
-// greeting is cancelled (it opened the DM, then the person blocked and
-// unblocked): Plain Team's first message bundle in that DM is refused. Once
-// the person writes, the bot's answers go as usual.
+// The bot may already hold a welcome when the greeting is cancelled (it opened
+// the DM, then the person blocked and unblocked): Plain Team's first message
+// bundle in that DM is refused. Once the person writes, the bot's answers go as
+// usual.
 func TestTeamCancelledWelcomeRefusedAtSend(t *testing.T) {
 	e, team, td := teamEnv(t)
 	ana, _, atok := e.signUp("ana")
@@ -760,8 +753,8 @@ func TestTeamCancelledWelcomeRefusedAtSend(t *testing.T) {
 	e.dmChat(team, td, ben).say(team, td.token, protocol.NotifyNormal)
 }
 
-// Finding 3: a watchdog mail whose answer was lost is sent again with the
-// same bytes and key, and takes one place in the day's budget, not two.
+// A watchdog mail whose answer was lost is sent again with the same bytes and
+// key, and takes one place in the day's budget, not two.
 func TestTeamWatchdogRetrySameMail(t *testing.T) {
 	e, _, td := teamEnv(t, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
 	e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id)
@@ -809,8 +802,8 @@ func TestTeamWatchdogRetrySameMail(t *testing.T) {
 	}
 }
 
-// Volume (design §8.5): Plain Team answers every asker from one account, so
-// its bundle rates are ten times a person's; a person's stay as they were.
+// Plain Team answers every asker from one account, so its bundle rates are ten
+// times a person's; a person's stay as they were.
 func TestTeamSendsAtTenTimesAPersonsRate(t *testing.T) {
 	e, team, td := teamEnv(t)
 	var ana *person
@@ -835,8 +828,8 @@ func TestTeamSendsAtTenTimesAPersonsRate(t *testing.T) {
 	e.want(c.send(team, td.token, protocol.ClassMessage, protocol.NotifyNormal), 429, "rate_limited")
 }
 
-// App Review audit A12 (guideline 5.1.1(v)): Delete Account removes Plain
-// Team's record of its DM with the account; another person's stays.
+// Delete Account removes Plain Team's record of its DM with the account (App
+// Review guideline 5.1.1(v)); another person's stays.
 func TestTeamDMsGoWithDeleteAccount(t *testing.T) {
 	e, team, td := teamEnv(t)
 	ana, apk, atok := e.signUp("ana")
@@ -858,7 +851,7 @@ func TestTeamDMsGoWithDeleteAccount(t *testing.T) {
 	if e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, cb.id) != 1 {
 		t.Fatal("another person's Plain Team DM was deleted")
 	}
-	// A reply the bot had on its way does not bring the row back (review r1).
+	// A reply the bot had on its way does not bring the row back.
 	late := &chat{e: e, id: ca.id, version: ca.version, hash: ca.hash, people: []*person{team}}
 	if r := late.send(team, td.token, protocol.ClassMessage, protocol.NotifyNormal); r.Status == 200 &&
 		e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, ca.id) != 0 {
@@ -873,8 +866,8 @@ func TestTeamDMsGoWithDeleteAccount(t *testing.T) {
 	}
 }
 
-// Audit B3: GET /v1/team/provider, with no session, names the provider whose
-// processor the privacy policy names, or null on a server with no Plain Team.
+// GET /v1/team/provider, with no session, names the provider whose processor
+// the privacy policy names, or null on a server with no Plain Team.
 func TestTeamProviderRoute(t *testing.T) {
 	e, team, _ := teamEnv(t)
 	r := e.want(e.call("GET", "/v1/team/provider", "", nil), 200, "")

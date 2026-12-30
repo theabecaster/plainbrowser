@@ -121,8 +121,8 @@ type env struct {
 	hooks  *hooks
 	logs   *syncBuffer
 	base   string
-	// secrets collects every token, nonce, challenge, code, credential id
-	// and sub the tests used; test X1 scans the log for them.
+	// secrets collects every token, nonce, challenge, code, credential id and
+	// sub the tests used; each test's end scans the log for them.
 	secrets []string
 	codeN   int
 	mu      sync.Mutex
@@ -236,7 +236,6 @@ func (e *env) secret(s string) string {
 	return s
 }
 
-// resp is a decoded answer.
 type resp struct {
 	Status int
 	Body   map[string]any
@@ -356,8 +355,7 @@ func (e *env) count(sql string, args ...any) int {
 
 func (e *env) gateOff() { e.exec(`UPDATE settings SET invite_gate = false`) }
 
-// gateOn turns the invite gate back on: sign-up is open by default
-// (migration 0012), and these tests cover the gate the owner can restore.
+// gateOn turns the invite gate on: sign-up is open by default (migration 0012).
 func (e *env) gateOn() { e.exec(`UPDATE settings SET invite_gate = true`) }
 
 // invite mints an owner code.
@@ -519,7 +517,6 @@ func (p *passkey) attestation(rp string) []byte {
 	return append(out, ad...)
 }
 
-// assertion signs authenticator data and client data.
 func (p *passkey) assertion(rp string, cd []byte) (authData, sig []byte) {
 	authData = append([]byte{}, rpHash(rp)...)
 	authData = append(authData, p.flags, byte(p.counter>>24), byte(p.counter>>16), byte(p.counter>>8), byte(p.counter))
@@ -592,7 +589,6 @@ func (e *env) passkeyReauth(p *passkey, token string) {
 	e.want(e.passkeyFinish(p, e.want(e.passkeyBegin("reauth", token), 200, ""), token, nil), 204, "")
 }
 
-// run runs a job by name.
 func (e *env) run(job string) {
 	e.t.Helper()
 	if err := e.app.Jobs.RunNow(context.Background(), job); err != nil {
@@ -633,9 +629,8 @@ func (e *env) bindAlive(token string) {
 }
 
 // withTarget adds what an operator reads before a change: --account (the
-// comment's author, or the account) and --rev when there is a decision.
-// reports close gets the report's --rev. Tests of the target check pass
-// their own; the others predate it.
+// comment's author, or the account) and --rev when there is a decision. reports
+// close gets the report's --rev. Tests of the target check pass their own.
 func withTarget(q interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }, args []string) []string {

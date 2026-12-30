@@ -55,7 +55,6 @@ func TestE2E(t *testing.T) {
 		go func() { defer wg.Done(); f.run(ctx) }()
 	}
 
-	// The person.
 	pname := fmt.Sprintf("e2e%d", rand.IntN(1_000_000))
 	me, err := newFriend(cfg, dir, pname, 99)
 	if err != nil {

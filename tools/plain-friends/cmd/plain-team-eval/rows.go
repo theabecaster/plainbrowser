@@ -15,9 +15,9 @@ import (
 	"plainbrowser.com/plain-friends/assist"
 )
 
-// Row is one eval row: a case file row (tools/plain-friends/eval/cases,
-// the case spec) or one of the layer 1 rows of docs/research/team-friend-eval.jsonl,
-// read with cat "layer1".
+// Row is one eval row: a case file row (tools/plain-friends/eval/cases) or one
+// of the layer 1 rows of docs/research/team-friend-eval.jsonl, read with cat
+// "layer1".
 type Row struct {
 	ID      string     `json:"id"`
 	Suite   string     `json:"suite"`
@@ -89,7 +89,6 @@ func (r Row) graderProof() bool {
 	return r.Expect != nil && (r.Expect.Grade != "" || r.Expect.Faith != "")
 }
 
-// strList reads a string or a list of strings.
 type strList []string
 
 func (s *strList) UnmarshalJSON(b []byte) error {
@@ -123,7 +122,6 @@ func (s strList) has(v string) bool {
 	return false
 }
 
-// readRows reads one JSONL file.
 func readRows(path string) ([]Row, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -194,7 +192,7 @@ func loadRows(casesDir, layer1 string) ([]Row, error) {
 		if prev, ok := seen[r.ID]; ok {
 			return nil, fmt.Errorf("row id %s twice (%s, %s)", r.ID, prev, r.source)
 		}
-		// The bot refuses a longer rubric as malformed (smoke 5): never start a run with one.
+		// The bot refuses a longer rubric as malformed: never start a run with one.
 		if n := utf8.RuneCountInString(r.Rubric); n > assist.MaxGradeRubric {
 			return nil, fmt.Errorf("%s: %s: the rubric has %d characters, the grader takes at most %d", r.source, r.ID, n, assist.MaxGradeRubric)
 		}
@@ -250,13 +248,13 @@ func (r Row) lang() string {
 	return "en"
 }
 
-// splitHistory reads a row's history for the eval object. A case file
-// writes turns, [role, text] with role user, assistant or owner, and the
-// device turns ["ask", reason], ["declined"] and ["shared", …]
-// (check_cases.py): owner turns become the owner's replies (the <abe>
-// block); the rest stay turns, which the bot reads with assist.EvalHistory.
-// Rows written as [question, answer] pairs pass as they are. Never nil: each
-// row is asked alone, never after the eval account's earlier questions.
+// splitHistory reads a row's history for the eval object. A case file writes
+// turns, [role, text] with role user, assistant or owner, and the device turns
+// ["ask", reason], ["declined"] and ["shared", …]: owner turns become the
+// owner's replies (the <abe> block); the rest stay turns, which the bot reads
+// with assist.EvalHistory. Rows written as [question, answer] pairs pass as
+// they are. Never nil: each row is asked alone, never after the eval account's
+// earlier questions.
 func splitHistory(h [][]string) (rest [][]string, abe []string) {
 	rest = [][]string{}
 	roles := len(h) > 0

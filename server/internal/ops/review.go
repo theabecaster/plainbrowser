@@ -1,37 +1,32 @@
 package ops
 
-// The review command (docs/decisions.md, "App Review: the review
-// accounts"): the two accounts App Review uses, on whichever server it
-// runs (production for a submission).
+// The review command (docs/decisions.md, "App Review: the review accounts"):
+// the two accounts App Review uses, on whichever server it runs.
 //
 //	plain-server review status
 //	plain-server review setup
 //	plain-server review unlock   (after a lockout: clears the wrong-code budget)
 //
 // setup makes sure both exist and are friends, and is safe to run again:
+//
 //   - the reviewer's account: PLAIN_REVIEW_EMAIL, handle plain.review;
 //   - the Plain Team account: PLAIN_REVIEW_TEAM_EMAIL, handle plain.team.
-//     Production's PLAIN_TEAM_ACCOUNT is this account (the help bot,
-//     tools/plain-friends team mode, signs in with its secret; the address
-//     then takes no code);
-//   - accepted both ways (wire §8), so the bot's DM is a conversation, not
-//     a request. The reviewer's first identity then queues Plain Team's
-//     greeting, as any account's does (owner, 2026-12-20: App Review tests
-//     Messages in Plain Team's chat); status prints its state.
+//     Production's PLAIN_TEAM_ACCOUNT is this account (the help bot signs in
+//     with its secret; the address then takes no code);
+//   - accepted both ways (wire §8), so the bot's DM is a conversation, not a
+//     request. The reviewer's first identity then queues Plain Team's greeting,
+//     as any account's does; status prints its state.
 //
 // The accounts get no keys here: the reviewer's phone publishes the first
-// identity when it signs in, as for any new account, and the bot publishes
-// the team's. Both handles are reserved (handles rule 6), so no one else
-// can hold them. Each address's email_identities row is marked review,
-// the only rows the fixed review code signs in to (auth/review.go). An
-// address that already belongs to an account this command did not make
-// is refused, never adopted.
+// identity when it signs in, and the bot publishes the team's. Both handles are
+// reserved (handles rule 6), so no one else can hold them. Each address's
+// email_identities row is marked review, the only rows the fixed review code
+// signs in to (auth/review.go). An address that already belongs to an account
+// this command did not make is refused, never adopted.
 //
-// A fresh reviewer account (for the next submission, or after the
-// reviewer deleted it) is Delete Account through the API, which
-// scripts/review-account.sh reset does with the review code, then setup
-// again. This command does not delete: deletion needs the running
-// service's devices layer.
+// A fresh reviewer account is Delete Account through the API
+// (scripts/review-account.sh reset), then setup again. This command does not
+// delete: deletion needs the running service's devices layer.
 
 import (
 	"context"
@@ -141,10 +136,9 @@ func (e *Env) reviewStatus(ctx context.Context) error {
 		}
 		e.printf("friends  %v\n", n == 2)
 	}
-	// Plain Team (PLAIN_TEAM_ACCOUNT) greets the reviewer like any account
-	// (owner, 2026-12-20: App Review tests Messages in Plain Team's chat).
-	// It must be the team account setup made, or the reviewer's friend
-	// @plain.team is not the bot that answers.
+	// Plain Team greets the reviewer like any account. It must be the team
+	// account setup made, or the reviewer's friend @plain.team is not the bot
+	// that answers.
 	switch team := e.teamAccount(); {
 	case team == ids.Nil:
 		e.printf("plain team  PLAIN_TEAM_ACCOUNT is not set: nobody greets the reviewer\n")

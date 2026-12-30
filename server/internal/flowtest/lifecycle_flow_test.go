@@ -11,10 +11,9 @@ import (
 	"plainbrowser.com/server/internal/protocol"
 )
 
-// The device lifecycle of the Messages review (B3, M10, M12, M14): a new
-// phone that sets Messages up again right after its sign-in, the reason a
-// phone's session ended, sign-in without account creation, and signed-out
-// list entries.
+// The device lifecycle: a new phone that sets Messages up again right after its
+// sign-in, the reason a phone's session ended, sign-in without account
+// creation, and signed-out list entries.
 
 // emailPerson signs an address up, takes a handle and publishes the first
 // identity: the live path, no dev route.
@@ -52,9 +51,9 @@ func (p *person) replaceKey(token string, ended ...string) (*device, resp) {
 	return d, r
 }
 
-// B3: a phone without the account key signs in with email and replaces the
-// key at once (the sign-in is the fresh proof); later it needs a second
-// sign-in. The first phone learns why its session ended.
+// A phone without the account key signs in with email and replaces the key at
+// once (the sign-in is the fresh proof); later it needs a second sign-in. The
+// first phone learns why its session ended.
 func TestReplaceAfterSignInAndTheReason(t *testing.T) {
 	e := newDeviceEnv(t)
 	ana, d1 := e.emailPerson("ana@example.com", "ana")
@@ -100,8 +99,8 @@ func TestReplaceAfterSignInAndTheReason(t *testing.T) {
 	}
 }
 
-// M12 and M14: a device the list removes learns "removed"; when the account
-// is deleted, every other phone learns "account_deleted".
+// A device the list removes learns "removed"; when the account is deleted,
+// every other phone learns "account_deleted".
 func TestRemovedAndDeletedReasons(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -131,8 +130,8 @@ func TestRemovedAndDeletedReasons(t *testing.T) {
 	e.want(e.call("POST", "/v1/account/delete", d3.token, map[string]any{}), 200, "")
 }
 
-// N15: a phone another phone signed out ("Sign in again") learns of a later
-// deletion through its old token, and no row keeps the deleted account's id.
+// A phone another phone signed out ("Sign in again") learns of a later deletion
+// through its old token, and no row keeps the deleted account's id.
 func TestDeletionReachesAnEndedPhone(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -183,8 +182,8 @@ func TestDeletionReachesAnEndedPhone(t *testing.T) {
 	}
 }
 
-// M10: "Sign in again" with email finds the account or nothing; it never
-// makes one. The code survives the refusal.
+// "Sign in again" with email finds the account or nothing; it never makes one.
+// The code survives the refusal.
 func TestEmailSignInWithoutCreate(t *testing.T) {
 	e := newEnv(t)
 	e.want(e.call("POST", "/v1/auth/email/start", "", map[string]any{"email": "new@example.com"}), 204, "")

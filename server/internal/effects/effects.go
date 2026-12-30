@@ -1,16 +1,14 @@
-// Package effects collects what a moderation write does that a person can
-// see: the person's decision entry and its app alert, the push and email
-// queued for them, the reporters' quiet "Report reviewed" entries, the
-// reports closed, and the bucket step (a banned/ object written or
-// removed). Each place that makes such an effect reports it here, at the
-// source (modevents, comments, auth, ops), to the Recorder the command's
-// context carries; with none, reporting does nothing. A write and its dry
-// run build their effects from the same reports, so the two cannot drift
+// Package effects collects what a moderation write does that a person can see:
+// decision entries and app alerts, queued pushes and emails, reporters' "Report
+// reviewed" entries, closed reports, and the bucket step. Each place that makes
+// such an effect reports it at the source to the Recorder the command's context
+// carries; with none, reporting does nothing. A write and its dry run build
+// their effects from the same reports, so the two cannot drift
 // (docs/moderation-cli.md, "Dry runs").
 //
-// Every report names the transaction it was made in. Only the reports of
-// one transaction count (Of): a transaction that ran again after a
-// deadlock, or rolled back, leaves nothing behind.
+// Every report names the transaction it was made in. Only the reports of one
+// transaction count (Of), so one that ran again or rolled back leaves nothing
+// behind.
 package effects
 
 import (
@@ -49,11 +47,10 @@ type Recorder struct {
 	// bucket alone (a dry run); an error refuses the write before the
 	// bucket changes.
 	OnBucket func(ctx context.Context, tx any) (skip bool, err error)
-	// Repeat: the command resumes a claim an attempt marked, so a bucket
-	// step of it may be done already. A repair (a missing banned/ object
-	// written, a leftover one removed) is then made again even when the
-	// bucket no longer needs it: it is harmless, and the resume makes, and
-	// reports, the step its claim was confirmed with (RepeatBucket).
+	// Repeat: the command resumes a claim an attempt marked, so its bucket step
+	// may be done already. A repair is then made again even when the bucket no
+	// longer needs it: it is harmless, and the resume makes, and reports, the
+	// step its claim was confirmed with.
 	Repeat bool
 }
 
@@ -97,8 +94,7 @@ func (r *Recorder) add(it item) {
 }
 
 // Person reports a change of the account's decision entry, in tx: entry is
-// EntryNone, EntryQuiet or EntryShown; alert says its toast revision moved
-// to the new revision.
+// EntryNone, EntryQuiet or EntryShown; alert says its toast revision moved.
 func Person(ctx context.Context, tx any, account ids.ID, entry string, alert bool) {
 	if r := from(ctx); r != nil {
 		r.add(item{tx: tx, kind: kPerson, account: account, entry: entry, alert: alert})
@@ -129,8 +125,8 @@ func Closed(ctx context.Context, tx any, n int) {
 }
 
 // Bucket reports a bucket step (BucketPut, BucketDelete) about to be made in
-// tx, before its fence, and marks tx as the write's own (Main). skip: leave
-// the bucket alone (the command is a dry run).
+// tx, before its fence, and marks tx as the write's own (Main). skip: leave the
+// bucket alone (a dry run).
 func Bucket(ctx context.Context, tx any, step string) (skip bool, err error) {
 	r := from(ctx)
 	if r == nil {
@@ -144,8 +140,8 @@ func Bucket(ctx context.Context, tx any, step string) (skip bool, err error) {
 	return r.OnBucket(ctx, tx)
 }
 
-// RepeatBucket reports whether the command resumes a marked claim: its
-// repair steps are made again whatever the bucket holds now.
+// RepeatBucket reports whether the command resumes a marked claim
+// (Recorder.Repeat).
 func RepeatBucket(ctx context.Context) bool {
 	r := from(ctx)
 	return r != nil && r.Repeat

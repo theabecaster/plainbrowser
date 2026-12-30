@@ -320,7 +320,6 @@ func (fs *teamFake) accepted() int {
 	return len(fs.bundles)
 }
 
-// fakeClock is Team's clock.
 type fakeClock struct {
 	mu sync.Mutex
 	t  time.Time

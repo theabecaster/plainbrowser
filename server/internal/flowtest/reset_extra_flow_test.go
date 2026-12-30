@@ -16,10 +16,10 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// Owner always gets one more (owner, 2026-12-10; docs/messages-auth.md
-// §7.8): after 3 Start Freshes in 24 hours, one more is allowed to a phone
-// whose Messages the first Start Fresh of the run ended. Whoever made that
-// first one, and every session that came later, cannot qualify.
+// The owner always gets one more (docs/messages-auth.md §7.8): after 3 Start
+// Freshes in 24 hours, one more is allowed to a phone whose Messages the first
+// Start Fresh of the run ended. Whoever made that first one, and every session
+// that came later, cannot qualify.
 
 // signInLater signs the address in again 20 minutes on, inside the
 // address's 5 codes an hour.
@@ -272,7 +272,7 @@ func TestARequestRacingTheFirstStartFreshStillGetsTheProof(t *testing.T) {
 
 // A replacement retiring a key another account retired earlier still writes
 // this account's row in retired_account_keys, so it counts in this account's
-// run and daily limit (review round 23).
+// run and daily limit.
 func TestAReplacementRetiringAKeyRetiredElsewhereStillCounts(t *testing.T) {
 	e := newDeviceEnv(t)
 	ana, owner := e.emailPerson("ana@example.com", "ana")
@@ -296,8 +296,7 @@ func TestAReplacementRetiringAKeyRetiredElsewhereStillCounts(t *testing.T) {
 }
 
 // A proof row older than auth.BoundLife that SweepEnded has not removed yet
-// is neither reported as a proof by endedAnswer nor accepted by provesRunStart
-// (review round 23).
+// is neither reported as a proof by endedAnswer nor accepted by provesRunStart.
 func TestAProofPastBoundLifeIsIgnoredEvenBeforeSweep(t *testing.T) {
 	e := newDeviceEnv(t)
 	ana, owner := e.emailPerson("ana@example.com", "ana")

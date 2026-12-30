@@ -10,8 +10,7 @@ import (
 )
 
 // A build cut after the bot's last deploy has no help file yet: it gets the
-// closest earlier build's, never a newer one's (2026-12-21: the owner opened
-// a ten-minute-old build and got no answer).
+// closest earlier build's, never a newer one's.
 func TestDirSourceEarlierHelp(t *testing.T) {
 	dir := t.TempDir()
 	writeHelp(t, dir, "help-2612050000.json", 2612050000, nil)

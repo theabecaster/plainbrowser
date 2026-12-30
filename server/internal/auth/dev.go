@@ -15,13 +15,10 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// Dev sign-in (docs/decisions.md, "Messages: dev sign-in"): an account
-// without Apple or a passkey, for the simulator and for tests against the
-// dev server. It exists only when the environment is "dev" AND a secret is
-// configured (PLAIN_DEV_AUTH_SECRET); the route is not registered
-// otherwise, and config refuses the variable in prod. The caller proves the
-// secret; the name picks the account, so the same name signs in to the same
-// account again.
+// Dev sign-in (docs/decisions.md, "Messages: dev sign-in"): an account without
+// Apple or a passkey, for the simulator and for tests. The route exists only
+// when the environment is "dev" AND PLAIN_DEV_AUTH_SECRET is set; config
+// refuses the variable in prod.
 
 var devName = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
 
@@ -35,12 +32,11 @@ type devRequest struct {
 	Name   string `json:"name"`
 }
 
-// HandleDev is POST /v1/auth/dev: {"secret", "name"} -> SignedIn (201 when
-// the account was created). The account's sign-in method is an
-// apple_identities row whose sub is "dev:<name>" with no refresh token, so
-// every later path (sessions, delete, moderation) treats it as an ordinary
-// account. The invite gate and the "accounts created" limits do not apply:
-// the secret is the gate.
+// HandleDev is POST /v1/auth/dev: {"secret", "name"} -> SignedIn (201 when the
+// account was created). The method is an apple_identities row whose sub is
+// "dev:<name>" with no refresh token, so every later path treats it as an
+// ordinary account. The secret is the gate: no invite, no "accounts created"
+// limits.
 func (s *Service) HandleDev(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	if !s.DevAuthEnabled() {
@@ -104,8 +100,8 @@ func (s *Service) devAdoptTx(ctx context.Context, tx pgx.Tx, sub string, now tim
 			return nil, err
 		}
 		// The secret is the proof of the account, as a fresh Apple reauth is: a
-		// reinstalled test device can replace its identity, and a test account can
-		// be deleted, without a second step this route has no way to do.
+		// test device can replace its identity or delete the account without a
+		// second step.
 		raw, err := b64.DecodeString(token)
 		if err != nil {
 			return nil, err
@@ -130,9 +126,8 @@ func (s *Service) devAdoptTx(ctx context.Context, tx pgx.Tx, sub string, now tim
 	}, now)
 }
 
-// devOnly reports whether the account's only sign-in methods are dev
-// sign-ins, on a server that serves the dev route. An account with Apple
-// or a passkey too is not: those still re-authenticate.
+// devOnly reports whether the account's only sign-in methods are dev sign-ins,
+// on a server that serves the dev route.
 func (s *Service) devOnly(ctx context.Context, tx pgx.Tx, account ids.ID) (bool, error) {
 	if !s.DevAuthEnabled() {
 		return false, nil

@@ -632,10 +632,9 @@ func TestOpenAIEmbedderBody(t *testing.T) {
 }
 
 // A whole help's article texts come back as several MB of JSON: the build
-// splits them into batches whose replies fit embedReplyBytes, and each
-// reply is read whole (dev, 2026-12-17: one 600-text batch was cut at 1 MB,
-// "unreadable embeddings"). The local server answers like the provider,
-// pretty printed, with long floats.
+// splits them into batches whose replies fit embedReplyBytes, and each reply is
+// read whole. The local server answers like the provider, pretty printed, with
+// long floats.
 func TestEmbedBatchesFitTheirReply(t *testing.T) {
 	var batches []int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

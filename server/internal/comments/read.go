@@ -21,8 +21,8 @@ type Author struct {
 	Handle    string `json:"handle"`
 }
 
-// Comment is a comment in an answer (§11). A "Deleted comment" has no
-// author and no body.
+// Comment is a comment in an answer. A "Deleted comment" has no author and no
+// body.
 type Comment struct {
 	ID            ids.ID  `json:"id"`
 	Author        *Author `json:"author,omitempty"`
@@ -33,11 +33,10 @@ type Comment struct {
 	LikeCount     int     `json:"like_count"`
 	ReplyCount    int     `json:"reply_count"`
 	State         string  `json:"state"`
-	// Mentions is set, an empty list included, only with the feature on
-	// (mentions.go).
+	// Mentions is set, an empty list included, only with the feature on.
 	Mentions *[]Mention `json:"mentions,omitempty"`
-	// Hidden: the site's owner hid it (site.go). Set only for a build that
-	// asked with site_tools.
+	// Hidden: the site's owner hid it. Set only for a build that asked with
+	// site_tools.
 	Hidden bool `json:"hidden,omitempty"`
 
 	created time.Time // the stored time, for the cursor
@@ -51,12 +50,11 @@ const commentSelect = `SELECT c.id, c.parent_id, c.account_id, a.handle, rt.hand
 	LEFT JOIN accounts a ON a.id = c.account_id
 	LEFT JOIN accounts rt ON rt.id = c.reply_to`
 
-// The visibility rule (§11), one for every read route and the index. A
-// top-level comment is live when its state is visible or deleted, it has
-// not expired by the server's clock ($2) and its author is not banned. A
-// reply is returned only when its own state is visible, its author is not
-// banned and its root is live. The host and global switches are checked
-// once a request, by threadOf.
+// The visibility rule, one for every read route and the index. A top-level
+// comment is live when its state is visible or deleted, it has not expired by
+// the server's clock ($2) and its author is not banned. A reply is returned
+// only when its own state is visible, its author is not banned and its root is
+// live.
 const (
 	liveRoot  = ` c.parent_id IS NULL AND c.state IN ('visible', 'deleted') AND c.expires_at > $2 AND a.banned_at IS NULL `
 	liveReply = ` c.parent_id IS NOT NULL AND c.state = 'visible' AND a.banned_at IS NULL `
@@ -129,9 +127,8 @@ func page(list []*Comment, size int) ([]*Comment, *string) {
 	return list, &next
 }
 
-// readable is the gate of replies, get and one: the host must be a key,
-// and a thread that is off, opted out or globally off answers 403
-// comments_off (read alone names the exact mode).
+// readable is the gate of replies, get and one: the host must be a key, and a
+// thread that is off, opted out or globally off answers 403 comments_off.
 func (s *Service) readable(ctx context.Context, host string, tools bool) (*thread, error) {
 	if !ValidKey(host) {
 		return nil, errBadHost
@@ -149,9 +146,8 @@ func (s *Service) readable(ctx context.Context, host string, tools bool) (*threa
 	return t, nil
 }
 
-// HandleRead is POST /v1/comments/read: a page of a host's top-level
-// comments, newest first, and on the first page the index of older ones.
-// No session.
+// HandleRead is POST /v1/comments/read: a page of a host's top-level comments,
+// newest first, and on the first page the index of older ones. No session.
 func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var req struct {
@@ -208,8 +204,8 @@ func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 		out["next"] = *next
 	}
 	if req.Cursor == nil {
-		// The index (§5): the next 1,000 older live comments that have an
-		// author, as 20-byte records: the author's tag, then the id.
+		// The index: the next 1,000 older live comments that have an author, as
+		// 20-byte records: the author's tag, then the id.
 		index := []byte{}
 		if next != nil {
 			last := list[len(list)-1]
@@ -240,12 +236,11 @@ func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// threadSelect reads, in ONE statement and so from one snapshot, a live
-// root and the readable replies under it. Reading the root's liveness and
-// the replies in two statements would let an owner's hold of the root and
-// restore of a held reply land between them, and return a reply that was
-// never readable. $1 is the host, $2 the clock, $3 the id that names the
-// root: rootOf says how.
+// threadSelect reads a live root and the readable replies under it in ONE
+// statement, from one snapshot. With two, a hold of the root and a restore of a
+// held reply could land between them, and return a reply that was never
+// readable. $1 is the host, $2 the clock, $3 the id that names the root: rootOf
+// says how.
 func threadSelect(sel, rootOf, replies string) string {
 	return `WITH root AS (SELECT c.id FROM comments c LEFT JOIN accounts a ON a.id = c.account_id
 			WHERE c.host = $1 AND` + liveRoot + `AND c.id = ` + rootOf + `)
@@ -283,8 +278,8 @@ func (s *Service) HandleReplies(w http.ResponseWriter, r *http.Request) error {
 	if t.Claim == nil {
 		list, err = collect(s.Pool.Query(ctx, threadSelect(commentSelect, `$3`, later)+` LIMIT $6`, args...))
 	} else {
-		// Hidden replies stay out, except inside a comment that is itself
-		// hidden: opened from the hidden list, it shows its whole sub-thread.
+		// A hidden comment, opened from the hidden list, shows its whole
+		// sub-thread.
 		list, err = collectSite(s.Pool.Query(ctx, threadSelect(siteSelect(7), `$3`,
 			later+` AND (NOT `+hiddenBy(7)+` OR EXISTS (SELECT 1 FROM site_claim_hides r WHERE r.comment_id = $3 AND r.claim_id = $7))`)+` LIMIT $6`,
 			append(args, *t.Claim)...))
@@ -307,9 +302,9 @@ func (s *Service) HandleReplies(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// HandleGet is POST /v1/comments/get: the friends lookup (§5). Exactly 8
-// distinct ids, so the request's shape says nothing; the answer is the
-// live top-level comments of the host among them. No session.
+// HandleGet is POST /v1/comments/get, the friends lookup. Exactly 8 distinct
+// ids, so the request's shape says nothing; the answer is the live top-level
+// comments of the host among them. No session.
 func (s *Service) HandleGet(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var req struct {
@@ -349,9 +344,8 @@ func (s *Service) HandleGet(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// HandleOne is POST /v1/comments/one: one comment by id (a comment card
-// opened from Messages), with its parent for a reply. A comment that is
-// gone, hidden or a "Deleted comment" is 404. No session.
+// HandleOne is POST /v1/comments/one: one comment by id, with its parent for a
+// reply. One that is gone, hidden or a "Deleted comment" is 404. No session.
 func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var req struct {
@@ -366,8 +360,7 @@ func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// The comment's root when live, and the comment itself when it is a
-	// readable reply under it: one statement, one snapshot.
+	// One statement, one snapshot (threadSelect).
 	const rootOf = `(SELECT coalesce(t.parent_id, t.id) FROM comments t WHERE t.id = $3 AND t.host = $1)`
 	var list []*Comment
 	if t.Claim == nil {

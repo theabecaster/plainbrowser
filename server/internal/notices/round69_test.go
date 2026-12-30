@@ -6,12 +6,10 @@ import (
 	"time"
 )
 
-// The fixes after code reviews 69 and 70: each test failed before its fix.
-
-// Review 69-1: an app that read a decision while it was not its target's
-// (no toast then) and never acknowledged it learns of its toast once the
-// backfill takes the decision as it stands: that is a new revision, which
-// the app takes over the facts it kept of the old one.
+// An app that read a decision while it was not its target's (no toast then) and
+// never acknowledged it learns of its toast once the backfill takes the
+// decision as it stands: that is a new revision, which the app takes over the
+// facts it kept of the old one.
 func TestAReadWhileMovedThenAdoptedIsANewRevision(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -30,9 +28,8 @@ func TestAReadWhileMovedThenAdoptedIsANewRevision(t *testing.T) {
 	}
 }
 
-// Review 69-2: a push still waiting when the backfill takes its decision
-// as it stands goes with the new revision; it is neither dropped as stale
-// nor sent twice.
+// A push still waiting when the backfill takes its decision as it stands goes
+// with the new revision; it is neither dropped as stale nor sent twice.
 func TestAWaitingPushGoesOnWithTheAdoptedRevision(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -63,8 +60,8 @@ func TestAWaitingPushGoesOnWithTheAdoptedRevision(t *testing.T) {
 	}
 }
 
-// Review 69-3: nothing kept for good names a comment. After retention, the
-// only row about comments' revisions is the floor.
+// Nothing kept for good names a comment. After retention, the only row about
+// comments' revisions is the floor.
 func TestNoRowNamesADeletedComment(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -75,7 +72,7 @@ func TestNoRowNamesADeletedComment(t *testing.T) {
 	e.clock.Advance(366 * day)
 	e.runJob("expire_mod_events")
 	// The revision floor (mod_floor) is one number and names nothing; the
-	// comment's change count and stamp went with it (reviews 69, 86).
+	// comment's change count and stamp went with it.
 	if n := e.count(`SELECT count(*) FROM (SELECT target FROM target_changes UNION ALL SELECT target FROM target_stamps) t WHERE target = 'c:' || $1::text`, c); n != 0 {
 		t.Fatal("the comment's change count outlived it")
 	}
@@ -84,9 +81,8 @@ func TestNoRowNamesADeletedComment(t *testing.T) {
 	}
 }
 
-// Review 70-2: a switch a command does not use is refused before anything
-// changes, with nothing printed: no silent unban, no silent or mistaken
-// appeal answer.
+// A switch a command does not use is refused before anything changes, with
+// nothing printed: no silent unban, no silent or mistaken appeal answer.
 func TestUnusedSwitchesAreRefused(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")

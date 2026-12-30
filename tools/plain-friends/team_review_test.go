@@ -1,7 +1,5 @@
 package main
 
-// Tests for review round 1 (Codex, part D): each names its finding.
-
 import (
 	"errors"
 	"strings"

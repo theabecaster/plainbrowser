@@ -25,10 +25,9 @@ import (
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
-// Email sign-in (docs/messages-auth.md §4A; owner, 2026-12-05): a 6-digit
-// code sent to an address signs in, or makes the account when the address
-// has none. No password. The address is stored normalized, only to sign
-// in; the code only as a keyed hash.
+// Email sign-in (docs/messages-auth.md §4A): a 6-digit code sent to an address
+// signs in, or makes the account when the address has none. The address is
+// stored normalized, only to sign in; the code only as a keyed hash.
 
 const (
 	emailCodeLife     = 10 * time.Minute
@@ -37,25 +36,21 @@ const (
 	emailMaxLen       = 254
 )
 
-// The email limits (M21). Each per-address rule is kept per purpose, so
-// sign-ins someone else starts for an address never use up, replace or
-// lock out its Delete Account code. A send is counted only when a code is
-// really sent: a start refused by the 30-second wait counts nothing.
+// The email limits. Each per-address rule is kept per purpose, so sign-ins a
+// stranger starts for an address never use up, replace or lock out its Delete
+// Account code.
 //
-// Every send's allowances are reserved atomically before the code goes out
-// and given back when it does not (review N18): a source has 5 sends an
-// hour and 10 a day, so no one source can use up the service's budget, and
-// the last emailRecheckReserve sends of the day are kept for re-checks
-// (reauth for Delete Account, and a sign-in to an address that already has
-// an account: "Sign in again", a new phone).
+// Every send's allowances are reserved atomically before the code goes out and
+// given back when it does not. A source has 5 sends an hour and 10 a day, so no
+// one source can use up the service's budget.
 var (
 	limEmailStartAddr = ratelimit.Rule{Bucket: "email_start_addr", Limit: 5, Window: time.Hour}
 	limEmailDayAddr   = ratelimit.Rule{Bucket: "email_day_addr", Limit: 10, Window: 24 * time.Hour}
 	limEmailStartTo   = ratelimit.Rule{Bucket: "email_start_to", Limit: 5, Window: time.Hour}
 	limEmailDayTo     = ratelimit.Rule{Bucket: "email_day_to", Limit: 10, Window: 24 * time.Hour}
-	// Wrong codes, per address, purpose and source: a stranger's guesses
-	// never lock the owner out. Guessing stays bounded by the 5 tries of
-	// each code and the sends above (at most 50 tries a day in 10^6).
+	// Wrong codes, per address, purpose and source: a stranger's guesses never
+	// lock the owner out. Guessing stays bounded by the 5 tries of each code
+	// and the sends above (at most 50 tries a day in 10^6).
 	limEmailFailTo = ratelimit.Rule{Bucket: "email_fail_to", Limit: 15, Window: time.Hour}
 
 	errEmailInvalid     = httpx.E(http.StatusBadRequest, "email_invalid", "email_invalid")
@@ -66,8 +61,8 @@ var (
 	errEmailSendFailed  = httpx.E(http.StatusBadGateway, "email_send_failed", "email_send_failed")
 )
 
-// devEmailCodes holds the last code sent to each address, for POST
-// /v1/dev/email-code. Filled only while the dev route is enabled.
+// devEmailCodes holds the last code sent to each address. Filled only while the
+// dev route is enabled.
 type devEmailCodes struct {
 	mu    sync.Mutex
 	codes map[string]string
@@ -89,10 +84,9 @@ func (d *devEmailCodes) get(email string) (string, bool) {
 	return c, ok
 }
 
-// NormalizeEmail trims and lowercases an address and checks its shape:
-// one '@', a local part, a domain with a dot and no empty label, no
-// spaces or control characters, at most 254 bytes. It does not rewrite
-// provider-specific forms (dots, +tags): the address is what was typed.
+// NormalizeEmail trims and lowercases an address and checks its shape, at most
+// 254 bytes. It does not rewrite provider-specific forms (dots, +tags): the
+// address is what was typed.
 func NormalizeEmail(raw string) (string, bool) {
 	e := strings.ToLower(strings.TrimSpace(raw))
 	if len(e) == 0 || len(e) > emailMaxLen || !utf8.ValidString(e) {
@@ -130,13 +124,14 @@ func (s *Service) emailLimitKey(purpose, email string) []byte {
 	return s.emailKey(purpose + "\x00" + email)
 }
 
-// emailRecheckReserve is how many of the day's sends only re-checks may
-// use (review N18), at most half the budget.
+// emailRecheckReserve is how many of the day's sends, at most half the budget,
+// only re-checks may use: a reauth, or a sign-in to an address that has an
+// account.
 const emailRecheckReserve = 20
 
-// emailSendBudget is the whole service's daily send limit (M21). recheck
-// false is the part a new address may use: the budget less the re-check
-// reserve. Both are one counter.
+// emailSendBudget is the whole service's daily send limit. recheck false is the
+// part a new address may use: the budget less the reserve. Both are one
+// counter.
 func (s *Service) emailSendBudget(recheck bool) ratelimit.Rule {
 	n := s.Cfg.MailDailyBudget
 	if n <= 0 {
@@ -148,9 +143,8 @@ func (s *Service) emailSendBudget(recheck bool) ratelimit.Rule {
 	return ratelimit.Rule{Bucket: "email_send_all", Limit: n, Window: 24 * time.Hour}
 }
 
-// EmailBudgetCheck reports "email_budget" once today's sign-in emails pass
-// 80 % of the part new addresses may use, so the owner hears before email
-// sign-up stops (the re-check reserve still serves).
+// EmailBudgetCheck reports "email_budget" once today's sign-in emails pass 80 %
+// of the part new addresses may use.
 func (s *Service) EmailBudgetCheck() func(ctx context.Context) []string {
 	return func(ctx context.Context) []string {
 		rule := s.emailSendBudget(false)
@@ -171,11 +165,9 @@ func (s *Service) emailCodeHash(email, code string) []byte {
 	return m.Sum(nil)
 }
 
-// CanonicalEmail is the mailbox an address reaches, for bans only (the
-// sign-in identity stays as typed): the local part loses a "+tag" on every
-// domain, and Gmail's also loses its dots, with googlemail.com as
-// gmail.com. A ban of one form so covers the others (M21's minor: "+tag"
-// got around an email ban).
+// CanonicalEmail is the mailbox an address reaches, for bans only, so a ban of
+// one form covers the others: the local part loses a "+tag" on every domain,
+// and Gmail's its dots, with googlemail.com as gmail.com.
 func CanonicalEmail(email string) string {
 	at := strings.LastIndexByte(email, '@')
 	if at <= 0 {
@@ -197,8 +189,8 @@ func CanonicalEmail(email string) string {
 	return local + "@" + domain
 }
 
-// emailTags are the tombstone tags of an address: its own and, when it
-// differs, its canonical form's.
+// emailTags are the tombstone tags of an address: its own and, when it differs,
+// its canonical form's.
 func (s *Service) emailTags(email string) [][]byte {
 	tags := [][]byte{s.emailTag(email)}
 	if c := CanonicalEmail(email); c != email {
@@ -248,9 +240,9 @@ type emailStartRequest struct {
 	Purpose string `json:"purpose"`
 }
 
-// HandleEmailStart is POST /v1/auth/email/start {"email"} (sign_in, no
-// session) or {"purpose": "reauth"} with the session's bearer: it sends a
-// new code and answers 204. A new code replaces the address's last one.
+// HandleEmailStart is POST /v1/auth/email/start {"email"} (sign_in, no session)
+// or {"purpose": "reauth"} with the session's bearer: it sends a new code,
+// which replaces the last one, and answers 204.
 func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var req emailStartRequest
@@ -274,8 +266,6 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 		if email, ok = NormalizeEmail(req.Email); !ok {
 			return errEmailInvalid
 		}
-		// A sign-in to an address with an account is a re-check: "Sign in
-		// again", or the account on a new phone.
 		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM email_identities WHERE email = $1)`, email).Scan(&recheck); err != nil {
 			return err
 		}
@@ -296,17 +286,16 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	default:
 		return errBadRequest
 	}
-	// The Plain Team account's address (PLAIN_TEAM_ACCOUNT): only the bot's
-	// own sign-in (POST /v1/auth/team) reaches that account, never a code.
-	// It is answered as an address nobody reads: the same limits are taken,
-	// a random code is stored and never sent, and the answer is the same 204,
-	// so nothing tells it apart from outside (team.go).
+	// The Plain Team account is reached only by the bot's own sign-in, never by
+	// a code. Its address is answered like any other: the same limits, a random
+	// code stored and never sent, the same 204, so nothing tells it apart from
+	// outside.
 	teamAddr, err := s.teamAddress(ctx, s.Pool, email)
 	if err != nil {
 		return err
 	}
-	// A review address (review.go) never gets an email or a random code,
-	// and answers like any address when its account is not a review one.
+	// A review address (review.go) never gets an email or a random code, and
+	// answers like any address when its account is not a review one.
 	review, isReview := s.reviewSignIn(email)
 	isReview = isReview && !teamAddr
 	if isReview {
@@ -321,9 +310,9 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 		}
 	}
 	// Every allowance is reserved in one statement each, in order: the
-	// source's hour and day, the account's re-checks, the address's hour
-	// and day, then the service's day (not for a review address: nothing
-	// is sent). A refusal gives back what was taken.
+	// source's, the account's re-checks, the address's, then the service's day
+	// (not for a review address: nothing is sent). A refusal gives back what
+	// was taken.
 	toKey := s.emailLimitKey(purpose, email)
 	type held struct {
 		rule ratelimit.Rule
@@ -357,9 +346,9 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 		}
 		taken = append(taken, h)
 	}
-	// One code a resend interval, held in one statement: two starts at once cannot both
-	// replace the code. A used code's row keeps its send time until the sweep. Each
-	// purpose has its own row, so a sign-in never replaces a Delete Account code.
+	// One code a resend interval, held in one statement: two starts at once
+	// cannot both replace the code. A used code's row keeps its send time until
+	// the sweep.
 	code := newEmailCode()
 	if isReview {
 		code = review.Code
@@ -400,8 +389,8 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	defer cancel()
 	if err := s.mailer().Send(sendCtx, EmailCodeMessage(email, code, s.Cfg.MailDomain)); err != nil {
 		s.Log.Error("email code not sent", "err", err)
-		// The code cannot arrive: it goes, so a resend is not held back. Every
-		// allowance stays counted: the provider may have counted the send, and
+		// The code cannot arrive, so it goes and a resend is not held back. The
+		// allowances stay counted: the provider may have counted the send, and
 		// a source retrying through an outage must still stop at its limits.
 		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `DELETE FROM email_purpose_codes WHERE email = $1 AND purpose = $2 AND created_at = $3`, email, purpose, now)
 		if errors.Is(err, mail.ErrUnavailable) {
@@ -413,14 +402,11 @@ func (s *Service) HandleEmailStart(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-// EmailCodeMessage is the sign-in email (auth §4A), dressed as Plain: the
-// paper ground and ink of the app (DesignSystem Palette.background and
-// Palette.ink, light and dark), Plain's mark from the web host, the code in
-// the serif face, large and spaced. The code leads the subject and the
-// first line, so iOS offers it above the keyboard; the text part ends with
-// the domain-bound line ("@plainbrowser.com #123456"), the format iOS reads
-// to offer a code only on that domain. domain empty leaves the line and the
-// mark out.
+// EmailCodeMessage is the sign-in email (auth §4A). The code leads the subject
+// and the first line, so iOS offers it above the keyboard; the text part ends
+// with the domain-bound line ("@plainbrowser.com #123456"), which iOS reads to
+// offer a code only on that domain. An empty domain leaves out the line and the
+// mark.
 func EmailCodeMessage(to, code, domain string) mail.Message {
 	text := "Your Plain code is " + code + "\n\n" +
 		"It expires in 10 minutes.\n\n" +
@@ -433,11 +419,9 @@ func EmailCodeMessage(to, code, domain string) mail.Message {
 }
 
 // emailCodeHTML is table-based and inline-styled for Apple Mail, Gmail and
-// Outlook; the <style> block only adds dark mode where the client reads it.
-// The serif is Apple's New York (ui-serif), Georgia elsewhere; the code's
-// fallbacks skip Georgia (old-style figures) for faces with lining digits.
-// Colors: paper #FFF6E6 and ink #0A2133 by day, the reverse by night; the
-// supporting ink is the ink at 72% (#4E5D68) and 76% (#C6C3BC).
+// Outlook; the <style> block only adds dark mode where the client reads it. The
+// code's fallback fonts skip Georgia, whose digits are old-style. The colors
+// are the app's paper and ink.
 func emailCodeHTML(code, domain string) string {
 	mark := ""
 	if domain != "" {
@@ -468,16 +452,14 @@ type emailFinishRequest struct {
 	Email   string `json:"email"`
 	Code    string `json:"code"`
 	Purpose string `json:"purpose"`
-	// AllowCreate false: a sign-in that must find an existing account
-	// ("Sign in again", review M10) answers no_account instead of making
-	// one. Absent means true.
+	// AllowCreate false: a sign-in that must find an existing account answers
+	// no_account instead of making one. Absent means true.
 	AllowCreate *bool `json:"allow_create"`
 }
 
-// HandleEmailFinish is POST /v1/auth/email/finish {"email", "code"}:
-// SignedIn, 201 when the account was created. With {"purpose": "reauth",
-// "code"} and the session's bearer it marks the session re-authenticated
-// and answers 204.
+// HandleEmailFinish is POST /v1/auth/email/finish {"email", "code"}: SignedIn,
+// 201 when the account was created. With {"purpose": "reauth", "code"} and the
+// session's bearer it marks the session re-authenticated and answers 204.
 func (s *Service) HandleEmailFinish(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var req emailFinishRequest
@@ -550,8 +532,8 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 	if err != nil {
 		return nil, err
 	}
-	// A review address also has one day's budget of wrong codes, whoever
-	// sends them (review.go).
+	// A review address also has one day's budget of wrong codes, whoever sends
+	// them.
 	review, isReview := s.reviewSignIn(email)
 	isReview = isReview && !teamAddr
 	if isReview {
@@ -581,9 +563,8 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 				(sess != nil && (session == nil || *session != sess.ID)) {
 				return errEmailCodeExpired
 			}
-			// A review address's day budget is checked again under the code
-			// row's lock and counted in the same transaction, so finishes at
-			// once cannot all pass the check made before it.
+			// Checked again under the code row's lock and counted in the same
+			// transaction, so finishes at once cannot all pass the check above.
 			if isReview {
 				if err := ratelimit.Check(ctx, tx, now, limReviewFail, s.reviewFailKey(email)); err != nil {
 					reviewLocked = true
@@ -601,9 +582,8 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 				_, err := tx.Exec(ctx, `UPDATE email_purpose_codes SET attempts = attempts + 1 WHERE email = $1 AND purpose = $2`, email, wantPurpose)
 				return err
 			}
-			// The Plain Team account never signs in with a code: a right one
-			// (stored before this rule, or guessed) is answered as an expired
-			// code, as for an account that is not a review one.
+			// The Plain Team account never signs in with a code: a right one is
+			// answered as an expired code.
 			if teamAddr {
 				return errEmailCodeExpired
 			}
@@ -648,9 +628,9 @@ func (s *Service) emailFinish(ctx context.Context, r *http.Request, req *emailFi
 			out, err = s.emailAdoptTx(ctx, tx, email, s.addrKey(r), allowCreate, now)
 			return err
 		})
-		// Two first sign-ins racing past the code row cannot happen (the
-		// row is locked and deleted), but an address another account
-		// claimed meanwhile can: once more, as a sign-in.
+		// The code row is locked and deleted, so two first sign-ins cannot race
+		// past it, but another account may have claimed the address meanwhile:
+		// once more, as a sign-in.
 		if err != nil && attempt == 0 && db.IsUnique(err, "email_identities_email_key") {
 			continue
 		}
@@ -714,9 +694,9 @@ func (s *Service) emailAdoptTx(ctx context.Context, tx pgx.Tx, email string, add
 	}, now)
 }
 
-// HandleDevEmailCode is POST /v1/dev/email-code {"secret", "email"}: the
-// last code sent to the address, for tests and the simulator on the dev
-// server. Served only with the dev route; a wrong secret is 404.
+// HandleDevEmailCode is POST /v1/dev/email-code {"secret", "email"}: the last
+// code sent to the address. Served only with the dev route; a wrong secret is
+// 404.
 func (s *Service) HandleDevEmailCode(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	if !s.DevAuthEnabled() {

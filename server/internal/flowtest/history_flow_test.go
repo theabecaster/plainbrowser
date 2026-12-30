@@ -50,9 +50,9 @@ func (e *env) histPage(token string, after int64, limit int) (ids []string, head
 	return ids, r.Body["head"].(float64), r.Body["floor"].(float64)
 }
 
-// Wire §4C: the history log. Records are numbered per account, kept once per id, paged, cut
-// oldest-first at the account's cap, forgotten for good, and seen only by the account's own
-// bound devices. A write tells the account's other streams.
+// Wire §4C: records are numbered per account, kept once per id, paged, cut
+// oldest-first at the account's cap, forgotten for good, and seen only by the
+// account's own bound devices. A write tells the account's other streams.
 func TestHistoryLog(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -98,7 +98,6 @@ func TestHistoryLog(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM history_records WHERE record_id = $1 AND blob = $2`, two.id, two.blob); n != 1 {
 		t.Fatalf("first copy replaced")
 	}
-	// Paging.
 	got, _, _ = e.histPage(a2.token, 1, 1)
 	if len(got) != 1 || got[0] != b(two.id) {
 		t.Fatalf("page: %v", got)
@@ -142,7 +141,7 @@ func TestHistoryLog(t *testing.T) {
 	}
 	e.want(e.call("GET", "/v1/history/records?limit=501", a1.token, nil), 400, "malformed")
 
-	// The caps charge each record its blob plus 256 bytes for its row (review round 2): the
+	// The caps charge each record its blob plus 256 bytes for its row: the
 	// stored bytes and the server's running total say the same.
 	e.spaceAgrees(ana.account, 300+45+2*256)
 
@@ -162,8 +161,7 @@ func TestHistoryLog(t *testing.T) {
 	// The whole server's cap: 507 history_full, nothing stored.
 	e.app.Devs.History = devices.HistoryCaps{Total: 1}
 	e.want(e.call("POST", "/v1/history/records", a1.token, histBody(histRec{recordID(), historyBlob(45, 9)})), 507, "history_full")
-	// At the cap, records already stored cost nothing: a retry is taken (it was 507 before the
-	// caps counted after removing duplicates).
+	// At the cap, records already stored cost nothing: a retry is taken.
 	r = e.want(e.call("POST", "/v1/history/records", a2.token, histBody(big...)), 200, "")
 	if r.Body["stored"] != float64(0) {
 		t.Fatalf("retry at the cap: %v", r.Body)
@@ -239,10 +237,10 @@ func TestAccountSettings(t *testing.T) {
 	e.want(e.call("GET", "/v1/account/settings", btok, nil), 403, "device_required")
 }
 
-// Forgotten ids are capped per account: a stream of made-up ids cannot grow the server for free.
-// The cap is never a dead end (migration 0027): at it, ids forgotten more than 90 days ago make
-// room, and with none that old the records still go, answered 204, and only the new ids are not
-// remembered (so a late copy could be stored again; the app forgets it again when it sees it).
+// Forgotten ids are capped per account: a stream of made-up ids cannot grow the
+// server for free. At the cap, ids forgotten more than 90 days ago make room,
+// and with none that old the records still go, answered 204, and only the new
+// ids are not remembered (the app forgets a late copy again when it sees it).
 func TestHistoryForgetCap(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -295,10 +293,11 @@ func TestHistoryForgetCap(t *testing.T) {
 	}
 }
 
-// N17: history reads have a daily byte budget per account and one for the whole service. Past
-// either, a read answers 429 quota with the wait until the UTC day ends (the app keeps its
-// cursor and reads on later); other accounts read on; the next day reads again. /readyz shows
-// history_reads at 80 % of the service's budget and history_space at 90 % of the stored cap.
+// History reads have a daily byte budget per account and one for the whole
+// service. Past either, a read answers 429 quota with the wait until the UTC
+// day ends; other accounts read on; the next day reads again. /readyz shows
+// history_reads at 80 % of the service's budget and history_space at 90 % of
+// the stored cap.
 func TestHistoryReadBudget(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -393,9 +392,9 @@ func TestHistoryReadBudget(t *testing.T) {
 	}
 }
 
-// Regression: a single POST /v1/history/records batch mixing already-stored,
-// forgotten, in-batch duplicate, and fresh record IDs keeps first-occurrence
-// order, assigns contiguous positions without gaps, and matches byte accounting.
+// One batch mixing already-stored, forgotten, in-batch duplicate and fresh
+// record ids keeps first-occurrence order, assigns contiguous positions without
+// gaps, and matches byte accounting.
 func TestHistoryBatchDuplicateAndForgotten(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()

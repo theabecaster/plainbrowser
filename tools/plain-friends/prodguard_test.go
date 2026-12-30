@@ -11,9 +11,9 @@ import (
 )
 
 // No test may talk to Plain's production server: every HTTP request in this
-// package's tests goes through prodGuard, which refuses a production host,
-// and the run fails if any test tried (2026-12-11: a test started a bot on
-// the default server URL). Every client here uses http.DefaultTransport.
+// package's tests goes through prodGuard, which refuses a production host, and
+// the run fails if any test tried. Every client here uses
+// http.DefaultTransport.
 
 var errProduction = errors.New("a test tried to reach Plain's production server")
 

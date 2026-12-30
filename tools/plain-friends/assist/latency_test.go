@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Status reports the day's answer calls' p50 and p95 (provider latency
-// spikes, 2026-12-17); embedding calls and calls with no time don't count.
+// Status reports the day's answer calls' p50 and p95; embedding calls and calls
+// with no time don't count.
 func TestStatusReportsTheDaysCallLatency(t *testing.T) {
 	c := newClock()
 	s := newService(t, &fakeAnswerer{}, c, nil)

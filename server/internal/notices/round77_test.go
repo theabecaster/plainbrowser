@@ -10,14 +10,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// The fixes after code reviews 77 and 78: each test failed before its fix.
-
-// Review 77-1: the previous build's log row of a comment's removal waits
-// for the comment's lock, which a backfill holds from its read of the log to
-// its decision (comments.BackfillDecisions, FOR UPDATE). So the row's count
-// lands before the read or after the decision, never between: a decision
-// made from the earlier row is then not its target's, and the next backfill
-// decides again.
+// The previous build's log row of a comment's removal waits for the comment's
+// lock, which a backfill holds from its read of the log to its decision
+// (comments.BackfillDecisions, FOR UPDATE). So the row's count lands before the
+// read or after the decision, never between: a decision made from the earlier
+// row is then not its target's, and the next backfill decides again.
 func TestAPreviousBuildsLogRowWaitsForTheCommentsLock(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -45,9 +42,9 @@ func TestAPreviousBuildsLogRowWaitsForTheCommentsLock(t *testing.T) {
 	if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
 		t.Fatalf("the previous build's log row did not wait for the comment's lock: %v", err)
 	}
-	// Once the backfill's lock is gone, the row goes in. It leaves the
-	// count: the decision in force is the operator's, which a late row never
-	// replaces (review 84, round84_test.go).
+	// Once the backfill's lock is gone, the row goes in. It leaves the count:
+	// the decision in force is the operator's, which a late row never replaces
+	// (round84_test.go).
 	if err := backfill.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -62,9 +59,8 @@ func TestAPreviousBuildsLogRowWaitsForTheCommentsLock(t *testing.T) {
 	}
 }
 
-// Review 78-1: an acknowledgment that waits for a decision's lock (a send
-// holds it) past its session's end is refused when it gets the lock, and
-// records nothing.
+// An acknowledgment that waits for a decision's lock (a send holds it) past its
+// session's end is refused when it gets the lock, and records nothing.
 func TestAnAcknowledgmentWhoseSessionEndsWhileItWaitsRecordsNothing(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -101,8 +97,8 @@ func TestAnAcknowledgmentWhoseSessionEndsWhileItWaitsRecordsNothing(t *testing.T
 	}
 }
 
-// Review 80-1: a cursor whose times are outside the database's range is a
-// bad request (400), never a server failure.
+// A cursor whose times are outside the database's range is a bad request, never
+// a server failure.
 func TestACursorOutOfRangeIsABadRequest(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

@@ -11,8 +11,8 @@ import (
 	"plainbrowser.com/server/internal/web"
 )
 
-// routes builds the API mux. Every pattern names its method, so the log's
-// route is the template and never the raw path.
+// routes builds the API mux. Every pattern names its method, so the log's route
+// is the template and never the raw path.
 func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", httpx.NotFound)
@@ -46,7 +46,7 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/account/delete", au.HandleDelete)
 	app("GET /v1/account/profile", au.HandleProfileGet)
 	app("PUT /v1/account/profile", au.HandleProfilePut)
-	// Moderation notices (docs/messages-api.md "Moderation notices"): a banned session reaches them.
+	// Moderation notices: a banned session reaches them.
 	nt := a.Notes
 	app("GET /v1/account/notices", nt.HandleList)
 	app("POST /v1/account/notices/seen", nt.HandleSeen)
@@ -66,7 +66,6 @@ func (a *App) routes() http.Handler {
 	dv := a.Devs
 	app("POST /v1/account/identity", dv.HandleIdentity)
 	app("POST /v1/account/identity/replace", dv.HandleReplace)
-	// Use Another Device (docs/research/key-recovery-design.md §4.5).
 	app("GET /v1/account/joins/status", dv.HandleJoinStatus)
 	app("GET /v1/account/joins/live", dv.HandleJoinLive)
 	app("GET /v1/account/joins/mine/blob", dv.HandleJoinBlob)
@@ -122,9 +121,8 @@ func (a *App) routes() http.Handler {
 	app("DELETE /v1/nearby/{id}", nb.HandleEnd)
 	app("POST /v1/nearby/resolve", nb.HandleResolve)
 	app("POST /v1/nearby/around", nb.HandleAround)
-	// Site Comments (site-comments §11). The four read routes take no
-	// session and never look at Authorization; the host is in the body, so
-	// no log or edge log of paths ever holds it.
+	// Site Comments. The four read routes take no session and never look at
+	// Authorization; the host is in the body, so no log of paths ever holds it.
 	cm := a.Cmts
 	app("POST /v1/comments/read", cm.HandleRead)
 	app("POST /v1/comments/replies", cm.HandleReplies)
@@ -138,15 +136,15 @@ func (a *App) routes() http.Handler {
 	app("GET /v1/comments/{id}/mine", cm.HandleMine)
 	app("GET /v1/comments/mentions", cm.HandleNames)
 	app("GET /v1/comments/liked", cm.HandleLiked)
-	// The site owner's tools (site-claim-design §5.3): the hidden list is
-	// everyone's, the rest the holder's.
+	// The site owner's tools: the hidden list is everyone's, the rest the
+	// holder's.
 	app("POST /v1/comments/hidden", cm.HandleHidden)
 	app("PUT /v1/comments/{id}/hide", cm.HandleHide)
 	app("DELETE /v1/comments/{id}/hide", cm.HandleUnhide)
 	app("PUT /v1/comments/{id}/pin", cm.HandlePin)
 	app("DELETE /v1/comments/{id}/pin", cm.HandleUnpin)
 	app("POST /v1/comments/{id}/report", cm.HandleReport)
-	// Site claims (site-claim-design §5.3). Hosts travel in bodies, never in paths.
+	// Site claims. Hosts travel in bodies, never in paths.
 	sc := a.Claims
 	app("POST /v1/sites/claims", sc.HandleStart)
 	app("GET /v1/sites/claims", sc.HandleList)
@@ -163,10 +161,9 @@ func (a *App) routes() http.Handler {
 	return a.byHost(mux, a.Web)
 }
 
-// byHost routes by exact Host (share-plain §4.1): the API host serves /v1
-// and no web route, the web host only the web routes, and any other Host
-// gets 421 with an empty body. With routing off (local runs) /v1 goes to
-// the API and everything else to the web routes.
+// byHost routes by exact Host: the API host serves /v1 only, the web host only
+// the web routes, and any other Host gets 421 with an empty body. With routing
+// off (local runs) /v1 goes to the API and everything else to the web routes.
 func (a *App) byHost(api, site http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.cfg.HostRouting {

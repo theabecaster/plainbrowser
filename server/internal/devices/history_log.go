@@ -15,10 +15,10 @@ import (
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
-// The account's history log and settings record (wire §4B, §4C; protocol §9B, §9C; not the expire_history job, history.go;
-// docs/messages-account-data.md). Both are sealed on the phone; the server checks sizes and the
-// version byte, numbers the log, keeps one copy of each record id, and orders the settings by
-// revision.
+// The account's history log and settings record (wire §4B, §4C;
+// docs/messages-account-data.md). Both are sealed on the phone; the server
+// checks sizes and the version byte, numbers the log, keeps one copy of each
+// record id, and orders the settings by revision.
 const (
 	historyBlobMin     = 1 + 16 + 12 + 16 // version, key_id, nonce, tag
 	historyBlobMax     = 32829            // the largest bucket (32,768) + 45
@@ -31,13 +31,13 @@ const (
 	historyAccountCap  = 64 << 20
 	historyTotalCap    = 8 << 30
 	historyForgetCap   = 200_000
-	// historyForgetKeep is how long a forgotten id is surely remembered: past the queue's 30-day
-	// row life and the app's 35-day snapshot re-upload window, with margin. Older ones go first
-	// when an account reaches historyForgetCap (migration 0027).
+	// historyForgetKeep is how long a forgotten id is surely remembered: past
+	// the queue's 30-day row life and the app's 35-day snapshot re-upload
+	// window. Older ones go first when an account reaches historyForgetCap.
 	historyForgetKeep = 90 * 24 * time.Hour
-	// historyRowOverhead is what a record costs on disk beside its blob: the heap tuple and its
-	// header, the account id, pos and record id, and its entries in the two indexes. The caps
-	// count it, so they hold real space (migration 0020 charges stored rows the same).
+	// historyRowOverhead is what a record costs on disk beside its blob (tuple,
+	// ids and index entries), so the caps hold real space. Migration 0020
+	// charges stored rows the same.
 	historyRowOverhead = 256
 	// The daily read budgets' defaults (N17); config.Load sets the real ones, with reasons.
 	historyReadAccount = 256 << 20
@@ -61,14 +61,13 @@ var (
 	errHistoryFull = httpx.E(http.StatusInsufficientStorage, "history_full", "the server's history space is full")
 )
 
-// HistoryCaps are the size caps of the log and the daily read budgets; zero values take the
-// defaults (tests lower them).
+// HistoryCaps are the size caps of the log and the daily read budgets; zero
+// values take the defaults.
 type HistoryCaps struct {
 	Account int64
 	Total   int64
-	// ReadAccount and ReadTotal are the history bytes one account, and the whole service, may
-	// download in a UTC day (N17): config's PLAIN_HISTORY_READ_ACCOUNT_BYTES and
-	// PLAIN_HISTORY_READ_TOTAL_BYTES.
+	// ReadAccount and ReadTotal are the history bytes one account, and the
+	// whole service, may download in a UTC day.
 	ReadAccount int64
 	ReadTotal   int64
 }
@@ -87,7 +86,6 @@ func (s *Service) historyReadBudgets() (account, total int64) {
 // historyDay is the UTC day holding now, the read budgets' window.
 func historyDay(now time.Time) time.Time { return now.UTC().Truncate(24 * time.Hour) }
 
-// historyReadUsed returns the KiB of history the account, and the whole service, read today.
 func (s *Service) historyReadUsed(ctx context.Context, q db.Querier, account ids.ID, now time.Time) (mine, all int64, err error) {
 	err = q.QueryRow(ctx, `SELECT
 			coalesce((SELECT n FROM rate_counters WHERE account_id = $1 AND kind = $3 AND scope = '' AND window_start = $4), 0),
@@ -96,9 +94,10 @@ func (s *Service) historyReadUsed(ctx context.Context, q db.Querier, account ids
 	return mine, all, err
 }
 
-// chargeHistoryRead takes kib from the account's and the service's day, in that order, in one
-// transaction. Each upsert passes only while its counter is under its budget, and the row lock
-// orders concurrent readers; a refusal rolls both back and answers 429 quota.
+// chargeHistoryRead takes kib from the account's and the service's day, in that
+// order, in one transaction. Each upsert passes only while its counter is under
+// its budget, and the row lock orders concurrent readers; a refusal rolls both
+// back and answers 429 quota.
 func (s *Service) chargeHistoryRead(ctx context.Context, account ids.ID, now time.Time, kib int) error {
 	mine, all := s.historyReadBudgets()
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -144,15 +143,14 @@ func historyQuota(now time.Time, message string) *httpx.Error {
 	return &httpx.Error{Status: http.StatusTooManyRequests, Code: "quota", Message: message, RetryAfter: wait}
 }
 
-// historyWireBytes is about what a page costs on the wire: each blob and id in base64, with
-// the JSON around them.
+// historyWireBytes is about what a page costs on the wire, in base64 and JSON.
 func historyWireBytes(blobs int64, records int) int64 {
 	return 64 + (blobs+2)/3*4 + int64(records)*80
 }
 
-// HistoryCheck reports "history_reads" once the service's history downloads today reach 80 %
-// of their daily budget, and "history_space" once the stored history reaches 90 % of the
-// server-wide cap, so the owner hears before either stops working for everyone.
+// HistoryCheck reports "history_reads" once today's history downloads reach 80
+// % of the service's budget, and "history_space" once the stored history
+// reaches 90 % of the server-wide cap.
 func (s *Service) HistoryCheck() func(ctx context.Context) []string {
 	return func(ctx context.Context) []string {
 		var codes []string
@@ -186,8 +184,9 @@ func leafLock(ctx context.Context, tx pgx.Tx, prefix string, account ids.ID) err
 	return db.XactLockKey(ctx, tx, db.AdvisoryKey(prefix, account[:]))
 }
 
-// accountTx runs fn for a bound session's account under its lock 3 (shared) and a live session
-// check, so nothing is written for a session or an account that has ended (wire §3).
+// accountTx runs fn under the account's lock 3 (shared) and a live session
+// check, so nothing is written for a session or an account that has ended (wire
+// §3).
 func (s *Service) accountTx(ctx context.Context, sess *auth.Session, fn func(tx pgx.Tx, now time.Time) error) error {
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
@@ -206,9 +205,10 @@ type historyRecord struct {
 	Blob B64 `json:"blob"`
 }
 
-// HandleHistoryPost is POST /v1/history/records: up to 100 sealed records. A record id already
-// stored or forgotten is skipped; new ones take the next positions. The account's other streams
-// get a history event when anything was stored.
+// HandleHistoryPost is POST /v1/history/records: up to 100 sealed records. A
+// record id already stored or forgotten is skipped; new ones take the next
+// positions. The account's other streams get a history event when anything was
+// stored.
 func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -248,8 +248,8 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 			return err
 		}
 		before := bytes
-		// Deduplicate within the batch keeping the first occurrence in request
-		// order, matching sequential INSERT ... ON CONFLICT DO NOTHING.
+		// The first occurrence in request order wins, as in sequential INSERT
+		// ... ON CONFLICT DO NOTHING.
 		seen := make(map[string]struct{}, len(req.Records))
 		recIDs := make([][]byte, 0, len(req.Records))
 		blobs := make([][]byte, 0, len(req.Records))
@@ -283,8 +283,8 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 		head += addedCount
 		bytes += addedBytes
 		stored = int(addedCount)
-		// Over the account's cap: the oldest records go first, just enough of them; floor says
-		// where the log now starts.
+		// Over the account's cap the oldest records go, just enough of them;
+		// floor says where the log now starts.
 		if bytes > accountCap {
 			var cut, freed int64
 			err := tx.QueryRow(ctx, `WITH run AS (
@@ -299,11 +299,11 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 			bytes -= freed
 			floor = max(floor, cut)
 		}
-		// The whole server's cap counts what this write adds after duplicates and trimming, so a
-		// retry of records already stored costs nothing and never meets it. The total is the
-		// running sum the history_logs trigger keeps (migration 0020), read without a lock:
-		// uploads of other accounts committing at the same moment can pass it together, by at
-		// most their own batches, which an 8 GiB cap absorbs.
+		// The server's cap counts what this write adds after duplicates and
+		// trimming, so a retry of records already stored never meets it. The
+		// total is a running sum (migration 0020) read without a lock:
+		// simultaneous uploads can pass it together, by at most their own
+		// batches, which an 8 GiB cap absorbs.
 		if grow := bytes - before; grow > 0 {
 			var total int64
 			if err := tx.QueryRow(ctx, `SELECT coalesce(sum(bytes), 0) FROM history_space`).Scan(&total); err != nil {
@@ -330,11 +330,9 @@ func (s *Service) HandleHistoryPost(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
-// tellOthers sends an ephemeral event to the account's other devices' open streams.
-// ProfileChanged is auth's ProfileStep: the account's other devices hear
-// of a profile write with a `profile` event (wire §4A), so a rename on one
-// phone reaches the others at once (review round 2, N9). A write from an
-// unbound session (the handle step) tells every device.
+// ProfileChanged is auth's ProfileStep: the account's other devices hear of a
+// profile write with a `profile` event (wire §4A). A write from an unbound
+// session (the handle step) tells every device.
 func (s *Service) ProfileChanged(ctx context.Context, tx pgx.Tx, sess *auth.Session, revision int64) error {
 	return s.tellOthers(ctx, tx, sess, "profile", map[string]any{"revision": revision})
 }
@@ -351,8 +349,8 @@ func (s *Service) tellOthers(ctx context.Context, tx pgx.Tx, sess *auth.Session,
 	return publish(ctx, tx, events)
 }
 
-// HandleHistoryGet is GET /v1/history/records?after=pos&limit=n: the account's records above
-// pos, ascending, with head and floor from the same snapshot.
+// HandleHistoryGet is GET /v1/history/records?after=pos&limit=n: the account's
+// records above pos, ascending, with head and floor from the same snapshot.
 func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -367,9 +365,10 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limHistoryRead); err != nil {
 		return err
 	}
-	// The daily byte budgets (N17): the page's largest possible size is charged to both, atomically,
-	// before the read, and what it did not use is given back after. Concurrent reads cannot pass a
-	// budget by more than one page, and a read the count cannot record is never sent.
+	// The page's largest possible size is charged to both budgets, atomically,
+	// before the read, and what it did not use is given back after. Concurrent
+	// reads cannot pass a budget by more than one page, and a read the count
+	// cannot record is never sent.
 	now := s.now()
 	reserved := int((historyWireBytes(int64(limit)*historyBlobMax, int(limit)) + 1023) / 1024)
 	if err := s.chargeHistoryRead(ctx, sess.Account, now, reserved); err != nil {
@@ -419,12 +418,12 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-// HandleHistoryForget is POST /v1/history/forget {"ids": [...]}: the records go and their ids are
-// not stored again (an unsend, a deleted conversation, a message deleted for me). It always
-// deletes: forgotten ids are bounded per account, and at the bound the ones forgotten more than
-// historyForgetKeep ago make room; if none are that old, the records still go and only the
-// refusal of a late re-upload is lost for the new ids (the app forgets such a copy again when it
-// sees it). It never answers 507 (migration 0027).
+// HandleHistoryForget is POST /v1/history/forget {"ids": [...]}: the records go
+// and their ids are not stored again. It always deletes: forgotten ids are
+// bounded per account, and at the bound the ones forgotten more than
+// historyForgetKeep ago make room; if none are that old, only the refusal of a
+// late re-upload is lost for the new ids, and the app forgets such a copy again
+// when it sees it.
 func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -469,8 +468,8 @@ func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) er
 			}
 			forgotten = max(forgotten-tag.RowsAffected(), 0)
 		}
-		// Only ids not forgotten before count, and only as many as there is room for: the room
-		// goes to new ids, never to repeats or ids already remembered.
+		// Room goes to new ids only, never to repeats or ids already
+		// remembered.
 		known := map[string]bool{}
 		rows, err := tx.Query(ctx, `SELECT record_id FROM history_forgotten WHERE account_id = $1 AND record_id = ANY($2)`, sess.Account, list)
 		if err != nil {
@@ -519,7 +518,8 @@ func (s *Service) HandleHistoryForget(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
-// HandleSettingsGet is GET /v1/account/settings. None stored answers revision 0 and null.
+// HandleSettingsGet is GET /v1/account/settings. None stored answers revision 0
+// and null.
 func (s *Service) HandleSettingsGet(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -543,9 +543,9 @@ func (s *Service) HandleSettingsGet(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
-// HandleSettingsPut is PUT /v1/account/settings {"base", "blob"}: stored only when base is the
-// current revision (a repeat of the write that made it answers it again). The account's other
-// streams get a settings event.
+// HandleSettingsPut is PUT /v1/account/settings {"base", "blob"}: stored only
+// when base is the current revision (a repeat of the write that made it answers
+// it again). The account's other streams get a settings event.
 func (s *Service) HandleSettingsPut(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)

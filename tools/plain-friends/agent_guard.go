@@ -15,10 +15,8 @@ import (
 // remoteParents are the programs whose children are remote sessions.
 var remoteParents = map[string]bool{"sshd": true, "sshd-session": true, "sshd-auth": true, "mosh-server": true, "tmate": true}
 
-// agentGuard refuses root, a remote session (by its variables or an
-// ancestor process), and a user who is not at this Mac's console.
-// Remote Login is off on the owner's Mac and no other box has a key to
-// it; this is the second wall.
+// agentGuard refuses root, a remote session (by its variables or an ancestor
+// process), and a user who is not at this Mac's console.
 func agentGuard(getenv func(string) string, euid int, parents func(int) (int, string, error), consoleUID func() (int, error)) error {
 	if euid == 0 {
 		return errors.New("refused: running as root")

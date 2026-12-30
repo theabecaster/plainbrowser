@@ -19,11 +19,10 @@ var agentSecret = bytes.Repeat([]byte{0x3c}, 32)
 
 // The agents' account (docs/messages-auth.md §4B): `agent setup` makes
 // @plain.dev once and nothing else; POST /v1/auth/agent is off until both
-// variables are set, then signs the CLI in by the secret's hash, only for
-// an account with the handle plain.dev; every refusal is one 401; every try
-// counts, per address and in all; its sessions hold no re-authentication
-// grant and end when the sign-in is unset; Plain Team never befriends or
-// greets it; it reaches a person only as a request.
+// variables are set, then signs the CLI in by the secret's hash; every refusal
+// is one 401; every try counts; its sessions hold no re-authentication grant
+// and end when the sign-in is unset; Plain Team never befriends or greets it;
+// it reaches a person only as a request.
 func TestAgentAccount(t *testing.T) {
 	e, team, _ := teamEnv(t)
 	secret := e.secret(b(agentSecret))

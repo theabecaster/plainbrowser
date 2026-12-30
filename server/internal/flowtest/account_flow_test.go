@@ -297,8 +297,8 @@ func TestHandleRace(t *testing.T) {
 	}
 }
 
-// S2 and §7.2: what unbound and pending_handle sessions may call. B1: what
-// a banned account may call.
+// What unbound and pending_handle sessions may call, and what a banned account
+// may call (auth §7.2).
 func TestSessionStatesAndBan(t *testing.T) {
 	e := newEnv(t)
 	e.gateOff()
@@ -363,9 +363,9 @@ func TestReauthLinkRemove(t *testing.T) {
 	acct := e.accountID(tok)
 	pk := newPasskey()
 
-	// R1: without a grant; with a stale one (5 min 1 s); with a fresh one;
-	// one grant allows one action. The sign-in's own grant (auth §5.5) is
-	// stale after 5 minutes too.
+	// Without a grant; with a stale one (5 min 1 s); with a fresh one; one
+	// grant allows one action. The sign-in's own grant (auth §5.5) is stale
+	// after 5 minutes too.
 	e.clock.Advance(5*time.Minute + time.Second)
 	e.want(e.passkeyRegisterBegin("link", tok, ""), 403, "reauth_required")
 	e.appleReauth(subA, tok)
@@ -399,8 +399,8 @@ func TestReauthLinkRemove(t *testing.T) {
 	e.want(e.call("POST", "/v1/auth/apple/nonce", ptok, map[string]any{"purpose": "link"}), 403, "reauth_required")
 	_ = otherTok
 
-	// Removal: guarded; the removed/ object is written before the row
-	// goes; a failing bucket rolls back with the grant unspent (R5).
+	// Removal: guarded; the removed/ object is written before the row goes; a
+	// failing bucket rolls back with the grant unspent.
 	e.want(e.call("DELETE", "/v1/auth/methods/apple", ptok, nil), 403, "reauth_required")
 	e.passkeyReauth(pk, ptok)
 	e.bucket.Fail = func(op, key string) error { return errors.New("down") }
@@ -422,8 +422,8 @@ func TestReauthLinkRemove(t *testing.T) {
 	if !e.bucket.Has("removed/" + acct.String() + "/" + hex.EncodeToString(appleTag(subA)) + ".json") {
 		t.Fatalf("no removed/ object: %v", e.bucket.CallLog())
 	}
-	// R3: the removed method's sessions are revoked, the remover's kept;
-	// the refresh token is queued for revocation.
+	// The removed method's sessions are revoked, the remover's kept; the
+	// refresh token is queued for revocation.
 	e.want(e.call("GET", "/v1/account", tok, nil), 401, "session_invalid")
 	e.want(e.call("GET", "/v1/account", ptok, nil), 200, "")
 	if e.count(`SELECT count(*) FROM apple_revocations WHERE sub = $1 AND state = 'due'`, subA) != 1 {
@@ -436,8 +436,8 @@ func TestReauthLinkRemove(t *testing.T) {
 	// is 404.
 	e.want(e.call("DELETE", "/v1/auth/methods/passkeys/"+b([]byte("nope")), ptok, nil), 404, "not_found")
 
-	// R4: a re-authentication earned before a method removal by another
-	// session cannot be spent (auth_version changed).
+	// A re-authentication earned before a method removal by another session
+	// cannot be spent (auth_version changed).
 	pk2 := newPasskey()
 	e.passkeyReauth(pk, ptok)
 	begin = e.want(e.passkeyRegisterBegin("link", ptok, ""), 200, "")
@@ -555,10 +555,10 @@ func TestDevAuth(t *testing.T) {
 	}
 }
 
-// App Review audit A6 (guideline 1.2): handles are public, so the Site
-// Comments word list refuses them by the same whole-word rule. The check and
-// the set answer as for a reserved handle, which the app shows as
-// unavailable; a handle that only contains an entry inside a word is fine.
+// Handles are public, so the Site Comments word list refuses them by the same
+// whole-word rule (App Review guideline 1.2). The check and the set answer as
+// for a reserved handle, which the app shows as unavailable; a handle that only
+// contains an entry inside a word is fine.
 func TestHandleWordList(t *testing.T) {
 	e := newEnv(t)
 	e.gateOff()

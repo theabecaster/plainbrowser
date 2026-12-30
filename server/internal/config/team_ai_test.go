@@ -6,8 +6,7 @@ import (
 	"testing"
 )
 
-// The processor names (Apple 5.1.2(i): the consent card says who processes
-// the questions).
+// The processor names: the consent card says who processes the questions.
 func TestTeamAISettings(t *testing.T) {
 	base := func(m map[string]string) map[string]string {
 		out := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
@@ -39,10 +38,9 @@ func TestTeamAISettings(t *testing.T) {
 	}
 }
 
-// No switch (lead ruling 2026-12-15): a Plain Team account needs its
-// provider and that provider's processor name, or the server does not start;
-// errors name the variable, never a value. check-config's line names the
-// provider only.
+// A Plain Team account needs its provider and that provider's processor name,
+// or the server does not start; errors name the variable, never a value.
+// check-config's line names the provider only.
 func TestTeamNeedsItsProviderAndProcessor(t *testing.T) {
 	const id = "0b6c3f9e-5c1e-4b8e-9a5e-6f1d2c3b4a59"
 	base := func(m map[string]string) map[string]string {

@@ -26,14 +26,11 @@ import (
 const (
 	idemLife          = 24 * time.Hour
 	handleLookupLimit = 60
-	// activityTagMinLen and activityTagMaxLen bound PUT /v1/devices/me/push's
-	// opaque activity_tag (docs/research/chat-timer-plan.md §5.3, §13.3).
 	activityTagMinLen = 1
 	activityTagMaxLen = 64
 )
 
-// validActivityTag reports whether s is 1..64 bytes of base64url or hex
-// ([A-Za-z0-9_-]), the opaque accountTag shape sent with PUT /v1/devices/me/push.
+// validActivityTag reports whether s is 1 to 64 bytes of [A-Za-z0-9_-].
 func validActivityTag(s string) bool {
 	if len(s) < activityTagMinLen || len(s) > activityTagMaxLen {
 		return false
@@ -48,12 +45,11 @@ func validActivityTag(s string) bool {
 }
 
 // idempotent runs op under an Idempotency-Key (wire §3). The key's row is
-// written in the same transaction as the effect, with the answer, so a
-// key's effect and its answer commit together. A repeat with the same key
-// and request hash returns the stored answer; another hash is 409
+// written in the effect's transaction, with the answer. A repeat with the same
+// key and request hash returns the stored answer; another hash is 409
 // idempotency_conflict; a request that finds the key running is 409
-// idempotency_in_progress. Only 2xx answers and final refusals (400, 404,
-// 410, 422) are stored.
+// idempotency_in_progress. Only 2xx answers and final refusals (400, 404, 410,
+// 422) are stored.
 func (s *Service) idempotent(w http.ResponseWriter, r *http.Request, account ids.ID, body []byte,
 	op func(ctx context.Context, tx pgx.Tx) (any, error)) error {
 	ctx := r.Context()
@@ -95,9 +91,9 @@ func (s *Service) idempotent(w http.ResponseWriter, r *http.Request, account ids
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		// The effect runs under a savepoint: a final refusal rolls the
-		// effect back and is stored in this same transaction, still under
-		// the key's lock, so no other request with the key can slip between.
+		// A final refusal rolls the effect back to this savepoint and is stored
+		// in the same transaction, still under the key's lock, so no other
+		// request with the key can slip between.
 		sp, err := tx.Begin(ctx)
 		if err != nil {
 			return err
@@ -168,12 +164,11 @@ type enrollRequest struct {
 	AccountKey B64            `json:"account_key"`
 	List       SignedList     `json:"list"`
 	Prekeys    []SignedPrekey `json:"prekeys"`
-	// Joins: this build can scan a join code (key-recovery-design §4.5).
+	// Joins: this build can scan a join code.
 	Joins bool `json:"joins"`
 	// Ended: Start Fresh only. Tokens of this phone's sessions that a Start
-	// Fresh ended, kept as proof for one more (auth §7.8).
-	// Read only when the daily limit is reached; an entry that is not a
-	// token is ignored like one that proves nothing.
+	// Fresh ended, as proof for one more (auth §7.8). Read only when the daily
+	// limit is reached; an entry that is not a token proves nothing.
 	Ended []string `json:"ended"`
 }
 
@@ -210,8 +205,7 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request, kind publishKin
 	}
 	return s.idempotent(w, r, sess.Account, raw, func(ctx context.Context, tx pgx.Tx) (any, error) {
 		now := s.now()
-		// Account-level order first: replacement spends a grant under
-		// auth's account lock.
+		// Replacement spends a grant under auth's account lock.
 		if kind == publishReplace {
 			if ok, err := auth.LockAccount(ctx, tx, sess.Account); err != nil {
 				return nil, err
@@ -219,10 +213,10 @@ func (s *Service) enroll(w http.ResponseWriter, r *http.Request, kind publishKin
 				return nil, httpx.ErrSessionInvalid
 			}
 		}
-		// A first identity may make Plain Team's greeting (team.go): the
-		// account row FOR SHARE and its guard (lock 1) first, the order a ban
-		// takes them in, so a ban either commits before (no greeting) or
-		// waits and then cancels the greeting this makes.
+		// A first identity may make Plain Team's greeting: the account row FOR
+		// SHARE and its guard (lock 1) first, the order a ban takes them in, so
+		// a ban either commits before (no greeting) or waits and then cancels
+		// the greeting this makes.
 		if kind == publishIdentity && s.team() != ids.Nil {
 			if _, err := tx.Exec(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`, sess.Account); err != nil {
 				return nil, err
@@ -348,16 +342,15 @@ func (s *Service) HandlePutDevices(w http.ResponseWriter, r *http.Request) error
 type DeviceEntry struct {
 	DeviceID ids.ID `json:"device_id"`
 	Dormant  bool   `json:"dormant"`
-	// SignedOut: the device's session ended for good (Sign Out, a lost
-	// session); the account's next enrollment removes it from the list
-	// (protocol §5 "Dormant entries", review M12).
+	// SignedOut: the device's session ended for good; the account's next
+	// enrollment removes it from the list (protocol §5 "Dormant entries").
 	SignedOut bool           `json:"signed_out"`
 	Prekeys   []SignedPrekey `json:"prekeys"`
 }
 
-// DevicesOf returns the account's listed devices with dormancy and, for
-// each, the active prekey whose window contains now and the next one
-// (protocol §7 rule 2; windows are half-open: not_before ≤ t < not_after).
+// DevicesOf returns the account's listed devices with dormancy and, for each,
+// the active prekey whose window contains now and the next one (protocol §7
+// rule 2; windows are half-open: not_before ≤ t < not_after).
 func DevicesOf(ctx context.Context, q db.Querier, account ids.ID, now time.Time) ([]DeviceEntry, error) {
 	rows, err := q.Query(ctx, `SELECT device_id, signed_out_at IS NOT NULL FROM devices
 		WHERE account_id = $1 AND in_list ORDER BY device_id`, account)
@@ -588,16 +581,12 @@ func (s *Service) HandlePrekeys(w http.ResponseWriter, r *http.Request) error {
 
 // HandlePutPush is PUT /v1/devices/me/push.
 //
-// activity_token (countdowns tier B, plan §5.3, S16, S17) is the Live
-// Activities push-to-start token, hex: absent keeps the stored one, JSON
-// null clears it, a string sets it. It follows the device's environment.
-// activity_tag (plan §5.3, §13.3; lead ruling 2026-12-13) is the install's
-// opaque per-device tag (1..64 bytes of [A-Za-z0-9_-]) with the same three
-// states; clearing activity_token (explicitly or via an environment change)
-// clears it too.
-// activity_in_place (owner, 2026-12-15) says this install's Live Activity
-// reads the content state's "k", so a sender's replace may move its card in
-// place; absent (every build before b77) is false.
+// activity_token is the Live Activities push-to-start token, hex: absent keeps
+// the stored one, JSON null clears it, a string sets it. It follows the
+// device's environment. activity_tag is the install's opaque per-device tag,
+// with the same three states; clearing activity_token clears it too.
+// activity_in_place says this install's Live Activity reads the content state's
+// "k", so a sender's replace may move its card in place; absent is false.
 func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -623,8 +612,6 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		return httpx.ErrMalformed
 	}
 	token := hex.EncodeToString(raw)
-	// The activity token and tag: three states each. A value of the wrong
-	// shape is malformed, as the push token's is.
 	activity, setActivity, clearActivity := "", false, false
 	activityTag, setTag, clearTag := "", false, false
 	var top map[string]json.RawMessage
@@ -663,16 +650,16 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		if err := db.XactLockText(ctx, tx, db.AdvisoryPrefixPushToken+token); err != nil {
 			return err
 		}
-		// The same for an activity token, after the push token's lock (one
-		// order, so two registrations never wait on each other).
+		// After the push token's lock: one order, so two registrations never
+		// wait on each other.
 		if setActivity {
 			if err := db.XactLockText(ctx, tx, db.AdvisoryPrefixActivityToken+activity); err != nil {
 				return err
 			}
 		}
-		// Plan §13.5 "The start's fence": lock affected countdowns rows in
-		// ascending key order before modifying any device row, so token
-		// registration and takeover serialize with the start fence.
+		// The affected countdowns rows, in ascending key order, before any
+		// device row changes, so registration and takeover serialize with the
+		// start fence.
 		rows, err := tx.Query(ctx, `SELECT device_id FROM devices
 			WHERE device_id = $1
 			   OR (push_token = $2 AND device_id <> $1)
@@ -713,11 +700,10 @@ func (s *Service) HandlePutPush(w http.ResponseWriter, r *http.Request) error {
 		if tag.RowsAffected() != 1 {
 			return httpx.ErrSessionInvalid
 		}
-		// One token, one device: an APNs token names one install of the app, so
-		// a device row that still holds it (another account signed in on this
-		// phone before, and its sign-out never reached the server) loses it,
-		// and that account's messages stop alerting this phone. Its activity
-		// token and tag are the same install's, so they go too.
+		// A push token names one install of the app. A device row that still
+		// holds it (another account signed in on this phone, whose sign-out
+		// never reached the server) loses it with its activity token and tag,
+		// so that account's messages stop alerting this phone.
 		if _, err := tx.Exec(ctx, `UPDATE devices SET push_token = NULL, push_environment = NULL, push_secret = NULL, push_filtering = false,
 				activity_token = NULL, activity_token_at = NULL, activity_tag = NULL
 			WHERE push_token = $2 AND device_id <> $1`, *sess.Device, token); err != nil {

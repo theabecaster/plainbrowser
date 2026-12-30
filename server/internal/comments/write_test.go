@@ -991,13 +991,9 @@ func TestDeleteAccountAndPendingCase(t *testing.T) {
 	}
 }
 
-// Review round 1.
-
-// A reply is returned only under a live root, judged in the same
-// statement. The owner keeps one of the two hidden at every moment (the
-// root held, or the reply held), so the reply is never readable; a read
-// that judged the root and the replies at different moments could return
-// it.
+// The owner keeps one of the two hidden at every moment (the root held, or the
+// reply held), so the reply is never readable; a read that judged the root and
+// the replies at different moments could return it.
 func TestRepliesReadWithTheirRoot(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -1069,9 +1065,8 @@ func TestRepliesReadWithTheirRoot(t *testing.T) {
 	e.want(e.one(host, root), 200, "")
 }
 
-// reply_count is the number of replies a reader can open: a ban of a
-// reply's author lowers it, an unban raises it, and nothing lowers it
-// twice.
+// A ban of a reply's author lowers reply_count, an unban raises it, and nothing
+// lowers it twice.
 func TestReplyCountFollowsBans(t *testing.T) {
 	e := newEnv(t)
 	ana, ben, cat := e.old("ana"), e.old("ben"), e.old("cat")
@@ -1213,9 +1208,8 @@ func TestBodyLimitOnEveryRoute(t *testing.T) {
 	e.want(e.call("DELETE", "/v1/comments/"+id, ana.token, []byte(`{}`)), 204, "")
 }
 
-// Audit 2026-12-08 (owner rule: user data follows the account): the
-// comments an account likes come back to any of its sessions, newest like
-// first, paged; never another account's, never a deleted comment's.
+// The likes come back to any session of the account, newest first, paged; never
+// another account's, never a deleted comment's.
 func TestLikedFollowsTheAccount(t *testing.T) {
 	e := newEnv(t)
 	ana, ben, cat := e.old("ana"), e.old("ben"), e.old("cat")
@@ -1268,9 +1262,8 @@ func TestLikedFollowsTheAccount(t *testing.T) {
 	e.want(e.call("GET", "/v1/comments/liked?host="+host, ben.token, nil), 400, "malformed")
 }
 
-// A comment move and its audit row are one transaction: when the row
-// cannot be written, the move does not happen (the hold, its decision and
-// its report holds are all rolled back).
+// When the audit row cannot be written, the move does not happen: the hold, its
+// decision and its report holds are all rolled back.
 func TestAMoveWhoseAuditRowFailsChangesNothing(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -1292,10 +1285,9 @@ func TestAMoveWhoseAuditRowFailsChangesNothing(t *testing.T) {
 	}
 }
 
-// A comment id a moderation decision still names (its comment expired
-// while an appeal waits, say) is never taken by a new comment: the old
-// decision and its commands would act on it. Another account and the same
-// one are both refused.
+// An id a moderation decision still names is never taken by a new comment, by
+// the same account or another: the old decision and its commands would act on
+// it.
 func TestACommentIDADecisionNamesIsNotTakenAgain(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.old("ana"), e.old("ben")

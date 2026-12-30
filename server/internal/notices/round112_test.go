@@ -6,12 +6,10 @@ import (
 	"testing"
 )
 
-// Review 112 (Codex, 2026-12-11).
-
 // The previous build bans a banned account again on another report with the
 // same rule: its row does not change, only a new record is written. The
 // account's generation moves all the same, so an unban read before it is
-// refused (112-1).
+// refused.
 func TestABanAgainWithTheSameRuleMovesTheGeneration(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -27,10 +25,9 @@ func TestABanAgainWithTheSameRuleMovesTheGeneration(t *testing.T) {
 }
 
 // The backfill of a decision whose comment is gone takes the account's row
-// before the guard: a deletion that finishes meanwhile (and takes the
-// decision with it) gets no guard back (112-2). The deletion here is the
-// rows Delete Account removes, with the foreign keys' triggers off for its
-// transaction only.
+// before the guard: a deletion that finishes meanwhile (and takes the decision
+// with it) gets no guard back. The deletion here is the rows Delete Account
+// removes, with the foreign keys' triggers off for its transaction only.
 func TestTheBackfillMakesNoGuardForAnAccountDeletedMeanwhile(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

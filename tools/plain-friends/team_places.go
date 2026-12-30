@@ -1,10 +1,10 @@
 package main
 
-// The help place catalog (Packages/PlainKit/Sources/BrowserCore/HelpPlace.swift,
-// docs/research/team-friend-design.md §6.2): the ids an operator's reply may
-// name with --place. A test keeps this list equal to the app's. Ids a later
-// build adds come from the shipped help bundles (PLAIN_TEAM_HELP_DIR, each
-// help-<build>.json's "places").
+// The help place catalog
+// (Packages/PlainKit/Sources/BrowserCore/HelpPlace.swift): the ids an
+// operator's reply may name with --place. A test keeps this list equal to the
+// app's. Ids a later build adds come from the shipped help bundles
+// (PLAIN_TEAM_HELP_DIR, each help-<build>.json's "places").
 
 import (
 	"encoding/json"

@@ -36,9 +36,8 @@ func TestConsentCardMinimumMatchesTheSharedFile(t *testing.T) {
 	}
 }
 
-// Lead's ruling on Codex r22: a yes on a card older than the minimum never
-// reaches the provider, even from a build that still shows that card; a yes
-// on the current card does.
+// A yes on a card older than the minimum never reaches the provider, even from
+// a build that still shows that card; a yes on the current card does.
 func TestAYesOnAnOlderCardNeverReachesTheProvider(t *testing.T) {
 	ctx := context.Background()
 	c := newClock()

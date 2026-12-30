@@ -13,12 +13,11 @@ import (
 	"time"
 )
 
-// Step 2: the resolver client and one check (§2.5). The server only ever
-// connects to the three fixed resolver URLs; a check never follows a
-// redirect, never uses a proxy from the environment and never sends a
-// cookie or an account.
+// The resolver client and one check. The server only ever connects to the three
+// fixed resolver URLs; a check never follows a redirect, never uses a proxy
+// from the environment and never sends a cookie or an account.
 
-// The fixed numbers of §9.1 (L14 to L16).
+// The fixed numbers.
 const (
 	requestTimeout = 3 * time.Second
 	checkTimeout   = 4 * time.Second
@@ -26,8 +25,7 @@ const (
 	busyBackoff    = 10 * time.Minute
 )
 
-// DefaultURLs are the three public resolvers (§2.5), read in their own
-// docs on 2026-12-09.
+// DefaultURLs are the three public resolvers.
 var DefaultURLs = []string{
 	"https://cloudflare-dns.com/dns-query",
 	"https://dns.google/dns-query",
@@ -48,7 +46,8 @@ type DoH struct {
 	Client *http.Client
 }
 
-// NewDoH returns a client for url with the transport rules of §2.5.
+// NewDoH returns a client for url with the transport rules at the top of
+// this file.
 func NewDoH(url string) DoH {
 	return DoH{URL: url, Client: &http.Client{
 		Timeout: requestTimeout,
@@ -101,7 +100,7 @@ type Lookup struct {
 	Results []Result
 }
 
-// Verdict is §2.5's majority for one value.
+// Verdict is the majority for one value.
 func (l Lookup) Verdict(value string) Verdict {
 	kinds := make([]Kind, len(l.Results))
 	for i, r := range l.Results {
@@ -110,8 +109,8 @@ func (l Lookup) Verdict(value string) Verdict {
 	return Decide(kinds)
 }
 
-// Values are the values at least two resolvers returned: the only claims
-// a check can confirm (§2.5, "one lookup per host").
+// Values are the values at least two resolvers returned: the only claims a
+// check can confirm.
 func (l Lookup) Values() []string {
 	n := map[string]int{}
 	for _, r := range l.Results {
@@ -135,7 +134,7 @@ func (l Lookup) Values() []string {
 	return out
 }
 
-// Problem is the claim screen's diagnosis (§4.4) for value.
+// Problem is the claim screen's diagnosis for value.
 func (l Lookup) Problem(value string) string {
 	broken, alias, other := 0, 0, 0
 	for _, r := range l.Results {
@@ -165,8 +164,8 @@ func (l Lookup) Problem(value string) string {
 	return "none_yet"
 }
 
-// Detail is the log's line for a lookup: each answer as one word for
-// value and the AD bit. Never a record's value.
+// Detail is the log's line for a lookup: each answer as one word for value and
+// the AD bit. Never a record's value.
 func (l Lookup) Detail(value string) string {
 	parts := make([]string, len(l.Results))
 	for i, r := range l.Results {
@@ -197,9 +196,9 @@ func NewChecker(now func() time.Time) *Checker {
 	return &Checker{Resolvers: rs, Now: now}
 }
 
-// Check asks every resolver for TXT at host's record name, side by side,
-// and returns within 4 seconds. A resolver that fails, times out or is
-// backing off answers Broken.
+// Check asks every resolver for TXT at host's record name, side by side, and
+// returns within 4 seconds. A resolver that fails, times out or is backing off
+// answers Broken.
 func (c *Checker) Check(ctx context.Context, host string) Lookup {
 	name := RecordName(host)
 	out := Lookup{Results: make([]Result, len(c.Resolvers))}

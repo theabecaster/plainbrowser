@@ -16,11 +16,10 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// The Site Comments commands (site-comments §10). Like the others, each
-// one that changes or reads moderation state writes an ops_log row; the
-// row names the comment or the host, never a comment's text.
+// The Site Comments commands. Each one that changes or reads moderation state
+// writes an ops_log row; the row names the comment or the host, never a
+// comment's text.
 
-// commentsRun dispatches `comments ...`.
 func (e *Env) commentsRun(ctx context.Context, pos []string, flags map[string]string) error {
 	arg := func(i int) string {
 		if i < len(pos) {
@@ -78,9 +77,9 @@ func (e *Env) commentsRun(ctx context.Context, pos []string, flags map[string]st
 	return errors.New("unknown command\n" + Usage)
 }
 
-// targetAccount reads --account: the account the operator believes the
-// target belongs to, as an @handle, an account id, or "none" for a
-// comment whose author is gone (design §5 "The right item").
+// targetAccount reads --account: the account the operator believes the target
+// belongs to, as an @handle, an account id, or "none" for a comment whose
+// author is gone.
 func (e *Env) targetAccount(ctx context.Context, flags map[string]string) (*ids.ID, error) {
 	v := flags["account"]
 	switch v {
@@ -121,12 +120,10 @@ func clip(s *string, n int) string {
 	return devices.Safe(*s)
 }
 
-// commentMove is comments hold|remove|restore|unsilence (design §5): each
-// names the author it believes the comment has and, when it has a
-// decision, the revision read; then one transaction does the move and its
-// decision, and one line says what happened: the comment, its new state,
-// the author, the site, the time, the first 80 characters, and the
-// decision with its revision.
+// commentMove is comments hold|remove|restore|unsilence: each names the author
+// it believes the comment has and, when it has a decision, the revision read;
+// then one transaction does the move and its decision, and one line says what
+// happened.
 func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[string]string) error {
 	id, err := ids.Parse(idArg)
 	if err != nil {
@@ -148,12 +145,10 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 	if mistake && verb != "restore" {
 		return errors.New("--mistake is only for comments restore and unban")
 	}
-	// The comment as read (comments show's incarnation): a hold, removal
-	// or restore never acts on a comment posted again under the id since
-	// (lead, 2026-12-11; restore by the sweep: a comment the previous build
-	// held or removed has no decision, so no --rev names it). unsilence
-	// needs --rev, of a decision that keeps its id from being used again.
-	// Optional for now, with a warning, until the moderation tool passes it.
+	// The comment as read (comments show's incarnation): a hold, removal or
+	// restore never acts on a comment posted again under the id since.
+	// unsilence needs --rev, of a decision that keeps its id from being used
+	// again. Optional, with a warning, until the moderation tool passes it.
 	var incarnation *string
 	named := verb == "hold" || verb == "remove" || verb == "restore"
 	if v, ok := flags["incarnation"]; ok {
@@ -168,8 +163,8 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 		e.warnf("warning: no --incarnation: the comment is not checked to be the one you read (comments show prints it)\n")
 	}
 	var rule *int
-	// The audit row goes in the move's own transaction: a move is never
-	// committed without it (repeat counts read ops_log).
+	// In the move's own transaction: a move is never committed without its
+	// audit row (repeat counts read ops_log).
 	t := comments.Target{Account: account, Rev: rev, Incarnation: incarnation, By: e.operator(), Now: now,
 		Moved: func(ctx context.Context, tx pgx.Tx, res *comments.Result) error {
 			logNote := id.String()
@@ -246,8 +241,8 @@ func (e *Env) commentMove(ctx context.Context, verb, idArg string, flags map[str
 	return nil
 }
 
-// moveFields are a comment move's members of its --json object, as its
-// transaction leaves them.
+// moveFields are a comment move's members of its --json object, read in its
+// transaction.
 func (e *Env) moveFields(ctx context.Context, tx pgx.Tx, id ids.ID, res *comments.Result, rule *int, silent bool) error {
 	if e.op == nil {
 		return nil
@@ -274,8 +269,8 @@ func note(host, text string) string {
 	return host + ": " + text
 }
 
-// commentsShow prints a comment, its host, author, reports, and its
-// parent for a reply, with moderation 6.3's output escaping.
+// commentsShow prints a comment, its host, author, reports, and its parent for
+// a reply, with moderation 6.3's output escaping.
 func (e *Env) commentsShow(ctx context.Context, s string) error {
 	id, err := ids.Parse(s)
 	if err != nil {
@@ -290,7 +285,8 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 		var created time.Time
 		var expires *time.Time
 		var tok comments.IncarnationParts
-		// The token in the same statement as the text (review 92-1).
+		// The token in the same statement as the text, so the two are of one
+		// comment.
 		err := e.Pool.QueryRow(ctx, `SELECT host, parent_id, account_id, body, state, like_count, reply_count, created_at, expires_at, `+comments.IncarnationSQL+`
 			FROM comments c WHERE id = $1`, id).Scan(append([]any{&host, &parent, &author, &body, &state, &likes, &replies, &created, &expires}, tok.Dest()...)...)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -366,7 +362,6 @@ func (e *Env) commentsShow(ctx context.Context, s string) error {
 	return e.logRow(ctx, "comments show", nil, nil, nil, id.String())
 }
 
-// commentReport is a stored comment report.
 type commentReport struct {
 	ID       ids.ID
 	Comment  ids.ID
@@ -441,7 +436,6 @@ func (e *Env) commentReportsList(ctx context.Context) error {
 	return nil
 }
 
-// commentReportShow is `reports show` for a comment report.
 func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 	now := e.Clock.Now()
 	e.printf("Comment report %s  %s  rev %d  category %d  received %s ago\n", r.ID, r.status(), r.Rev, r.Category, age(now, r.Created))
@@ -472,7 +466,6 @@ func (e *Env) commentReportShow(ctx context.Context, r *commentReport) error {
 	return e.logRow(ctx, "reports show", nil, &r.ID, nil, "")
 }
 
-// commentReportClose is `reports close` for a comment report.
 func (e *Env) commentReportClose(ctx context.Context, r *commentReport, outcome, text string, rev *int) error {
 	if outcome == "banned" {
 		banned := 0
@@ -507,10 +500,10 @@ func (e *Env) commentReportForBan(ctx context.Context, id string, account ids.ID
 	return &auth.Evidence{ID: r.ID, Reporter: r.Reporter, Received: r.Created}, nil
 }
 
-// printMentions prints a comment's mentions (docs/research/comment-mentions-design.md
-// §4): each account, its handle, the range of the words it covers and the
-// name readers were shown, so a spoofed name keeps the account it targeted.
-// The query returns account id, handle, s, l and name. Nothing when none.
+// printMentions prints a comment's mentions: each account, its handle, the
+// range of the words it covers and the name readers were shown, so a spoofed
+// name keeps the account it targeted. The query returns account id, handle, s,
+// l and name. Nothing when none.
 func (e *Env) printMentions(ctx context.Context, label, query string, id ids.ID) error {
 	rows, err := e.Pool.Query(ctx, query, id)
 	if err != nil {

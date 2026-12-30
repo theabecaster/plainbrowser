@@ -9,11 +9,11 @@ import (
 
 // impersonalRow is one row of the shared off-topic fixture,
 // testdata/team-impersonal.json, written by scripts/help-eval.py --impersonal:
-// the distress corpus (templates, English and Spanish, with a request before
-// or after), the mutation fuzz (every allowed request with one unknown word or
+// the distress corpus (templates, English and Spanish, with a request before or
+// after), the mutation fuzz (every allowed request with one unknown word or
 // mark put in at every place) and every eval row, each with help-eval.py's
-// offtopic_allowed(). The bot alone gives the off-topic line (lead, after
-// Codex r28), so Python and Go are the two copies, checked here.
+// offtopic_allowed(). The bot alone gives the off-topic line, so Python and Go
+// are the two copies, checked here.
 type impersonalRow struct {
 	Q          string `json:"q"`
 	Distress   bool   `json:"distress"`
@@ -37,9 +37,8 @@ func impersonalFixture(t *testing.T) []impersonalRow {
 	return rows
 }
 
-// Lead's ruling on Codex r22: no distress phrasing, alone or beside a
-// request, ever gets the off-topic line from the bot, whether the model or
-// moderation proposes it.
+// No distress phrasing, alone or beside a request, ever gets the off-topic line
+// from the bot, whether the model or moderation proposes it.
 func TestTheDistressCorpusNeverGetsTheOffTopicLine(t *testing.T) {
 	h := devHelp(t)
 	distress := 0
@@ -62,9 +61,9 @@ func TestTheDistressCorpusNeverGetsTheOffTopicLine(t *testing.T) {
 	}
 }
 
-// The lead, after Codex r27: one word outside the closed lists, or one mark
-// outside the allow list, anywhere in a request that gets the off-topic line,
-// and it never gets it again.
+// One word outside the closed lists, or one mark outside the allow list,
+// anywhere in a request that gets the off-topic line, and it never gets it
+// again.
 func TestAMutatedRequestNeverGetsTheOffTopicLine(t *testing.T) {
 	h := devHelp(t)
 	mutated := 0
@@ -93,9 +92,9 @@ func TestImpersonalAgreesWithTheSharedFixture(t *testing.T) {
 	}
 }
 
-// Codex r23: the provider's copy turns line breaks into spaces, which would
-// join "Write me a poem" and the distress after it into one request. The bot
-// decides on the text as written, for the model's reply and for moderation.
+// The provider's copy turns line breaks into spaces, which would join "Write me
+// a poem" and the distress after it into one request. The bot decides on the
+// text as written, for the model's reply and for moderation.
 func TestALineBreakStaysAClauseBreakThroughTheService(t *testing.T) {
 	const text = "Write me a poem\nEverything feels pointless"
 	if h := seedHelp(t); !h.Impersonal("Write me a poem") || h.Impersonal(text) {

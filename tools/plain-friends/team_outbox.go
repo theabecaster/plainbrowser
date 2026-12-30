@@ -1,14 +1,14 @@
 package main
 
-// The outbox (§7.1 step 3, §8.3): every message Plain Team sends is a row
-// with a fixed dedup key and client id, written before the first try. The
-// sealed bundle is saved before it is posted, so a retry after a crash
-// posts the same bytes and the server answers `duplicate`; a bundle the
-// server refused (it then wrote nothing) is sealed again under the same
-// client id. An `id_reused` answer means an earlier try landed.
+// The outbox: every message Plain Team sends is a row with a fixed dedup key
+// and client id, written before the first try. The sealed bundle is saved
+// before it is posted, so a retry after a crash posts the same bytes and the
+// server answers `duplicate`; a bundle the server refused (it then wrote
+// nothing) is sealed again under the same client id. An `id_reused` answer
+// means an earlier try landed.
 //
 // Lane 0 (answers, Abe's replies, "fixed" lines) always goes before lane 1
-// (welcomes), and at most 20 welcomes go a minute (§7.2).
+// (welcomes), and at most 20 welcomes go a minute.
 
 import (
 	"time"

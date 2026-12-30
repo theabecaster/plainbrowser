@@ -1,31 +1,28 @@
 package main
 
-// The replica gate (docs/research/team-friend-design.md §8.2): what the bot
-// committed to its SQLite file counts as safe only once Litestream 0.3 has
-// shipped it to the bucket. Queue rows are acknowledged, welcomes and
-// Abe's replies sent, a mail handed to Resend, and an operator's reply
-// answered "accepted" only behind it.
+// The replica gate: what the bot committed to its SQLite file counts as safe
+// only once Litestream 0.3 has shipped it to the bucket. Queue rows are
+// acknowledged, welcomes and Abe's replies sent, a mail handed to Resend, and
+// an operator's reply answered "accepted" only behind it.
 //
-// Litestream 0.3 keeps no file with the replica's position, but it
-// publishes it: with `addr` set it serves Prometheus metrics, among them
-// litestream_replica_wal_index and litestream_replica_wal_offset{db,name},
-// the position the replica last wrote successfully (set only after an
-// upload succeeds), in shadow WAL coordinates: the WAL file's index and
-// the byte offset in it. The shadow WAL is on the volume, next to the
-// database: .<db>-litestream/generation names the generation, and
+// Litestream 0.3 keeps no file with the replica's position, but with `addr` set
+// it serves Prometheus metrics, among them litestream_replica_wal_index and
+// litestream_replica_wal_offset{db,name}: the position the replica last wrote
+// successfully, in shadow WAL coordinates (the WAL file's index and the byte
+// offset in it). The shadow WAL is on the volume, next to the database:
+// .<db>-litestream/generation names the generation, and
 // generations/<g>/wal/<index>.wal are its files, raw WAL frames.
 //
 // A ticket is taken at time T, then a marker is committed: a random value
-// written to team_meta. SQLite's WAL is one ordered log, so every commit
-// before T is in frames before the marker's. Once Litestream copies the
-// marker into the shadow WAL, the frame that holds it is the target; when
-// the replica's position passes that frame in the same generation,
-// everything committed before T is in the bucket. No sync counter is
-// trusted (a failed sync counts too); only the marker's own place. A new
-// generation (lost WAL continuity) writes a new marker in it, and the
-// replica's gauges from the old one do not count until they move. Without
-// metrics nothing is confirmed: rows stay unacknowledged on the server,
-// which is the safe way to fail.
+// written to team_meta. SQLite's WAL is one ordered log, so every commit before
+// T is in frames before the marker's. Once Litestream copies the marker into
+// the shadow WAL, the frame that holds it is the target; when the replica's
+// position passes that frame in the same generation, everything committed
+// before T is in the bucket. No sync counter is trusted (a failed sync counts
+// too). A new generation (lost WAL continuity) writes a new marker in it, and
+// the replica's gauges from the old one do not count until they move. Without
+// metrics nothing is confirmed: rows stay unacknowledged on the server, which
+// is the safe way to fail.
 
 import (
 	"bufio"
@@ -194,7 +191,6 @@ func (g *replicaGate) shadow() (string, []walFile, error) {
 	return gen, files, nil
 }
 
-// mark commits a new marker for tk.
 func (g *replicaGate) mark(ctx context.Context, tk *replicaTicket) error {
 	gen, files, err := g.shadow()
 	if err != nil {

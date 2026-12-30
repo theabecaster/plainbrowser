@@ -114,8 +114,8 @@ func TestValidKey(t *testing.T) {
 	}
 }
 
-// A '%' anywhere in a host is refused, as a key and from a URL: an escape
-// is never decoded into another host (audit, 2026-12-08).
+// A '%' anywhere in a host is refused: an escape is never decoded into another
+// host.
 func TestPercentHostRefused(t *testing.T) {
 	for _, c := range []struct{ name, host string }{
 		{"escaped dot", "exa%2emple.com"},

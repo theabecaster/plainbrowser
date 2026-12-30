@@ -40,9 +40,9 @@ func (e *env) waiting() int {
 		WHERE NOT l.granted AND a.datname = current_database()`)
 }
 
-// summary is an effects object in a few words, for the cases' wants:
-// "person entry alert push email" for each person, "reporter xN entry ..."
-// for each group, then the reports closed, the bucket and the conditions.
+// summary is an effects object in a few words: "person entry alert push email"
+// for each person, "reporter xN entry ..." for each group, then the reports
+// closed, the bucket and the conditions.
 func summary(t *testing.T, eff any) string {
 	t.Helper()
 	m, ok := eff.(map[string]any)
@@ -105,9 +105,8 @@ func (e *env) dryThenWrite(name string, args []string, token string) (d, m map[s
 		d["env"] != m["env"] || !reflect.DeepEqual(d["tells"], m["tells"]) {
 		e.t.Fatalf("%s: the dry run and the write differ:\n%v\n%v", name, d, m)
 	}
-	// The command's own members: the same names, and the same values but
-	// what only the write makes (a new decision's id, a report's revision,
-	// which comes from a sequence, the generation).
+	// The same names, and the same values but what only the write makes (a new
+	// decision's id, a report's revision, the generation).
 	var dk, mk []string
 	for k := range d {
 		if k != "dry_run" {
@@ -147,8 +146,8 @@ func m2s(args []string) string {
 	return args[0] + " " + args[1]
 }
 
-// (a) Every write and its main branches: the dry run changes nothing, and
-// the write that follows it has the same effects and digest.
+// Every write and its main branches: the dry run changes nothing, and the write
+// that follows it has the same effects and digest.
 func TestDryRunEveryBranch(t *testing.T) {
 	e := newEnv(t)
 	n := 0
@@ -390,9 +389,9 @@ func TestDryRunGroupsReporters(t *testing.T) {
 	}
 }
 
-// (b) A dry run takes the write's row locks, in a short transaction, and
-// holds no advisory lock: on a row a stalled write holds, it waits; once
-// it returns, no lock of it is left.
+// A dry run takes the write's row locks, in a short transaction, and holds no
+// advisory lock: on a row a stalled write holds, it waits; once it returns, no
+// lock of it is left.
 func TestDryRunLocks(t *testing.T) {
 	e := newEnv(t)
 	e.user("ana")
@@ -453,8 +452,8 @@ func TestDryRunLocks(t *testing.T) {
 	}
 }
 
-// (c) --expect-effects: a digest that is not the write's refuses it, before
-// any change, the bucket's included; the dry run's own passes.
+// A digest that is not the write's refuses it, before any change, the bucket's
+// included; the dry run's own passes.
 func TestExpectEffects(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -499,11 +498,10 @@ func TestExpectEffects(t *testing.T) {
 	}
 }
 
-// A claim keeps the effects digest it was confirmed with: a resume of a
-// pending claim must send the same --expect-effects. Another one, or none,
-// is refused wrong_effects under the op's lock, before anything: a marked
-// claim stays pending and this attempt leaves the bucket alone. The
-// resume's own effects are not compared (its bucket step may be done).
+// A resume of a pending claim must send the --expect-effects it was confirmed
+// with. Another one, or none, is refused wrong_effects under the op's lock,
+// before anything: a marked claim stays pending and this attempt leaves the
+// bucket alone.
 func TestResumeBoundToConfirmedEffects(t *testing.T) {
 	e := newEnv(t)
 	bogus := strings.Repeat("0", 64)
@@ -652,8 +650,6 @@ func TestResumeUnmarkedWrongEffects(t *testing.T) {
 		if m := e.opsJSON(append(withOp(args, token), "--expect-effects", digest)...); m["ok"] != true || m["effects_digest"] != digest || !eff.all() {
 			t.Fatalf("%s: the retry with the right digest: %v", w.name, m)
 		}
-		// A resume whose own effects no longer match the confirmed digest
-		// (here the affected account's handle changed) abandons the claim.
 		args, _, eff = w.setup()
 		args, id, handle := e.byAccountID(args)
 		digest = e.dry(args)["effects_digest"].(string)
@@ -674,9 +670,9 @@ func TestResumeUnmarkedWrongEffects(t *testing.T) {
 	}
 }
 
-// (d) The flags: --dry-run needs --json, refuses --op and --expect-effects,
-// is not for ops cancel, and not with --database; the expect flags are
-// checked as for the write; a refusal is the write's, marked dry.
+// --dry-run needs --json, refuses --op and --expect-effects, is not for ops
+// cancel, and not with --database; the expect flags are checked as for the
+// write; a refusal is the write's, marked dry.
 func TestDryRunFlags(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -763,11 +759,11 @@ func (e *env) listed(u *user) map[string]listedEntry {
 	return out
 }
 
-// matchesNotices checks the effects a write reported against what the
-// notices API shows each account after it: a person reported "none" has no
-// new or changed entry; "quiet" one, with no toast; "entry" one, with its
-// toast. Every other account's new or changed entries are reporters'
-// "Report reviewed" entries, quiet, as many as the reporter groups count.
+// matchesNotices checks the effects a write reported against what the notices
+// API shows each account after it: "none" has no new or changed entry; "quiet"
+// one, with no toast; "entry" one, with its toast. Every other account's new or
+// changed entries are reporters' "Report reviewed" entries, quiet, as many as
+// the reporter groups count.
 func (e *env) matchesNotices(name string, eff any, users []*user, before map[*user]map[string]listedEntry) {
 	e.t.Helper()
 	people := map[string]map[string]any{}

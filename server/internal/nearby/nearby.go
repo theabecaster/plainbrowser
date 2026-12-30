@@ -1,11 +1,11 @@
-// Package nearby is People Nearby (docs/research/nearby.md, wire §8A): a
-// phone with the Passport's nearby view open broadcasts a random token over
-// Wi-Fi (Bonjour) and publishes SHA-256 of it here with a sealed card. A phone that
-// hears the token and is itself on the view asks for its owner.
+// Package nearby is People Nearby (wire §8A): a phone with the Passport's
+// nearby view open broadcasts a random token over Wi-Fi (Bonjour) and publishes
+// SHA-256 of it here with a sealed card. A phone that hears the token and is
+// itself on the view asks for its owner.
 //
-// What the server learns is kept small: a token's hash, which account holds
-// it for ten minutes, and a card it can't open (the key comes from the token,
-// which never reaches the server). No resolution is stored or logged.
+// The server learns only a token's hash, which account holds it for ten
+// minutes, and a card it can't open: the key comes from the token, which never
+// reaches the server. No resolution is stored or logged.
 package nearby
 
 import (
@@ -150,9 +150,9 @@ func (s *Service) HandlePublish(w http.ResponseWriter, r *http.Request) error {
 }
 
 // HandleEnd is DELETE /v1/nearby/{id}: the view closed, or the id was never
-// advertised. Only that id of the caller's ends, so a late end from an earlier
-// session never ends a newer one. The row stays, ended, until the sweep. An id
-// that is not the caller's changes nothing (still 204: nothing is learned).
+// advertised. Only that id ends, so a late end from an earlier session never
+// ends a newer one. The row stays, ended, until the sweep. An id that is not
+// the caller's changes nothing and still answers 204: nothing is learned.
 func (s *Service) HandleEnd(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -171,11 +171,11 @@ func (s *Service) HandleEnd(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// HandleResolve is POST /v1/nearby/resolve: {"ids": [...]}, at most
-// ResolveMax. Only a caller that is on the view itself (a live row) gets
-// answers: anyone else is 403 not_allowed. An id answers only while live,
-// for an account with an active handle, that is not the caller and that
-// neither blocked the other. Unknown ids are left out, never named.
+// HandleResolve is POST /v1/nearby/resolve: {"ids": [...]}, at most ResolveMax.
+// Only a caller that is on the view itself (a live row) gets answers: anyone
+// else is 403 not_allowed. An id answers only while live, for an account with
+// an active handle that is not the caller, and never across a block. Unknown
+// ids are left out, never named.
 func (s *Service) HandleResolve(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -258,13 +258,12 @@ func (s *Service) HandleResolve(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// Network is the stored key of the caller's network: HMAC-SHA256 under the
-// rate key of its IPv4 address, or of its IPv6 address's /64 (a home or
-// office network hands each phone its own IPv6 address inside one /64),
-// and of lan, the phone's hash of its own local subnet. The public address
-// alone is not one network: a carrier's shared address (CGNAT) or a VPN's
-// exit holds many homes; the subnet tells most of them apart. An unknown
-// address has no network: it never matches.
+// Network is the stored key of the caller's network: HMAC-SHA256 under the rate
+// key of its IPv4 address, or of its IPv6 address's /64 (each phone has its own
+// address inside one /64), and of lan, the phone's hash of its own local
+// subnet. The public address alone is not one network: a carrier's shared
+// address (CGNAT) or a VPN's exit holds many homes, and the subnet tells most
+// of them apart. An unknown address never matches.
 func Network(rateKey []byte, addr netip.Addr, lan []byte) []byte {
 	addr = addr.Unmap().WithZone("")
 	var raw []byte
@@ -286,15 +285,13 @@ func Network(rateKey []byte, addr netip.Addr, lan []byte) []byte {
 	return m.Sum(nil)
 }
 
-// HandleAround is POST /v1/nearby/around: {"id", "lan"}, the caller's own
-// live id and its hash of its local subnet. The caller is on Wi-Fi (the app
-// asks only then) and wants who else is on the view on the same network:
-// the same public address and the same subnet. The
-// row keeps a keyed hash of the network and when it asked; the answer is
-// the other live rows whose network matches and asked within AroundFresh,
-// never across a block, at most AroundMax, in resolve's shape. The cards
-// stay sealed: only a heard token opens one, so the app shows these by
-// handle. An id that is not the caller's live one is 403 not_allowed.
+// HandleAround is POST /v1/nearby/around: {"id", "lan"}, the caller's own live
+// id and its hash of its local subnet. The answer is the other live rows on the
+// same network that asked within AroundFresh, never across a block, at most
+// AroundMax, in resolve's shape. The row keeps only a keyed hash of the network
+// and when it asked. The cards stay sealed: only a heard token opens one, so
+// the app shows these by handle. An id that is not the caller's live one is 403
+// not_allowed.
 func (s *Service) HandleAround(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)

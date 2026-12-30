@@ -13,9 +13,8 @@ import (
 	"plainbrowser.com/server/internal/devices"
 )
 
-// What a client of the --json contract (docs/moderation-cli.md) needs
-// beyond the commands a person types: a list of what this build can do,
-// free text carried without a shell reading it, and the sites list.
+// What a client of the --json contract (docs/moderation-cli.md) needs beyond
+// the commands a person types.
 
 // Capabilities names what this build offers beyond the commands before
 // it. A client shows a feature only when its name is here, so a client
@@ -47,16 +46,14 @@ func (e *Env) capabilities() error {
 	return nil
 }
 
-// b64Flags are the flags that may carry free text as base64url (design of
-// the --json contract: only these two).
+// b64Flags are the flags that may carry free text as base64url.
 var b64Flags = map[string]string{"note-b64": "note", "reason-b64": "reason"}
 
-// decodeB64Flags turns --note-b64 and --reason-b64 <base64url> into --note
-// and --reason with the decoded text. base64url holds no character a shell
-// reads, so the text reaches the command as written whatever carried the
-// command line. Any other --*-b64 flag, a flag given both ways, bad
-// base64, text that is not UTF-8 or that holds a NUL is an error, and
-// nothing runs.
+// decodeB64Flags turns --note-b64 and --reason-b64 <base64url> into --note and
+// --reason with the decoded text. base64url holds no character a shell reads,
+// so the text reaches the command as written. Any other --*-b64 flag, a flag
+// given both ways, bad base64, text that is not UTF-8 or that holds a NUL is an
+// error, and nothing runs.
 func decodeB64Flags(flags map[string]string) error {
 	for name, value := range flags {
 		plain, ok := b64Flags[name]

@@ -1,13 +1,12 @@
 package main
 
-// Plain Team's keys (docs/research/team-friend-design.md §7.3): the
-// account key, the device key and the prekeys come from three 32-byte
-// seeds in sealed host variables, so a lost volume brings the bot back as
-// the same device with the same keys. The device id is derived from the
-// device seed; each prekey from the prekey seed and its 7-day window on a
-// fixed grid (window w covers [w·7 days, (w+1)·7 days) since the epoch).
-// Rows sealed to a prekey the state no longer lists still open: the key
-// is derived again, but never past protocol §7 rule 6's hard limit.
+// Plain Team's keys: the account key, the device key and the prekeys come from
+// three 32-byte seeds in sealed host variables, so a lost volume brings the bot
+// back as the same device with the same keys. The device id is derived from the
+// device seed; each prekey from the prekey seed and its 7-day window on a fixed
+// grid (window w covers [w·7 days, (w+1)·7 days) since the epoch). Rows sealed
+// to a prekey the state no longer lists still open: the key is derived again,
+// but never past protocol §7 rule 6's hard limit.
 
 import (
 	"bytes"

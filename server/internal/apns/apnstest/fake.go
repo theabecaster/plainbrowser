@@ -50,9 +50,8 @@ func New(now func() time.Time) *Fake {
 }
 
 // SetRespond sets the function that decides each answer; nil means 200 for
-// everything. It receives the 1-based ordinal of the send. Returning a
-// non-nil error simulates "no HTTP answer". It runs without the fake's
-// lock, so it may call Sent.
+// everything. i is the 1-based ordinal of the send. A non-nil error simulates
+// "no HTTP answer". It runs without the fake's lock, so it may call Sent.
 func (f *Fake) SetRespond(fn func(i int, env apns.Environment, n apns.Notification) (apns.Result, error)) {
 	f.mu.Lock()
 	f.respond = fn
@@ -124,9 +123,8 @@ type ChannelOp struct {
 var _ apns.Broadcaster = (*Fake)(nil)
 
 // SetChannelRespond sets the function that answers channel requests; nil means
-// success (201 with a new channel id, 204, 200). It receives the 1-based
-// ordinal among channel requests. A non-zero Status other than the success code
-// is returned as is (create then returns no id).
+// success. i is the 1-based ordinal among channel requests. A non-zero Status
+// other than the success code is returned as is (create then returns no id).
 func (f *Fake) SetChannelRespond(fn func(i int, op ChannelOp) (apns.Result, error)) {
 	f.mu.Lock()
 	f.chanRespond = fn

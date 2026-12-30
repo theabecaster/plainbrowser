@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// REL-034 (smoke-34, 2026-12-17): on a build where dictation is newer, the
-// map's dictation row never reaches the model; the rest of the map does.
+// REL-034: on a build where dictation is newer, the map's dictation row never
+// reaches the model; the rest of the map does.
 func TestMapLeavesOutANewerFeature(t *testing.T) {
 	h, ok := FixtureHelp(devHelp(t), 2600000100)
 	if !ok {
@@ -43,9 +43,9 @@ func TestMapLeavesOutANewerFeature(t *testing.T) {
 	}
 }
 
-// REL-034 (smoke-36, 2026-12-17): the model took the newer note's own steps;
-// the sentence that repeats them goes, the newer-version line stays, and a
-// sentence about something else stays too.
+// REL-034: when the model takes the newer note's own steps, the sentence that
+// repeats them goes, the newer-version line stays, and a sentence about
+// something else stays too.
 func TestTheNewerNotesStepsAreDropped(t *testing.T) {
 	h, ok := FixtureHelp(devHelp(t), 2600000100)
 	if !ok {

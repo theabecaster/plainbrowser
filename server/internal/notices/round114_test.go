@@ -5,11 +5,9 @@ import (
 	"testing"
 )
 
-// Reviews 114 and 115 (Codex, 2026-12-11).
-
-// An appeal's answer on a decision whose comment expired and whose account
-// the previous build deleted (it leaves the decision) is refused and makes
-// no guard for the gone account (114-1).
+// An appeal's answer on a decision whose comment expired and whose account the
+// previous build deleted (it leaves the decision) is refused and makes no guard
+// for the gone account.
 func TestAnAnswerForADeletedAccountMakesNoGuard(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -52,11 +50,10 @@ func TestAnAnswerForADeletedAccountMakesNoGuard(t *testing.T) {
 	}
 }
 
-// The previous build bans a banned account again on the report, with the
-// same rule: the backfill's decision keeps the first ban's date. Once that
-// decision's window has passed with no appeal, the report is let go; the
-// later sanction does not keep it waiting for a decision dated after it
-// (115-1).
+// The previous build bans a banned account again on the report, with the same
+// rule: the backfill's decision keeps the first ban's date. Once that
+// decision's window has passed with no appeal, the report is let go; the later
+// sanction does not keep it waiting for a decision dated after it.
 func TestARepeatedBanDoesNotKeepTheReportPastItsWindow(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")

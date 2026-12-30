@@ -8,11 +8,11 @@ import (
 	"time"
 )
 
-// §9.2 as pure code: what one check does to the claims of one host. The
-// database layer (store.go) loads the claims, calls Plan, settles the
-// activation guards it alone can read, and writes the result.
+// What one check does to the claims of one host, as pure code. The database
+// layer (store.go) loads the claims, calls Plan, settles the activation guards
+// it alone can read, and writes the result.
 
-// The states and end reasons of §2.6.
+// The states and end reasons.
 const (
 	Pending = "pending"
 	Waiting = "waiting"
@@ -30,7 +30,6 @@ const (
 	Banned         = "banned"
 )
 
-// The clocks of §9.1.
 const (
 	Lease         = 72 * time.Hour      // L10
 	Effects       = 7 * 24 * time.Hour  // L11
@@ -43,12 +42,12 @@ const (
 )
 
 // pendingSteps is when the server looks for a new claim's record by itself:
-// while the claim is younger than until, at that very age (every is 0) or
-// each every. Past the last step, twice a day.
+// while the claim is younger than until, at that very age (every is 0) or each
+// every. Past the last step, twice a day.
 //
-// The first look waits 5 minutes on purpose: a DNS service that is asked
-// before the record exists remembers "no record" for as long as the zone
-// says (often 5 minutes to an hour), and would hide the new record that long.
+// The first look waits 5 minutes on purpose: a DNS service asked before the
+// record exists remembers "no record" for as long as the zone says, often 5
+// minutes to an hour.
 var pendingSteps = []struct{ until, every time.Duration }{
 	{FirstLook, 0}, {15 * time.Minute, 0}, {30 * time.Minute, 0}, {time.Hour, 0},
 	{6 * time.Hour, 30 * time.Minute}, {72 * time.Hour, 2 * time.Hour},
@@ -86,18 +85,18 @@ type Claim struct {
 // Holds reports whether the claim is the host's holder.
 func (c *Claim) Holds() bool { return c.State == Active || c.State == Paused }
 
-// Powers is §2.5's powers clock: active and inside the lease.
+// Powers is the powers clock: active and inside the lease.
 func (c *Claim) Powers(now time.Time) bool {
 	return c.State == Active && now.Before(c.ConfirmedUntil)
 }
 
-// SettingsApply is §2.5's settings clock.
+// SettingsApply is the settings clock.
 func (c *Claim) SettingsApply(now time.Time) bool {
 	return c.Holds() && now.Before(c.EffectsUntil)
 }
 
-// ClockEnd is the clock events of §9.2, checked before any proof: the
-// reason the claim ends now, or "".
+// ClockEnd is checked before any proof: the reason the claim ends now by the
+// clock, or "".
 func ClockEnd(c *Claim, now time.Time) string {
 	switch c.State {
 	case Pending, Waiting:
@@ -118,15 +117,14 @@ type Event struct {
 	Action string // pending, waiting, paused, resumed, ended (active comes from Activate)
 }
 
-// Outcome is Plan's answer. Claims are the input, changed in place of a
-// copy; Changed marks rows to write.
+// Outcome is Plan's answer. Claims are changed copies of the input; Changed
+// marks rows to write.
 type Outcome struct {
 	Claims  []Claim
 	Changed []bool
 	Events  []Event
-	// Candidates are the indices that may become active, best first
-	// (§2.6 "Who takes over"); empty when nobody may. The store tries
-	// each in turn against the guards.
+	// Candidates are the indices that may become active, best first. The store
+	// tries each in turn against the guards.
 	Candidates []int
 	// Holder is the index of the holder after the proof events, or -1.
 	Holder int
@@ -153,8 +151,8 @@ func renew(c *Claim, now time.Time) {
 	c.EffectsUntil = now.Add(Effects)
 }
 
-// Plan applies one check to the claims of one host (§9.2, in its order).
-// verdict gives each claim's verdict for its own value.
+// Plan applies one check to the claims of one host. verdict gives each claim's
+// verdict for its own value.
 func Plan(now time.Time, claims []Claim, verdict func(*Claim) Verdict) *Outcome {
 	o := &Outcome{Claims: append([]Claim(nil), claims...), Changed: make([]bool, len(claims)), Holder: -1}
 	for i := range o.Claims {
@@ -225,9 +223,7 @@ func Plan(now time.Time, claims []Claim, verdict func(*Claim) Verdict) *Outcome 
 		}
 		return string(ca.ID[:]) < string(cb.ID[:])
 	})
-	// 4. Replacement.
-	// The holder's record must be gone in this very look: one service that
-	// still, or again, sees it leaves the answer unknown.
+	//   4. Replacement. The holder's record must be gone in this very look: one service that still sees it leaves the answer unknown.
 	if h := o.Holder; h >= 0 && o.Claims[h].State == Paused && vs[h] == Gone && len(there) > 0 {
 		c := &o.Claims[h]
 		if c.ReplaceAfter.IsZero() {
@@ -294,9 +290,8 @@ func (o *Outcome) Refuse(i int, reason string, now time.Time) {
 	o.end(i, reason, now)
 }
 
-// NextLook is the host's next look after an outcome (§2.5 "When it
-// looks"): the earliest of what its live claims need. jitter returns a
-// duration in [0, n).
+// NextLook is the host's next look after an outcome: the earliest of what its
+// live claims need. jitter returns a duration in [0, n).
 func NextLook(now time.Time, claims []Claim, holderVerdict Verdict, retryOK bool, jitter func(time.Duration) time.Duration) time.Time {
 	var next time.Time
 	take := func(t time.Time) {

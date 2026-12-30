@@ -1,29 +1,27 @@
-// Package evalgate is Plain Team's production AI gate
-// (docs/research/team-friend-design.md §12.2): the records the eval runner
-// (cmd/plain-team-eval) writes on dev, and the checks the production bot
+// Package evalgate is Plain Team's production AI gate: the records the eval
+// runner (cmd/plain-team-eval) writes on dev, and the checks the production bot
 // (plain-team) makes on them before it lets the AI answer.
 //
 //   - last-smoke.json: the last passing smoke run's prompt_hash, model and
 //     answer_hash (-suite smoke -record-smoke).
 //   - last-retrieval.json: the last recorded retrieval run per mode, with its
 //     rate and answer hash (-retrieval -mode M -record).
-//   - last-notes.json: the last passing notes run (-suite notes
-//     -record-notes): each build's note hash it checked, at an answer hash.
-//   - last-known.json: the last passing known run (-suite known
-//     -record-known): each known problem title it checked (by hash), at an
-//     answer and bot hash.
+//   - last-notes.json: the last passing notes run (-suite notes -record-notes):
+//     each build's note hash it checked, at an answer hash.
+//   - last-known.json: the last passing known run (-suite known -record-known):
+//     each known problem title it checked (by hash), at an answer and bot hash.
 //   - gates.json: the thresholds; thresholds.retrieval is the bar.
 //
 // The answer hash covers the help without its release notes
 // (assist.AnswerHashOf): what decides an answer. A changed article, place,
-// control, phrase, fixed line, prompt, model or retrieval mode shuts the
-// gate until the smoke and retrieval records are made again. A release note
-// alone never does: a note without a passing notes record is left out of
-// every answer (the bot says nothing of it), never told unchecked.
+// control, phrase, fixed line, prompt, model or retrieval mode shuts the gate
+// until the smoke and retrieval records are made again. A release note alone
+// never does: a note without a passing notes record is left out of every
+// answer, never told unchecked.
 //
 // The files sit in tools/plain-friends/eval/ and are copied into the bot's
-// image (deploy/Dockerfile). A number here never blocks a TestFlight build:
-// it only keeps production's AI off.
+// image (deploy/Dockerfile). A number here never blocks a TestFlight build: it
+// only keeps production's AI off.
 package evalgate
 
 import (

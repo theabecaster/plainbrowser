@@ -262,9 +262,9 @@ func TestChatLogOfAnsweredQuestions(t *testing.T) {
 	}
 }
 
-// 30 days, by the maintenance pass, and the audit too (owner, 2026-12-15); an account's deletion
-// takes its log at once and keeps its audit rows without it; No Thanks and
-// AI off delete the AI thread and not the reading log.
+// 30 days, by the maintenance pass, and the audit too; an account's deletion
+// takes its log at once and keeps its audit rows without it; No Thanks and AI
+// off delete the AI thread and not the reading log.
 func TestChatRetentionAndDeletion(t *testing.T) {
 	fx := newTeamFixture(t)
 	p, q := fx.fs.person(), fx.fs.person()
@@ -289,7 +289,7 @@ func TestChatRetentionAndDeletion(t *testing.T) {
 		t.Fatal("the audit outlived 30 days")
 	}
 
-	// AI off after a yes (owner, 2026-12-27): the AI thread goes; the reading log stays.
+	// AI off after a yes: the AI thread goes; the reading log stays.
 	withAssistant(t, fx, false, nil, &evalAnswerer{reply: assist.Reply{Kind: "answer", Text: "They're in Favorites."}})
 	fx.deliver(p, consentYes)
 	fx.team.db.Exec(`INSERT INTO assist_turns (account, epoch, role, text, at) VALUES (?, 3, 'user', 'x', ?)`, p.id.String(), time.Now().Unix())
@@ -363,9 +363,9 @@ func TestTeamServerDefault(t *testing.T) {
 
 func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 
-// The commands (always on, no switch): list is metadata only; show is one thread;
-// reply goes as Abe's own words with no byline and the push of any message;
-// every use is audited; the hour's limits hold.
+// The commands: list is metadata only; show is one thread; reply goes as Abe's
+// own words with no byline and the push of any message; every use is audited;
+// the hour's limits hold.
 func TestChatsCommands(t *testing.T) {
 	fx := newTeamFixture(t)
 	p, q := fx.fs.person(), fx.fs.person()
@@ -619,10 +619,10 @@ func TestChatsCommandsNeverShowAnOldChat(t *testing.T) {
 	}
 }
 
-// chats list --who: each listed account's handle, read from the server with
-// the bot's own session at the time of the command and stored nowhere;
-// audited as "who" with its own hourly limit; a handle the server gives in
-// another form is left out. Without --who the list is as before.
+// chats list --who: each listed account's handle, read from the server with the
+// bot's own session at the time of the command and stored nowhere; audited as
+// "who" with its own hourly limit; a handle the server gives in another form is
+// left out.
 func TestChatsListWho(t *testing.T) {
 	fx := newTeamFixture(t)
 	p, q, r := fx.fs.person(), fx.fs.person(), fx.fs.person()

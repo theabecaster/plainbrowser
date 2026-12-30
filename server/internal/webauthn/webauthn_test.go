@@ -398,7 +398,6 @@ func TestRegistrationChecks(t *testing.T) {
 	if _, err := VerifyRegistration(prod, h, cred, cd(v5ClientData), att(append(ad, 0x00))); code(err) != Malformed {
 		t.Errorf("extensions not a map: %v", err)
 	}
-	// Sizes.
 	if CheckRegistrationSizes(cred, make([]byte, 2049), nil) == nil || CheckRegistrationSizes(cred, nil, make([]byte, 4097)) == nil ||
 		CheckRegistrationSizes(nil, nil, nil) == nil || CheckRegistrationSizes(make([]byte, 1024), nil, nil) == nil {
 		t.Error("size limits")
@@ -498,8 +497,8 @@ func TestAssertionChecks(t *testing.T) {
 			t.Errorf("%s: got %v, want %s", c.name, err, c.want)
 		}
 	}
-	// A signed fixture with BS set and BE clear (P13): the flags, not the
-	// signature, refuse it.
+	// A signed fixture with BS set and BE clear: the flags, not the signature,
+	// refuse it.
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	kc := append(unhex(t, "a5010203262001215820"), key.X.FillBytes(make([]byte, 32))...)
 	kc = append(append(kc, 0x22, 0x58, 0x20), key.Y.FillBytes(make([]byte, 32))...)
@@ -517,7 +516,6 @@ func TestAssertionChecks(t *testing.T) {
 	if a, err := VerifyAssertion(prod, kc, false, cd, okAD, sign(okAD)); err != nil || a.BS {
 		t.Errorf("device-bound key: %v", err)
 	}
-	// Sizes.
 	if CheckAssertionSizes([]byte{1}, cd, ad, sig) != nil {
 		t.Error("vector sizes refused")
 	}
@@ -528,8 +526,8 @@ func TestAssertionChecks(t *testing.T) {
 	}
 }
 
-// C3: no panic, bounded allocation, and every failure is passkey_malformed
-// (or a later named check) for arbitrary attestation objects.
+// No panic, bounded allocation, and every failure is passkey_malformed (or a
+// later named check) for arbitrary attestation objects.
 func FuzzAttestationObject(f *testing.F) {
 	f.Add(append(unhex(f, v5AttPrefix), v5AuthData(f)...))
 	f.Add(unhex(f, "a363666d74667061636b65646761747453746d74a363616c672663736967410063783563814101"))

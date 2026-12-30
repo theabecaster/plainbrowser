@@ -1,8 +1,6 @@
-// Package devices implements the wire's §4 and §6: account identity and
-// device lists (hash chain, versions, rollback refusal), prekeys (upload,
-// windows, retirement watermark), each device's queue with its numbers and
-// acknowledgement, and the "device signed out" operation auth runs when a
-// bound session ends.
+// Package devices implements the wire protocol's device side: identities and
+// device lists, prekeys, queues and streams, conversations and their messages,
+// attachments, history, pushes and countdowns (docs/messages-api.md).
 package devices
 
 import (
@@ -38,18 +36,16 @@ type Service struct {
 	Log   *slog.Logger
 	Auth  *auth.Service
 
-	// Hub fans notifications out to the open event streams; Shutdown ends
-	// when the server begins to stop. Stream holds the stream's timings.
-	// Push sends notifications; nil: none are sent and the jobs wait.
-	// PushTopic is the environment's bundle id.
+	// Push sends notifications; nil: none are sent and the jobs wait. PushTopic
+	// is the environment's bundle id.
 	Push      apns.Sender
 	PushTopic string
-	// ClaimsDelete is site claims' Delete Account step (claims.DeleteAccountTx),
-	// run after Site Comments'. Nil: none.
+	// ClaimsDelete is site claims' Delete Account step, run after Site
+	// Comments'. Nil: none.
 	ClaimsDelete   func(ctx context.Context, tx pgx.Tx, account ids.ID) error
 	pushAuthFailed atomic.Bool
-	// JoinBase is the web origin of invite links ("https://plainbrowser.com");
-	// a link is JoinBase + "/join#" + code.
+	// JoinBase is the web origin of invite links; a link is JoinBase + "/join#"
+	// + code.
 	JoinBase string
 	// Bucket is the object store for attachments.
 	Bucket bucket.Store
@@ -64,51 +60,41 @@ type Service struct {
 	// Broadcast manages channels and sends on them. Nil: Push's, when it
 	// implements apns.Broadcaster.
 	Broadcast apns.Broadcaster
-	// OnReplaced runs after an account-key replacement commits (it wakes
-	// the start_fresh_mail job); nil: nothing.
+	// OnReplaced runs after an account-key replacement commits. Nil: nothing.
 	OnReplaced func()
-	// ReportStored is called after a report commits (the alert job's
-	// wake). It must not block. Nil: nothing.
+	// ReportStored is called after a report commits. It must not block. Nil:
+	// nothing.
 	ReportStored func()
 	// CountdownPublishConcurrency caps how many countdown publish calls may
-	// hold a session advisory lock (and pooled DB connection) across an
-	// outside APNs call at once. Zero defaults to max(1, min(poolMax/4, poolMax-2))
-	// and runtime clamping never exceeds poolMax-2 (for poolMax > 2) so the
-	// scheduler's job-lock connection plus at least one normal query keep
-	// headroom.
+	// each hold a pooled connection across an APNs call at once. Zero: the
+	// default, max(1, min(poolMax/4, poolMax-2)). Never above poolMax-2, so the
+	// scheduler's job lock and at least one normal query keep a connection.
 	CountdownPublishConcurrency int
 	countdownPublishSemOnce     sync.Once
 	countdownPublishSem         chan struct{}
-	// countdownStartBeforeTargets, when set by internal tests, runs right
-	// before runCountdownStart's per-target publish loop (outside any publish
-	// lock).
+	// Test hook: runs right before runCountdownStart's per-target publish loop,
+	// outside any publish lock.
 	countdownStartBeforeTargets func(ctx context.Context, key string)
-	// countdownPurgeBeforeSend, when set by internal tests, runs after
-	// runCountdownPurge reads the channel row and before entering its
-	// publish-locked calls (outside any publish lock).
+	// Test hook: runs after runCountdownPurge reads the channel row, before its
+	// publish-locked calls.
 	countdownPurgeBeforeSend func(ctx context.Context, chanID int64)
-	// countdownCallTimeoutOverride, when > 0 in internal tests, overrides
-	// countdownCallTimeout for outside APNs calls.
+	// Overrides countdownCallTimeout in tests, when > 0.
 	countdownCallTimeoutOverride time.Duration
-	// countdownPutPushAfterRowLock, when set by internal tests, runs inside
-	// HandlePutPush's transaction right after locking affected countdowns rows.
+	// Test hook: runs in HandlePutPush's transaction right after it locks the
+	// affected countdowns rows.
 	countdownPutPushAfterRowLock func(ctx context.Context, keys []string)
-	// countdownPutPushSkipUnlockedCheck, when set by internal tests, skips
-	// HandlePutPush's post-update hasUnlockedTargetCountdowns restart check so
-	// tests can isolate lockTargetCountdownsForDevices from its secondary
-	// restart defence.
+	// Test hook: skips HandlePutPush's post-update restart check
+	// (hasUnlockedTargetCountdowns), to test lockTargetCountdownsForDevices
+	// without that second defence.
 	countdownPutPushSkipUnlockedCheck bool
-	// countdownStartAfterRowLock, when set by internal tests, runs inside
-	// sendCountdownStartOne's fence transaction right after locking the
-	// countdowns row FOR UPDATE.
+	// Test hook: runs in sendCountdownStartOne's fence transaction right after
+	// it locks the countdowns row.
 	countdownStartAfterRowLock func(ctx context.Context, key string)
-	// countdownStartBeforePreliminaryOutcome, when set by internal tests, runs
-	// right before runCountdownStart records preliminary triage outcomes
-	// ('ineligible', 'no_token', 'no_tag').
+	// Test hook: runs right before runCountdownStart records preliminary
+	// outcomes ('ineligible', 'no_token', 'no_tag').
 	countdownStartBeforePreliminaryOutcome func(ctx context.Context, key string)
-	// countdownStartBeforeRejectOutcome, when set by internal tests, runs
-	// right before recording a non-retryable channel refusal outcome in
-	// runCountdownStart.
+	// Test hook: runs right before runCountdownStart records a non-retryable
+	// channel refusal.
 	countdownStartBeforeRejectOutcome func(ctx context.Context, key string)
 }
 
@@ -169,7 +155,6 @@ func versionConflict(dl, sig []byte) *httpx.Error {
 		With("list", SignedList{DL: dl, Sig: sig})
 }
 
-// identity is an account_identity row.
 type identity struct {
 	Key     []byte
 	Version uint64
@@ -180,10 +165,10 @@ type identity struct {
 // lockIdentity takes lock 3 on the account's identity row: FOR UPDATE to
 // publish, FOR SHARE to read lists and dormancy. nil: no identity yet.
 //
-// An account without an identity yet has no row to lock, so lock 3 is, for
-// every account, an advisory lock on its id first (shared to read,
-// exclusive to publish), then the row. That serializes a first enrollment
-// with a commit that adds the account to a conversation.
+// An account without an identity has no row to lock, so lock 3 is always an
+// advisory lock on the account's id first (shared to read, exclusive to
+// publish), then the row. That serializes a first enrollment with a commit that
+// adds the account to a conversation.
 func lockIdentity(ctx context.Context, tx pgx.Tx, account ids.ID, forUpdate bool) (*identity, error) {
 	mode := " FOR SHARE"
 	var err error
@@ -217,7 +202,6 @@ func currentList(ctx context.Context, q db.Querier, account ids.ID, version uint
 	return dl, sig, err
 }
 
-// publishKind says which endpoint is publishing.
 type publishKind int
 
 const (
@@ -385,8 +369,7 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 		}
 		bindSession = true
 	case publishEnroll:
-		// The device it enrolls is the one new device of the list. A bound
-		// session may enroll only when the list removes its own device.
+		// A bound session may enroll only when the list removes its own device.
 		if len(added) != 1 || added[0] != p.deviceID {
 			return 0, httpx.ErrForbidden
 		}
@@ -399,13 +382,13 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 			bindSession = true
 		}
 	case publishReplace:
-		// One device with a new id and key; every device of the old list
-		// goes, the replacing phone's old id included.
+		// One device with a new id and key; every device of the old list goes,
+		// the replacing phone's old id included.
 		if len(l.Devices) != 1 || len(added) != 1 || added[0] != p.deviceID {
 			return 0, errBadVersion
 		}
-		// The daily limit is checked before the grant is spent, so a
-		// refusal leaves the re-authentication for tomorrow's try.
+		// Checked before the grant is spent, so a refusal leaves the
+		// re-authentication for tomorrow's try.
 		if extra, err = replaceAllowed(ctx, tx, account, p.ended, now); err != nil {
 			return 0, err
 		}
@@ -431,14 +414,14 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	}
 
 	// The whole lock set of the change, once and in order: lock 4 on the
-	// removed devices' prekeys, then lock 5 on every queue it touches (the
-	// removed devices' and the audience's), sorted together.
+	// removed devices' prekeys, then lock 5 on every queue it touches, sorted
+	// together.
 	audience, err := s.audienceOf(ctx, tx, account)
 	if err != nil {
 		return 0, err
 	}
-	// Plain Team's greeting (team.go): the first identity only. Its queues
-	// join the change's lock set.
+	// Plain Team's greeting, at the first identity only. Its queues join the
+	// change's lock set.
 	locked := audience
 	greet, greetTo := false, []ids.ID(nil)
 	if p.kind == publishIdentity {
@@ -457,8 +440,8 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, locked); err != nil {
 		return 0, err
 	}
-	// The change. Removed devices are revoked at once: sessions, push
-	// tokens, prekeys and queue rows.
+	// Removed devices are revoked at once: sessions, push tokens, prekeys and
+	// queue rows.
 	if err := s.endDevices(ctx, tx, removed, "removed_at", now); err != nil {
 		return 0, err
 	}
@@ -467,13 +450,11 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 		keep = p.sess.ID
 	}
 	if !(p.kind == publishUpdate && removesOwn) {
-		// A device that removes itself (Sign Out with the account key) is
-		// revoked at once like any removed device, its own session
-		// included: its Sign Out call then finds the session gone.
+		// A device that removes itself is revoked at once like any other, its
+		// own session included: its Sign Out call then finds the session gone.
 		keep = p.sess.ID
 	}
-	// The phones that lose their place learn why (auth §7.6): replaced by a
-	// new account key, or removed by a list change.
+	// The phones that lose their place learn why (auth §7.6).
 	reason := auth.EndRemoved
 	if p.kind == publishReplace {
 		reason = auth.EndReplaced
@@ -482,10 +463,8 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 		return 0, err
 	}
 	if p.kind == publishReplace {
-		// A replacement ends every other session of the account, unbound
-		// ones too (a phone still setting up, a sign-in elsewhere), so a
-		// recovery is clean (key-recovery-design §7.1). The account's
-		// address hears of it once (§0.2).
+		// A replacement ends every other session of the account, unbound ones
+		// too, so a recovery is clean. The account's address hears of it once.
 		if err := auth.EndOtherSessions(ctx, tx, account, p.sess.ID, auth.EndReplaced, now); err != nil {
 			return 0, err
 		}
@@ -563,9 +542,7 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 			return 0, err
 		}
 	}
-	// The list reaches the account's own remaining devices and every device
-	// of every account that shares a conversation with it.
-	// Not the device that published it: it holds the list already.
+	// Not to the device that published the list: it holds it already.
 	self := p.deviceID
 	if p.kind == publishUpdate {
 		self = *p.sess.Device
@@ -595,8 +572,8 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, p publication, now tim
 	return l.Version, nil
 }
 
-// endDevices revokes devices: prekeys retired with the watermark, push
-// token and queue deleted. column is removed_at (a list removed them) or
+// endDevices revokes devices: prekeys retired with the watermark, push token
+// and queue deleted. column is removed_at (a list removed them) or
 // signed_out_at (their session ended).
 func (s *Service) endDevices(ctx context.Context, tx pgx.Tx, devices []ids.ID, column string, now time.Time) error {
 	return s.endDevicesOpts(ctx, tx, devices, column, now, true)
@@ -616,9 +593,8 @@ func (s *Service) endDevicesOpts(ctx context.Context, tx pgx.Tx, devices []ids.I
 		return err
 	}
 	if lockCountdowns {
-		// Plan §13.5 "The start's fence": lock affected countdowns rows in
-		// ascending key order before clearing devices' tokens or marking them
-		// signed out/removed.
+		// The affected countdowns rows, in ascending key order, before any
+		// device row changes (lockTargetCountdownsForDevices).
 		if _, err := lockTargetCountdownsForDevices(ctx, tx, sorted); err != nil {
 			return err
 		}
@@ -705,10 +681,10 @@ func (s *Service) enqueueHeads(ctx context.Context, tx pgx.Tx, account, device i
 	return nil
 }
 
-// storePrekeys checks and stores signed prekeys of one device (protocol
-// §7 rule 2): signature, owner, the 7-day window, no overlap with another
-// stored window of the device. An identical prekey is a no-op. It returns
-// how many windows lie ahead.
+// storePrekeys checks and stores signed prekeys of one device (protocol §7 rule
+// 2): signature, owner, the 7-day window, no overlap with another stored
+// window. An identical prekey is a no-op. It returns how many windows lie
+// ahead.
 func (s *Service) storePrekeys(ctx context.Context, tx pgx.Tx, account ids.ID, dev protocol.Device, listVersion uint64, prekeys []SignedPrekey, now time.Time) (int, error) {
 	if len(prekeys) < 1 || len(prekeys) > maxPrekeyUpload {
 		return 0, httpx.ErrMalformed
@@ -778,10 +754,10 @@ type Row struct {
 }
 
 // Enqueue appends row to each device's queue: lock 5 on every counter in
-// ascending device id order, the next number from each, the rows, and
-// NOTIFY queue per device. Because each counter stays locked until commit,
-// a queue's numbers become visible in increasing order with no gaps. A
-// device without a queue (signed out or removed) gets nothing.
+// ascending device id order, the next number from each, the rows, and NOTIFY
+// queue per device. Each counter stays locked until commit, so a queue's
+// numbers become visible in increasing order with no gaps. A device without a
+// queue gets nothing.
 func (s *Service) Enqueue(ctx context.Context, tx pgx.Tx, devices []ids.ID, row Row) error {
 	_, err := s.enqueue(ctx, tx, devices, row)
 	return err
@@ -836,9 +812,8 @@ type enqueueItem struct {
 	Body   map[string]any
 }
 
-// enqueueMany appends one row with a per-device body to each distinct
-// device's queue, sharing Kind, At, Conversation, Seq and Sender. Lock 5
-// is taken in ascending device id order.
+// enqueueMany appends one row with a per-device body to each distinct device's
+// queue. Lock 5 is taken in ascending device id order.
 func (s *Service) enqueueMany(ctx context.Context, tx pgx.Tx, meta Row, items []enqueueItem) (map[ids.ID]int64, error) {
 	numbers := map[ids.ID]int64{}
 	if len(items) == 0 {
@@ -891,10 +866,9 @@ func (s *Service) enqueueMany(ctx context.Context, tx pgx.Tx, meta Row, items []
 	return numbers, nil
 }
 
-// DevicesSignedOut implements auth.Hooks: the wire's "device signed out"
-// (§4), in the transaction that ended the device's bound session. Its
-// prekeys are retired, it is dormant for good, its push token and queue
-// are deleted. The device id stays in the list until a list removes it.
+// DevicesSignedOut implements auth.Hooks: the wire's "device signed out" (§4),
+// in the transaction that ended the devices' bound sessions. A device stays in
+// the list, dormant for good, until a list removes it.
 func (s *Service) DevicesSignedOut(ctx context.Context, tx pgx.Tx, account ids.ID, devices []ids.ID, now time.Time) error {
 	// Lock 3 first, in the wire's order.
 	if _, err := lockIdentity(ctx, tx, account, true); err != nil {
@@ -905,9 +879,9 @@ func (s *Service) DevicesSignedOut(ctx context.Context, tx pgx.Tx, account ids.I
 	return s.endDevices(ctx, tx, devices, "signed_out_at", now)
 }
 
-// PreserveForReports implements auth.Hooks (moderation 7.5): when an
-// account that an open report names deletes itself, its tombstone tags are
-// kept as a pending case, so a ban can still stand on that report.
+// PreserveForReports implements auth.Hooks (moderation 7.5): when an account
+// that an open report names deletes itself, its tombstone tags are kept as a
+// pending case, so a ban can still stand on that report.
 func (s *Service) PreserveForReports(ctx context.Context, tx pgx.Tx, account ids.ID, tags [][]byte, handleTag []byte, now time.Time) error {
 	var open bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM reports WHERE state = 'open' AND reported @> ARRAY[$1]::uuid[])`, account).Scan(&open); err != nil {
@@ -923,7 +897,7 @@ func (s *Service) PreserveForReports(ctx context.Context, tx pgx.Tx, account ids
 	if tags == nil {
 		tags = [][]byte{} // an account without a sign-in method: an empty list, not NULL
 	}
-	// The handle only as its keyed hash (review round 2): never the text.
+	// The handle only as its keyed hash, never the text.
 	_, err := tx.Exec(ctx, `INSERT INTO pending_cases (account_id, tags, handle, handle_tag, created_at) VALUES ($1, $2, NULL, $3, $4)
 		ON CONFLICT (account_id) DO UPDATE SET tags = $2, handle = NULL, handle_tag = $3`, account, tags, handleTag, now)
 	return err
@@ -948,9 +922,8 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	if err != nil {
 		return err
 	}
-	// Lock 5 on its own queues only, in id order (operations 5.1). The
-	// account_deleted rows for everyone who shared a conversation with it
-	// go out after the commit, in finish_deletes (NotifyDeletes), so this
+	// Lock 5 on its own queues only, in id order. The account_deleted rows for
+	// everyone else go out after the commit (NotifyDeletes), so this
 	// transaction never holds other people's queues.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM prekeys WHERE device_id = ANY($1) ORDER BY device_id, prekey_id FOR UPDATE`, own); err != nil {
 		return err
@@ -958,37 +931,35 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM device_queues WHERE device_id = ANY($1) ORDER BY device_id FOR UPDATE`, own); err != nil {
 		return err
 	}
-	// Countdowns (plan §5.3, §13.5 row 9 & "The start's fence", P10): lock
-	// channel -> publish -> countdowns (both sender and own target keys in one
-	// ascending key order) -> countdown_channels before endDevices updates the
-	// account's devices rows, so no lock order inversion occurs.
+	// Countdowns before endDevices updates the devices rows, in the order
+	// channel, publish, countdowns (as sender and as target, in one ascending
+	// key order), countdown_channels, so no lock order inversion occurs.
 	if err := deleteAccountCountdownsWithTargets(ctx, tx, account, own, now); err != nil {
 		return err
 	}
 	if err := s.endDevicesOpts(ctx, tx, own, "signed_out_at", now, false); err != nil {
 		return err
 	}
-	// Plain Team never greets a deleted account (team.go): its queued rows
-	// are voided and its greeting row goes with its data.
+	// Plain Team never greets a deleted account: its queued rows are voided and
+	// its greeting row goes.
 	if err := auth.CancelTeamGreeting(ctx, tx, s.team(), account, now); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM team_greetings WHERE account_id = $1`, account); err != nil {
 		return err
 	}
-	// Withdraw what it sent: every envelope row it sent that still sits in
-	// another device's queue becomes a void row in place. It keeps q and
-	// at, so no queue number disappears.
+	// Every envelope row it sent that still sits in another device's queue
+	// becomes a void row in place. It keeps q and at, so no queue number
+	// disappears.
 	if _, err := tx.Exec(ctx, `UPDATE queue_rows SET kind = 'void', body = '{}'::jsonb, conversation_id = NULL, seq = NULL, sender_account = NULL
 		WHERE sender_account = $1 AND kind = 'envelope'`, account); err != nil {
 		return err
 	}
-	// Site Comments (site-comments §11), after the wire's locks: its likes
-	// and replies go, and its roots go or lose their author.
+	// Site Comments, after the wire's locks.
 	if err := comments.DeleteAccountTx(ctx, tx, account); err != nil {
 		return err
 	}
-	// Site claims (site-claim-design §5.4): its claims end and lose the account.
+	// Site claims: its claims end and lose the account.
 	if s.ClaimsDelete != nil {
 		if err := s.ClaimsDelete(ctx, tx, account); err != nil {
 			return err
@@ -1006,8 +977,9 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM blocks WHERE blocker = $1 OR blocked = $1`,
 		`DELETE FROM accepted WHERE a = $1 OR b = $1`,
 		`DELETE FROM group_declines WHERE account_id = $1 OR requester = $1`,
-		// Request pushes: its own pairs go; as a sender its id is replaced by a random one,
-		// so the recipient's daily cap still counts the push (the sweep removes it after a day).
+		// Its own pairs go; as a sender its id is replaced by a random one, so
+		// the recipient's daily cap still counts the push (the sweep removes it
+		// after a day).
 		`DELETE FROM request_pushes WHERE recipient = $1`,
 		`UPDATE request_pushes SET sender = gen_random_uuid() WHERE sender = $1`,
 		`DELETE FROM request_messages WHERE sender = $1 OR conversation_id IN (
@@ -1016,8 +988,8 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM request_controls WHERE sender = $1 OR conversation_id IN (
 			SELECT m.conversation_id FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id
 			WHERE m.account_id = $1 AND c.kind = 'dm')`,
-		// Plain Team's record of its DMs with this account (App Review 5.1.1(v), audit A12): the
-		// row is the conversation id alone, but it says the two of them talked.
+		// Plain Team's record of its DMs with this account: a conversation id
+		// alone, but it says the two of them talked.
 		`DELETE FROM team_dms WHERE conversation_id IN (
 			SELECT m.conversation_id FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id
 			WHERE m.account_id = $1 AND c.kind = 'dm')`,
@@ -1036,7 +1008,7 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM history_logs WHERE account_id = $1`,
 		`DELETE FROM account_settings WHERE account_id = $1`,
 		// People Nearby: its tokens stop now and lose the account and the card;
-		// the ids stay reserved until the sweep (nearby.Keep).
+		// the ids stay reserved until the sweep.
 		`UPDATE nearby_presence SET ended = true, card = '\x00'::bytea, account_id = '00000000-0000-0000-0000-000000000000',
 			network = NULL, network_at = NULL WHERE account_id = $1`,
 	} {
@@ -1044,8 +1016,8 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 			return err
 		}
 	}
-	// Every attachment it reserved is failed, so the job removes its
-	// objects, and loses its account id (operations 5.1).
+	// Every attachment it reserved is failed, so the job removes its objects,
+	// and loses its account id.
 	if _, err := tx.Exec(ctx, `UPDATE attachments SET state = 'failed', failed_at = coalesce(failed_at, $2), account_id = NULL
 		WHERE account_id = $1`, account, now); err != nil {
 		return err
@@ -1053,17 +1025,16 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 	if _, err := tx.Exec(ctx, `DELETE FROM upload_counters WHERE account_id = $1`, account); err != nil {
 		return err
 	}
-	// The identity row is marked deleted and kept with the list history;
-	// device rows stay too, so their ids never return.
+	// The identity row is marked deleted and kept with the list history; device
+	// rows stay too, so their ids never return.
 	_, err = tx.Exec(ctx, `UPDATE account_identity SET deleted_at = $2 WHERE account_id = $1`, account, now)
 	return err
 }
 
-// NotifyDeletes is the fan-out half of finish_deletes (operations 5.1):
-// for each deletion_list row not yet notified, one transaction locks the
-// queues of every device that shares a conversation with the deleted
-// account (its member rows stay, protocol §10), puts an account_deleted
-// row in each and sets notified_at.
+// NotifyDeletes is the fan-out half of finish_deletes (operations 5.1): for
+// each deletion_list row not yet notified, one transaction puts an
+// account_deleted row in the queue of every device that shares a conversation
+// with the account, and sets notified_at.
 func (s *Service) NotifyDeletes(ctx context.Context) error {
 	rows, err := s.Pool.Query(ctx, `SELECT account_id FROM deletion_list WHERE notified_at IS NULL ORDER BY deleted_at LIMIT 200`)
 	if err != nil {
@@ -1076,8 +1047,7 @@ func (s *Service) NotifyDeletes(ctx context.Context) error {
 	for _, account := range pending {
 		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			now := s.now()
-			// Everyone who shares or shared a conversation with it: a group
-			// that removed it before this run still hears.
+			// A group that removed it before this run still hears.
 			rows, err := tx.Query(ctx, `SELECT DISTINCT q.device_id FROM (
 					SELECT conversation_id FROM conversation_members WHERE account_id = $1
 					UNION SELECT conversation_id FROM former_members WHERE account_id = $1) mine
@@ -1128,11 +1098,10 @@ func (s *Service) DeletesCheck() func(ctx context.Context) []string {
 func (s *Service) RetirePrekeys(ctx context.Context) error {
 	now := s.now()
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		// Lock 4 in its own statement. A bundle holds FOR SHARE on the
-		// prekeys it seals to until it commits, so this waits for it; the
-		// next statement then reads each device's last_q in a fresh
-		// snapshot, after that bundle's queue numbers are committed. Every
-		// envelope sealed to a prekey so has a number ≤ its watermark.
+		// Lock 4 in its own statement. A bundle holds FOR SHARE on the prekeys
+		// it seals to until it commits, so this waits for it; the next
+		// statement then reads each device's last_q in a fresh snapshot. So
+		// every envelope sealed to a prekey has a number ≤ its watermark.
 		rows, err := tx.Query(ctx, `SELECT device_id, prekey_id FROM prekeys
 			WHERE retired_at IS NULL AND not_after + 600000 <= $1
 			ORDER BY device_id, prekey_id FOR UPDATE`, now.UnixMilli())

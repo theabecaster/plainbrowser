@@ -73,7 +73,6 @@ func (r *reader) done() error {
 	return nil
 }
 
-// writer builds canonical bytes.
 type writer struct{ b []byte }
 
 func (w *writer) label(s string) { w.b = append(append(w.b, byte(len(s))), s...) }

@@ -14,9 +14,9 @@ type Link struct {
 	URL    string `json:"url"`
 }
 
-// ParseLinks finds the links of a comment (§7 "Links"). The app runs the
-// same rules against the same fixture (docs/messages-fixtures/
-// comment-links.json), so the server counts the links a reader will see:
+// ParseLinks finds the links of a comment. The app runs the same rules against
+// the same fixture (docs/messages-fixtures/comment-links.json), so the server
+// counts the links a reader will see:
 //
 //  1. The text is cut into words at white space.
 //  2. Leading '(' characters are not part of a link.
@@ -25,10 +25,8 @@ type Link struct {
 //     neither applies.
 //  4. What is left is a link when it starts with http:// or https:// (any
 //     case), or with www. (any case), which is taken as https://.
-//  5. Its host must have a thread key (§4): an IP address, localhost, a
+//  5. Its host must have a thread key: an IP address, localhost, a
 //     private name, a user name or a non-default port stays plain text.
-//
-// The URL is the word as written (with https:// put before a www. word).
 func ParseLinks(text string) []Link {
 	var out []Link
 	unit := 0 // UTF-16 offset of the rune at i

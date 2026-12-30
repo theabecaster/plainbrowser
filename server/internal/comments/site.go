@@ -16,12 +16,11 @@ import (
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
-// What a site's owner does to its thread (site-claim-design §3, §5.2): hide
-// a comment, pin one. A hide moves a comment to the hidden list, which
-// everyone can read; it never touches the comment's row, so its state, life,
-// likes and stored counts go on as if it were not hidden. Every query names
-// the claim that holds the host now, so a claim that ends undoes all of it
-// with no write. No answer says who the owner is.
+// What a site's owner does to its thread: hide a comment, pin one. A hide moves
+// a comment to the hidden list, which everyone can read; it never touches the
+// comment's row. Every query names the claim that holds the host now, so a
+// claim that ends undoes all of it with no write. No answer says who the owner
+// is.
 
 const (
 	hiddenPageSize = 30
@@ -48,9 +47,8 @@ func siteSelect(p int) string {
 	LEFT JOIN accounts rt ON rt.id = c.reply_to`, p)
 }
 
-// collectSite collects siteSelect's rows. The count a reader is shown leaves
-// hidden replies out, except on a hidden comment, whose sub-thread shows
-// whole.
+// collectSite collects siteSelect's rows. The reply count leaves hidden replies
+// out, except on a hidden comment, whose sub-thread shows whole.
 func collectSite(rows pgx.Rows, err error) ([]*Comment, error) {
 	if err != nil {
 		return nil, err
@@ -67,8 +65,7 @@ func collectSite(rows pgx.Rows, err error) ([]*Comment, error) {
 	})
 }
 
-// listTop reads top-level comments: the plain statement for a host nobody
-// holds, and for a claimed one the same without the hidden comments.
+// listTop reads top-level comments, for a claimed host without the hidden ones.
 func listTop(ctx context.Context, q db.Querier, claim *ids.ID, where, order string, args ...any) ([]*Comment, error) {
 	if claim == nil {
 		return collect(q.Query(ctx, commentSelect+where+order, args...))
@@ -95,9 +92,9 @@ func hiddenCount(ctx context.Context, q db.Querier, host string, claim ids.ID, n
 	return n, err
 }
 
-// siteMembers adds a claimed host's members to the first page of read:
-// claimed, hidden_count and the pinned comment, which also keeps its place in
-// the list. It returns the comments whose mentions the answer needs.
+// siteMembers adds a claimed host's members to the first page of read: claimed,
+// hidden_count and the pinned comment, which also keeps its place in the list.
+// It returns the comments whose mentions the answer needs.
 func (s *Service) siteMembers(ctx context.Context, host string, t *thread, list []*Comment, now time.Time, out map[string]any) ([]*Comment, error) {
 	if t.Claimed {
 		out["claimed"] = true
@@ -131,15 +128,13 @@ func (s *Service) siteMembers(ctx context.Context, host string, t *thread, list 
 	return append(append([]*Comment(nil), list...), pin[0]), nil
 }
 
-// hiddenEntry is one row of the hidden list: a comment, and for a reply the
-// comment it is under.
 type hiddenEntry struct {
 	Comment *Comment `json:"comment"`
 	Parent  *Comment `json:"parent,omitempty"`
 }
 
 // HandleHidden is POST /v1/comments/hidden: a page of what the site's owner
-// hid, newest comment first. Everyone may read it. No session.
+// hid, newest comment first. No session.
 func (s *Service) HandleHidden(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var req struct {
@@ -210,7 +205,7 @@ func (s *Service) HandleHidden(w http.ResponseWriter, r *http.Request) error {
 }
 
 // holds is the holder's claim on a host when this account may act now: the
-// powers' clock is read here, in every use (§2.5). Anyone else is refused.
+// powers' clock is read here, in every use. Anyone else is refused.
 func holds(ctx context.Context, q db.Querier, host string, account ids.ID, now time.Time, lock string) (ids.ID, error) {
 	var claim ids.ID
 	err := q.QueryRow(ctx, `SELECT id FROM site_claims WHERE host = $1 AND account_id = $2 AND state = 'active'
@@ -221,9 +216,9 @@ func holds(ctx context.Context, q db.Querier, host string, account ids.ID, now t
 	return claim, err
 }
 
-// siteAct runs one of the holder's acts on a comment: act changes the row
-// under the locks and reports whether anything changed. Only a change is
-// counted (L23) and logged.
+// siteAct runs one of the holder's acts on a comment: act changes the row under
+// the locks and reports whether anything changed. Only a change is counted and
+// logged.
 func (s *Service) siteAct(w http.ResponseWriter, r *http.Request, action string,
 	act func(ctx context.Context, tx pgx.Tx, claim ids.ID, c, root *row, now time.Time) (bool, error)) error {
 	ctx := r.Context()
@@ -252,8 +247,8 @@ func (s *Service) siteAct(w http.ResponseWriter, r *http.Request, action string,
 		if err != nil {
 			return err
 		}
-		// Refused before any lock on the comment, and again under the
-		// claim's: it may end in between.
+		// Refused before any lock on the comment, and again under the claim's:
+		// it may end in between.
 		if _, err := holds(ctx, tx, host, sess.Account, now, ""); err != nil {
 			return err
 		}
@@ -322,8 +317,8 @@ func (s *Service) HandleUnhide(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-// HandlePin is PUT /v1/comments/{id}/pin: one visible top-level comment that
-// is not hidden. It replaces the last pin.
+// HandlePin is PUT /v1/comments/{id}/pin: one visible top-level comment that is
+// not hidden. It replaces the last pin.
 func (s *Service) HandlePin(w http.ResponseWriter, r *http.Request) error {
 	return s.siteAct(w, r, "pinned", func(ctx context.Context, tx pgx.Tx, claim ids.ID, c, root *row, now time.Time) (bool, error) {
 		ok, err := readableLocked(ctx, tx, c, root, now)

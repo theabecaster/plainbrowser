@@ -43,8 +43,7 @@ import (
 	"plainbrowser.com/server/internal/webauthn"
 )
 
-// Deps are the outside things the server talks to, each behind an
-// interface so tests run with fakes and no network.
+// Deps are the outside things the server talks to; tests pass fakes.
 type Deps struct {
 	Log   *slog.Logger
 	Clock clock.Clock
@@ -56,15 +55,15 @@ type Deps struct {
 	// only; Start refuses that in prod.
 	Bucket bucket.Store
 	// Push sends notifications. Nil: the real APNs client when the key is
-	// configured, else none (the jobs wait). Tests pass a fake.
+	// configured, else none (the jobs wait).
 	Push apns.Sender
 	// ManualJobs stops the scheduler from running jobs on its own; tests
 	// run them by name.
 	ManualJobs bool
 	// Hooks are the devices layer's parts of auth's transactions.
 	Hooks auth.Hooks
-	// Mail sends email sign-in codes. Nil: from the config (Resend, the
-	// log, or off). Tests pass a mail.Recorder.
+	// Mail sends email sign-in codes. Nil: from the config (Resend, the log, or
+	// off).
 	Mail mail.Sender
 	// ClaimResolvers answer site claims' DNS checks. Nil: the three public
 	// DNS-over-HTTPS resolvers (never in tests).
@@ -87,8 +86,7 @@ type App struct {
 	AIRep  *aireports.Service
 	Notes  *notices.Service
 	Jobs   *jobs.Runner
-	// Patterns are the API routes' patterns, in the order routes() made
-	// them (the banned-session test walks them).
+	// Patterns are the API routes' patterns, in the order routes() made them.
 	Patterns []string
 
 	apiLn    net.Listener
@@ -118,9 +116,9 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	if deps.Clock == nil {
 		deps.Clock = clock.System{}
 	}
-	// Every setting that can fail is checked before the database is
-	// touched (N1): a start that fails after the migrations leaves the old
-	// build serving a schema it can no longer start on.
+	// Every setting that can fail is checked before the database is touched: a
+	// start that fails after the migrations leaves the old build serving a
+	// schema it can no longer start on.
 	if (cfg.AppleKeyPEM != "" && cfg.AppleKey == nil) || (cfg.APNs.KeyPEM != "" && cfg.APNs.Key == nil) {
 		return nil, errors.New("app: the .p8 keys were not parsed; build the config with config.Load")
 	}
@@ -192,8 +190,8 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	bgCtx, cancel := context.WithCancel(context.Background())
 	a.bgCancel, a.bgCtx = cancel, bgCtx
 	// The database is checked before anything serves (operations 7.3): a
-	// restore step runs here; another database without the runbook's id
-	// keeps the listener closed, and /readyz says why.
+	// restore step runs here; another database without the runbook's id keeps
+	// the listener closed.
 	a.Health.Register(func(context.Context) []string {
 		if code := a.startCode.Load(); code != nil && *code != "" {
 			return []string{*code}
@@ -241,8 +239,8 @@ func Start(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	return a, nil
 }
 
-// open starts the stream hub, opens the API and starts the jobs and the
-// push worker. It runs once the database is known to be the right one.
+// open starts the stream hub, opens the API and starts the jobs and the push
+// worker, once the database is known to be the right one.
 func (a *App) open(ctx context.Context) {
 	cfg, deps, bgCtx := a.cfg, a.deps, a.bgCtx
 	a.Health.Register(a.Devs.Hub.HealthCheck())
@@ -348,8 +346,8 @@ func (a *App) serve(ln net.Listener, h http.Handler) {
 // StreamContext ends when shutdown begins. Long-lived handlers select on it.
 func (a *App) StreamContext() context.Context { return a.streamCtx }
 
-// Close shuts down gracefully: readiness fails first, streams are told to
-// end, in-flight requests get until ctx is done, then the pool closes.
+// Close shuts down gracefully: readiness fails first, streams are told to end,
+// in-flight requests get until ctx is done, then the pool closes.
 func (a *App) Close(ctx context.Context) error {
 	a.closeOnce.Do(func() {
 		a.Health.APIClosed()
@@ -420,9 +418,8 @@ func (t transportLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// unconfiguredApple answers every call with an error: without the Sign in
-// with Apple key no code can be exchanged, so Apple accounts cannot be
-// created or linked, and nothing is revoked.
+// unconfiguredApple answers every call with an error: without the Sign in with
+// Apple key no Apple account can be created or linked, and nothing is revoked.
 type unconfiguredApple struct{}
 
 var errAppleNotConfigured = errors.New("apple: PLAIN_APPLE_* is not set")
@@ -489,8 +486,8 @@ func (a *App) buildAuth() error {
 		WakeDeletes:     func() { a.Jobs.Wake("finish_deletes") },
 	}
 	if deps.Push == nil && cfg.APNs.Key != nil {
-		// The key and the ids were checked by config.Load (N1), so this
-		// cannot fail after the migrations ran.
+		// config.Load checked the key and the ids, so this cannot fail after
+		// the migrations ran.
 		client, err := apns.New(apns.Config{TeamID: cfg.APNs.TeamID, KeyID: cfg.APNs.KeyID, Key: cfg.APNs.Key, Now: deps.Clock.Now})
 		if err != nil {
 			return err
@@ -530,11 +527,10 @@ func (a *App) buildAuth() error {
 	}, comments.UnbanTx
 	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey, cfg.BlockedWords)
 	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
-	// Handles are public (Site Comments, /@handle): the same word list
-	// refuses them (App Review 1.2, audit A6).
+	// Handles are public (Site Comments, /@handle), so the same word list
+	// refuses them.
 	a.Auth.HandleBlocked = a.Cmts.BlockedHandle
 	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})
-	// Site claims (docs/research/site-claim-design.md).
 	checker := claims.NewChecker(deps.Clock.Now)
 	if deps.ClaimResolvers != nil {
 		checker.Resolvers = deps.ClaimResolvers
@@ -545,7 +541,7 @@ func (a *App) buildAuth() error {
 	a.Jobs.Add(jobs.Job{Name: "check_site_claims", Interval: time.Minute, Leased: true, Run: a.Claims.Run})
 	a.Jobs.Add(jobs.Job{Name: "reconcile_site_claims", Interval: time.Hour, Run: a.Claims.Reconcile})
 	a.Jobs.Add(jobs.Job{Name: "sweep_site_claims", Interval: 24 * time.Hour, Run: a.Claims.Sweep})
-	// People Nearby (docs/research/nearby.md): tokens live minutes; the sweep keeps the table small.
+	// People Nearby: tokens live minutes; the sweep keeps the table small.
 	a.Near = &nearby.Service{Pool: a.Pool, Clock: deps.Clock, Auth: a.Auth, RateKey: cfg.RateKey}
 	a.Jobs.Add(jobs.Job{Name: "expire_nearby", Interval: 10 * time.Minute, Run: a.Near.Expire})
 	// AI summary reports (docs/privacy.md, "Reporting a summary"): anonymous, 90 days.
@@ -591,8 +587,8 @@ func (a *App) buildAuth() error {
 	a.Jobs.Add(jobs.Job{Name: "countdown_sweep", Interval: 10 * time.Minute, Run: a.Devs.SweepCountdowns})
 	a.Jobs.Add(jobs.Job{Name: "countdown_reconcile", Interval: 6 * time.Hour, Run: a.Devs.ReconcileChannels})
 	a.Jobs.Add(jobs.Job{Name: "report_reminder", Interval: time.Hour, Run: a.Devs.RemindReports})
-	// The decisions' repair first: a ban a previous build made during a
-	// deploy holds its reports (KeepReports) before the purge can take them.
+	// The decisions' repair first: a ban a previous build made during a deploy
+	// holds its reports before the purge can take them.
 	a.Jobs.Add(jobs.Job{Name: "expire_reports", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
 		if _, err := comments.BackfillDecisions(ctx, a.Pool, deps.Clock.Now()); err != nil {
 			return err
@@ -622,21 +618,18 @@ func (a *App) buildAuth() error {
 	a.Cmts.ReportStored, a.Devs.ReportStored, a.AIRep.ReportStored = wake, wake, wake
 	a.Jobs.Add(jobs.Job{Name: "report_alerts", Interval: time.Minute, Run: alerts.Alert})
 	a.Jobs.Add(jobs.Job{Name: "report_digest", Interval: time.Hour, Run: alerts.Digest})
-	// Plain Team (docs/research/team-friend-design.md §7.1.4, §8.4): greetings queued again,
-	// and the watchdog, by email through the report alerts' address and budget.
+	// Plain Team: greetings queued again, and the watchdog, by email through
+	// the report alerts' address and budget.
 	a.Jobs.Add(jobs.Job{Name: "team_greetings", Interval: 10 * time.Minute, Run: a.Devs.RequeueGreetings})
-	// Every existing account gets Plain Team (owner, 2026-12-16): the backfill each hour, within
-	// its 200 a UTC day, for accounts seen in the last 14 days.
+	// Every existing account gets Plain Team: each hour, within 200 a UTC day,
+	// for accounts seen in the last 14 days.
 	a.Jobs.Add(jobs.Job{Name: "team_backfill", Interval: time.Hour, Run: a.Devs.BackfillJob})
 	a.Jobs.Add(jobs.Job{Name: "team_watch", Interval: 5 * time.Minute, Run: alerts.TeamWatch(a.Devs.TeamProblems)})
-	// Moderation notices (docs/research/mod-notices-design.md): decisions
-	// are recorded and the app's routes, push and email are on.
 	a.Notes = &notices.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, RateKey: cfg.RateKey,
 		Push: deps.Push, Topic: cfg.APNs.Topic, Mail: deps.Mail, WebHost: cfg.WebHost}
 	a.Jobs.Add(jobs.Job{Name: "mod_notices", Interval: time.Minute, Run: a.Notes.Send})
-	// The daily retention, then the backfill: what a previous build did
-	// during a deploy (a ban, an unban, a hold or a removal without its
-	// decision) is repaired within a day, with no step for the operator.
+	// The daily retention, then the backfill: what a previous build did during
+	// a deploy without its decision is repaired within a day.
 	a.Jobs.Add(jobs.Job{Name: "expire_mod_events", Interval: 24 * time.Hour, Run: func(ctx context.Context) error {
 		if err := modevents.Expire(ctx, a.Pool, deps.Clock.Now()); err != nil {
 			return err
@@ -657,9 +650,8 @@ func (a *App) buildAuth() error {
 	return nil
 }
 
-// pushOffCheck reports "apns_off" in prod while no push provider is
-// configured (M32): config refuses to start prod without the key, so this
-// is the second line, for a sender that failed to build or was left out.
+// pushOffCheck reports "apns_off" in prod while no push provider is configured:
+// a second line behind config, for a sender that failed to build.
 func pushOffCheck(env string, configured bool) health.Check {
 	return func(context.Context) []string {
 		if env == "prod" && !configured {
@@ -669,9 +661,6 @@ func pushOffCheck(env string, configured bool) health.Check {
 	}
 }
 
-// mailDomain is the host the sign-in email's code is bound to: the web
-// host when routing by host, else the environment's own.
-// reviewSignIns hands config's review sign-ins to auth.
 func reviewSignIns(cfg config.Config) []auth.ReviewSignIn {
 	var out []auth.ReviewSignIn
 	for _, r := range cfg.Review {

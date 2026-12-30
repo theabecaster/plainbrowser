@@ -38,8 +38,8 @@ func busyGroup(t *testing.T) (e *env, g *chat, ana *person, atok string, benDev 
 	return e, g, ana, atok, benDev
 }
 
-// W3: the second of two coalesced messages is unsent; the first one still
-// notifies, on the job's due time.
+// The second of two coalesced messages is unsent; the first one still notifies,
+// on the job's due time.
 func TestPushUnsendKeepsEarlierBusyMessage(t *testing.T) {
 	e, g, ana, atok, bd := busyGroup(t)
 	first := g.say(ana, atok, protocol.NotifyNormal)
@@ -77,8 +77,8 @@ func TestPushUnsendKeepsEarlierBusyMessage(t *testing.T) {
 	}
 }
 
-// W4: a job that has failed a send keeps its backoff; a new message gets a
-// job of its own with a first attempt.
+// A job that has failed a send keeps its backoff; a new message gets a job of
+// its own with a first attempt.
 func TestPushBusyDoesNotFoldIntoRetriedJob(t *testing.T) {
 	e, g, ana, atok, bd := busyGroup(t)
 	g.say(ana, atok, protocol.NotifyNormal)
@@ -92,7 +92,7 @@ func TestPushBusyDoesNotFoldIntoRetriedJob(t *testing.T) {
 	}
 }
 
-// M6: an owner push whose answer was lost is retried without a sound.
+// An owner push whose answer was lost is retried without a sound.
 func TestOwnerPushRetryIsSilent(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -153,8 +153,8 @@ func TestReportReminderPerReport(t *testing.T) {
 	e.noPush()
 }
 
-// M8: the digest counts and dates every case while it lists only the first
-// 100 of each section.
+// The digest counts and dates every case while it lists only the first 100 of
+// each section.
 func TestDigestCountsPastTheLines(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -191,8 +191,8 @@ func TestDigestCountsPastTheLines(t *testing.T) {
 	}
 }
 
-// M9: a stored alert mail that cannot be sent does not stop the health
-// check: the failure state still follows what is true.
+// A stored alert mail that cannot be sent does not stop the health check: the
+// failure state still follows what is true.
 func TestTeamWatchdogChecksWhileMailIsStuck(t *testing.T) {
 	e, _, td := teamEnv(t, func(c *config.Config) { c.ReportAlertEmail = "ops@plainbrowser.com" })
 	e.exec(`UPDATE device_queues SET acked_through = last_q WHERE device_id = $1`, td.id)

@@ -14,10 +14,9 @@ import (
 	"plainbrowser.com/server/internal/protocol"
 )
 
-// Use Another Device, the server's relay (docs/research/key-recovery-design.md
-// §4.4, §4.5): the server keeps bytes it cannot open for 10 minutes, for the
-// one session that registered them, answered once by a signed-in device of
-// the same account.
+// Use Another Device, the server's relay: the server keeps bytes it cannot open
+// for 10 minutes, for the one session that registered them, answered once by a
+// signed-in device of the same account.
 
 func rnd(n int) []byte {
 	b := make([]byte, n)

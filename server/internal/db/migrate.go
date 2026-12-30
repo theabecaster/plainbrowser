@@ -40,11 +40,10 @@ func Migrations() ([]Migration, error) {
 	return LoadMigrations(sub)
 }
 
-// LoadMigrations reads NNNN_name.sql files from fsys. Versions must be
-// unique and contiguous from 1, so a merge that adds two migrations with
-// one number fails at start, not in production data. Names are unique too:
-// code finds a migration by its name (schema_migrations.name), so a
-// renumbering is a file rename.
+// LoadMigrations reads NNNN_name.sql files from fsys. Versions must be unique
+// and contiguous from 1, so a merge that adds two migrations with one number
+// fails at start. Names are unique too: code finds a migration by its name, so
+// a renumbering is a file rename.
 func LoadMigrations(fsys fs.FS) ([]Migration, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
@@ -143,10 +142,10 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, migrations []Migration) er
 			}
 			continue
 		}
-		// A migration that caps its lock wait (SET LOCAL lock_timeout) and hits it is tried
-		// again, so a busy live table delays the deploy instead of failing it half-way. A
-		// deadlock with the previous build (0032 locks report rows its retention deletes) is
-		// tried again too: the migration's transaction rolled back whole.
+		// A migration that hits its own cap on the lock wait (SET LOCAL
+		// lock_timeout) is tried again, so a busy table delays the deploy
+		// instead of failing it. So is one that deadlocked with the previous
+		// build: its transaction rolled back whole.
 		for try := 1; ; try++ {
 			err := apply(ctx, conn, m)
 			if err == nil {

@@ -209,9 +209,8 @@ func TestEncodeAndCheck(t *testing.T) {
 	}
 }
 
-// The same list from the variable and from the file behaves the same: the
-// built-in list, encoded, decodes to the same entries and hash, and both
-// filters refuse and pass the same bodies.
+// The same list from the variable and from the file decodes to the same entries
+// and hash, and both filters refuse and pass the same bodies.
 func TestSameListEitherSource(t *testing.T) {
 	value, _, err := Encode(builtinFile)
 	if err != nil {

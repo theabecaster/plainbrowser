@@ -14,9 +14,9 @@ import (
 	"plainbrowser.com/plain-friends/proto"
 )
 
-// The delete against work already under way (review r20): an answer, an
-// ask, a send or a flag that started before the delete never writes or
-// sends the deleted chat after it.
+// The delete against work already under way: an answer, an ask, a send or a
+// flag that started before the delete never writes or sends the deleted chat
+// after it.
 
 // forgetAnswerer answers like evalAnswerer, keeps every request, and runs
 // during once, inside the call: the delete lands while the provider works.

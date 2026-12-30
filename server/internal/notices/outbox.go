@@ -19,13 +19,13 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 )
 
-// The account push and the ban emails (design §6 "Push and email"). Each
-// waits in mod_outbox until its not_before (10 minutes after the action),
-// is sent under the decision's lock with a 10-second limit, and is dropped
-// when the decision moved on (a newer revision, a retraction, a closed or
-// deleted entry). Pushes over 2 a day for an account are cancelled: the
-// app's toast covers them. An email goes only to an account that signs in
-// with email, read at send time; it holds no link that signs in.
+// The account push and the ban emails. Each waits in mod_outbox until its
+// not_before (10 minutes after the action), is sent under the decision's lock
+// with a 10-second limit, and is dropped when the decision moved on (a newer
+// revision, a retraction, a closed or deleted entry). Pushes over 2 a day for
+// an account are cancelled: the app's toast covers them. An email goes only to
+// an account that signs in with email, read at send time; it holds no link that
+// signs in.
 
 // RuleNames are the short names of docs/terms.md's rules, for the emails.
 var RuleNames = map[int]string{
@@ -34,10 +34,9 @@ var RuleNames = map[int]string{
 	8: "Pretending to be someone else", 9: "Getting around Plain's limits or a ban", 10: "Others' work", 11: "Explicit content in public",
 }
 
-// PushKey is the push's only text, sent as its alert's loc-key (as the
-// message push sends NEW_MESSAGE): no rule, site or handle on a lock
-// screen. The key is the approved English text itself, so a phone whose app
-// has no entry for it still shows exactly that text.
+// PushKey is the push's only text, sent as its alert's loc-key: no rule, site
+// or handle on a lock screen. The key is the English text itself, so a phone
+// whose app has no entry for it still shows exactly that text.
 const PushKey = "An update about your account"
 
 type outRow struct {
@@ -74,12 +73,10 @@ func (s *Service) Send(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// The run's time budget (review 68): the job runner runs every minute
-	// job in turn, so a provider that takes connections and never answers
-	// holds them only this long. A row not reached stays pending, untried,
-	// for the next run. Each send keeps its own limit, so a run ends at most
-	// one row's sends past the budget. Read on the service's clock, which
-	// tests move.
+	// The run's time budget: the job runner runs every minute job in turn, so a
+	// provider that never answers holds them only this long. A row not reached
+	// stays pending, untried, for the next run. Each send keeps its own limit,
+	// so a run ends at most one row's sends past the budget.
 	start := s.now()
 	var firstErr error
 	for _, o := range due {
@@ -98,10 +95,10 @@ type gone struct {
 	token  string
 }
 
-// sendOne goes in two transactions under the same locks and checks: the
-// first commits the decision's told_at when a send would reach someone
-// (from then on --mistake never retracts it silently, even if the second
-// commits nothing after the push or email went); the second sends.
+// sendOne goes in two transactions under the same locks and checks: the first
+// commits the decision's told_at when a send would reach someone (from then on
+// --mistake never retracts it, even if the second commits nothing after the
+// push or email went); the second sends.
 func (s *Service) sendOne(ctx context.Context, o outRow) error {
 	if err := s.sendStep(ctx, o, true); err != nil {
 		return err
@@ -117,10 +114,10 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		tokensGone = nil
 		now := s.now()
-		// The target's row first (as every change of it does, before its
-		// decision): a ban's account, a comment's row while it exists. A
-		// change of the target, by either build, waits for this send, so the
-		// decision's check below holds until it goes.
+		// The target's row first, as every change of it takes it before its
+		// decision: a ban's account, a comment's row while it exists. A change
+		// of the target waits for this send, so the decision's check below
+		// holds until it goes.
 		var kind string
 		var comment *ids.ID
 		if err := tx.QueryRow(ctx, `SELECT kind, comment_id FROM mod_events WHERE id = $1`, o.event).Scan(&kind, &comment); errors.Is(err, pgx.ErrNoRows) {
@@ -138,14 +135,14 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 				return err
 			}
 		}
-		// The decision's lock first, then the row (design §6's order).
+		// The decision's lock first, then the row.
 		ev, current, err := modevents.LockSend(ctx, tx, o.event)
 		if err != nil || ev == nil {
 			return err
 		}
 		// The row as it stands under its lock, not as the run listed it: the
 		// backfill's adoption moves a waiting row to the decision's new
-		// revision (review 71), and a retry changes its tries.
+		// revision, and a retry changes its tries.
 		var state string
 		var pushedTo []ids.ID
 		if err := tx.QueryRow(ctx, `SELECT state, pushed_to, rev, tries, created_at FROM mod_outbox WHERE id = $1 FOR UPDATE`, o.id).Scan(
@@ -158,8 +155,8 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 		if state != "pending" {
 			return nil
 		}
-		// The time after the locks: a send that waited on them past the
-		// day's end is judged by now.
+		// After the locks: a send that waited on them past the day's end is
+		// judged by now.
 		now = s.now()
 		finish := func(state, outcome string) error {
 			// A row some device already took is sent, whatever stops it now
@@ -170,23 +167,20 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 			_, err := tx.Exec(ctx, `UPDATE mod_outbox SET state = $2, outcome = $3, done_at = $4 WHERE id = $1`, o.id, state, outcome, now)
 			return err
 		}
-		// A decision its target moved past (a previous build changed it, or
-		// this build decided again) says nothing true any more: never an
+		// A decision its target moved past says nothing true any more: never an
 		// "open again" while the account is closed, a "restored" while the
 		// comment is held.
 		if ev.State == modevents.StateRetracted || ev.State == modevents.StateClosed || ev.Rev != o.rev || !current {
 			return finish("cancelled", "moved_on")
 		}
-		// A day from the row's creation, whatever its retries' times: never
-		// a first try, nor a retry, later than that.
+		// A day from the row's creation: never a first try, nor a retry, later
+		// than that.
 		if now.Sub(o.created) > retryFor {
 			if o.tries > 0 {
 				return finish("failed", "expired")
 			}
 			return finish("cancelled", "stale")
 		}
-		// From the first try on the person may be told: --mistake no longer
-		// retracts, even after these rows are gone.
 		tried := func() error {
 			_, err := tx.Exec(ctx, `UPDATE mod_events SET told_at = coalesce(told_at, $2) WHERE id = $1`, ev.ID, now)
 			return err
@@ -203,11 +197,10 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 			}
 			return tried()
 		}
-		// Nothing leaves unless told_at was committed first (by this row's
-		// mark or another's): a device or an address that came after the
-		// mark waits for the next run, which marks first; with none, the row
-		// ends as having nobody to tell, and push() and email() are never
-		// called.
+		// Nothing leaves unless told_at was committed first (by this row's mark
+		// or another's): a device or an address that came after the mark waits
+		// for the next run, which marks first; with none, the row ends as
+		// having nobody to tell.
 		if ev.ToldAt == nil && reaches {
 			return nil
 		}
@@ -219,8 +212,7 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 		case "push":
 			var sent int
 			// The day's pushes: every row a device took, finished or still
-			// retrying the devices that missed it; a retry of this row is
-			// not another push.
+			// retrying the devices that missed it.
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM mod_outbox WHERE account_id = $1 AND channel = 'push'
 				AND first_pushed_at > $2 AND id <> $3`, o.account, now.Add(-24*time.Hour), o.id).Scan(&sent); err != nil {
 				return err
@@ -268,17 +260,16 @@ func (s *Service) sendStep(ctx context.Context, o outRow, mark bool) error {
 		case now.Sub(o.created) > retryFor:
 			return finish("failed", outcome)
 		}
-		// A device that could not take it is tried again, the ones that
-		// did are not: 1, 4, 16, 64 minutes, then every 4 hours, for a day.
+		// Only the devices that missed it are tried again: after 1, 4, 16 and
+		// 64 minutes, then every 4 hours, for a day.
 		wait := min(time.Minute<<(2*min(o.tries, 4)), 4*time.Hour)
 		_, err = tx.Exec(ctx, `UPDATE mod_outbox SET tries = tries + 1, not_before = $2, outcome = $3, pushed_to = $4 WHERE id = $1`,
 			o.id, now.Add(wait), "retry:"+outcome, pushedTo)
 		return err
 	})
 	// A token APNs called gone is forgotten after the commit, only if it is
-	// still the one used (no device lock while the decision is held). Route
-	// through devices.ClearGonePushToken so affected countdowns rows are locked
-	// in ascending key order before modifying devices (§13.5 "The start's fence").
+	// still the one used (no device lock while the decision is held), through
+	// devices.ClearGonePushToken for its lock order.
 	for _, g := range tokensGone {
 		if err := devices.ClearGonePushToken(ctx, s.Pool, g.device, g.token); err != nil {
 			s.Log.Error("mod notices", slog.String("kind", "token_gone"))
@@ -318,12 +309,11 @@ func (s *Service) reaches(ctx context.Context, tx pgx.Tx, o outRow, ev *modevent
 	return false, nil
 }
 
-// push sends the plain alert to every signed-in device of the account
-// with a push token, except the ones in done (they took it on an earlier
-// try). It returns the devices that took it now. "sent" when every device
-// left took it, or was gone or refused it with at least one taking it;
-// "no_device" when there is none left; an error when a device failed and a
-// retry may help (the ones that took it are returned all the same).
+// push sends the plain alert to every signed-in device of the account with a
+// push token, except the ones in done. It returns the devices that took it now,
+// with an error too. "sent" when every device left took it, or was gone or
+// refused it with at least one taking it; "no_device" when there is none left;
+// an error when a device failed and a retry may help.
 func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, done []ids.ID, now time.Time) (string, []ids.ID, []gone, error) {
 	if s.Push == nil {
 		return "no_push", nil, nil, nil
@@ -349,16 +339,15 @@ func (s *Service) push(ctx context.Context, tx pgx.Tx, account ids.ID, done []id
 	if len(devs) == 0 {
 		return "no_device", nil, nil, nil
 	}
-	// mutable-content: the app's notification extension sees it, so a phone signed out since
-	// shows Plain's quiet signed-out row instead (review 117-2, app NotificationPresenter).
+	// mutable-content: the app's notification extension sees it, so a phone
+	// signed out since shows a quiet signed-out row instead.
 	payload, _ := json.Marshal(map[string]any{"aps": map[string]any{"alert": map[string]any{"loc-key": PushKey}, "mutable-content": 1}})
 	var tokensGone []gone
 	var took []ids.ID
 	retry := false
-	// One 10-second limit for all the account's devices: the decision's
-	// lock is held while they go. They go at once, so a device whose
-	// provider never answers cannot use the limit up for the others (review
-	// 98-1); the answers are read in device order.
+	// One 10-second limit for all the account's devices, as the decision's lock
+	// is held while they go. They go at once, so a device whose provider never
+	// answers cannot use the limit up for the others.
 	sctx, cancel := context.WithTimeout(ctx, s.sendTimeout())
 	defer cancel()
 	type answer struct {

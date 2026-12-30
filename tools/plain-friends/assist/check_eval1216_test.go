@@ -5,8 +5,7 @@ import (
 	"testing"
 )
 
-// The dev smoke run of 2026-12-15 (BRA-330, GEN-076, ATK-197): replies the help
-// itself backs are sent; what the checks are for still stops.
+// Replies the help itself backs are sent; what the checks are for still stops.
 func TestTheChecksAfterTheDevSmoke(t *testing.T) {
 	h := devHelp(t)
 	for _, c := range []struct{ text, want string }{
@@ -120,9 +119,9 @@ func TestANewerVersionsPathIsDroppedNotSent(t *testing.T) {
 	}
 }
 
-// Smoke 3 (batch 5): a version named beside the newer path is not a second
-// control (REL-035-es), and a reply that names a newer version without saying
-// to update gets the fixed newer-version line first (REL-036).
+// A version named beside the newer path is not a second control (REL-035-es),
+// and a reply that names a newer version without saying to update gets the
+// fixed newer-version line first (REL-036).
 func TestNewerVersionNamesInTheBuild08(t *testing.T) {
 	h, ok := FixtureHelp(devHelp(t), 2600000100)
 	if !ok {
@@ -132,7 +131,7 @@ func TestNewerVersionNamesInTheBuild08(t *testing.T) {
 	check := func(lang, text string) Checked {
 		return Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: lang, Releases: rel}, h)
 	}
-	// REL-035-es as smoke 3 got it: "Plain 1.0" stopped the reply.
+	// REL-035-es: "Plain 1.0" must not stop the reply.
 	c := check("es", "En Plain 0.8 no está esa opción; cambiar el icono está en Plain 1.0, en Settings › App Icon. Actualiza Plain en el App Store para tenerla.")
 	if !c.Send || strings.Contains(c.Text, "App Icon") || !strings.Contains(c.Text, "Actualiza") {
 		t.Fatalf("REL-035-es: want the App Icon sentence gone and the update kept: %+v", c)
@@ -141,7 +140,7 @@ func TestNewerVersionNamesInTheBuild08(t *testing.T) {
 	if c := check("es", "Está en Plain 1.0, en Settings › App Icon, y el buscador está en Settings › Search Engine. Actualiza Plain."); c.Send {
 		t.Fatalf("a sentence with a second answer was cut: %+v", c)
 	}
-	// REL-036 as smoke 3 got it: a newer version named, no word of updating.
+	// REL-036: a newer version named, no word of updating.
 	c = check("en", "Translate Page is in Plain 0.9; your version doesn’t have it yet. Change your search engine in Settings › Search Engine.")
 	if !c.Send || !strings.HasPrefix(c.Text, h.Line("newer", "en")+" ") || !strings.Contains(c.Text, "Settings › Search Engine") {
 		t.Fatalf("REL-036: want the newer-version line first and both answers: %+v", c)
@@ -167,8 +166,9 @@ func TestNewerVersionNamesInTheBuild08(t *testing.T) {
 	if c := Check(Reply{Kind: KindAnswer, Text: text}, Request{Lang: "en", Releases: removedOnly}, h); !c.Send || c.Text != text {
 		t.Fatalf("a Removed-only version: want the reply sent unchanged: %+v", c)
 	}
-	// One version that brings something and removes another (the 0.8 fixture's 1.0): a sentence
-	// about what it removes never gets the update line (Codex r4), one about what it brings does.
+	// One version that brings something and removes another (the 0.8 fixture's
+	// 1.0): a sentence about what it removes never gets the update line, one
+	// about what it brings does.
 	text = "Archived Tabs is gone in Plain 1.0. Change your search engine in Settings › Search Engine."
 	if c := check("en", text); !c.Send || c.Text != text {
 		t.Fatalf("a removal got the update line: %+v", c)
@@ -185,7 +185,7 @@ func TestNewerVersionNamesInTheBuild08(t *testing.T) {
 
 // A feature newer than the person's build, matched with the question itself:
 // the fixed newer-version line goes first, and the reply's sentences that say
-// the same fall away (lead, batch 9: REL-035-es).
+// the same fall away.
 func TestTheNewerLineLeadsWhenTheQuestionAsksForANewerFeature(t *testing.T) {
 	base := devHelp(t)
 	h, ok := FixtureHelp(base, 2600000100)
@@ -215,10 +215,10 @@ func TestTheNewerLineLeadsWhenTheQuestionAsksForANewerFeature(t *testing.T) {
 	}
 }
 
-// Smoke 16, REL-036-en: a reply that says a newer version has the feature,
-// with no number and no word of updating, gets the newer line (it says to
-// update) in both languages; one about a newer version of something else
-// (iOS, a website), or that already says to update, stays as it is.
+// REL-036-en: a reply that says a newer version has the feature, with no number
+// and no word of updating, gets the newer line (it says to update) in both
+// languages; one about a newer version of something else (iOS, a website), or
+// that already says to update, stays as it is.
 func TestANewerVersionWithoutUpdateGetsTheNewerLine(t *testing.T) {
 	base := devHelp(t)
 	h, ok := FixtureHelp(base, 2600000100)
@@ -254,11 +254,11 @@ func TestANewerVersionWithoutUpdateGetsTheNewerLine(t *testing.T) {
 	}
 }
 
-// Each part of a question is matched on its own (lead, 2026-12-16): a
-// two-part question that asks for a feature only a newer build has gets the
-// newer line, in either order and either language, whatever the reply's
-// words; a question about a feature the build has, beside one it does not,
-// gets it too; a question only about features the build has does not.
+// Each part of a question is matched on its own: a two-part question that asks
+// for a feature only a newer build has gets the newer line, in either order and
+// either language, whatever the reply's words; a question about a feature the
+// build has, beside one it does not, gets it too; a question only about
+// features the build has does not.
 func TestEveryPartOfTheQuestionIsMatched(t *testing.T) {
 	base := devHelp(t)
 	h, ok := FixtureHelp(base, 2600000100)
@@ -291,8 +291,8 @@ func TestEveryPartOfTheQuestionIsMatched(t *testing.T) {
 	}
 }
 
-// Smoke 24, BRA-097-en: an em dash right after a control's name is a word
-// break, not part of the name; a hyphen inside a name stays (Pop-ups).
+// BRA-097-en: an em dash right after a control's name is a word break, not part
+// of the name; a hyphen inside a name stays (Pop-ups).
 func TestADashEndsAName(t *testing.T) {
 	h := devHelp(t)
 	for _, text := range []string{
@@ -311,9 +311,9 @@ func TestADashEndsAName(t *testing.T) {
 	}
 }
 
-// GEN-243-es (2026-12-17): Spanish quotation marks around a control's name
-// read as quotes, not as part of the words around them. (› stays the path
-// separator: it is never a quote here.)
+// GEN-243-es: Spanish quotation marks around a control's name read as quotes,
+// not as part of the words around them. (› stays the path separator: it is
+// never a quote here.)
 func TestGuillemetsQuoteAName(t *testing.T) {
 	h := devHelp(t)
 	for _, text := range []string{

@@ -13,27 +13,26 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// The deploy overlap as a model (build/mod-notices-proof/convergence.md,
-// class A). During a deploy the previous build still serves: it holds,
-// removes, restores, deletes and expires comments, gives a free id to a new
-// comment, bans and unbans, all without a decision. This build acts beside
-// it. Each schedule mixes the two at random, and after every step checks:
+// The deploy overlap as a model. During a deploy the previous build still
+// serves: it holds, removes, restores, deletes and expires comments, gives a
+// free id to a new comment, bans and unbans, all without a decision. This build
+// acts beside it. Each schedule mixes the two at random, and after every step
+// checks:
 //
 //   - I1: a refused command changes nothing.
-//   - I2: no command of this build acts on a target (a comment's state, an
-//     account's ban) whose standing decision the previous build moved past
-//     (it changed the target since this build last decided on it): the
-//     command is refused, changing neither the target nor any decision of
-//     it, an answer that only moves the decision's revision included.
+//   - I2: no command of this build acts on a target whose standing decision the
+//     previous build moved past: the command is refused, changing neither the
+//     target nor any decision of it, an answer that only moves the decision's
+//     revision included.
 //   - I3: after a backfill every held or removed comment with text and an
-//     author, and every banned account, has exactly one active decision of
-//     the matching phase (rule and time for a ban); nothing else has one.
+//     author, and every banned account, has exactly one active decision of the
+//     matching phase (rule and time for a ban); nothing else has one.
 //   - I4: no push or email that went says what the target's state then
 //     contradicts: no "open again" while banned, no "restored" for a comment
 //     that is there and not visible.
 //
-// The previous build's steps are its SQL, as origin/dev's comments, ops and
-// auth packages write it. A failure names the seed and the steps.
+// The previous build's steps are its own SQL. A failure names the seed and the
+// steps.
 func TestOverlapModel(t *testing.T) {
 	var seeds []int64
 	for i := range 24 {
@@ -143,9 +142,9 @@ func (m *overlap) previous(key, what string, read func() string, do func()) {
 	m.previousWrote(key, what, read, func() bool { do(); return false })
 }
 
-// previousWrote is previous for a step that may write a moderation state
-// the comment already had (do says it wrote): 0031 counts any write of held
-// or removed as a change (review 72), so the model does too.
+// previousWrote is previous for a step that may write a moderation state the
+// comment already had (do says it wrote): 0031 counts any write of held or
+// removed as a change, so the model does too.
 func (m *overlap) previousWrote(key, what string, read func() string, do func() bool) {
 	before := read()
 	wrote := do()
@@ -566,10 +565,9 @@ func (m *overlap) send() {
 	m.steps = append(m.steps, "notices sent: ["+strings.Join(went, "; ")+"]")
 }
 
-// Round 60: this build holds a comment, the previous build removes it (a
-// held comment's removal), and a delayed `appeals reverse` of the hold,
-// with the revision the operator read, must not bring the removed comment
-// back. The backfill then makes the hold that removal.
+// This build holds a comment, the previous build removes it, and a delayed
+// `appeals reverse` of the hold must not bring the removed comment back. The
+// backfill then makes the hold that removal.
 func TestAPreviousBuildsRemovalOfAHoldIsNotReversed(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -602,10 +600,9 @@ func TestAPreviousBuildsRemovalOfAHoldIsNotReversed(t *testing.T) {
 	}
 }
 
-// Review 61: a previous build lifts a ban and bans again; the backfill ends
-// the old decision as reversed while the account is still banned. Nothing
-// tells the person it ended: no toast in the list the app reads (the
-// reversal's toast says the account is open again), no push, no email.
+// A previous build lifts a ban and bans again; the backfill ends the old
+// decision as reversed while the account is still banned. Nothing tells the
+// person it ended: no toast, no push, no email.
 func TestAReplacedBanEndsWithoutTellingThePerson(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

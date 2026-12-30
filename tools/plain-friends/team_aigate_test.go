@@ -39,7 +39,7 @@ func newGateFixture(t *testing.T) *gateFixture {
 		}
 	}
 	g.setHelp(t, baseHelp())
-	gates, err := os.ReadFile("eval/gates.json") // the committed bar, 0.97 (owner, 2026-12-16)
+	gates, err := os.ReadFile("eval/gates.json") // the committed bar
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,8 +268,7 @@ func TestTeamCheckConfig(t *testing.T) {
 	if code, out, _ = run(g); code != 0 || !strings.Contains(out, "dev, not gated") {
 		t.Fatalf("dev: %d %q", code, out)
 	}
-	// Audit B3: the bot's provider must be the one the server's privacy
-	// policy names.
+	// The bot's provider must be the one the server's privacy policy names.
 	if code, out, _ = run(g); code != 0 || !strings.Contains(out, "provider: the one the privacy policy names") {
 		t.Fatalf("same provider: %d %q", code, out)
 	}
@@ -346,10 +345,9 @@ func TestTeamStatusShowsTheGate(t *testing.T) {
 	}
 }
 
-// The answer hash (lead, 2026-12-16): a changed article, place, control,
-// phrase or fixed line shuts the gate exactly as before; a release note
-// alone does not, and a note is told only when last-notes.json checked that
-// very note at this answer hash.
+// The answer hash: a changed article, place, control, phrase or fixed line
+// shuts the gate exactly as before; a release note alone does not, and a note
+// is told only when last-notes.json checked that very note at this answer hash.
 func TestAIGateAnswerHashAndNotes(t *testing.T) {
 	shuts := map[string]func(h map[string]any){
 		"an article": func(h map[string]any) {

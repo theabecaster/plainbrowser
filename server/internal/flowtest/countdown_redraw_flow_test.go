@@ -7,10 +7,9 @@ import (
 	"plainbrowser.com/server/internal/countdowns"
 )
 
-// countdown-card-closed (2026-12-15): a card drawn before its phone wrote the
-// words (the notification extension, or a woken Plain) draws them at its next
-// update. The server sends one: a priority-5 update RedrawAfterStart after the
-// push-to-start, the published content again with a new stamp.
+// A card drawn before its phone wrote the words draws them at its next update.
+// The server sends one, RedrawAfterStart after the push-to-start: the published
+// content again with a new stamp.
 
 func redrawEnv(t *testing.T) (*env, *chat, *person, string) {
 	e := newDeviceEnv(t)

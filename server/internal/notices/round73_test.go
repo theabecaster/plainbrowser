@@ -6,11 +6,9 @@ import (
 	"time"
 )
 
-// The fixes after code reviews 73 and 74: each test failed before its fix.
-
-// Review 74-1: the previous build unbans an account and bans it again; the
-// active decision is the earlier ban's. status says so, by the backfill's
-// own rule, and says it no more once the backfill ran.
+// The previous build unbans an account and bans it again; the active decision
+// is the earlier ban's. status says so, by the backfill's own rule, and says it
+// no more once the backfill ran.
 func TestStatusCountsADecisionOfAnEarlierBan(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -29,9 +27,8 @@ func TestStatusCountsADecisionOfAnEarlierBan(t *testing.T) {
 	}
 }
 
-// Review 73-4: the comments' revision floor keeps one row after retention,
-// whatever number of decisions went, and a new decision still starts past
-// it.
+// The comments' revision floor keeps one row after retention, whatever number
+// of decisions went, and a new decision still starts past it.
 func TestTheRevisionFloorKeepsOneRow(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

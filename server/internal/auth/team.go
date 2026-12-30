@@ -16,19 +16,16 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// Plain Team (docs/research/team-friend-design.md §7, §8.2, §8.6, §18):
-// everyone's first friend, run by a bot. Auth's parts:
+// Plain Team: everyone's first friend, run by a bot. Auth's parts:
 //
 //   - the friendship at sign-up, in the account-creating transaction, when
-//     PLAIN_TEAM_ACCOUNT names an active
-//     account (never again later: a removed or blocked Plain Team is never
-//     re-added);
+//     PLAIN_TEAM_ACCOUNT names an active account (never again later: a removed
+//     or blocked Plain Team is never re-added);
 //   - a ban cancels the account's pending greeting in the ban's own
 //     transaction;
-//   - the bot's sign-in, POST /v1/auth/team, with a 256-bit secret the
-//     server keeps only hashed;
-//   - team_assist in GET /v1/account/status, with the provider's id
-//     (TeamAssistFor); no switch and no company's name.
+//   - the bot's sign-in, POST /v1/auth/team, with a 256-bit secret the server
+//     keeps only hashed;
+//   - team_assist in GET /v1/account/status, with the provider's id.
 
 // Team is Plain Team's account id; ids.Nil when there is none.
 func (s *Service) Team() ids.ID { return s.Cfg.TeamAccount }
@@ -44,10 +41,9 @@ func teamActive(ctx context.Context, q db.Querier, team ids.ID) (bool, error) {
 	return ok, err
 }
 
-// befriendTeam makes a new account and Plain Team friends, accepted both
-// ways (wire §8), as `review setup` does, so the chat the bot opens is a
-// conversation and not a request. Idempotent. Every new account, while the
-// team account is active (no switch, lead ruling 2026-12-15).
+// befriendTeam makes a new account and Plain Team friends, accepted both ways
+// (wire §8), so the chat the bot opens is a conversation and not a request.
+// Idempotent.
 func (s *Service) befriendTeam(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error {
 	team := s.Cfg.TeamAccount
 	if team == ids.Nil || team == account {
@@ -60,15 +56,14 @@ func (s *Service) befriendTeam(ctx context.Context, tx pgx.Tx, account ids.ID, n
 	return err
 }
 
-// CancelTeamGreeting cancels the account's pending Plain Team greeting, in
-// the caller's transaction: a ban, a block either way, Delete Account. A
-// greeting already done stays done. Every team_greet row naming the account
-// that still waits in Plain Team's queues becomes void in place (as a
-// withdrawn envelope does, operations 5.1), so a bot that reads it later,
-// after an unblock, finds nothing to send.
+// CancelTeamGreeting cancels the account's pending greeting in the caller's
+// transaction: a ban, a block either way, Delete Account. A greeting already
+// done stays done. Every team_greet row naming the account that still waits in
+// Plain Team's queues becomes void in place (operations 5.1), so a bot that
+// reads it later finds nothing to send.
 func CancelTeamGreeting(ctx context.Context, q db.Querier, team, account ids.ID, now time.Time) error {
-	// Expired too: an expired greeting is armed again daily (devices/team.go),
-	// so a block or ban must end it as it ends a pending one.
+	// An expired greeting is armed again daily (devices/team.go), so it must
+	// end too.
 	if _, err := q.Exec(ctx, `UPDATE team_greetings SET state = 'cancelled', cancelled_at = $2 WHERE account_id = $1 AND state IN ('pending', 'expired')`,
 		account, now); err != nil {
 		return err
@@ -83,9 +78,8 @@ func CancelTeamGreeting(ctx context.Context, q db.Querier, team, account ids.ID,
 }
 
 // BanTeamGreeting is a ban's part: the pending or expired greeting is
-// cancelled, and an account never greeted gets a cancelled row (source
-// ban), so neither an unban, its first identity nor the backfill ever
-// greets it (as a block before any greeting, devices/team.go teamBlock).
+// cancelled, and an account never greeted gets a cancelled row, so neither an
+// unban, its first identity nor the backfill ever greets it.
 func BanTeamGreeting(ctx context.Context, q db.Querier, team, account ids.ID, now time.Time) error {
 	if account != team {
 		if _, err := q.Exec(ctx, `INSERT INTO team_greetings (account_id, state, source, created_at, enqueued_at, cancelled_at)
@@ -96,10 +90,8 @@ func BanTeamGreeting(ctx context.Context, q db.Querier, team, account ids.ID, no
 	return CancelTeamGreeting(ctx, q, team, account, now)
 }
 
-// teamAddress reports whether email is an address of the Plain Team
-// account (PLAIN_TEAM_ACCOUNT): no code ever signs in to it, whatever the
-// purpose (sign-in, a new device, the re-check before Start Fresh or a
-// device change). With no Plain Team, never.
+// teamAddress reports whether email is an address of the Plain Team account: no
+// code ever signs in to it, whatever the purpose. With no Plain Team, never.
 func (s *Service) teamAddress(ctx context.Context, q db.Querier, email string) (bool, error) {
 	if s.Cfg.TeamAccount == ids.Nil {
 		return false, nil
@@ -112,11 +104,9 @@ func (s *Service) teamAddress(ctx context.Context, q db.Querier, email string) (
 // TeamProviders are the cloud providers PLAIN_TEAM_AI_PROVIDER takes (§18).
 var TeamProviders = config.TeamProviders
 
-// TeamAssistFor is what GET /v1/account/status says to the app: "on" with
-// the provider's id whenever there is a Plain Team (config requires the
-// provider and its processor's name; no switch, lead ruling 2026-12-15), and
-// "articles" only on a server with no Plain Team at all. The processor's
-// name never goes to the app: the policy page carries it.
+// TeamAssistFor is what GET /v1/account/status says to the app: "on" with the
+// provider's id where there is a Plain Team, "articles" where there is none.
+// The processor's name never goes to the app: the policy page carries it.
 func (s *Service) TeamAssistFor(ctx context.Context) (assist, provider string) {
 	if s.Cfg.TeamAccount == ids.Nil || s.Cfg.TeamProvider == "" || s.Cfg.TeamProcessors[s.Cfg.TeamProvider] == "" {
 		return "articles", ""
@@ -124,13 +114,10 @@ func (s *Service) TeamAssistFor(ctx context.Context) (assist, provider string) {
 	return "on", s.Cfg.TeamProvider
 }
 
-// HandleTeamProvider is GET /v1/team/provider, with no session (audit B3):
-// {"provider": id} with the provider whose processor this server's privacy
-// policy names (TeamAssistFor), or {"provider": null} where the server has
-// no Plain Team. The bot's check-config compares it with its own
-// PLAIN_TEAM_AI_PROVIDER, so the bot never sends questions to a provider
-// the policy does not name. The policy page names the company already, so
-// this tells nobody anything new; no company name goes out here.
+// HandleTeamProvider is GET /v1/team/provider, with no session: {"provider":
+// id} of the processor this server's privacy policy names, or null without a
+// Plain Team. The bot's check-config compares it with its own, so it never
+// sends questions to a provider the policy does not name.
 func (s *Service) HandleTeamProvider(w http.ResponseWriter, r *http.Request) error {
 	var provider any
 	if assist, p := s.TeamAssistFor(r.Context()); assist == "on" {
@@ -148,24 +135,20 @@ type teamSignInRequest struct {
 	Secret    B64    `json:"secret"`
 }
 
-// HandleTeamSignIn is POST /v1/auth/team {"account_id", "device_id",
-// "secret"} (§8.2): the Plain Team bot's sign-in, in place of the guessable
-// six-digit review code. Only PLAIN_TEAM_ACCOUNT, only with the 32-byte
-// secret (compared in constant time against its hash). It answers SignedIn
-// exactly as the review-code sign-in does, 200 and never a new account:
+// HandleTeamSignIn is POST /v1/auth/team {"account_id", "device_id", "secret"}:
+// the Plain Team bot's sign-in. Only PLAIN_TEAM_ACCOUNT, only with the 32-byte
+// secret, compared in constant time against its hash. It answers SignedIn, 200,
+// never a new account:
 //
-//   - device_id names a live device of the team account: the session is
-//     bound to it at once (any earlier session of that device ends), so the
-//     bot keeps its device, queue and keys;
-//   - device_id names no device ever: an unbound session, for enrolling
-//     that new device (a lost volume and bucket, §8.2);
+//   - device_id names a live device of the team account: the session is bound
+//     to it at once, and any earlier session of that device ends;
+//   - device_id names no device ever: an unbound session, to enroll that
+//     device;
 //   - anything else: 401 session_invalid.
 //
-// Wrong account or secret is 401 team_secret_wrong. Guessing is hopeless,
-// so failures lock nothing out: they count against the source address
-// (the shared finish limits, auth §11) and are logged with the kind
-// "team_sign_in", never the secret or the address. With no secret set the
-// route answers 404.
+// Wrong account or secret is 401 team_secret_wrong. Failures count only against
+// the source address (auth §11) and are logged with the kind "team_sign_in",
+// never the secret or the address. With no secret set the route answers 404.
 func (s *Service) HandleTeamSignIn(w http.ResponseWriter, r *http.Request) error {
 	if s.Cfg.TeamSecretHash == nil || s.Cfg.TeamAccount == ids.Nil {
 		return httpx.ErrNotFound
@@ -214,21 +197,20 @@ func (s *Service) teamSignIn(ctx context.Context, req *teamSignInRequest) (*sign
 	return s.botSession(ctx, s.Cfg.TeamAccount, "", req.DeviceID, "team", errTeamSecretWrong)
 }
 
-// botSession is a bot's sign-in once its secret checked out (Plain Team's
-// and the agents', agent.go): a live device of the account gets its
-// session bound at once (the device's earlier session ends); a device id
-// never seen gets an unbound session, to enroll it; any other device is
-// errSessionInvalid. A missing or banned account, or (handle not "") one
-// without that handle, is gone.
+// botSession is a bot's sign-in once its secret checked out (Plain Team's and
+// the agents'): a live device of the account gets its session bound at once; a
+// device id never seen gets an unbound session, to enroll it; any other device
+// is errSessionInvalid. A missing or banned account, or one without the given
+// handle (not ""), is gone.
 func (s *Service) botSession(ctx context.Context, account ids.ID, handle string, device ids.ID, method string, gone error) (*signedIn, string, error) {
 	var out *signedIn
 	outcome := "bound"
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
 		outcome = "bound"
-		// The account row, then its identity row (lock 3) FOR SHARE, the
-		// order an identity replace takes: a list change that removes the
-		// device cannot commit between the check and the binding.
+		// The account row, then its identity row (lock 3) FOR SHARE, the order
+		// an identity replace takes: a list change that removes the device
+		// cannot commit between the check and the binding.
 		a, err := lockAccount(ctx, tx, account)
 		if err != nil {
 			return err
@@ -238,9 +220,9 @@ func (s *Service) botSession(ctx context.Context, account ids.ID, handle string,
 			return gone
 		}
 		// The new session first: it may end the account's expired sessions,
-		// whose devices are then signed out under lock 3 taken exclusively.
-		// Only then lock 3 shared, gate first, as every reader takes it, so
-		// this transaction never upgrades a lock it holds.
+		// whose devices are signed out under lock 3 taken exclusively. Only
+		// then lock 3 shared, gate first, so this transaction never upgrades a
+		// lock it holds.
 		token, expires, err := s.newSession(ctx, tx, a.ID, method, now)
 		if err != nil {
 			return err
@@ -265,8 +247,8 @@ func (s *Service) botSession(ctx context.Context, account ids.ID, handle string,
 			return errSessionInvalid
 		}
 		if !fresh {
-			// One session per device: the device's earlier session ends
-			// (its open stream closes), the device itself stays.
+			// One session per device: the earlier one ends and its open stream
+			// closes.
 			rows, err := tx.Query(ctx, `DELETE FROM sessions WHERE device_id = $1 RETURNING id`, device)
 			if err != nil {
 				return err

@@ -10,8 +10,6 @@ import (
 	"plainbrowser.com/server/internal/notices"
 )
 
-// The fixes after code reviews 63 and 64: each test failed before its fix.
-
 // one reads one entry through its own route.
 func (e *env) one(u *user, id string) map[string]any {
 	e.t.Helper()
@@ -44,13 +42,11 @@ func (e *env) currents(u *user) map[string]bool {
 	return out
 }
 
-// Review 63-2: an unban the person has not seen yet asks for its toast
-// ("Your account is open again") only while that reversal is still the
-// account's ban state. Once the account is banned again it asks for none: not
-// in the list, not in the entry's own read, and the seen answer claims none
-// (an app that read the list before the ban shows nothing). After the next
-// unban the newest reversal's toast is offered as usual; the older one, whose
-// ban changed since, stays quiet (one "open again", not two).
+// An unban the person has not seen yet asks for its toast ("Your account is
+// open again") only while that reversal is still the account's ban state. Once
+// the account is banned again it asks for none, in the list, the entry's own
+// read and the seen answer. After the next unban only the newest reversal's
+// toast is offered.
 func TestAnUnseenUnbanAsksNoToastOnceBannedAgain(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -111,11 +107,8 @@ func TestAnUnseenUnbanAsksNoToastOnceBannedAgain(t *testing.T) {
 	}
 }
 
-// Codex 137-1: a reversed comment decision is current only while no newer
-// decision has acted on that comment. Once the restored comment is held or
-// removed again, the old entry reads current: false (in both the list and
-// the one-entry read), and the new entry reads current: true. A report
-// entry is always current: true.
+// A reversed comment decision is current only while no newer decision has acted
+// on that comment. A report entry is always current: true.
 func TestARestoredCommentHiddenAgainIsNotCurrent(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -184,12 +177,9 @@ func TestARestoredCommentHiddenAgainIsNotCurrent(t *testing.T) {
 	}
 }
 
-// Codex 138-2 / 139-2: a reversed comment reads restored: true only while
-// its comment row still exists in a visible state. Deleting a restored reply
-// (row deleted) or a restored top-level comment with replies (state 'deleted')
-// makes the reversal read restored: false in both the list and one-entry read,
-// while another still-visible restored comment on the same page keeps
-// restored: true.
+// A reversed comment reads restored: true only while its comment row still
+// exists in a visible state: not after a restored reply (row deleted) or a
+// restored top-level comment with replies (state 'deleted') is deleted.
 func TestARestoredCommentDeletedLaterIsNotBack(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -285,18 +275,16 @@ func TestARestoredCommentDeletedLaterIsNotBack(t *testing.T) {
 	}
 }
 
-// The previous build's `reports hold <id> off`, copied from
-// origin/server-prod (server/internal/ops/ops.go, ops/comments.go).
+// The previous build's `reports hold <id> off`.
 const (
 	oldHoldOffReport        = `UPDATE reports SET hold = false, hold_released_at = $2 WHERE report_id = $1 AND hold`
 	oldHoldOffCommentReport = `UPDATE comment_reports SET hold = false, hold_released_at = $2 WHERE id = $1 AND hold`
 )
 
-// Review 64-1: a report a decision rests on, on the operator's hold, is
-// released by the previous build during the deploy overlap. Its release
-// time does not shorten the keep: eight days later that build's purge still
-// keeps the report. Once nothing rests on it, the operator's release time
-// is what it has, and both builds' retention applies from it.
+// A report a decision rests on, on the operator's hold, is released by the
+// previous build during the deploy overlap. Its release time does not shorten
+// the keep. Once nothing rests on it, the operator's release time is what it
+// has, and both builds' retention applies from it.
 func TestOldBuildHoldOffKeepsAKeptReport(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -345,11 +333,11 @@ func TestOldBuildHoldOffKeepsAKeptReport(t *testing.T) {
 	}
 }
 
-// Review 64-2: the previous build lifts a ban and bans again during the
-// deploy overlap. Until the backfill decides again, an appeal of the old
-// decision is refused (409 moved with the entry: the app keeps the words
-// and offers Try Again), stores nothing and counts as a read; after it, the replacement
-// ban's decision takes the appeal.
+// The previous build lifts a ban and bans again during the deploy overlap.
+// Until the backfill decides again, an appeal of the old decision is refused
+// (409 moved with the entry: the app keeps the words and offers Try Again),
+// stores nothing and counts as a read; after it, the replacement ban's decision
+// takes the appeal.
 func TestAnAppealOfAReplacedBanWaitsForTheBackfill(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -380,9 +368,9 @@ func TestAnAppealOfAReplacedBanWaitsForTheBackfill(t *testing.T) {
 	if cur.ID == old.ID || cur.State != "active" {
 		t.Fatalf("the backfill made no decision of the new ban: %+v", cur)
 	}
-	// Codex 142-1: the reversed old ban and the replacement ban share the same
-	// target change count; while the account is banned, only the replacement
-	// ban reads current.
+	// The reversed old ban and the replacement ban share the same target change
+	// count; while the account is banned, only the replacement ban reads
+	// current.
 	if c := e.currents(ana); c[old.ID] || !c[cur.ID] {
 		t.Fatalf("after backfill the list reads current %v (old %s, new %s)", c, old.ID, cur.ID)
 	}
@@ -396,14 +384,12 @@ func TestAnAppealOfAReplacedBanWaitsForTheBackfill(t *testing.T) {
 	e.want(e.appeal(ana, cur.ID, "ban", cur.Rev, "I never sent spam to anyone."), 200, "")
 }
 
-// Reviews 65-1 and 67: an acknowledgment of a decision that is not its
-// target's claims no toast and starts no appeal window. An unseen removal's
-// comment is changed by the previous build, then its thread expires; one
-// phone acknowledges the toast it read before: seen, nothing claimed, no
-// window. Once the backfill takes the decision as it stands, it is a new
-// revision with its toast owed: the other phone's next read shows it unseen
-// with its toast (a phone that kept the old revision's facts takes the
-// higher one), and its acknowledgment claims it and starts the window.
+// An acknowledgment of a decision that is not its target's claims no toast and
+// starts no appeal window. An unseen removal's comment is changed by the
+// previous build, then its thread expires; one phone acknowledges the toast it
+// read before: seen, nothing claimed, no window. Once the backfill takes the
+// decision as it stands, the other phone's next read shows it unseen with its
+// toast, and its acknowledgment claims it and starts the window.
 func TestAnUnclaimedAcknowledgmentKeepsTheToast(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")
@@ -438,12 +424,11 @@ func TestAnUnclaimedAcknowledgmentKeepsTheToast(t *testing.T) {
 	}
 }
 
-// Review 65-2: an operator's release later than a keep's end is
-// remembered too. A held comment's report keeps through day 173; its
-// hold is released on day 174; the comment is removed on day 175 (the keep
-// goes on) and restored on day 176. Once nothing rests on the report, it
-// has the day-174 release, and the previous build's purge keeps it the 7
-// days after that release, then deletes it.
+// An operator's release later than a keep's end is remembered too. A held
+// comment's report keeps through day 173; its hold is released on day 174; the
+// comment is removed on day 175 (the keep goes on) and restored on day 176. The
+// report then has the day-174 release, and the previous build's purge keeps it
+// 7 days from that.
 func TestALateReleaseOutlivesTheKeep(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")
@@ -479,10 +464,8 @@ func TestALateReleaseOutlivesTheKeep(t *testing.T) {
 	}
 }
 
-// Codex 143-1: HandleList and HandleOne read events, currency, comment
-// visibility, appeals and the unseen count from one REPEATABLE READ read-only
-// snapshot. Concurrent writes committing after the events query never tear the
-// page or single-entry answer.
+// HandleList and HandleOne read everything from one REPEATABLE READ snapshot:
+// writes that commit after the events query never tear the answer.
 func TestListAndOneReadFromOneSnapshot(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.user("ana"), e.user("ben")

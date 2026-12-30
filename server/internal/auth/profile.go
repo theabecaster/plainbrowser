@@ -14,8 +14,8 @@ import (
 )
 
 // The account's own profile (wire §4A, protocol §9A): one sealed blob per
-// account. The server never opens it; it checks the size and the version
-// byte, and orders writes by revision.
+// account. The server never opens it; it checks the size and the version byte,
+// and orders writes by revision.
 const (
 	profileBodyLimit = 256 << 10
 	profileBlobMin   = 1 + 16 + 12 + 16 // version, key_id, nonce, tag
@@ -28,8 +28,8 @@ var (
 	limProfilePut = ratelimit.Rule{Bucket: "profile_put", Limit: 30, Window: time.Hour}
 )
 
-// HandleProfileGet is GET /v1/account/profile. No blob stored answers
-// revision 0 and null, never 404 (a 404 is a server without the route).
+// HandleProfileGet is GET /v1/account/profile. No blob answers revision 0 and
+// null, never 404, which means a server without the route.
 func (s *Service) HandleProfileGet(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Authenticate(ctx, r, NeedAccount)
@@ -55,9 +55,9 @@ func (s *Service) HandleProfileGet(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-// HandleProfilePut is PUT /v1/account/profile: the blob replaces the stored
-// one only when base is the current revision. A repeat of the write that
-// made the current revision answers it again.
+// HandleProfilePut is PUT /v1/account/profile: the blob replaces the stored one
+// only when base is the current revision. A repeat of the write that made the
+// current revision answers it again.
 func (s *Service) HandleProfilePut(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Authenticate(ctx, r, NeedAccount)

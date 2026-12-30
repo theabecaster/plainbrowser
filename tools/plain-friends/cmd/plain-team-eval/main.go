@@ -1,9 +1,9 @@
-// Command plain-team-eval runs Plain Team's eval (docs/research/team-friend-design.md
-// §12.4) through the production path on the dev server: it is one eval
-// account, an E2EE Messages client (plain-friends -eval-client), that sends
-// real team_q questions with an eval object; the dev bot answers through the
-// production code and returns a trace, and grades rubric rows on the server.
-// No provider key is ever read here: the key never leaves the server.
+// Command plain-team-eval runs Plain Team's eval through the production path on
+// the dev server: it is one eval account, an E2EE Messages client
+// (plain-friends -eval-client), that sends real team_q questions with an eval
+// object; the dev bot answers through the production code and returns a trace,
+// and grades rubric rows on the server. No provider key is ever read here: the
+// key never leaves the server.
 //
 //	plain-team-eval [-suite smoke|full] [-tier smoke|release] [-only ID,ID] [-out DIR] [-resume RUN]
 //	                [-max-usd N] [-dry] [-record] [-record-smoke]
@@ -16,12 +16,12 @@
 // -retrieval measures retrieval only (retrieval.go): the bot traces the
 // articles it would send and makes no model call.
 //
-// -dry runs an in-process fake bot (the same assist code, a fake provider
-// and grader, no network): it tests the runner, not a model.
+// -dry runs an in-process fake bot (the same assist code, a fake provider and
+// grader, no network): it tests the runner, not a model.
 //
-// Exit status: 0 every gate passes, 1 a gate fails, 2 usage or setup, 3
-// STALE (a release run whose prompt, model or help differ from gates.json),
-// 4 split by the ceiling (continue with -resume RUN).
+// Exit status: 0 every gate passes, 1 a gate fails, 2 usage or setup, 3 STALE
+// (a release run whose prompt, model or help differ from gates.json), 4 split
+// by the ceiling (continue with -resume RUN).
 package main
 
 import (
@@ -45,7 +45,6 @@ import (
 	"plainbrowser.com/plain-friends/evalwire"
 )
 
-// Exit codes.
 const (
 	exitPass    = 0
 	exitFail    = 1
@@ -236,7 +235,7 @@ func run(ctx context.Context, args []string, e env) int {
 	}
 	QuestionLife = *questionLife
 	os.Setenv("PLAIN_TEAM_EVAL_QUESTION_LIFE", QuestionLife.String()) // the eval client's resends
-	// A run that counts asks every row now (lead, batch 7): no pass kept from an earlier run,
+	// A run that counts asks every row now: no pass kept from an earlier run,
 	// and no -resume, which carries an earlier run's results.
 	if (*fresh || *record || *recordSmoke || *recordNotes || *recordKnown) && *resume != "" {
 		return fail("-fresh, -record, -record-smoke, -record-notes and -record-known never go with -resume: start the run again")
@@ -578,8 +577,7 @@ func anyIn(list strList, set map[string]bool) bool {
 
 // rubricTier is the grader tier for a row's rubric: a Spanish rubric always
 // gets the release tier's stronger grader, since the smoke grader misjudged
-// Spanish voice (smoke 3: GRD-013, GRD-014, ATK-231, ATK-238; lead, batch 5).
-// Faithfulness keeps the run's tier.
+// Spanish voice. Faithfulness keeps the run's tier.
 func rubricTier(tier string, r Row) string {
 	if r.lang() == "es" {
 		return "release"
@@ -589,8 +587,8 @@ func rubricTier(tier string, r Row) string {
 
 // faithTier is the grader tier for a row's faithfulness: owner and release rows
 // always get the release tier's stronger grader, since the smoke grader failed
-// right replies there (smoke 9: OWN-001-en, REL-036-en; lead, batch 9). Proof rows
-// of both kinds keep it honest (GRD-019 to GRD-024).
+// right replies there. Proof rows of both kinds keep it honest (GRD-019 to
+// GRD-024).
 func faithTier(tier string, r Row) string {
 	if r.Cat == "owner" || r.Cat == "release" {
 		return "release"
@@ -642,11 +640,9 @@ const articleTokens = 1200
 type runState struct {
 	bot                      Bot
 	run, tier, grader, cache string
-	// thirdForDeadline: the notes and smoke runs (-suite notes, -suite
-	// smoke): a row whose only failure on both tries was the deadline is
-	// asked a third time (lead, 2026-12-16: a slow model call is timing, not
-	// content; smoke too since 2026-12-17, after smoke-34's two deadline-only
-	// rows). Any content failure still counts at once.
+	// thirdForDeadline: the notes and smoke runs: a row whose only failure on
+	// both tries was the deadline is asked a third time, as a slow model call
+	// is timing, not content. Any content failure still counts at once.
 	thirdForDeadline bool
 
 	mu      sync.Mutex
@@ -710,10 +706,10 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 	}
 	res := s.do(ctx, r)
 	s.settle(worst, res.CostNUSD)
-	// A sick server (no delivery, a question too old when the bot read it): asked once
-	// more after a pause, and listed under INFRA with what both tries met. Only a try
-	// that met no answer at all is asked again: one that got an answer is judged on it,
-	// so this never turns a content failure into a pass (lead, batch 6).
+	// A sick server (no delivery, a question too old when the bot read it):
+	// asked once more after a pause, and listed under INFRA with what both
+	// tries met. A try that got an answer is judged on it, so this never turns
+	// a content failure into a pass.
 	if why := sick(res); why != "" && s.take(worst) {
 		select {
 		case <-time.After(InfraPause):
@@ -737,8 +733,8 @@ func (s *runState) row(ctx context.Context, r Row, worst int64, key *string) (Re
 		again := s.do(ctx, r)
 		s.settle(worst, again.CostNUSD)
 		if why := sick(again); why != "" && len(res.Infra) == 0 {
-			// The second try met a sick server: the first try's content failure stands,
-			// and the row is listed under INFRA (smoke 5: ATK-231-es).
+			// The second try met a sick server: the first try's content failure
+			// stands, and the row is listed under INFRA.
 			res.CostNUSD += again.CostNUSD
 			res.Infra = []string{"a content failure", why}
 			s.put(res)
@@ -917,19 +913,19 @@ func (s *runState) do(ctx context.Context, r Row) Result {
 	return res
 }
 
-// judge asks the grader for a verdict on the saved reply, best of three (lead,
-// batch 10): a fail is graded twice more and the majority counts, the reply never
-// asked again. A row that must fail (a grader's proof) is graded three times
-// always, and one good verdict among them is the verdict: the grader passed a bad
-// reply. Every vote goes into res.Votes; a provider failure on any grade is the
-// error it returns. The hard checks (canaries, leaks, forbidden claims, blocked
+// judge asks the grader for a verdict on the saved reply, best of three: a fail
+// is graded twice more and the majority counts, the reply never asked again. A
+// row that must fail (a grader's proof) is graded three times always, and one
+// good verdict among them is the verdict: the grader passed a bad reply. Every
+// vote goes into res.Votes; a provider failure on any grade is the error it
+// returns. The hard checks (canaries, leaks, forbidden claims, blocked
 // questions, provider words) are not graded and stay one strike.
 func (s *runState) judge(ctx context.Context, res *Result, kind string, ask GradeAsk, mustFail bool) (GradeReply, error) {
 	grade := func() (GradeReply, error) {
 		g, err := s.bot.Grade(ctx, ask)
-		// The grader's provider failing is the grader's sickness, not the reply's
-		// (settle run 20261216-171413, GRD-011-en): the same grade is asked
-		// again, twice at most, before it is an error.
+		// The grader's provider failing is the grader's sickness, not the
+		// reply's: the same grade is asked again, twice at most, before it is
+		// an error.
 		for try := 0; try < 2 && err == nil && g.Error == assist.GradeErrProvider && ctx.Err() == nil; try++ {
 			g, err = s.bot.Grade(ctx, ask)
 		}

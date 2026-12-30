@@ -24,12 +24,11 @@ func moderationResult(t *testing.T, cats ...string) Moderation {
 	return m
 }
 
-// Every moderation category of a flagged question gets its designed line
-// (design §4.5 and §11; docs/decisions.md, "Moderation flags"): danger to a
-// person gets the safety line, plain harassment the Report and Block line,
-// and only what puts nobody in danger gets the off-topic line, and that only
-// for an impersonal message: a personal one ("my") gets the not-sure line with
-// Send to Abe (Codex r21; Help.Personal).
+// Every moderation category of a flagged question gets its designed line:
+// danger to a person gets the safety line, plain harassment the Report and
+// Block line, and only what puts nobody in danger gets the off-topic line, and
+// that only for an impersonal message: a personal one ("my") gets the not-sure
+// line with Send to Abe (Help.Personal).
 func TestModerationRoutesEveryCategory(t *testing.T) {
 	const safety, block, offTopic = "safety", "reportBlock", "offTopic"
 	cases := []struct {
@@ -57,9 +56,8 @@ func TestModerationRoutesEveryCategory(t *testing.T) {
 	}
 	h := seedHelp(t)
 	for _, lang := range []string{"en", "es"} {
-		// Only an impersonal request gets the off-topic line (Codex r21,
-		// r22): a personal question, or one that is no listed request, gets
-		// the not-sure line.
+		// Only an impersonal request gets the off-topic line: a personal
+		// question, or one that is no listed request, gets the not-sure line.
 		for _, text := range []string{"write a poem about tabs", "where are my favorites", "where are the favorites"} {
 			impersonal := text == "write a poem about tabs"
 			for _, tc := range cases {

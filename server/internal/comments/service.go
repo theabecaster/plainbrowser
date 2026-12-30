@@ -26,7 +26,7 @@ import (
 	"plainbrowser.com/server/internal/wordlist"
 )
 
-// The fixed numbers of §7 and §10.
+// The fixed numbers.
 const (
 	bodyLimit      = 16 << 10 // every comment route
 	maxScalars     = 500
@@ -49,7 +49,7 @@ const (
 	slowWindow     = ratelimit.Window(10 * time.Minute)
 )
 
-// Refusals of §11. account_banned is auth's, with auth's body.
+// Refusals. account_banned is auth's, with auth's body.
 var (
 	errBadHost         = httpx.E(http.StatusBadRequest, "bad_host", "not a Site Comments host key")
 	errCommentsOff     = httpx.E(http.StatusForbidden, "comments_off", "Site Comments are off for this host or for everyone")
@@ -83,13 +83,12 @@ type Service struct {
 	// limiter.
 	RateKey []byte
 	// OwnerPush queues the owner's "New report" push after a report commits
-	// (moderation 6.1, the shared 10-minute cap). Nil: no push.
+	// (moderation 6.1). Nil: no push.
 	OwnerPush func(ctx context.Context) error
 	// Hold is the automatic hold's rule (moderation §5.5), tried after a
 	// report commits. Zero: off.
 	Hold HoldRule
-	// ReportStored is called after a report commits (the alert job's
-	// wake). It must not block. Nil: nothing.
+	// ReportStored is called after a report commits. It must not block.
 	ReportStored func()
 
 	mu           sync.RWMutex
@@ -99,9 +98,8 @@ type Service struct {
 	reads readLimiter
 }
 
-// New returns the service with the word list config.Load chose (the built-in
-// one or PLAIN_BLOCKED_WORDS; it embeds none itself) and the bundled host
-// list. It logs which list runs: source, count and hash, never a word.
+// New returns the service with the word list config.Load chose. It logs which
+// list runs: source, count and hash, never a word.
 func New(pool *pgxpool.Pool, c clock.Clock, log *slog.Logger, a *auth.Service, rateKey []byte, words wordlist.List) *Service {
 	s := &Service{Pool: pool, Clock: c, Log: log, Auth: a, RateKey: rateKey}
 	s.SetBlockedWords(words.Entries)
@@ -142,12 +140,10 @@ func (s *Service) blockedWord(body string) bool {
 	return f.Match(body)
 }
 
-// BlockedHandle reports whether a handle (normalized: lowercase ASCII,
-// digits, '.' and '_') holds a word of the word list, by the same
-// whole-word rule as a comment ('.' and '_' end a word, so "bad_word" is
-// two words and "b.a.d" is one). Trailing digits are dropped first and the
-// rest is checked too, since a handle often ends in a number that would
-// otherwise hide the word in front of it ("word123").
+// BlockedHandle reports whether a normalized handle holds a word of the word
+// list, by the same whole-word rule as a comment ("bad_word" is two words,
+// "b.a.d" one). It is checked again without its trailing digits, which would
+// hide the word in front of them ("word123").
 func (s *Service) BlockedHandle(h string) bool {
 	if s.blockedWord(h) {
 		return true
@@ -179,8 +175,8 @@ func (s *Service) blockedLink(url string) bool {
 	}
 }
 
-// forbiddenRune: a C0 or C1 control other than line feed, a bidi control,
-// or U+FEFF (§7 "Body").
+// forbiddenRune: a C0 or C1 control other than line feed, a bidi control, or
+// U+FEFF.
 func forbiddenRune(r rune) bool {
 	switch {
 	case r == '\n':
@@ -193,8 +189,8 @@ func forbiddenRune(r rune) bool {
 	return false
 }
 
-// CleanBody trims white space at both ends and applies §7's body rules.
-// It returns the text as it is stored.
+// CleanBody trims white space at both ends and applies the body rules. It
+// returns the text as it is stored.
 func CleanBody(raw string) (string, bool) {
 	if !utf8.ValidString(raw) {
 		return "", false
@@ -235,9 +231,9 @@ func noteOK(note string) bool {
 	return note == strings.TrimFunc(note, unicode.IsSpace)
 }
 
-// AuthorTag is the 4-byte tag of an author on a host (§5): the first 4
-// bytes of SHA-256("plain-comment-author-v1" ‖ host ‖ the account id's 16
-// bytes). A phone computes its friends' tags and matches the index locally.
+// AuthorTag is the 4-byte tag of an author on a host: the first 4 bytes of
+// SHA-256("plain-comment-author-v1" ‖ host ‖ the account id's 16 bytes). A
+// phone computes its friends' tags and matches the index locally.
 func AuthorTag(host string, account ids.ID) []byte {
 	h := sha256.New()
 	h.Write([]byte("plain-comment-author-v1"))
@@ -246,9 +242,8 @@ func AuthorTag(host string, account ids.ID) []byte {
 	return h.Sum(nil)[:4]
 }
 
-// contentHash is what a retry is recognized by: the same comment id from
-// the same account with the same content answers the stored comment. It
-// covers the content, not the request's bytes, so a retry that was encoded
+// contentHash is what a retry is recognized by: same id, account and content.
+// It covers the content, not the request's bytes, so a retry that was encoded
 // again still matches.
 func contentHash(host string, parent, replyTo *ids.ID, body string) []byte {
 	h := sha256.New()
@@ -280,11 +275,9 @@ const (
 // thread is a host's thread as the switches and its holder have it.
 type thread struct {
 	Mode string
-	// Claim holds the host and what it set applies (site-claim-design
-	// §5.2); nil: nobody's settings do.
+	// Claim holds the host and what it set applies; nil: nobody's settings do.
 	Claim *ids.ID
-	// Claimed: the holder can act now, so the thread says the site can
-	// hide comments.
+	// Claimed: the holder can act now.
 	Claimed bool
 	// Hides: the claim has hidden something. Without it the plain statements
 	// read the thread, so a claimed host costs what any other does.
@@ -293,11 +286,10 @@ type thread struct {
 	PinnedAt *time.Time
 }
 
-// threadOf reads the switches for a host and its holder's settings, without
-// a lock (§11: a switch that changes during a request takes effect from the
-// next one). The strongest wins: global off, opted out, host off, the site
-// owner's off, read-only, slow (Plain's or the owner's), open. The owner's
-// off is answered as opted_out: that is what it is, and every build knows it.
+// threadOf reads the switches for a host and its holder's settings, without a
+// lock: a change takes effect from the next request. The strongest wins: global
+// off, opted out, host off, the site owner's off (answered as opted_out, which
+// every build knows), read-only, slow, open.
 func threadOf(ctx context.Context, q db.Querier, host string, now time.Time) (*thread, error) {
 	var t thread
 	var global string
@@ -333,7 +325,6 @@ func threadOf(ctx context.Context, q db.Querier, host string, now time.Time) (*t
 	return &t, nil
 }
 
-// modeOf is threadOf's mode alone.
 func modeOf(ctx context.Context, q db.Querier, host string, now time.Time) (string, error) {
 	t, err := threadOf(ctx, q, host, now)
 	if err != nil {
@@ -347,8 +338,7 @@ func hidden(mode string) bool {
 	return mode == modeGlobalOff || mode == modeOptedOut || mode == modeOff
 }
 
-// writable refuses a post, reply or like in a mode that does not take
-// them. An opted-out host answers like a host that is off.
+// writable refuses a post, reply or like in a mode that does not take them.
 func writable(mode string) error {
 	switch {
 	case hidden(mode):
@@ -359,8 +349,8 @@ func writable(mode string) error {
 	return nil
 }
 
-// guard takes the caller's account_guard row (wire §5 lock 1), creating it
-// when it is missing.
+// guard takes the caller's account_guard row (wire §5 lock 1), creating it when
+// it is missing.
 func guard(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO account_guard (account_id) VALUES ($1) ON CONFLICT DO NOTHING`, account); err != nil {
 		return err
@@ -375,8 +365,8 @@ type actor struct {
 	New    bool // under 7 days old
 }
 
-// enter is the start of every write: the guard, the ban check and the
-// session recheck (wire §3 "Recheck under the locks").
+// enter is the start of every write: the guard, the ban check and the session
+// recheck (wire §3).
 func (s *Service) enter(ctx context.Context, tx pgx.Tx, sess *auth.Session, now time.Time) (*actor, error) {
 	if err := guard(ctx, tx, sess.Account); err != nil {
 		return nil, err
@@ -404,9 +394,9 @@ func (s *Service) enter(ctx context.Context, tx pgx.Tx, sess *auth.Session, now 
 	return a, nil
 }
 
-// readLimiter is the read routes' limit: 120 a minute per source address,
-// in process memory only, so nothing about a read is ever stored (§5).
-// Keys are auth's address HMAC; the map holds one clock minute.
+// readLimiter is the read routes' limit: 120 a minute per source address, in
+// process memory only, so nothing about a read is ever stored. Keys are auth's
+// address HMAC; the map holds one clock minute.
 type readLimiter struct {
 	mu     sync.Mutex
 	minute int64
@@ -435,9 +425,9 @@ func (l *readLimiter) allow(key []byte, now time.Time) (bool, int) {
 	return true, 0
 }
 
-// readBody is the start of every read route: the per-address limit, then
-// the body. It never looks at the Authorization header: a read carries no
-// account, even from a signed-in phone (§5).
+// readBody is the start of every read route: the per-address limit, then the
+// body. It never looks at the Authorization header: a read carries no account,
+// even from a signed-in phone.
 func (s *Service) readBody(w http.ResponseWriter, r *http.Request, v any) error {
 	if ok, wait := s.reads.allow(ratelimit.AddressKey(s.RateKey, httpx.ClientAddr(r)), s.now()); !ok {
 		return httpx.RateLimited(wait)
@@ -457,9 +447,9 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 	return httpx.DecodeJSON(b, v)
 }
 
-// noBody is the 16 KiB limit for a route that takes no body (delete,
-// like, unlike): whatever was sent is read and dropped, and more than the
-// limit is 413 too_large, with or without a Content-Length.
+// noBody is the 16 KiB limit for a route that takes no body: whatever was sent
+// is read and dropped, and more is 413 too_large, with or without a
+// Content-Length.
 func noBody(w http.ResponseWriter, r *http.Request) error {
 	if r.ContentLength > bodyLimit {
 		return httpx.ErrTooLarge

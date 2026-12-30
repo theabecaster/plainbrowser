@@ -7,9 +7,9 @@ import (
 	"testing"
 )
 
-// A delete of the chat (ForgetChat) while a question is under way (review
-// r21): nothing of the question or its answer reaches a provider after the
-// delete, whether moderation, an embedding or the reply's moderation.
+// A delete of the chat (ForgetChat) while a question is under way: nothing of
+// the question or its answer reaches a provider after the delete, whether
+// moderation, an embedding or the reply's moderation.
 
 // liveModerator records each text it was asked to moderate while its call
 // could still go out (its context not ended): what a real moderator would send.

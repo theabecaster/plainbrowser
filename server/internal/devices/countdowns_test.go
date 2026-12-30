@@ -456,7 +456,7 @@ func TestPutPushActivityTagTriStateAndValidation(t *testing.T) {
 		t.Fatalf("after tag null: tok=%s tag=%s", tok, tag)
 	}
 
-	// Clearing activity_token via null also clears activity_tag (even if activity_tag is absent or present).
+	// Clearing activity_token with null also clears activity_tag, sent or not.
 	if r := e.putPush(u, "production", map[string]any{"activity_token": tokA, "activity_tag": "keepMe"}); r.Status != http.StatusNoContent {
 		t.Fatalf("re-set: %d %s", r.Status, r.Raw)
 	}
@@ -661,9 +661,8 @@ func TestActivityTagClearPaths(t *testing.T) {
 func TestCountdownStartNoTagOutcomeAndPayload(t *testing.T) {
 	ctx := context.Background()
 
-	// F1: a device with activity_token but no activity_tag is NOT picked as a
-	// target at bundle accept: it uses no start quota and gets the normal
-	// (non-passive) message push.
+	// A device with activity_token but no activity_tag is not a target: it uses
+	// no start quota and gets the normal message push.
 	t.Run("untagged_at_accept_not_targeted_normal_push_no_quota", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob, carol := e.user("alice"), e.user("bob"), e.user("carol")
@@ -786,8 +785,8 @@ func TestCountdownStartNoTagOutcomeAndPayload(t *testing.T) {
 		}
 	})
 
-	// Defence-in-depth: if activity_tag is cleared after bundle accept and
-	// before runCountdownStart runs, the send-time no_tag guard still catches it.
+	// A tag cleared after accept and before the start runs is caught by the
+	// send-time no_tag guard.
 	t.Run("tag_cleared_after_accept_hits_no_tag_guard", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, carol := e.user("alice"), e.user("carol")
@@ -817,11 +816,10 @@ func TestCountdownStartNoTagOutcomeAndPayload(t *testing.T) {
 	})
 }
 
-// Lead ruling: no push-to-start for a member who left.
 func TestCountdownStartLeftMemberIneligibleAndNotTargeted(t *testing.T) {
 	ctx := context.Background()
 
-	// (a) Leaves after bundle accepted, before start job runs -> "ineligible" and no APNs request.
+	// Leaves after the bundle is accepted, before the start job runs.
 	t.Run("left_after_bundle_before_start", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob := e.user("alice"), e.user("bob")
@@ -855,11 +853,9 @@ func TestCountdownStartLeftMemberIneligibleAndNotTargeted(t *testing.T) {
 		}
 	})
 
-	// (b) Left before the bundle -> addressing the former member fails the
-	// bundle at the HTTP boundary (409 devices_changed), and the accepted
-	// bundle for remaining members never targets Carol. Direct candidate-level
-	// verification of applyCountdown's m.state = 'accepted' predicate lives in
-	// TestApplyCountdownExcludesNonAcceptedAndFormerMembers.
+	// Addressing a former member fails the bundle at the HTTP boundary (409
+	// devices_changed), and the accepted bundle for the remaining members never
+	// targets Carol.
 	t.Run("left_before_bundle_never_targeted", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob, carol := e.user("alice"), e.user("bob"), e.user("carol")
@@ -907,10 +903,8 @@ func TestCountdownStartLeftMemberIneligibleAndNotTargeted(t *testing.T) {
 	})
 }
 
-// Lead ruling (b) 2026-12-13: activity_tag is keyed per install and stored per
-// device row only. Two devices of one account registered with distinct
-// activity_tag values each receive a push-to-start whose attributes.a equals
-// that device's own tag, and neither tag ever appears in server logs.
+// activity_tag is per install: each device's push-to-start carries that
+// device's own tag in attributes.a, and no tag ever appears in server logs.
 func TestCountdownStartPerDeviceTagsForOneAccount(t *testing.T) {
 	ctx := context.Background()
 	e := newCDEnv(t)
@@ -980,10 +974,8 @@ func TestCountdownStartPerDeviceTagsForOneAccount(t *testing.T) {
 	}
 }
 
-// F3: runCountdownStart re-checks membership, device status, activity_token,
-// activity_tag and push_environment inside the per-target claim statement.
 // A leave, token takeover, token rotation or sign-out between the initial read
-// and the claim yields no APNs push-to-start request.
+// and the claim yields no push-to-start.
 func TestCountdownStartClaimRechecksEligibilityAndToken(t *testing.T) {
 	ctx := context.Background()
 
@@ -1228,14 +1220,8 @@ func TestCountdownStartClaimRechecksEligibilityAndToken(t *testing.T) {
 	})
 }
 
-// TestCountdownStartTakeoverDuringStampLock lives in countdowns_internal_test.go
-// so it can synchronize after channel preparation via the unexported
-// countdownStartBeforeTargets hook and assert the waiter is the start fence's
-// row lock.
-
-// F4: monotonic publish stamps (§13.4, §13.5 The publisher): one stamp per
-// published (e, z), max(now, published_w + 1) when content changes, reused on
-// retries and starts, and used by the purge path too.
+// One stamp per published (e, z), max(now, published_w + 1) when content
+// changes, reused on retries and starts, and used by the purge path too.
 func TestCountdownPublishStamps(t *testing.T) {
 	ctx := context.Background()
 
@@ -1415,11 +1401,11 @@ func TestCountdownPublishStamps(t *testing.T) {
 		}
 		e.push.Reset()
 
-		// Advance clock well past the update's stamp and run a start for Carol:
-		// Carol must carry the update's exact (e=base+900, z=0, w=base+1).
+		// Well past the update's stamp, Carol's start must carry the update's
+		// exact (e=base+900, z=0, w=base+1).
 		e.clock.Advance(30 * time.Second)
-		// The redraw (30 s after the start) is not what this case is about: it would be skipped
-		// anyway (an update was sent since), but would count as a job of this pass.
+		// The redraw is not what this case is about, but would count as a job
+		// of this pass.
 		e.exec(`UPDATE countdown_jobs SET done_at = $2, outcome = 'test' WHERE key = $1 AND kind = 'redraw'`, key, e.clock.Now())
 		e.exec(`UPDATE countdown_targets SET outcome = 'retry' WHERE key = $1 AND device_id = $2`, key, carol.device)
 		e.exec(`INSERT INTO countdown_jobs (key, kind, due_at, expires_at) VALUES ($1, 'start', $2, $3)`,
@@ -1500,10 +1486,8 @@ func TestCountdownPublishStamps(t *testing.T) {
 			t.Fatalf("update stamp: ts=%d payload=%s, want w1=%d", w1, updateBCs[0].B.Payload, base+1)
 		}
 
-		// Delete Alice's account via the real HTTP path in the same clock
-		// second (now == base < w1): the countdown row is deleted and its
-		// channel is detached (key IS NULL) with final_w stored before the
-		// row goes.
+		// In the same clock second (now == base < w1): the channel is detached
+		// (key IS NULL) with final_w stored before the countdown row goes.
 		if resp := e.call("POST", "/v1/account/delete", alice.token, map[string]any{}); resp.Status != http.StatusOK {
 			t.Fatalf("delete account: %d %s", resp.Status, resp.Raw)
 		}
@@ -1514,9 +1498,8 @@ func TestCountdownPublishStamps(t *testing.T) {
 			t.Fatalf("detached channel missing final_w=%d: count=%d", w1+1, n)
 		}
 
-		// First purge broadcast fails retryably; retry succeeds after the clock
-		// advances past w1+1. Both attempts must use the stored final_w (> w1)
-		// with aps.timestamp == w.
+		// The first purge broadcast fails retryably; both attempts must use the
+		// stored final_w (> w1) with aps.timestamp == w.
 		e.push.Reset()
 		broadcastAttempts := 0
 		e.push.SetChannelRespond(func(i int, op apnstest.ChannelOp) (apns.Result, error) {
@@ -1698,13 +1681,10 @@ func (e *cdEnv) drainPushes(ctx context.Context) int {
 	return total
 }
 
-// TestCountdownOneRunningPerConversation verifies the one-running-countdown-
-// per-conversation rule (owner, 2026-12-14): another member's start while a
-// countdown runs in the same chat is skipped (no row, no push-to-start, normal
-// message delivery and push); the sender's own second start replaces the
-// running one (owner, 2026-12-15); starts succeed again after cancel or
-// expiry; there is no hourly cap; and duplicate retries of a skipped bundle
-// answer "skipped".
+// Another member's start while a countdown runs in the same chat is skipped (no
+// row, no push-to-start, normal message push); the sender's own second start
+// replaces the running one; starts succeed again after cancel or expiry; there
+// is no hourly cap; and retries of a skipped bundle answer "skipped".
 func TestCountdownOneRunningPerConversation(t *testing.T) {
 	ctx := context.Background()
 
@@ -1776,10 +1756,8 @@ func TestCountdownOneRunningPerConversation(t *testing.T) {
 		}
 	})
 
-	// Owner, 2026-12-15: "you should be able to replace your own countdowns
-	// but not others in a group chat". The sender's second start while their
-	// own runs replaces it: the first ends now (its card's end push goes), the
-	// second runs with its card.
+	// The first ends now (its card's end push goes), the second runs with its
+	// card.
 	t.Run("same_sender_second_start_replaces_first", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob := e.user("alice"), e.user("bob")
@@ -1849,9 +1827,8 @@ func TestCountdownOneRunningPerConversation(t *testing.T) {
 		}
 	})
 
-	// Builds b68-b72 replaced their own countdown too, and b73-b75 never
-	// offer a second while one runs; a bundle shaped as the old builds send
-	// replaces the sender's running one the same way.
+	// A bundle shaped as older builds send it replaces the sender's running
+	// countdown the same way.
 	t.Run("old_build_same_sender_second_start_replaces", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob := e.user("alice"), e.user("bob")
@@ -1981,9 +1958,8 @@ func TestCountdownOneRunningPerConversation(t *testing.T) {
 		}
 	})
 
-	// Phones read the accept time in whole milliseconds (queue rows carry
-	// at.UnixMilli()), so a start in the same millisecond as the running
-	// countdown's end is after it on every phone: the server must agree.
+	// Phones read the accept time in whole milliseconds, so a start in the same
+	// millisecond as the running countdown's end is after it.
 	t.Run("millisecond_precision_matches_phones", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob := e.user("alice"), e.user("bob")
@@ -2008,8 +1984,7 @@ func TestCountdownOneRunningPerConversation(t *testing.T) {
 		}
 	})
 
-	// No hourly cap per chat (owner, 2026-12-15): a fifth start in an hour
-	// starts its card like the first.
+	// A fifth start in an hour starts its card like the first.
 	t.Run("no_hourly_cap_fifth_start_gets_cards", func(t *testing.T) {
 		e := newCDEnv(t)
 		alice, bob := e.user("alice"), e.user("bob")
@@ -2081,12 +2056,10 @@ func TestCountdownOneRunningPerConversation(t *testing.T) {
 	})
 }
 
-// TestCountdownCardlessQuotaRows verifies that running-cap and channel-breaker
-// skips still insert a card-less running countdowns row (with no targets, no
-// channel, no push-to-start and normal message pushes) so the server agrees
-// with phones on which countdowns exist, the running cap counts only carded
-// rows, and +5/Cancel apply to card-less rows. There is no daily cap (owner,
-// 2026-12-15): a thirteenth start in a day still starts its cards.
+// Running-cap and breaker skips still insert a card-less running row (no
+// targets, no channel, no push-to-start), so the server agrees with phones on
+// which countdowns exist. The running cap counts only carded rows, and +5 and
+// Cancel apply to card-less ones. There is no daily cap.
 func TestCountdownCardlessQuotaRows(t *testing.T) {
 	ctx := context.Background()
 
@@ -2101,9 +2074,9 @@ func TestCountdownCardlessQuotaRows(t *testing.T) {
 		}
 		conv, memHash := e.createGroup(alice, bob)
 
-		// Twelve starts in 3 hourly rounds of 4 start+cancel cycles, so neither
-		// the per-device hourly cap nor the message sound gate interferes with
-		// the 13th start.
+		// 3 hourly rounds of 4 start and cancel cycles, so neither the
+		// per-device hourly cap nor the sound gate interferes with the 13th
+		// start.
 		for round := range 3 {
 			for i := range 4 {
 				k, r := e.sendCountdownBundle(conv, memHash, alice, []*cdUser{bob}, 600)
@@ -2176,9 +2149,8 @@ func TestCountdownCardlessQuotaRows(t *testing.T) {
 		e.drainPushes(ctx)
 		e.push.Reset()
 
-		// A 3rd carded attempt hits RunningPerSender (2): answered "skipped",
-		// inserts a card-less row (no targets/jobs, normal alert push) that still
-		// blocks another member in that chat.
+		// A 3rd carded attempt hits RunningPerSender (2): "skipped", with a
+		// card-less row that still blocks another member in that chat.
 		convC3, mhC3 := e.createGroup(alice, bob)
 		kOver, rOver := e.sendCountdownBundle(convC3, mhC3, alice, []*cdUser{bob}, 600)
 		if rOver.Status != http.StatusOK || rOver.Body["countdown"] != "skipped" {

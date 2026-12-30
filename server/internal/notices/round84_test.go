@@ -5,14 +5,11 @@ import (
 	"time"
 )
 
-// The fix after code review 84: the test failed before it.
-
-// Review 84-1: the previous build's log row of a removal arrives late,
-// after this build's operator restored the comment and removed it again
-// under another rule. The row describes a change this build's decision
-// already replaced: it moves nothing, and the operator's decision stands.
-// (A row that contradicts a decision the backfill inferred still moves the
-// count: round76_test.go.)
+// The previous build's log row of a removal arrives late, after this build's
+// operator restored the comment and removed it again under another rule. The
+// row describes a change this build's decision already replaced: it moves
+// nothing, and the operator's decision stands. (A row that contradicts a
+// decision the backfill inferred still moves the count: round76_test.go.)
 func TestALateLogRowNeverReplacesTheOperatorsDecision(t *testing.T) {
 	e := newEnv(t)
 	ana := e.user("ana")

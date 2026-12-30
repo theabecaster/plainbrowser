@@ -1,15 +1,15 @@
 package main
 
-// The eval client (docs/research/team-friend-design.md §12.4): the one eval
-// account on the dev server, an ordinary E2EE Messages client built from the
-// test friends' code. The runner (cmd/plain-team-eval) starts it:
+// The eval client: the one eval account on the dev server, an ordinary E2EE
+// Messages client built from the test friends' code. The runner
+// (cmd/plain-team-eval) starts it:
 //
 //	plain-friends -eval-enroll -account FILE -server URL   create the account; prints its id only
 //	plain-friends -eval-client -account FILE -server URL   relay bodies (evalwire.Line on stdin and stdout)
 //
-// The account file is the friend's state (keys and session), mode 0600,
-// outside the repository; its contents are never printed or logged. The dev
-// sign-in secret is read only to sign in (Config.Secret).
+// The account file is the friend's state (keys and session), mode 0600, outside
+// the repository; its contents are never printed or logged. The dev sign-in
+// secret is read only to sign in (Config.Secret).
 
 import (
 	"bufio"
@@ -210,9 +210,8 @@ func evalClient(ctx context.Context, server, account string, in io.Reader, out i
 	}
 }
 
-// evalQuestionLife is a question's deadline from its send, as the app gives
-// one (the runner's QuestionLife).
-// The runner's -question-life reaches it as PLAIN_TEAM_EVAL_QUESTION_LIFE.
+// evalQuestionLife is a question's deadline from its send (the runner's
+// QuestionLife, which reaches it as PLAIN_TEAM_EVAL_QUESTION_LIFE).
 func evalQuestionLife() time.Duration {
 	if d, err := time.ParseDuration(os.Getenv("PLAIN_TEAM_EVAL_QUESTION_LIFE")); err == nil && d > 0 {
 		return d
@@ -220,10 +219,9 @@ func evalQuestionLife() time.Duration {
 	return 8 * time.Second
 }
 
-// evalSend sends one body to Plain Team. A 429 (the eval account keeps a
-// person's message limit, 30 a minute) is reported to the runner as a
+// evalSend sends one body to Plain Team. A 429 is reported to the runner as a
 // refusal with the server's wait: the runner sends that body again after it
-// with a fresh deadline, so a refused send never loses a row (cmd/plain-team-eval).
+// with a fresh deadline, so a refused send never loses a row.
 func evalSend(ctx context.Context, f *Friend, dm proto.ID, body []byte, enc *json.Encoder) error {
 	// A question's deadline runs from the moment it goes, not from when the
 	// runner wrote it (a poll or an earlier send may have taken a while).
@@ -240,7 +238,7 @@ func evalSend(ctx context.Context, f *Friend, dm proto.ID, body []byte, enc *jso
 	_, _, err := f.sendMessage(ctx, dm, body, nil)
 	if err == nil {
 		// The runner names the late hop: when this send began and when the
-		// server's accept came back (eval only; nothing else reads it).
+		// server's accept came back.
 		var head struct {
 			ID string `json:"id"`
 		}

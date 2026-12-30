@@ -43,13 +43,10 @@ var (
 
 func finalKey(id ids.ID) string { return finalPrefix + id.String() }
 
-// errStorageFull is the answer when the bucket holds its budget: the
-// quota code the app already shows, retried in an hour, when expiry has
-// freed space.
+// errStorageFull is the quota code the app already shows, retried in an hour,
+// when expiry has freed space.
 var errStorageFull = &httpx.Error{Status: http.StatusTooManyRequests, Code: "quota", Message: "storage is full", RetryAfter: 3600}
 
-// storedBytes is the attachment bytes the bucket holds: rows whose objects
-// are not gone.
 func (s *Service) storedBytes(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }) (int64, error) {
@@ -79,9 +76,9 @@ func quota(now time.Time) *httpx.Error {
 	return &httpx.Error{Status: http.StatusTooManyRequests, Code: "quota", Message: "the day's upload quota is used", RetryAfter: wait}
 }
 
-// HandleReserve is POST /v1/attachments (idem): a presigned PUT to a
-// random, single-use staging key, valid 5 minutes, whose signed headers
-// fix the body's length and SHA-256.
+// HandleReserve is POST /v1/attachments (idem): a presigned PUT to a random,
+// single-use staging key, valid 5 minutes, whose signed headers fix the body's
+// length and SHA-256.
 func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -153,13 +150,13 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
 			return nil, err
 		}
-		// Not in a request (wire §8): the caller's own membership is one,
-		// or the DM is, or would be, a request for the other side.
+		// Not in a request (wire §8): the caller's membership is one, or the DM
+		// is, or would be, a request for the other side.
 		if own.State != "accepted" {
 			return nil, errRequestPending
 		}
-		// The one exception (owner, 2026-12-07): the request's one message may
-		// carry its link card's picture, one card_image per request generation.
+		// The one exception: the request's one message may carry its link
+		// card's picture.
 		var requestGen *int64
 		if kind == "dm" {
 			for other := range members {
@@ -190,8 +187,8 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 		if usedBytes+req.Size > dayQuotaBytes || usedN+1 > dayQuotaCount {
 			return nil, quota(now)
 		}
-		// The service's storage budget: a few heavy senders cannot push the
-		// bucket past the cost cap. Soft: two reserves at once may both pass.
+		// A few heavy senders cannot push the bucket past the cost cap. Soft:
+		// two reserves at once may both pass.
 		if s.StorageBudget > 0 {
 			stored, err := s.storedBytes(ctx, tx)
 			if err != nil {
@@ -228,17 +225,16 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 }
 
 // requestCardGeneration decides a reserve in a DM that is, or would be, a
-// request for other (api §8, §9; owner, 2026-12-07): only the picture of the
-// request's one message goes. That is one card_image per request generation,
-// reserved before the generation's message, in the size class every
-// card_image has. Anything else is 403 request_pending, as before: other
-// kinds, a second card picture, any reserve after the message, and a pair
-// whose bundles reach nobody (a block, or a request deleted dmRequestMax
-// times). It returns the generation the reserve belongs to: the current one
-// while the DM is a request, else the one the next message starts.
+// request for other (api §8, §9): one card_image per request generation,
+// reserved before the generation's message, in the size class every card_image
+// has. Anything else is 403 request_pending: other kinds, a second picture, any
+// reserve after the message, and a pair whose bundles reach nobody (a block, or
+// a request deleted dmRequestMax times). It returns the generation the reserve
+// belongs to: the current one while the DM is a request, else the one the next
+// message starts.
 //
-// The server can't see which message carries the picture (bodies are
-// sealed): the bound is the count, one picture beside the one message.
+// Bodies are sealed, so the server can't see which message carries the picture:
+// the bound is the count.
 func requestCardGeneration(ctx context.Context, tx pgx.Tx, kind string, conv, sender, other ids.ID, st memberRow) (int64, error) {
 	if kind != "card_image" {
 		return 0, errRequestPending
@@ -308,16 +304,16 @@ func (a *attachment) finalAnswer() map[string]any {
 	return map[string]any{"attachment_id": a.ID, "size": a.Size, "expires_at": a.ExpiresAt.UnixMilli()}
 }
 
-// matches reports whether a stored object is the reserved one. A store
-// that reports no checksum is trusted on the size: the presigned PUT's
-// signed checksum header made it refuse any other body (wire §9).
+// matches reports whether a stored object is the reserved one. A store that
+// reports no checksum is trusted on the size: the presigned PUT's signed
+// checksum made it refuse any other body (wire §9).
 func (a *attachment) matches(info bucket.Info) bool {
 	return info.Size == a.Size && (info.SHA256 == nil || bytes.Equal(info.SHA256, a.SHA256))
 }
 
-// HandleFinalize is POST /v1/attachments/{id}/finalize: safe to repeat and
-// to run twice at once. Each attempt is fenced by an attempt id; no bucket
-// call is made inside a transaction.
+// HandleFinalize is POST /v1/attachments/{id}/finalize: safe to repeat and to
+// run twice at once. Each attempt is fenced by an attempt id; no bucket call is
+// made inside a transaction.
 func (s *Service) HandleFinalize(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -379,7 +375,7 @@ func (s *Service) HandleFinalize(w http.ResponseWriter, r *http.Request) error {
 		info, err = s.Bucket.Head(ctx, a.Staging)
 		if errors.Is(err, bucket.ErrNotFound) {
 			// The row stays finalizing; the attempt is given up, so the
-			// client's next finalize (after its upload) starts at once.
+			// client's next finalize starts at once.
 			if _, err := s.Pool.Exec(ctx, `UPDATE attachments SET attempt_at = NULL WHERE id = $1 AND state = 'finalizing' AND attempt = $2`, id, attempt); err != nil {
 				return err
 			}
@@ -400,8 +396,7 @@ func (s *Service) HandleFinalize(w http.ResponseWriter, r *http.Request) error {
 			}
 			return errChecksumMismatch
 		}
-		// One fixed final key, so a repeat copy is harmless. Then the copy
-		// is checked.
+		// One fixed final key, so a repeat copy is harmless.
 		if err := s.Bucket.Copy(ctx, a.Staging, final); err != nil {
 			return err
 		}
@@ -446,9 +441,9 @@ func (s *Service) HandleFinalize(w http.ResponseWriter, r *http.Request) error {
 	return errFinalizing
 }
 
-// HandleDownload is GET /v1/attachments/{id}: a presigned GET valid 5
-// minutes, for an account that was a member at any time from the
-// attachment's finalize until now. To anyone else it does not exist.
+// HandleDownload is GET /v1/attachments/{id}: a presigned GET valid 5 minutes,
+// for an account that was a member at any time from the attachment's finalize
+// until now. To anyone else it does not exist.
 func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)

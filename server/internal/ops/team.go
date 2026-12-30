@@ -1,16 +1,15 @@
 package ops
 
-// The team command (docs/research/team-friend-design.md §7.4, §8.4, §8.6,
-// §13.2): Plain Team, everyone's first friend.
+// The team command: Plain Team, everyone's first friend.
 //
 //	plain-server team status
 //	plain-server team backfill [--dry-run] [--account <id>]
 //
-// No switch for cloud answers (lead ruling 2026-12-15): they follow the
-// configuration (PLAIN_TEAM_AI_PROVIDER and its processor name). backfill makes the
+// Cloud answers have no switch: they follow the configuration
+// (PLAIN_TEAM_AI_PROVIDER and its processor name). backfill makes the
 // friendship and a greeting for existing accounts, at most 200 a UTC day;
-// --account limits it to one (the staff-only rollout). The team_backfill
-// job runs the same backfill each hour.
+// --account limits it to one. The team_backfill job runs the same backfill each
+// hour.
 
 import (
 	"context"
@@ -118,7 +117,7 @@ func (e *Env) teamStatus(ctx context.Context) error {
 	return nil
 }
 
-// teamBackfill greets existing accounts (§7.4), logged.
+// teamBackfill greets existing accounts, logged.
 func (e *Env) teamBackfill(ctx context.Context, account string, dryRun bool) error {
 	var only *ids.ID
 	if account != "" {

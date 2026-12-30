@@ -9,15 +9,12 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 )
 
-// The class of reviews 88 to 99 (tokens), tested as a class (the lead,
-// 2026-12-11): a comment's token and an account's generation move with
-// every write of the target or of one of its decisions, by any writer, and
-// never come back to a value read before. Each step below is one such
-// write, by this build's commands, by the previous build as raw SQL, or by
-// any other writer of a decision row (a decision's state written alone,
-// with no new revision; retention deleting an ended decision; a ban count
-// forgotten). After each, the target's token must differ from every token
-// it had before. Seeded: a failing schedule is replayed by its seed.
+// A comment's token and an account's generation move with every write of the
+// target or of one of its decisions, by any writer, and never come back to a
+// value read before. Each step below is one such write, by this build's
+// commands, by the previous build as raw SQL, or by any other writer of a
+// decision row. After each, the target's token must differ from every token it
+// had before. A failing schedule is replayed by its seed.
 
 type stampStep struct {
 	name string
@@ -84,9 +81,8 @@ func TestATokenMovesWithEveryWrite(t *testing.T) {
 					_, rev, _ := e.commentRead(c)
 					return acts(commentRevArgs("restore", rev)...)
 				}},
-				// Only the moves the previous build makes (origin/dev comments: Hold
-				// a visible comment, Restore a held one, Remove any): a removed
-				// comment stays removed there (review 110-3).
+				// Only the moves the previous build makes: a removed comment
+				// stays removed there.
 				{"the previous build writes its state", func() bool { return state() != "removed" }, func() bool {
 					others := map[string][]string{"visible": {"held", "removed"}, "held": {"visible", "removed"}}[state()]
 					e.oldState(c, others[r.IntN(len(others))])
@@ -120,7 +116,7 @@ func TestATokenMovesWithEveryWrite(t *testing.T) {
 				}},
 				// The previous build's ban of a banned account, on another
 				// report with the same rule: a new record, no change to the
-				// row (review 112-1).
+				// row.
 				{"the previous build bans the banned account again", isBanned, func() bool {
 					e.exec(`INSERT INTO sanctions (account_id, kind, rule, at) SELECT id, 'ban', ban_rule, $2 FROM accounts WHERE id = $1`, ana.id, e.clock.Now())
 					return true

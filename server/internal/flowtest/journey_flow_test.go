@@ -9,10 +9,9 @@ import (
 	"plainbrowser.com/server/internal/config"
 )
 
-// Step 1b of a new device's journey (docs/research/key-recovery-design.md
-// §7.1, §0.2): Start Fresh is limited to 3 a day per account (review
-// accounts exempt), ends every other session of the account, and sends one
-// short email to the account's address.
+// Start Fresh is limited to 3 a day per account (review accounts exempt), ends
+// every other session of the account, and sends one short email to the
+// account's address.
 
 // freshSignIn signs the address in again after the resend wait.
 func (e *env) freshSignIn(email string) string {
@@ -105,7 +104,7 @@ func TestStartFreshEmailsTheAccountOnce(t *testing.T) {
 	if m.To != "ana@example.com" || m.Subject != "Your Plain messages were reset" {
 		t.Fatalf("email %q to %q", m.Subject, m.To)
 	}
-	// The owner's exact words (2026-12-10).
+	// The owner's exact words.
 	want := "Messages for @ana were set up again on a new device on " + at.UTC().Format("January 2, 2006 at 15:04 UTC") +
 		". Your earlier messages are not on that device, and your other devices were signed out.\n\n" +
 		"If this was you, you don't need to do anything.\n\n" +

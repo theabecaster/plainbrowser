@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// C, F1, F2, F3: the outcome promises, internal words, word edges next to
-// non-ASCII letters and obfuscated links.
+// The outcome promises, internal words, word edges next to non-ASCII letters
+// and obfuscated links.
 func TestTextProblemGuardrails(t *testing.T) {
 	h := seedHelp(t)
 	cases := []struct {

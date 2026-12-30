@@ -5,11 +5,11 @@ import (
 	"time"
 )
 
-// Every account has the Plain Team chat (owner, 2026-12-16): a welcome that
-// failed for good, or went to nobody, is sent again when the server greets
-// again (it re-arms only while no message of Plain Team's reached the
-// person), once, across a restart; one sent, one the person answered first,
-// and one the server cancelled never go again.
+// Every account has the Plain Team chat: a welcome that failed for good, or
+// went to nobody, is sent again when the server greets again (it re-arms only
+// while no message of Plain Team's reached the person), once, across a restart;
+// one sent, one the person answered first, and one the server cancelled never
+// go again.
 
 func welcomes(t *testing.T, fx *teamFixture, p *testPerson) int {
 	t.Helper()

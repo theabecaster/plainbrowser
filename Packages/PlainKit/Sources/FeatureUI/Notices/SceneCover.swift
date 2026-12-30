@@ -4,19 +4,18 @@ import Observation
 import UIKit
 #endif
 
-/// Tracks whether another window of Plain's own (the private lock shield, the update intro)
-/// covers the browser in a scene, keyed by the scene's `ObjectIdentifier`.
+/// Whether another window of Plain's own covers the browser in a scene, keyed by the scene's
+/// `ObjectIdentifier`.
 ///
-/// A covered scene is not in front for Notices: neither the screen nor the banned Passport
-/// acknowledges entries under it (`SceneFront`), and no open toast is claimed or shown
-/// (`isFreeForNoticeToast`). Only the shell writes to it.
+/// A covered scene is not in front for Notices: nothing under it is acknowledged (`SceneFront`), and no
+/// open toast is claimed or shown (`isFreeForNoticeToast`).
 @MainActor
 @Observable
 public final class SceneCover {
     public static let shared = SceneCover()
 
-    /// Which Plain-owned window covers the browser in a scene. Tracked per cover so overlapping
-    /// windows in the same scene never clear each other's cover.
+    /// Which Plain-owned window covers the browser. Tracked per cover, so overlapping windows in the same
+    /// scene never clear each other's.
     public enum Cover: Hashable, Sendable {
         case privateShield
         case updateIntro
@@ -26,18 +25,15 @@ public final class SceneCover {
 
     public init() {}
 
-    /// Whether any Plain-owned window currently covers `scene`.
     public func isCovered(_ scene: ObjectIdentifier) -> Bool {
         !(covers[scene]?.isEmpty ?? true)
     }
 
-    /// Whether `scene` is in front: active and not covered by another Plain window.
     public func isFront(active: Bool, scene: ObjectIdentifier?) -> Bool {
         guard active, let scene else { return false }
         return !isCovered(scene)
     }
 
-    /// Records or clears `cover` in `scene`. Only the shell writes to this.
     public func set(_ cover: Cover, in scene: ObjectIdentifier, covered: Bool) {
         var current = covers[scene] ?? []
         let changed: Bool
@@ -63,7 +59,6 @@ public final class SceneCover {
         return !(current[ObjectIdentifier(scene)]?.isEmpty ?? true)
     }
 
-    /// Records or clears `cover` in `scene`. Only the shell writes to this.
     public func set(_ cover: Cover, in scene: UIWindowScene, covered: Bool) {
         set(cover, in: ObjectIdentifier(scene), covered: covered)
     }

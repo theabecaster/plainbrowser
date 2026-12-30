@@ -4,12 +4,9 @@ import DesignSystem
 import Messages
 import SwiftUI
 
-/// The banned Passport's part of Notices (design §4, "A banned account"): what the ban stops
-/// (what it was for joins the reason line, `NoticeWording.banReason`), "Think it's a mistake? Ask for a Review" opening the appeal field in place,
-/// then "Appeal sent", then the answer; under it, the account's other entries. Where no in-app
-/// appeal is open (an old server, the window closed, answered) the support link shows, as before.
+/// The banned Passport's part of Notices. Where no in-app appeal is open the support link shows.
 ///
-/// The ban's entry is acknowledged before its appeal shows: the window starts when the person
+/// The ban's entry is acknowledged before its appeal shows: the appeal window starts when the person
 /// could first read it. Until the server answers, the link's place is held, so nothing jumps.
 struct BannedAppealSection: View {
     @Bindable var notices: NoticesCenter
@@ -19,23 +16,19 @@ struct BannedAppealSection: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// This window is in front: on an iPad, another window can keep Plain active while this one is
-    /// in the background (review 125-1). Read from this window's scene: presented hosting
-    /// controllers do not get a dependable `scenePhase`.
+    /// behind. Read from this window's scene: presented hosting controllers do not get a dependable
+    /// `scenePhase`.
     @State private var front = false
     @State private var asked = false
-    /// The last acknowledgment of the ban's entry failed; `retries` asks again.
     @State private var ackFailed = false
     @State private var retries = 0
-    /// The Notices link shows: set from the list with an explicit animation, so Sign Out and
-    /// Delete Account below move with it (a strip showed them step 27 pt in one frame under a
-    /// value-scoped `.animation`, 2026-12-10).
+    /// The Notices link shows. Set from the list with an explicit animation, so Sign Out and Delete
+    /// Account below move with it; under a value-scoped `.animation` they jump.
     @State private var listed = false
-    /// The section is in the scroll view's visible part: the ban's entry is acknowledged, told
-    /// and counted on screen only then, and asked again when it scrolls back in (reviews 110-1,
-    /// 112-1). False until the scroll view says so: the action is called on appearing when the
-    /// section is already in view.
+    /// The section is in the scroll view's visible part: only then is the ban's entry acknowledged, told
+    /// and counted on screen. False until the scroll view says so; its action is called on appearing
+    /// when the section is already in view.
     @State private var inView = false
-    /// The ban's entry this section counts on screen (`rowAppeared`), while it is in view.
     @State private var counted: String?
 
     var body: some View {
@@ -44,25 +37,22 @@ struct BannedAppealSection: View {
             // changes what shows; it is asked again on the next connection or activation).
             if let shown = notices.banShown {
                 let ban = shown.notice
-                // What the ban stops; what it was for is in the reason line above.
                 Text(NoticeWording.banStops)
                     .font(.subheadline)
                     .foregroundStyle(Style.ink)
                     .transition(.opacity)
-                    // Drawn and in view, at each revision it shows: no toast says it again (another
-                    // entry's toast waits). Out of view it is told when it scrolls back in.
+                    // Drawn and in view, at each revision it shows: no toast says it again.
                     .task(id: visible ? ban.key : nil) { if visible { notices.told([ban.key]) } }
                 standing(ban, shown.standing)
                     .transition(.opacity)
             } else {
                 link
-                    // Held invisible while the server is asked, so the review line never swaps
-                    // under the person's eyes; shown as before when Notices can't help.
+                    // Held invisible while the server is asked, so the review line never swaps under the person's
+                    // eyes.
                     .opacity(waiting ? 0 : 1)
-                    // Only its opacity changes (its place is held), so it fades in either way.
                     .animation(Motion.crossfadeAnimation, value: waiting)
                     .accessibilityHidden(waiting)
-                    // Invisible, it takes no tap: nothing opens from a link nobody can see.
+                    // Nothing opens from a link nobody can see.
                     .allowsHitTesting(!waiting)
                     .disabled(waiting)
             }
@@ -81,10 +71,9 @@ struct BannedAppealSection: View {
                 .transition(.opacity)
             }
         }
-        // The ban's entry and each step of its appeal move what is below on the curve. Under
-        // Reduce Motion places take their end at once and the Passport crossfades from how it was
-        // (docs/ui-motion.md §4.4): a crossfade curve here still slid Sign Out (a strip,
-        // 2026-12-10).
+        // The ban's entry and each step of its appeal move what is below. Under Reduce Motion places
+        // take their end at once and the Passport crossfades (docs/ui-motion.md): a crossfade curve
+        // here would still slide Sign Out.
         .animation(reduceMotion ? nil : Motion.content, value: notices.banShown?.notice)
         .crossfadesUnderReduceMotion(
             "\(String(describing: notices.banShown?.notice.key))|\(String(describing: notices.banShown.map { notices.appeals[$0.notice.id] }))|\(listed)"
@@ -100,17 +89,14 @@ struct BannedAppealSection: View {
         }
         .onChange(of: notices.others.isEmpty, initial: true) { old, empty in
             guard listed == empty else { return }
-            // The first look sets it as it is; a change after it moves on the curve. Under
-            // Reduce Motion places take their end at once and the Passport crossfades
-            // (`crossfadesUnderReduceMotion` above, docs/ui-motion.md §4.4).
+            // The first look sets it as it is; a later change moves on the curve, except under Reduce
+            // Motion (see above).
             if old == empty || reduceMotion { listed = !empty; return }
             withAnimation(Motion.quick) { listed = !empty }
         }
-        // One task of this view, keyed by the standing ban's revision: the first look reads the
-        // list (at once when the ban's entry is not held, drawn or not; otherwise only when the
-        // last read is old), then acknowledges it; a newer revision (its appeal answered, or
-        // another ban) starts it again, cancelling what was under way, so the revision on screen
-        // is the one acknowledged. A read that brought the entry restarts it with the entry
+        // Keyed by the standing ban's revision, so the revision on screen is the one acknowledged: the
+        // first look reads the list if needed, then acknowledges; a newer revision starts it again,
+        // cancelling what was under way. A read that brought the entry restarts it with the entry
         // held, so it is not forced twice. Leaving the screen cancels it: nothing off screen is
         // acknowledged.
         .task(id: BanAsk(ban: standingBan?.key, retry: retries, inView: visible)) {
@@ -123,11 +109,11 @@ struct BannedAppealSection: View {
             asked = true
             ackFailed = !done
         }
-        // An acknowledgment that failed (offline) is asked again after the next read of the list
-        // (an activation, a push), while the ban's entry is still not drawn.
+        // A failed acknowledgment is asked again after the next read of the list, while the ban's
+        // entry is still not drawn.
         .onChange(of: notices.pagesOf) { if ackFailed { retries &+= 1 } }
-        // And when the phone's connection comes back, again after each try that failed (each try
-        // moves `retries`, so the wait starts over; review 122-2).
+        // And when the phone's connection comes back. Each try moves `retries`, so the wait starts
+        // over after one that failed.
         .task(id: ackFailed ? retries : nil) {
             guard ackFailed, await NetworkPath.shared.returns() else { return }
             retries &+= 1
@@ -140,8 +126,6 @@ struct BannedAppealSection: View {
         var inView: Bool
     }
 
-    /// Moves the on-screen count to `id` (nil: none). Called twice with the same value, it does
-    /// nothing, so a disappearance and the change it causes never count twice.
     private func count(_ id: String?) {
         guard id != counted else { return }
         if let counted { notices.rowDisappeared(counted) }
@@ -152,7 +136,6 @@ struct BannedAppealSection: View {
     /// In view in a window in front: only then is the ban's entry seen.
     private var visible: Bool { inView && front }
 
-    /// The standing ban's entry as held, drawn or not.
     private var standingBan: ModerationNotice? { notices.standingBan }
 
     /// True when the ban's entry is drawn, or there is none. Only while the section is in view,
@@ -182,9 +165,8 @@ struct BannedAppealSection: View {
             }
             .font(.subheadline)
         default:
-            // No appeal open (the window closed, or a standing this build doesn't know):
-            // "Questions:", never a review it can't give (docs/state-rules.md). "Ask for a Review"
-            // stays for an open window and for a server without Notices.
+            // No appeal open (the window closed, or a standing this build doesn't know): "Questions:",
+            // never a review it can't give (docs/state-rules.md).
             SupportLink(url: supportURL)
         }
     }

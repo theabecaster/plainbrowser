@@ -1,8 +1,8 @@
 import Foundation
 
-/// What Apple's model is told when it shortens a title. The instructions are fixed; the title is
-/// the page's text and goes only in the prompt, never the instructions (WWDC25 248: instructions
-/// outrank the prompt, and a page must never write them). `ShortTitleGuard` checks the answer.
+/// What Apple's model is told when it shortens a title. The title is the page's text and goes only
+/// in the prompt, never the instructions: instructions outrank the prompt, and a page must never
+/// write them. `ShortTitleGuard` checks the answer.
 nonisolated enum ShortTitlePrompt {
     static let instructions = """
         You shorten web page titles for a narrow list of browser tabs. \

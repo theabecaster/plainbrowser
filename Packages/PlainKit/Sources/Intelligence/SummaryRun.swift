@@ -55,8 +55,7 @@ public struct SummaryBudgets: Sendable {
 /// `SummaryProgress` through `onProgress`, on the main actor. `cancel()` stops everything at once
 /// and tears down every hidden view; nothing is reported after it.
 ///
-/// It owns no web view itself: the readers make and release them through the pool, at most
-/// `FixedChoices.browseSources` at a time, each released as soon as its text is read.
+/// It owns no web view itself: the readers make and release them through the pool.
 @MainActor public final class SummaryRun {
     public enum Input: Sendable {
         case search(String, engine: SearchEngine)
@@ -444,8 +443,8 @@ public struct SummaryBudgets: Sendable {
 
     /// Whether a model that failed with `error` before writing a point gets its one more try:
     /// only for a failure that can pass (busy, out of time, a model service that stopped or was
-    /// held back), once a run, and early enough in the run.
-    /// The signpost's reason, or nil for no retry.
+    /// held back), once a run, and early enough in the run. Returns the signpost's reason, or nil
+    /// for no retry.
     private func retryReason(after error: any Error) -> String? {
         guard !retried, !progress.draft.hasPoints, ContinuousClock.now - startedAt < budgets.recoveryWindow else {
             return nil

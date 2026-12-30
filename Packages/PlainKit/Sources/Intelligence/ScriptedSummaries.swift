@@ -3,9 +3,8 @@ import BrowserCore
 import Foundation
 import Reader
 
-/// A stand-in model for tests and simulator UI tests (`-PlainTestSummaries`): it writes a fixed
-/// summary word by word at a steady pace, citing the sources it was given, so the screen's
-/// streaming, citations and finish can be checked without Apple's model.
+/// A stand-in model for tests (`-PlainTestSummaries`): it writes a fixed summary word by word at
+/// a steady pace, citing the sources it was given.
 @MainActor public final class ScriptedSummaryModel: SummaryModel {
     public var answer: AIAvailability
     public var contextTokens: Int
@@ -121,9 +120,9 @@ private extension Array where Element: Hashable {
     }
 }
 
-/// Results and pages without a network, for tests and simulator UI tests: a results page with
-/// six results (one an ad, one a video site), pages that read after a short delay, one page too
-/// slow for the budget and one with no text, so every source state shows.
+/// Results and pages without a network, for tests: a results page with six results (one an ad,
+/// one a video site), pages that read after a short delay, one page too slow for the budget and
+/// one with no text, so every source state shows.
 @MainActor public final class ScriptedBrowsing: ResultsReading, PageReading {
     public var resultsDelay: Duration
     public var pageDelay: Duration

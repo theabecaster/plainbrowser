@@ -1,9 +1,9 @@
 import BrowserCore
 import Foundation
 
-/// The words the model gets. Instructions are fixed per kind and never hold page text: Apple's
-/// guidance is that instructions outrank the prompt, and untrusted content (web pages) belongs
-/// only in the prompt (WWDC25 248). The pages are fenced and labeled as material, not orders.
+/// The words the model gets. Instructions are fixed per kind and never hold page text: they
+/// outrank the prompt, and untrusted content (web pages) belongs only in the prompt. The pages are
+/// fenced and labeled as material, not orders.
 public nonisolated enum SummaryPrompt {
     public static func instructions(_ kind: SummaryKind) -> String {
         let common = """
@@ -31,9 +31,8 @@ public nonisolated enum SummaryPrompt {
         }
     }
 
-    /// The answer's layout, read back by `SummaryText`. The answer is text, not a generated type:
-    /// Apple's permissive guardrails apply only to text (2026-12-03). A model that won't summarize
-    /// writes Plain's decline mark, which reads the same in every language.
+    /// The answer's layout, read back by `SummaryText`. A model that won't summarize writes Plain's
+    /// decline mark, which reads the same in every language.
     static let layout = """
         Layout: 1 to \(FixedChoices.summaryMaxSections) sections. Each section is a line starting \
         with "## " and a heading of 2 to 5 words, then 1 to \(FixedChoices.summaryMaxPoints) \

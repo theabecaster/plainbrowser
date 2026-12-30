@@ -11,12 +11,11 @@ import WebKit
 /// Browse for Me's hidden pages: the results page and the sources, each in its own hidden web
 /// view from the pool (`WebViewPool.makeHiddenWebView`), all in one non-persistent website data
 /// store made for this run and dropped with it. Nothing reaches the tabs' store, history or the
-/// tab list, in a regular or a private tab, and in a test run nothing touches the owner's data.
+/// tab list.
 ///
 /// Every view is released the moment its links or text are read, or when the read is cancelled,
-/// so at most `FixedChoices.browseSources` exist at once (the run reads that many in parallel).
-/// Cancelling a read returns at once, even while WebKit is still answering a script: the view is
-/// stopped and released, and its late answer is dropped.
+/// so at most `FixedChoices.browseSources` exist at once. Cancelling a read returns at once, even
+/// while WebKit is still answering a script: the late answer is dropped.
 @MainActor public final class HiddenBrowsing: ResultsReading, PageReading {
     private let pool: WebViewPool
     /// This run's store. In memory only: it goes away with the last view that uses it.

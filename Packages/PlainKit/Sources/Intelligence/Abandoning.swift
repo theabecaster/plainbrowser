@@ -2,9 +2,8 @@ import Foundation
 import Synchronization
 
 /// Runs `operation` and returns its result, or throws `CancellationError` as soon as the caller
-/// is cancelled, without waiting for `operation` to notice. WebKit's script calls can't be
-/// interrupted; this lets a cancelled read return at once while the call ends on its own, its
-/// answer dropped.
+/// is cancelled. WebKit's script calls can't be interrupted, so a cancelled call ends on its own
+/// and its answer is dropped.
 @MainActor func abandoningOnCancel<Value: Sendable>(
     _ operation: @escaping @MainActor () async throws -> Value
 ) async throws -> Value {
@@ -21,8 +20,8 @@ import Synchronization
     }
 }
 
-/// Resumes one continuation exactly once, from whichever side gets there first: the operation's
-/// result or the cancellation (which may arrive on any thread, even before the continuation).
+/// Resumes one continuation exactly once, with the operation's result or the cancellation (which
+/// may arrive on any thread, even before the continuation).
 private nonisolated final class CancelGate<Value: Sendable>: Sendable {
     private struct State {
         var continuation: CheckedContinuation<Value, any Error>?

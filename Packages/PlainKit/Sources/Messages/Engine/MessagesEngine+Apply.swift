@@ -4,9 +4,9 @@ import MessagesCore
 import PerfSignposts
 import PlainSQLite
 
-// What an accepted envelope does to the store (docs/messages-storage.md §6 "Receiving"; the
-// rules of ConversationLedger): the message or the effect, its replay record and the queue
-// cursor, in one transaction.
+// What an accepted envelope does to the store (docs/messages-storage.md §6 "Receiving";
+// `ConversationLedger`): the message or the effect, its replay record and the queue cursor, in one
+// transaction.
 extension MessagesEngine {
     struct ApplyContext: Sendable {
         let own: OwnIdentity
@@ -15,11 +15,10 @@ extension MessagesEngine {
         let waits: String
         let keys: AccountData.Keys?
         let countdownAccountTag: String?
-        /// Plain Team's account and shipped key (`MessagesEngineConfig`), for its marks and answers.
         let plainTeam: ID16?
         let plainTeamKey: Data?
-        /// The help log's gate (`MessagesEngine.teamLogGate`): a delete of the help chat moves its
-        /// turn in the delete's transaction (`TeamLogGate.chatDeleted`).
+        /// A delete of the help chat moves the help log's turn in the delete's transaction
+        /// (`TeamLogGate.chatDeleted`).
         let teamLogGate: TeamLogGate?
 
         init(
@@ -71,9 +70,8 @@ extension MessagesEngine {
         await finishApplyBody(prepared, result: result, emitCommitted: true)
     }
 
-    /// Builds the database write closure and metadata for `applyBody` so callers (such as
-    /// batched queue or history ingestion) can combine contiguous local-only rows into one
-    /// `store.write` transaction and run `finishApplyBody` after commit.
+    /// The database write of `applyBody`, so callers can combine local-only rows into one
+    /// transaction and run `finishApplyBody` after the commit.
     func prepareApplyBody(
         _ opened: OpenedEnvelope, fields: Wire.EnvelopeFields, heldID: Int64?, history: HistoryApply? = nil,
         keys preloadedKeys: AccountData.Keys? = nil, countdownAccountTag preloadedCountdownTag: String?? = nil,
@@ -99,9 +97,9 @@ extension MessagesEngine {
         return Self.makePreparedApply(opened, fields: fields, heldID: heldID, history: history, context: context, replayTarget: replayTarget)
     }
 
-    /// Someone else's new group name or photo keeps its signed envelope for 30 days, on its line,
-    /// as a message does: a report of the rename or the photo sends it (docs/messages-moderation.md
-    /// §5.1, report-gaps). The line's row is the message the report sheet chooses.
+    /// Someone else's new group name or photo keeps its signed envelope for 30 days, on its line: a
+    /// report of it sends it (docs/messages-moderation.md §5.1). The line's row is the message the
+    /// report sheet chooses.
     nonisolated static func keepNoticeEvidence(
         _ row: Int64, fromMe: Bool, fields: Wire.EnvelopeFields, evidence: Data, now: UInt64, in db: Database
     ) throws {
@@ -125,19 +123,18 @@ extension MessagesEngine {
         let body = opened.body
         let plainTeam = context.plainTeam
         let plainTeamKey = context.plainTeamKey
-        /// The sender is Plain Team with the shipped key (design §6.2), read in the transaction.
+        /// The sender is Plain Team with the shipped key, read in the transaction.
         @Sendable func isTrustedPlainTeam(_ db: Database) throws -> Bool {
             guard let plainTeam, let plainTeamKey, fields.senderAccount == plainTeam else { return false }
             return try Data.fetchOne(db, sql: "SELECT account_key FROM contact WHERE account_id = ?", arguments: [plainTeam.uuidString]) == plainTeamKey
         }
-        // What this device accepted goes to the account's history log, once (§9C); a record read
-        // from the log is not written again.
-        // One read of the account's keys, for the record and for what the effect erases.
+        // What this device accepted goes to the account's history log, once (protocol §9C); a
+        // record read from the log is not written again.
         let keys = context.keys
         let isTeamAnswer = if case .unknown(TeamBodies.answerKind) = body { true } else { false }
         let record = history == nil && heldID != -1 && !isTeamAnswer ? Self.historyRecord(opened, fields: fields, keys: keys) : nil
-        // A text from Plain Team keeps its `team` mark (design §6.2); whether it is honoured is
-        // decided when it shows (the account key must still be the shipped one).
+        // Whether the `team` mark is honoured is decided when it shows: the account key must still
+        // be the shipped one.
         let candidateMark: String? = if case .text = body, let team = plainTeam, fields.senderAccount == team,
             let mark = TeamMark.of(textBody: opened.plaintext.body), let data = try? JSONEncoder().encode(mark) {
             String(decoding: data, as: UTF8.self)
@@ -149,15 +146,13 @@ extension MessagesEngine {
         @Sendable func effect(_ db: Database) throws -> ApplyResult {
             var result = ApplyResult()
             defer { _ = result }
-            // Step 11: the replay record commits with the effect.
+            // R1: the replay record commits with the effect and claims it. The queue and the
+            // history log may bring the same envelope at once, and only the first applies it (a
+            // parked effect applied again already holds its key).
             try db.execute(
                 sql: "INSERT OR IGNORE INTO replay (sender_account, sender_device, client_id, sent_at) VALUES (?, ?, ?, ?)",
                 arguments: [fields.senderAccount.uuidString, fields.senderDevice.uuidString, fields.clientID.bytes, Int64(header.senderTs)]
             )
-            // R1: a record already there is a duplicate, whoever checked first: no other effect.
-            // The replay key claims the effect: the queue and the history log may bring the same
-            // envelope at once, and only the first applies it (a parked effect applied again
-            // already holds its key).
             let claimed = db.changesCount > 0 || heldID == -1
             if let history {
                 // Not `ingest_seq`: that is the queue's own place, which a membership chain read
@@ -170,20 +165,20 @@ extension MessagesEngine {
                 try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
                 try Self.commitQueue(fields.q, in: db)
             }
-            // A word about a group's name or photo for a chat this account deleted or is no
-            // longer in is ignored whole: not applied below, and not kept for the history log
-            // (a photo's record carries its key).
+            // A word about a group's name or photo for a chat this account deleted or is no longer
+            // in is ignored whole: not kept for the history log either (a photo's record carries
+            // its key).
             var ignored = false
             if case .groupMeta = body,
                let c = try Row.fetchOne(db, sql: "SELECT state, cleared_seq FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]) {
                 let state: Int64 = c["state"]
-                // Also one from before a delete that only arrives now (it waited for a key): the
-                // chat may be back, but what was cleared stays cleared.
+                // Also one from before a delete that only arrives now (it waited for a key): what
+                // was cleared stays cleared.
                 if state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue
                     || fields.seq <= UInt64(max(0, c["cleared_seq"] as Int64)) {
                     ignored = true
-                    // Its record, wherever it is (another phone of the account may have kept
-                    // it before it knew), leaves the history log.
+                    // Its record leaves the history log too: another phone of the account may have
+                    // kept it before it knew.
                     if let id = record?.id ?? history?.recordID {
                         try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id])
                         try db.execute(sql: "INSERT OR IGNORE INTO history_forget (record_id) VALUES (?)", arguments: [id])
@@ -208,10 +203,9 @@ extension MessagesEngine {
             let author = try db.contactID(fields.senderAccount, nowMs: now)
             let fromMe = fields.senderAccount == own.account
             let fromThisDevice = fromMe && fields.senderDevice == own.device
-            // A message the other member wrote in a DM (a `message` envelope: they wrote, reacted
-            // or added back) is their accept, signed by their device and bound to this DM's
-            // create commit (protocol §10A): a wait this account's request was in ends on it,
-            // from the queue or from the account's history log.
+            // A message the other member wrote in a DM is their accept, signed by their device and
+            // bound to this DM's create commit (protocol §10A): a wait this account's request was
+            // in ends on it, from the queue or from the history log.
             if !fromMe, header.envelopeClass == .message, (conversation["kind"] as Int64) == 0,
                try db.int(
                    "SELECT 1 FROM membership_change WHERE conversation_id = ? AND commit_hash = ? AND version = (SELECT min(version) FROM membership_change WHERE conversation_id = ?)",
@@ -221,8 +215,8 @@ extension MessagesEngine {
                 result.acceptedBy = fields.senderAccount
                 result.wake = true
             }
-            // Someone else spoke here while this account's photo is still owed (a request that
-            // held it back may be accepted now): it goes again.
+            // Someone else spoke here while this account's photo is still owed: a request that held
+            // it back may be accepted now.
             if !fromMe, history == nil, try db.int("SELECT profile_sent FROM conversation WHERE id = ?", [conversationID]) == 2 {
                 result.photoOwed = true
             }
@@ -261,8 +255,8 @@ extension MessagesEngine {
 
             /// `words`: an edit, whose record carries words of its message.
             func park(_ targetClient: ID16, author targetAuthor: ID16, words: Bool = false) throws {
-                // Its message was deleted for me (MS-212): it never comes, so nothing waits for
-                // it, and an edit's words leave the log.
+                // Its message was deleted for me: it never comes, so nothing waits for it, and an
+                // edit's words leave the log.
                 if try Self.isDeletedForMe(fields.conversationID, targetAuthor, targetClient, in: db) {
                     if words, let id = record?.id ?? history?.recordID {
                         try db.execute(sql: "DELETE FROM history_out WHERE record_id = ?", arguments: [id])
@@ -283,8 +277,8 @@ extension MessagesEngine {
 
             switch body {
             case .unknown(let kind) where kind == TeamBodies.answerKind && header.envelopeClass == .control:
-                // Plain Team's answer to a question this device asked: never a message, never
-                // in the history log; the service shows it only if it still waits (§18).
+                // Plain Team's answer to a question this device asked: never a message, never in
+                // the history log; shown only if the question still waits.
                 if history == nil, try isTrustedPlainTeam(db) {
                     result.teamAnswer = TeamAnswer.parse(opened.plaintext.body)
                     if let kind = result.teamAnswer?.kind, kind != TeamAnswer.consentKind, kind != TeamAnswer.deviceKind {
@@ -294,12 +288,12 @@ extension MessagesEngine {
                 return result
             case .unknown where header.envelopeClass != .message:
                 // An unknown `t` outside class `message` is dropped; its replay record is written
-                // (protocol §9). Builds before 2026-12-09 showed it as a message that needs a
-                // newer Plain, so new kinds of control never use a `t` of their own (group-seen).
+                // (protocol §9). Some older builds show it as a message that needs a newer Plain,
+                // so new kinds of control never use a `t` of their own.
                 return result
             case .text, .card, .media, .file, .unknown:
                 if metN != nil {
-                    // `met` shows as nothing (share-profile §5.4).
+                    // `met` shows as nothing.
                     result.metFrom = fromMe || history != nil ? nil : fields.senderAccount
                     return result
                 }
@@ -336,7 +330,7 @@ extension MessagesEngine {
                 let existing = try target(fields.clientID, author: fields.senderAccount)
                 if let existing, (existing["kind"] as Int64) == StoredMessageKind.undecryptable.rawValue, kind != .undecryptable {
                     // A placeholder this device could not open, filled from another device's copy
-                    // (the history log): the words arrive where the bubble already stands.
+                    // (the history log), where the bubble already stands.
                     try db.execute(
                         sql: """
                             UPDATE message SET kind = ?, body = ?, card_url = ?, card_title = ?, card_caption = ?, card_author = ?, card_data = ?,
@@ -350,7 +344,7 @@ extension MessagesEngine {
                         ]
                     )
                     result.loads += try Self.insertIncoming(body, messageID: existing["id"], nowMs: now, in: db)
-                    // Its countdown or change too (§14 T15, Neon review B #6).
+                    // Its countdown or change too.
                     if kind == .text || kind == .card {
                         if let cdKey = try Self.recordCountdown(
                             opened.plaintext.body, messageID: existing["id"], conversationRow: conversationID, sender: fields.senderAccount,
@@ -391,8 +385,8 @@ extension MessagesEngine {
                     }
                     // The own message's self copy, or a repeat: only its place becomes known.
                     let id: Int64 = existing["id"]
-                    // Its server time, when the send's answer could not say it (`id_reused`), and
-                    // a countdown change's: from the copy, never a guess (code review B2 #2).
+                    // Its server time, and a countdown change's, when the send's answer could not
+                    // say it (`id_reused`): from the copy, never a guess.
                     try Self.fillServerTime(id, at: Int64(fields.at), conversation: conversationID, in: db)
                     try Self.settleCountdownEvent(client: fields.clientID, account: fields.senderAccount, seq: fields.seq, at: fields.at, in: db)
                     if (existing["author_device"] as String?) == nil {
@@ -414,7 +408,7 @@ extension MessagesEngine {
                                 body: BodyEncoder.unsend(target: fields.clientID, targetSeq: fields.seq),
                                 envelopeClass: EnvelopeClass.control.rawValue, audience: .members, retractSeq: fields.seq
                             )
-                            // Tier B: a countdown's Lock Screen cards end with it.
+                            // A countdown's Lock Screen cards end with it.
                             if try db.int("SELECT 1 FROM countdown WHERE message_id = ? AND void = 0", [id]) != nil,
                                let server = try String.fetchOne(db, sql: "SELECT server_id FROM conversation WHERE id = ?", arguments: [conversationID]),
                                let conversation = ID16(uuidString: server) {
@@ -432,8 +426,8 @@ extension MessagesEngine {
                     result.changed = true
                     return result
                 }
-                // Deleted for me on a phone of this account (MS-212): it never comes back, and a
-                // copy the log still holds (a late upload, a restored server) is forgotten again.
+                // Deleted for me on a phone of this account: it never comes back, and a copy the
+                // log still holds is forgotten again.
                 if try Self.isDeletedForMe(fields.conversationID, fields.senderAccount, fields.clientID, in: db) {
                     result.forget.append(ForgetTarget(
                         conversation: fields.conversationID, seq: fields.seq, author: fields.senderAccount, device: fields.senderDevice,
@@ -441,8 +435,8 @@ extension MessagesEngine {
                     ))
                     return result
                 }
-                // The self copy of a copy this account sent to someone a message left out: the
-                // message is already here under its own id.
+                // The self copy of a copy sent to someone a message left out: the message is
+                // already here under its own id.
                 if fromMe, try db.int("SELECT 1 FROM message_exclusion WHERE copy_client_id = ?", [fields.clientID.bytes]) != nil {
                     return result
                 }
@@ -456,8 +450,8 @@ extension MessagesEngine {
                     )
                 }
                 // Others' messages count toward unread, from the queue or the log alike. One from
-                // the log is unread only past the account's read position, the same on every
-                // device; the history pass recounts once it has that position (§4.4).
+                // the log is unread only past the account's read position; the history pass
+                // recounts once it has that position.
                 let counts = !fromMe
                 try db.execute(
                     sql: """
@@ -478,7 +472,7 @@ extension MessagesEngine {
                     ]
                 )
                 let messageID = db.lastInsertedRowID
-                // A countdown, or a change to one (chat-timer-plan §13.1): kept as the fold's inputs.
+                // A countdown, or a change to one: kept as the fold's inputs.
                 if kind == .text || kind == .card {
                     if let cdKey = try Self.recordCountdown(
                         opened.plaintext.body, messageID: messageID, conversationRow: conversationID, sender: fields.senderAccount, client: fields.clientID,
@@ -500,12 +494,11 @@ extension MessagesEngine {
                         result.countdownTouched = true
                     }
                 }
-                // An own group message a member's read already covers (their receipt came first,
-                // as the history log can bring it): Read, as it is on the phones that had it when
-                // the receipt came (group-seen). A member's own messages move their face at read
-                // time (`placeFaces`), so every way a message arrives counts the same.
+                // An own group message a member's read already covers (the history log can bring
+                // the receipt first): Read. A member's own messages move their face at read time
+                // (`placeFaces`).
                 if fromMe { try Self.markCoveredRead(messageID, conversation: conversationID, author: author, seq: fields.seq, in: db) }
-                // Photos, videos and files: their rows now, their bytes after the batch (S12.3).
+                // Their rows now, their bytes after the batch (S12.3).
                 result.loads += try Self.insertIncoming(body, messageID: messageID, nowMs: now, in: db)
                 if !fromMe {
                     try db.execute(
@@ -514,20 +507,18 @@ extension MessagesEngine {
                     )
                     result.deliveredTo = history == nil ? fields.senderAccount : nil
                 }
-                // A card's picture is fetched on every device that did not send it, this
-                // account's other phones included: they show their own card whole too. The
-                // sending device keeps the picture it sent.
+                // Fetched on every device that did not send it, this account's other phones
+                // included. The sending device keeps the picture it sent.
                 if !fromThisDevice, let ref = card?.image {
                     try Self.recordCardImage(ref, messageID: messageID, nowMs: now, in: db)
                     result.image = messageID
                 }
                 // A new message brings a deleted conversation back, without what was cleared.
                 try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [conversationID])
-                // A message the conversation shows on screen is read as it lands: its read position
-                // moves with its `read` receipt at the end of the batch (`flushReceipts`), in one
-                // transaction, so a quit in between leaves it unread, never read without a receipt
-                // (review N2). One from the log counts by the account's read position: the history
-                // pass reads it, then recounts (`recountRestored`).
+                // A message on screen is read at the end of the batch: its read position and its
+                // `read` receipt move in one transaction (`flushReceipts`), so a quit in between
+                // leaves it unread, never read without a receipt. One from the log counts by the
+                // account's read position (`recountRestored`).
                 try Self.bumpConversation(conversationID, seq: fields.seq, unread: counts && history == nil, in: db)
                 if !fromMe, history == nil { result.landed = true }
                 // Replies that arrived before their target now point at it.
@@ -543,8 +534,8 @@ extension MessagesEngine {
 
             case .reaction(let targetClient, let targetAuthor, let emoji, let remove):
                 guard let message = try target(targetClient, author: targetAuthor) else {
-                    // Its countdown event is kept now, with this row's own server time: the parked
-                    // copy is applied later without it (chat-timer-plan §13.2).
+                    // Kept now, with this row's own server time: the parked copy is applied later
+                    // without it.
                     if try Self.recordReactionEvent(
                         opened.plaintext.body, emoji: emoji, remove: remove, conversationRow: conversationID, targetSender: targetAuthor,
                         targetClient: targetClient, reactor: fields.senderAccount, client: fields.clientID, seq: fields.seq, at: fields.at,
@@ -564,7 +555,7 @@ extension MessagesEngine {
                 }
                 guard (message["state"] as Int64) != StoredMessageState.unsent.rawValue else { return result }
                 let id: Int64 = message["id"]
-                // On a countdown every reaction is an event of its fold (chat-timer-plan §13.2).
+                // On a countdown every reaction is an event of its fold.
                 let landedCountdownReaction = try Self.recordCountdownReaction(
                     opened.plaintext.body, emoji: emoji, remove: remove, messageID: id, conversationRow: conversationID, reactor: fields.senderAccount,
                     client: fields.clientID, seq: fields.seq, at: fields.at, authorDevice: fields.senderDevice, in: db
@@ -591,25 +582,25 @@ extension MessagesEngine {
                         try db.execute(sql: "UPDATE reaction SET seq = ? WHERE message_id = ? AND reactor_id = ?", arguments: [Int64(fields.seq), id, author])
                         return result
                     }
-                    // A newer reaction of this phone, still on its way, replaced it: that one
-                    // comes later, above this place, which it takes meanwhile.
+                    // A newer reaction of this phone, still on its way, replaced it: that one comes
+                    // later, above this place, which it takes meanwhile.
                     if let shownClient, try db.int("SELECT 1 FROM outbox WHERE client_id = ?", [shownClient]) != nil {
                         try db.execute(
                             sql: "UPDATE reaction SET seq = max(seq, ?) WHERE message_id = ? AND reactor_id = ?", arguments: [Int64(fields.seq), id, author]
                         )
                         return result
                     }
-                    // Replaced by one from another phone of the account: the newer of the two
-                    // wins, as on that phone (sync minors: two phones reacting at once).
+                    // Replaced by one from another phone of the account: the newer of the two wins,
+                    // as on that phone.
                 }
                 let last = try db.int("SELECT seq FROM reaction WHERE message_id = ? AND reactor_id = ?", [id, author])
                 // The newest reaction of a person wins, by `seq` (S6.6).
                 guard last.map({ UInt64($0) < fields.seq }) ?? true else { return result }
                 try Self.keepLegacyAnswer(messageRow: id, reactor: author, in: db)
-                // Someone else's reaction keeps its signed envelope for 30 days, as a message
-                // does: a report of the reaction sends it (docs/messages-moderation.md §5.1).
-                // Only one whose emoji was sent whole: a report shows the moderator what the
-                // reporter saw, never words after the emoji that the chat drops.
+                // Someone else's reaction keeps its signed envelope for 30 days, for a report
+                // (docs/messages-moderation.md §5.1). Only one whose emoji was sent whole: a report
+                // shows the moderator what the reporter saw, never words after the emoji that the
+                // chat drops.
                 let keepsEvidence = !fromMe && !remove && Self.reactionSentWhole(opened.plaintext.body, emoji: emoji)
                 try db.execute(
                     sql: """
@@ -637,8 +628,8 @@ extension MessagesEngine {
                 if fromThisDevice {
                     // Applied when it was sent; the copy gives it its place. An edit from another
                     // phone of the account that came in meanwhile, with a lower place, set its
-                    // words: this one is newer and its words come back, as on that phone (sync
-                    // minors), unless a later edit of this phone is still on its way.
+                    // words: this one is newer and its words come back, unless a later edit of this
+                    // phone is still on its way.
                     let ownRow = try db.int("SELECT id FROM outbox WHERE client_id = ?", [fields.clientID.bytes])
                     try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
                     if Int64(fields.seq) > (message["last_effect_seq"] as Int64),
@@ -675,7 +666,7 @@ extension MessagesEngine {
                         sql: "INSERT OR REPLACE INTO message_edit (message_id, edit_index, body, edited_at, seq) VALUES (?, ?, ?, ?, ?)",
                         arguments: [id, count, oldBody, Int64(header.senderTs), Int64(fields.seq)]
                     )
-                    // The new text's ranges replace the old (none sent: none, design §4.1).
+                    // The new text's ranges replace the old (none sent: none).
                     try db.execute(
                         sql: "UPDATE message SET body = ?, edit_count = edit_count + 1, edited_at = ?, last_effect_seq = ?, mentions = ? WHERE id = ?",
                         arguments: [
@@ -711,8 +702,8 @@ extension MessagesEngine {
                       (row["card_title"] as String?) == nil, (row["card_caption"] as String?) == nil, (row["card_author"] as String?) == nil,
                       header.senderTs - min(header.senderTs, UInt64(message["sent_at"] as Int64)) <= MessagesRules.cardDataWindowMs
                 else { return result }
-                // A mention card's member stays with it: a `card_data` edit never turns it into
-                // an ordinary card or one into a mention card.
+                // A `card_data` edit never turns a mention card into an ordinary one, or the
+                // reverse.
                 let kept = (row["card_data"] as Data?).flatMap { try? JSONDecoder().decode(StoredCardData.self, from: $0) }
                 let extras = StoredCardData(
                     handle: card.handle, video: card.video, durationMs: card.durationMs,
@@ -749,7 +740,7 @@ extension MessagesEngine {
                             arguments: [
                                 conversationID, author, targetClient.bytes, Int64(targetSeq), Int64(targetSeq),
                                 // The unsend's server time is not the message's: the target's own
-                                // time is only its client id's (the list dates it by that).
+                                // time is only its client id's.
                                 Int64(Identifiers.clientIDTimestamp(targetClient) ?? header.senderTs), nil as Int64?,
                                 StoredMessageKind.text.rawValue, StoredMessageState.unsent.rawValue,
                             ]
@@ -764,15 +755,15 @@ extension MessagesEngine {
                 let sentAt = UInt64(message["sent_at"] as Int64)
                 guard header.senderTs - min(header.senderTs, sentAt) <= MessagesRules.unsendAcceptWindowMs else { return result }
                 let wasUnsent = (message["state"] as Int64) == StoredMessageState.unsent.rawValue
-                // Its words leave the account's history log too (§4.3a).
+                // Its words leave the account's history log too.
                 result.forget.append(ForgetTarget(
                     conversation: fields.conversationID, seq: (message["seq"] as Int64?).map { UInt64($0) }, author: fields.senderAccount,
                     device: (message["author_device"] as String?).flatMap(ID16.init(uuidString:)), client: targetClient
                 ))
                 try Self.eraseMessage(message["id"], in: db)
-                // Record the retract's server `seq` on any countdown row so the one-running-per-chat
-                // rule (owner, 2026-12-14) knows whether the unsend happened before or after a later
-                // countdown. Keeping the smallest seq makes duplicate deliveries deterministic.
+                // On any countdown row, so the one-running-per-chat rule knows whether the unsend
+                // came before or after a later countdown. The smallest seq makes duplicate
+                // deliveries deterministic.
                 if fields.seq > 0 {
                     try db.execute(
                         sql: """
@@ -791,25 +782,22 @@ extension MessagesEngine {
 
             case .receipt(let state, let targets, let position):
                 // Receipts are about this account's own messages, and in a group about how far
-                // their sender has read (group-seen).
+                // their sender has read.
                 guard !fromMe else { return result }
                 let me = try db.contactID(own.account, nowMs: now)
                 let group = (conversation["kind"] as Int64) == 1
-                // A group's `read` names everyone's messages and carries the reader's position:
-                // what it names that is not here is someone else's message, or one that will say
-                // it was read by its own snapshot, so nothing waits for it.
+                // What a positioned `read` names that is not here is someone else's message, or one
+                // its own snapshot will say was read, so nothing waits for it.
                 let positioned = group && state == .read && position != nil
-                // A build before positions names only this account's messages: the reader's
-                // face goes to the newest of them (storage D4), here only.
+                // A build without positions names only this account's messages: the reader's face
+                // goes to the newest of them (storage D4), here only.
                 var named: UInt64 = 0
                 // A parked copy applies to the message it waited for alone: the others it names
-                // were here, or have copies of their own (one receipt naming 100 missing
-                // messages is 100 updates when they come, not 100 for each of them).
+                // were here, or have copies of their own.
                 for client in targets where replayTarget.map({ $0 == client.bytes }) ?? true {
-                    // A receipt can come before its message: from the log, or from the queue on a
-                    // phone that has the message only in the log it has not read yet (a new
-                    // phone, one back past the queue's 30 days). It waits for it either way:
-                    // applied to nothing it is lost, since its log copy is then skipped as seen.
+                    // A receipt can come before its message (from the log, or on a phone that has
+                    // the message only in the log). It waits for it: applied to nothing it is lost,
+                    // since its log copy is then skipped as seen.
                     if heldID != -1, !positioned, try db.int(
                         "SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, me, client.bytes]
                     ) == nil {
@@ -831,8 +819,8 @@ extension MessagesEngine {
                 // Only below the receipt's own place: nobody reads what was not there yet.
                 if group, state == .read, let seq = position ?? (named > 0 ? named : nil), seq < fields.seq {
                     try Self.notePosition(conversationID, contact: author, seq: seq, in: db)
-                    // Every own message up to the position is read, named or not (a read names
-                    // at most 100).
+                    // Every own message up to the position is read, named or not (a read names at
+                    // most 100).
                     if position != nil {
                         try db.execute(
                             sql: "UPDATE message SET delivered = 1, read = 1 WHERE conversation_id = ? AND author_id = ? AND seq <= ? AND state != 4 AND read = 0",
@@ -844,43 +832,39 @@ extension MessagesEngine {
 
             case .profile(let name, let photo):
                 guard !fromMe else {
-                    // The account's own name from another of its phones: a cue to read the
-                    // account's profile (a rename made there, review N9).
+                    // From another of the account's phones: a cue to read the account's profile.
                     if !fromThisDevice, history == nil { result.ownName = name }
                     return result
                 }
                 // The newest name wins, by the server's time, whatever order the queue and the
-                // history log bring them in (a friend's name comes in every shared conversation).
+                // history log bring them in.
                 try db.execute(
                     sql: "UPDATE contact SET display_name = ?, name_at = ? WHERE id = ? AND name_at <= ?",
                     arguments: [name.isEmpty ? nil : name, Int64(fields.at), author, Int64(fields.at)]
                 )
-                // The photo the same way: the newest word about it wins.
+                // The newest word about the photo wins, the same way.
                 result.photoFetch = try Self.applyProfilePhoto(photo, contact: author, at: fields.at, now: now, in: db)
                 result.photoRemoved = photo == .none
                 result.changed = true
 
             case .groupMeta(_, .name(let name, let of)):
-                // The newest name wins, by its order, whatever order the queue and the history
-                // log bring them in (sync minors). A name said again (`of`: to someone added,
-                // to a member's new phone) is ordered where the name it repeats was, never
-                // above its own envelope, so said late it never undoes a newer name (the
-                // photo's rule, `applyGroupPhoto`).
-                // A DM has no name.
+                // The newest name wins, by its order, whatever order the queue and the history log
+                // bring them in. A name said again (`of`: to someone added, to a member's new
+                // phone) is ordered where the name it repeats was, never above its own envelope, so
+                // said late it never undoes a newer name. A DM has no name.
                 guard (conversation["kind"] as Int64) == 1 else { return result }
                 let order = min(of ?? fields.seq, fields.seq)
-                // At the same order two different names are only ever a false `of`: the greater
-                // one stands, on every phone, so they still agree (as for the photo).
+                // At the same order two different names are only ever a false `of`: the greater one
+                // stands, on every phone, so they still agree.
                 try db.execute(
                     sql: "UPDATE conversation SET title = ?, title_seq = ? WHERE id = ? AND (title_seq < ? OR (title_seq = ? AND coalesce(title, '') < ?))",
                     arguments: [name.isEmpty ? nil : name, Int64(order), conversationID, Int64(order), Int64(order), name]
                 )
-                // A new name is also a line in the conversation, where it happened (a `system`
-                // row: never unread, never the list's preview). The same name sent again (to
-                // someone just added, to a member's new phone) is not a new name: every name is
-                // kept, and a line shows only where it differs from the name before it, so every
-                // phone of the account ends with the same lines in whatever order the names came
-                // (sync minors). The name after this one is judged again against it.
+                // A new name is also a line in the conversation, where it happened (a `system` row:
+                // never unread, never the list's preview). Every name is kept, and a line shows
+                // only where it differs from the name before it, so every phone ends with the same
+                // lines in whatever order the names came. The name after this one is judged again
+                // against it.
                 if of == nil, try target(fields.clientID, author: fields.senderAccount) == nil {
                     let around = try Self.noticeLines(conversationID, around: fields.seq, photo: false, in: db)
                     let repeated = (around.before?.value ?? "") == name
@@ -901,7 +885,7 @@ extension MessagesEngine {
                             Int64(header.senderTs), Int64(fields.at), StoredMessageKind.system.rawValue,
                             (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
                             try JSONEncoder().encode(StoredNotice(renamed: name, repeated: repeated ? true : nil)),
-                            // Whose device said it: what the history log's record of it is forgotten by.
+                            // What the history log's record of it is forgotten by.
                             fields.senderDevice.uuidString,
                         ]
                     )
@@ -910,11 +894,9 @@ extension MessagesEngine {
                 result.changed = true
 
             case .groupMeta(_, let change):
-                // The group's photo (2026-12-09): the newest word wins by `seq`, as the name does,
-                // so every member's phones end on the same picture whatever order two changes,
-                // the queue and the history log arrive in.
-                // A DM has no photo of its own (each side shows the other's). A chat this account
-                // deleted keeps none: when it comes back it asks for it.
+                // The newest word about the group's photo wins by `seq`, so every member's phones
+                // end on the same picture whatever order the changes arrive in. A DM has no photo
+                // of its own. A chat this account deleted keeps none.
                 guard (conversation["kind"] as Int64) == 1, (conversation["state"] as Int64) != StoredConversationState.deleted.rawValue else { return result }
                 let photo: (ref: AttachmentRef, hash: Bytes32)?
                 let of: UInt64?
@@ -922,30 +904,28 @@ extension MessagesEngine {
                 case .photo(let ref, let hash, let said): (photo, of) = ((ref, hash), said)
                 case .noPhoto(let said): (photo, of) = (nil, said)
                 case .wantPhoto:
-                    // An ask for the photo, from a build that still asked: read, and ignored.
-                    // Nobody answers (asking made one member's phone a way to move the whole
-                    // group's traffic; the photo comes with the next change or fresh copy).
+                    // An older build asks for the photo: ignored. Answering would let one member's
+                    // phone move the whole group's traffic; the photo comes with the next change or
+                    // fresh copy.
                     return result
                 case .name: return result
                 }
                 result.groupPhotoFetch = try Self.applyGroupPhoto(photo, conversation: conversationID, by: author, seq: fields.seq, of: of, now: now, in: db)
                 result.groupPhotoGone = photo == nil
-                // This phone's own change, and it is not the group's word after all (a change by
-                // someone else took a higher order first): the picture's file written for it
-                // has no row and no queued change to name it, so it goes now, with the note of
-                // its upload.
+                // This phone's own change lost to one with a higher order: its picture's file has
+                // no row and no queued change to name it, so it goes now, with the note of its
+                // upload.
                 if fromThisDevice, of == nil, let photo,
                    try db.int("SELECT 1 FROM conversation WHERE id = ? AND photo_hash = ?", [conversationID, photo.hash.raw]) == nil {
                     try db.execute(sql: "INSERT OR IGNORE INTO file_removal (name) VALUES (?)", arguments: [Self.avatarFile(photo.hash)])
                     result.ownPhotoLost = photo.ref.id
                     result.groupPhotoGone = true
                 }
-                // Nothing of a group is fetched before this account accepted it: the word is
-                // kept, and its picture comes at Accept (`fetchPendingGroupPhotos`).
+                // Nothing of a group is fetched before this account accepted it: the picture comes
+                // at Accept (`fetchPendingGroupPhotos`).
                 if (conversation["state"] as Int64) == StoredConversationState.request.rawValue { result.groupPhotoFetch = nil }
-                // And one line where it happened, for a change: a repeat (to someone added, to a
-                // new phone, before the server's copy goes) is no line. By the name's rule, the
-                // same photo set again is none either.
+                // One line where it happened, by the name's rule: a repeat, or the same photo set
+                // again, is none.
                 if of == nil, try target(fields.clientID, author: fields.senderAccount) == nil {
                     let word = photo?.hash.hex ?? ""
                     let around = try Self.noticeLines(conversationID, around: fields.seq, photo: true, in: db)
@@ -967,7 +947,7 @@ extension MessagesEngine {
                             Int64(header.senderTs), Int64(fields.at), StoredMessageKind.system.rawValue,
                             (fromMe ? StoredMessageState.sent : StoredMessageState.received).rawValue,
                             try JSONEncoder().encode(StoredNotice(photo: word, repeated: repeated ? true : nil)),
-                            // Whose device said it: what the history log's record of it is forgotten by.
+                            // What the history log's record of it is forgotten by.
                             fields.senderDevice.uuidString,
                         ]
                     )
@@ -1019,7 +999,6 @@ extension MessagesEngine {
         }
     }
 
-    /// Post-commit work for one `PreparedApply` after its database transaction commits.
     func finishApplyBody(_ prepared: PreparedApply, result: ApplyResult, emitCommitted: Bool) async {
         guard let s = scope else { return }
         let fields = prepared.fields
@@ -1028,8 +1007,8 @@ extension MessagesEngine {
         let metN = prepared.metN
         if let chat = result.deletedChat { dropUnsavedDraft(conversationID: chat.uuidString, through: .max) }
         if emitCommitted {
-            // Publish the invalidation immediately after this transaction commits, before attachment
-            // cleanup, trust snapshots, or later queue rows run (Codex round 47, item 1).
+            // Right after the commit, before attachment cleanup, trust snapshots or later queue
+            // rows.
             var committed = [fields.conversationID.uuidString]
             if case .sync(.deleteConversation(let target, _, _)) = body, target != fields.conversationID {
                 committed.append(target.uuidString)
@@ -1049,8 +1028,8 @@ extension MessagesEngine {
         }
 
         if !result.forget.isEmpty || result.forgot { Task { await self.flushHistory() } }
-        // Never during a sign-out's quarantine (no account event then); an erase stays owed in
-        // the store and runs when an account is ready again (`eraseTeamHelpIfOwed`).
+        // Never during a sign-out's quarantine; the erase stays owed in the store
+        // (`eraseTeamHelpIfOwed`).
         if !signOutQuarantined {
             if let answer = result.teamAnswer { emit(.teamAnswer(answer)) }
             if result.teamHelpErase { emit(.teamChatCleared) }
@@ -1065,19 +1044,17 @@ extension MessagesEngine {
         }
         if let id = result.photoFetch { Task { await self.fetchProfilePhoto(id) } }
         if let id = result.groupPhotoFetch { Task { await self.fetchProfilePhoto(id) } }
-        // A photo removed or replaced leaves its file (the sweep keeps what a row still names).
+        // The sweep keeps what a row still names.
         if let upload = result.ownPhotoLost { groupPhotoUploads[upload] = nil }
         if result.photoRemoved || result.groupPhotoGone { Task { await self.sweepAttachmentFiles() } }
         if result.photoOwed { retryOwedPhoto(fields.conversationID) }
-        // Decided now that it is stored, not before: a chat opened while its message was being
-        // stored found nothing to read, and the message stayed unread on screen (owner,
-        // 2026-12-23). On screen only while Plain is active: a message a background send's queue
-        // read takes is not read by anyone yet.
+        // Decided now that it is stored: a chat opened while its message was being stored found
+        // nothing to read, and the message would stay unread on screen. Only while Plain is active:
+        // nobody has read what a background send's queue read takes.
         let readNow = result.landed && active && !signOutQuarantined && s.visibleConversations.contains(fields.conversationID)
         if let sender = result.deliveredTo {
             pendingDelivered[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID)
-            // Read as it landed in the conversation on screen: `read` goes with the batch's
-            // receipts, one per sender (review N2).
+            // `read` goes with the batch's receipts, one per sender.
             if readNow {
                 pendingRead[fields.conversationID, default: [:]][sender, default: []].append(ReadTarget(client: fields.clientID, seq: fields.seq))
             }
@@ -1098,10 +1075,8 @@ extension MessagesEngine {
         await applyParked(result.parked, conversation: fields.conversationID)
     }
 
-    /// Applies parked effects immediately inside the same database transaction right after their
-    /// target message or snapshot is written, deleting each applied row from `pending_effect`.
-    /// Running parked effects inline preserves sequential ordering against later effects in the
-    /// same batch (for example, an earlier parked edit before a newer edit in the same batch).
+    /// Applies parked effects in the transaction that wrote their target, deleting each applied row
+    /// from `pending_effect`: an earlier parked edit lands before a newer edit of the same batch.
     nonisolated static func applyParkedInTransaction(
         _ effects: [ParkedEffect], conversation: ID16, context: ApplyContext, in db: Database
     ) throws -> [(PreparedApply, ApplyResult)] {
@@ -1124,8 +1099,8 @@ extension MessagesEngine {
         return applied
     }
 
-    /// Effects that waited for their message: each is opened again as if it had just come, and
-    /// leaves the parked table only once it is applied, so a quit in between loses nothing.
+    /// Each is opened again as if it had just come, and leaves the parked table only once it is
+    /// applied, so a quit in between loses nothing.
     func applyParked(_ effects: [ParkedEffect], conversation: ID16) async {
         guard let s = scope, let startStore = s.store else { return }
         for parked in effects {
@@ -1136,7 +1111,7 @@ extension MessagesEngine {
                let parsed = try? Body.parse(bodyJSON) {
                 let p = EnvelopePlaintext(header: h, headerBytes: headerBytes, body: bodyBytes, sig: sig, bucket: MessagesRules.paddingBuckets[0])
                 let again = OpenedEnvelope(plaintext: p, body: parsed, notify: h.notify, mentionRanges: MessageMentions.ranges(inBody: bodyJSON))
-                // Its queue row is long committed: only the effect runs (the heldID path skips the cursor).
+                // Its queue row is long committed: the heldID path skips the cursor.
                 do {
                     try await applyBody(
                         again, fields: Wire.EnvelopeFields(q: 0, seq: parked.seq, at: h.senderTs, conversationID: conversation, header: h), heldID: -1,
@@ -1146,8 +1121,8 @@ extension MessagesEngine {
             }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             // Lost, it is applied again at the next start, which sets the same effect again. Only
-            // this row: while the effect ran, a clear may have removed it and a newly parked
-            // effect taken its id again (Codex, fix-queue-receipt-waits round 1).
+            // this row: a clear may have removed it meanwhile and a newly parked effect taken its
+            // id.
             await writeStore.attempt("messages.parkedDone") { db -> Void in
                 try db.execute(
                     sql: "DELETE FROM pending_effect WHERE id = ? AND seq = ? AND target_client_id = ? AND effect = ?",
@@ -1157,7 +1132,7 @@ extension MessagesEngine {
         }
     }
 
-    /// Parked effects whose message is already here (the app quit between the two): applied now.
+    /// Parked effects whose message is already here (the app quit between the two).
     func resumeParked() async {
         guard let store else { return }
         let rows = (try? await store.read { db in
@@ -1177,9 +1152,8 @@ extension MessagesEngine {
         }
     }
 
-    /// The files something still names: every attachment row's file, and the picture of a
-    /// group photo this phone set whose change is still in the outbox (it has no row yet, and
-    /// stays while its change waits).
+    /// Every attachment row's file, and the picture of a group photo this phone set whose change is
+    /// still in the outbox (it has no row yet).
     nonisolated static func namedAttachmentFiles(in db: Database) throws -> Set<String> {
         var names = try String.fetchSet(db, sql: "SELECT file_name FROM attachment WHERE file_name IS NOT NULL")
         for data in try Data.fetchAll(db, sql: "SELECT content FROM outbox WHERE kind = ?", arguments: [StoredOutboxKind.control.rawValue]) {
@@ -1190,10 +1164,9 @@ extension MessagesEngine {
         return names
     }
 
-    /// Unsend removes the picture's file with its row: files nothing names are deleted. A single
-    /// read picks the candidates; bounded `store.write` chunks then compute `namedAttachmentFiles`
-    /// once per chunk, unlink still-unnamed candidates, and clear their `file_removal` records
-    /// atomically without monopolizing the writer across thousands of files.
+    /// Deletes files nothing names. One read picks the candidates; each bounded write names the
+    /// files again, unlinks what is still unnamed and clears its `file_removal` records, so
+    /// thousands of files never hold the writer.
     func sweepAttachmentFiles() async {
         guard let s = scope, let startStore = s.store, let directory = attachmentsFolder() else { return }
         guard let initial = try? await startStore.read({ db -> (marked: [String], named: Set<String>) in
@@ -1270,7 +1243,7 @@ extension MessagesEngine {
         return try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
     }
 
-    /// A message's key in `history_ref`: conversation, author, client id.
+    /// Conversation, author, client id: a message's key in `history_ref`.
     nonisolated static func historyTarget(_ conversation: ID16, _ author: ID16, _ client: ID16) -> Data {
         conversation.bytes + author.bytes + client.bytes
     }
@@ -1279,20 +1252,17 @@ extension MessagesEngine {
         let id: Int64
         let bytes: Data
         let seq: UInt64
-        /// The client id of the message it waited for: a receipt naming several of them is
-        /// parked once per missing one, and each copy applies to its own message alone.
+        /// The client id of the message it waited for: a receipt naming several is parked once per
+        /// missing one, and each copy applies to its own message alone.
         let target: Data
     }
 
     struct ApplyResult: Sendable {
         var changed = false
-        /// Plain Team's AI answer (`team_a`), for the device that asked (design §18).
         var teamAnswer: TeamAnswer?
-        /// A friend's new photo to fetch (an attachment row).
         var photoFetch: Int64?
-        /// A group's new photo to fetch (an attachment row).
         var groupPhotoFetch: Int64?
-        /// A group's photo was removed or replaced: its file may go.
+        /// Its file may go.
         var groupPhotoGone = false
         /// This phone's own photo change lost the order: the note of its upload goes.
         var ownPhotoLost: ID16?
@@ -1300,7 +1270,6 @@ extension MessagesEngine {
         var forgot = false
         /// This account's photo is owed to the conversation: try it again.
         var photoOwed = false
-        /// A friend's photo was removed: its file may go.
         var photoRemoved = false
         var deliveredTo: ID16?
         var metFrom: ID16?
@@ -1312,11 +1281,10 @@ extension MessagesEngine {
         /// The chat another device deleted, when nothing kept it here: its unsaved draft goes too.
         var deletedChat: ID16?
         /// The DM with Plain Team was deleted on another phone: this phone's help log is owed an
-        /// erase (`oweTeamHelpErase`).
+        /// erase.
         var teamHelpErase = false
-        /// A received card's picture, its pending row written (`recordCardImage`): fetched after the batch.
+        /// A received card's picture, fetched after the batch.
         var image: Int64?
-        /// Attachment rows to load after the batch: photos and small videos load by themselves.
         var loads: [Int64] = []
         /// Written to `history_out`: the uploader runs after the batch.
         var recorded = false
@@ -1325,14 +1293,11 @@ extension MessagesEngine {
         var ownName: String?
         /// The DM's other member, whose message ended this account's wait for their accept.
         var acceptedBy: ID16?
-        /// Message ids removed (unsent, cleared, or edited to drop a link), per conversation.
         var removed: [ID16: [ID16]] = [:]
-        /// True when this apply stored a `countdown` row or a `countdown_event` row.
+        /// This apply stored a `countdown` or `countdown_event` row.
         var countdownTouched = false
     }
 
-    /// Converts per-conversation removed `ID16` message ids to `[String: [UUID]]` off the main
-    /// thread for `.messagesCommitted`.
     nonisolated static func removedMessageUUIDs(_ removed: [ID16: [ID16]]) -> [String: [UUID]] {
         var out: [String: [UUID]] = [:]
         for (conversation, clients) in removed {
@@ -1342,8 +1307,7 @@ extension MessagesEngine {
         return out
     }
 
-    /// Whether changing a message's text from `oldBody` to `newBody` removed any web address that
-    /// could have been indexed in the gallery's Links tab.
+    /// Whether an edit removed a web address the gallery's Links tab could hold.
     nonisolated static func editRemovedLink(from oldBody: String?, to newBody: String?) -> Bool {
         guard let oldBody, !oldBody.isEmpty else { return false }
         let oldLinks = Set(MessageMentions.links(in: oldBody).map(\.url.absoluteString))
@@ -1356,16 +1320,12 @@ extension MessagesEngine {
         return !oldLinks.isSubset(of: newLinks)
     }
 
-    /// A conversation's time in the list, and its order there (docs/state-rules.md, "Messages:
-    /// list order"): the time of its latest message, as SQL over `conversation` (`column` names
-    /// its id). Its latest by the server's order (`sort_key`) at the time the server took it
-    /// (`server_at`, which a sender's clock cannot move), or, newer still, the user's own message
-    /// on its way at the time it was sent here. Lines about the group (a rename, a new photo) are
-    /// not messages and do not count; reactions, receipts, typing and drafts are not rows here.
-    /// An unsent message keeps its place, as its "Message unsent" bubble does. With no message
-    /// (a new friend, an accepted request, a group just made, or its only message deleted or a
-    /// send taken back) the row takes the time it was made here (`created_at`), never the time
-    /// of a message that is gone.
+    /// A conversation's time in the list, and its order there (docs/state-rules.md, "Messages: list
+    /// order"), as SQL over `conversation` (`column` names its id): its latest message by the
+    /// server's order at the time the server took it (which a sender's clock cannot move), or,
+    /// newer still, the user's own message on its way. Lines about the group do not count; an
+    /// unsent message keeps its place. With no message the row takes the time it was made here
+    /// (`created_at`), never the time of a message that is gone.
     nonisolated static func listTime(_ column: String) -> String {
         let pending = Int64(1) << 62
         let system = StoredMessageKind.system.rawValue
@@ -1379,45 +1339,37 @@ extension MessagesEngine {
             """
     }
 
-    /// Every conversation's list time from its messages again (`listTime`): the repair of rows
-    /// dated by their restore (storage migration `m15.list-time`). Idempotent: a second run
-    /// changes nothing.
+    /// Repairs rows dated by their restore (storage migration `m15.list-time`). Idempotent.
     nonisolated static func repairListTimes(in db: Database) throws {
         let state = Signposts.signposter.beginInterval(Signposts.messagesListTimeRepair)
         defer { Signposts.signposter.endInterval(Signposts.messagesListTimeRepair, state) }
         try db.execute(sql: "UPDATE conversation SET last_activity_at = \(listTime("conversation.id"))")
     }
 
-    /// A thread's order is the server's (`sort_key` = `seq`) on every phone: a message whose
-    /// place is known but still sorts as one on its way (after everything) takes its place. No
-    /// path writes that today (live two-phone tests, 2026-12-09); the repair (storage migration
-    /// `m15.list-time`) makes sure no phone keeps it from an earlier build. Idempotent.
+    /// Repairs a message whose place is known but still sorts as one on its way (storage migration
+    /// `m15.list-time`). Idempotent.
     nonisolated static func repairThreadOrder(in db: Database) throws {
         try db.execute(sql: "UPDATE message SET sort_key = seq WHERE seq IS NOT NULL AND sort_key >= \(Int64(1) << 62)")
     }
 
-    /// A conversation's list time read again after a message left it (deleted for me, a send
-    /// that never left taken back, a cleared history): the row falls back to the message before,
-    /// the same time a phone that never had the deleted one shows. With none left, the time it
-    /// was made here.
+    /// After a message left it, the row falls back to the message before, the same time a phone
+    /// that never had the deleted one shows.
     nonisolated static func relist(_ conversation: Int64, in db: Database) throws {
         try db.execute(sql: "UPDATE conversation SET last_activity_at = \(listTime("conversation.id")) WHERE id = ?", arguments: [conversation])
     }
 
     /// An own message's server time from its self copy, when the send's answer could not say it
-    /// (`id_reused`). The list's time is read from the stored messages (`listTime`), so a message
-    /// already numbered dates its conversation again; one not numbered yet is dated by its
-    /// numbering (`bumpConversation`).
+    /// (`id_reused`). A message already numbered dates its conversation again; one not numbered yet
+    /// is dated by its numbering (`bumpConversation`).
     nonisolated static func fillServerTime(_ message: Int64, at: Int64, conversation: Int64, in db: Database) throws {
         guard let row = try Row.fetchOne(db, sql: "SELECT seq FROM message WHERE id = ? AND server_at IS NULL", arguments: [message]) else { return }
         try db.execute(sql: "UPDATE message SET server_at = ? WHERE id = ?", arguments: [at, message])
         if (row["seq"] as Int64?) != nil { try relist(conversation, in: db) }
     }
 
-    /// A new message's effect on its conversation row: order, time, preview, unread. A message at
-    /// or below the read position (the account read past it on another device first) is not unread.
-    /// The list's time is read again from the stored messages (`listTime`), never the time this
-    /// phone wrote the row: one restored from the history log keeps its own time.
+    /// A new message's order, time, preview and unread. One at or below the read position is not
+    /// unread. The time is read from the stored messages (`listTime`), never the time this phone
+    /// wrote the row.
     nonisolated static func bumpConversation(_ id: Int64, seq: UInt64, unread: Bool, in db: Database) throws {
         try db.execute(
             sql: """
@@ -1428,8 +1380,8 @@ extension MessagesEngine {
         )
     }
 
-    /// An own group message that a member's read position already covers is Read (the log can
-    /// bring the read before the message or its snapshot). Nothing in a DM: no positions there.
+    /// An own group message that a member's read position already covers is Read (the log can bring
+    /// the read first). A DM has no positions.
     nonisolated static func markCoveredRead(_ messageID: Int64, conversation: Int64, author: Int64, seq: UInt64, in db: Database) throws {
         try db.execute(
             sql: """
@@ -1440,11 +1392,10 @@ extension MessagesEngine {
         )
     }
 
-    /// A group member's read position only moves forward, and only while they are a member: a
-    /// member who left keeps no face, and one added again starts with none (their new row).
-    /// Not scoped by membership version: a phone that first reads a group stores every member
-    /// with that version as their join, so a check would drop every earlier receipt the history
-    /// log brings (docs/decisions.md, "Messages: who has read a group message").
+    /// A group member's read position only moves forward, and only while they are a member: one
+    /// added again starts with none (their new row). Not scoped by membership version: a phone that
+    /// first reads a group stores every member with that version as their join, so a check would
+    /// drop every earlier receipt the history log brings.
     nonisolated static func notePosition(_ conversation: Int64, contact: Int64, seq: UInt64, in db: Database) throws {
         try db.execute(
             sql: "UPDATE member SET read_seq = max(read_seq, ?) WHERE conversation_id = ? AND contact_id = ? AND left_version IS NULL",
@@ -1464,14 +1415,14 @@ extension MessagesEngine {
         )
     }
 
-    /// Unsend: the text leaves the file (S10.4, `secure_delete`), the row stays as "Message unsent".
-    /// The reaction's `emoji` as sent is exactly the one shown (one emoji grapheme, nothing the
-    /// parse dropped): only then can a report of it show what the reporter saw.
+    /// The reaction's `emoji` as sent is exactly the one shown: only then can a report of it show
+    /// what the reporter saw.
     nonisolated static func reactionSentWhole(_ body: Data, emoji: String) -> Bool {
         guard let json = try? StrictJSON.parse(body), let object = try? JSONObjectReader(json), let raw = try? object.string("emoji") else { return false }
         return raw == emoji
     }
 
+    /// Unsend: the text leaves the file (S10.4, `secure_delete`), the row stays as "Message unsent".
     nonisolated static func eraseMessage(_ id: Int64, in db: Database) throws {
         try db.execute(
             sql: """
@@ -1487,17 +1438,15 @@ extension MessagesEngine {
         try db.execute(sql: "DELETE FROM attachment WHERE message_id = ?", arguments: [id])
         // What was kept to copy to someone the message left out goes with it.
         try db.execute(sql: "UPDATE message_exclusion SET content = NULL, delivered = 1 WHERE message_id = ?", arguments: [id])
-        // A countdown card's short text, and the words it was made from, go with the words.
+        // A countdown card's short text goes with the words it was made from.
         try db.execute(sql: "UPDATE countdown SET short_label = NULL, short_label_source = NULL WHERE message_id = ?", arguments: [id])
     }
 
     /// An edit of this phone to the message made after the one sent at `sentAt` that is still on
     /// its way. `row` is that edit's own outbox row, nil once it is gone. Copies for people the
-    /// message left out are made at their edit's own time and are not later edits. Two edits made
-    /// in the same millisecond are told apart by their order in the outbox, which sends a
-    /// conversation's rows one at a time in row order: by time alone the older one's answer set
-    /// its words back over the newer one's, and the next edit kept the wrong words in the
-    /// history (flakes-7).
+    /// message left out are not later edits. Two edits of the same millisecond are told apart by
+    /// their order in the outbox: by time alone the older one's answer would set its words back
+    /// over the newer one's.
     nonisolated static func laterOwnEdit(message: Int64, after sentAt: UInt64, row: Int64?, in db: Database) throws -> Bool {
         for r in try Row.fetchAll(
             db, sql: "SELECT id, created_at, content FROM outbox WHERE message_id = ? AND kind = ? AND created_at >= ?",
@@ -1510,16 +1459,15 @@ extension MessagesEngine {
         return false
     }
 
-    /// One deletion rule (review N10) for both ways a delete reaches a phone: the settings
-    /// record's `cleared` and the deleting phone's `sync` message. The messages through `through`
-    /// go, and the chat leaves the list when nothing past them is left (`last_seq <= cleared_seq`,
-    /// `hideCleared`: unless a message of this phone is still on its way there). Whichever of the two comes first, the
-    /// other then changes nothing. The words to forget in the history log come back.
+    /// One rule for both ways a delete reaches a phone: the settings record's `cleared` and the
+    /// deleting phone's `sync` message. The messages through `through` go, and the chat leaves the
+    /// list when nothing past them is left (unless a message of this phone is still on its way
+    /// there). Whichever comes second changes nothing. The words to forget in the history log come
+    /// back.
     ///
     /// `deleteID`: the delete's own id (`noteChatDelete`). One this phone has not seen is a new
-    /// delete, applied though its cutoff is the one already applied: a chat started again here,
-    /// then deleted on another phone at the same point, goes here too (Codex, 2026-12-16). One
-    /// seen before changes nothing again (the record read again after the chat was started again).
+    /// delete, applied though its cutoff is the one already applied (a chat started again here,
+    /// then deleted on another phone at the same point). One seen before changes nothing again.
     nonisolated static func applyClear(_ id: Int64, server: ID16, through: UInt64, deleteID: String? = nil, in db: Database) throws -> [ForgetTarget] {
         let fresh = try noteChatDelete(server, deleteID, through: through, in: db)
         guard let row = try Row.fetchOne(db, sql: "SELECT cleared_seq, last_seq FROM conversation WHERE id = ?", arguments: [id]) else { return [] }
@@ -1527,7 +1475,7 @@ extension MessagesEngine {
         guard applied < through || (fresh && applied == through) else { return [] }
         // The deleted words leave this device's log uploads and the server's copy too.
         let forget = try forgetTargets(id, server: server, through: through, in: db)
-        // The deleted messages' Hide marks go with them (a chat started again carries none).
+        // The deleted messages' Hide marks go with them.
         for target in forget {
             try db.execute(
                 sql: "DELETE FROM hidden_mark WHERE lower(conversation) = lower(?) AND lower(message) = lower(?)",
@@ -1537,29 +1485,25 @@ extension MessagesEngine {
         try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
         try unpinCleared(id, server: server, through: through, in: db)
         try retireDeletions(server, through: through, in: db)
-        // The group's name and photo given up to there go, whether or not the chat itself
-        // stays (a newer message, or something unsent here, keeps the chat; a name or photo
-        // given after the delete stands).
+        // The group's name and photo given up to there go, whether or not the chat itself stays;
+        // one given after the delete stands.
         try forgetGroupWords(id, server: server, through: through, keys: nil, in: db)
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
         try relist(id, in: db)
         try clearKeyNotices(id, through: Int64(through), in: db)
         if UInt64(row["last_seq"] as Int64) <= through {
-            // A friend stays one with no chat (api §8 "Friends").
-            // Proved accepts only (the strictest wait, whatever the date): one the server's word
-            // alone made comes from the server's list instead.
+            // A friend stays one with no chat (wire §8 "Friends"). Proved accepts only: one the
+            // server's word alone made comes from the server's list instead.
             try MessagesEngine.keepFriend(of: id, waits: "(c.outgoing_request = 1 OR \(unprovenSQL))", in: db)
             try hideCleared(id, in: db)
         }
-        // The delete left the chat deleted here too: a deleted chat keeps no name or photo,
-        // whatever their order (one given after the delete would stay with no screen to
-        // remove it from), as when it is deleted on this phone. Their lines' records leave
-        // the history log with the rest.
+        // The delete left the chat deleted here too: it keeps no name or photo, whatever their
+        // order (one given after the delete would stay with no screen to remove it from). Their
+        // lines' records leave the history log with the rest.
         var words: [ForgetTarget] = []
         if try db.int("SELECT state FROM conversation WHERE id = ?", [id]) == StoredConversationState.deleted.rawValue {
             words = try forgetGroupWords(id, server: server, through: nil, keys: nil, in: db)
-            // Deleted here too, as when it is deleted on this phone: no draft and no pending effect
-            // stays for a chat started again (Codex, 2026-12-16).
+            // No draft and no pending effect stays for a chat started again.
             try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
             try db.execute(sql: "DELETE FROM pending_effect WHERE conversation_id = ?", arguments: [id])
         }
@@ -1591,8 +1535,7 @@ extension MessagesEngine {
         )
     }
 
-    /// A group's photo goes with its chat (its row, with the key of the server's copy; the file
-    /// at the next sweep): a group that comes back has no word about a photo, and asks for it.
+    /// Its row, with the key of the server's copy; the file goes at the next sweep.
     nonisolated static func dropGroupPhoto(_ id: Int64, in db: Database) throws {
         let held = try Row.fetchOne(db, sql: "SELECT avatar_attachment_id, photo_pending_id FROM conversation WHERE id = ?", arguments: [id])
         let photos = [held?["avatar_attachment_id"] as Int64?, held?["photo_pending_id"] as Int64?].compactMap { $0 }
@@ -1607,11 +1550,11 @@ extension MessagesEngine {
         for photo in photos { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [photo]) }
     }
 
-    /// Delete on this account: every message goes; replay keys and `cleared_seq` keep them gone.
+    /// Every message goes; replay keys and `cleared_seq` keep them gone.
     nonisolated static func clearConversation(_ id: Int64, in db: Database) throws {
-        // Up to the newest row held: a name or photo change read from the history log sits
-        // above `last_seq` and `ingest_seq`. The group's name goes too (the row stays, the
-        // chat does not): a group that comes back has them again with the next change or fresh copy.
+        // Up to the newest row held: a name or photo change read from the history log sits above
+        // `last_seq` and `ingest_seq`. The group's name goes too: a group that comes back has it
+        // again with the next change or fresh copy.
         try db.execute(
             sql: """
                 UPDATE conversation SET cleared_seq = max(cleared_seq, last_seq, ingest_seq, coalesce((SELECT max(seq) FROM message WHERE conversation_id = ?), 0)),
@@ -1620,8 +1563,7 @@ extension MessagesEngine {
                 """,
             arguments: [id, id]
         )
-        // A group's name and photo, and all they leave (`forgetGroupWords`: the caller forgets
-        // the chat's records in the history log itself, with every message's).
+        // The caller forgets the chat's records in the history log itself, with every message's.
         if let server = (try String.fetchOne(db, sql: "SELECT server_id FROM conversation WHERE id = ?", arguments: [id])).flatMap(ID16.init(uuidString:)) {
             try forgetGroupWords(id, server: server, through: nil, keys: nil, in: db)
         }

@@ -6,11 +6,9 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Leaving a failed load's error page for the page under it (`Tab.leaveFailedLoad`, the blocked
-/// page's Go Back): the content rules follow the page shown again, not the failed destination.
+/// The content rules follow the page shown again, not the failed destination.
 @MainActor
 @Suite(.serialized) struct FailedLoadTests {
-    /// Attaches one real list that blocks `/blocked-page` documents, and records every apply.
     final class BlockingRules: UserContentRules {
         let list: WKContentRuleList
         var applied: [URL?] = []
@@ -57,8 +55,7 @@ import WebKit
         #expect(rules.applied.last == harness.server.url("/a"))
     }
 
-    /// W8: a link to a file becomes a download, so the page stays on screen: it gets its own
-    /// content rules back, not the file's site's (set when the navigation started).
+    /// The page stays on screen, so it gets its own content rules back, not the file's site's.
     @Test func aNavigationThatBecomesADownloadGivesThePageItsRulesBack() async throws {
         let rules = RecordingRules()
         let harness = try await Harness(contentRules: rules)

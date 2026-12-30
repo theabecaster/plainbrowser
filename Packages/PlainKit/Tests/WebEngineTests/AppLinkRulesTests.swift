@@ -3,8 +3,7 @@ import Foundation
 import Testing
 @testable import WebEngine
 
-/// Links that belong to an app: the pure rules (docs/research/app-links.md). Runs on macOS with
-/// `swift test` too.
+/// Pure rules; runs on macOS with `swift test` too.
 @Suite struct AppLinkRulesTests {
     private func url(_ string: String) -> URL { URL(string: string)! }
     private let chat = LinkSource.chat
@@ -56,7 +55,7 @@ import Testing
         #expect(action("tel:+1555", .real, false) == .open)
         #expect(action("mailto:a@b.c", .none, true) == .ask)
         #expect(action("mailto:a@b.c", .none, false) == .ignore)
-        // An assistive activation cannot be told from a script's click: it asks, also in an iframe.
+        // An assistive activation cannot be told from a script's click.
         #expect(action("mailto:a@b.c", .assisted, true) == .ask)
         #expect(action("tel:+1555", .assisted, false) == .ask)
         // Shortcuts always asks.
@@ -210,7 +209,7 @@ import Testing
         gate.didCancel()
         #expect(!gate.mayAsk(tapped: false))
         #expect(gate.mayAsk(tapped: true))
-        // Only a navigation the user starts resets it (the caller never reports a script's or a reload).
+        // The caller never reports a script's navigation or a reload.
         #expect(!gate.mayAsk(tapped: false))
         gate.userNavigated()
         #expect(gate.mayAsk(tapped: false))

@@ -3,8 +3,7 @@ import Foundation
 import Testing
 @testable import WebEngine
 
-/// Which of a page's icons is fetched, and how an icon sits on its tile: pure rules, so they also
-/// run on macOS.
+/// Pure rules, so they also run on macOS.
 @Suite struct FaviconRulesTests {
     let page = URL(string: "https://www.example.com/news/today?x=1#top")!
 
@@ -42,8 +41,8 @@ import Testing
             [icon("16.png", size: 16), icon("touch.png", touch: true), icon("192.png", size: 192), icon("96.png", size: 96), icon("32.png", size: 32)],
             page: page
         ).map(\.lastPathComponent)
-        // 96 is the smallest at least 60 px; then the touch icon (180), then 192; the small ones
-        // give way to /favicon.ico, always the last try.
+        // 96 is the smallest at least 60 px, then the touch icon (180), then 192; /favicon.ico is
+        // always the last try.
         #expect(ranked == ["96.png", "touch.png", "192.png", "favicon.ico"])
         #expect(ranked.count == FixedChoices.faviconAttempts)
     }
@@ -83,7 +82,6 @@ import Testing
     }
 
     @Test func styleFollowsThePixels() {
-        // Opaque edge to edge: the icon is the tile.
         #expect(SiteIconStyle.style(clear: 0, dark: 0.9, light: 0) == .tile)
         #expect(SiteIconStyle.style(clear: 0.04, dark: 0, light: 0.2) == .tile)
         // One dark shape on a clear ground needs a light tile at night; one light shape a dark one.
@@ -94,15 +92,12 @@ import Testing
     }
 
     @Test func iconsGetNoBoxUnlessTheyWouldVanish() {
-        // Colored icons and full squares: their own shape on either ground, never a box.
         for dark in [false, true] {
             #expect(SiteIconBacking.backing(for: .tile, onDarkGround: dark) == .none)
             #expect(SiteIconBacking.backing(for: .glyph, onDarkGround: dark) == .none)
         }
-        // A dark mark: bare by day, a light plate at night and in a private list.
         #expect(SiteIconBacking.backing(for: .darkGlyph, onDarkGround: false) == .none)
         #expect(SiteIconBacking.backing(for: .darkGlyph, onDarkGround: true) == .light)
-        // A light mark: bare at night, a dark plate only by day (it was dark in both before).
         #expect(SiteIconBacking.backing(for: .lightGlyph, onDarkGround: true) == .none)
         #expect(SiteIconBacking.backing(for: .lightGlyph, onDarkGround: false) == .dark)
     }

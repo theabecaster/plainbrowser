@@ -6,8 +6,8 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Desktop or mobile across the fold, on a real web view: the pane's size changes the way a fold
-/// does, then the shell's `panesWillChange()` / `panesDidChange()`.
+/// The pane's size changes the way a fold does, then the shell's `panesWillChange()` /
+/// `panesDidChange()`.
 @Suite(.serialized) @MainActor
 struct ContentModeTests {
     static let inner = CGSize(width: 951, height: 669)
@@ -33,7 +33,6 @@ struct ContentModeTests {
         try await harness.evaluate("navigator.platform", in: tab) as? String ?? ""
     }
 
-    /// The paragraph at the top of the visible page.
     private func topParagraph(_ harness: Harness, _ tab: Tab) async throws -> String {
         try await harness.evaluate("""
             (() => { const el = document.elementFromPoint(innerWidth / 2, 2);
@@ -41,14 +40,12 @@ struct ContentModeTests {
             """, in: tab) as? String ?? ""
     }
 
-    /// Scrolls paragraph 60 to the top of the page and waits until both sides of WebKit have it
-    /// there: the page (the web process) and the scroll view (the app's).
-    ///
-    /// A script's scroll moves the page in the web process at once, but the scroll view can only
-    /// follow once the page's first layer tree gave it the page's height. The load ends before
-    /// that on a busy simulator, and the scroll view then answers a scroll with its own place,
-    /// the top, which the page takes back. So the page's height comes first, and the scroll
-    /// counts when the scroll view is where the page says it is.
+    /// Waits until both sides of WebKit have paragraph 60 at the top: the page (the web process)
+    /// and the scroll view (the app's).
+    /// A script's scroll moves the page at once, but the scroll view can only follow once the
+    /// page's first layer tree gave it the page's height. Before that the scroll view answers with
+    /// its own place, the top, which the page takes back. So the page's height comes first, and the
+    /// scroll counts when the scroll view is where the page says it is.
     private func scrollToParagraph60(_ harness: Harness, _ tab: Tab) async throws {
         let webView = try #require(harness.pool.existingWebView(for: tab))
         let scrollView = webView.scrollView
@@ -74,7 +71,7 @@ struct ContentModeTests {
         #expect(top.hasPrefix("Para 60") || top.hasPrefix("Site"), "top paragraph \(top), \(scrolledPlace)")
     }
 
-    /// Where the page is, for a failure's message: the page's own scroll and the scroll view's.
+    /// For a failure's message: the page's own scroll and the scroll view's.
     private func place(_ harness: Harness, _ tab: Tab) async -> String {
         guard let webView = harness.pool.existingWebView(for: tab) else { return "no web view" }
         let scrollY = (try? await harness.evaluate("Math.round(scrollY) + ' of ' + document.documentElement.scrollHeight", in: tab)) as? String
@@ -89,7 +86,7 @@ struct ContentModeTests {
         }
     }
 
-    /// Waits for `mode`, saying why the page kept its mode if it never comes.
+    /// Says why the page kept its mode if it never comes.
     private func waitForMode(_ mode: ContentMode, _ tab: Tab, _ harness: Harness) async throws {
         do {
             try await waitUntil("\(mode)", timeout: .seconds(10)) { tab.contentMode == mode }
@@ -99,8 +96,7 @@ struct ContentModeTests {
         }
     }
 
-    /// The iPhone's rule (the Duo): as Safari, mobile on both screens. A fold and an unfold change
-    /// nothing, so the page is never reloaded; a site's Desktop Site choice holds on both screens.
+    /// As Safari, mobile on both screens: the page is never reloaded.
     @Test func onAnIPhoneTheFoldNeverSwitchesOrReloads() async throws {
         let harness = try await Harness(paneSize: Self.inner, widePanesGetDesktop: false)
         defer { harness.cleanUp() }
@@ -127,9 +123,8 @@ struct ContentModeTests {
         #expect(try await isMarked(harness, tab), "a fold reloaded a page with a site choice")
     }
 
-    /// What an opener writes into a window has no address to load it from again: Plain never
-    /// reloads it, as it comes on screen or as its pane changes. Written over the empty document, a page
-    /// still on its way, or (`later`) a page that is in.
+    /// What an opener writes into a window has no address to load it from again. Written over the
+    /// empty document, a page still on its way, or (`later`) a page that is in.
     @Test(arguments: ["", "/a", "/slow"], [true, false])
     func aWrittenWindowIsNeverReloaded(address: String, later: Bool) async throws {
         let harness = try await Harness(paneSize: Self.inner) { request in
@@ -168,14 +163,13 @@ struct ContentModeTests {
         #expect(harness.pool.slot(for: child)?.contentMode.lastStart == nil)
         #expect(asked() == before)
         #expect(try await harness.evaluate("document.body.innerText", in: child) as? String == "Written")
-        // The window's next page has the pane's mode, and follows it as any page does.
         try await harness.load("/long", in: child)
         #expect(child.contentMode == .desktop)
         fold(harness, to: Self.outer)
         try await waitForMode(.mobile, child, harness)
     }
 
-    /// A page that gave itself another address is still a page to load again: it follows the fold.
+    /// It is still a page to load again.
     @Test(arguments: ["history.replaceState(0, '', '/long?own')", "history.pushState(0, '', '/long?own#place')", "location.hash = 'place'"])
     func aPageThatChangedItsAddressStillSwitches(script: String) async throws {
         let harness = try await Harness(paneSize: Self.inner)
@@ -203,10 +197,8 @@ struct ContentModeTests {
 
         let folded = ContinuousClock.now
         fold(harness, to: Self.outer)
-        // Nothing happens before the fold has settled: the pages are checked the full settle delay
-        // after it, and the switch starts no sooner, by the time it recorded itself. (A 200 ms
-        // sleep, then a look at the page, raced the 450 ms delay on a loaded Mac: the sleep and
-        // the page's answer together can take longer.)
+        // The switch starts no sooner than the settle delay, by the time it recorded itself: a
+        // sleep and then a look at the page can take longer than the delay on a loaded Mac.
         #expect(tab.contentMode == .desktop && !tab.isLoading)
         let check = try #require(harness.pool.modeChecks.pendingDeadline)
         #expect(check - folded >= FixedChoices.contentModeSettleDelay)
@@ -214,7 +206,6 @@ struct ContentModeTests {
         try await settle(tab, harness)
         let start = try #require(harness.pool.slot(for: tab)?.contentMode.lastStart)
         #expect(start.at - folded >= FixedChoices.contentModeSettleDelay)
-        // The page's picture covered the reload from its start.
         #expect(start.covered)
         // The picture fades (`contentModeCrossfade`), then leaves the container.
         try await waitUntil("the picture is gone", timeout: .seconds(2)) { harness.container.subviews.count == 1 }
@@ -236,9 +227,8 @@ struct ContentModeTests {
         #expect(afterUnfold.hasPrefix("Para 60") || afterUnfold.hasPrefix("Para 59") || afterUnfold.hasPrefix("Para 61"), "top paragraph \(afterUnfold), \(afterUnfoldPlace)")
     }
 
-    /// What covers the page's top may change with its width: nothing over a wide page without its bars,
-    /// the status row over a narrow one. The first line under it stays the first, both ways, also where
-    /// the site holds a header there. Counted twice, the change moved the page by as much again.
+    /// Nothing covers a wide page without its bars, the status row a narrow one. Counted twice, the
+    /// change moves the page by as much again.
     @Test(arguments: ["/long", "/long-sticky"])
     func theLineStaysUnderATopThatChanges(path: String) async throws {
         let harness = try await Harness(paneSize: Self.inner)
@@ -269,7 +259,7 @@ struct ContentModeTests {
         #expect(abs(wide.top - before.top) < 4)
     }
 
-    /// The paragraph at the page's top edge, behind a header too, and where it begins.
+    /// Behind a header too, and where it begins.
     private func firstLine(_ harness: Harness, _ tab: Tab) async throws -> (number: Int, top: Double) {
         let found = try await harness.evaluate("""
             (() => { const all = [...document.querySelectorAll('p')];
@@ -279,8 +269,8 @@ struct ContentModeTests {
         return (found.first?.intValue ?? 0, found.last?.doubleValue ?? 0)
     }
 
-    /// The Duo's unfold: the safe area makes the page wider (and reflows it) a few frames before
-    /// the resize is announced. The place put back is the one read at that first notice.
+    /// The safe area makes the page wider (and reflows it) a few frames before the resize is
+    /// announced, so the place put back is the one read at that first notice.
     @Test func unfoldKeepsThePlaceReadBeforeTheFirstReflow() async throws {
         let harness = try await Harness(paneSize: Self.outer)
         defer { harness.cleanUp() }
@@ -290,11 +280,9 @@ struct ContentModeTests {
         #expect(tab.contentMode == .mobile)
         try await scrollToParagraph60(harness, tab)
 
-        // The first notice, then the wider page, then the announced resize. On the device these
-        // are a few frames apart, well inside the settle delay. Here the page's reflow is waited
-        // for, however long a busy simulator takes. With the app's delay a slow answer lets the
-        // check run between the notice and the resize: the place is then forgotten and read
-        // again at the resize, from the page as the reflow left it, which is not what a fold does.
+        // On the device the notice, the reflow and the resize are a few frames apart, well inside
+        // the settle delay. Here the reflow can take longer than the app's delay: the check would
+        // run before the resize, and the place would be read again from the reflowed page.
         harness.pool.modeChecks.settleDelay = .seconds(60)
         harness.pool.panesMayChange()
         harness.container.frame.size = CGSize(width: 520, height: Self.outer.height)
@@ -443,7 +431,7 @@ struct ContentModeTests {
         try await Task.sleep(for: FixedChoices.contentModeAttachDelay + .milliseconds(500))
         let platformNow = try await platform(harness, tab)
         report("back to the long page: platform \(platformNow), tab mode \(tab.contentMode), kept \(String(describing: harness.pool.slot(for: tab)?.contentMode.lastKept))")
-        // Whatever WebKit served (its cache or a fresh load), the tab says which mode shows.
+        // WebKit may serve its cache or a fresh load.
         #expect((platformNow == "MacIntel") == (tab.contentMode == .desktop))
     }
 }

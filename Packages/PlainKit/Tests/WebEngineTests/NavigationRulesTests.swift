@@ -23,7 +23,6 @@ import Testing
         #expect(keeps("http://printer.local/"))
         #expect(keeps("http://nas/"))
         #expect(keeps("http://example.com:8080/"))
-        // Public hosts on the default port still try HTTPS first; HTTPS is never touched.
         #expect(!keeps("http://example.com/"))
         #expect(!keeps("http://example.com:80/"))
         #expect(!keeps("http://1.example.com/"))
@@ -41,7 +40,7 @@ import Testing
         #expect(mode(951, 669, true) == .desktop)
         #expect(mode(475, 669, true) == .mobile)
         #expect(mode(382, 580, true) == .mobile)
-        // iPhone, as Safari: mobile everywhere, the Duo's inner screen (both ways up) included.
+        // As Safari.
         #expect(mode(951, 669, false) == .mobile)
         #expect(mode(669, 951, false) == .mobile)
         #expect(mode(382, 580, false) == .mobile)
@@ -59,7 +58,7 @@ import Testing
         #expect(NavigationRules.responseDecision(
             isMainFrame: false, canShowMIMEType: true, contentDisposition: "attachment"
         ) == .download)
-        // A calendar file shown as text by WebKit still goes to its sheet; never from an iframe.
+        // Never from an iframe.
         #expect(NavigationRules.responseDecision(
             isMainFrame: true, canShowMIMEType: true, contentDisposition: nil, isSystemFile: true
         ) == .download)

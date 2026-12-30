@@ -9,7 +9,6 @@ import UniformTypeIdentifiers
 import WebKit
 @testable import WebEngine
 
-/// Link menus, page zoom, find, PDFs, Quick Look and media state (docs/plan.md, M4).
 @Suite(.serialized) @MainActor
 struct CompletenessTests {
     // MARK: Link context menu
@@ -27,7 +26,6 @@ struct CompletenessTests {
         let titles = menu.menu { _ in }.children.compactMap { $0 as? UIMenu }.map { $0.children.map(\.title) }
         #expect(titles == [["Open in New Tab", "Open in Private Tab", "Open in Background"], ["Copy Link", "Share"], ["Download File"]])
 
-        // The shell says a second pane is on screen.
         harness.host.hasOtherPane = true
         let split = try #require(await harness.pool.linkMenu(for: link, in: tab))
         #expect(split.sections[0] == [.openInNewTab, .openInPrivateTab, .openInBackground, .openInOtherPane])
@@ -60,12 +58,11 @@ struct CompletenessTests {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
         let tab = try await harness.loadedTab("/linked")
-        // The last finger down was on the image inside /b's link; the menu is for another link.
+        // The last finger down was on the image inside /b's link.
         _ = try await harness.evaluate(M4Pages.press("#pic"), in: tab)
         let menu = try #require(await harness.pool.linkMenu(for: harness.server.url("/a"), in: tab))
         #expect(menu.element.imageURL == nil)
-        // An unlinked image pressed last is not a link's image either (a press inside an iframe
-        // never reaches the main document).
+        // A press inside an iframe never reaches the main document.
         _ = try await harness.evaluate(M4Pages.press("#lone"), in: tab)
         let framed = try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab))
         #expect(framed.element.imageURL == nil)
@@ -113,7 +110,7 @@ struct CompletenessTests {
         try await waitUntil("second iframe press") { slot.lastSubframePress > before }
         #expect(try #require(await harness.pool.linkMenu(for: nil, in: tab)).sections == [M4Pages.imageItems])
 
-        // A press on the main document after it is the menu's: the frame's image no longer counts.
+        // The frame's image no longer counts.
         try await Task.sleep(for: .milliseconds(5))
         _ = try await harness.evaluate(M4Pages.press("#plain"), in: tab)
         #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
@@ -126,12 +123,12 @@ struct CompletenessTests {
         try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/linked" } }
         try await Task.sleep(for: .milliseconds(200))
         let webView = try #require(harness.pool.existingWebView(for: tab))
-        // A real press on the main document's image, as the engine's listener records one.
+        // As the engine's listener records one.
         _ = try await webView.callAsyncJavaScript("""
             globalThis.__plainPressed = document.querySelector('#pic');
             globalThis.__plainPressedAt = Date.now();
             """, arguments: [:], in: nil, contentWorld: UserScripts.world)
-        // The page then fakes presses elsewhere, here and in its iframe, to hide the image items.
+        // The page fakes presses elsewhere, here and in its iframe, to hide the image items.
         _ = try await harness.evaluate(M4Pages.press("#plain"), in: tab)
         _ = try await harness.evaluate(M4Pages.pressInFrame("#pic"), in: tab)
         try await Task.sleep(for: .milliseconds(300))
@@ -140,10 +137,9 @@ struct CompletenessTests {
         #expect(menu.element.imageURL == harness.server.url("/image.png"))
     }
 
-    /// That a page's dispatched press doesn't count is executed in `pressesAPageDispatchesDoNotCount`;
-    /// here: real presses are the default, and a press counts only while it is recent.
+    /// That a page's dispatched press doesn't count is executed in
+    /// `pressesAPageDispatchesDoNotCount`.
     @Test func pressesAreRealByDefaultAndCountWhileRecent() {
-        // Outside a UI test that asks for it, presses must be real.
         #expect(!UserScripts.allowsSyntheticPresses)
         #expect(WebViewPool.isRecentPress(1_000, now: 2_500))
         #expect(!WebViewPool.isRecentPress(1_000, now: 3_500))
@@ -207,8 +203,7 @@ struct CompletenessTests {
         #expect(pasteboard.data(forPasteboardType: UTType.png.identifier) == M4Pages.png)
     }
 
-    /// A linked picture's menu takes WebKit's Copy Subject and Look Up, in that order, as its last
-    /// section, only when WebKit titled and shows them (with nothing found, Look Up comes untitled).
+    /// Only when WebKit titled and shows them: with nothing found, Look Up comes untitled.
     @Test func linkedPictureTakesWebKitsCopySubjectAndLookUp() {
         let element = LinkElement(linkURL: URL(string: "https://example.com/a")!, imageURL: URL(string: "https://example.com/p.png")!)
         let menu = LinkMenu(element: element, sections: [[.copyLink], [.copyImage]])
@@ -230,7 +225,6 @@ struct CompletenessTests {
         #expect(titles(link.menu(suggested: found) { _ in }) == [["Copy Link"]])
     }
 
-    /// Copy Link and Share leave out the link's tracking parameters; the rest of it stays.
     @Test func copiedAndSharedLinksLeaveOutTrackingParameters() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
@@ -245,7 +239,7 @@ struct CompletenessTests {
         #expect(pasteboard.url == URL(string: "https://shop.example/item?id=4"))
         harness.pool.perform(.share, on: element, in: tab)
         #expect(harness.host.sharedLinks == [URL(string: "https://shop.example/item?id=4")!])
-        // Open in a new tab goes where the link goes, as it was.
+        // The link as it was.
         harness.pool.perform(.openInNewTab, on: element, in: tab)
         #expect(harness.host.openedLinks.map(\.url) == [tracked])
     }
@@ -291,7 +285,6 @@ struct CompletenessTests {
         try await waitUntil("about:blank") { tab.url?.scheme == "about" && !tab.isLoading }
         #expect(webView.pageZoom == 1 && tab.pageZoom == 1)
 
-        // Another tab on the same site starts at the remembered zoom.
         let other = harness.pool.makeTab()
         harness.pool.attach(other, to: harness.makePane(size: CGSize(width: 390, height: 780)))
         try await harness.load("/a", in: other)
@@ -365,15 +358,14 @@ struct CompletenessTests {
 
     // MARK: Media
 
-    /// Element fullscreen as Safari has it: never on an iPhone, on an iPad. (What a page then sees
-    /// is executed in `pagesOnAnIPhoneSeeNoElementFullscreen`.)
+    /// As Safari has it. What a page then sees is executed in
+    /// `pagesOnAnIPhoneSeeNoElementFullscreen`.
     @Test func elementFullscreenFollowsTheDevice() {
         #expect(!EngineChoices.allowsElementFullscreen(on: .phone))
         #expect(EngineChoices.allowsElementFullscreen(on: .pad))
     }
 
-    /// On an iPhone, a page sees no Fullscreen API, so a site's player falls back to the video's
-    /// own fullscreen (the native player), as in Safari.
+    /// So a site's player falls back to the video's own fullscreen, as in Safari.
     @Test func pagesOnAnIPhoneSeeNoElementFullscreen() async throws {
         try #require(UIDevice.current.userInterfaceIdiom == .phone)
         let harness = try await Harness(route: M4Pages.route)
@@ -384,8 +376,8 @@ struct CompletenessTests {
         #expect(enabled as? Bool == false)
     }
 
-    /// Muted playback plays but is not heard: the private lock waits only for what is heard
-    /// (`FixedChoices.privateLockWaitsForMedia`), so a news site's muted autoplay never holds it.
+    /// The private lock waits only for what is heard (`FixedChoices.privateLockWaitsForMedia`), so
+    /// a news site's muted autoplay never holds it.
     @Test func mutedPlaybackIsNotHeard() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
@@ -401,8 +393,7 @@ struct CompletenessTests {
         try await waitUntil("muted again") { !tab.isPlayingAudibly }
     }
 
-    /// A muted video that pauses, ends or is taken away was never heard, so nothing may be told
-    /// that a page began to sound (it cut the intro's music for good, 2026-12-24).
+    /// It was never heard, so nothing may be told that a page began to sound.
     @Test func aMutedPlayersEndIsNotSoundBeginning() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
@@ -415,13 +406,13 @@ struct CompletenessTests {
         for round in 1...2 {
             _ = try await harness.evaluate("document.getElementById('a').muted = true; document.getElementById('a').play(); 0", in: tab)
             try await waitUntil("playing, round \(round)") { tab.isPlayingMedia }
-            // WebKit's own answer is in: it says "playing" and nothing about muted.
+            // WebKit says "playing" and nothing about muted.
             await tab.refreshMediaState()
             _ = try await harness.evaluate("document.getElementById('a').pause(); 0", in: tab)
             try await waitUntil("paused, round \(round)") { !tab.isPlayingMedia }
             #expect(!tab.isPlayingAudibly)
         }
-        // The same with a question still out: its late "playing" is about the player that has ended.
+        // The late "playing" is about the player that has ended.
         let slot = try #require(harness.pool.slot(for: tab))
         _ = try await harness.evaluate("document.getElementById('a').play(); 0", in: tab)
         try await waitUntil("playing, asked") { tab.isPlayingMedia }
@@ -439,8 +430,7 @@ struct CompletenessTests {
         #expect(began.withLock { $0 } == 1)
     }
 
-    /// A sound the scripts can't see (`new Audio()`) goes on beside a muted video that starts, and only
-    /// WebKit's newest answer counts.
+    /// The scripts can't see a sound from `new Audio()`, and only WebKit's newest answer counts.
     @Test func aMutedVideoDoesNotHideAnUnseenSound() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
@@ -453,7 +443,7 @@ struct CompletenessTests {
         #expect(tab.isPlayingAudibly, "the muted video says nothing about it")
         slot.receiveMediaAnswer(.playing, to: slot.askAboutMedia())
         #expect(tab.isPlayingAudibly)
-        // Another tab shows: WebKit is asked anew, and until it answers the player is still there.
+        // WebKit is asked anew, and until it answers the player is still there.
         harness.pool.detach(tab)
         slot.receiveMediaReport(frame: "video", playing: true, audible: false, pictureInPicture: false)
         #expect(tab.isPlayingAudibly, "a tab leaving the screen says nothing about it")
@@ -484,7 +474,6 @@ struct CompletenessTests {
         try await waitUntil("playing") { tab.isPlayingMedia }
         #expect(tab.isBusy)
 
-        // Push it out of the live tiers: it stays, because it plays.
         harness.pool.detach(tab)
         var others: [Tab] = []
         for _ in 0..<EngineChoices.maxWebViews {
@@ -512,7 +501,6 @@ struct CompletenessTests {
 }
 
 extension Harness {
-    /// A new tab on the main pane with `path` loaded.
     func loadedTab(_ path: String) async throws -> Tab {
         let tab = pool.makeTab()
         pool.attach(tab, to: container)
@@ -521,7 +509,6 @@ extension Harness {
     }
 }
 
-/// Pages for these tests; the rest come from `Pages`.
 enum M4Pages {
     @Sendable static func route(_ request: TestServer.Request) -> TestServer.Response {
         switch request.path {
@@ -556,8 +543,8 @@ enum M4Pages {
         }
     }
 
-    /// Save Image shows only when the host app declares the Photos usage text (the simulator's
-    /// test runner does).
+    /// Shows only when the host app declares the Photos usage text (the simulator's test runner
+    /// does).
     @MainActor static var imageItems: [LinkMenuItem] {
         WebViewPool.canSaveToPhotos ? [.saveImage, .copyImage] : [.copyImage]
     }
@@ -567,7 +554,7 @@ enum M4Pages {
         "document.querySelector('\(selector)').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 0"
     }
 
-    /// The same, on an element of the page's first (same-origin) iframe.
+    /// In the page's first (same-origin) iframe.
     static func pressInFrame(_ selector: String) -> String {
         """
         document.querySelector('iframe').contentDocument.querySelector('\(selector)')

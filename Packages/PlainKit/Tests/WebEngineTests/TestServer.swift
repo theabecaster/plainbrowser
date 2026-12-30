@@ -2,9 +2,8 @@
 import Foundation
 import Network
 
-/// A tiny HTTP/1.1 server on 127.0.0.1 for engine tests: one response per connection, no bodies
-/// read. Real HTTP (not a `WKURLSchemeHandler`) so auth challenges, downloads and
-/// `Content-Disposition` go through the same WebKit paths as on the web.
+/// One response per connection, no bodies read. Real HTTP (not a `WKURLSchemeHandler`), so auth
+/// challenges, downloads and `Content-Disposition` go through the same WebKit paths as on the web.
 final class TestServer: @unchecked Sendable {
     struct Request: Sendable {
         let method: String
@@ -42,8 +41,8 @@ final class TestServer: @unchecked Sendable {
 
     var requests: [Request] { lock.withLock { _requests } }
     private var _tlsHellos = 0
-    /// Connections that opened with a TLS handshake instead of HTTP: an HTTPS try at this
-    /// plain-HTTP address. Each is closed at once.
+    /// A TLS handshake instead of HTTP is an HTTPS try at this plain-HTTP address. Each is closed
+    /// at once.
     var tlsHellos: Int { lock.withLock { _tlsHellos } }
 
     private(set) var port: UInt16 = 0
@@ -122,12 +121,12 @@ final class TestServer: @unchecked Sendable {
         let request = Request(method: parts.first ?? "GET", path: parts.count > 1 ? parts[1] : "/", headers: headers)
         lock.withLock { _requests.append(request) }
         let response = route(request)
-        // `X-Never-Answers`: the request stays open with nothing sent, so its page never begins.
+        // The request stays open with nothing sent, so its page never begins.
         if response.headers["X-Never-Answers"] != nil { return lock.withLock { unanswered.append(connection) } }
         var text = "HTTP/1.1 \(response.status) \(response.reason)\r\n"
         var allHeaders = response.headers
-        // `X-Omit-Length`: omit Content-Length so URLSession sees unknown length (-1).
-        // `X-Declared-Length`: a length the body never reaches (a connection that closes short).
+        // `X-Omit-Length`: URLSession sees an unknown length (-1). `X-Declared-Length`: a length
+        // the body never reaches (a connection that closes short).
         if allHeaders.removeValue(forKey: "X-Omit-Length") == nil {
             allHeaders["Content-Length"] = allHeaders.removeValue(forKey: "X-Declared-Length") ?? String(response.body.count)
         }

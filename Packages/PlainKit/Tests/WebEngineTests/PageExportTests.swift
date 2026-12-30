@@ -8,8 +8,6 @@ import UIKit
 import WebKit
 @testable import WebEngine
 
-/// Print and Save as PDF: a paginated PDF with the page's print styles, lazy pictures loaded
-/// first, file names Files accepts, and what a long page costs on the main thread.
 @Suite(.serialized) @MainActor
 struct PageExportTests {
     nonisolated static let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
@@ -45,8 +43,8 @@ struct PageExportTests {
         let start = ContinuousClock.now
         await PageExport.loadLazyImages(in: webView)
         let waited = ContinuousClock.now - start
-        // The picture came in, or the export waited its whole cap for it (a loaded machine can
-        // take longer than the cap; the export then goes without it, as designed).
+        // A loaded machine can take longer than the export's cap for pictures; it then goes
+        // without.
         if try await harness.evaluate("document.getElementById('lazy').complete", in: tab) as? Bool != true {
             #expect(waited >= FixedChoices.exportImageWait, "returned after \(waited), before the picture or the cap")
         }
@@ -77,8 +75,7 @@ struct PageExportTests {
         #expect(renderer.numberOfPages >= 2)
     }
 
-    /// The cost of Save as PDF on a long page, held on the main thread. Exported once by default
-    /// (the page count is checked every run); three times for the medians with PLAIN_SLOW_TESTS=1.
+    /// Exported once by default; three times for the medians with PLAIN_SLOW_TESTS=1.
     @Test func longPageCost() async throws {
         let harness = try await Harness(route: Self.route)
         defer { harness.cleanUp() }
@@ -103,9 +100,8 @@ struct PageExportTests {
         #expect(pages > 20)
     }
 
-    /// Save as PDF on a very long page says so once, committed to the screen before the first
-    /// page's draw, the long hold on the main thread (the count before it is short); a short page
-    /// says nothing.
+    /// Drawing the pages holds the main thread, so the message must reach the screen before the
+    /// first page's draw.
     @Test func longPageCueComesBeforeTheLongHold() async throws {
         let harness = try await Harness(route: Self.route)
         defer { harness.cleanUp() }

@@ -2,8 +2,7 @@ import Foundation
 import MessagesCore
 import Nearby
 
-/// Every string of Add Friends (docs/research/add-friends-redesign.md §3.7). "Username" is the
-/// word the user sees; the code keeps `handle`.
+/// Every string of Add Friends. "Username" is the word the user sees; the code keeps `handle`.
 nonisolated enum AddFriendsWording {
     static let title = String(localized: "Add Friends")
     static let username = String(localized: "Username")
@@ -101,8 +100,8 @@ nonisolated enum AddFriendsWording {
         ShownName.given(name) ?? "@" + handle
     }
 
-    /// The line under that name: "@username" under a name, then where things stand ("@ben ·
-    /// Requested"); without a name the username is already the title, so only the state shows.
+    /// The line under that name: "@username", then where things stand ("@ben · Requested"). Without a
+    /// name the username is already the title, so only the state shows.
     static func line(_ name: String?, handle: String, state: String? = nil) -> String? {
         let named = ShownName.given(name) != nil
         switch (named, state) {

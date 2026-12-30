@@ -6,9 +6,8 @@ import Nearby
 import PerfSignposts
 import SwiftUI
 
-/// Add Friends (docs/research/add-friends-redesign.md §3): the username field, friend requests,
-/// People Nearby, the in-person ways and the people asked, on one paper sheet. Each part shows
-/// only when it has something; every action answers in its own row.
+/// Add Friends: the username field, friend requests, People Nearby, the in-person ways and the
+/// people asked, on one paper sheet. Each part shows only when it has something.
 struct AddFriendsView: View {
     @Bindable var coordinator: PassportCoordinator
     /// The sheet's first screen (Done closes it); pushed from the Passport it has Back.
@@ -42,8 +41,8 @@ struct AddFriendsView: View {
         .tint(Style.ink)
         .paperList()
         .modifier(AddFriendsTitle(onDone: onDone))
-        // Under Reduce Motion the rows take their places at once inside a crossfade, and nothing
-        // slides (docs/ui-motion.md §4.4).
+        // Under Reduce Motion the rows take their places at once inside a crossfade
+        // (docs/ui-motion.md).
         .animation(reduceMotion ? nil : Motion.content, value: model.search)
         .animation(reduceMotion ? nil : Motion.content, value: model.nearbyPeople.map(\.id))
         .animation(reduceMotion ? nil : Motion.content, value: model.requests.map(\.id))
@@ -282,9 +281,9 @@ struct AddFriendsView: View {
     @ViewBuilder private var nearbyPeopleRows: some View {
         ForEach(model.nearbyPeople) { person in
             let relation = model.relation(nearby: person)
-            // A stranger's name, picture and handle show here: Report… and Block on the row's
-            // ••• (App Review 1.2). A report sends what the row shows (their username and name)
-            // and their messages in the conversation with them, if there is one.
+            // Report… and Block must be reachable wherever a stranger's name and picture show (App
+            // Review 1.2). A report sends their username and name, and their messages in the conversation
+            // with them, if there is one.
             let friend = Friend(
                 id: person.accountID, handle: person.handle, name: person.name.isEmpty ? nil : person.name,
                 conversationID: relation.conversationID,
@@ -443,8 +442,8 @@ private struct AddFriendsTitle: ViewModifier {
 
 // MARK: - Rows
 
-/// A person: picture, name, a line under it, and one control. At the accessibility sizes the
-/// control goes under the name.
+/// A person: picture, name, a line under it, and one control, which goes under the name at the
+/// accessibility sizes.
 struct PersonRowLayout<Avatar: View, Control: View>: View {
     var name: String
     var subtitle: String?
@@ -478,13 +477,13 @@ struct PersonRowLayout<Avatar: View, Control: View>: View {
 }
 
 private extension View {
-    /// A row of one line whose content is a 44 pt target: 52 pt, as the app's other rows. The
-    /// list's own insets around the target made it 66.
+    /// A row of one line whose content is a 44 pt target: 52 pt, as the app's other rows. The list's
+    /// own insets around the target would make it 66.
     func oneLineRow() -> some View { listRowInsets(.vertical, Spacing.xs) }
 }
 
-/// A row's button: the filled pill for the step that starts something (Add, Accept), plain accent
-/// text for the ones that go somewhere (Message, Try Again).
+/// A row's button: the filled pill for a step that starts something (Add, Accept), plain accent
+/// text for one that goes somewhere (Message, Try Again).
 struct RowButton: View {
     enum Look { case filled, plain }
     var title: String
@@ -549,8 +548,7 @@ struct PersonRow: View {
                 safetyMenu
             }
         }
-        // The row's change in place (Add to Requested, Accept to Message): its button and line
-        // crossfade, quick, so the row never jumps (docs/ui-motion.md, Motion.quick).
+        // The button and line crossfade in place, so the row never jumps.
         .animation(Motion.orCrossfade(Motion.quick), value: stateKey)
     }
 
@@ -625,9 +623,9 @@ struct PersonRow: View {
     }
 }
 
-/// A request's link card: the picture at its shape (decoded off the main thread; the blurred
-/// stand-in until then), the title and the site. Not a link: a request's page opens after the
-/// accept, from the conversation.
+/// A request's link card: the picture (decoded off the main thread; the blurred stand-in until
+/// then), the title and the site. Not a link: the page opens after the accept, from the
+/// conversation.
 private struct RequestCardPreview: View {
     var card: MessageCard
     @State private var picture: UIImage?
@@ -677,7 +675,7 @@ private struct RequestCardPreview: View {
 }
 
 /// One friend request: who, their one message (two lines; a tap shows it whole, nothing is marked
-/// read), Accept or Join, and the visible ••• with Delete, Report and Block.
+/// read), Accept or Join, and the ••• with Delete, Report and Block.
 private struct RequestRow: View {
     var request: FriendRequest
     var model: AddFriendsModel
@@ -718,9 +716,8 @@ private struct RequestRow: View {
                 }
             }
             if let card = request.card, !isAccepted {
-                // A link's card: its words, then the card with its picture (owner, 2026-12-07).
-                // Between them, what shows between the name and the words: the room the buttons'
-                // height leaves under the name.
+                // A link's card: its words, then the card with its picture. The spacing matches the room the
+                // buttons' height leaves between the name and the words.
                 VStack(alignment: .leading, spacing: Spacing.l) {
                     if let text = request.text, !text.isEmpty {
                         Text(text).font(.subheadline).foregroundStyle(Style.inkSecondary)
@@ -742,8 +739,7 @@ private struct RequestRow: View {
                     .padding(.leading, 40 + Spacing.m)
                     .contentShape(.rect)
                     .onTapGesture { withAnimation(Motion.orCrossfade(Motion.content)) { isExpanded.toggle() } }
-                    // Accepted: the words go first, then the room closes, so the line is never
-                    // cut by the row's edge on its way out (design review, 2026-12-07).
+                    // Accepted: the words go first, then the room closes, so the row's edge never cuts the line.
                     .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: Motion.stepFadeOut))))
                     .accessibilityIdentifier("addFriends.requestPreview")
             }
@@ -753,8 +749,7 @@ private struct RequestRow: View {
                     .accessibilityIdentifier("addFriends.requestFailure")
             }
         }
-        // Accept in place: Message replaces the button and the message folds away, as one
-        // content change (docs/ui-motion.md, Motion.content).
+        // Accept in place: Message replaces the button and the message folds away as one change.
         .animation(Motion.orCrossfade(Motion.content), value: isAccepted)
         .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("addFriends.request")
@@ -822,8 +817,8 @@ private struct NearbyAskRow: View {
     }
 }
 
-/// "Looking…" while nobody is listed: the radio's pulse shows the search without words changing.
-/// Quiet (a while with nobody): what to try, in words only, and the pulse stops.
+/// "Looking…" while nobody is listed, with the radio's pulse. Quiet (a while with nobody): what to
+/// try, in words only, and the pulse stops.
 private struct LookingRow: View {
     var isQuiet: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

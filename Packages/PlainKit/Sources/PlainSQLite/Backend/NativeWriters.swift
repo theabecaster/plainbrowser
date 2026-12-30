@@ -3,7 +3,6 @@
 
 import Foundation
 
-/// `FixedChoices.databaseReaderCount`.
 let defaultReaderCount = 5
 
 /// A WAL file database: one writer, up to `readerCount` lazily opened READONLY readers.

@@ -5,9 +5,8 @@ import Observation
 import PerfSignposts
 import UIKit
 
-// Package tracking codes in a conversation (docs/research/tracking-codes.md §7.2, §7.3): a code's
-// tap tracks it in a new tab, the strip's glyph saves it with a name, and the long-press menu has
-// Track Package, Save Package… (Show Package once saved) and Copy Tracking Number.
+// Package tracking codes in a conversation: a code's tap tracks it in a new tab, the strip's glyph
+// saves it with a name, and the long-press menu has the same actions and Copy.
 
 extension ConversationViewController {
     /// Whether `key` is saved, and its name.
@@ -16,8 +15,7 @@ extension ConversationViewController {
         return (true, packages.package(forKey: key)?.name)
     }
 
-    /// Follows the saved packages: every strip on screen fills or empties with them (a save here,
-    /// in another chat, from a page or from another device).
+    /// Follows the saved packages: every strip on screen fills or empties with them.
     func observePackages() {
         guard let packages, !packagesObserved else { return }
         packagesObserved = true
@@ -71,8 +69,7 @@ extension ConversationViewController {
         let interval = Signposts.signposter.beginInterval(Signposts.packageSaveCard)
         let first = message.sender.name.split(separator: " ").first.map(String.init)
         let suggestion = PackagesWording.suggestion(carrier: code.carrier, from: message.isOwn ? nil : first)
-        // The window's width decides, not the pane's: the chat's pane may be
-        // compact inside a regular window (the Duo open).
+        // The window's width decides: the chat's pane may be compact inside a regular window.
         let docks = (view.window?.traitCollection ?? traitCollection).horizontalSizeClass == .regular
         let card = PackageNameCard(suggestion: suggestion, dockedIn: docks ? view : nil) { [weak self, weak packages] name in
             guard let packages else { return }
@@ -144,11 +141,10 @@ extension ConversationViewController {
         return items
     }
 
-    /// Rows measured before Apple's word on a weak code (`packageAgreementPending`): asked once,
-    /// off the main thread; the history is measured again only when an answer is new.
+    /// Asks Apple once, off the main thread, about weak codes the rows were measured without
+    /// (`packageAgreementPending`); the history is measured again only when an answer is new.
     func askPackageAgreements() {
         guard !packageAgreementsInFlight else { return }
-        // What the measures left waiting, not a walk of the rows.
         let asked = PackageAgreements.shared.takeWaiting()
         guard !asked.isEmpty else { return }
         packageAgreementsInFlight = true

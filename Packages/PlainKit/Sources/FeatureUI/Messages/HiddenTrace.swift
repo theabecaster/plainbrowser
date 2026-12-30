@@ -3,13 +3,11 @@ import BrowserCore
 import QuartzCore
 import UIKit
 
-/// A frame-by-frame record of a hidden message's cover opening or closing, for the motion
-/// measurements (docs/research/hidden-rework.md): the history's scroll offset, where the message
-/// acted on and the row under the eye showed on screen, and the cover's frame and opacity, as
-/// drawn (presentation layers), every frame for `length` seconds from the change. Debug builds
-/// only: with `-PlainHiddenTrace` in an isolated test run the table is the value of a hidden
-/// accessibility element (`plainHiddenTrace`) once it ends, which a UI test reads and attaches.
-/// Nothing is written on the phone.
+/// A frame-by-frame record of a hidden message's cover opening or closing, as drawn (presentation
+/// layers): the scroll offset, where the message and the row under the eye are on screen, and the
+/// cover's frame and opacity. Debug builds only: with `-PlainHiddenTrace` in an isolated test run
+/// the table is the value of a hidden accessibility element (`plainHiddenTrace`) once it ends, for a
+/// UI test to read.
 @MainActor
 final class HiddenTrace: NSObject {
     static let isOn = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainHiddenTrace")
@@ -64,8 +62,7 @@ final class HiddenTrace: NSObject {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        // Each line's time is when its frame shows (`targetTimestamp`), after the change was
-        // made, so it is never 0: 0 is the line before the change.
+        // When the frame shows, after the change: never 0, which is the line before the change.
         let time = link.targetTimestamp - start
         lines.append(sample(time: time, frame: link.targetTimestamp - link.timestamp))
         if time >= Self.length { finish() }

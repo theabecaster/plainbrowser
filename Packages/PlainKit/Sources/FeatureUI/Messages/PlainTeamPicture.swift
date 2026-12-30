@@ -5,10 +5,9 @@ import Messages
 import Observation
 import UIKit
 
-/// Plain Team's picture: the app icon the person chose (owner, 2026-12-16), never a photo the
-/// server sends. Every avatar asks it whether a person is Plain Team; it follows a change of icon
-/// at once (`AppIcons.didChange`), so the list, a chat and Info wear the new icon without a
-/// relaunch. The icon's preview is read and decoded off the main thread, once per icon.
+/// Plain Team's picture: the app icon the person chose, never a photo the server sends. It follows
+/// a change of icon at once (`AppIcons.didChange`). The icon's preview is read and decoded off the
+/// main thread, once per icon.
 @MainActor
 @Observable
 public final class PlainTeamPicture {
@@ -56,9 +55,9 @@ public final class PlainTeamPicture {
         Task { _ = await image(now) }
     }
 
-    /// Plain Team on `service`'s server: its account, and its picture where the extensions draw it
-    /// (a notification, through the trust snapshot), handed over now and after each change of
-    /// icon. Called when the service is made, before any screen or background wake uses it.
+    /// Sets Plain Team's account from `service`'s server and hands its picture to the extensions
+    /// (notifications, through the trust snapshot), now and after each change of icon. Called when the
+    /// service is made, before any screen or background wake uses it.
     public func start(with service: MessagesService) {
         guard let id = service.plainTeamAnchor.flatMap({ UUID(uuidString: $0.accountID) }) else { return }
         accountID = id
@@ -97,7 +96,7 @@ public final class PlainTeamPicture {
         isTeam(id) ? icon : nil
     }
 
-    /// The icon's picture once decoded, without waiting.
+    /// The icon's picture if decoded already.
     func cached(_ choice: AppIconChoice) -> UIImage? { images[choice] }
 
     /// The icon's picture, decoded off the main thread on its first use.

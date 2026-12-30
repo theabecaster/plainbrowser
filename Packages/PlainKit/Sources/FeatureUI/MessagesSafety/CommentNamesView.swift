@@ -4,9 +4,8 @@ import DesignSystem
 import Messages
 import SwiftUI
 
-/// Passport > Your Name in Comments (docs/research/comment-mentions-design.md §1.4a): the site,
-/// who wrote it and when, newest first; Remove My Name on a swipe and in the row's menu, as
-/// Unblock in Blocked; a tap opens the comment where it stands. No footer, no hint.
+/// Passport > Your Name in Comments: the site, who wrote it and when, newest first. Remove My Name
+/// is on a swipe and in the row's menu; a tap opens the comment where it stands.
 public struct CommentNamesView: View {
     let model: PassportNamesModel
     let onDone: () -> Void
@@ -24,8 +23,7 @@ public struct CommentNamesView: View {
             case .loading:
                 DelayedSpinner()
             case .unavailable:
-                // A server without the list (its 404 came while the list was open): an end, never
-                // a spinner (independent round 38, item 3).
+                // A server without the list (a 404 while the list was open): an end, never a spinner.
                 ReadFailedView(message: String(localized: "Couldn't load."), systemImage: "at") { await model.refresh() }
             case .failed:
                 ReadFailedView(message: String(localized: "Couldn't load."), systemImage: "at") { await model.load() }
@@ -55,8 +53,7 @@ public struct CommentNamesView: View {
                     .paperRows()
                 }
                 .paperListSpacing()
-                // The row leaves on the content spring; under Reduce Motion it goes inside a
-                // crossfade (below).
+                // Under Reduce Motion the row goes inside a crossfade (below).
                 .animation(reduceMotion ? nil : Motion.content, value: model.rows)
             }
         }
@@ -66,8 +63,7 @@ public struct CommentNamesView: View {
         .alert(SiteCommentsWording.couldNotRemoveName, isPresented: $model.removalFailed) {
             Button(String(localized: "OK"), role: .cancel) {}
         }
-        // Read anew each time it opens: a list kept from before (rows removed since) is never
-        // shown as all there is.
+        // Read anew each time it opens: a kept list may miss rows.
         .task { await model.refresh() }
         .accessibilityIdentifier("commentNames")
     }

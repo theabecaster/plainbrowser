@@ -67,8 +67,7 @@ final class FixtureTeamTransport: TeamChatTransport {
             inFlight.remove(id)
         }
         let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-        // The account's AI choice as the made-up Plain Team keeps it: an ask hears it, and a
-        // choice is kept (team-ai-consent).
+        // The account's AI choice: an ask hears it, and a choice is kept.
         if object?["t"] as? String == "team_consent", let state = object?["state"] as? String {
             if state == "ask" {
                 let choice = accountChoice
@@ -82,7 +81,7 @@ final class FixtureTeamTransport: TeamChatTransport {
         }
         if object?["t"] as? String == "team_q", let question = object?["id"] as? String {
             let device = asksDevice
-            // A question about history gets its own answer, so a second question's shot is honest.
+            // A question about history gets its own answer, so two questions do not show the same one.
             let aboutHistory = (object?["text"] as? String)?.localizedCaseInsensitiveContains("history") == true
             Task {
                 try? await Task.sleep(for: .milliseconds(1200))

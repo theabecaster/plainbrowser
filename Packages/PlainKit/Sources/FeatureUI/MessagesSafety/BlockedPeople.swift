@@ -4,9 +4,8 @@ import Messages
 import Observation
 import PerfSignposts
 
-/// The Blocked list (docs/messages-moderation.md §4.3: "lists them under Passport, Blocked, with
-/// Unblock"). Unblock answers in place: the row leaves at once and comes back if the server says
-/// no.
+/// The Blocked list (docs/messages-moderation.md §4.3). Unblock answers in place: the row leaves at
+/// once and comes back if the server says no.
 @Observable
 public final class BlockedPeopleModel {
     public enum Phase: Equatable { case loading, loaded, failed }
@@ -57,12 +56,12 @@ public final class BlockedPeopleModel {
     }
 }
 
-/// The Passport's privacy rows (placement §8, plan §5): Notifications, Read Receipts, Blocked.
+/// The Passport's privacy rows: Notifications, Read Receipts, Blocked.
 @Observable
 public final class MessagesPrivacyModel {
     public enum Notifications: Equatable {
-        /// iOS has not asked yet: "Not set up", with a button that asks (review M30). Plain also
-        /// asks by itself after the first send.
+        /// iOS has not asked yet: "Not set up", with a button that asks. Plain also asks by itself after
+        /// the first send.
         case notAsked
         case on
         /// Allowed, with alerts off.
@@ -73,9 +72,8 @@ public final class MessagesPrivacyModel {
     public private(set) var notifications: Notifications = .notAsked
     public private(set) var readReceipts = true
     public private(set) var isLoaded = false
-    /// Each row's own value has been read: Read Receipts and Notifications never wait for the
-    /// blocked list, a server call (their rows stayed blank while it was out, People Nearby
-    /// captures on the Duo, 2026-12-06).
+    /// Each row's own value has been read: Read Receipts and Notifications never wait for the blocked
+    /// list, a server call.
     public private(set) var readReceiptsLoaded = false
     public private(set) var notificationsLoaded = false
     public private(set) var readReceiptsFailed = false

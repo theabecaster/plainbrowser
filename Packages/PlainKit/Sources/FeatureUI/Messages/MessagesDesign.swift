@@ -3,12 +3,11 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// The conversation's measures, as plain numbers: the measurer reads them off the main thread.
-/// (`DesignSystem`'s `Spacing` and `Palette` belong to the main actor.) Values Plain decides
-/// are in `FixedChoices+MessagesUI.swift`.
+/// The conversation's measures, as plain numbers: the measurer reads them off the main thread, and
+/// `DesignSystem`'s `Spacing` and `Palette` belong to the main actor. Values Plain decides are in
+/// `FixedChoices+MessagesUI.swift`.
 nonisolated enum ChatMetrics {
     static let bubbleRadius = CGFloat(FixedChoices.messagesBubbleRadius)
-    /// Text inside a bubble: 12 pt at the sides, 8 pt above and below.
     static let bubbleInsets = UIEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
     /// The conversation's side margin (`Spacing.l`).
     static let margin: CGFloat = 16
@@ -36,8 +35,8 @@ nonisolated enum ChatMetrics {
     /// One, two or three emoji and nothing else show large, with no bubble.
     static func isEmojiOnly(_ text: String) -> Bool {
         guard !text.isEmpty else { return false }
-        // Fast reject: an all-ASCII string has no scalar with `isEmojiPresentation` or
-        // `value > 0x238C`, so most messages skip grapheme cluster segmentation completely.
+        // Fast reject: no ASCII scalar has `isEmojiPresentation` or `value > 0x238C`, so most messages
+        // skip grapheme segmentation.
         var allASCII = true
         for byte in text.utf8 where byte >= 0x80 {
             allASCII = false
@@ -86,8 +85,7 @@ enum MessagesDesign {
         id.flatMap(UUID.init(uuidString:)).map(avatarTint(for:))
     }
 
-    /// An avatar's initial: New York semibold, Plain's monogram (a site with no icon shows its
-    /// letter the same way), the same in Messages and the Passport.
+    /// An avatar's initial: New York semibold, as a site with no icon shows its letter.
     static func avatarInitialFont(side: CGFloat) -> UIFont {
         let base = UIFont.systemFont(ofSize: side * avatarInitialScale, weight: .semibold)
         return base.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 0) } ?? base
@@ -97,7 +95,7 @@ enum MessagesDesign {
     static let avatarInitialScale: CGFloat = 0.46
 
     /// A screen's title in its pinned header: New York at the headline size, as every sheet's
-    /// (`sheetTitle`). The list's "Messages" and a conversation's name wear the same.
+    /// (`sheetTitle`).
     static func titleFont() -> UIFont {
         let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .headline)
         return UIFont(descriptor: descriptor.withDesign(.serif) ?? descriptor, size: 0)

@@ -5,8 +5,8 @@ import MessagesCore
 import PerfSignposts
 import UIKit
 
-/// What Send hands over: the text trimmed, with the names picked in it moved by what the trim
-/// took (design §3.3, "Send is one snapshot"); and the field as it was, to put back.
+/// What Send hands over: the text trimmed, with the picked names moved by what the trim took; and
+/// the field as it was, to put back.
 struct ComposerMessage: Equatable {
     /// The field's text and names, untouched.
     var raw: String
@@ -37,13 +37,13 @@ struct ComposerMessage: Equatable {
 enum ComposerMentionKey { case up, down, pick, close }
 
 extension NSAttributedString.Key {
-    /// A picked name's token on its characters in the composer (design §3.3, "Model"): unique to
-    /// the pick, so two names side by side never merge into one run.
+    /// A picked name's token on its characters in the composer: unique to the pick, so two names side
+    /// by side never merge into one run.
     static let plainMention = NSAttributedString.Key("PlainMention")
 }
 
-// Group mentions in the composer (docs/research/group-mentions-design.md §3.2, §3.3): the shared
-// `MentionFieldController`, with the chat's binding (a name whose words change keeps its words).
+// Group mentions in the composer: the shared `MentionFieldController`, with the chat's binding (a
+// name whose words change keeps its words).
 extension ChatComposerView {
     /// The controller, made on first use: a group's limit, the chat's signposts and motion.
     func makeMentionField() -> MentionFieldController {

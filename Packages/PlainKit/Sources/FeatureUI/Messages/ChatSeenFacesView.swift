@@ -4,11 +4,9 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// A group's faces under a message (group-seen; docs/research/group-seen.md): the people who
-/// have read up to here, a small face each, "+N" past four. A tap, or a long press, lists them
-/// all by name in a menu on the faces themselves (docs/ui-reference.md, "Options live on the
-/// object"). VoiceOver hears every name with the message (`ChatMessageCell`), so the strip
-/// itself is not an element.
+/// A group's faces under a message: the people who have read up to here, "+N" past four. A tap or a
+/// long press lists them by name in a menu. VoiceOver hears the names with the message
+/// (`ChatMessageCell`), so the strip is not an element.
 final class ChatSeenFacesView: UIButton {
     private var faces: [(id: UUID, view: ChatAvatarView)] = []
     private let more = UILabel()
@@ -115,8 +113,7 @@ final class ChatSeenFacesView: UIButton {
 
     // MARK: The list
 
-    /// Everyone here, by name, with their face. Choosing one does nothing more: the list says
-    /// who, as Instagram's does.
+    /// Everyone here, by name, with their face. Choosing one does nothing.
     private func menuItems() -> [UIMenuElement] {
         people.map { person in
             UIAction(title: person.name, subtitle: person.handleLine, image: Self.menuFace(person, traits: traitCollection)) { _ in }
@@ -144,9 +141,8 @@ final class ChatSeenFacesView: UIButton {
     ) {
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
         Signposts.signposter.emitEvent(Signposts.messagesSeenList, "\(self.people.count)")
-        // The list gets the screen, never the keys over it (design round: on the Duo's outer
-        // screen a field took the keyboard back under the menu). Every window of the scene, now
-        // and once the menu has landed.
+        // The keyboard would cover the list, and a field can take it back under the menu: every window
+        // of the scene gives it up, now and once the menu has landed.
         let lower = { [weak self] in
             for window in self?.window?.windowScene?.windows ?? [] { window.endEditing(true) }
         }
@@ -154,8 +150,7 @@ final class ChatSeenFacesView: UIButton {
         animator?.addCompletion(lower)
     }
 
-    /// A small strip, a full-size target: the touch area grows to 44 pt around it (inside its
-    /// row; docs/ui-reference.md, "Tap targets are at least 44 pt").
+    /// The touch area grows to 44 pt around the strip, inside its row.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         let dx = min(0, (bounds.width - 44) / 2), dy = min(0, (bounds.height - 44) / 2)
         return bounds.insetBy(dx: dx, dy: dy).contains(point)

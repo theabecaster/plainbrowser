@@ -2,8 +2,8 @@ import BrowserCore
 import Foundation
 import MessagesCore
 
-/// Who the suggestions above a group's composer offer, and when (docs/research/group-mentions-
-/// design.md §3.1, §3.2). Pure: no views, so it is tested on macOS.
+/// Who the suggestions above a group's composer offer, and when. Pure: no views, so it is tested on
+/// macOS.
 nonisolated enum MentionSuggestions {
     /// The `@query` the caret sits right after: where the `@` is and what was typed after it.
     struct Query: Equatable {

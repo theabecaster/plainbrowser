@@ -4,10 +4,9 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// The notifications' second chance (docs/research/notification-permission.md): one quiet line
-/// over the composer, once per device, after a message the person sent has left while iOS has
-/// never asked. A bell, who it is about ("Know when Ana replies."), Turn On (iOS's question) and ×.
-/// In place, never a sheet or an alert; × is an answer and it does not come back.
+/// One quiet line over the composer that offers notifications ("Know when Ana replies."), once per
+/// device, after a sent message has left while iOS has never asked. × is an answer: it does not
+/// come back.
 final class ComposerNotificationsLine: UIView {
     var onTurnOn: () -> Void = {}
     var onClose: () -> Void = {}
@@ -56,8 +55,7 @@ final class ComposerNotificationsLine: UIView {
         close.accessibilityIdentifier = "chat.notifications.close"
         close.addAction(UIAction { [weak self] _ in self?.onClose() }, for: .primaryActionTriggered)
 
-        // Plain constraints, not a stack view: a wrapping label in a horizontal stack wrapped
-        // after two words with room to spare.
+        // Not a stack view: a wrapping label in a horizontal one wraps after two words with room to spare.
         for view in [symbol, label, turnOn, close] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
@@ -97,7 +95,6 @@ final class ComposerNotificationsLine: UIView {
         label.text = Self.line(name: name)
     }
 
-    /// "Know when Ana replies." in a one-to-one conversation; a group's says it of the group.
     static func line(name: String?) -> String {
         if let name, !name.isEmpty { return String(localized: "Know when \(name) replies.") }
         return String(localized: "Know when the group replies.")

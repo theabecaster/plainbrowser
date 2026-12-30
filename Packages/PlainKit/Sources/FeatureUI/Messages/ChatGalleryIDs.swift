@@ -1,14 +1,13 @@
 import Synchronization
 
-/// First-seen interning table mapping gallery item string identifiers to compact `Int` values
-/// (assigned from 1 upward) for diffable data source snapshots. Entries are never removed, so
-/// assigned ids stay stable for the table's lifetime.
+/// Maps gallery item ids to compact `Int` values for diffable data source snapshots. Entries are
+/// never removed, so an id is stable for the table's lifetime.
 nonisolated final class ChatGalleryIDs: Sendable {
     private let state = Mutex(State())
 
     init() {}
 
-    /// Returns the stable `Int` id for `string`, assigning the next id from 1 upward on first sight.
+    /// The id for `string`, assigned on first sight.
     func id(for string: String) -> Int {
         state.withLock { state in
             if let existing = state.byString[string] {
@@ -21,14 +20,13 @@ nonisolated final class ChatGalleryIDs: Sendable {
         }
     }
 
-    /// Returns the original `String` for an interned `id`, or `nil` if `id` has not been assigned.
     func string(for id: Int) -> String? {
         state.withLock { state in
             id > 0 && id <= state.strings.count ? state.strings[id - 1] : nil
         }
     }
 
-    /// Returns the assigned `Int` id for `string` without interning it, or `nil` if unseen.
+    /// The id for `string` if it has one; assigns nothing.
     func existingID(for string: String) -> Int? {
         state.withLock { $0.byString[string] }
     }

@@ -2,7 +2,6 @@
 import BrowserCore
 import DesignSystem
 import PerfSignposts
-import QuickLook
 import UIKit
 
 /// Hidden messages in a conversation (docs/state-rules.md, "Messages: hidden messages").
@@ -71,8 +70,8 @@ extension ConversationViewController {
         if !closing.isEmpty {
             if let viewer = presentedViewController as? MediaViewerController {
                 if !viewer.showsPicked { viewer.closeNow() }
-            } else if presentedViewController is QLPreviewController {
-                dismiss(animated: false)
+            } else {
+                closeQuickLook(of: closing)
             }
             host?.conversation(self, coveredAgain: closing)
             openedHidden.subtract(closing)
@@ -475,7 +474,7 @@ extension ConversationViewController {
                 // Another window keeps its own visit.
                 let scene = (note.object as? UIScene).map(ObjectIdentifier.init)
                 MainActor.assumeIsolated {
-                    guard let self, let scene, let mine = self.view.window?.windowScene, ObjectIdentifier(mine) == scene else { return }
+                    guard let self, let scene, let mine = self.shownWindow?.windowScene, ObjectIdentifier(mine) == scene else { return }
                     act(self)
                 }
             }
@@ -494,8 +493,10 @@ extension ConversationViewController {
     /// Hides the conversation from the app switcher's picture while something hidden shows, or may show
     /// without asking.
     func raiseSwitcherCover() {
-        guard FixedChoices.messagesHiddenCoverInSwitcher, switcherCover == nil, isShowing,
-              hiddenVisit.mayShow || hiddenVisit.showsAny || (hidesMedia && viewsPicked), let window = view.window else { return }
+        guard FixedChoices.messagesHiddenCoverInSwitcher, switcherCover == nil, isShowing || isUnderSheet,
+              hiddenVisit.mayShow || hiddenVisit.showsAny || (hidesMedia && viewsPicked)
+                // A file sent on this visit may be open.
+                || (isUnderSheet && !hiddenVisit.sentHere.isEmpty), let window = shownWindow else { return }
         // Over the whole window, above anything presented.
         let cover = UIView(frame: window.bounds)
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]

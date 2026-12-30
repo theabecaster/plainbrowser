@@ -775,6 +775,7 @@
       ],
       "classes": [
         "ChatGalleryUITests",
+        "ChatFileOpenTests",
         "ChatGalleryCaptureTests",
         "PlainTests",
         "NewDeviceJoinTests",

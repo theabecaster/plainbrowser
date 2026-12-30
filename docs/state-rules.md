@@ -895,7 +895,8 @@ visit), `DeviceOwner` (the one Face ID / Touch ID / passcode ask, shared with th
   photo, a video, a file or a link card. It is **covered** until it is shown in this visit.
 - A **visit** is one stay of one chat screen: it ends when that screen leaves (Back, another chat,
   Messages or the pane closing), its window goes to the background (the device locking too), or at
-  Hide Again.
+  Hide Again. Something full screen over the chat (Quick Look, the camera) is not leaving: the visit
+  goes on under it, though the chat, out of sight, reads nothing.
 - While anything hidden shows the chat is **open**; once nothing hidden shows it is **covered** again
   and the next show asks. A hidden message that arrives during a visit comes covered; a tap shows it
   without asking while the chat is open.

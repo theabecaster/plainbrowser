@@ -59,6 +59,20 @@ import Testing
         await pair.stop()
     }
 
+    /// The refusal came first: the unsend lands while the message waits for its next try.
+    @Test func anUnsendBeforeTheNextTryStopsIt() async throws {
+        let p = try await twoPhones()
+        await p.server.refuse(Self.bundles, times: 1, status: 429, code: "rate_limited", retryAfter: 600)
+        let id = await p.ana.send("oops", in: p.chat)
+        try await eventually("waiting") { await rows("SELECT count(*) FROM outbox WHERE attempts = 1", p.ana) == 1 }
+        try await p.ana.engine.unsend(messageID: id, conversationID: p.chat)
+        #expect(await p.ana.texts(in: p.chat) == ["hello"])
+        #expect(await rows("SELECT count(*) FROM outbox", p.ana) == 0)
+        _ = await p.ana.send("after", in: p.chat)
+        try await eventually("Ben has the next one") { await p.ben.texts(in: p.chat) == ["hello", "after"] }
+        await stop(p)
+    }
+
     /// Held for an accept, it would go when the accept comes.
     @Test func anUnsentMessageIsNotHeldForAnAccept() async throws {
         let pair = try await Pair.make(requests: true)
@@ -82,8 +96,8 @@ import Testing
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-send-race-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
         let secrets = InMemorySecretStore()
-        let ana = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: Self.fastSleep)
-        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: Self.fastSleep)
+        let ana = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory)
+        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
         for (d, name) in [(ana, "ana"), (ben, "ben")] {
             try await d.signUp(name: name, handle: name)
             await d.engine.setActive(true)
@@ -100,7 +114,7 @@ import Testing
         await ana.probe.stop()
         #expect(await rows("SELECT count(*) FROM outbox", ana) == 1)
 
-        let back = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: Self.fastSleep)
+        let back = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory)
         try await eventually("Ana is back") { await back.probe.account.isReady }
         #expect(await back.texts(in: chat) == ["hi", "<unsent>"])
         await server.refuse(Self.bundles, times: 1, status: 409, code: "prekey_stale")
@@ -123,6 +137,8 @@ import Testing
         let id = try await deletedBeforeTheAnswer(p, kind)
         await p.server.releaseAnswers(Self.bundles)
         try await eventually("gone with its chat") { await p.ana.probe.conversations.contains { $0.id == p.chat } == false }
+        // Its key is here before its self copy: a handoff record cannot bring it back.
+        #expect(await rows("SELECT count(*) FROM replay WHERE hex(client_id) = '\(id.replacing("-", with: "").uppercased())'", p.ana) == 1)
         await p.server.flushHeldSelfCopies()
         try await eventually("nothing on its way") { await rows("SELECT count(*) FROM outbox", p.ana) == 0 }
         for table in ["message", "attachment", "countdown"] { #expect(await rows("SELECT count(*) FROM \(table)", p.ana) == 0, "\(table)") }
@@ -136,12 +152,16 @@ import Testing
     @Test func aMessageAfterTheDeleteStays() async throws {
         let p = try await twoPhones()
         _ = try await deletedBeforeTheAnswer(p, .text)
-        _ = await p.ana.send("newer", in: p.chat)
+        let newer = await p.ana.send("newer", in: p.chat)
+        try await p.ana.engine.store?.write { db in
+            try db.execute(sql: "INSERT INTO hidden_mark (conversation, message) VALUES (?, ?)", arguments: [p.chat, newer])
+        }
         await p.server.releaseAnswers(Self.bundles)
         try await eventually("Ben has both") { await p.ben.texts(in: p.chat) == ["hello", "late", "newer"] }
         try await eventually("only the newer one is here") { await p.ana.texts(in: p.chat) == ["newer"] }
         try await eventually("sent") { await p.ana.item("newer", in: p.chat)?.delivery ?? .sending >= .sent }
         #expect(await p.ana.probe.conversations.contains { $0.id == p.chat })
+        #expect(await rows("SELECT count(*) FROM hidden_mark", p.ana) == 1)
         await stop(p)
     }
 
@@ -169,11 +189,32 @@ import Testing
         await stop(p)
     }
 
+    /// The unsend waits for its next try when the delete comes.
+    @Test func aDeleteDoesNotStopAnUnsendOnItsWay() async throws {
+        let p = try await twoPhones()
+        let id = await p.ana.send("late", in: p.chat)
+        try await eventually("sent") { await p.ana.item("late", in: p.chat)?.delivery ?? .sending >= .sent }
+        try await eventually("on the others") {
+            let ben = await p.ben.texts(in: p.chat), other = await p.other.texts(in: p.chat)
+            return ben == ["hello", "late"] && other == ben
+        }
+        try await eventually("nothing on its way") { await rows("SELECT count(*) FROM outbox", p.ana) == 0 }
+        await p.server.refuse(Self.bundles, times: 1, status: 429, code: "rate_limited", retryAfter: 600)
+        try await p.ana.engine.unsend(messageID: id, conversationID: p.chat)
+        try await eventually("waiting") { await rows("SELECT count(*) FROM outbox WHERE kind = 2 AND attempts = 1", p.ana) == 1 }
+        try await p.other.engine.deleteConversation(conversationID: p.chat)
+        try await eventually("the delete is here") { await rows("SELECT count(*) FROM message", p.ana) == 0 }
+        #expect(await p.ben.texts(in: p.chat) == ["hello", "late"])
+        try await p.ana.engine.store?.write { db in try db.execute(sql: "UPDATE outbox SET next_attempt_at = 0") }
+        await p.ana.engine.wakeOutbox()
+        try await eventually("unsent on Ben's") { await p.ben.texts(in: p.chat) == ["hello", "<unsent>"] }
+        await stop(p)
+    }
+
     // MARK: Helpers
 
     static let bundles = "/v1/bundles"
     static let history = "/v1/history"
-    static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
 
     private func rows(_ sql: String, _ d: TestDevice) async -> Int {
         let store = await d.engine.store
@@ -244,7 +285,7 @@ import Testing
     private func twoPhones() async throws -> TwoPhones {
         let server = FakeServer()
         func phone(_ secrets: InMemorySecretStore = InMemorySecretStore()) async -> TestDevice {
-            await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, sleep: Self.fastSleep)
+            await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets)
         }
         let ana = await phone(), ben = await phone()
         for (d, name) in [(ana, "ana"), (ben, "ben")] {

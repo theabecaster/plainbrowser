@@ -677,7 +677,7 @@ extension MessagesEngine {
                 guard s.live, s.token == token else { return .stop }
                 if case .noLocalToken = error { return .stop }
                 if error.isUnknownOutcome { return .retry(after: nil) }
-                if Self.untakenCodes.contains(error.code ?? ""), await isUnsent(item) { return .unsent }
+                if Self.untakenCodes.contains(error.code ?? ""), await isUnsentElseReady(item) { return .unsent }
                 let wire = error.wire
                 switch error.code ?? "" {
                 case "membership_stale":
@@ -773,9 +773,15 @@ extension MessagesEngine {
         "membership_stale", "devices_changed", "prekey_stale", "not_found", "request_pending", "rate_limited", "clock_ahead",
     ]
 
-    private func isUnsent(_ item: OutboxItem) async -> Bool {
+    /// Whether the refused message was unsent. One that was not is ready again, without its bundle:
+    /// an unsend from now on finds a message that never left, and removes it at once.
+    private func isUnsentElseReady(_ item: OutboxItem) async -> Bool {
         guard item.kind == .message, let store else { return false }
-        return (try? await store.read { db in try Self.isUnsent(item, in: db) }) ?? false
+        return await store.attempt("messages.refused") { db -> Bool in
+            if try Self.isUnsent(item, in: db) { return true }
+            try db.execute(sql: "UPDATE outbox SET state = 1, bundle = NULL WHERE state = 2 AND \(OutboxItem.row)", arguments: item.rowArguments())
+            return false
+        } ?? false
     }
 
     private nonisolated static func isUnsent(_ item: OutboxItem, in db: Database) throws -> Bool {
@@ -792,6 +798,14 @@ extension MessagesEngine {
         guard let message = item.messageID, try isUnsent(item, in: db) else { return }
         try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
         guard try db.int("SELECT 1 FROM message WHERE id = ? AND seq IS NULL", [message]) != nil else { return }
+        try keepReplayKey(of: item, in: db)
+        try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [message])
+        try relist(item.conversationRow, in: db)
+    }
+
+    /// A message row that goes before its self copy came leaves its key, so a handoff record cannot
+    /// bring it back (storage R4).
+    private nonisolated static func keepReplayKey(of item: OutboxItem, in db: Database) throws {
         try db.execute(
             sql: """
                 INSERT OR IGNORE INTO replay (sender_account, sender_device, client_id, sent_at)
@@ -799,8 +813,6 @@ extension MessagesEngine {
                 """,
             arguments: [item.clientID.bytes, Int64(item.createdAt)]
         )
-        try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [message])
-        try relist(item.conversationRow, in: db)
     }
 
     enum StoredBundle: Sendable { case stored, gone, changed, unsent, failed }
@@ -959,8 +971,7 @@ extension MessagesEngine {
                     if let through = try db.int("SELECT cleared_seq FROM conversation WHERE id = ?", [item.conversationRow]), Int64(seq) <= through {
                         clearedThrough = UInt64(through)
                     }
-                    // Unsent while it was on its way: the unsend follows it now, under no message
-                    // when that one goes with its deleted chat below.
+                    // Unsent while it was on its way: the unsend follows it now.
                     if try db.int("SELECT 1 FROM message WHERE id = ? AND state = ?", [message, StoredMessageState.unsent.rawValue]) != nil {
                         var content = OutboxContent(
                             body: BodyEncoder.unsend(target: item.clientID, targetSeq: seq), envelopeClass: EnvelopeClass.control.rawValue,
@@ -970,7 +981,7 @@ extension MessagesEngine {
                         content.countdownChange = item.content.countdownStart.map { .init(key: $0.key, unsend: true) }
                         try Self.enqueue(
                             content, kind: .unsend, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: item.conversationRow,
-                            messageID: clearedThrough == nil ? message : nil, nowMs: now, in: db
+                            messageID: message, nowMs: now, in: db
                         )
                     }
                 }
@@ -1003,9 +1014,8 @@ extension MessagesEngine {
                     )
                 }
                 guard let clearedThrough else { return (removedLinkClient, [], false) }
+                try Self.keepReplayKey(of: item, in: db)
                 let cleared = try Self.applyClear(item.conversationRow, server: item.conversation, through: clearedThrough, late: true, in: db)
-                    // Not one still on its way: it is newer than the delete and stays.
-                    .filter { $0.seq != nil }
                 try Self.noteForget(cleared, keys: keys, in: db)
                 let state = try db.int("SELECT state FROM conversation WHERE id = ?", [item.conversationRow])
                 return (removedLinkClient, cleared, state == StoredConversationState.deleted.rawValue)

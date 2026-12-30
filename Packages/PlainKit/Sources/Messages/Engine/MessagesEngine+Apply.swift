@@ -1479,7 +1479,8 @@ extension MessagesEngine {
         let applied = UInt64(max(0, row["cleared_seq"] as Int64))
         guard applied < through || (fresh && applied == through) else { return [] }
         // The deleted words leave this device's log uploads and the server's copy too.
-        let forget = try forgetTargets(id, server: server, through: through, in: db)
+        // Late, one still on its way is newer than the delete and stays.
+        let forget = try forgetTargets(id, server: server, through: through, in: db).filter { !late || $0.seq != nil }
         // The deleted messages' Hide marks go with them.
         for target in forget {
             try db.execute(
@@ -1494,6 +1495,14 @@ extension MessagesEngine {
         // one given after the delete stands. Not again for a late message: a member may have given
         // them anew since, under their old `seq`.
         if !late { try forgetGroupWords(id, server: server, through: through, keys: nil, in: db) }
+        // An unsend on its way still reaches the others: it does not go with its message's row.
+        try db.execute(
+            sql: """
+                UPDATE outbox SET message_id = NULL WHERE kind = 2
+                  AND message_id IN (SELECT id FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?)
+                """,
+            arguments: [id, Int64(through)]
+        )
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
         try relist(id, in: db)
         try clearKeyNotices(id, through: Int64(through), in: db)

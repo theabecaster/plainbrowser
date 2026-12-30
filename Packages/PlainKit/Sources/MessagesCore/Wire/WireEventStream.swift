@@ -134,10 +134,10 @@ extension Wire {
         }
     }
 
-    /// An incremental `text/event-stream` parser (wire §6; the WHATWG event stream format): feed it
-    /// bytes in any chunks, get the complete events out. Lines end with LF or CRLF; `event:`,
-    /// `data:` and `id:` fields build an event, a blank line dispatches it, other fields are
-    /// ignored, and a comment is ignored except the `: hb` heartbeat.
+    /// An incremental `text/event-stream` parser (wire §6; the WHATWG event stream format): feed it bytes in
+    /// any chunks, get the complete events out. Lines end with LF or CRLF; `event:`, `data:` and `id:` fields
+    /// build an event, a blank line dispatches it, and everything else is ignored except the `: hb`
+    /// heartbeat comment.
     public struct EventStreamParser: Sendable {
         private var line: [UInt8] = []
         private var name: String?
@@ -148,8 +148,8 @@ extension Wire {
 
         public init() {}
 
-        /// No line and no event's data is longer than this (the largest row is under 64 KiB). A
-        /// stream that passes it is not ours: the parser stops, and the client reconnects.
+        /// No line and no event's data is longer than this (the largest row is under 64 KiB). Past it, the stream
+        /// is not ours: the parser stops, and the client reconnects.
         public static let maxBufferedBytes = 1 << 20
         /// True once the stream broke the limits. Nothing more is parsed.
         public private(set) var failed = false

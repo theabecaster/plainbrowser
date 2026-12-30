@@ -1,15 +1,14 @@
 import Foundation
 
-/// Pure transition planner for Messages' session, reset-proof vault, pending sign-outs, and
-/// account-deletion lifecycle (docs/messages-auth.md §7.8).
+/// Pure transition planner for Messages' session, reset-proof vault, pending sign-outs and account
+/// deletion (docs/messages-auth.md §7.8).
 ///
-/// One owner plans every lifecycle transition from a snapshot of durable facts (`State`) and an
-/// `Event` into ordered `PlannedStep`s, each carrying a `FailurePolicy` (`.abort` or
-/// `.continueAndOwe`). Unreadable facts are recorded separately from absent items so destructive
-/// transitions abort before mutating anything. Every local phase executes atomically under the
-/// engine's FIFO lifecycle gate, and destructive steps and network continuations carry and
-/// revalidate the session token, epoch, and vault generation they were planned for. No Keychain,
-/// file, network or clock call lives here.
+/// Plans every lifecycle transition from a snapshot of durable facts (`State`) and an `Event` into ordered
+/// `PlannedStep`s, each with a `FailurePolicy` (`.abort` or `.continueAndOwe`). Unreadable facts are kept
+/// apart from absent items, so destructive transitions abort before mutating anything. Every local phase
+/// runs atomically under the engine's FIFO lifecycle gate; destructive steps and network continuations
+/// carry, and check again, the session token, epoch and vault generation they were planned for. No
+/// Keychain, file, network or clock call lives here.
 public enum AccountLifecycle {
     /// A durable fact whose read failed when building `State` (never treated as absent).
     public enum Fact: Hashable, Sendable, CaseIterable {
@@ -25,11 +24,11 @@ public enum AccountLifecycle {
 
     /// Scope of an outstanding Delete Account Keychain cleanup.
     public enum DeletionScope: String, Codable, Equatable, Sendable {
-        /// Recorded by Delete Account before any later session was adopted: clears device items,
-        /// the check credential, the whole reset-proof vault, and the account's keys.
+        /// Recorded by Delete Account while no later session exists: clears device items, the check
+        /// credential, the whole reset-proof vault, and the account's keys.
         case wholeVault
-        /// A later session has been adopted since Delete Account was recorded: clears only the
-        /// deleted account's keys and that account's own reset-proof vault entries.
+        /// A later session was adopted after Delete Account was recorded: clears only the deleted account's
+        /// keys and its own reset-proof vault entries.
         case accountOnly
     }
 
@@ -43,9 +42,8 @@ public enum AccountLifecycle {
         case accountDeleted = "account_deleted"
     }
 
-    /// One outstanding Delete Account cleanup record, tracking local file erasure and Keychain
-    /// secret deletion independently so the record is removed only when both are complete
-    /// (design §7, §13 [r30, r31]).
+    /// One outstanding Delete Account cleanup. Local file erasure and Keychain deletion are tracked apart;
+    /// the record goes only when both are complete.
     public struct PendingDelete: Codable, Equatable, Sendable {
         public var scope: DeletionScope
         public var localErased: Bool
@@ -64,10 +62,9 @@ public enum AccountLifecycle {
         public var isComplete: Bool { localErased && secretsDeleted }
     }
 
-    /// Presence of local session, store, and profile-photo files in Messages' folder
-    /// (`session.json`, `messages.sqlite` and sidecars, `Attachments`, `profile-photo.jpg`),
-    /// captured alongside `State` so `owed` recomputes `localErased` from verified absence
-    /// without performing I/O (design §13 [r30, r31], A5).
+    /// Which local session, store and profile-photo files are in Messages' folder (`session.json`,
+    /// `messages.sqlite` and sidecars, `Attachments`, `profile-photo.jpg`), captured beside `State` so
+    /// `owed` decides `localErased` from verified absence without I/O.
     public struct LocalFiles: Equatable, Sendable {
         /// True when `session.json` exists on disk (or in memory when there is no folder).
         public var sessionFilePresent: Bool
@@ -77,11 +74,9 @@ public enum AccountLifecycle {
         public var storeFilesPresent: Bool
         /// True when `profile-photo.jpg` exists on disk (A5).
         public var profilePhotoPresent: Bool
-        /// True when checking `messages.sqlite`, `-wal`, `-shm`, or `Attachments` failed rather
-        /// than confirming presence or absence (round 12, A5).
+        /// Checking `messages.sqlite`, `-wal`, `-shm` or `Attachments` failed: neither present nor absent.
         public var storeFilesUnreadable: Bool
-        /// True when checking `profile-photo.jpg` failed rather than confirming presence or
-        /// absence (round 12, A5).
+        /// Checking `profile-photo.jpg` failed: neither present nor absent.
         public var profilePhotoUnreadable: Bool
 
         public init(
@@ -106,9 +101,9 @@ public enum AccountLifecycle {
         public var anyPresentOrUnreadable: Bool { anyPresent || anyUnreadable }
     }
 
-    /// What `.revalidateErase` and `.erase` expect to find before mutating. If the session epoch,
-    /// account, session file's token id, or `.session` Keychain item changed meanwhile,
-    /// revalidation aborts without destroying the newer session.
+    /// What `.revalidateErase` and `.erase` expect to find before mutating. If the session epoch, account,
+    /// session file's token id or `.session` Keychain item changed meanwhile, revalidation aborts without
+    /// destroying the newer session.
     public struct EraseExpectation: Equatable, Sendable {
         public var account: ID16?
         public var sessionItemTokenID: ID16?
@@ -133,8 +128,8 @@ public enum AccountLifecycle {
         case unreadableState
     }
 
-    /// Thrown by a destructive step when revalidation at the point of mutation sees that the
-    /// session epoch, token, or vault generation changed since planning.
+    /// Thrown by a destructive step that sees, at the point of mutation, that the session epoch, token or
+    /// vault generation changed since planning.
     public enum StaleError: Error, Equatable, Sendable {
         case sessionChanged
         case vaultGenerationChanged
@@ -149,8 +144,8 @@ public enum AccountLifecycle {
             public var tokenID: ID16?
             /// True when the session ended on the server (`StoredSession.invalid`).
             public var invalid: Bool
-            /// True when `session.json` names the token currently in Keychain `.session`
-            /// (inventory row T9: only then does the file say who is signed in here).
+            /// `session.json` names the token now in Keychain `.session`: only then does the file say who is
+            /// signed in here.
             public var fileNamesSessionItem: Bool
 
             public init(
@@ -172,19 +167,19 @@ public enum AccountLifecycle {
         public var sessionItemTokenID: ID16?
         /// The check credential's token id (Keychain `.endedSession`), or nil when absent (or unreadable).
         public var checkTokenID: ID16?
-        /// Vault entries by token id (`ResetProofVault.Entry`), reduced from `ResetProofVault`'s names.
+        /// Vault entries by token id, reduced from `ResetProofVault`'s names.
         public var vault: [ID16: ResetProofVault.Entry]
         /// Pending sign-out token ids listed in `signouts.json`, in order.
         public var pendingList: [ID16]
         /// Pending sign-out token ids present as `.signOutToken(id)` Keychain items.
         public var pendingItems: Set<ID16>
-        /// Token ids the server last said are live (HTTP 200 on `/v1/account/status`), or live
-        /// signed-out tokens whose pending sign-out could not be persisted yet.
+        /// Token ids the server last said are live (HTTP 200 on `/v1/account/status`), or live signed-out
+        /// tokens whose pending sign-out could not be persisted yet.
         public var liveTokens: Set<ID16>
         /// Accounts whose Delete Account cleanup did not finish yet, with scope and completion bits.
         public var pendingDeletes: [ID16: PendingDelete]
-        /// True when a non-delete folder erase (account switch, Sign Out, or local erase) was
-        /// started and has not yet verified removal of local files (C6/A5).
+        /// A non-delete folder erase (account switch, Sign Out, or local erase) was started and has not yet
+        /// verified that the local files are gone.
         public var pendingFolderErase: Bool
         /// Local session/store files present in Messages' folder when this snapshot was read.
         public var localFiles: LocalFiles
@@ -234,20 +229,20 @@ public enum AccountLifecycle {
         case accountDeleted
         /// HTTP 401 `session_invalid` with no reason and no proof (e.g. expired row).
         case expired
-        /// HTTP 401 `session_invalid` carrying a vault verdict (`proof`, `cannotSay`, or `no`)
-        /// and the server's end reason when known (`device_removed`, `device_replaced`).
+        /// HTTP 401 `session_invalid`, with a vault verdict (`proof`, `cannotSay` or `no`) and the server's end
+        /// reason when known (`device_removed`, `device_replaced`).
         case ended(ResetProofVault.Word, reason: EndReason? = nil)
     }
 
-    /// Raw server reply to `GET /v1/account/status` before resolving against local check state
-    /// inside the lifecycle gate.
+    /// The raw server reply to `GET /v1/account/status`, before the lifecycle gate resolves it against the
+    /// local check state.
     public enum StatusReply: Equatable, Sendable {
         case live
         case sessionInvalid(accountDeleted: Bool, bareNo: Bool, word: ResetProofVault.Word, reason: EndReason? = nil)
     }
 
-    /// Vault generation and session epoch captured when starting `.askStatus`, revalidated
-    /// atomically under the gate when each network reply returns.
+    /// The vault generation and session epoch when `.askStatus` started, checked again atomically under the
+    /// gate when each network reply returns.
     public struct StatusContext: Equatable, Sendable {
         public let generation: Int
         public let epoch: Int
@@ -258,8 +253,8 @@ public enum AccountLifecycle {
         }
     }
 
-    /// Server-side sign-out ticket captured atomically under the gate before releasing it for
-    /// network I/O.
+    /// A server-side sign-out ticket, captured atomically under the gate before releasing it for network
+    /// I/O.
     public struct SignOutTicket: Equatable, Sendable {
         public let id: ID16
         public let generation: Int
@@ -278,8 +273,7 @@ public enum AccountLifecycle {
         case deleteAccount(account: ID16, askedGeneration: Int)
         /// Local erase without keeping a pending sign-out (replaces `eraseLocalNow(false)`).
         case endLocal
-        /// Live session ended by a server `session_invalid` (replaces `handleSessionError`'s
-        /// ended-session sequence).
+        /// A server `session_invalid` ended the live session.
         case sessionEnded(tokenID: ID16, word: ResetProofVault.Word, sessionSaved: Bool)
         case startFresh
         case start
@@ -292,33 +286,33 @@ public enum AccountLifecycle {
     public enum Step: Equatable, Sendable {
         /// Abort the transition before anything destructive runs (e.g. a required fact was unreadable).
         case fail(FailureReason)
-        /// Sweep non-vault token places into the vault (`ending: true` includes a live `.session`).
+        /// Sweep token places outside the vault into it (`ending: true` includes a live `.session`).
         case sweep(ending: Bool)
         /// Verify the vault holds `tokenID` before destroying a place that holds it.
         case ensureHeld(ID16)
-        /// Delete an ended or signed-out session's leftover `.session` item (revalidating epoch
-        /// and token; checks `ensureHeld` when `requireHeld` is true, and verifies the check
-        /// credential matches `tokenID` when `requireCheck` is true).
+        /// Delete an ended or signed-out session's leftover `.session` item, after checking the epoch and
+        /// token again. `requireHeld` checks `ensureHeld`; `requireCheck` verifies that the check credential
+        /// matches `tokenID`.
         case deleteInvalidSession(ID16, expectedEpoch: Int, requireHeld: Bool, requireCheck: Bool = false)
-        /// Turn every pending deletion into `.accountOnly` before a newer session is written,
-        /// preserving both completion bits (`localErased`, `secretsDeleted`).
+        /// Turn every pending deletion into `.accountOnly` before a newer session is written, keeping both
+        /// completion bits (`localErased`, `secretsDeleted`).
         case scopePendingDeletes
-        /// Durably record `account` as a pending deletion with `scope` and initial `localErased`
-        /// bit. Revalidates `expectedEpoch` and current account when `expectedEpoch` is non-nil.
+        /// Durably record `account` as a pending deletion with `scope` and an initial `localErased` bit. Checks
+        /// the current account and `expectedEpoch` again when `expectedEpoch` is non-nil.
         case recordPendingDelete(
             account: ID16,
             scope: DeletionScope = .wholeVault,
             localErased: Bool = false,
             expectedEpoch: Int?
         )
-        /// Persist `localErased = true` on `account`'s pending delete after verifying local files
-        /// are absent, removing the record when `secretsDeleted` is also true.
+        /// Persist `localErased = true` on `account`'s pending delete after verifying the local files are
+        /// absent; removes the record when `secretsDeleted` is also true.
         case confirmLocalErased(account: ID16)
-        /// Revalidate that `account` has no remaining joined-key deletion note (and that the notes
-        /// are readable) immediately before writing a new session.
+        /// Check again that `account` has no joined-key deletion note left (and that the notes are readable)
+        /// immediately before writing a new session.
         case checkJoinedKeyNotes(account: ID16)
-        /// Revoke the scan-joined key and drop its join checkpoint for an invalid session whose
-        /// active check token answered `device_removed` or `device_replaced` (design §7 hole 2).
+        /// Revoke the scan-joined key and drop its join checkpoint for an invalid session whose active check
+        /// token answered `device_removed` or `device_replaced`.
         case revokeJoinedKey(account: ID16, expectedTokenID: ID16)
         /// Write the new session token (`.session`) and session file for `account` / `tokenID`.
         case writeSession(account: ID16, tokenID: ID16, expectedEpoch: Int)
@@ -338,19 +332,18 @@ public enum AccountLifecycle {
         case askStatus([ID16])
         /// Record the server's verdict for `tokenID` in `ResetProofVault` if `vaultGeneration` matches.
         case recordAnswer(ID16, ResetProofVault.Word, expectedGeneration: Int)
-        /// Run the single-owner pending sign-out call for a pending token (listed or held as `.signOutToken`).
+        /// Run the pending sign-out call for a pending token (listed or held as `.signOutToken`).
         case signOutOnServer(ID16)
         /// Delete `.signOutToken(id)`, clear leftovers, and remove `id` from `signouts.json`.
         case dropPending(ID16)
-        /// Revalidate that the session epoch, account, session file token, and `.session` Keychain
-        /// item still match `expected` before committing a transition (Sign Out's `.keepPending`).
+        /// Check that the session epoch, account, session file token and `.session` Keychain item still match
+        /// `expected` before committing a transition (Sign Out's `.keepPending`).
         case revalidateErase(expected: EraseExpectation)
-        /// Erase local Messages state, store, and device items if `expected` still matches.
-        /// When `checkSessionItem` is false, revalidation checks in-memory epoch, account, and
-        /// session file token without re-reading `.session` (already validated before commit).
-        /// When `pendingDeleteAccounts` is non-empty, marks `localErased = true` on those records
-        /// only after verifying `session.json`, `messages.sqlite`/sidecars, `Attachments`, and
-        /// `profile-photo.jpg` are absent (design §7, §13 [r30, r31], A5).
+        /// Erase local Messages state, store and device items if `expected` still matches. When
+        /// `checkSessionItem` is false, `.session` is not read again (checked before the commit). When
+        /// `pendingDeleteAccounts` is non-empty, marks `localErased = true` on those records only after
+        /// verifying that `session.json`, `messages.sqlite` and sidecars, `Attachments` and
+        /// `profile-photo.jpg` are absent.
         case erase(
             deleteAccountKey: Bool,
             expected: EraseExpectation,
@@ -359,8 +352,8 @@ public enum AccountLifecycle {
         )
         /// Delete Keychain items for a deleted account according to `scope`.
         case deleteEverything(account: ID16, scope: DeletionScope)
-        /// Read and validate Start Fresh tokens for `account` (throws `.offline` on unresolved
-        /// overflow or `.server(code: "keychain")` on an unreadable Keychain).
+        /// Read and validate Start Fresh tokens for `account` (throws `.offline` on unresolved overflow,
+        /// `.server(code: "keychain")` on an unreadable Keychain).
         case readStartFreshTokens(account: ID16)
 
         /// True for steps that perform network I/O outside the local lifecycle gate.
@@ -376,7 +369,7 @@ public enum AccountLifecycle {
     public enum FailurePolicy: Equatable, Sendable {
         /// Stop here; the transition fails and nothing destructive has run before this step.
         case abort
-        /// Log and go on; what was left undone is visible in durable `State`, so the next `.start` plans it again.
+        /// Log and go on; what was left undone shows in durable `State`, so the next `.start` plans it again.
         case continueAndOwe
     }
 
@@ -392,8 +385,8 @@ public enum AccountLifecycle {
 
     /// The outcome of a confirmed pending sign-out call on the server.
     public struct SignOutConfirmation: Equatable, Sendable {
-        /// What the server said of the token (`cannotSay` for a 204, the 401's word, or nil when
-        /// nothing should be recorded into the vault, e.g. missing item or vault emptied meanwhile).
+        /// What the server said of the token (`cannotSay` for a 204, or the 401's word). Nil when nothing should
+        /// be recorded into the vault (a missing item, or the vault emptied meanwhile).
         public var word: ResetProofVault.Word?
 
         public init(word: ResetProofVault.Word?) {
@@ -409,8 +402,8 @@ public enum AccountLifecycle {
         return ResetProofName.id(of: raw)
     }
 
-    /// Reduces `ResetProofVault`'s raw item names to one `Entry` per token id, using the vault's
-    /// own name-selection rule (`ResetProofVault.kept`).
+    /// One `Entry` per token id from `ResetProofVault`'s raw item names, by the vault's own rule
+    /// (`ResetProofVault.kept`).
     public static func vaultEntries(from names: [ResetProofName]) -> [ID16: ResetProofVault.Entry] {
         Dictionary(grouping: names, by: \.id).compactMapValues { group in
             ResetProofVault.kept(group).map { ResetProofVault.Entry($0.kind, $0.account) }
@@ -424,8 +417,8 @@ public enum AccountLifecycle {
         return id == session.tokenID
     }
 
-    /// Resolves a raw `GET /v1/account/status` reply into a `StatusWord` using the active-check
-    /// determination made atomically under the lifecycle gate.
+    /// Resolves a raw `GET /v1/account/status` reply into a `StatusWord`. `isActiveCheck` was determined
+    /// atomically under the lifecycle gate.
     public static func resolveStatusWord(from reply: StatusReply, isActiveCheck: Bool) -> StatusWord {
         switch reply {
         case .live:
@@ -441,8 +434,8 @@ public enum AccountLifecycle {
         }
     }
 
-    /// Splits `steps` into the leading purely local steps and the remaining steps starting at the
-    /// first network step (`.askStatus` or `.signOutOnServer`), if any.
+    /// Splits `steps` into the leading local ones and the rest, from the first network step (`.askStatus` or
+    /// `.signOutOnServer`) on.
     public static func splitAtNetwork(_ steps: [PlannedStep]) -> (local: [PlannedStep], rest: [PlannedStep]) {
         if let idx = steps.firstIndex(where: { $0.step.isNetwork }) {
             return (Array(steps[..<idx]), Array(steps[idx...]))
@@ -450,15 +443,15 @@ public enum AccountLifecycle {
         return (steps, [])
     }
 
-    /// Recomputes whether `account`'s local files are absent in Messages' folder instead of
-    /// trusting the persisted `localErased` bit alone (design §13 [r30, r31], C5).
+    /// Whether `account`'s local files are absent from Messages' folder, read from the files instead of
+    /// trusting the persisted `localErased` bit alone.
     public static func isLocallyErased(
         for account: ID16,
         record: PendingDelete,
         in state: State
     ) -> Bool {
-        // Account-only debt already recorded as locally erased (F1 after a different-account or
-        // same-account successor took over the folder) never re-claims the successor's files (C5).
+        // Account-only debt already recorded as locally erased never claims the files of a successor that
+        // took over the folder.
         if record.scope == .accountOnly, record.localErased {
             return true
         }
@@ -480,9 +473,9 @@ public enum AccountLifecycle {
         return true
     }
 
-    /// True when Messages' folder contains account-owned files (store files, `Attachments`, or
-    /// `profile-photo.jpg`) with positive evidence that `session.json` is absent (not merely
-    /// unread or undecodable) and no loaded session owning them (C4/A4, R4-C1/A1).
+    /// Whether Messages' folder holds account-owned files (store files, `Attachments` or
+    /// `profile-photo.jpg`) while `session.json` is confirmed absent (not merely unread or undecodable) and
+    /// no loaded session owns them.
     public static func hasOwnerlessLocalFiles(in state: State) -> Bool {
         guard state.session == nil,
               !state.unreadable.contains(.sessionFile),
@@ -493,10 +486,9 @@ public enum AccountLifecycle {
         return state.localFiles.anyPresent
     }
 
-    /// True when a pending deletion, an incomplete non-delete folder erase, or ownerless local
-    /// Messages files still owe verified local erasure in Messages' folder, or when `session.json`,
-    /// local file presence, or either marker could not be read (design §13 [r30, r31], C6/A5,
-    /// C4/A4, R4-C1/A1, round 12).
+    /// Whether Messages' folder still owes a verified erase: a pending deletion, an incomplete non-delete
+    /// folder erase, or ownerless local files. Also true when `session.json`, the local files or either
+    /// marker could not be read.
     public static func hasPendingFolderErase(in state: State) -> Bool {
         guard !state.unreadable.contains(.sessionFile),
               !state.unreadable.contains(.pendingDeletes),
@@ -550,9 +542,9 @@ public enum AccountLifecycle {
         }.sorted()
     }
 
-    /// The token id of an interrupted Sign Out whose local erase has not finished yet:
-    /// `session.json` is still present, and the token currently in Keychain `.session` is listed
-    /// in `pendingList` or held as a `.signOutToken` item in `pendingItems`.
+    /// The token id of an interrupted Sign Out whose local erase has not finished: `session.json` is still
+    /// present, and the token in Keychain `.session` is listed in `pendingList` or held as a `.signOutToken`
+    /// item in `pendingItems`.
     private static func interruptedSignOutTokenID(in state: State) -> ID16? {
         guard !state.unreadable.contains(.sessionFile),
               state.session != nil,
@@ -576,25 +568,23 @@ public enum AccountLifecycle {
     // MARK: Planning (pure)
 
     /// The clean-up a `.start` adds from durable `state` alone:
-    /// - finish an interrupted Sign Out's local erase (when a session file is present and its
-    ///   `.session` token is listed or held as a pending sign-out) before deleting `.session` or
-    ///   signing out that token on the server;
-    /// - sweep any unswept non-live token place into the vault;
+    /// - finish an interrupted Sign Out's local erase (a session file is present and its `.session` token is
+    ///   listed or held as a pending sign-out), before deleting `.session` or signing that token out on the
+    ///   server;
+    /// - sweep any non-live token place into the vault;
     /// - delete a leftover `.session` item once no valid session exists;
-    /// - finish an interrupted erase and `deleteEverything` after a Delete Account (respecting
-    ///   each pending deletion's persisted scope);
-    /// - release a check credential once a valid session exists (or when signed out);
+    /// - finish an interrupted erase and `deleteEverything` after a Delete Account, within each pending
+    ///   deletion's persisted scope;
+    /// - release a check credential once a valid session exists, or when signed out;
     /// - list orphan pending items (`.signOutToken` items not in `pendingList`);
     /// - keep pending any live vault token that is neither the current session nor listed pending;
     /// - forget other accounts' entries once a valid session of another account is written;
-    /// - sign out every pending token (listed, or independently readable as a `.signOutToken` item
-    ///   when the list is unreadable) through the single owner.
+    /// - sign out every pending token (listed, or readable as a `.signOutToken` item when the list is not).
     ///
-    /// Steps whose required facts are unreadable in `state.unreadable` are skipped (never treating
-    /// an unreadable item as absent) while independent steps still run. Independent cleanups use
-    /// `.continueAndOwe`; an interrupted Sign Out's erase sequence uses `.abort` so neither the
-    /// erase nor pending sign-out cleanup runs unless the token is held in the vault and local
-    /// erasure succeeds.
+    /// Steps whose facts are in `state.unreadable` are skipped, never treating an unreadable item as absent,
+    /// while independent steps still run with `.continueAndOwe`. An interrupted Sign Out's erase sequence
+    /// uses `.abort`: neither the erase nor the pending sign-out cleanup runs unless the token is held in the
+    /// vault and local erasure succeeds.
     public static func owed(_ state: State) -> [PlannedStep] {
         var steps: [PlannedStep] = []
         let u = state.unreadable
@@ -672,8 +662,8 @@ public enum AccountLifecycle {
                 let needsMatchingCheck = state.session?.invalid == true
                     && (state.session?.tokenID == nil || state.session?.tokenID == id)
                 if needsMatchingCheck {
-                    // Rebuild and verify the matching check credential before deleting `.session`
-                    // (design §7 F4, r1-12). Skip deletion while check or vault is unreadable.
+                    // Rebuild and verify the matching check credential before deleting `.session`. Never delete while
+                    // the check or the vault is unreadable.
                     if !u.contains(.check), !u.contains(.vault) {
                         if state.checkTokenID != id {
                             steps.append(PlannedStep(
@@ -744,8 +734,8 @@ public enum AccountLifecycle {
             steps.append(PlannedStep(.listOrphan(id), onFailure: .continueAndOwe))
         }
 
-        // Persist any live unlisted vault tokens before forgetting other accounts' vault entries,
-        // so an unkept live sign-out reaches `.signOutToken` before `.forget` removes its vault entry.
+        // Persist live unlisted vault tokens before forgetting other accounts' entries, so a live sign-out
+        // reaches `.signOutToken` before `.forget` removes its entry.
         let listedAfterOrphans = listed.union(orphans)
         let liveUnlisted: [ID16] = (u.contains(.sessionFile) || u.contains(.vault) || u.contains(.pendingList) || u.contains(.pendingItems) || u.contains(.sessionItem))
             ? []
@@ -789,9 +779,8 @@ public enum AccountLifecycle {
             guard !state.unreadable.contains(.sessionFile), !state.localFiles.anyUnreadable else {
                 return [PlannedStep(.fail(.unreadableState), onFailure: .abort)]
             }
-            // A different account's local data requires explicit confirmation (`.confirmSwitch`),
-            // unless that account is already a pending deletion or an incomplete folder erase
-            // awaiting clearance.
+            // A different account's local data needs explicit confirmation (`.confirmSwitch`), unless that
+            // account is already a pending deletion or an incomplete folder erase.
             let pendingFolderErase = !state.unreadable.contains(.pendingFolderErase) && state.pendingFolderErase
             let currentIsPendingDeleteErase: Bool = if !state.unreadable.contains(.pendingDeletes),
                 let current = state.session,
@@ -909,15 +898,13 @@ public enum AccountLifecycle {
                     PlannedStep(.deleteEverything(account: account, scope: .wholeVault), onFailure: .continueAndOwe),
                 ]
             }
-            // Another session took over (another account or a same-account re-sign-in) or this
-            // account already signed out while Delete Account was in flight: record account-only
-            // debt and delete only `account`'s secrets and vault entries without touching the
-            // current session (F1). An existing incomplete local erase (`localErased == false`)
-            // keeps its false bit (C1); when no prior incomplete record exists and a successor
-            // session is present (with the folder marker absent or unreadable), record
-            // `localErased = true` so uncertain marker state never manufactures fresh erase debt
-            // against the successor (C5, A3). If the marker really exists on disk, it tracks
-            // folder erasure independently once readable.
+            // Another session took over (another account, or the same one signed in again), or this account
+            // signed out, while Delete Account was in flight: record account-only debt and delete only
+            // `account`'s secrets and vault entries, without touching the current session. An incomplete
+            // earlier local erase (`localErased == false`) keeps its false bit. With none, and a successor
+            // session present (the folder marker absent or unreadable), record `localErased = true`, so an
+            // uncertain marker never makes new erase debt against the successor. A marker that does exist
+            // tracks the folder erasure by itself once readable.
             let alreadyIncomplete = state.pendingDeletes[account]?.localErased == false
             let successorOwnsFolder = state.session != nil
                 && (state.unreadable.contains(.pendingFolderErase) || !state.pendingFolderErase)
@@ -973,9 +960,9 @@ public enum AccountLifecycle {
             let liveUnlisted: Set<ID16> = (u.contains(.sessionFile) || u.contains(.vault) || u.contains(.pendingList) || u.contains(.pendingItems) || u.contains(.sessionItem))
                 ? []
                 : Set(liveUnlistedTokens(in: state, excluding: listed.union(orphans)))
-            // Tokens that `owed`'s `.signOutOnServer` will contact on the server (those with or
-            // receiving a `.signOutToken` item); a listed id with no item (T8) drops locally and
-            // still needs its status asked in the vault.
+            // The tokens `owed`'s `.signOutOnServer` will contact the server about (those with or receiving a
+            // `.signOutToken` item). A listed id with no item drops locally and still needs its status asked in
+            // the vault.
             var signingOutOnServer: Set<ID16> = if u.contains(.pendingList) {
                 u.contains(.pendingItems) ? [] : state.pendingItems
             } else if u.contains(.pendingItems) {
@@ -1190,8 +1177,8 @@ public enum AccountLifecycle {
         }
         let interruptedSignOut = interruptedSignOutTokenID(in: state)
         let listUnreadable = state.unreadable.contains(.pendingList)
-        // An unreadable pending list only blocks adoption when it could decide whether a leftover
-        // session on disk is an interrupted Sign Out that must be erased first.
+        // An unreadable pending list blocks adoption only when it could decide whether a leftover session
+        // on disk is an interrupted Sign Out that must be erased first.
         let pendingListDecidesErase = listUnreadable
             && interruptedSignOut == nil
             && state.session != nil
@@ -1211,9 +1198,9 @@ public enum AccountLifecycle {
             return !isLocallyErased(for: deleted, record: record, in: state)
         }
         let listed: Set<ID16> = listUnreadable ? [] : Set(state.pendingList)
-        // A confirmed switch from a live old session keeps its token pending (and saves its
-        // leftovers) before `.erase`, so a crash leaves either the old state or an interrupted
-        // Sign Out with leftovers on disk.
+        // A confirmed switch from a live old session keeps its token pending (and saves its leftovers)
+        // before `.erase`, so a crash leaves either the old state or an interrupted Sign Out with leftovers
+        // on disk.
         var keptOldID: ID16?
         if eraseOldAccount, pendingEraseAccounts.isEmpty, !state.pendingFolderErase,
            let s = state.session, !s.invalid,
@@ -1229,10 +1216,9 @@ public enum AccountLifecycle {
             }
         }
         var epoch = state.sessionEpoch
-        // Finish any owed pending-delete folder erase (design §13 [r30, r31]), an account switch's
-        // old-account erase, an incomplete non-delete folder erase (C6/A5), or a recognized
-        // interrupted Sign Out before `.writeSession`, so old local history and `session.json`
-        // never survive adoption.
+        // Finish any owed folder erase (a pending delete's, an account switch's, an incomplete non-delete
+        // one) or a recognized interrupted Sign Out before `.writeSession`, so old local history and
+        // `session.json` never survive adoption.
         if !pendingEraseAccounts.isEmpty {
             steps.append(PlannedStep(
                 .erase(
@@ -1262,8 +1248,8 @@ public enum AccountLifecycle {
                 onFailure: .continueAndOwe
             ))
         }
-        // Any live unlisted vault token (e.g. an earlier Sign Out whose `.keepPending` failed) is
-        // copied to `.signOutToken` before `.forget(except:)` deletes other accounts' vault entries.
+        // Copy any live unlisted vault token (an earlier Sign Out whose `.keepPending` failed) to
+        // `.signOutToken` before `.forget(except:)` deletes other accounts' vault entries.
         for id in liveUnlistedTokens(in: state, excluding: listed) where id != tokenID && id != keptOldID {
             if state.pendingItems.contains(id) {
                 if !listUnreadable {
@@ -1299,8 +1285,8 @@ public enum AccountLifecycle {
         }
     }
 
-    /// Synchronous variant of `execute`, for purely local plans and atomic actor turns that must
-    /// run with no suspension point.
+    /// Synchronous `execute`, for purely local plans and atomic actor turns that must run with no suspension
+    /// point.
     public static func executeSync(
         _ steps: [PlannedStep],
         perform: (Step) throws -> Void,
@@ -1320,8 +1306,8 @@ public enum AccountLifecycle {
         }
     }
 
-    /// Plans `event` from `state`, executes the leading purely local steps synchronously, and
-    /// returns the remaining steps starting at the first network step (if any).
+    /// Plans `event` from `state`, runs the leading local steps synchronously, and returns the steps from the
+    /// first network one on.
     public static func executeLocalPrefix(
         state: State,
         event: Event,
@@ -1334,9 +1320,8 @@ public enum AccountLifecycle {
         return rest
     }
 
-    /// Shared synchronous follow-up runner for `.answered`, invoked inside the executor's atomic
-    /// local turn after a status network reply returns. Returns true if a live unlisted token was
-    /// newly noted (so `.start` runs `.retryPending`).
+    /// Synchronous follow-up for `.answered`, run inside the executor's atomic local turn after a status reply
+    /// returns. True if a live unlisted token was newly noted (so `.start` runs `.retryPending`).
     @discardableResult
     public static func runAnsweredSync(
         id: ID16,
@@ -1365,8 +1350,8 @@ public enum AccountLifecycle {
         return listedLive
     }
 
-    /// Shared synchronous follow-up runner for `.signOutConfirmed`, invoked inside the executor's
-    /// atomic local turn after a pending sign-out call confirms on the server.
+    /// Synchronous follow-up for `.signOutConfirmed`, run inside the executor's atomic local turn after the
+    /// server confirms a pending sign-out.
     public static func runSignOutConfirmedSync(
         id: ID16,
         word: ResetProofVault.Word?,
@@ -1386,10 +1371,10 @@ public enum AccountLifecycle {
         }
     }
 
-    /// Runs `event` through `plan` and `execute` on `executor`, keeping every local phase atomic
-    /// under the executor's FIFO lifecycle gate and releasing the gate only around network I/O
-    /// (`.askStatus` -> `.answered` -> `.retryPending`, and `.signOutOnServer` -> `.signOutConfirmed`).
-    /// Both `MessagesEngine` and the property tests drive every lifecycle transition through this.
+    /// Runs `event` through `plan` and `execute` on `executor`, keeping every local phase atomic under the
+    /// executor's FIFO lifecycle gate and releasing the gate only around network I/O (`.askStatus` ->
+    /// `.answered` -> `.retryPending`, and `.signOutOnServer` -> `.signOutConfirmed`). `MessagesEngine` and
+    /// the property tests both drive every transition through this.
     public static func run(
         _ event: Event,
         on executor: some AccountLifecycleExecutor
@@ -1439,10 +1424,9 @@ public enum AccountLifecycle {
     }
 }
 
-/// Abstract effects driven by `AccountLifecycle.run`. Both `MessagesEngine` and the property test
-/// harness implement this protocol so both execute the exact same planner and executor logic, with
-/// every local phase running atomically under the executor's FIFO gate and network calls running
-/// outside the gate with generation/epoch revalidation on return.
+/// The effects `AccountLifecycle.run` drives. `MessagesEngine` and the property test harness both implement
+/// it, so both run the same planner and executor logic: local phases atomically under the executor's FIFO
+/// gate, network calls outside it with the generation and epoch checked again on return.
 public protocol AccountLifecycleExecutor: Sendable {
     func runLocalPrefix(for event: AccountLifecycle.Event) async throws -> [AccountLifecycle.PlannedStep]
     func runLocalSteps(_ steps: [AccountLifecycle.PlannedStep]) async throws

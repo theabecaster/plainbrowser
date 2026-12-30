@@ -1,8 +1,8 @@
 import Foundation
 
-// The one rule for a friend's pin (docs/research/messages-trust-serial.md §3). Pure: the engine
-// reads the pin and the account's record in a transaction, asks here, and writes what comes back in
-// the same transaction. The rows (L, R, P, S) are the design's.
+// The one rule for a friend's pin. Pure: the engine reads the pin and the account's record in a
+// transaction, asks here, and writes what comes back in the same transaction. The row names (L, R, P,
+// S) say which case decided, for the log and the tests.
 
 /// How the account's settings record marks a friend's key (protocol §9B `trust`).
 public enum TrustMark: String, Codable, Sendable, CaseIterable {
@@ -30,9 +30,9 @@ public struct TrustEntry: Equatable, Hashable, Codable, Sendable {
     func names(_ key: Bytes32) -> Bool { self.key == Base64URL.encode(key.raw) }
 }
 
-/// A choice for the account's record, and the entry it was made against (§4). Two phones choose at
-/// once, and an answer lost makes one choice go twice: the basis says whether what is there now is
-/// what the choice meant to replace.
+/// A choice for the account's record, and the entry it was made against. Two phones may choose at
+/// once, and a lost answer sends one choice twice: the basis says whether what is there now is what
+/// the choice meant to replace.
 public struct TrustChoice: Equatable, Codable, Sendable {
     public var key: String
     public var mark: TrustMark
@@ -244,8 +244,8 @@ public enum TrustRule {
             case .refused: break
             case .lists(let between):
                 outcome = t.offer(with(list, between), places: places, signed: context.signed)
-                // The pin moved back while they were fetched: asked again from where it is now. Else
-                // the server left a gap in its answer, and would again.
+                // The pin moved back while they were fetched: asked again from where it is now. Otherwise the
+                // server left a gap in its answer, and would again.
                 if case .refused(.missingVersions(let again)) = outcome, again < evidence.after { return needing(.lists(after: again), before, outcome) }
             }
         }
@@ -269,8 +269,8 @@ public enum TrustRule {
         }
     }
 
-    /// `t` holds a change that just came; the policy decides whether it waits ("hold only verified
-    /// friends", owner 2026-12-06).
+    /// `t` holds a change that just came; the policy (hold only verified friends) decides whether it
+    /// waits.
     private static func changed(_ t: ContactTrust, from before: ContactTrust, _ outcome: ListOutcome, _ context: TrustContext) throws -> TrustDecision {
         var t = t
         guard let candidate = t.candidate, !context.isOwn else { return TrustDecision("L17", t, outcome) }
@@ -407,8 +407,8 @@ public enum TrustRule {
         switch evidence.full {
         case .notAsked: return needing(.fullChain, pin, .unchanged)
         case .lists(let lists) where ContactTrust.verifiesFromFirst(lists, account: pin.accountID, signed: context.signed): full = lists
-        // Nothing to read it from. A checked friend's pin waits for the person, never taken on the
-        // server's word; anyone else's goes on, and is looked at with the next record.
+        // Nothing to read it from. A checked friend's pin waits for the person, never taken on the server's
+        // word; anyone else's goes on, and is looked at with the next record.
         case .refused, .lists: return entry.mark == .checked ? review("R8") : TrustDecision("R11", pin)
         }
         guard let here = full.firstIndex(where: { $0.listHash == pin.head.listHash }) else {
@@ -417,8 +417,8 @@ public enum TrustRule {
         if full[..<here].contains(where: { $0.list.accountKey == key }) {
             if isChecked { return repaired("R6") }
             if entry.mark == .checked { return held(at: key, Array(full[...here])) }
-            // Changed since the account last took their key, and nobody checked it: it goes on, and
-            // the conversations say so once one is on this phone.
+            // Changed since the account last took their key, and nobody checked it: it goes on, and the
+            // conversations say so once one is on this phone.
             guard try context.sharesActiveChat() else { return TrustDecision("R9n", pin) }
             var out = done("R9n", pin)
             out.notice = .init(isQuiet: true, isDevicesOnly: false)
@@ -515,8 +515,8 @@ public enum TrustRule {
 
     // MARK: Parts
 
-    /// A key a person accepted or checked elsewhere settles the change that waits here. Never a
-    /// change of devices alone, and never a key taken by itself.
+    /// A key a person accepted or checked elsewhere settles the change that waits here. Never a change of
+    /// devices alone, and never a key taken by itself.
     private static func settled(_ t: ContactTrust, by entry: TrustEntry?, row: String) -> TrustDecision? {
         guard let entry, entry.mark != .auto, t.canSettleByKey, let candidate = t.candidate, entry.names(candidate.head.list.accountKey)
         else { return nil }

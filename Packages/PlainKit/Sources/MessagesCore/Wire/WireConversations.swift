@@ -145,9 +145,9 @@ extension Wire {
         /// The bundle hash, base64url SHA-256; the server recomputes it (`hash_mismatch`).
         public let hash: B64
         public let envelopes: [BundleEnvelope]
-        /// Countdowns, tier B (docs/messages-api.md "Countdowns", chat-timer-plan §5.3): what the
-        /// server may know of a countdown this bundle starts or changes, outside the hash. Never
-        /// the words. Absent when the bundle carries none; a server without countdowns ignores it.
+        /// What the server may know of a countdown this bundle starts or changes (messages-api.md
+        /// "Countdowns"), outside the hash. Never the words. Absent when the bundle carries none; a server
+        /// without countdowns ignores it.
         public var countdown: CountdownStart?
         public var countdownChange: CountdownChange?
 
@@ -272,8 +272,7 @@ extension Wire {
 
         public let badge: UInt64
         public let conversations: [Entry]
-        /// Every read position of the account's conversations, unread or not (absent from a
-        /// server before 2026-12-05).
+        /// Every read position of the account's conversations, unread or not. Absent from an old server.
         public let reads: [Read]?
     }
 
@@ -299,8 +298,8 @@ extension Wire {
     /// `GET /v1/blocks` (wire §8).
     public struct BlocksResponse: Wire.Model {
         public let accounts: [ID16]
-        /// How many times the server's database was restored to an earlier point (operations
-        /// 7.4); nil from a server before it was sent.
+        /// How many times the server's database was restored to an earlier point (messages-operations.md
+        /// §7.4). Absent from an old server.
         public let restores: UInt64?
     }
 }

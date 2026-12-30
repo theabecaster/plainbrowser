@@ -4,8 +4,8 @@ import Foundation
 extension Wire {
     public struct PushPayload: Wire.Model {
         public struct Alert: Wire.Model {
-            /// `NEW_MESSAGE` on message pushes; the NSE writes the text. A request push (`r`)
-            /// carries a plain `body` instead, which a build without kind `r` shows as sent.
+            /// `NEW_MESSAGE` on message pushes; the NSE writes the text. A request push (`r`) carries a plain
+            /// `body` instead, which a build without kind `r` shows as sent.
             public let locKey: String?
             public let body: String?
 
@@ -37,8 +37,8 @@ extension Wire {
         /// The push kind `k`.
         public enum Kind: String, Wire.Model {
             case messages = "m", mentions = "p", clear = "c", unsend = "x"
-            /// A friend request (docs/decisions.md, "Friend-request notifications"): one quiet row
-            /// per request, naming who asks and never the request's message.
+            /// A friend request (docs/decisions.md, "Friend-request notifications"): one quiet row per request,
+            /// naming who asks and never the request's message.
             case request = "r"
         }
 

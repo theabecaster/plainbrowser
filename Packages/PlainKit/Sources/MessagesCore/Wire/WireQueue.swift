@@ -87,9 +87,8 @@ extension Wire {
         }
     }
 
-    /// A `request_accepted` row (wire §6, §8): the sender's outbox may release held items.
-    /// `proof`: the accepting device's signed statement (wire §8 "Accept proofs"); absent from a
-    /// build or a server from before proofs.
+    /// A `request_accepted` row (wire §6, §8): the sender's outbox may release held items. `proof`: the
+    /// accepting device's signed statement (wire §8 "Accept proofs"); absent from an old build or server.
     public struct RequestAcceptedRow: Wire.Model {
         public let q: UInt64
         public let at: UInt64
@@ -109,8 +108,8 @@ extension Wire {
         }
     }
 
-    /// `{"ap", "sig"}` (wire §8): an accept statement as it travels. A member that is there but
-    /// does not read as one is `unreadable`: never an accept, and never the same as no proof.
+    /// `{"ap", "sig"}` (wire §8): an accept statement as it travels. A member that is there but does not read
+    /// as one is `unreadable`: never an accept, and never the same as no proof.
     public enum AcceptProof: Wire.Model {
         case signed(SignedAccept)
         case unreadable
@@ -150,8 +149,7 @@ extension Wire {
         public init(_ signed: SignedAccept) { proof = .signed(signed) }
     }
 
-    /// Its answer when the server checked and stored the statement; a server from before proofs
-    /// answers 204 with no body.
+    /// The answer when the server checked and stored the statement; an old server answers 204 with no body.
     public struct AcceptResponse: Wire.Model {
         public let proof: Bool
     }

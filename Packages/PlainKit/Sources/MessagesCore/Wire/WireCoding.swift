@@ -1,16 +1,15 @@
 import Foundation
 
-/// The JSON models of the wire contract (docs/messages-api.md): every request, response, error
-/// body, queue row, stream event and push payload. Each type converts to the protocol types it
-/// carries (`SignedDeviceList`, `SignedCommit`, `SealedEnvelope`, ...) through accessors that can
-/// fail; decoding itself checks only the JSON rules of wire §3.
+/// The JSON models of the wire contract (docs/messages-api.md). Each type converts to the protocol types
+/// it carries (`SignedDeviceList`, `SignedCommit`, `SealedEnvelope`, ...) through accessors that can fail;
+/// decoding itself checks only the JSON rules of wire §3.
 public enum Wire {
     /// What every wire model conforms to.
     public typealias Model = Codable & Equatable & Sendable
 
-    /// Decodes under wire §3: the bytes must first pass `StrictJSON` (I-JSON: valid UTF-8, no lone
-    /// surrogates, no duplicate member names), and every number must be an integer in 0 to
-    /// 2^53 − 1, except `relevance-score`. Unknown members are ignored.
+    /// Decodes under wire §3: the bytes must first pass `StrictJSON` (valid UTF-8, no lone surrogates, no
+    /// duplicate member names), and every number must be an integer in 0 to 2^53 − 1, except
+    /// `relevance-score`. Unknown members are ignored.
     public static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         try StrictJSON.validate(data, allowRelevanceScore: true)
         return try JSONDecoder().decode(type, from: data)
@@ -27,8 +26,7 @@ public enum Wire {
 
 extension Wire {
     /// A member the spec always sends, `null` when it has no value (`retract_seq`, `bundle_seq`,
-    /// `generation`, `muted_until`, `list`; wire §4 to §7). It must be present when decoding and is
-    /// written as an explicit `null`, never dropped.
+    /// `generation`, `muted_until`, `list`; wire §4 to §7). It must be present when decoding.
     @propertyWrapper
     public struct Nullable<Value: Wire.Model>: Wire.Model {
         public var wrappedValue: Value?

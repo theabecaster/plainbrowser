@@ -3,22 +3,18 @@ import BrowserCore
 import WebKit
 
 /// Hears a page ask for the camera, microphone or location while iOS has that feature off for
-/// Plain, so the shell can say why in one line instead of the request failing silently.
+/// Plain, so the shell can say why.
 ///
-/// WebKit denies such a request before it reaches Plain's `WKUIDelegate` (the page gets
-/// `NotAllowedError` or `PERMISSION_DENIED`), so the only way to know a site asked is to see the
-/// call. The script wraps `getUserMedia`, `getCurrentPosition` and `watchPosition` and posts which
-/// features the call needed, then calls the original. It has to run in the page's own world to see
-/// the page's calls, so it is installed only while a feature is off (`watched(by:)`): with
-/// everything on, pages get nothing of Plain's.
-/// A page that posts on its own can only make Plain say once what is already true: the shell
-/// checks the feature itself and tells each site once (`SystemAccessNoticeMemory`).
+/// WebKit denies such a request before it reaches Plain's `WKUIDelegate`, so the only way to know a
+/// site asked is to wrap the calls. The script has to run in the page's own world to see them, so
+/// it is installed only while a feature is off. A page that posts on its own can only make Plain
+/// say once what is already true (`SystemAccessNoticeMemory`).
 enum AccessRequestWatch {
     static let handlerName = "plainAccess"
-    /// The first line of the script, to find it among a controller's scripts.
+    /// Finds the script among a controller's scripts.
     static let marker = "/* plain-access-watch */"
 
-    /// The features a page's request can need that are off now: camera, microphone, location.
+    /// The features a page's request can need that are off now.
     @MainActor
     static func watched(by monitor: SystemAccessMonitor) -> Set<SystemFeature> {
         Set([SystemFeature.camera, .microphone, .location].filter { monitor.access($0).isBlocked })
@@ -28,14 +24,12 @@ enum AccessRequestWatch {
         script.source.hasPrefix(marker)
     }
 
-    /// The script for every new document while something is off. It posts every feature the call
-    /// needs; the pool keeps those that are off (`pageAskedForSwitchedOff`).
+    /// Posts every feature the call needs; the pool keeps those that are off
+    /// (`pageAskedForSwitchedOff`).
     static let script = WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
 
-    /// Idempotent, so it can also run in the documents already open when a feature goes off
-    /// (`WebViewPool.systemAccessDidChange`): a function it already wrapped is left alone. The
-    /// handler is looked up at each call, so a wrapper outliving it (the feature back on) posts
-    /// nothing.
+    /// Idempotent, so it can also run in the documents already open when a feature goes off. The
+    /// handler is looked up at each call, so a wrapper outliving it posts nothing.
     static let source = """
         \(marker)
         (() => {
@@ -65,7 +59,6 @@ enum AccessRequestWatch {
         })();
         """
 
-    /// Receives the script's posts for one tab.
     final class Handler: NSObject, WKScriptMessageHandler {
         private weak var tab: Tab?
 

@@ -1,15 +1,13 @@
 import BrowserCore
 import Foundation
 
-/// Reads an embed's document for `EmbedDocumentCheck`: one GET of the address the embed itself
-/// loads, with nothing of the user's (an ephemeral session: no cookies, no cache, no credentials)
-/// and the Referer the embed gets from Plain's host page. Redirects stay on the platform's own
-/// site over https; the read stops at `embedDocumentMaxBytes` and ends within
-/// `embedDocumentTimeout` whatever the server does. Off the main thread; only when Post View
-/// opens a Facebook video or a Threads post.
+/// Reads an embed's document for `EmbedDocumentCheck`: one GET with nothing of the user's (an
+/// ephemeral session: no cookies, no cache, no credentials) and the Referer the embed gets from
+/// Plain's host page. Redirects stay on the platform's own site over https; size and time are
+/// bounded.
 nonisolated enum EmbedDocumentFetch {
-    /// Whether the document shows the post. A failed read (offline, a timeout, a redirect away,
-    /// a document too large) says yes: the embed's own signs decide then, as for other sites.
+    /// Whether the document shows the post. A failed read (offline, a timeout, a redirect away, a
+    /// document too large) says yes: the embed's own signs decide then.
     @concurrent
     static func showsPost(_ url: URL, platform: SocialLink.Platform) async -> Bool {
         guard EmbedDocumentCheck.mayFollow(url, on: platform) else { return true }
@@ -59,8 +57,8 @@ nonisolated enum EmbedDocumentFetch {
     }()
 }
 
-/// Reads an embed document in chunks up to `limit` bytes, following redirects only to the
-/// platform's own site over https (`EmbedDocumentCheck.mayFollow`).
+/// Reads in chunks up to `limit` bytes, following redirects only where
+/// `EmbedDocumentCheck.mayFollow` allows.
 private nonisolated final class BoundedDocumentReader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let platform: SocialLink.Platform
     private let limit: Int

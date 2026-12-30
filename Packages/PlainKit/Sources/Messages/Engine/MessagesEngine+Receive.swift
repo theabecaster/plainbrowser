@@ -1210,11 +1210,11 @@ extension MessagesEngine {
         return ((try? await store.read { db in try db.int("SELECT 1 FROM held_commit LIMIT 1") }) ?? nil) != nil
     }
 
-    private func hasHeldCommits(_ conversation: ID16) async -> Bool {
+    private func hasHeldCommits(_ conversation: ID16) async throws -> Bool {
         guard let store else { return false }
-        return ((try? await store.read { db in
+        return try await store.read { db in
             try db.int("SELECT 1 FROM held_commit WHERE conversation_server_id = ? LIMIT 1", [conversation.uuidString])
-        }) ?? nil) != nil
+        } != nil
     }
 
     /// A commit row that waits for its actor's key: kept at its place in the queue and
@@ -1270,10 +1270,10 @@ extension MessagesEngine {
             return nil
         }
         let conversation = row.conversationID
-        if var chain = await chain(of: conversation) {
+        if var chain = try await storedChain(of: conversation) {
             let floor = chain.lastRowSeq
             // Rows behind a commit that waits, wait with it, in order.
-            if await hasHeldCommits(conversation) {
+            if try await hasHeldCommits(conversation) {
                 try await holdCommit(row, commit, after: floor)
                 return nil
             }
@@ -1518,7 +1518,7 @@ extension MessagesEngine {
         }
 
         // Rule 3: `seq` strictly increases per conversation, whatever the outcome.
-        var chain = await chain(of: conversation)
+        var chain = try await storedChain(of: conversation)
         guard s.live else { return nil }
         if var c = chain {
             guard c.admit(rowSeq: row.seq) else {
@@ -1535,7 +1535,7 @@ extension MessagesEngine {
             return conversation
         }
 
-        if await hasHeldCommits(conversation) {
+        if try await hasHeldCommits(conversation) {
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return nil }
             // A commit of this conversation waits for its actor's key: whatever came after it waits
             // behind it at its own place, whatever version it names, and is checked once the commit
@@ -1926,8 +1926,8 @@ extension MessagesEngine {
             else { continue }
             // Its conversation is not readable now (not yet stored, or "Can't verify"): it stays.
             guard let chain = await chain(of: conversation) else { continue }
-            // Still behind a commit that waits: it stays.
-            if await hasHeldCommits(conversation) { continue }
+            // Still behind a commit that waits, or that cannot be read now: it stays.
+            guard (try? await hasHeldCommits(conversation)) == false else { continue }
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
             let p = EnvelopePlaintext(header: h, headerBytes: header, body: body, sig: sig, bucket: MessagesRules.paddingBuckets[0])
             let device = held.device, client = held.client

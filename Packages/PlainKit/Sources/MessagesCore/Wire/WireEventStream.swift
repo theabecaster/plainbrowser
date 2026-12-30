@@ -205,7 +205,8 @@ extension Wire {
                 data.removeAll(keepingCapacity: true)
                 hasData = false
             }
-            guard hasData else { return nil }
+            // A `row` with no data is still a row that did not arrive.
+            guard hasData else { return name == "row" ? .malformed("row") : nil }
             return Event(name: name ?? "message", data: Data(data))
         }
     }

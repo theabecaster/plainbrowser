@@ -451,10 +451,14 @@ extension MessagesEngine {
     }
 
     /// Cached, else rebuilt from the stored commits.
-    func chain(of conversation: ID16) async -> MembershipChain? {
+    func chain(of conversation: ID16) async -> MembershipChain? { try? await storedChain(of: conversation) }
+
+    /// Throws when the store could not be read: a queue row then waits, and is never judged as one
+    /// of a conversation this device does not hold.
+    func storedChain(of conversation: ID16) async throws -> MembershipChain? {
         if let c = chains[conversation] { return c }
         guard let store else { return nil }
-        let loaded = try? await store.read { db -> (rows: [(seq: UInt64, change: Data, received: Bool)], ingest: UInt64, state: Int64)? in
+        let loaded = try await store.read { db -> (rows: [(seq: UInt64, change: Data, received: Bool)], ingest: UInt64, state: Int64)? in
             guard let row = try Row.fetchOne(db, sql: "SELECT id, ingest_seq, state FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
             else { return nil }
             let rows = try Row.fetchAll(
@@ -463,7 +467,7 @@ extension MessagesEngine {
             ).map { (seq: UInt64($0["seq"] as Int64), change: $0["change"] as Data, received: ($0["received"] as Int64) == 1) }
             return (rows, UInt64(row["ingest_seq"] as Int64), row["state"])
         }
-        guard let loaded = loaded ?? nil, loaded.state != StoredConversationState.unverifiable.rawValue else { return nil }
+        guard let loaded, loaded.state != StoredConversationState.unverifiable.rawValue else { return nil }
         let commits = loaded.rows.compactMap { row -> (seq: UInt64, commit: SignedCommit, received: Bool)? in
             guard let (c, sig) = SignedBlob.decode(row.change), let commit = try? SignedCommit(c: c, sig: sig) else { return nil }
             return (row.seq, commit, row.received)

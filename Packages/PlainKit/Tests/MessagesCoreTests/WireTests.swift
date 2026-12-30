@@ -289,7 +289,8 @@ let wireFixtureNames: [String] = {
             """
         let events = p.feed(Data(text.utf8))
         #expect(events == [.unknown("future_thing"), .resync(head: 40), .replaced(generation: 9), .row(.unknown(kind: "envelope", q: 1)), .malformed("row"), .malformed("row"), .revoked, .unknown("message")])
-        // An event with no data is not dispatched, and a partial line waits for its end.
+        #expect(p.feed(Data("event: row\nid: 8\n\n".utf8)) == [.malformed("row")])
+        // Another event with no data is not dispatched, and a partial line waits for its end.
         let partial = p.feed(Data("event: row\ndata: {\"kind\":\"void\",\"q\":5,\"at\":1}".utf8))
         let rest = p.feed(Data("\n\n".utf8))
         #expect(partial.isEmpty && rest.count == 1)

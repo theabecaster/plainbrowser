@@ -6,6 +6,10 @@ import SQLite3
 import Synchronization
 import Testing
 
+extension MessagesEngine {
+    fileprivate func forgetChainForTest(_ conversation: ID16) { chains[conversation] = nil }
+}
+
 /// Rows that do not read, or that the store or the server refuses for good (messages-api.md §6
 /// "Rows that fail"): never passed over in silence, and never in the way of the rows behind them.
 @Suite(.serialized, .timeLimit(.minutes(2))) struct QueueRowFailureTests {
@@ -153,6 +157,25 @@ import Testing
         #expect(await pair.ben.texts(in: pair.conversation) == ["seed", "one", "two"])
         #expect(await pair.server.queuedEnvelopes("ben") == 0)
         await pair.ben.engine.setQueueBatchBeforeCommitForTest(nil)
+        await pair.stop()
+    }
+
+    /// A chain that cannot be read for a moment is not a chat this phone does not hold.
+    @Test(arguments: ["membership_change", "held_commit"])
+    func aReadThatFailsForNowKeepsTheRow(table: String) async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        let id = try #require(ID16(uuidString: pair.conversation))
+        try await send(["one"], pair)
+        let queued = await pair.server.queuedEnvelopes("ben")
+        let store = try #require(await pair.ben.engine.store)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE \(table) RENAME TO away") }
+        await pair.ben.engine.forgetChainForTest(id)
+        #expect(await pair.ben.engine.drainQueue() == false)
+        #expect(await pair.server.queuedEnvelopes("ben") == queued)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE away RENAME TO \(table)") }
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(await pair.ben.texts(in: pair.conversation) == ["seed", "one"])
         await pair.stop()
     }
 

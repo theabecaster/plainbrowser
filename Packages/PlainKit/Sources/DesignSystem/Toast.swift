@@ -4,7 +4,7 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// What a toast says: one short message, with at most one button (docs/ui-reference.md, "Toasts").
+/// What a toast says: one short message, with at most one button (docs/ui-reference.md, "The toast").
 public struct Toast {
     public enum Stay: Equatable {
         /// Gone by itself after this long.

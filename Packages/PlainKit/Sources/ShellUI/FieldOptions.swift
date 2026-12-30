@@ -3,7 +3,7 @@ import DesignSystem
 import UIKit
 
 /// The search field's trailing end (docs/state-rules.md, "The field's options"). It is the field's one right view for good, so a change moves
-/// in order: what leaves fades, what stays slides, what is new arrives (docs/ui-motion.md, "The field's options changing").
+/// in order: what leaves fades, what stays slides, what is new arrives (docs/decisions.md, "The search field's options").
 final class FieldOptions: UIView {
     /// From the trailing end inward.
     enum Option: Int, CaseIterable { case copy, clear, browse, mic }

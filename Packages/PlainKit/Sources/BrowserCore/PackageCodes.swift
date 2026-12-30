@@ -1,7 +1,7 @@
 import Foundation
 
 // Package tracking codes: patterns and checksums ported from the MIT-licensed
-// `jkeen/tracking_number_data` (notice in docs/decisions.md, "Tracking codes"). The messages
+// `jkeen/tracking_number_data` (notice in docs/decisions.md, "Package tracking codes"). The messages
 // measurer runs this off the main thread.
 
 /// A carrier, by Plain's id: `ups`, `usps`, `correosMX`, or `post(XX)` for another country's post

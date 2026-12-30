@@ -2,18 +2,14 @@ import Foundation
 import MessagesCore
 import PlainShared
 
-// The countdown card's record from the notification extension (countdown-card-closed, owner
-// 2026-12-15: a countdown that comes while Plain is closed shows its person, message and photo).
-// The server starts the card by push-to-start; the extension, which decrypts the message's own
-// push, writes the record the card draws, under the same rules as Plain's (`computeRecord`):
-// words, name and face only under Show Previews Always or When Unlocked, never for a hidden
-// message, Hide Media, or Never. It only adds a record no one has written: Plain's own record
-// always wins and replaces it at Plain's next pass. Under Never it takes the words and faces off
-// every record of the account instead. Measured facts: docs/research/notes.md, "A countdown card
-// while Plain is closed".
+// The countdown card's record from the notification extension, for a countdown that comes while Plain is
+// closed. The server starts the card by push-to-start; the extension, which decrypts the message's own push,
+// writes the record the card draws, under the same rules as Plain's (`computeRecord`): words, name and face
+// only under Show Previews Always or When Unlocked, never for a hidden message or Hide Media. It only adds a
+// record no one has written: Plain's own always wins. Under Never it takes the words and faces off every
+// record of the account instead.
 
 public enum CountdownNSERecord {
-    /// Show Previews as iOS has it for Plain.
     public struct Previews: Equatable, Sendable {
         public var always: Bool
         public var whenUnlocked: Bool
@@ -28,18 +24,17 @@ public enum CountdownNSERecord {
 
     }
 
-    /// What happened, for the caller (a running Plain is told to look again when anything changed).
+    /// What happened: a running Plain is told to look again when anything changed.
     public enum Outcome: Equatable, Sendable {
         case nothing
         case wrote
         case redacted
-        /// Records that were over, cancelled or replaced went (or a +5 moved an end).
+        /// Records that were over, cancelled or replaced went, or a +5 moved an end.
         case cleaned
     }
 
-    /// The record for a countdown this push carries, or nil when nothing may be written: no
-    /// account, not a new countdown, a hidden message or Hide Media (no `countdownWords`), Show
-    /// Previews Never, a sender the plan does not name, or a countdown already past its end.
+    /// Nil when nothing may be written: no account, not a new countdown, a hidden message or Hide Media (no
+    /// `countdownWords`), Show Previews Never, a sender the plan does not name, or a countdown past its end.
     static func content(
         plan: NotificationPlan, accountTag: String, previews: Previews, wallNowMs: UInt64, avatars: URL?
     ) -> CountdownRecordContent? {
@@ -49,7 +44,6 @@ public enum CountdownNSERecord {
               let sender = plan.sender, sender.accountID == senderID,
               let conversation = plan.conversation, let message = plan.messageID
         else { return nil }
-        // Past its end (a late push): nothing to draw.
         let endMs = senderTs &+ durationS &* 1_000
         guard wallNowMs < endMs &+ CountdownChoices.nseRecordEndMarginMs else { return nil }
         var record = CountdownRecordContent(
@@ -63,8 +57,7 @@ public enum CountdownNSERecord {
         record.overServerMs = CountdownRecordContent.overServerMs(endServerMs: endMs)
         record.senderID = senderID.uuidString.lowercased()
         record.fromExtension = true
-        // Only a picture already in the App Group (the trust snapshot's copy, named by its
-        // SHA-256): never fetched here; without one, the initial.
+        // Only a picture already in the App Group, named by its SHA-256; never fetched here.
         var photo: CountdownPhotoRef?
         if let name = sender.avatar, CountdownCardPhotos.isSafeName(name), let file = avatars?.appending(path: name),
            FileManager.default.fileExists(atPath: file.path) {
@@ -79,10 +72,9 @@ public enum CountdownNSERecord {
         return record
     }
 
-    /// Writes this push's countdown record, or under Never takes the words off every record of
-    /// the account. Every check that can change between the decision and the write (Show
-    /// Previews, the signed-in account) is made again with the record lock held, right before the
-    /// write. Only adds: a key that already has a record (Plain's, or another account's) is left.
+    /// Writes this push's countdown record, or under Never takes the words off every record of the account.
+    /// Show Previews and the signed-in account can change between the decision and the write, so both are
+    /// checked again with the record lock held. A key that already has a record, anyone's, is left.
     public static func apply(
         plan: NotificationPlan?,
         accountTag: String?,
@@ -102,7 +94,7 @@ public enum CountdownNSERecord {
         let push = cleaningPush(plan)
         let now = await previews()
         let record = plan.flatMap { content(plan: $0, accountTag: tag, previews: now, wallNowMs: wallNowMs, avatars: avatars) }
-        // Nothing to add, change or delete (a lock-free look): no hold at all.
+        // Nothing to add, change or delete: no lock at all.
         if record == nil, now.showsWords, push.extend == nil,
            let peek = store.peekRecords(),
            !peek.values.contains(where: {
@@ -111,14 +103,10 @@ public enum CountdownNSERecord {
            markedKeys().isDisjoint(with: peek.values.filter { $0.accountTag == tag }.map(\.key)) {
             return .nothing
         }
-        // One hold: the new countdown's record first (only adds: a record Plain wrote always
-        // wins), then the account's records that are over, cancelled or replaced go (privacy
-        // policy: deleted after the countdown ends, the next time Plain or the extension runs),
-        // and under Never every record of the account loses its words. What can change between
-        // the decision and the write is read again inside (synchronous reads only,
-        // SharedFileLock): the session, the plan (hidden, Hide Media, blocked, the chat) and the
-        // extension's cancel and replace marks. Show Previews, an async read, is read just before
-        // (`now`) and just after.
+        // One hold: the new record first, then the account's records that are over, cancelled or replaced go
+        // (the privacy policy promises it), and under Never every record loses its words. The session, the plan and
+        // the extension's marks are read again inside, synchronously (`SharedFileLock`). Show Previews, an async
+        // read, is read just before (`now`) and just after.
         let done: (written: [String: Int], changed: Bool)? = store.updateCheckedNow(
             wait: lockWait, gate: gate, precheck: { sameSession() }
         ) { rev, records in
@@ -128,8 +116,7 @@ public enum CountdownNSERecord {
                 rev += 1
                 var stamped = record
                 stamped.rev = rev
-                // The phone's clock offset Plain measured (a record of its, this account), so the
-                // card and the deletion place the server's times as Plain does; else none.
+                // The clock offset Plain measured, so the card and the deletion place the server's times as Plain does.
                 if let offset = records.values.first(where: { $0.accountTag == tag && $0.serverMinusWallMs != 0 })?.serverMinusWallMs {
                     stamped.serverMinusWallMs = offset
                 }
@@ -147,10 +134,9 @@ public enum CountdownNSERecord {
         }
         guard let done, done.changed else { return .nothing }
         guard !done.written.isEmpty else { return now.showsWords ? .cleaned : .redacted }
-        // Switched while it wrote. Never: every record of the account loses its words. Otherwise
-        // the mark follows the setting, on the records written here (the new one and its
-        // stand-ins) while each is unchanged (Plain may have written its own since). Past the
-        // deadline the gate is closed and this writes nothing: Plain's next pass, or the next
+        // Show Previews changed while it wrote. Never: every record of the account loses its words. Otherwise the
+        // mark follows the setting on the records written here, while each is unchanged (Plain may have written its
+        // own since). Past the deadline the gate is closed and this writes nothing: Plain's next pass, or the next
         // push, reads the setting again.
         let after = await previews()
         guard after != now else { return .wrote }
@@ -171,8 +157,7 @@ public enum CountdownNSERecord {
         return .wrote
     }
 
-    /// What `plan` says for the account's other countdowns: a new one (it replaces its sender's
-    /// own in the chat), a cancel, or a +5.
+    /// What `plan` says for the account's other countdowns: a new one replaces its sender's own in the chat.
     static func cleaningPush(_ plan: NotificationPlan?) -> CountdownRecordCleaning.Push {
         guard let plan, let conversation = plan.conversation?.uuidString else { return .init() }
         switch plan.countdown {
@@ -187,7 +172,7 @@ public enum CountdownNSERecord {
         }
     }
 
-    /// Takes the words, name and photo off every record of `tag` (Show Previews is Never).
+    /// Takes the words, name and photo off every record of `tag`.
     private static func redact(_ records: inout [String: CountdownRecordContent], rev: inout Int, tag: String) -> Bool {
         var any = false
         for (key, r) in records where r.accountTag == tag && r.words == .full {
@@ -201,7 +186,6 @@ public enum CountdownNSERecord {
     }
 }
 
-/// Whether the extension's record task has finished (read by the bounded wait).
 final class CountdownNSERecordDone: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false

@@ -1,28 +1,19 @@
 import Foundation
 import MessagesCore
 
-// Notification Service Extension countdown reminder removals (docs/research/chat-timer-plan.md
-// §13.3 "The extension's removals"). Remove-only: never adds or moves a notification request and
-// never touches delivered rows. All disk and lock I/O runs off the main thread. Zero output calls
-// (V5).
+// Remove-only: never adds or moves a notification request, and never touches delivered rows. All disk and
+// lock I/O runs off the main thread.
 
-/// Small port for removing pending local notification requests by identifier from the Notification
-/// Service Extension. Production wraps `UNUserNotificationCenter.current()`; tests inject a fake
-/// that records calls in order.
+/// Removes pending local notification requests; tests inject a fake.
 public protocol CountdownPendingReminderRemoving: Sendable {
     func removePending(identifiers: [String])
 }
 
-/// Extension-side pending reminder removal against Plain's App Group verification records, removal
-/// marks, and shared per-key effect lock (chat-timer-plan §13.3 "The extension's removals").
-/// A valid cancel (`.change` with `isCancel == true`, matching key, same sender, higher seq, before
-/// the stored end) marks and removes that countdown's reminder. A newer countdown (`.countdown`)
-/// marks and removes the reminder of every countdown its own sender still runs in that chat (a
-/// sender replaces their own, owner 2026-12-15; plan §14 L1). `+5` extensions match nothing and
-/// return early without reading any verification files.
+/// Removes pending countdown reminders from the extension. A valid cancel (same sender, higher `seq`, before
+/// the stored end) removes that countdown's reminder. A newer countdown removes those its own sender still
+/// runs in that chat. A `+5` removes nothing.
 public enum CountdownNSERemoval {
-    /// Whether a countdown push may remove a pending reminder: a cancel, or a newer countdown
-    /// (which replaces its sender's own); never a `+5`. The extension's caller asks this first.
+    /// Whether a countdown push may remove a pending reminder: a cancel or a newer countdown, never a `+5`.
     public static func mayRemoveReminders(_ countdown: CountdownPush) -> Bool {
         switch countdown {
         case .countdown: true
@@ -30,19 +21,14 @@ public enum CountdownNSERemoval {
         }
     }
 
-    /// Checks `plan` against the signed-in account's verification records. A cancel (`.change`
-    /// with `isCancel == true`) matches the record of its key; a newer countdown (`.countdown`)
-    /// matches every record of its sender in its chat with a lower `seq` (the replaced ones). On a
-    /// match (same account tag, conversation and sender, higher `seq`, and estimated server time
-    /// before `endServerMs`), writes the NSE removal mark first, removes the pending reminder
-    /// outside the lock, then acquires the shared effect lock (bounded by
-    /// `CountdownChoices.nseEffectLockDeadlineMs` and `deadline`) to remove it again — falling
-    /// back to a second lock-free removal if the lock times out or is unavailable. A `+5`
-    /// extension returns early without reading any files.
+    /// Checks `plan` against the signed-in account's verification records: same account tag, conversation and
+    /// sender, a higher `seq`, and estimated server time before `endServerMs`. On a match it writes the removal
+    /// mark first, removes the reminder outside the lock, then again under the shared effect lock (bounded by
+    /// `CountdownChoices.nseEffectLockDeadlineMs` and `deadline`), or without it when the lock is not had.
     ///
-    /// The time check is this phone's clock at the push, never the countdown's own `at`: the push
-    /// comes after its message was accepted, so "before the end now" implies "accepted before the
-    /// end", the fold's condition for a replace, and a reminder the fold keeps is never removed.
+    /// The time check is this phone's clock at the push, never the countdown's own `at`: the push comes after its
+    /// message was accepted, so "before the end now" implies "accepted before the end", the fold's condition for
+    /// a replace, and a reminder the fold keeps is never removed.
     public static func remove(
         for plan: NotificationPlan,
         accountTag: String?,
@@ -61,7 +47,6 @@ public enum CountdownNSERemoval {
 
         switch countdown {
         case .change(let targetKey, let sender, let seq, let isCancel):
-            // A `+5` extension (`isCancel == false`) removes nothing and reads no file.
             guard isCancel else { return }
             guard let record = await CountdownNSEFiles.offMain({
                 nseFiles.verification(accountTag: tag, key: targetKey)
@@ -84,7 +69,6 @@ public enum CountdownNSERemoval {
         }
     }
 
-    /// Marks, then removes `record`'s pending reminder outside the lock and again under it.
     private static func removeReminder(
         of record: CountdownVerificationRecord,
         accountTag tag: String,
@@ -94,22 +78,20 @@ public enum CountdownNSERemoval {
         deadline: ContinuousClock.Instant
     ) async {
         let key = record.key
-        // 1. Write the durable NSE removal mark first; if the mark write fails, still remove.
+        // The mark comes first; if it cannot be written, the reminder is still removed.
         await CountdownNSEFiles.offMain {
             do {
                 try nseFiles.writeMark(accountTag: tag, key: key)
             } catch {
-                // Best-effort mark write: proceed with pending removal even on disk error.
             }
         }
 
         let reminderID = CountdownEffects.reminderID(accountTag: tag, key: key)
 
-        // 2. Remove immediately outside the lock so a stalled holder never blocks the first try.
+        // Outside the lock, so a stalled holder never blocks the first try.
         remover.removePending(identifiers: [reminderID])
 
-        // 3. Remove again under the shared per-key effect lock (catching an in-flight add of
-        //    Plain's), bounded by both the per-key cap and the caller's overall deadline.
+        // Again under the shared per-key lock, which catches an add of Plain's in flight.
         let lockKey = CountdownEffectLock.lockKey(accountTag: tag, key: key)
         let lockDeadlineMs = min(
             CountdownChoices.nseEffectLockDeadlineMs,
@@ -147,8 +129,7 @@ public enum CountdownNSERemoval {
         )
     }
 
-    /// Exact comparison `wallNowMs + serverMinusWallMs < endServerMs` in signed arithmetic without
-    /// integer overflow.
+    /// `wallNowMs + serverMinusWallMs < endServerMs` without integer overflow.
     private static func isBeforeEnd(wallNowMs: UInt64, serverMinusWallMs: Int64, endServerMs: UInt64) -> Bool {
         if serverMinusWallMs >= 0 {
             let (estimatedServerNow, overflow) = wallNowMs.addingReportingOverflow(UInt64(serverMinusWallMs))

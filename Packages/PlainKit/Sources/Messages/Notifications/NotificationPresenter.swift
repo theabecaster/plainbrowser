@@ -7,25 +7,22 @@ import PlainShared
 import UniformTypeIdentifiers
 import UserNotifications
 
-/// Turns a decision into what iOS shows (notifications spec §5 to §8): the content, the
-/// communication intent with the sender's name and avatar, and, with the filtering entitlement,
-/// the removal of rows. Used by the `PlainNotifications` extension only.
+/// Turns a decision into what iOS shows: the content, the communication intent with the sender's name and avatar, and the removal of
+/// rows. Used by the `PlainNotifications` extension only.
 public enum NotificationPresenter {
     private struct ProcessDependencies: Sendable {
         var environment: MessagesSharedEnvironment? = nil
         var secrets: (any SecretStore)? = nil
         var fetch: NotificationProcessor.Fetch? = nil
         var nowMs: (@Sendable () -> UInt64)? = nil
-        /// The request's record gate: the extension closes it when it hands the notification
-        /// back, on either path (its expiry included), so no record write runs after.
+        /// The extension closes it when it hands the notification back, on either path (its expiry included), so no record write runs after.
         var gate: CountdownWriteGate? = nil
         #if DEBUG
         var testCenter: TestCenter? = nil
         #endif
     }
 
-    /// The whole of the extension's work for one push: read the shared Keychain and the snapshot,
-    /// decide, and build what iOS shows.
+    /// The whole of the extension's work for one push.
     public static func process(
         _ original: UNNotificationContent,
         environment: MessagesSharedEnvironment? = nil,
@@ -62,7 +59,6 @@ public enum NotificationPresenter {
     ) async -> UNNotificationContent {
         guard NotificationProcessor.info(userInfo: original.userInfo) != nil else {
             if NotificationChoices.isAccountUpdate(category: original.categoryIdentifier, userInfo: original.userInfo) {
-                // Signed out on this device: Plain's quiet signed-out row, as for any push.
                 if let environment = deps.environment ?? MessagesSharedEnvironment.current() {
                     let secrets = deps.secrets ?? KeychainSecretStore.make(configuration: environment.keychain, process: .appExtension)
                     let gate = NotificationProcessor(secrets: secrets, files: environment.files, fetch: { _ in nil })
@@ -80,11 +76,9 @@ public enum NotificationPresenter {
         // The session the push is judged under; the picture's wait is checked against it.
         let rawSession = MessagesSessionFile.read(environment.files.session)
         let session = rawSession?.isGenerationExhausted == true ? nil : rawSession
-        // Per-push snapshot cache keyed by file `stat` + `session`, so `removeRevealing`, `decide`,
-        // and `stillShows` rechecks don't re-read, re-HMAC, or re-parse `trust.snapshot` 4–5 times.
+        // One cache per push, so the repeated checks do not verify the snapshot again each time.
         let snapshotCache = SnapshotCache(reuseKeyWithinInstance: true)
-        // Rows an earlier push left that show what their chat hides now (a Hide or Hide Media
-        // from any device, here or synced): judged on every run, before this push's own work.
+        // Rows an earlier push left that show what their chat hides now: judged on every run, before this push's own work.
         #if DEBUG
         let usesTestCenter = deps.testCenter != nil
         #else
@@ -130,20 +124,14 @@ public enum NotificationPresenter {
             accountTag: accountTag
         )
         #endif
-        // Signed out while the push was opened (its fetch, its picture): badge 0 and nothing of
-        // the account, as if it had come after.
+        // Signed out while the push was opened: badge 0 and nothing of the account, as if it had come after.
         if decision != .untouched, processor.isSessionSignedOut {
             return signedOut(original)
         }
-        // A cancel marks and removes the pending reminder it is about, and a newer countdown
-        // those of its sender's own countdowns it replaces in that chat (chat-timer-plan §13.3
-        // "The extension's removals"; owner, 2026-12-15); a `+5` extension never removes one:
-        // mark first, remove outside the shared effect lock, then remove again under it (or
-        // without it at the deadline).
+        // A cancel removes the reminder it is about, a newer countdown those it replaces.
         if case .show(let plan) = decision, let countdown = plan.countdown, CountdownNSERemoval.mayRemoveReminders(countdown) {
             let removal = environment.countdownRemoval ?? .live()
-            // Keep fetch + picture + effect-lock wait within the extension's ~30 s budget
-            // (`serviceExtensionTimeWillExpire`).
+            // Fetch, picture and effect-lock wait together stay within the extension's ~30 s (`serviceExtensionTimeWillExpire`).
             let budget: Duration = .seconds(NotificationChoices.fetchTimeout + NotificationChoices.pictureTimeout)
                 + .milliseconds(Int64(clamping: CountdownChoices.nseEffectLockDeadlineMs))
             await CountdownNSERemoval.remove(
@@ -159,9 +147,7 @@ public enum NotificationPresenter {
                 return signedOut(original)
             }
         }
-        // Last, so it can never hold the notification up: the countdown card's record for a
-        // closed Plain, the account's records that are over, cancelled or replaced deleted, and
-        // under Show Previews Never the words off every record (bounded).
+        // Last, and bounded, so it can never hold the notification up.
         if decision != .untouched {
             let plan: NotificationPlan? = if case .show(let p) = decision { p } else { nil }
             await writeCountdownCard(
@@ -173,9 +159,8 @@ public enum NotificationPresenter {
         return shown
     }
 
-    /// Runs `CountdownNSERecord.apply` on its own task, waits for it at most
-    /// `CountdownChoices.nseRecordBudgetMs`, and lets a running Plain know when it changed a
-    /// record (it redraws the card; the extension cannot, it sees no Live Activities).
+    /// Runs `CountdownNSERecord.apply` on its own task, waits for it at most `CountdownChoices.nseRecordBudgetMs`, and tells a running
+    /// Plain when it changed a record: the extension sees no Live Activities, so it cannot redraw the card.
     private static func writeCountdownCard(
         plan: NotificationPlan?, accountTag: String?, session: MessagesSessionFile?, environment: MessagesSharedEnvironment,
         processor: NotificationProcessor, deadline: ContinuousClock.Instant, gate: CountdownWriteGate
@@ -191,14 +176,11 @@ public enum NotificationPresenter {
         let nseFiles = deps.nseFiles
         let previews = deps.previews
         let wallNowMs = deps.wallNowMs()
-        // Checked again with the record lock held: the same session (account, device and
-        // generation) is signed in, and for a write, the plan still shows (the chat, a sender
-        // not blocked, nothing hidden or Hide Media since), with a fresh trust snapshot.
+        // Checked again with the record lock held: the same session, and for a write, the plan still shows, by a fresh trust snapshot.
         let sameSession: @Sendable () -> Bool = { processor.activeSessionGate() == .active(session) }
         let stillShows: @Sendable () -> Bool = { plan.map { processor.stillShows($0, session: session) } ?? false }
         let marked: @Sendable () -> Set<String> = { nseFiles.markedKeys(accountTag: accountTag) }
-        // The wait never passes the extension's own deadline (the notification is ready and
-        // waits on nothing else).
+        // The wait never passes the extension's own deadline.
         let budget = Duration.milliseconds(Int64(clamping: CountdownChoices.nseRecordBudgetMs))
         let bound = min(deadline, ContinuousClock.now + budget)
         let done = CountdownNSERecordDone()
@@ -214,10 +196,8 @@ public enum NotificationPresenter {
         while !done.isDone, ContinuousClock.now < bound {
             try? await Task.sleep(for: .milliseconds(25))
         }
-        // Never hand the notification back while the record lock may be held (SharedFileLock):
-        // closing the gate waits only for a write already inside it (milliseconds of file work);
-        // after that the task writes nothing and takes the lock no more. A settings read it is
-        // still waiting on holds nothing.
+        // Never hand the notification back while the record lock may be held (`SharedFileLock`): closing the gate waits only for a write
+        // already inside it (milliseconds), and after that the task writes nothing and takes the lock no more.
         gate.close()
     }
 
@@ -228,9 +208,8 @@ public enum NotificationPresenter {
         return accountUpdate(original)
     }
 
-    /// The moderation push (api §12b) shows only Plain's generic words, whatever came with it:
-    /// no title, subtitle, picture or other text reaches the lock screen. Its key's words, in the
-    /// phone's language, never a body the payload carried beside the key.
+    /// The moderation push shows only its key's words, in the phone's language, whatever came with it: no title, subtitle, picture or body
+    /// from the payload reaches the lock screen.
     static func accountUpdate(_ original: UNNotificationContent) -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
         c.title = ""
@@ -240,16 +219,14 @@ public enum NotificationPresenter {
         return c
     }
 
-    /// What shows when the push cannot be opened in time or at all: "New message", passive and
-    /// silent, in the server's row (§6 "Lower, never raise"). A push that is not Messages' is
-    /// left as sent.
+    /// What shows when the push cannot be opened in time or at all: "New message", passive and silent, in the server's row. A push that is
+    /// not Messages' is left as sent.
     public static func unopened(_ original: UNNotificationContent) -> UNNotificationContent {
         guard let info = NotificationProcessor.info(userInfo: original.userInfo),
               info.k == .messages || info.k == .mentions || info.k == .request,
               let c = original.mutableCopy() as? UNMutableNotificationContent
         else { return original }
-        // A friend request the extension could not open keeps the server's row, its sound and level
-        // too, with its words in the phone's language (the server sends them in English).
+        // An unopened friend request keeps the server's row, sound and level, with its words in the phone's language.
         if info.k == .request {
             c.body = NotificationChoices.requestGenericBody
             return c
@@ -263,8 +240,7 @@ public enum NotificationPresenter {
     }
 
     #if DEBUG
-    /// Pure Sendable snapshot of a rebuilt notification request handed to Notification Center
-    /// in unit tests (since `UNNotificationRequest` is non-Sendable under Swift 6).
+    /// A Sendable stand-in for `UNNotificationRequest` in unit tests.
     struct TestDeliveredRequest: Equatable, Sendable {
         var identifier: String
         var categoryIdentifier: String
@@ -273,9 +249,7 @@ public enum NotificationPresenter {
         var key: String?
     }
 
-    /// DEBUG-only seam replacing `UNUserNotificationCenter.current()` inside
-    /// `NotificationPresenter.content(for:...)` so unit tests can cover `show`, `show-rebuild`,
-    /// and `unsend-rebuild` deterministically without touching the system notification center.
+    /// Debug only: replaces `UNUserNotificationCenter.current()` in unit tests.
     struct TestCenter: Sendable {
         var previewsShow: @Sendable () async -> Bool = { true }
         var deliveredRows: @Sendable () async -> [DeliveredRow] = { [] }
@@ -284,8 +258,7 @@ public enum NotificationPresenter {
     }
     #endif
 
-    /// The content for one push. `original` is what iOS would show if the extension failed: the
-    /// generic row with the server's thread, badge and collapse id, all of which are kept.
+    /// `original` is what iOS would show if the extension failed: the generic row, whose thread, badge and collapse id are kept.
     public static func content(
         for decision: NotificationDecision, original: UNNotificationContent, files: MessagesSharedFiles,
         picture: NotificationPictureLoad.Load? = nil, originAccount: String? = nil,
@@ -359,8 +332,7 @@ public enum NotificationPresenter {
             }
             if isSignedOut?() == true { return signedOut(original) }
             guard let photo = plan.picture, let picture, showPreviews else {
-                // Judged again before anything of it is donated, and just before it shows
-                // (hidden messages, review rounds 1 and 2).
+                // Judged again before anything of it is donated, and just before it shows.
                 guard recheck?(plan) ?? true else { return await fallbackContent() }
                 let shown = await content(
                     for: plan, original: original, files: files, originAccount: originAccount,
@@ -370,13 +342,10 @@ public enum NotificationPresenter {
                 guard recheck?(plan) ?? true else { return await fallbackContent() }
                 return shown
             }
-            // Revalidate the original session and sign-out mark after `await previewsShow()` and
-            // before starting the picture fetch (round 17, item 3).
+            // Again after the await, before starting the picture fetch.
             guard recheck?(plan) ?? true else { return await fallbackContent() }
-            // The photo as the row's picture; on any failure the row is the same, as text.
             let file = await picture(photo)
-            // The fetch took time: a sign-out, a block or a chat that went meanwhile is judged
-            // again before anything of the message shows (security round 3, 2026-12-07).
+            // The fetch took time: a sign-out, a block or a chat that went meanwhile is judged again before anything of the message shows.
             if isSignedOut?() == true {
                 if let file { try? FileManager.default.removeItem(at: file) }
                 return signedOut(original)
@@ -443,8 +412,7 @@ public enum NotificationPresenter {
             let center = UNUserNotificationCenter.current()
             let ids = NotificationRows.showing(await rows(center), thread: thread, seq: seq)
             if let rebuild, let id = ids.first, recheck?(rebuild) ?? true {
-                // The same identifier replaces the row in place, passive and silent, unless the
-                // message it would show may be hidden by now (judged before and just before).
+                // The same identifier replaces the row in place, passive and silent, unless the message it would show may be hidden by now.
                 let rebuilt = await content(for: rebuild, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
                 if recheck?(rebuild) ?? true {
                     center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })
@@ -495,21 +463,17 @@ public enum NotificationPresenter {
             }
             if isSignedOut?() == true { return signedOut(original) }
             guard let photo = plan.picture, let picture, showPreviews else {
-                // Judged again before anything of it is donated, and just before it shows
-                // (hidden messages, review rounds 1 and 2).
+                // Judged again before anything of it is donated, and just before it shows.
                 guard recheck?(plan) ?? true else { return await fallbackContent() }
                 let shown = await content(for: plan, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
                 if isSignedOut?() == true { return signedOut(original) }
                 guard recheck?(plan) ?? true else { return await fallbackContent() }
                 return shown
             }
-            // Revalidate the original session and sign-out mark after `await previewsShow()` and
-            // before starting the picture fetch (round 17, item 3).
+            // Again after the await, before starting the picture fetch.
             guard recheck?(plan) ?? true else { return await fallbackContent() }
-            // The photo as the row's picture; on any failure the row is the same, as text.
             let file = await picture(photo)
-            // The fetch took time: a sign-out, a block or a chat that went meanwhile is judged
-            // again before anything of the message shows (security round 3, 2026-12-07).
+            // The fetch took time: a sign-out, a block or a chat that went meanwhile is judged again before anything of the message shows.
             if isSignedOut?() == true {
                 if let file { try? FileManager.default.removeItem(at: file) }
                 return signedOut(original)
@@ -545,8 +509,7 @@ public enum NotificationPresenter {
             let center = UNUserNotificationCenter.current()
             let ids = NotificationRows.showing(await rows(center), thread: thread, seq: seq)
             if let rebuild, let id = ids.first, recheck?(rebuild) ?? true {
-                // The same identifier replaces the row in place, passive and silent, unless the
-                // message it would show may be hidden by now (judged before and just before).
+                // The same identifier replaces the row in place, passive and silent, unless the message it would show may be hidden by now.
                 let rebuilt = await content(for: rebuild, original: original, files: files, originAccount: originAccount, previewsShow: previewsShow, accountTag: accountTag)
                 if recheck?(rebuild) ?? true {
                     center.removeDeliveredNotifications(withIdentifiers: ids.filter { $0 != id })
@@ -569,9 +532,8 @@ public enum NotificationPresenter {
     }
     #endif
 
-    /// A push to a device that signed out: badge 0, passive and silent, and only Plain's own
-    /// generic words. Without the filtering entitlement the row cannot be dropped; the app removes
-    /// it at its next return (`MessagesNotifications.clearIfSignedOut`).
+    /// A push to a device that signed out: badge 0, passive and silent, with generic words. Without the filtering entitlement the row cannot be
+    /// dropped; the app removes it at its next return (`MessagesNotifications.clearIfSignedOut`).
     static func signedOut(_ original: UNNotificationContent) -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
         let request = original.categoryIdentifier == NotificationChoices.requestCategory
@@ -585,10 +547,8 @@ public enum NotificationPresenter {
         return c
     }
 
-    /// A push that must show nothing. iOS drops none without the filtering entitlement, and may show
-    /// an emptied one as it was sent: a friend request from someone blocked here, whose block the
-    /// server has not heard of yet, would sound. Its row is lowered instead, with the generic words,
-    /// as a blocked sender's message is.
+    /// A push that must show nothing. iOS drops none without the filtering entitlement, and may show an emptied one as it was sent, with its sound.
+    /// So its row is lowered instead, with the generic words.
     static func nothing(_ original: UNNotificationContent) -> UNNotificationContent {
         guard NotificationProcessor.info(userInfo: original.userInfo)?.k == .request,
               let c = original.mutableCopy() as? UNMutableNotificationContent
@@ -602,9 +562,8 @@ public enum NotificationPresenter {
         return c
     }
 
-    /// A friend request's row, in the requests thread, with the ids the app needs to open it and to
-    /// remove it once answered. It alerts as a message's does (owner, 2026-12-28): the push's own
-    /// sound and level, lowered never raised, and never past a Focus.
+    /// A friend request's row, with the ids the app needs to open it and to remove it once answered: the push's own sound and level, lowered never
+    /// raised, and never past a Focus.
     static func request(_ row: RequestRow, original: UNNotificationContent, originAccount: String? = nil) -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
         c.title = ""
@@ -619,26 +578,21 @@ public enum NotificationPresenter {
         return c
     }
 
-    /// Previews hidden (Settings, Notifications, Show Previews: Never): iOS shows no picture, so
-    /// none is fetched. "When Unlocked" fetches: the row shows it once the phone is unlocked.
+    /// False for Show Previews: Never, when iOS shows no picture, so none is fetched. "When Unlocked" fetches.
     static func previewsShow() async -> Bool {
         await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting != .never
     }
 
-    /// What a filtered push returns: nothing to show, only the badge (needs
-    /// `com.apple.developer.usernotifications.filtering`; the server sends these pushes only to a
-    /// device that registered `filtering: true`).
+    /// What a filtered push returns: only the badge. Needs `com.apple.developer.usernotifications.filtering`; the server sends these pushes only to a
+    /// device that registered `filtering: true`.
     static func empty(badge: NSNumber?) -> UNNotificationContent {
         let c = UNMutableNotificationContent()
         c.badge = badge
         return c
     }
 
-    /// Removes the delivered rows that show what their chat hides now, by the snapshot as it
-    /// reads at this moment (`NotificationRows.revealing`), and those of a chat the snapshot
-    /// leaves out. Signed in with no snapshot to read (the app took it away when it could not
-    /// write one, or it was never written): every row that shows a message goes, as nothing says
-    /// what may be hidden now; this push then shows "New message" (`decide` fails closed).
+    /// Removes the delivered rows that show what their chat hides now, by the snapshot as it reads at this moment, and those of a chat the snapshot
+    /// leaves out. Signed in with no snapshot to read: every row that shows a message goes, as nothing says what may be hidden now.
     static func removeRevealing(
         files: MessagesSharedFiles, secrets: any SecretStore, session: MessagesSessionFile?, cache: SnapshotCache? = nil
     ) async {
@@ -649,7 +603,7 @@ public enum NotificationPresenter {
         if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
     }
 
-    /// A delivered message row as a sweep reads it; nil for any other row (a friend request's).
+    /// Nil for a row that is not a message's.
     public static func shown(_ n: UNNotification) -> NotificationRows.Shown? {
         let content = n.request.content
         guard NotificationChoices.isMessageCategory(content.categoryIdentifier) else { return nil }
@@ -678,9 +632,7 @@ public enum NotificationPresenter {
         applyCommunicationIntent: Bool = true
     ) async -> UNNotificationContent {
         guard let c = original.mutableCopy() as? UNMutableNotificationContent else { return original }
-        // A mention row's own category, route and words (comment mentions, design §3); under
-        // hidden previews it is an ordinary `msg` row with its ordinary card body (Codex round
-        // 45, item 3).
+        // Under hidden previews a mention row is an ordinary `msg` row with its ordinary card body.
         var previews = false
         if plan.commentRoute != nil {
             if let previewsShow {
@@ -698,7 +650,6 @@ public enum NotificationPresenter {
         c.sound = plan.sound ? (original.sound ?? .default) : nil
         c.interruptionLevel = plan.passive ? .passive : .active
         c.categoryIdentifier = route.category
-        // A countdown's row gets In, Late, Can't and the time left (chat-timer-plan §5.2).
         if plan.commentRoute == nil {
             CountdownNotifications.decorate(
                 c, plan: plan, nowMs: UInt64(max(0, Date().timeIntervalSince1970 * 1000)), accountTag: accountTag
@@ -706,7 +657,7 @@ public enum NotificationPresenter {
         }
         if let conversation = plan.conversation {
             c.userInfo[NotificationChoices.conversationKey] = conversation.uuidString
-            // What the row was made with: every later sweep judges it against the chat's hiding.
+            // Every later sweep judges the row by this.
             c.userInfo[NotificationRows.Made.key] = NotificationRows.Made(plan).userInfo
         }
         for (key, value) in route.userInfo { c.userInfo[key] = value }
@@ -723,8 +674,7 @@ public enum NotificationPresenter {
         }
         guard let sender = plan.sender, applyCommunicationIntent else { return c }
 
-        // A communication notification (§7): the sender's name and avatar, a group's name and
-        // image. Plain has no contacts access, so a person is an app handle, `plain:@ana`.
+        // A communication notification. Plain has no contacts access, so a person is an app handle, `plain:@ana`.
         let from = person(sender, files: files)
         let group = plan.group
         let intent = INSendMessageIntent(
@@ -732,7 +682,7 @@ public enum NotificationPresenter {
             outgoingMessageType: .outgoingMessageText,
             content: body,
             speakableGroupName: group?.name.map { INSpeakableString(spokenPhrase: $0) },
-            // The opaque per-device ref (wire §13): the conversation's name to nobody else.
+            // The opaque per-device ref (wire §13), never the conversation's id.
             conversationIdentifier: original.threadIdentifier,
             serviceName: nil,
             sender: from,
@@ -752,8 +702,7 @@ public enum NotificationPresenter {
         interaction.direction = .incoming
         // Never from a test run: a donation reaches the owner's Siri suggestions and share sheet.
         if !TestIsolation.isActive { try? await interaction.donate() }
-        // Without the communication capability `updating` throws: the row then shows the plan's
-        // own title and text, which say the same without the avatar.
+        // Without the communication capability `updating` throws: the plan's own title and text say the same without the avatar.
         return (try? c.updating(from: intent)) ?? c
     }
 
@@ -773,7 +722,6 @@ public enum NotificationPresenter {
     }
 }
 
-/// Production pending-reminder remover backed by `UNUserNotificationCenter.current()`.
 public struct SystemCountdownPendingReminderRemover: CountdownPendingReminderRemoving, Sendable {
     public init() {}
 
@@ -786,8 +734,7 @@ public struct SystemCountdownPendingReminderRemover: CountdownPendingReminderRem
 
 #if os(iOS)
 extension CountdownNSERecord.Previews {
-    /// Show Previews as iOS has it now for Plain (the extension's own read; the presenter is the
-    /// extension's one place that touches the notification center).
+    /// Show Previews as iOS has it now for Plain.
     public static func system() async -> Self {
         let setting = await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting
         return Self(always: setting == .always, whenUnlocked: setting == .whenAuthenticated)

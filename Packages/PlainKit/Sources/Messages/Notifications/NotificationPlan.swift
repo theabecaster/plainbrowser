@@ -2,59 +2,45 @@ import BrowserCore
 import Foundation
 import MessagesCore
 
-/// The fixed values of Messages' notifications on the device (docs/research/messages-notifications.md).
-/// The server's gates and counts are its own (`server/internal/devices/push.go`).
+/// The fixed values of Messages' notifications on the device. The server's gates and counts are its own
+/// (`server/internal/devices/push.go`).
 public enum NotificationChoices {
-    /// How long a notification's tap waits on a cold launch for the window, the account and the
-    /// conversation (seconds). Launch and the queue's first page take a second or two; past this
-    /// Messages opens on its list rather than keep the person waiting on nothing. Here, outside
-    /// the iOS-only notifications code, as Notices (built on every platform) counts with it too.
+    /// How long a notification's tap waits on a cold launch for the window, the account and the conversation (seconds);
+    /// past this Messages opens on its list. Outside the iOS-only notifications code, as Notices (built on every platform)
+    /// uses it too.
     public static let openWait = 10
-    /// The one category every message push carries (wire §13).
     public static let category = "msg"
-    /// The inline reply action. One action only: a notification is for reading and answering.
     public static let replyAction = "msg.reply"
-    /// Shown for any push the extension cannot verify or open, and under hidden previews (§6, §8).
+    /// Shown for any push the extension cannot verify or open, and under hidden previews.
     public static let genericBody = String(localized: "NEW_MESSAGE", defaultValue: "New message")
-    /// The row for an inline reply that could not be sent or queued (review N3): its title, and
-    /// its body when the reply is kept as the chat's draft. With nowhere to keep it, the body is
-    /// the reply itself, so the words are not lost.
+    /// The row for an inline reply that could not be sent or queued. With nowhere to keep the reply, the body is the reply
+    /// itself, so the words are not lost.
     public static let replyNotSentTitle = String(localized: "Reply not sent")
     public static let replyKeptAsDraft = String(localized: "It's saved as a draft in the chat.")
-    /// The title when no sender is known: none, so iOS shows the app's own name ("Plain", or
-    /// "Plain Dev" for the device build) where the title would be.
+    /// Empty, so iOS shows the app's own name where the title would be.
     public static let genericTitle = ""
-    /// `userInfo` members the extension adds for the app (local only; never sent anywhere):
-    /// the conversation id, so a tap or a reply needs no lookup.
+    /// `userInfo` member the extension adds (local only; never sent anywhere): the conversation id.
     public static let conversationKey = "plain.c"
-    /// The signed-in account id the notification was made for (local only; never sent anywhere),
-    /// so an inline reply after an account switch is refused rather than sent as the new account.
+    /// The account the notification was made for (local only), so an inline reply after an account switch is refused rather
+    /// than sent as the new account.
     public static let originAccountKey = "plain.o"
-    /// A friend request's row (docs/decisions.md, "Friend-request notifications"): its own
-    /// category, with no actions (a tap opens Add Friends), and one thread for every request.
+    /// A friend request's row: its own category, with no actions, and one thread for every request.
     public static let requestCategory = "req"
     public static let requestThread = "requests"
-    /// What a request row says when the extension cannot open it, and under hidden previews. The
-    /// server sends the same words, so a build without kind `r` shows them too.
+    /// What a request row says when the extension cannot open it, and under hidden previews. The server sends the same words.
     public static let requestGenericBody = String(localized: "New friend request")
-    /// A request row's text: who asks, never what they wrote. A name when this device knows one,
-    /// else the handle (the one rule, `ShownName.given`).
+    /// Who asks, never what they wrote. A name when this device knows one, else the handle.
     public static func requestBody(name: String?, handle: String) -> String {
         if let name = ShownName.given(name) { return String(localized: "\(name) wants to add you") }
         return String(localized: "@\(handle) wants to add you")
     }
-    /// The one moderation push (docs/messages-api.md §12b): a plain alert whose `loc-key` is these
-    /// words, no category and no `p`, collapse id `plain.account`. iOS shows the key's entry in
-    /// Localizable.strings for the phone's language; the key is the English words themselves, so a
-    /// build without the entry still shows them. No rule, site or handle on the lock screen; a tap
-    /// opens Notices.
+    /// The one moderation push (docs/messages-api.md §12b): a plain alert whose `loc-key` is these words, no category and no
+    /// `p`, collapse id `plain.account`. The key is the English words themselves, so a build without the Localizable.strings
+    /// entry still shows them.
     public static let accountUpdateKey = "An update about your account"
     public static let accountUpdateCollapseID = "plain.account"
-    /// A push that is not a message's or a request's (no `p`, no category): the account update.
-    /// Anything else of Plain's carries `p` and a category.
-    /// Only the server's key counts, never the shown words (they are in the phone's language): a
-    /// local row of Plain's own ("Reply not sent") or the owner's report push has no category
-    /// either, and no key.
+    /// Only the server's key counts, never the shown words (they are in the phone's language): Plain's own local rows and the
+    /// owner's report push have no category either, and no key.
     public static func isAccountUpdate(category: String, userInfo: [AnyHashable: Any]) -> Bool {
         guard category.isEmpty, userInfo["p"] == nil,
               let aps = userInfo["aps"] as? [AnyHashable: Any], let alert = aps["alert"] as? [AnyHashable: Any]
@@ -66,62 +52,49 @@ public enum NotificationChoices {
         guard category.isEmpty, let site = userInfo["site"] as? String, CommentHost.isKey(site) else { return nil }
         return site
     }
-    /// `userInfo` member the extension adds to a request row (local only): the asker's account id,
-    /// so the app removes the row once that request is answered.
+    /// The asker's account id on a request row (local only), so the app removes the row once that request is answered.
     public static let requesterKey = "plain.a"
-    /// `userInfo` member of a row that should not show at all, which iOS makes the extension show
-    /// (no filtering entitlement): the app gives it no in-app notice.
+    /// Marks a row that should not show at all, which iOS makes the extension show (no filtering entitlement): the app gives it
+    /// no in-app notice.
     public static let unwantedKey = "plain.x"
-    /// The NSE's one fetch may take this long before the generic row shows (it has about 30 s in
-    /// all; a slow network must not leave the push unshown).
+    /// The extension's one fetch, before the generic row shows. The extension has about 30 s in all.
     public static let fetchTimeout: TimeInterval = 8
-    /// A notification's text is cut here: a lock-screen row shows a few lines, and the extension
-    /// has 24 MB.
+    /// A lock-screen row shows a few lines, and the extension has 24 MB.
     public static let maxBodyScalars = 300
-    /// A reaction row quotes the reacted-to message's first line up to here (iMessage-style
-    /// `Reacted ❤️ to "see you at 8"`): a row is one or two lines, and the reaction, not the
-    /// quote, is the news.
+    /// A reaction row quotes the reacted-to message's first line up to here.
     public static let reactionQuoteScalars = 80
-    /// A photo's picture is fetched for its row only up to this sealed size (2026-12-07): a photo
-    /// as Plain sends it (2,048 px, JPEG at 0.82) is about 0.3 to 1.5 MB, so nearly every photo
-    /// gets one; a larger one (a big PNG) costs a phone's data and the extension's 30 seconds for
-    /// a small picture, and its row stays text.
+    /// The largest sealed photo fetched for its row. A photo as Plain sends it is about 0.3 to 1.5 MB; a larger one costs data
+    /// and the extension's 30 seconds for a small picture, and its row stays text.
     public static let pictureMaxBytes = 4 << 20
-    /// The picture's fetch and download may take this long in all, after the envelope's own
-    /// fetch (at most `fetchTimeout`): the row then shows as text, well inside the 30 seconds.
+    /// The picture's fetch and download in all, after the envelope's own fetch: the row then shows as text, well inside the 30
+    /// seconds.
     public static let pictureTimeout: TimeInterval = 8
-    /// The countdown card's record is never waited for past 25 s into the extension's run: its
-    /// 30 s end (`serviceExtensionTimeWillExpire`) would deliver the generic row instead of the
-    /// one already made, so 5 s stay free for the hand-off (countdown-card-closed).
+    /// Seconds into the extension's run. At 30 s `serviceExtensionTimeWillExpire` would deliver the generic row instead of the one
+    /// already made, so 5 s stay free for the hand-off.
     public static let countdownRecordDeadlineSeconds: Int64 = 25
-    /// The picture handed to iOS: long side in pixels. The expanded row is at most a phone's
-    /// width; the extension decodes at most this many pixels (about 3 MB of its 24 MB).
+    /// The picture handed to iOS, long side in pixels: about 3 MB decoded of the extension's 24 MB.
     public static let picturePixels = 1024
-    /// The largest picture the extension reads, on its long side, from the picture's header:
-    /// twice what Plain sends (2,048 px), so any photo from Plain fits and a picture made to
-    /// decode huge from a few bytes never reaches the decoder.
+    /// The largest picture the extension reads, on its long side, from the picture's header: twice what Plain sends, and a picture
+    /// made to decode huge from a few bytes never reaches the decoder.
     public static let pictureSourceMaxPixels = 4096
 
-    // Comment mentions (docs/research/comment-mentions-design.md §3).
-    /// A mention card's row: its own category, with no inline Reply (under "Mentioned you on …" a
-    /// Reply field reads as a public reply), and `msg`'s words under hidden previews.
+    // Comment mentions.
+    /// A mention card's row: its own category, with no inline Reply (under "Mentioned you on …" a Reply field reads as a public
+    /// reply).
     public static let commentMentionCategory = "msg.cm"
-    /// `userInfo` members only an unredacted mention row carries (local only): `<host>/<comment
-    /// id>`, the card's message id, and the account the row was made for. Never the page:
-    /// Notification Center keeps `userInfo` outside Plain's encrypted store, and the tap reads the
+    /// Only an unredacted mention row carries these (local only): `<host>/<comment id>`, the card's message id, and the account the
+    /// row was made for. Never the page: Notification Center keeps `userInfo` outside Plain's encrypted store, and the tap reads the
     /// page from the stored card.
     public static let commentMentionKey = "plain.cm"
     public static let messageKey = "plain.m"
     public static let accountKey = "plain.u"
 
-    /// Every row that shows a message: `msg`, the mention row, and a countdown's row. Sweeps,
-    /// unsends and taps treat all of them the same.
+    /// Every row that shows a message: sweeps, unsends and taps treat them the same.
     public static func isMessageCategory(_ category: String) -> Bool {
         category == self.category || category == commentMentionCategory || category == CountdownNotifications.category
     }
 
-    /// The mention row's body: `Mentioned you on nytimes.com: “<first line>”`, or without a caption
-    /// `Mentioned you on nytimes.com`. Clipped as rows are.
+    /// `Mentioned you on nytimes.com: “<first line>”`, or without a caption `Mentioned you on nytimes.com`.
     public static func commentMentionBody(host: String, caption: String?) -> String {
         let line = caption.flatMap { $0.split(separator: "\n", omittingEmptySubsequences: true).first }
             .map { MessageText.sanitized(String($0)).trimmingCharacters(in: .whitespaces) } ?? ""
@@ -131,8 +104,7 @@ public enum NotificationChoices {
     }
 }
 
-/// What the push says about itself outside `p`: the server's choices, which the extension may
-/// lower and never raise.
+/// The server's choices, which the extension may lower and never raise.
 public struct PushPresentation: Equatable, Sendable {
     public var sound: Bool
     public var passive: Bool
@@ -143,7 +115,6 @@ public struct PushPresentation: Equatable, Sendable {
     }
 }
 
-/// One notification, as plain values: what the extension shows for a push.
 public struct NotificationPlan: Equatable, Sendable {
     public struct Person: Equatable, Sendable {
         public var accountID: ID16
@@ -155,7 +126,7 @@ public struct NotificationPlan: Equatable, Sendable {
     public struct Group: Equatable, Sendable {
         public var name: String?
         public var avatar: String?
-        /// The other members, for an unnamed group's title ("Ana, Ben and 2 more", made by iOS).
+        /// The other members, for an unnamed group's title (made by iOS).
         public var members: [Person]
     }
 
@@ -165,7 +136,7 @@ public struct NotificationPlan: Equatable, Sendable {
     public var subtitle: String?
     public var sound: Bool
     public var passive: Bool
-    /// The conversation, when the push was opened and verified.
+    /// Set when the push was opened and verified.
     public var conversation: ID16?
     public var sender: Person?
     public var group: Group?
@@ -173,37 +144,27 @@ public struct NotificationPlan: Equatable, Sendable {
     public var replyToMe = false
     /// A row rebuilt after an unsend shows another message than its push named: that message's seq.
     public var shownSeq: UInt64?
-    /// The photo the row shows as its picture, when the message's first item is one small enough
-    /// (`NotificationChoices.pictureMaxBytes`). Videos and files stay text: a frame of a video
-    /// needs the whole file.
+    /// Videos and files stay text: a frame of a video needs the whole file.
     public var picture: NotificationPicture?
-    /// The message is a photo, a video, a file or a link, and whether its row was made for a Hide
-    /// Media chat (the kind only): a row made before Hide Media went on never shows after
-    /// (`NotificationProcessor.stillShows`).
+    /// The message is a photo, a video, a file or a link, and whether its row was made for a Hide Media chat: a row made before Hide
+    /// Media went on never shows after (`NotificationProcessor.stillShows`).
     public var carriesMedia = false
     public var madeHidingMedia = false
-    /// The message's client id, and whether its row was made as "Hidden message": a row made
-    /// before its Hide never shows after (`NotificationProcessor.stillShows`).
+    /// The message's client id, and whether its row was made as "Hidden message": a row made before its Hide never shows after.
     public var messageID: ID16?
     public var madeHidden = false
-    /// The row shows a message of its own, not a reaction or a countdown's change: only then does a
-    /// reply to it read up to it (`NotificationRows.Made.sender`). An effect's id names no message,
-    /// and its sender could give a later one the same id.
+    /// The row shows a message of its own, not a reaction or a countdown's change: only then does a reply to it read up to it. An
+    /// effect's id names no message, and its sender could give a later one the same id.
     public var isMessage = false
-    /// A countdown on this message, or a change to one (docs/research/chat-timer-plan.md §5.2).
     public var countdown: CountdownPush?
-    /// A countdown's own words, as the card shows them (no sender prefix); nil for a hidden
-    /// message, Hide Media, and every other message.
+    /// A countdown's own words, with no sender prefix; nil for a hidden message, Hide Media, and every other message.
     public var countdownWords: String?
-    /// A mention card's row (design §3): `<host>/<comment id>`, and the account it was made for.
-    /// Nil for every other row, a redacted or degraded one included.
+    /// A mention card's row: `<host>/<comment id>`, and the account it was made for. Nil for a redacted or degraded one.
     public var commentRoute: String?
     public var madeFor: ID16?
-    /// The ordinary card body kept before a mention row replaces `body`, shown when hidden
-    /// previews turn the row back into an ordinary `msg` row (Codex round 45, item 3).
+    /// The ordinary card body, shown when hidden previews turn a mention row back into an ordinary `msg` row.
     public var plainBody: String?
 
-    /// `msg.cm` for a mention row, `msg` for every other message row.
     public var category: String { commentRoute == nil ? NotificationChoices.category : NotificationChoices.commentMentionCategory }
 
     public static let generic = NotificationPlan(
@@ -211,12 +172,9 @@ public struct NotificationPlan: Equatable, Sendable {
     )
 }
 
-/// Builds the plan for a message push (notifications spec §5 to §8). Pure: no clock, no files.
-/// What a push says about countdowns (chat-timer-plan §5.2): the extension shows the answer
-/// buttons on a countdown, and removes a pending reminder it may (remove-only, §14.8 R1).
+/// What a push says about countdowns.
 public enum CountdownPush: Equatable, Sendable {
-    /// A countdown message: its key, length, the sender's clock at the send (only to show "10 min"
-    /// and the buttons; the app decides everything else), the sender and the row's `seq`.
+    /// `senderTs` is the sender's clock at the send, only to show "10 min" and the buttons; the app decides everything else.
     case countdown(key: String, durationS: UInt64, senderTs: UInt64, sender: ID16, seq: UInt64)
     /// A +5 or cancel for the countdown `targetKey`, at the row's `seq`.
     case change(targetKey: String, sender: ID16, seq: UInt64, isCancel: Bool)
@@ -228,9 +186,7 @@ public enum NotificationComposer {
     ) -> NotificationPlan {
         guard case .show(let opened) = outcome, let snapshot, let conversation = snapshot.conversation(opened.header.conversationID)
         else { return .generic }
-        // A group's mentions read as the bubble shows them: each person's current name
-        // (docs/research/group-mentions-design.md §3.4), from the same accepted ranges the
-        // `ping` rule used. Members at the envelope's version (the snapshot's, step 5).
+        // A group's mentions read as the bubble shows them, from the same accepted ranges the `ping` rule used.
         var ranges = [MentionRange]()
         var mentioned: String?
         if conversation.kind == .group, let words = opened.body.messageText {
@@ -244,8 +200,7 @@ public enum NotificationComposer {
                 members: Set(conversation.members.map(\.account)), sender: opened.header.senderAccount
             )
             if !ranges.isEmpty {
-                // A range is named only when its words named that person (their name or
-                // @username); otherwise its words show as sent (design §3.4).
+                // Named only when its words named that person; otherwise its words show as sent.
                 mentioned = MentionDisplay.make(text: words, ranges: ranges) { range, sent in
                     let person: (name: String?, handle: String?) = range.account == snapshot.accountID
                         ? (snapshot.selfName, snapshot.selfHandle)
@@ -258,31 +213,27 @@ public enum NotificationComposer {
         guard let shown = conversation.hidesMedia ? (hiddenText(opened.body) ?? bodyText(opened.body, me: snapshot.accountID, words: mentioned))
             : bodyText(opened.body, me: snapshot.accountID, words: mentioned)
         else { return .generic }
-        // A message marked hidden (on any device of the account) says only that.
         let marked = conversation.hiddenMessages.contains(opened.header.clientID)
-        // A countdown's words without the line old builds read (chat-timer-plan §14 G10).
+        // Without the line old builds read.
         let countdownMember = CountdownBody.countdown(inBody: opened.plaintext.body)
         let words = countdownMember?.line != nil ? CountdownBody.display(shown, line: countdownMember?.line) : shown
         let text = marked ? HiddenLines.message : words
         let h = opened.header
         let contact = snapshot.contact(h.senderAccount)
-        // A push for this account's own message is never sent (`self` pushes nothing); fail closed.
+        // A push for this account's own message is never sent; fail closed.
         guard let contact else { return .generic }
         let sender = person(contact)
         let isGroup = conversation.kind == .group
         let muted = (conversation.mutedUntil ?? 0) > nowMs
 
-        // Lower, never raise (§6). A Mentions row whose `ping` does not stand is shown quietly; a
-        // muted conversation interrupts only for a standing ping in a group (§5 precedence); a
-        // reaction never interrupts.
+        // Lower, never raise. A Mentions row whose `ping` does not stand is shown quietly; a muted conversation interrupts only for a
+        // standing ping in a group; a reaction never interrupts.
         let pingStands = info.k == .mentions && opened.notify == .ping
         var lowered = false
-        // In a DM no mention stands (group mentions), but a DM's message is to the reader
-        // anyway: an older sender's `@handle` row keeps the server's level there.
+        // In a DM no mention stands, but a DM's message is to the reader anyway: the server's level stays.
         if info.k == .mentions, !pingStands, isGroup { lowered = true }
         if muted, !(isGroup && pingStands) { lowered = true }
         if case .reaction = opened.body { lowered = true }
-        // A countdown's change is a quiet row: it may lower, never raise (§5.1).
         let change = CountdownBody.change(inBody: opened.plaintext.body)
         if change != nil { lowered = true }
 
@@ -295,7 +246,6 @@ public enum NotificationComposer {
         )
         plan.conversation = h.conversationID
         plan.sender = sender
-        // Hide Media: the kind only, and no picture (docs/decisions.md, "Hidden messages").
         plan.picture = conversation.hidesMedia || marked ? nil : NotificationPicture(opened.body)
         plan.carriesMedia = hiddenText(opened.body) != nil
         plan.madeHidingMedia = conversation.hidesMedia || marked
@@ -305,7 +255,7 @@ public enum NotificationComposer {
         case .text, .card, .media, .file: change == nil
         default: false
         }
-        // Countdowns only in an accepted chat (a request's is text, §14 P15).
+        // Countdowns only in an accepted chat: a request's is text.
         if conversation.state == .accepted {
             if let c = countdownMember {
                 plan.countdown = .countdown(
@@ -320,20 +270,17 @@ public enum NotificationComposer {
                 )
             }
         }
-        // A mention card (design §2.1 rules a to c, §3).
         if case .card(let card, _) = opened.body, let target = CommentMentionRules.target(of: card),
            CommentMentionRules.isMentionCard(
                isDM: conversation.kind == .dm, isAccepted: conversation.state == .accepted, isRequest: conversation.state == .request,
                senderBlocked: contact.blocked
            ) {
-            // A card for a comment over 24 hours old must not wake anyone (design §2.2 step 4),
-            // whatever its row says: redacted rows too.
+            // A card for a comment over 24 hours old must not wake anyone, redacted or not.
             if CommentMentionRules.isLate(comment: target.comment, nowMs: nowMs) {
                 plan.sound = false
                 plan.passive = true
             }
-            // Its own words, category and route only when nothing redacts the row (Hide Media
-            // says "Link", a hidden message says so).
+            // Its own words, category and route only when nothing redacts the row.
             if !conversation.hidesMedia, !marked {
                 plan.plainBody = plan.body
                 plan.body = NotificationChoices.commentMentionBody(host: target.host, caption: card.caption)
@@ -350,9 +297,8 @@ public enum NotificationComposer {
             )
         }
         if pingStands {
-            // Each flag only when its own check passes (§6).
             if let reply = h.reply, reply.senderAccount == snapshot.accountID { plan.replyToMe = true }
-            // Only from the one accepted set (the old `@handle` rule is in it), never a raw scan.
+            // Only from the one accepted set, never a raw scan.
             if let words = opened.body.messageText,
                MessageMentions.mentionsReader(ranges, text: words, account: snapshot.accountID, name: snapshot.selfName, handle: snapshot.selfHandle) {
                 plan.mentionsMe = true
@@ -361,8 +307,7 @@ public enum NotificationComposer {
         return plan
     }
 
-    /// The row an unsend rebuilds from the unsender's own previous message (§5 "Clearing and
-    /// unsend"): "Ana: <previous message>", passive and silent.
+    /// The row an unsend rebuilds from the unsender's own previous message, passive and silent.
     public static func rebuilt(previous: Body.UnsendPrevious, conversation id: ID16, snapshot: TrustSnapshot) -> NotificationPlan? {
         guard let contact = snapshot.contact(previous.sender), let conversation = snapshot.conversation(id) else { return nil }
         // The previous message may be a hidden one: the row is removed, never rebuilt.
@@ -378,9 +323,8 @@ public enum NotificationComposer {
         return plan
     }
 
-    /// The row's category and the `userInfo` members of its route (design §3). Only an
-    /// unredacted mention row, with previews shown, carries the route; any other row is `msg`
-    /// with none of them, so it can only open the chat. Never the page.
+    /// Only an unredacted mention row, with previews shown, carries its route; any other is `msg` with none of it, so it can only open
+    /// the chat. Never the page.
     public static func route(for plan: NotificationPlan, previewsShown: Bool) -> (category: String, userInfo: [String: String]) {
         guard previewsShown, let route = plan.commentRoute, let conversation = plan.conversation, let message = plan.messageID,
               let account = plan.madeFor
@@ -391,9 +335,7 @@ public enum NotificationComposer {
         ])
     }
 
-    /// The body the row shows (Codex round 45, item 3): a mention row uses its mention words only
-    /// when `route(for:previewsShown:)` keeps the mention category; under hidden previews or with
-    /// no route it uses the ordinary card body.
+    /// A mention row's words only when `route(for:previewsShown:)` keeps its category; else the ordinary card body.
     public static func shownBody(for plan: NotificationPlan, previewsShown: Bool) -> String {
         guard route(for: plan, previewsShown: previewsShown).category == NotificationChoices.commentMentionCategory else {
             return plan.plainBody ?? plan.body
@@ -401,8 +343,7 @@ public enum NotificationComposer {
         return plan.body
     }
 
-    /// The tap a mention row's `userInfo` names; nil for any other row, or one Plain did not
-    /// write (design §3 step 1).
+    /// Nil for any other row, or one Plain did not write.
     public static func commentMentionTap(category: String, userInfo: [AnyHashable: Any]) -> CommentMentionTap? {
         guard category == NotificationChoices.commentMentionCategory,
               let route = userInfo[NotificationChoices.commentMentionKey] as? String, let target = CommentMentionTarget.parse(routeKey: route),
@@ -420,8 +361,7 @@ public enum NotificationComposer {
         .init(accountID: c.accountID, handle: c.handle, name: ShownName.of(name: c.name, handle: c.handle), avatar: c.avatar)
     }
 
-    /// What a Hide Media chat's row says for a photo, a video, a file or a link: the kind, never a
-    /// caption, a count, a file's name or a card's title. Nil for any other body (its own words).
+    /// What a Hide Media chat's row says: the kind, never a caption, a count, a file's name or a card's title. Nil for any other body.
     static func hiddenText(_ body: Body) -> String? {
         switch body {
         case .card: HiddenLines.link
@@ -431,27 +371,23 @@ public enum NotificationComposer {
         }
     }
 
-    /// §8 Wording. Nil: a kind that is never shown. `me`: this account, for a reaction's target.
+    /// Nil: a kind that is never shown. `me`: this account, for a reaction's target.
     /// - Parameter words: the message's text as shown (its mentions named), when it has any.
     static func bodyText(_ body: Body, me: ID16?, words: String? = nil) -> String? {
         switch body {
         case .text(let text, _): clipped(words ?? text)
         case .card(_, let text): firstLine(words ?? text) ?? String(localized: "Sent a link")
         case .media(let items, let text): firstLine(words ?? text) ?? Self.mediaLine(items)
-        // The file's name, without an emoji of Plain's (§8: "no emoji added by Plain").
         case .file(let file, let text): firstLine(words ?? text) ?? clipped(file.name)
-        // The extension cannot read the target today (it holds no history; notifications spec
-        // §8 "Reaction quotes"), so a reaction to this account's message says "your message".
+        // The extension holds no history, so it cannot read the target: the row says "your message".
         case .reaction: reactionText(body, me: me, target: nil)
         default: nil
         }
     }
 
-    /// §8 "Reaction": the reaction and what it was to, iMessage-style. `me`: this account, when
-    /// the caller can tell; a reaction whose signed `target_author` is someone else then never
-    /// says "your" (the server's `quiet` is only the sender's claim). `target`: the reacted-to
-    /// message, only from a source that holds this account's own messages and drops unsent and
-    /// deleted ones; nil says "your message". Nil result: a removal, which never shows.
+    /// The reaction and what it was to. A reaction whose signed `target_author` is not `me` never says "your": the server's `quiet` is only
+    /// the sender's claim. `target`: only from a source that holds this account's own messages and drops unsent and deleted ones; nil says
+    /// "your message". Nil result: a removal, which never shows.
     static func reactionText(_ body: Body, me: ID16?, target: ReactionTarget?) -> String? {
         guard case .reaction(_, let author, let emoji, let remove) = body, !remove else { return nil }
         if let me, author != me { return String(localized: "Reacted \(emoji) to a message") }
@@ -469,8 +405,7 @@ public enum NotificationComposer {
         }
     }
 
-    /// A reacted-to message's words for the row: its first line, sanitized, cut at
-    /// `NotificationChoices.reactionQuoteScalars`. Nil when nothing readable is left.
+    /// The message's first line, sanitized and cut at `NotificationChoices.reactionQuoteScalars`. Nil when nothing readable is left.
     static func quoted(_ text: String) -> String? {
         guard let line = MessageText.sanitized(text).split(separator: "\n", omittingEmptySubsequences: true).first else { return nil }
         let s = line.trimmingCharacters(in: .whitespaces)
@@ -480,7 +415,7 @@ public enum NotificationComposer {
         return cut.trimmingCharacters(in: .whitespaces) + "…"
     }
 
-    /// "Photo", "Video", "3 Photos", "2 Photos, 1 Video": what a `media` message holds.
+    /// "Photo", "Video", "3 Photos", "2 Photos, 1 Video".
     static func mediaLine(_ items: [AttachmentRef]) -> String {
         let videos = items.filter { $0.type == .mp4 }.count
         let photos = items.count - videos
@@ -493,7 +428,7 @@ public enum NotificationComposer {
         }
     }
 
-    /// "4 new", "2 mentions", "Ana and 3 more · 9 new" (§8). Nothing for a single message.
+    /// "4 new", "2 mentions", "Ana and 3 more · 9 new". Nothing for a single message.
     static func subtitle(info: Wire.PushPayload.Info, sender: NotificationPlan.Person, isGroup: Bool) -> String? {
         let n = info.n ?? 1, w = info.w ?? 0
         guard n > 1 else { return nil }
@@ -516,17 +451,14 @@ public enum NotificationComposer {
 }
 
 
-/// What a reaction row says the reaction was to (notifications spec §8 "Reaction quotes"): this
-/// account's own message, as its source read it. No source exists in the extension yet, so
-/// rows say "your message"; the wording is ready for one.
+/// What a reaction row says the reaction was to. No source exists in the extension yet, so rows say "your message".
 enum ReactionTarget: Equatable, Sendable {
-    /// Words to quote: a text, a caption, a link's text, a file's name.
+    /// A text, a caption, a link's text, a file's name.
     case quote(String)
     case photo, photos, video, videos, photosAndVideos
     /// A link with no text of its own.
     case link
 
-    /// The target as its own body reads: a caption first, as the row of the message itself does.
     /// Nil for a kind that is not a message.
     init?(_ body: Body) {
         switch body {
@@ -549,10 +481,8 @@ enum ReactionTarget: Equatable, Sendable {
     }
 }
 
-/// The photo a notification shows (owner, 2026-12-07): the first item of a `media` message, when
-/// it is a picture whose sealed object is at most `NotificationChoices.pictureMaxBytes`. The
-/// extension fetches it as the app does (`GET /v1/attachments/{id}`, the presigned URL), checks
-/// its length and SHA-256, opens it chunk by chunk to a file and hands iOS a downscaled copy.
+/// The photo a notification shows: the first item of a `media` message, when it is a picture whose sealed object is at most
+/// `NotificationChoices.pictureMaxBytes`.
 public struct NotificationPicture: Equatable, Sendable {
     public let id: ID16
     public let key: Data

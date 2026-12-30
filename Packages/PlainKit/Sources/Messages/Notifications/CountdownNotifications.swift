@@ -2,41 +2,38 @@ import Foundation
 import MessagesCore
 import UserNotifications
 
-/// Countdowns in notifications (docs/research/chat-timer-plan.md §5.2, §13.3, §14.8): the answer
-/// buttons on a countdown's row, the reminder at zero, and the extension's row decoration.
+/// Countdowns in notifications: the answer buttons on a countdown's row, the reminder at zero, and the
+/// extension's row decoration.
 public enum CountdownNotifications {
-    /// A countdown message's row: In, Late, Can't, which answer without opening Plain (`options: []`,
-    /// as Reply: usable on a locked phone, D7).
+    /// A countdown message's row: In, Late, Can't, which answer without opening Plain, on a locked phone too.
     public static let category = "countdown"
     public static let answerIn = "countdown.in"
     public static let answerLate = "countdown.late"
     public static let answerOut = "countdown.out"
-    /// The reminder at zero: a recipient's (no buttons), the sender's (Nudge, which opens the chat).
+    /// The reminder at zero: a recipient's has no buttons; the sender's has Nudge, which opens the chat.
     public static let reminderCategory = "countdown.reminder"
     public static let senderReminderCategory = "countdown.reminder.mine"
     public static let nudgeAction = "countdown.nudge"
-    /// The reminder's identifier: one per countdown, so scheduling twice replaces it.
+    /// One reminder identifier per countdown, so scheduling twice replaces it.
     public static let reminderPrefix = "countdown."
-    /// `userInfo` keys: the message's client id on a countdown's row, and reminder metadata kept
-    /// on local reminder requests (`SystemNotificationCenter`).
+    /// `userInfo` key: the message's client id.
     public static let messageKey = "plain.m"
     public static let keyKey = "plain.k"
     public static let senderKey = "plain.s"
     public static let seqKey = "plain.q"
     public static let endKey = "plain.e"
-    /// `userInfo` boolean flag marking a redacted reminder request or delivered row (§13.3, R17).
+    /// `userInfo` flag marking a redacted reminder request or delivered row.
     public static let redactedKey = "plain.cd.redacted"
-    /// `userInfo` opaque per-install account tag of the account that decrypted a countdown push
-    /// (§5.1, §13.3), so a tap after an account switch is ignored before touching the journal.
+    /// `userInfo` key: the opaque per-install tag of the account that decrypted the push, so a tap after an
+    /// account switch is ignored before touching the journal.
     public static let accountTagKey = "plain.cd.a"
 
-    /// Account-scoped reminder identifier: `"countdown.<accountTag>.<key>"` (§13.3).
+    /// `"countdown.<accountTag>.<key>"`.
     public static func reminderID(accountTag: String, key: String) -> String {
         CountdownEffects.reminderID(accountTag: accountTag, key: key)
     }
 
-    /// Parses either an account-scoped `"countdown.<accountTag>.<key>"` or a legacy 2-part
-    /// `"countdown.<key>"` reminder identifier.
+    /// Also parses the legacy form without an account tag, `"countdown.<key>"`.
     public static func parseReminderID(_ id: String) -> ParsedCountdownReminderID? {
         CountdownEffects.parseReminderID(id)
     }
@@ -63,7 +60,6 @@ public enum CountdownNotifications {
         ]
     }
 
-    /// The answer an action stands for.
     public static func answer(forAction action: String) -> CountdownAnswer? {
         switch action {
         case answerIn: .going
@@ -75,9 +71,8 @@ public enum CountdownNotifications {
 
     // MARK: The extension
 
-    /// The row's category, metadata (`keyKey`, `senderKey`, `messageKey`, `accountTagKey`), and
-    /// subtitle for a countdown that still runs by the sender's clock (the extension has no server
-    /// time; the app decides for real when a button is pressed).
+    /// The row's category, metadata and subtitle for a countdown that still runs by the sender's clock (the
+    /// extension has no server time; the app decides for real when a button is pressed).
     static func decorate(
         _ c: UNMutableNotificationContent,
         plan: NotificationPlan,
@@ -101,8 +96,7 @@ public enum CountdownNotifications {
         // A hidden message, or a link under a chat's hidden media, says nothing of its countdown.
         guard end > nowMs, !plan.madeHidden, !(plan.carriesMedia && plan.madeHidingMedia) else { return }
         c.subtitle = CountdownWords.left(ms: end - nowMs)
-        // Install the actionable countdown category only when an account tag was computed so an
-        // untagged row never exposes buttons that could act under a different account (F5).
+        // Buttons only with an account tag: an untagged row could act under a different account.
         if validTag != nil {
             c.categoryIdentifier = category
         } else if c.categoryIdentifier == category {
@@ -111,7 +105,6 @@ public enum CountdownNotifications {
     }
 }
 
-/// The words of countdowns in notifications. Plain's wording style: short, no emoji of Plain's.
 public enum CountdownWords {
     public static let countdown = String(localized: "Countdown")
     public static let answerIn = String(localized: "I'm in")
@@ -119,7 +112,7 @@ public enum CountdownWords {
     public static let answerOut = String(localized: "Can't")
     public static let nudge = String(localized: "Nudge")
     public static let now = String(localized: "Now")
-    /// Prefix on the sender's own reminder body so it never reads as a message from themselves.
+    /// Prefix on the sender's own reminder, so it never reads as a message from themselves.
     public static let you = String(localized: "You")
 
     /// "10 min", "1 hr 5 min", "less than a minute".

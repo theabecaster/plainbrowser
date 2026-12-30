@@ -2,33 +2,28 @@ import BrowserCore
 import Foundation
 import MessagesCore
 
-/// A handoff record (docs/messages-storage.md S6.20 to S6.22, protocol §14): what the Share
-/// extension leaves in the App Group for the app's outbox. The extension writes the record
-/// durably before anything else; the app imports it into its outbox and deletes it.
+/// What the Share extension leaves in the App Group for the app's outbox (docs/messages-storage.md S6.20 to
+/// S6.22, protocol §14). The extension writes the record durably before anything else, then seals and posts it
+/// itself: the sealed bundle goes into the record before its first post (`bundle.bin`), the server's answer
+/// after it (`sent.json`).
 ///
-/// The extension seals and posts the record itself (docs/decisions.md, "Share sheet: Send sends").
-/// Before its first post it stores the sealed bundle in the record (`bundle.bin`), and after the
-/// server's answer the answer (`sent.json`). The app imports the record either way: with the
-/// answer the message is sent from the start, with only the bundle the outbox posts those bytes
-/// again, and with neither the app seals it afresh under the record's client id.
+/// The app imports the record either way and deletes it: with the answer the message is sent from the start,
+/// with only the bundle the outbox posts those bytes again, and with neither the app seals it afresh under the
+/// record's client id.
 public struct HandoffRecord: Equatable, Sendable {
     public static let version: UInt64 = 1
 
-    /// The shared content: a link, a note, or both.
     public struct Content: Equatable, Sendable {
         public var url: URL?
-        /// The page's title as the sharing app gave it, when it gave one.
+        /// As the sharing app gave it.
         public var title: String?
         public var text: String?
-        /// The link's preview picture as the sharing app gave it, already made a card picture
-        /// (`CardBuilder.thumbnail`: a JPEG of at most 1,080 px). Kept beside the record as
-        /// `picture.jpg`, never in its JSON.
+        /// The link's preview picture from the sharing app, already a card picture (`CardBuilder.thumbnail`). Kept
+        /// beside the record as `picture.jpg`, never in its JSON.
         public var picture: Data?
-        /// The link's card as it was built for this share (`ShareSession.prepare`): the page's
-        /// author, caption and shape. Kept in the record, so whoever sends it (the extension
-        /// now, the app later) sends this card and no other. Nil: no card was built; the link
-        /// goes as its address and the sharing app's title, unless the app builds one at import
-        /// (only for a record nothing was sealed for).
+        /// The link's card as built for this share (`ShareSession.prepare`): whoever sends the record sends this card
+        /// and no other. Nil: the link goes as its address and the sharing app's title, unless the app builds a card at
+        /// import (only for a record nothing was sealed for).
         public var card: MessageCard?
 
         public init(url: URL?, title: String? = nil, text: String?, picture: Data? = nil, card: MessageCard? = nil) {
@@ -41,14 +36,12 @@ public struct HandoffRecord: Equatable, Sendable {
 
         public var isEmpty: Bool { url == nil && (text ?? "").isEmpty }
 
-        /// The message this content is: the link as its built card with the card's picture, or,
-        /// with no card built, as a card of its address and the title the sharing app gave; the
-        /// text beside it. The extension seals it and the app stores it from this one place, so
-        /// both hold the same words.
+        /// The message this content is. The extension seals it and the app stores it from this one place, so both hold
+        /// the same words.
         public var message: OutgoingMessage {
             guard let url else { return OutgoingMessage(text: text ?? "") }
             guard var card else { return OutgoingMessage(text: text ?? "", card: MessageCard(url: url, title: title)) }
-            // No picture came with the record (it could not be written or read): no room for one.
+            // No picture came with the record: no room for one.
             if picture == nil { card.imageAspect = nil }
             return OutgoingMessage(text: text ?? "", card: card, cardImage: card.imageAspect == nil ? nil : picture)
         }
@@ -56,32 +49,27 @@ public struct HandoffRecord: Equatable, Sendable {
 
     /// The message's client id (a UUIDv7): the outbox sends with it, so the message goes once.
     public var clientID: ID16
-    /// `Messages/session`'s generation when the record was written: the app imports only records
-    /// of the current one (S11.6).
+    /// `Messages/session`'s generation when the record was written: only records of the current one are imported.
     public var generation: UInt64
-    /// Originating account and device from `Messages/session` when the record was written
-    /// (design §13 [r25]). Nil when reading a pre-update legacy record without provenance (`isLegacy`);
-    /// legacy records are never imported and stay on disk until normal 30-day expiry removes them.
+    /// The account and device in `Messages/session` when the record was written. Nil in a legacy record
+    /// (`isLegacy`), which is never imported and stays on disk until its 30-day expiry.
     public var accountID: ID16?
     public var deviceID: ID16?
-    /// True only for genuine pre-update legacy records whose JSON omitted both `account_id` and
-    /// `device_id` keys (not for explicit nulls, malformed, or partially populated provenance).
+    /// True only when the JSON omitted both `account_id` and `device_id`, not for null, malformed or partial ones.
     public var isLegacy: Bool
     public var conversationID: ID16
     public var content: Content
     public var createdAt: UInt64
-    /// `bundle.bin`: the sealed bundle the extension stored before it posted it. Read at import,
-    /// never part of `record.json`.
+    /// `bundle.bin`: the sealed bundle the extension stored before it posted it.
     public var bundle: Data?
     /// `sent.json`: the server's answer to the extension's post.
     public var sent: Sent?
-    /// `picture-ref.json`: the card's picture as the extension uploaded it and sealed it into
-    /// `bundle.bin`. With a bundle: present exactly when that bundle's card carries the picture.
+    /// `picture-ref.json`: the uploaded card picture. With a bundle: present exactly when that bundle's card carries
+    /// the picture.
     public var pictureRef: Picture?
 
-    /// A card picture the extension uploaded (api §9): what the attachment ref in the sealed
-    /// body says, kept in the clear beside the record so the app can show the same picture on
-    /// its own bubble without opening the bundle or uploading again.
+    /// A card picture the extension uploaded: what the attachment ref in the sealed body says, in the clear, so the
+    /// app can show the picture without opening the bundle or uploading again.
     public struct Picture: Equatable, Sendable, Codable {
         public var id: String
         public var key: Data
@@ -101,7 +89,7 @@ public struct HandoffRecord: Equatable, Sendable {
         }
     }
 
-    /// The server's answer to a bundle (api §5): its place in the conversation and when.
+    /// The message's place in the conversation, and when it was accepted.
     public struct Sent: Equatable, Sendable, Codable {
         public var seq: UInt64
         public var acceptedAt: UInt64
@@ -197,7 +185,6 @@ public struct HandoffRecord: Equatable, Sendable {
         }
     }
 
-    /// The built card's words in `record.json` (its picture is `picture.jpg`).
     private struct Card: Codable {
         var url: String
         var title: String?
@@ -244,9 +231,8 @@ public struct HandoffRecord: Equatable, Sendable {
         guard let f = try? JSONDecoder().decode(File.self, from: data), f.v == version, let generation = f.generation,
               let client = f.client_id.flatMap(ID16.init(uuidString:)), let conversation = f.conversation_id.flatMap(ID16.init(uuidString:))
         else { return nil }
-        // Pre-update legacy records omit both `account_id` and `device_id` keys (`isLegacy == true`).
-        // Records carrying explicit null, malformed, or partial provenance fail parsing (`nil`) so
-        // they are never treated as legacy records and are discarded as malformed.
+        // Null, malformed or partial provenance fails parsing, so such a record is discarded as malformed and never
+        // treated as a legacy one.
         let isLegacy = !f.hasProvenanceKey
         let account = f.account_id.flatMap(ID16.init(uuidString:))
         let device = f.device_id.flatMap(ID16.init(uuidString:))
@@ -261,27 +247,24 @@ public struct HandoffRecord: Equatable, Sendable {
     }
 }
 
-/// The `Handoff/` folder: the Share extension's writes and the app's import.
 public struct HandoffStore: Sendable {
     public enum Failure: Error { case io(Int32), sessionChanged }
 
     static let recordName = "record.json"
     static let pictureName = "picture.jpg"
-    /// A card picture is a few hundred KB; anything past this beside a record is not one.
     static let pictureMaxBytes = 2 * 1024 * 1024
     static let lockName = "lock"
     static let bundleName = "bundle.bin"
     static let sentName = "sent.json"
     static let pictureRefName = "picture-ref.json"
-    /// Written into a record its sheet cancelled when the record could be neither renamed nor
-    /// removed: the import deletes it unsent (bug audit D11).
+    /// Written into a record its sheet cancelled when the record could be neither renamed nor removed: the import
+    /// deletes it unsent.
     static let cancelledName = "cancelled"
-    /// Save for Later's records from shipped builds (signed out, S6.22). Not Messages' any more:
-    /// the app's share-saves import (`ShareSaveInbox`, PlainShared) reads them into the reading
-    /// list and deletes them, so the import here leaves them alone.
+    /// Save for Later's records from older builds: `ShareSaveInbox` (PlainShared) reads them into the reading list
+    /// and deletes them, so the import here leaves them alone.
     static let savedPrefix = "saved-"
     static let tmpPrefix = ".tmp-"
-    /// A `.tmp-` folder (an extension killed mid-write) is discarded after 1 hour (S6.22).
+    /// A `.tmp-` folder (an extension killed mid-write) is discarded after 1 hour.
     static let tmpLifeMs: UInt64 = MessagesRules.hourMs
     /// An unsent item expires when its client id is 30 days old (protocol §14 rule 6).
     static let recordLifeMs: UInt64 = MessagesRules.submitMaxAgeMs
@@ -316,23 +299,21 @@ public struct HandoffStore: Sendable {
 
     // MARK: Writing (extension)
 
-    /// Publishes one record by durable rename (S3.7) from `.tmp-<uuid>/` with `record.json` and
-    /// its `lock` inside, and lets it go at once: the app sends it.
+    /// Publishes one record by durable rename and lets it go at once: the app sends it.
     public func publish(_ record: HandoffRecord) throws {
         try open(record).release()
     }
 
-    /// Publishes one record and keeps its lock (S6.20): the caller is the one process that may
-    /// send it, until it releases the record or dies. After this returns the message will be
-    /// sent exactly once, by this process or, once the lock is free, by the app.
+    /// Publishes one record and keeps its lock: the caller is the one process that may send it, until it releases
+    /// the record or dies. After this returns the message is sent exactly once, by this process or by the app.
     public func open(_ record: HandoffRecord) throws -> OpenHandoff {
         let name = record.clientID.uuidString
-        // The picture is written with the record, before the folder has its name: the app never
-        // sees a record whose picture is still to come.
+        // The picture is written before the folder has its name: the app never sees a record whose picture is still to
+        // come.
         guard let lock = try publish(json: record.json, as: name, locked: true, picture: record.content.picture) else { throw Failure.io(EWOULDBLOCK) }
         let folder = directory.appending(path: name, directoryHint: .isDirectory)
-        // The record on disk is what both processes go by: a picture that was not written (too
-        // large, no room) is not part of it, so the sender neither uploads nor seals it.
+        // The record on disk is what both processes go by: a picture that was not written is not part of it, so the
+        // sender neither uploads nor seals it.
         var record = record
         if record.content.picture != nil, !FileManager.default.fileExists(atPath: folder.appending(path: Self.pictureName).path) {
             record.content.picture = nil
@@ -340,9 +321,8 @@ public struct HandoffStore: Sendable {
         return OpenHandoff(record: record, folder: folder, lock: lock)
     }
 
-    /// `locked`: the lock is taken while the folder still has its temporary name, so no other
-    /// process ever sees the record without its writer's lock on it (`flock` follows the file
-    /// through the rename).
+    /// `locked`: the lock is taken while the folder still has its temporary name, so no other process ever sees the
+    /// record without its writer's lock (`flock` follows the file through the rename).
     @discardableResult
     private func publish(json: Data, as name: String, locked: Bool, picture: Data? = nil) throws -> Lock? {
         let fm = FileManager.default
@@ -356,10 +336,9 @@ public struct HandoffStore: Sendable {
         var lock: Lock?
         do {
             try DurableFile.write(json, to: tmp.appending(path: Self.recordName))
-            // The picture is a nicety: a record goes without one that could not be written.
+            // A record goes without a picture that could not be written.
             if let picture, picture.count <= Self.pictureMaxBytes {
                 let file = tmp.appending(path: Self.pictureName)
-                // Whole or not at all.
                 if (try? DurableFile.write(picture, to: file)) == nil { try? fm.removeItem(at: file) }
             }
             try DurableFile.write(Data(), to: tmp.appending(path: Self.lockName))
@@ -374,22 +353,18 @@ public struct HandoffStore: Sendable {
             try? fm.removeItem(at: tmp)
             throw error
         }
-        // Past the rename the record is in place and the app will import it: a failed sync of the
-        // folder is not "not saved", which would invite a second send of the same share.
+        // Past the rename the app will import the record: a failed sync of the folder is not "not saved", which would
+        // invite a second send of the same share.
         try? DurableFile.sync(directory: directory)
         return lock
     }
 
     // MARK: Import (app)
 
-    /// Imports every record whose lock can be taken (S6.21). `commit` puts one record in the
-    /// outbox and returns true once that is durable; only then is the record deleted. Records with
-    /// known provenance whose generation, account or device does not match are deleted unread.
-    /// Legacy (no-provenance) pre-update records are NEVER imported and NEVER deleted at import;
-    /// they stay on disk until normal 30-day expiry (`recordLifeMs`) removes them. Records that
-    /// were successfully read and fail parsing or are over 30 days old are deleted; I/O read
-    /// failures leave the folder untouched so a later readable pass can import or expire it (C5).
-    /// Old `.tmp-` folders go too; Save for Later's old records are not this import's (`savedPrefix`).
+    /// Imports every record whose lock can be taken. `commit` puts one record in the outbox and returns true once
+    /// that is durable; only then is the record deleted. Records of another generation, account or device are
+    /// deleted unread. Legacy records are never imported, and stay until their 30-day expiry. Malformed and expired
+    /// records are deleted; a record that cannot be read now is left untouched for a later pass.
     /// Returns the number imported.
     @discardableResult
     public func importAll(
@@ -406,8 +381,7 @@ public struct HandoffStore: Sendable {
                 continue
             }
             if name.hasPrefix(Self.savedPrefix) { continue }
-            // The lock is held for every change inside the folder; a writer still at work, or
-            // another importer, keeps it and this pass leaves the record alone.
+            // Held for every change inside the folder. A writer still at work, or another importer, keeps it.
             guard let lock = Lock(folder.appending(path: Self.lockName)) else { continue }
             defer { lock.release() }
             guard keepsAfterCancel(folder) else { continue }
@@ -426,8 +400,7 @@ public struct HandoffStore: Sendable {
                 continue
             }
             if record.isLegacy {
-                // Legacy pre-update record without provenance: never imported and never deleted
-                // at import; stays on disk until normal 30-day record expiry removes it.
+                // Legacy: left until its expiry.
                 continue
             }
             guard record.generation == generation,
@@ -456,9 +429,8 @@ public struct HandoffStore: Sendable {
                     }
                 }
             }
-            // What the extension's own send left: its sealed bundle, the server's answer, and
-            // the picture it uploaded for that bundle's card. Any unreadable sidecar (I/O or
-            // decode failure) preserves the folder untouched so a later pass can import it whole.
+            // What the extension's own send left. Any unreadable sidecar leaves the folder untouched, so a later pass can
+            // import it whole.
             switch FileRead.bytes(at: folder.appending(path: Self.bundleName)) {
             case .present(let data):
                 record.bundle = data
@@ -491,9 +463,8 @@ public struct HandoffStore: Sendable {
         return imported
     }
 
-    /// Removes abandoned `.tmp-` folders, successfully read unparseable entries, and records past
-    /// their 30-day expiry without importing or deleting any non-expired waiting record. I/O read
-    /// failures leave the folder untouched (C5).
+    /// Removes abandoned `.tmp-` folders, malformed entries and expired records, and nothing that still waits. A
+    /// read failure leaves the folder untouched.
     public func pruneExpired(nowMs: UInt64) async {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
@@ -523,8 +494,8 @@ public struct HandoffStore: Sendable {
         }
     }
 
-    /// False for a record its sheet cancelled (deleted here, never sent) and for one whose mark
-    /// cannot be read (left for a later pass): only a record with no mark goes on.
+    /// False for a cancelled record (deleted here, never sent) and for one whose mark cannot be read (left for a later
+    /// pass).
     private func keepsAfterCancel(_ folder: URL) -> Bool {
         switch FileRead.stat(at: folder.appending(path: Self.cancelledName)) {
         case .absent:
@@ -548,8 +519,7 @@ public struct HandoffStore: Sendable {
         do {
             data = try readRecordData(folder.appending(path: Self.recordName))
         } catch {
-            // Preserve the folder on I/O read failures; only prune or reject after a successful
-            // read establishes a malformed or expired record (C5).
+            // Only a successful read may call a record malformed or expired.
             return .unreadable
         }
         guard let record = HandoffRecord.parse(data), record.clientID.uuidString == expectedName else {
@@ -563,7 +533,6 @@ public struct HandoffStore: Sendable {
         return !overflow && nowMs >= expiresAt
     }
 
-    /// How many records wait for the app ("1 waiting to send").
     public var waitingCount: Int {
         ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { !$0.hasPrefix(Self.tmpPrefix) && !$0.hasPrefix(Self.savedPrefix) }.count
@@ -575,9 +544,8 @@ public struct HandoffStore: Sendable {
         return nowMs > madeMs ? nowMs - madeMs : 0
     }
 
-    /// An exclusive `flock`, taken without waiting (protocol §14 "Handoff records" rule 1). The
-    /// kernel releases it when the holder dies.
-    /// Held under a background assertion (`SharedFileLock`, 0xdead10cc): no background time, no lock.
+    /// An exclusive `flock`, taken without waiting; the kernel releases it when the holder dies. Held under a
+    /// background assertion (`SharedFileLock`): no background time, no lock.
     struct Lock: Sendable {
         let hold: SharedFileLock.Hold
 
@@ -598,15 +566,14 @@ public struct HandoffStore: Sendable {
     }
 }
 
-/// A record the Share extension published and still holds the lock of (S6.20): the one process
-/// that may send it. Everything it adds to the record is published by durable rename, so the
-/// app, which imports the record once the lock is free, finds each file whole or not at all.
+/// A record the Share extension published and still holds the lock of: the one process that may send it. Everything
+/// it adds is published by durable rename, so the app finds each file whole or not at all.
 public final class OpenHandoff: @unchecked Sendable {
     public let record: HandoffRecord
     let folder: URL
     private let guarded = NSLock()
     private var lock: HandoffStore.Lock?
-    /// `discard`'s rename and removal; tests fail them.
+    /// Tests fail them.
     var moveAside: @Sendable (URL, URL) -> Bool = { rename($0.path, $1.path) == 0 }
     var remove: @Sendable (URL) -> Bool = { (try? FileManager.default.removeItem(at: $0)) != nil }
 
@@ -618,33 +585,28 @@ public final class OpenHandoff: @unchecked Sendable {
 
     deinit { lock?.release() }
 
-    /// Three-way read of the bundle stored by an earlier attempt whose answer never came: `.absent`
-    /// only on confirmed missing-file errors; `.unreadable` on any I/O or injected fault so a retry
-    /// never reseals over a bundle whose server outcome is unknown (round 6, Q6).
+    /// The bundle an earlier attempt stored, whose answer never came. `.unreadable` on any I/O fault, so a retry never
+    /// reseals over a bundle whose server outcome is unknown.
     func readBundleThreeWay() -> ThreeWayRead<Data> {
         FileRead.bytes(at: folder.appending(path: HandoffStore.bundleName))
     }
 
-    /// Three-way read of the picture ref stored by an earlier seal of this record: `.absent` only
-    /// on confirmed missing-file errors; `.unreadable` on any I/O, decode, or injected fault so a
-    /// retry never silently drops or replaces an existing picture ref (round 6, Q6).
+    /// The picture ref an earlier seal stored. `.unreadable` on any fault, so a retry never drops or replaces an
+    /// existing ref.
     func readPictureRefThreeWay() -> ThreeWayRead<HandoffRecord.Picture> {
         FileRead.decode(HandoffRecord.Picture.self, at: folder.appending(path: HandoffStore.pictureRefName))
     }
 
-    /// The bundle stored by an earlier attempt whose answer never came: the next attempt posts
-    /// these bytes again (protocol §14 "Handoff records" rule 3).
+    /// The next attempt posts these bytes again (protocol §14 "Handoff records" rule 3).
     var bundle: Data? { try? readBundleThreeWay().valueOrAbsent() }
 
-    /// The picture an earlier seal of this record uploaded: the next seal carries the same one.
+    /// The next seal carries the same picture.
     var pictureRef: HandoffRecord.Picture? { try? readPictureRefThreeWay().valueOrAbsent() }
 
-    /// Stores the uploaded picture's ref, durable before the bundle that carries it: a record
-    /// with a bundle and this file is a card with its picture; with a bundle and without it, a
-    /// card without.
-    /// - Returns: false when the ref is not in the record (the card is sealed without its
-    ///   picture). A ref whose file is there but could not be made durable or removed counts as
-    ///   there: the import goes by the file.
+    /// Stores the uploaded picture's ref, durable before the bundle that carries it: a record with a bundle and no ref is
+    /// a card without its picture.
+    /// - Returns: false when the ref is not in the record (the card is then sealed without its picture). A ref whose file
+    ///   is there but could not be made durable or removed counts as there: the import goes by the file.
     func publishPictureRef(_ picture: HandoffRecord.Picture) -> Bool {
         let file = folder.appending(path: HandoffStore.pictureRefName)
         guard let data = try? JSONEncoder().encode(picture) else { return false }
@@ -653,19 +615,17 @@ public final class OpenHandoff: @unchecked Sendable {
         return FileManager.default.fileExists(atPath: file.path)
     }
 
-    /// Stores the sealed bundle, durable before its first post.
+    /// Durable before the bundle's first post.
     func publishBundle(_ data: Data) throws {
         try DurableFile.publish(data, at: folder.appending(path: HandoffStore.bundleName))
     }
 
-    /// After an answer that proves nothing was accepted: the stored bundle goes, so whoever
-    /// sends next seals afresh.
+    /// After an answer that proves nothing was accepted: whoever sends next seals afresh.
     func removeBundle() {
         unlink(folder.appending(path: HandoffStore.bundleName).path)
         try? DurableFile.sync(directory: folder)
     }
 
-    /// The server's answer, for the app's import.
     func markSent(_ sent: HandoffRecord.Sent) {
         guard let data = try? JSONEncoder().encode(sent) else { return }
         try? DurableFile.publish(data, at: folder.appending(path: HandoffStore.sentName))
@@ -679,13 +639,11 @@ public final class OpenHandoff: @unchecked Sendable {
         }
     }
 
-    /// Deletes the record, still under its lock: it is never sent. First it loses its name (one
-    /// atomic rename to a `.tmp-` name, which no import ever reads and the app sweeps after an
-    /// hour), so a process ended before the files are gone still sends nothing. When neither
-    /// worked, a `cancelled` mark goes into the record, which the import honours: the extension
-    /// ends when its sheet closes and frees the lock, so the lock alone would let the app send
-    /// it (bug audit D11). False when the mark could not be written either: the lock is kept, so
-    /// nothing sends while this process lives.
+    /// Deletes the record, still under its lock: it is never sent. One atomic rename to a `.tmp-` name comes first, so a
+    /// process ended before the files are gone still sends nothing. When neither works, a `cancelled` mark goes into the
+    /// record, which the import honours: the lock is freed when the extension ends, so the lock alone would let the app
+    /// send it. False when the mark could not be written either: the lock is kept, so nothing sends while this process
+    /// lives.
     @discardableResult
     public func discard() -> Bool {
         guarded.withLock {
@@ -710,20 +668,18 @@ public final class OpenHandoff: @unchecked Sendable {
 
 /// A conversation the Share extension can send to, from the trust snapshot.
 public struct ShareTarget: Identifiable, Equatable, Sendable {
-    /// The conversation id.
     public let id: ID16
     public var title: String
     /// A DM: "@handle". A group: "4 people".
     public var detail: String
     public var avatar: String?
     public var isGroup: Bool
-    /// The people its picture is made of when it has no photo of its own: a DM's other person,
-    /// a group's first two others (drawn overlapping, as the in-app grid does).
+    /// The people its picture is made of when it has no photo: a DM's other person, a group's first two others.
     public var faces: [ShareFace]
     /// What the search field matches, lowercased.
     var haystack: String
-    /// The session the target was listed under. `ShareSession.send` refuses a target of another
-    /// session: a pick made for one account is never sent by the next one to sign in.
+    /// `ShareSession.send` refuses a target of another session: a pick made for one account is never sent by the next one
+    /// to sign in.
     var session: MessagesSessionFile?
 
     public init(
@@ -739,8 +695,7 @@ public struct ShareTarget: Identifiable, Equatable, Sendable {
     }
 }
 
-/// One person in a share target's picture: their photo (an App Group avatar file) or their
-/// initial on their wash, which comes from the account id, the same wash as in Messages.
+/// A photo (an App Group avatar file), or an initial on the wash the account id gives, the same as in Messages.
 public struct ShareFace: Equatable, Sendable {
     public var account: ID16
     public var initial: String
@@ -754,14 +709,11 @@ public struct ShareFace: Equatable, Sendable {
 }
 
 public enum ShareTargets {
-    /// The fixed size of the recents row: what fits a phone's width without scrolling far.
     public static let recentsLimit = 12
 
-    /// Accepted conversations whose people this device trusts, in the snapshot's order (the app
-    /// writes the most recently active first and leaves out the oldest when the file is full).
-    /// Fail closed (protocol §14): a DM whose contact is missing, blocked or `changed` is left out.
-    /// `plainTeam`: Plain Team's account on this server, left out: nothing reaches it by the share
-    /// sheet (docs/research/team-friend-design.md §2.1).
+    /// Accepted conversations whose people this device trusts, in the snapshot's order (most recently active first). Fail
+    /// closed (protocol §14): a DM whose contact is missing, blocked or `changed` is left out. So is `plainTeam`, Plain
+    /// Team's account on this server: nothing reaches it by the share sheet.
     public static func all(_ snapshot: TrustSnapshot, plainTeam: String? = nil) -> [ShareTarget] {
         snapshot.conversations.compactMap { c -> ShareTarget? in
             guard c.state == .accepted else { return nil }
@@ -795,8 +747,7 @@ public enum ShareTargets {
         return targets.filter { $0.haystack.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 
-    /// What the sheet says after a send that did not go to every pick: what failed and what to
-    /// do, then who has it. Names in full, as VoiceOver reads them. One line per cause.
+    /// What the sheet says after a send that did not go to every pick, one line per cause.
     public static func outcome(_ result: ShareResult) -> String {
         func names(_ targets: [ShareTarget]) -> String { ListFormatter.localizedString(byJoining: targets.map(\.title)) }
         func failed(_ reason: ShareFailure) -> [ShareTarget] { result.failed.filter { $0.reason == reason }.map(\.target) }
@@ -835,13 +786,13 @@ public enum ShareTargets {
         return lines.joined(separator: "\n")
     }
 
-    /// "Send to Ana", "Send to 2" (docs/research/messages-placement.md §4). A person by their first
-    /// name; a group by its whole name, since its first word alone names something else.
+    /// "Send to Ana", "Send to 2". A person by their first name; a group by its whole name, since its first word alone names
+    /// something else.
     public static func sendTitle(_ picked: [ShareTarget]) -> String {
         sendTitle(names: picked.map { ($0.title, $0.isGroup) })
     }
 
-    /// The same for any picker (Send in Plain's grid): each pick's name and whether it is a group.
+    /// The same for any picker (Send in Plain's grid).
     public static func sendTitle(names picked: [(title: String, isGroup: Bool)]) -> String {
         switch picked.count {
         case 0: String(localized: "Send")
@@ -861,30 +812,26 @@ public enum ShareTargets {
     }
 }
 
-/// Why a pick was not sent, in the words the sheet uses (docs/decisions.md, "Share sheet: one
-/// outcome per pick", "Share sheet: Send sends").
+/// Why a pick was not sent.
 public enum ShareFailure: Error, Equatable, Sendable {
-    /// Signed out, or another account signed in, since the sheet opened; or the server ended
-    /// the session ("Sign in again").
+    /// Signed out or another account signed in since the sheet opened, or the server ended the session.
     case signedOut
-    /// The server says the account is banned.
     case banned
-    /// The conversation left the snapshot since the sheet opened: deleted, left or removed from.
+    /// The conversation left the snapshot since the sheet opened.
     case conversationGone
-    /// The record could not be written (the phone is full, most often). Nothing of it is left.
+    /// The record could not be written (most often a full phone). Nothing of it is left.
     case notSaved
-    /// No answer from the server: no network, a timeout. The message may or may not be in; the
-    /// record keeps the sealed bundle, and the next try posts those bytes.
+    /// No answer from the server: the message may or may not be in. The record keeps the sealed bundle, and the next try
+    /// posts those bytes.
     case offline
     /// The other side has not accepted the request yet: the app holds it until they do.
     case waitingForAccept
-    /// Someone's key or devices changed in a way the person must see first: the app asks.
+    /// Someone's key or devices changed in a way the person must see first.
     case keyChanged
-    /// Anything else the extension cannot settle by itself (the membership moved, a limit): the
-    /// app's outbox can.
+    /// Anything else the extension cannot settle by itself: the app's outbox can.
     case needsPlain
 
-    /// The record is kept: Try Again sends it from the sheet, Send Later hands it to the app.
+    /// Try Again sends the kept record from the sheet, Send Later hands it to the app.
     public var keepsRecord: Bool {
         switch self {
         case .offline, .waitingForAccept, .keyChanged, .needsPlain: true
@@ -893,8 +840,7 @@ public enum ShareFailure: Error, Equatable, Sendable {
     }
 }
 
-/// What one tap on Send did: each pick is sent or not, whole (its record is written durably or
-/// not at all), and the others are never held back by one that failed.
+/// Each pick is sent or not, whole; one that failed never holds back the others.
 public struct ShareResult: Equatable, Sendable {
     public struct Failed: Equatable, Sendable {
         public var target: ShareTarget
@@ -908,37 +854,31 @@ public struct ShareResult: Equatable, Sendable {
 
     public var sent: [ShareTarget]
     public var failed: [Failed]
-    /// The picks whose record this sheet holds: only these can go with Send Later. A pick can
-    /// fail with a reason that keeps a record before any record was written (the session file
-    /// unreadable, `needsPlain`), and then has none (bug audit D6).
+    /// The picks whose record this sheet holds: only these can go with Send Later. A pick can fail before any record was
+    /// written, with a reason that would keep one.
     public var kept: Set<ID16>
 
-    /// `kept` nil: every failed pick whose reason keeps a record.
     public init(sent: [ShareTarget], failed: [Failed], kept: Set<ID16>? = nil) {
         self.sent = sent
         self.failed = failed
         self.kept = kept ?? Set(failed.filter(\.reason.keepsRecord).map(\.target.id))
     }
 
-    /// The session ended (signed out, ended by the server, or banned): nothing was written, and
-    /// the sheet reads its state again and shows it.
+    /// The session ended: nothing was written, and the sheet reads its state again.
     public var isSignedOut: Bool {
         sent.isEmpty && !failed.isEmpty && failed.allSatisfy { $0.reason == .signedOut || $0.reason == .banned }
     }
 }
 
-/// What the Share extension does, without its views.
 public struct ShareSession: Sendable {
     public enum State: Equatable, Sendable {
         /// "Open Plain and sign in to Messages to send this."
         case signedOut
-        /// Signed in, but the server ended the session or banned the account: nothing is
-        /// offered to send, and nothing of the session is used.
+        /// Signed in, but the server ended the session or banned the account: nothing is offered to send.
         case ended(MessagesSessionFile.Ended)
         case ready([ShareTarget])
     }
 
-    /// The banned account's line, the Passport's words.
     public static let bannedLine = String(localized: "This account can't use Messages.")
 
     public let environment: MessagesSharedEnvironment
@@ -947,15 +887,13 @@ public struct ShareSession: Sendable {
     let clientHeader: String
     /// The clock: the client id's time, and which prekey window is the current one.
     let now: @Sendable () -> UInt64
-    /// The records of picks that were not sent, each still under its lock: Try Again sends the
-    /// same record, Send Later lets it go to the app, Cancel deletes it.
+    /// The records of picks that were not sent, each still under its lock.
     let kept = KeptRecords()
-    /// The session's end this sheet heard from the server (`ShareSender`), so it offers and
-    /// asks nothing more under it even if the shared mark could not be written.
+    /// The session's end this sheet heard from the server, so it asks nothing more under it even if the shared mark could not
+    /// be written.
     let heard = SessionEndLatch()
     private let building = CardBuilds()
-    /// Builds a shared link's card (docs/research/post-previews.md). Nil (tests, the made-up
-    /// world): no site is asked, and the link goes as its address and the sharing app's title.
+    /// Nil: no site is asked, and the link goes as its address and the sharing app's title.
     let cards: CardBuilder?
 
     public init(environment: MessagesSharedEnvironment, secrets: any SecretStore) {
@@ -977,11 +915,9 @@ public struct ShareSession: Sendable {
         self.now = now
     }
 
-    /// The content with its link's card built, once: the page's own words and picture, and what
-    /// the sharing app handed over where the page gave less. The sheet calls it as soon as it
-    /// has the content, so the card is usually ready by the tap on Send; `send` calls it for a
-    /// content that was not prepared. Bounded by `FixedChoices.messagesShareCardWait`. Content
-    /// with no link, with a card already, or with no builder comes back as it is.
+    /// The content with its link's card built, once, within `FixedChoices.messagesShareCardWait`: the page's own words and
+    /// picture, and what the sharing app handed over where the page gave less. The sheet calls it early, so the card is
+    /// usually ready by the tap on Send.
     public func prepare(_ content: HandoffRecord.Content) async -> HandoffRecord.Content {
         guard let cards, content.card == nil, let url = content.url else { return content }
         let asked = content
@@ -1015,10 +951,9 @@ public struct ShareSession: Sendable {
         })
     }
 
-    /// Three-way check of whether `Messages/sign-out` marks `session` as signed out locally:
-    /// `.present(true)` when a sign-out mark applies (or the session token is absent), `.present(false)`
-    /// when a stale mark belongs to another session/token, `.absent` when no mark exists, and
-    /// `.unreadable(error)` when the mark or Keychain `.session` cannot be read.
+    /// Whether `Messages/sign-out` marks `session` as signed out: `.present(true)` when the mark applies or the session token
+    /// is absent, `.present(false)` for a stale mark of another session or token, `.unreadable` when the mark or the token
+    /// cannot be read.
     func readSignOutMark(_ session: MessagesSessionFile) -> ThreeWayRead<Bool> {
         switch MessagesSignOutMark.readThreeWay(environment.files.signOutMark) {
         case .absent:
@@ -1038,9 +973,8 @@ public struct ShareSession: Sendable {
         }
     }
 
-    /// Three-way check of whether `session` has ended: `.present(ended)` when confirmed ended,
-    /// `.absent` when active, and `.unreadable(error)` when Keychain `.session` or `session-ended`
-    /// cannot be read (so `send` never discards kept records on transient read errors).
+    /// Whether `session` has ended; `.absent` when active. `.unreadable` when the token or `session-ended` cannot be read, so
+    /// `send` never discards kept records on a transient read error.
     func readEnded(_ session: MessagesSessionFile) -> ThreeWayRead<MessagesSessionFile.Ended> {
         if let ended = session.ended { return .present(ended) }
         let token: Data
@@ -1063,11 +997,8 @@ public struct ShareSession: Sendable {
         }
     }
 
-    /// Why this signed-in session cannot send: what the app wrote in the session file, no session
-    /// token (the app deleted it when the server ended the session), this sheet's in-memory latch,
-    /// or this extension's own mark of a refusal from the server for this very session and token
-    /// (`MessagesSessionEndMark`). An unreadable mark never reads as active; an in-memory heard
-    /// end still wins (checked before the mark in `readEnded`).
+    /// Why this signed-in session cannot send: the app's word in the session file, no session token, this sheet's latch, or
+    /// the extension's own mark for this very session and token. An unreadable mark never reads as active.
     func ended(_ session: MessagesSessionFile) -> MessagesSessionFile.Ended? {
         switch readEnded(session) {
         case .present(let ended): return ended
@@ -1083,11 +1014,9 @@ public struct ShareSession: Sendable {
         case unreadableMark(MessagesSessionFile, token: Data)
     }
 
-    /// When `session-ended` cannot be read (and no end was latched in memory yet), asks the server
-    /// whether this session has ended instead of proceeding blindly or dropping a real ban/end.
-    /// If the server confirms `.banned` or `.signInAgain`, latches it in `heard` so this and every
-    /// later pick stops even if the mark still cannot be written; otherwise returns `nil` so the
-    /// caller stays fail-closed (`.needsPlain`) without discarding kept records.
+    /// When `session-ended` cannot be read, asks the server whether this session has ended. A confirmed end is latched in
+    /// `heard`, so this and every later pick stops; nil otherwise, and the caller stays fail-closed (`.needsPlain`) without
+    /// discarding kept records.
     private func checkUnreadableMarkStatus(session: MessagesSessionFile, token: Data) async -> MessagesSessionFile.Ended? {
         let api = MessagesAPI(
             baseURL: environment.api, clientHeader: clientHeader, transport: transport,
@@ -1108,10 +1037,9 @@ public struct ShareSession: Sendable {
         return ended
     }
 
-    /// Sends to each pick, itself: one record per recipient, durable before anything leaves, then
-    /// sealed and posted from here (`ShareSender`). Several picks are separate sends and never
-    /// make a group. Each pick is sent or not, whole, and a pick that fails never stops the
-    /// others. A pick whose record an earlier try kept is sent from that record, under the same id.
+    /// Sends to each pick: one record per recipient, durable before anything leaves, then sealed and posted from here
+    /// (`ShareSender`). Several picks are separate sends, never a group. A pick whose record an earlier try kept is sent from
+    /// that record, under the same id.
     public func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) async -> ShareResult {
         let store = HandoffStore(files: environment.files)
         let sender = ShareSender(
@@ -1119,7 +1047,6 @@ public struct ShareSession: Sendable {
             api: MessagesAPI(baseURL: environment.api, clientHeader: clientHeader, transport: transport, timeout: ShareSendChoices.requestTimeout),
             now: now, heard: heard
         )
-        // A pick whose record an earlier try kept sends that record: nothing is built for it.
         let content = kept.holdsAll(targets.map(\.id)) ? content : await prepare(content)
         return await send(content, to: targets, open: { try store.open($0) }, deliver: { await sender.deliver($0, session: $1) })
     }
@@ -1129,10 +1056,8 @@ public struct ShareSession: Sendable {
         _ content: HandoffRecord.Content, to targets: [ShareTarget], open: (HandoffRecord) throws -> OpenHandoff,
         deliver: (OpenHandoff, MessagesSessionFile) async -> Result<HandoffRecord.Sent, ShareFailure>
     ) async -> ShareResult {
-        // Read again right before writing (protocol §14 "Generations and invalidation").
-        // The picks were made under one session; a sign-out or another account since then ends them.
-        // A session the server ended or banned since sends nothing either. A transient read failure
-        // on `Messages/session` or Keychain `.session` never discards kept records.
+        // Read again right before writing (protocol §14 "Generations and invalidation"): a sign-out, another account, an ended
+        // session or a ban since the picks were made sends nothing. A transient read failure never discards kept records.
         func current() -> CurrentSessionCheck {
             let session: MessagesSessionFile
             switch MessagesSessionFile.readThreeWay(environment.files.session) {
@@ -1214,9 +1139,8 @@ public struct ShareSession: Sendable {
             }
             return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .needsPlain) }, kept: Set(targets.map(\.id).filter(kept.holds)))
         }
-        // A conversation that left the snapshot since the sheet opened is gone. Only a snapshot
-        // well under its size limit is complete (a full one leaves the oldest conversations out,
-        // protocol §14), and an unreadable one decides nothing here: the send checks it again.
+        // A conversation no longer in the snapshot is gone, but only a snapshot well under its size limit is complete (a full one
+        // leaves the oldest out), and an unreadable one decides nothing here: the send checks it again.
         let size = (try? FileManager.default.attributesOfItem(atPath: environment.files.trustSnapshot.path)[.size] as? Int) ?? Int.max
         let listed = size < Self.completeSnapshotBytes
             ? environment.files.snapshot(secrets: secrets, session: session).map { Set($0.conversations.map(\.id)) } : nil
@@ -1252,8 +1176,7 @@ public struct ShareSession: Sendable {
                 result.failed.append(.init(target: target, reason: .conversationGone))
                 continue
             }
-            // The record an earlier try kept (same content: the sheet holds it while it offers
-            // Try Again), or a new one, durable before anything leaves.
+            // The record an earlier try kept, or a new one, durable before anything leaves.
             let record: OpenHandoff
             if let earlier = kept.take(target.id) {
                 record = earlier
@@ -1271,8 +1194,7 @@ public struct ShareSession: Sendable {
             }
             switch await deliver(record, session) {
             case .success(let sent):
-                // The answer goes into the record, and the record to the app: its history shows
-                // the message as sent without asking the server again.
+                // The app's history then shows the message as sent without asking the server again.
                 record.markSent(sent)
                 record.release()
                 result.sent.append(target)
@@ -1286,9 +1208,8 @@ public struct ShareSession: Sendable {
         return result
     }
 
-    /// "Send Later from Plain": the kept records go to the app's outbox, which sends them when
-    /// Plain next runs (a record with a stored bundle as those exact bytes). Returns how many
-    /// went: 0, nothing was saved, and the sheet must not say it was.
+    /// Hands the kept records to the app's outbox, which sends them when Plain next runs. Returns how many went: 0, nothing
+    /// was saved, and the sheet must not say it was.
     @discardableResult
     public func sendLater() -> Int {
         let handed = kept.releaseAll()
@@ -1300,12 +1221,11 @@ public struct ShareSession: Sendable {
     /// Cancel after a failed send: what was not sent is not sent later either.
     public func discardKept() { kept.discardAll() }
 
-    /// Below this a snapshot left nothing out: leaving out drops a tenth of the conversations at a
-    /// time, so a file that had to drop any is within about a tenth of the limit.
+    /// Below this a snapshot left nothing out: leaving out drops a tenth of the conversations at a time, so a file that had to
+    /// drop any is within about a tenth of the limit.
     static let completeSnapshotBytes = MessagesRules.snapshotMaxBytes * 8 / 10
 }
 
-/// One card build per shared link, for the life of one Share sheet.
 final class CardBuilds: @unchecked Sendable {
     typealias Built = (card: MessageCard, image: Data?)?
     private let lock = NSLock()
@@ -1323,9 +1243,8 @@ final class CardBuilds: @unchecked Sendable {
     }
 }
 
-/// The records of picks that were not sent, by conversation, each under its lock. If the
-/// extension dies holding them, the kernel frees the locks and the app sends them: a tap on Send
-/// is never lost without a word.
+/// The records of picks that were not sent, by conversation, each under its lock. If the extension dies holding them, the
+/// kernel frees the locks and the app sends them.
 final class KeptRecords: @unchecked Sendable {
     private let lock = NSLock()
     private var records: [ID16: OpenHandoff] = [:]
@@ -1349,9 +1268,8 @@ final class KeptRecords: @unchecked Sendable {
         return all.count
     }
 
-    /// Deletes every kept record. One that could be neither removed nor marked stays held, so
-    /// its lock is never let go while this process lives (an `OpenHandoff` let go frees it).
-    /// False when any stayed.
+    /// Deletes every kept record. One that could be neither removed nor marked stays held, so its lock is never let go while
+    /// this process lives (an `OpenHandoff` let go frees it). False when any stayed.
     @discardableResult
     func discardAll() -> Bool {
         let stuck = takeAll().filter { !$0.discard() }
@@ -1367,28 +1285,21 @@ public enum DarwinNotification {
     }
 }
 
-/// The app's outbox, as the importer needs it (S6.21 step 3). The engine implements it; until it
-/// does, `MessagesService` stands in through its composer path (`ServiceHandoffOutbox`).
+/// The app's outbox, as the importer needs it. The engine implements it.
 public protocol HandoffOutbox: Sendable {
-    /// Puts the record's message in the outbox under the record's own client id. True once it is
-    /// durable there, or when a message or replay record with that id already exists (the record
-    /// is consumed). False keeps the record for the next pass: the conversation is not known yet,
-    /// or the write failed.
+    /// Puts the record's message in the outbox under the record's own client id. True once it is durable there, or when a
+    /// message or replay record with that id already exists. False keeps the record for the next pass.
     ///
-    /// `sealed`: the bundle the extension stored before it posted it; the outbox posts those
-    /// bytes, never a fresh seal, until the server's answer is known. `sent`: that answer, when
-    /// the extension had it.
+    /// `sealed`: the bundle the extension stored before it posted it; the outbox posts those bytes, never a fresh seal, until
+    /// the server's answer is known. `sent`: that answer, when the extension had it.
     func enqueueHandoff(
         clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
         generation: UInt64, accountID: String?, deviceID: String?,
         sealed: Data?, sent: HandoffRecord.Sent?
     ) async -> Bool
 
-    /// The same, for a record whose bundle may carry the card's picture. With `sealed`, the
-    /// bundle says what the card is: `picture` is the picture the extension uploaded for it
-    /// (this device's bubble shows it from `message.cardImage`, and nothing is uploaded again);
-    /// nil means the sealed card has no picture, and the bubble shows none either. Without
-    /// `sealed` nothing was sealed and the outbox uploads `message.cardImage` itself.
+    /// With `sealed`, `picture` is the one the extension uploaded for it (nothing is uploaded again); nil means the sealed card
+    /// has none, and the bubble shows none either. Without `sealed` the outbox uploads `message.cardImage` itself.
     func enqueueHandoff(
         clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
         generation: UInt64, accountID: String?, deviceID: String?,
@@ -1397,7 +1308,7 @@ public protocol HandoffOutbox: Sendable {
 }
 
 extension HandoffOutbox {
-    /// An outbox that keeps no pictures of its own (the fixtures' stand-in, tests).
+    /// An outbox that keeps no pictures of its own.
     func enqueueHandoff(
         clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
         generation: UInt64, accountID: String?, deviceID: String?,
@@ -1409,7 +1320,6 @@ extension HandoffOutbox {
         )
     }
 
-    /// A record the extension never sealed.
     func enqueueHandoff(
         clientID: String, message: OutgoingMessage, conversationID: String, createdAt: Date,
         generation: UInt64, accountID: String?, deviceID: String?
@@ -1421,8 +1331,7 @@ extension HandoffOutbox {
     }
 }
 
-/// The stand-in for a backend with no outbox (the design fixtures): `MessagesService.send`, which
-/// makes its own id. The engine is the real one (`MessagesEngine.enqueueHandoff`).
+/// The stand-in for a backend with no outbox (the design fixtures).
 struct ServiceHandoffOutbox: HandoffOutbox {
     let service: MessagesService
 
@@ -1435,9 +1344,8 @@ struct ServiceHandoffOutbox: HandoffOutbox {
             guard let accountID, let deviceID, !deviceID.isEmpty,
                   service.account.account?.id == accountID
             else { return false }
-            // A conversation this device does not list (yet): keep the record.
             guard service.conversations.contains(where: { $0.id == conversationID }) else { return false }
-            // The extension saw it accepted: it is sent, and a second send would be a duplicate.
+            // The server has it: a second send would be a duplicate.
             if sent != nil { return true }
             service.send(message, in: conversationID)
             return true
@@ -1446,8 +1354,8 @@ struct ServiceHandoffOutbox: HandoffOutbox {
 }
 
 extension MessagesService {
-    /// Imports the Share extension's records into the outbox (S6.21). Call at launch once
-    /// Messages is ready, at each foreground, and on `handoffNotification`.
+    /// Imports the Share extension's records into the outbox. Call at launch once Messages is ready, at each foreground, and
+    /// on `handoffNotification`.
     @discardableResult
     public func importHandoff(
         environment: MessagesSharedEnvironment, outbox: (any HandoffOutbox)? = nil, cards: CardBuilder? = nil,
@@ -1494,10 +1402,8 @@ extension MessagesService {
             await store.pruneExpired(nowMs: now)
             return 0
         }
-        // The engine imports under the record's own id, durably; the fixtures have no outbox.
         let outbox: any HandoffOutbox = outbox ?? (backend as? any HandoffOutbox) ?? ServiceHandoffOutbox(service: self)
-        // The made-up world (`-PlainMessagesFixtures`, UI tests) asks no site: a shared link goes
-        // with what the sharing app gave.
+        // The fixtures ask no site: a shared link goes with what the sharing app gave.
         let builder = cards ?? (Self.wantsFixtures ? nil : CardBuilder())
         return await store.importAll(
             generation: session.generation, accountID: accountID, deviceID: deviceID,
@@ -1505,13 +1411,9 @@ extension MessagesService {
         ) { record in await Self.enqueue(record, into: outbox, builder: builder) }
     }
 
-    /// One record into the outbox, as the message its sender meant. A record the extension
-    /// sealed a bundle for goes exactly as that bundle: the card in the record is the sealed
-    /// one, its picture only if the extension uploaded it (`pictureRef`), and nothing is built
-    /// or changed here, so this device's bubble and the bytes that reach people never differ.
-    /// A record with no bundle and no card (a share made with no network, a build that did not
-    /// end in time, an older record) gets its card built here, on the sender's phone, as a
-    /// pasted link's is; the outbox seals it once.
+    /// A record the extension sealed a bundle for goes exactly as that bundle, and nothing is built or changed here, so this
+    /// device's bubble and the bytes that reach people never differ. A record with no bundle and no card gets its card built
+    /// here; the outbox seals it once.
     nonisolated static func enqueue(_ record: HandoffRecord, into outbox: any HandoffOutbox, builder: CardBuilder?) async -> Bool {
         guard !record.isLegacy,
               let accountID = record.accountID?.uuidString,
@@ -1530,9 +1432,8 @@ extension MessagesService {
         )
     }
 
-    /// A shared link's card and its picture. An https address Plain may fetch is read within
-    /// `FixedChoices.messagesShareCardWait`; any other keeps the sharing app's title only (the
-    /// engine sends a link that is not https as text).
+    /// A shared link's card and its picture, within `FixedChoices.messagesShareCardWait`. A link Plain may not fetch keeps the
+    /// sharing app's title only.
     nonisolated static func shareCard(
         _ content: HandoffRecord.Content, builder: CardBuilder?, within seconds: Double = FixedChoices.messagesShareCardWait
     ) async -> (card: MessageCard, image: Data?)? {

@@ -6,10 +6,9 @@ import PerfSignposts
 import UIKit
 import WebEngine
 
-/// A picked card's face held over its page while that page has not drawn anything: a tab that was
-/// asleep, whose web view starts its load at the pick. The zoom lands on it and it stays, so the
-/// person sees the card become its page, never a blank sheet between them (`PictureHold`, the
-/// launch picture's rules, with an end of its own: `FixedChoices.cardFaceMaxHold`).
+/// A picked card's face held over its page until that page draws something, so the person never sees a blank
+/// sheet between the card of a sleeping tab and its page. Ends at the latest after
+/// `FixedChoices.cardFaceMaxHold`.
 @MainActor
 final class CardFaceHold {
     let tabID: TabID
@@ -29,17 +28,15 @@ final class CardFaceHold {
 }
 
 extension BrowserViewController {
-    /// Whether `id`'s page has to start again when it is picked: nothing of it can be on screen as
-    /// the zoom lands. (A new tab's start screen is its page; a post frame draws its own face.)
+    /// Whether `id`'s page has to start again when it is picked. A new tab's start screen is its page; a post
+    /// frame draws its own face.
     func isAsleep(_ id: TabID) -> Bool {
         guard !session.tabs.isEmpty(id) else { return false }
         guard let tab = session.tabs.existingTab(id) else { return true }
         return !tab.showsPostFrame && !(tab.tier == .live && session.pool.hasWebView(for: tab))
     }
 
-    /// Puts the card's face (`face`: a tab's, in a size) over the page of each of `tabs` that a pane
-    /// shows, under the switcher, before the zoom starts. A face still held over a page picked again
-    /// before it drew stays.
+    /// Called before the zoom starts. A face still held over a page picked again before it drew stays.
     func holdCardFaces(of tabs: [TabID], face: (TabID, CGSize) -> UIView) {
         dropCardFaces { shownContainer(of: $0.tabID) == nil || tabs.contains($0.tabID) }
         guard launchUI.cover == nil else { return }
@@ -67,14 +64,12 @@ extension BrowserViewController {
         }
     }
 
-    /// The pane on screen that holds `tab`'s page.
     private func shownContainer(of tab: TabID) -> UIView? {
         panes.shown.first { session.tabs.panes.indices.contains($0) && session.tabs.panes[$0] == tab }
             .map { panes.slots[$0].container }
     }
 
-    /// The switcher is gone (the zoom rests on the page, or it left another way): the face is what
-    /// the person sees now.
+    /// The switcher is gone: the face is what the person sees now.
     func cardFaceLanded() {
         for held in tabsUI.cardFaces where !held.hasLanded {
             held.hasLanded = true
@@ -83,13 +78,12 @@ extension BrowserViewController {
         fadeCardFacesIfDone()
     }
 
-    /// Off at once: another tab takes the screen. A split's stay as its other half takes the focus.
+    /// At once: another tab takes the screen. A split's stay as its other half takes the focus.
     func dropCardFace() {
         dropCardFaces { shownContainer(of: $0.tabID) == nil }
     }
 
-    /// A page was attached to a pane, over what was there: its face goes with it, on top (two panes
-    /// that trade places).
+    /// A page was attached to a pane, over what was there: its face goes back on top.
     func placeCardFaces() {
         for held in tabsUI.cardFaces {
             guard let container = shownContainer(of: held.tabID) else { continue }
@@ -98,7 +92,7 @@ extension BrowserViewController {
         }
     }
 
-    /// Over the page, but never over the page's own message (no connection, a page that crashed).
+    /// Never over the page's own message (no connection, a page that crashed).
     private func putOnTop(_ face: UIView, in container: UIView) {
         container.addSubview(face)
         if let state = engineUI.madePageState, state.superview === container { container.bringSubviewToFront(state) }
@@ -115,7 +109,7 @@ extension BrowserViewController {
         }
     }
 
-    /// Both are needed: a page that painted during the zoom shows as it lands, with the same fade.
+    /// Both are needed: the zoom has landed, and the page has something to show.
     private func fadeCardFacesIfDone() {
         for held in tabsUI.cardFaces {
             guard held.hasLanded, let outcome = held.outcome else { continue }

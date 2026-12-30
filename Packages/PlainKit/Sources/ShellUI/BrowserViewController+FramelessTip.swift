@@ -4,22 +4,20 @@ import DesignSystem
 import UIKit
 import WebEngine
 
-/// The lesson that the address can be pushed off its edge (docs/state-rules.md, "Frameless"; docs/ui-motion.md,
-/// "The dip"): the address dips toward its edge twice, with a line of words beside the bar. It comes to a still
-/// screen, takes no touch but its ×, and changes nothing of the bar: the dip is drawn over where it rests.
+/// Teaches that the address can be pushed off its edge (docs/state-rules.md, "Frameless"; docs/ui-motion.md,
+/// "The dip"). It takes no touch but its ×, and the dip is drawn over where the bar rests.
 @MainActor
 enum FramelessTip {
     /// One for all windows.
     fileprivate static var launch = FramelessTipLaunch()
 
-    /// Off in UI tests and perf runs unless `-PlainFramelessTip` asks for it, as the taught swipe up.
+    /// Off in UI tests and perf runs unless `-PlainFramelessTip` asks for it.
     private static let isEnabled: Bool = {
         let arguments = ProcessInfo.processInfo.arguments
         return arguments.contains("-PlainFramelessTip") || !arguments.contains { $0.hasPrefix("-Plain") }
     }()
 
-    /// Read once a launch, never before its first frame, then kept here as it changes. Set from
-    /// outside by a test only: it is the process's, and another suite may have read it.
+    /// Read once a launch, never before its first frame. Only a test sets it from outside.
     static var loadedRecord: FramelessTipRecord?
     private static var record: FramelessTipRecord {
         if let loadedRecord { return loadedRecord }
@@ -46,13 +44,10 @@ nonisolated struct FramelessTipPage: Equatable, Sendable {
     let navigation: Int
 }
 
-/// The lesson in one window.
 struct FramelessTipState {
-    /// It is up since then.
     fileprivate(set) var since: ContinuousClock.Instant?
-    /// The screen is being watched for its moment, or for the end of it.
     fileprivate(set) var watch: Task<Void, Never>?
-    /// How long the screen has been still. Whatever moves it starts it over.
+    /// How long the screen has been still.
     fileprivate var wait = FramelessTipWait<FramelessTipPage>()
     fileprivate var dips = 0
 }
@@ -65,8 +60,7 @@ extension BrowserViewController {
         onTop ? String(localized: "Push the address bar up to hide controls") : String(localized: "Push the address bar down to hide controls")
     }
 
-    /// The whole bar is here, on a page that may be alone: once both have been still for a moment the lesson comes.
-    /// Called at every such change; it costs nothing once the lesson is done.
+    /// Called whenever the bar or the page comes to rest; it costs nothing once the lesson is done.
     func awaitFramelessTip() {
         // The record is read last: before the first frame there is no window in front.
         guard framelessUI.tip.watch == nil, framelessUI.tip.since == nil, mayAwaitFramelessTip, FramelessTip.mayShow else { return }
@@ -92,7 +86,6 @@ extension BrowserViewController {
         }
     }
 
-    /// What it waits for can still come here without anybody asking again.
     private var mayAwaitFramelessTip: Bool {
         view.window?.windowScene?.activationState == .foregroundActive && chromeRest == .expanded && mayHideControls(evenIfBehind: true)
     }
@@ -128,7 +121,6 @@ extension BrowserViewController {
         TestIsolation.note("framelessTip")
         dipAddress()
         framelessUI.tip.watch = Task { [weak self] in
-            // Whatever changes the screen says so itself where it must be quick; the rest is seen here.
             while let self, framelessUI.tip.since != nil, !Task.isCancelled {
                 guard framelessTipMoment.isRight else { return endFramelessTip() }
                 try? await Task.sleep(for: .seconds(FixedChoices.framelessTipLook))
@@ -136,7 +128,6 @@ extension BrowserViewController {
         }
     }
 
-    /// Its time is over, something else took its place, or what it speaks of is gone or in use.
     func endFramelessTip() {
         interruptFramelessTip()
         guard let since = framelessUI.tip.since else { return }
@@ -152,7 +143,6 @@ extension BrowserViewController {
         awaitFramelessTip()
     }
 
-    /// A finger came down, or something else moved: the still second starts over.
     func interruptFramelessTip() { framelessUI.tip.wait.interrupt() }
 
     /// The page moves under it: after its time to be read it goes, and at once if the bar goes.
@@ -162,7 +152,6 @@ extension BrowserViewController {
         if collapseProgress > 0 || since.duration(to: .now) >= .seconds(FixedChoices.framelessTipRead) { endFramelessTip() }
     }
 
-    /// A push has hidden the controls: nothing is left to teach.
     func framelessPushLearned() {
         FramelessTip.change { $0.pushed() }
         TestIsolation.note("framelessTipRetired")
@@ -170,8 +159,7 @@ extension BrowserViewController {
 
     // MARK: The dip
 
-    /// Drawn over the address where it rests, by the render server: the bar's state, its neighbours, the page and what
-    /// a touch finds stay as they are.
+    /// Drawn by the render server: the bar's state and what a touch finds stay as they are.
     private func dipAddress() {
         guard !Motion.prefersCrossfade else { return }
         let way = CGFloat(FixedChoices.framelessDip) * (chromeOnTop ? -1 : 1), steps = Int(FramelessDip.duration * 120)
@@ -193,7 +181,6 @@ extension BrowserViewController {
         CATransaction.commit()
     }
 
-    /// A finger comes down, or the bar moves: the address is where it rests, in this frame.
     func stopFramelessDip() {
         guard pill.layer.animation(forKey: Self.framelessDipKey) != nil else { return }
         pill.layer.removeAnimation(forKey: Self.framelessDipKey)

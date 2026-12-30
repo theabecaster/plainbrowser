@@ -1,20 +1,17 @@
 import BrowserCore
 import Foundation
 
-/// Import from Another Browser's system side (docs/research/import.md).
 enum BrowserDataImport {
-    /// The system's import sheet (BrowserKit) works only for an app with the browser entitlement:
-    /// the TestFlight app, not Plain Dev (`WebBrowserEntitlement`). Elsewhere the screen offers
-    /// Safari's export and the file picker.
+    /// The system's import sheet (BrowserKit) works only for an app with the browser entitlement
+    /// (`WebBrowserEntitlement`).
     static var isAvailable: Bool {
         #if DEBUG
-        // UI tests and captures of Plain Dev's screen in a build that has the entitlement.
+        // UI tests and captures, in a build that has the entitlement.
         if ProcessInfo.processInfo.arguments.contains("-PlainImportWithoutSystemSheet") { return false }
         #endif
         return WebBrowserEntitlement.isPresent
     }
-    /// User-defaults key: the start screen's Import offer retired (an import ran, or the profile
-    /// kept something once), so it never comes back, not even after a clear.
+    /// User-defaults key: the start screen's Import offer retired, so it never comes back, not even after a clear.
     static let offerRetiredKey = "importOfferRetired"
 }
 
@@ -28,11 +25,9 @@ import Storage
 import UIKit
 import UniformTypeIdentifiers
 
-/// The window's import plumbing: the file picker's delegate and the stream the system's import
-/// delivers.
 final class ImportUI: NSObject, UIDocumentPickerDelegate {
     weak var model: ImportModel?
-    /// The system's import stream being read; one at a time.
+    /// One at a time.
     var receiving: Task<Void, Never>?
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
@@ -40,7 +35,6 @@ final class ImportUI: NSObject, UIDocumentPickerDelegate {
         model?.read(urls)
     }
 
-    // Cancelling the picker is silent: the screen stays as it was.
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {}
 }
 
@@ -58,14 +52,12 @@ extension BrowserViewController {
             model.chooseFiles = { [weak self] in self?.chooseImportFiles() }
             model.chooseFromBrowser = { [weak self] in self?.chooseImportBrowser() }
             model.openSafariExport = { [weak self] in self?.openSafariExport() }
-            // Read again while the sheet still covers the start screen: its Import offer leaves
-            // behind the sheet, not after it closes.
+            // While the sheet still covers the start screen: its Import offer leaves behind the sheet.
             model.didImport = { [weak self] result in if result.added > 0 { self?.refreshFocusContent() } }
         }
     }
 
-    /// Import as a sheet of its own: from the start screen, the empty Favorites sheet, the
-    /// system's import. Over another sheet, that one closes first.
+    /// Over another sheet, that one closes first.
     func showImport(source: String) {
         Signposts.signposter.emitEvent(Signposts.importChoose, "\(source)")
         let open = { [weak self] in
@@ -78,15 +70,13 @@ extension BrowserViewController {
 
     // MARK: The start screen's offer
 
-    /// The start screen offers Import while the window's regular profile keeps nothing yet, until
-    /// it is retired (`BrowserDataImport.offerRetiredKey`).
+    /// While the window's regular profile keeps nothing yet, until the offer is retired.
     var offersImport: Bool {
         focusUI.contentLoaded && focusUI.content.keepsNothing && !showsPrivateMode
             && !TestIsolation.defaults.bool(forKey: BrowserDataImport.offerRetiredKey)
     }
 
-    /// What the profile keeps changed (or was read the first time): the offer may come or go. It
-    /// retires for good the first time the profile keeps something.
+    /// The offer retires for good the first time the profile keeps something.
     func importOfferChanged() {
         if focusUI.contentLoaded, !focusUI.content.keepsNothing { retireImportOffer() }
         updateButtons()
@@ -99,7 +89,7 @@ extension BrowserViewController {
 
     // MARK: Choosing
 
-    /// The top of what is presented: the picker and the system's sheets go over the import screen.
+    /// The picker and the system's sheets go over the import screen.
     private var importPresenter: UIViewController {
         var top: UIViewController = self
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
@@ -115,19 +105,16 @@ extension BrowserViewController {
         }
         #endif
         Signposts.signposter.emitEvent(Signposts.importChoose, "files")
-        // A copy: the system downloads the file and hands Plain its own, so nothing waits on
-        // another app's storage; the model deletes the copies once read.
+        // A copy, so nothing waits on another app's storage; the model deletes the copies once read.
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.zip, .html, .json], asCopy: true)
         picker.allowsMultipleSelection = true
         picker.delegate = importUI
         importPresenter.present(picker, animated: true)
     }
 
-    /// The system's import sheet: another browser on the device, or "from files" (the picker).
     /// Cancelling it is silent; a failure falls back to the picker.
     private func chooseImportBrowser() {
         #if DEBUG
-        // UI tests: the synthetic file, as if picked through the system's sheet.
         if ProcessInfo.processInfo.arguments.contains("-PlainImportFixture") { return chooseImportFiles() }
         #endif
         Signposts.signposter.emitEvent(Signposts.importChoose, "browser")
@@ -152,7 +139,6 @@ extension BrowserViewController {
             || error is CancellationError
     }
 
-    /// Safari's Export Browsing Data in Settings.
     private func openSafariExport() {
         Signposts.signposter.emitEvent(Signposts.importChoose, "safariExport")
         Task { [weak self] in
@@ -166,8 +152,7 @@ extension BrowserViewController {
 
     // MARK: The system's import
 
-    /// Another browser's data, which the system delivers after the person picked Plain in an
-    /// import sheet: read off the main thread into the import screen, which waits for Import.
+    /// The system delivers it after the person picked Plain in an import sheet. The import screen waits for Import.
     public func receiveBrowserData(token: UUID) {
         guard importUI.receiving == nil else {
             importUI.model?.reportBusy()

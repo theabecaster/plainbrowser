@@ -7,15 +7,10 @@ import UIKit
 // MARK: - Tabs on your other devices (iCloud sync)
 
 extension BrowserViewController {
-    /// "On Other Devices": the open tabs each of the user's other devices sent through iCloud,
-    /// one submenu per device, in the menus that already list this window's other tabs (the tabs
-    /// menu, the switcher's More), as Other Windows is (docs/decisions.md, "iCloud sync"). Only
-    /// the window's profile's tabs, never in private mode, and nothing at all while no device has
-    /// any: the section earns its place (docs/state-rules.md). Read off the main thread as the
-    /// menu opens.
+    /// The open tabs each of the user's other devices sent through iCloud (docs/decisions.md, "iCloud sync"). Only
+    /// the window's profile's tabs, never in private mode. Read off the main thread as the menu opens.
     func otherDevicesMenuElement(profile: ProfileID? = nil) -> UIMenuElement {
         UIDeferredMenuElement.uncached { [weak self] completion in
-            // The tabs menu follows the window's mode; the switcher passes the list it shows.
             guard let self, profile != nil || !showsPrivateMode else { return completion([]) }
             let profile = profile ?? session.tabs.activeProfile
             let profileData = session.profileData
@@ -26,8 +21,6 @@ extension BrowserViewController {
         }
     }
 
-    /// The switcher's More menu: the section for the list it shows (`GalleryTabs` offers it only
-    /// for the window's regular list).
     func galleryOtherDevicesMenu(profile: ProfileID) -> UIMenuElement {
         otherDevicesMenuElement(profile: profile)
     }
@@ -36,10 +29,8 @@ extension BrowserViewController {
         tabsUI.otherDevicesProfiles.contains(profile)
     }
 
-    /// Reads which profiles another device sent open tabs of, off the main thread, so the
-    /// switcher's More knows before it opens that On Other Devices has something (a menu button
-    /// with an item always shows; docs/state-rules.md). On the switcher's open and when sync
-    /// says the devices changed.
+    /// So the switcher's More knows before it opens that On Other Devices has something: a menu button with an item
+    /// always shows.
     public func refreshOtherDevices() {
         tabsUI.otherDevicesRead += 1
         let request = tabsUI.otherDevicesRead
@@ -53,7 +44,6 @@ extension BrowserViewController {
         }
     }
 
-    /// The profiles whose tabs another device sent, read, decoded and filtered off the main thread.
     @concurrent
     private nonisolated static func otherDeviceProfiles(in database: AppDatabase?) async -> Set<ProfileID> {
         let devices = (try? await database?.otherDevices()) ?? []
@@ -101,15 +91,12 @@ extension BrowserViewController {
         }
     }
 
-    /// A page from another device opens here in a new tab of the window's profile, as a link
-    /// from another app does (the new tab's own motion; no haptic of Plain's: the menu's own).
     func openTabFromOtherDevice(_ url: URL, cause: PaneCause) {
         Signposts.signposter.emitEvent(Signposts.syncOpenRemoteTab)
         openInThisWindow(url, isPrivate: false, cause: cause)
     }
 
-    /// iCloud is full, so Plain can't sync: said once per launch, the one sync state that needs
-    /// the user (docs/state-rules.md, "iCloud sync").
+    /// Said once per launch: the one sync state that needs the user.
     public func showICloudFull() {
         showToastWhenFree(isFailure: true) { [weak self] in
             self?.tabsUI.toast.show(
@@ -119,14 +106,12 @@ extension BrowserViewController {
         }
     }
 
-    /// A profile deleted on another device goes here too, with its tabs and data, as Delete
-    /// Profile does (without its haptic: the user did nothing here).
+    /// Its tabs and data go too. No haptic: the user did nothing here.
     public func deleteProfileFromOtherDevice(_ id: ProfileID) {
         guard session.tabs.store.profiles.contains(where: { $0.id == id }) else { return }
         deleteProfile(id, silently: true)
     }
 
-    /// Whether this window's page is a tab of `profile`.
     public func shows(profile: ProfileID) -> Bool {
         currentTab.map { !$0.isPrivate && $0.profileID == profile } ?? false
     }

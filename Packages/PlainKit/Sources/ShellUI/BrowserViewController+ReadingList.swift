@@ -10,8 +10,7 @@ import WebEngine
 // MARK: - Reading list (docs/research/bookmarks.md)
 
 extension BrowserViewController {
-    /// Read Later, or Remove from Reading List once saved (`ControlRules.readLater`), for the
-    /// page menu. `url` is the address the menu acts on (`pageAddress`).
+    /// `url` is the address the menu acts on (`pageAddress`).
     func readLaterMenuItem(for tab: Tab, url: URL, isSaved: Bool) -> UIAction {
         let item = UIAction(
             title: isSaved ? String(localized: "Remove from Reading List") : String(localized: "Read Later"),
@@ -21,15 +20,12 @@ extension BrowserViewController {
             if isSaved { self.removeFromReadingList(url) } else { self.saveForLater(tab, url: url) }
         }
         item.accessibilityIdentifier = "menu.readLater"
-        // On: the sheet shows "Saved" in the accent; a tap removes it.
         if isSaved { item.state = .on }
         return item
     }
 
-    /// Reading List, one of the app's places in the page menu: always there, like History.
     func readingListMenuItem() -> UIAction {
-        // Its own key: five places share the menu's last row, so a language may need a shorter
-        // word here than the list's own name.
+        // Its own key: five places share the row, so a language may need a shorter word here.
         let title = String(localized: "menu.readingList", defaultValue: "Reading List", comment: "Page menu row of five places: Reading List, as short as the language can say it")
         let item = UIAction(title: title, image: UIImage(systemName: "eyeglasses")) { [weak self] _ in
             self?.showReadingList()
@@ -38,20 +34,17 @@ extension BrowserViewController {
         return item
     }
 
-    /// Read Later: saves the page with its article as a reader copy when it has one (the reader's
-    /// own extraction, already done when the reader is open), else as a link. The extraction runs
-    /// in the page's web content process and the encoding off the main thread.
+    /// With its article as a reader copy when it has one, else as a link. The extraction runs in the web content process
+    /// and the encoding off the main thread.
     func saveForLater(_ tab: Tab, url: URL) {
         let signposter = Signposts.signposter
         let state = signposter.beginInterval(Signposts.readingListSave)
-        // Only a page whose readerable check said yes is parsed: no 90 KB Readability run on a page
-        // with no article.
+        // Only a page whose readerable check said yes is parsed: Readability is a heavy script.
         let page = currentRules().reader != .hidden ? session.pool.webView(for: tab) : nil
         let title = tab.title
         Haptic.success.prepare()
         Task { [weak self, session, data] in
-            // The article must be this address's: the page under a saved copy can be another one,
-            // and the page may navigate before or while the extraction runs.
+            // The article must be this address's: the page may navigate before or while the extraction runs.
             var article: ReaderArticle?
             if let page, page.url == url {
                 article = try? await session.reader.article(in: page)
@@ -72,8 +65,7 @@ extension BrowserViewController {
         }
     }
 
-    /// The page to save, with `article` encoded as its reader copy. Encoding a long article takes
-    /// a few milliseconds, so it runs off the main thread.
+    /// Encoding a long article takes a few milliseconds.
     @concurrent
     nonisolated private static func savedPage(url: URL, title: String, article: ReaderArticle?) async -> SavedPage {
         guard let article, let copy = try? JSONEncoder().encode(article) else {
@@ -110,9 +102,7 @@ extension BrowserViewController {
 }
 
 extension BrowserViewController {
-    /// Pages kept from another app's share sheet reached the store (Read Later, Add to
-    /// Favorites): the favorites over the keyboard, the page sheet and an open Reading List or
-    /// Favorites sheet read them again.
+    /// Pages kept from another app's share sheet reached the store.
     public func shareSavesArrived() {
         refreshFocusContent()
         sheets.shareSavesArrived()

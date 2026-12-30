@@ -8,11 +8,8 @@ import WebEngine
 
 // MARK: - Profiles (docs/decisions.md, "Profiles, no tab groups")
 //
-// A profile is its own tabs, archive, history, favorites, and cookies and website data. The
-// window's profile is the profile of the tab on screen; the gallery's switcher lists another
-// profile's tabs, and opening one of them (or a new tab there) moves the window to it. Making,
-// renaming and deleting profiles live in the switcher's menu (New Profile in More while there
-// is only Personal).
+// The window's profile is the profile of the tab on screen; the switcher may list another profile's tabs, and
+// opening one of them moves the window to it.
 
 extension BrowserViewController {
     func wireProfiles() {
@@ -21,8 +18,8 @@ extension BrowserViewController {
         wirePackages()
     }
 
-    /// The window moved to another profile: history, favorites, typed-input learning and the
-    /// archive follow it. Its history database opens off the main thread the first time.
+    /// History, favorites, typed-input learning and the archive follow. The history database opens off the main thread
+    /// the first time.
     private func profileDidChange(_ profile: ProfileID) {
         data.profile = profile
         // The field never shows another profile's pages, not even for a moment.
@@ -42,32 +39,25 @@ extension BrowserViewController {
         }
     }
 
-    /// The start screen names the profile once there is more than one, so a new search never
-    /// starts in the wrong one unnoticed.
+    /// So a new search never starts in the wrong profile unnoticed.
     func updateStartScreenMessage() {
         let message = startScreenMessage
         if tabsUI.start.message != message { tabsUI.start.message = message }
-        // A named profile takes the default-browser card's place.
         updateStartOffer(animated: false)
     }
 
-    /// The window's profile's name while there are two or more profiles; nil with Personal alone,
-    /// where naming it would say nothing, and in a private tab, which keeps nothing in any profile.
+    /// Nil with Personal alone, and in a private tab, which keeps nothing in any profile.
     var shownProfileName: String? {
         let tabs = session.tabs
         guard tabs.profiles.count > 1, currentTab?.isPrivate != true else { return nil }
         return tabs.store.profile(tabs.activeProfile)?.name
     }
 
-    /// The start screen's sentence: an empty private tab says what it keeps (the screen is dark
-    /// and titled "Private"); with two or more profiles a regular one names the window's profile.
     var startScreenMessage: String {
         startScreenMessage(private: currentTab?.isPrivate == true, profile: session.tabs.activeProfile)
     }
 
-    /// The sentence of a start screen in `profile` (an empty tab's card names its own).
     func startScreenMessage(private isPrivate: Bool, profile: ProfileID) -> String {
-        // Under the "Private" title (EmptyTabView.setPrivate), so it needn't say private twice.
         if isPrivate { return String(localized: "Plain keeps no history of private tabs.") }
         let tabs = session.tabs
         guard tabs.profiles.count > 1, let name = tabs.store.profile(profile)?.name else {
@@ -78,8 +68,7 @@ extension BrowserViewController {
 
     // MARK: The switcher's menu
 
-    /// Each profile (the shown one checked), New Profile, and Rename and Delete for the shown
-    /// profile (never Delete for Personal).
+    /// Rename and Delete act on the shown profile (never Delete for Personal).
     func galleryProfileMenu() -> [UIMenuElement] {
         guard let galleryTabs = tabsUI.galleryTabs else { return [] }
         let tabs = session.tabs
@@ -112,18 +101,16 @@ extension BrowserViewController {
                 self?.confirmDeleteProfile(profile)
             }
             delete.accessibilityIdentifier = "profile.delete"
-            // Destructive, so in its own last section.
             elements.append(UIMenu(options: .displayInline, children: [delete]))
         }
         return elements
     }
 
-    /// The switcher lists `profile`'s tabs; the window keeps its profile until one is opened.
+    /// The window keeps its profile until a tab is opened.
     func showProfile(_ profile: ProfileID, tick: Bool = true) {
         guard let galleryTabs = tabsUI.galleryTabs, galleryTabs.shownProfile != profile || galleryTabs.isShowingPrivateTabs
         else { return }
         Signposts.signposter.emitEvent(Signposts.profileShow)
-        // Sideways, by the menu's order; from the private list the ink drains.
         let order = session.tabs.profiles.map(\.id)
         var step: ProfileStep?
         if !galleryTabs.isShowingPrivateTabs, let from = order.firstIndex(of: galleryTabs.shownProfile),
@@ -131,7 +118,6 @@ extension BrowserViewController {
             step = ProfileStep(from: galleryTabs.shownProfile, to: profile, isForward: to > from)
         }
         galleryTabs.setShowingProfile(profile)
-        // One motion at a time: ink still on its way ends where the cards turn.
         if step != nil { dropModeCrossfades() }
         tabsUI.gallery?.showList(tick: tick, turning: step)
     }
@@ -140,7 +126,6 @@ extension BrowserViewController {
 
     func galleryNewProfile() {
         let tabs = session.tabs
-        // The first new profile is most often work, so the field suggests it.
         let suggestion = tabs.profiles.count == 1 ? String(localized: "Work") : nil
         askForProfileName(
             title: String(localized: "New Profile"),
@@ -151,7 +136,6 @@ extension BrowserViewController {
             guard let self, let id = tabs.addProfile(named: name) else { return }
             Signposts.signposter.emitEvent(Signposts.profileCreate)
             Haptic.success.play()
-            // Its empty list, with the switcher: the next tab opened there is the new profile's.
             showProfile(id, tick: false)
             tabsUI.gallery?.reloadTabs(animated: false)
         }
@@ -171,7 +155,6 @@ extension BrowserViewController {
         }
     }
 
-    /// Asks once, saying what goes (docs/state-rules.md §6: no surprises), then deletes.
     private func confirmDeleteProfile(_ profile: Profile) {
         let count = session.tabs.entries(private: false, profile: profile.id).count
         let message = count == 0
@@ -192,12 +175,11 @@ extension BrowserViewController {
 
     func deleteProfile(_ id: ProfileID, silently: Bool = false) {
         if !silently { Haptic.close.play() }
-        // The page goes first when it is the profile's: its web view is about to be released.
+        // Its web view is about to be released.
         let wasShown = currentTab.map { !$0.isPrivate && $0.profileID == id } ?? false
         if wasShown { clearPage() }
         session.tabs.deleteProfile(id)
         if wasShown {
-            // A window always shows a tab (principle 1): Personal's latest, else its fallback.
             if let next = session.tabs.selected {
                 show(next)
             } else {
@@ -211,15 +193,12 @@ extension BrowserViewController {
         finishProfileDeletion(id)
     }
 
-    /// The tab list without the profile is written first, so a crash from here on never brings
-    /// the profile back without its data. Then the history waiting to be written, its database
-    /// and its website data store, off the main thread. The store is removed only after its web
-    /// views are gone (closed by the deletion).
+    /// The tab list without the profile is written first, so a crash never brings the profile back without its data.
+    /// The website data store is removed only after its web views are gone.
     func finishProfileDeletion(_ id: ProfileID) {
         Task { [data, session] in
-            // Not written (the disk refused, or the saved session is unread): the data stays, and
-            // the profile comes back with it at the next launch rather than coming back empty. A
-            // session read late writes the deletion and finishes it (`finishProfileDeletions`).
+            // Not written (the disk refused, or the saved session is unread): the data stays, and the profile comes
+            // back with it at the next launch rather than coming back empty.
             guard await session.tabs.isProfileDeletionSaved(id) else { return }
             await data.forgetProfile(id)
             await session.profileData.remove(id)
@@ -227,13 +206,12 @@ extension BrowserViewController {
         }
     }
 
-    /// Profiles deleted while the saved session was unread, once it is in: their data goes.
+    /// Profiles deleted while the saved session was unread, once it is in.
     func finishProfileDeletions() {
         for id in session.tabs.app.takeProfileDeletionsToFinish() { finishProfileDeletion(id) }
     }
 
-    /// A name sheet for New and Rename: the main button stays off while the name is empty or
-    /// another profile's.
+    /// The main button stays off while the name is empty or another profile's.
     private func askForProfileName(
         title: String, message: String?, action: String, placeholder: String, text: String? = nil,
         isTaken: @escaping (String) -> Bool, done: @escaping (String) -> Void

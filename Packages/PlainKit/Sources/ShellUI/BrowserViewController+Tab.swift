@@ -10,8 +10,7 @@ import UIKit
 import WebEngine
 import WebKit
 
-/// What the browser keeps about the tab on screen besides the tab itself, in one place so
-/// `BrowserViewController` gains a single stored property for it.
+/// What the browser keeps about the tab on screen besides the tab itself.
 final class EngineUIState {
     var observation: TabObservation?
     let reader = ReaderPresenter()
@@ -22,8 +21,7 @@ final class EngineUIState {
         view.isHidden = true
         return view
     }()
-    /// What covers a page that can't show. Made on first use (`updatePageState`), never for the
-    /// launch's first frame: most launches show no page state at all.
+    /// What covers a page that can't show. Made on first use, never for the launch's first frame.
     var pageState: PageStateView {
         if let madePageState { return madePageState }
         let made = PageStateView()
@@ -31,48 +29,42 @@ final class EngineUIState {
         preparePageState?(made)
         return made
     }
-    /// The page state if it was made, for keeping it in front without making it.
+    /// Nil until made: keeps it in front without making it.
     private(set) var madePageState: PageStateView?
-    /// Ties a new page state to the browser (`updatePageState`).
     var preparePageState: ((PageStateView) -> Void)?
     /// Tabs whose next visit the address bar asked for (`VisitKind.typed`).
     var typedVisitTabs: Set<UUID> = []
-    /// Typed addresses whose site can't be found: the checks and "Did you mean" pages
-    /// (`+DidYouMean`).
     let corrections = AddressCorrectionState()
     /// Tabs whose page kept crashing after the engine's automatic reloads.
     var crashedTabs: Set<UUID> = []
     let prompts = PromptQueue()
-    /// Which sites were told that a feature is off for Plain: once per site until it changes.
-    /// Private tabs keep theirs apart, dropped with the private session.
+    /// Which sites were told that a feature is off for Plain: once per site until it changes. Private
+    /// tabs keep theirs apart, dropped with the private session.
     var accessNotices = SystemAccessNoticeMemory()
     var privateAccessNotices = SystemAccessNoticeMemory()
-    /// The current tab's network error page was shown because of a switch of Plain's (cellular
-    /// data off for Plain): turning it back on retries the page.
+    /// The tab whose error page shows because cellular data is off for Plain: back on, it retries.
     var networkBlockedTab: UUID?
     /// Reload on the error page, until its load ends (the warning if it fails again).
     var retry = RetryWatch()
-    /// Checks a few times a second, while the find bar is open, whether it has closed: UIKit
-    /// tells no one when the system find bar goes away (it can close without the keyboard).
+    /// Polls while the find bar is open: UIKit tells no one when the system find bar goes away (it can
+    /// close without the keyboard).
     var findWatch: Task<Void, Never>?
     /// Find was asked for and its bar is on its way in: the keyboard that comes with it is its own.
     var isOpeningFind = false
-    /// From the moment Find is asked for until it closes.
     var find: FindBar?
     #if DEBUG
     var didPreviewPermissionPrompt = false
     #endif
 }
 
-/// Whether a tab's page is covered by a parent's Screen Time limit (WebKit's blocking view). The
-/// web view pool answers in the app; tests stub it.
+/// Whether a tab's page is covered by a parent's Screen Time limit (WebKit's blocking view).
 @MainActor
 protocol ScreenTimeStatus {
     func isBlockedByScreenTime(_ id: TabID) -> Bool
 }
 
-/// Features that read a page's content and show it outside its web view: Reader and Summarize
-/// Page. A page Screen Time covers stays covered: they read nothing from it.
+/// Reader and Summarize Page show a page's content outside its web view: they read nothing from a
+/// page Screen Time covers.
 enum PageContentGate {
     @MainActor
     static func mayRead(_ id: TabID, status: some ScreenTimeStatus) -> Bool {
@@ -80,7 +72,6 @@ enum PageContentGate {
     }
 }
 
-/// The pool's answer, by tab id.
 struct PoolScreenTimeStatus: ScreenTimeStatus {
     let tabs: EngineTabs
     let pool: WebViewPool
@@ -93,8 +84,7 @@ struct PoolScreenTimeStatus: ScreenTimeStatus {
 /// What the edge swipe back to the opener shows under the leaving page (`beginOpenerUnderlay`).
 final class OpenerUnderlay {
     let view: UIView
-    /// Between the opener and the page, moving with the page: its edge's shadow on the opener
-    /// (the page's own container clips, so it can't cast one).
+    /// The page's edge's shadow on the opener: the page's own container clips, so it can't cast one.
     let shade: UIView
     let opener: Tab
     /// The opener's web view sits in `view` (else its picture does).
@@ -116,8 +106,7 @@ final class OpenerUnderlay {
 // MARK: - The tab on screen
 
 extension BrowserViewController {
-    /// The scroll view on screen: the reader's while it shows, else the tab's page. The collapsing
-    /// toolbar and pull to refresh follow it.
+    /// The reader's while it shows, else the tab's page.
     var pageScrollView: UIScrollView? {
         if let reader = engineUI.reader.webView { return reader.scrollView }
         return currentTab.flatMap { session.pool.scrollView(for: $0) }
@@ -125,8 +114,8 @@ extension BrowserViewController {
 
     var isShowingReader: Bool { engineUI.reader.isShowing }
 
-    /// Back closes the reader, then goes back in the page's history, then closes a popup and
-    /// returns to the page that opened it.
+    /// Back closes the reader, then goes back in the page's history, then closes a popup and returns to
+    /// the page that opened it.
     var canGoBack: Bool {
         guard let tab = currentTab else { return false }
         // A post tab opened from a card goes back to its conversation.
@@ -134,8 +123,8 @@ extension BrowserViewController {
         return isShowingReader || tab.canGoBack || returnsToOpener(tab) || summaryUI.returnTab === tab
     }
 
-    /// The tab was opened from another one still open (a popup, a link, a search over a page):
-    /// Back on its first page closes it and shows that one again (state rules §8).
+    /// The tab was opened from another one still open: Back on its first page closes it and shows that
+    /// one again.
     func returnsToOpener(_ tab: Tab) -> Bool {
         if tab.openerID != nil { return true }
         guard let opener = session.tabs.store.tabs[tab.id]?.openerID else { return false }
@@ -145,8 +134,6 @@ extension BrowserViewController {
     func performBack() {
         guard let tab = currentTab else { return }
         dropLaunchCover(animated: true)
-        // A post tab on its first page zooms back into its card (after Reader, the page's own
-        // history and a summary's source, as the chain below orders them).
         if !isShowingReader, !tab.canGoBack, summaryUI.returnTab !== tab, postReturnsToConversation(tab) {
             return postBackToConversation(tab, cause: .user)
         }
@@ -164,11 +151,8 @@ extension BrowserViewController {
         }
     }
 
-    /// Back on a link-opened tab's first page closes it and shows its opener with a pop: the
-    /// tab's page slides off toward the trailing edge, where Back sends a page, and the opener
-    /// slides in from a little behind it (docs/plan.md, motion table, "Back to the opener").
-    /// Reduce Motion: the page crossfades to the opener. Nothing waits on it: the opener is live
-    /// and takes touches from the first frame.
+    /// Back on a link-opened tab's first page closes it and shows its opener with a pop. The opener is
+    /// live and takes touches from the first frame.
     private func closeReturningToOpener(_ tab: Tab) {
         let clip = pageClip
         let page = webContainer
@@ -176,11 +160,11 @@ extension BrowserViewController {
             return closeTab(tab, offer: .undoOnly, animatesPage: false)
         }
         closeTab(tab, offer: .undoOnly, animatesPage: false)
-        // The opener (or the tab chosen in its place) holds the same pane; anything else (the
-        // search field, the other pane of a split) gets no motion.
+        // Anything but a page in the same pane (the search field, a split's other pane) gets no
+        // motion.
         guard currentTab != nil, !isEditingAddress, pageClip === clip, webContainer === page else { return }
-        // The swap's own layout (the pill's text, the buttons) lands now, unanimated, so only the
-        // pages move: otherwise the pill's host slid in from the side with them.
+        // The swap's own layout lands now, unanimated: otherwise the pill's host slides in from the
+        // side with the pages.
         UIView.performWithoutAnimation { view.layoutIfNeeded() }
         cover.frame = page.frame
         cover.isUserInteractionEnabled = false
@@ -193,7 +177,6 @@ extension BrowserViewController {
         }
         let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
         let width = clip.bounds.width
-        // The leaving page's edge casts a soft shadow on the opener, as a popped page does.
         cover.layer.shadowColor = Palette.floatingShadow.resolvedColor(with: traitCollection).cgColor
         cover.layer.shadowOpacity = 0.18
         cover.layer.shadowRadius = 12
@@ -209,10 +192,8 @@ extension BrowserViewController {
 
     // MARK: The edge swipe back to the opener
 
-    /// The opener `tab` goes back to, when the close will show it in this pane: the tab the store
-    /// picks after the close (`TabStore`, `closingChildSelectsOpener`), of the same kind and
-    /// profile and not on screen in the other pane. nil otherwise (a summary's source, an opener
-    /// closed meanwhile): the edge swipe then slides the page over paper, as before.
+    /// The opener `tab` goes back to, when the close will show it in this pane. nil otherwise: the edge
+    /// swipe then slides the page over paper.
     func openerShownAfterClose(of tab: Tab) -> Tab? {
         guard summaryUI.returnTab !== tab else { return nil }
         guard let id = tab.openerID ?? session.tabs.store.tabs[tab.id]?.openerID,
@@ -221,9 +202,8 @@ extension BrowserViewController {
         return opener
     }
 
-    /// Puts the opener under the page as the edge swipe begins, as Back's pop shows it: its live
-    /// web view (no reload), or its picture when it has none, parked a little behind the page
-    /// (`Motion.backToOpenerParallax`). The leaving page casts the pop's shadow on it (`shade`).
+    /// Puts the opener under the page as the edge swipe begins: its live web view (no reload), or its
+    /// picture when it has none, parked a little behind the page.
     func beginOpenerUnderlay(for tab: Tab) -> OpenerUnderlay? {
         guard let opener = openerShownAfterClose(of: tab), view.window != nil else { return nil }
         let page = webContainer
@@ -241,8 +221,7 @@ extension BrowserViewController {
         } else {
             under.addSubview(tabPicture(for: opener.id, size: under.bounds.size))
         }
-        // The pop's shadow (`closeReturningToOpener`): a clear view the page's size, its path
-        // only, under the page.
+        // The pop's shadow: a clear view the page's size, its path only.
         let shade = UIView()
         shade.isUserInteractionEnabled = false
         shade.bounds = page.bounds
@@ -258,23 +237,19 @@ extension BrowserViewController {
         return underlay
     }
 
-    /// The underlay with the page moved `pageOffset` toward the trailing edge: the opener comes
-    /// out from behind it, from the pop's parallax to its place as the page leaves.
     func moveOpenerUnderlay(_ underlay: OpenerUnderlay, pageOffset: CGFloat) {
         let width = max(underlay.view.bounds.width, 1)
         let p = min(max(pageOffset / width, 0), 1)
-        // Toward the trailing edge on screen: the left one in right-to-left, as Back's pop.
         let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
         underlay.view.transform = CGAffineTransform(translationX: -direction * width * Motion.backToOpenerParallax * (1 - p), y: 0)
         underlay.shade.transform = CGAffineTransform(translationX: direction * pageOffset, y: 0)
     }
 
-    /// The swipe committed and the page is off screen: closes `tab` the way Back does, and the
-    /// opener, on screen under it already, takes the page container with no motion of its own.
+    /// The swipe committed and the page is off screen: closes `tab`, and the opener, on screen already,
+    /// takes the page container with no motion of its own.
     func finishOpenerSwipe(closing tab: Tab, underlay: OpenerUnderlay?) {
         guard let underlay else {
-            // Nothing was under the page (a summary's source, an opener in the other pane): the
-            // page has already left, so the close takes no motion of its own.
+            // Nothing was under the page, which has already left: no motion.
             let toSummary = summaryUI.returnTab === tab
             dropLaunchCover(animated: false)
             closeTab(tab, offer: .undoOnly, animatesPage: false)
@@ -292,18 +267,14 @@ extension BrowserViewController {
         if underlay.isLive, !landed, underlay.opener !== currentTab, !isShownInOtherPane(underlay.opener.id) {
             session.pool.detach(underlay.opener)
         }
-        // The swap's own layout (the pill's text, the buttons) lands at once, as Back's pop does.
         UIView.performWithoutAnimation { view.layoutIfNeeded() }
         page.transform = .identity
         if landed, !underlay.isLive, let picture = underlay.view.subviews.first {
-            // The opener reloads under its picture, which fades once the page is back.
             holdCover(picture, over: underlay.opener)
         }
         underlay.remove()
     }
 
-    /// The swipe went back: the opener leaves the underlay (it was off screen before) and the
-    /// page loses the pop's shadow.
     func cancelOpenerUnderlay(_ underlay: OpenerUnderlay) {
         if underlay.isLive, underlay.opener !== currentTab, !isShownInOtherPane(underlay.opener.id) {
             session.pool.detach(underlay.opener)
@@ -311,17 +282,15 @@ extension BrowserViewController {
         underlay.remove()
     }
 
-    /// Whether `tab`'s visits go into history: never for a private tab.
     func recordsHistory(for tab: Tab) -> Bool {
         !tab.isPrivate
     }
 
-    /// After the first frame: warms the engine, then shows the last session's tab under the
-    /// search sheet when the user has not opened a page meanwhile.
+    /// After the first frame: warms the engine, then shows the last session's tab under the search
+    /// sheet when the user has not opened a page meanwhile.
     @discardableResult
     func startSession() -> Task<Void, Never> {
         data.firstFrameDidCommit()
-        // After the first frame: is there a copied link to offer (asked without reading it)?
         refreshCopiedLink()
         return Task { [weak self, session] in
             let selected = await session.start()
@@ -329,7 +298,7 @@ extension BrowserViewController {
             // A tab opened meanwhile, in either mode, is the person's, not the launch's.
             let restored = self.currentTab == nil ? selected : nil
             if let restored { self.show(restored) }
-            // A window always shows a tab (principle 1), never a start screen over restored tabs.
+            // A window always shows a tab, never a start screen over restored tabs.
             let landed = self.currentTab == nil ? self.showTabAfterRestore() : nil
             // Only the tab the launch showed: one the user opened meanwhile is theirs.
             if let launched = restored ?? landed, launched === self.currentTab { self.markLoneEmptyTabAsFallback() }
@@ -342,9 +311,7 @@ extension BrowserViewController {
             self.tabsDidChange()
             self.sessionDidLoadForCommands()
             self.tabsUI.tip.start(in: self)
-            // Is Plain the default browser? Asked only when due, off the main thread.
             self.refreshDefaultBrowserStatus()
-            // Idle tabs move to the archive once both the saved tabs and the settings are in.
             self.archiveIdleTabs()
             self.startMessagesIfNeeded()
             #if DEBUG
@@ -358,11 +325,8 @@ extension BrowserViewController {
         }
     }
 
-    /// The saved session put no tab on screen here: the last screen was private (its tabs are
-    /// gone), or nothing was ever open. The regular tab seen last shows, else the window's
-    /// fallback (docs/state-rules.md, "Launch and return"). Returns the regular tab it showed; nil
-    /// for a fallback. A lone empty tab, restored or made, is the window's fallback: the start
-    /// screen "with nothing open" (`ControlRules.standsForNoTab`).
+    /// The saved session put no tab on screen here: the regular tab seen last shows, else the window's
+    /// fallback (docs/state-rules.md, "Launch and return"). Returns nil for a fallback.
     private func showTabAfterRestore() -> Tab? {
         if let id = session.tabs.mostRecent(private: false) {
             let tab = session.tabs.tab(id)
@@ -373,14 +337,13 @@ extension BrowserViewController {
         return nil
     }
 
-    /// An empty tab alone in its list after launch stands where "no tab" stood, as the fallback
-    /// Plain makes, whatever the other list holds (the private tabs kept locked).
+    /// An empty tab alone in its list after launch is the window's fallback, whatever the other list
+    /// holds.
     func markLoneEmptyTabAsFallback() {
         guard let tab = currentTab, session.tabs.isEmpty(tab.id), session.tabs.entries(private: tab.isPrivate).count == 1 else { return }
         session.tabs.store.markFallback(tab.id)
     }
 
-    /// A new tab from the store, on screen.
     @discardableResult
     func openNewTab() -> Tab {
         let tab = session.tabs.newTab()
@@ -388,11 +351,8 @@ extension BrowserViewController {
         return tab
     }
 
-    /// The user picked `tab` (a row in the sidebar or the strip, a card in the switcher, New Tab,
-    /// a mode switch, Leave Private, Reopen Closed, an archived tab, a bar swipe): it shows, and
-    /// comes into view under Full Width or in a split's half under the pane (owner, 2026-12-10,
-    /// "Show the page"). A tab that changes by itself (one closed, the switcher closing all, a
-    /// sync) uses `show` alone.
+    /// The user picked `tab`: it shows, and comes into view under Full Width or in a split's half under
+    /// the pane. A tab that changes by itself (one closed, a sync) uses `show` alone.
     func showPicked(
         _ tab: Tab, pickingProfile: Bool = false, keepingSwipeQueue: Bool = false, keysGoToField: Bool = false, cause: PaneCause = .user
     ) {
@@ -402,25 +362,20 @@ extension BrowserViewController {
         givePageItsRoom(for: .requestedTab, cause: cause)
     }
 
-    /// Puts `tab` on screen in the focused pane, in place of the current one, which stays in the
-    /// store. In a split, a tab already in the other pane gets the focus instead, and the tab it
-    /// leaves stays on screen in its own pane.
-    /// - Parameter pickingProfile: the user picked `tab` in the switcher's list of its profile, so
-    ///   the window may move to that profile. Every other way to a tab stays in the window's
-    ///   profile: a regular tab of another one is refused (F14 of the tab model, "The window's
-    ///   profile changes only by an explicit pick").
-    /// - Parameter keepingPostViewer: the layout changed the focused pane (`focusPane`), so a
-    ///   post open beside the chat stays.
-    /// - Parameter keepingSwipeQueue: handoff from a finished swipe, so queued tab-switch presses stay.
-    /// - Parameter keysGoToField: the caller opens the address field right after (New Tab): keys
-    ///   the page that leaves holds wait for it (`passKeysOn(fieldFollows:)`).
+    /// Puts `tab` on screen in the focused pane. In a split, a tab already in the other pane gets the
+    /// focus instead.
+    /// - Parameter pickingProfile: the user picked `tab` in the switcher's list of its profile, so the
+    ///   window may move to that profile. Every other way refuses a tab of another profile.
+    /// - Parameter keepingPostViewer: the layout changed the focused pane, so a post open beside the
+    ///   chat stays.
+    /// - Parameter keepingSwipeQueue: handoff from a finished swipe, so queued presses stay.
+    /// - Parameter keysGoToField: the caller opens the address field right after: keys the page that
+    ///   leaves holds wait for it (`passKeysOn(fieldFollows:)`).
     func show(
         _ tab: Tab, pickingProfile: Bool = false, keepingPostViewer: Bool = false, keepingSwipeQueue: Bool = false,
         keysGoToField: Bool = false
     ) {
         guard self.currentTab !== tab else { return }
-        // Another tab takes the screen (a link from outside, a tab picked beside the chat): the
-        // post viewer does not stay over it. "Open as Tab" has already let go of its page here.
         if !keepingPostViewer {
             dismissPostViewer()
         }
@@ -431,18 +386,14 @@ extension BrowserViewController {
         // A picture of the page that leaves (frameless's way back) never lies over the one that comes.
         framelessUI.dropCovers()
         if keepingSwipeQueue {
-            // Handoff from a finished swipe: end any visual slide while keeping queued presses.
             tabsUI.swipe.cancelSlide(resume: false)
         } else {
-            // Direct tab switch under user or browser action: drop the slide and any queued presses.
             tabsUI.swipe.cancel()
         }
-        // Into private or out of it: the screen's picture as it is now, for the ink that pours over it
-        // or drains from it once the tab is on screen (`endModeChange`).
+        // The screen's picture as it is now, before anything of the new mode shows (`endModeChange`).
         let modeCover: ModeCover?
         let changesMode = tab.isPrivate != showsPrivateMode
         if changesMode {
-            // A cover from the other mode must never stay over this one.
             tabsUI.closeCovers.removeAll()
             dropPanePictures()
             modeCover = beginModeChange(fieldFollows: keysGoToField)
@@ -457,20 +408,18 @@ extension BrowserViewController {
                 endTabListCrossfades()
             }
         }
-        // The tab left stays, an empty one too: it is a tab (state rules, principle 7).
-        // One window, one mode: a tab of the other kind shows alone and the split stays an entry
-        // of its own mode, both halves open, an empty half too (F17; `TabStore.select`).
+        // A tab of the other mode shows alone: the split stays an entry of its own mode, both halves
+        // open.
         let focusBefore = session.tabs.focusedPane
-        // The page that leaves held the keys (a hardware keyboard): they pass straight on below.
         var keysWait = false
         var keysLeft: UIView?
-        // A strip on screen stays there for the new tab, wherever its page is (a tab picked from
-        // the strip must not slip under the band); a tucked one stays tucked.
+        // A strip on screen stays there for the new tab (a tab picked from the strip must not slip
+        // under the band); a tucked one stays tucked.
         if chromeOnTop, duo.top.stripProgress < ChromeRest.pill.progress {
             releaseStripTuck()
         }
-        // A split going off screen for `tab`: its other page's picture now, while it still lays
-        // out in its pane (its slot widens before it leaves, and a picture then is no picture).
+        // A split going off screen for `tab`: its other page's picture now, while it still lays out
+        // in its pane (its slot widens before it leaves).
         if let split = session.tabs.shownSplit, !split.tabs.contains(tab.id), let other = otherShownPaneTabID,
            !session.tabs.isEmpty(other), let otherTab = session.tabs.existingTab(other) {
             session.pool.captureThumbnail(of: otherTab)
@@ -481,7 +430,6 @@ extension BrowserViewController {
             closeReader(animated: false)
             engineUI.observation?.cancel()
             current.onProgress = nil
-            // A check for a typed address ends when its tab leaves the screen.
             engineUI.corrections.checks.removeValue(forKey: current.id)?.cancel()
             if !isShownInOtherPane(current.id) {
                 keepPreview(of: current, beside: tab)
@@ -490,7 +438,6 @@ extension BrowserViewController {
                 session.pool.detach(current, keepingKeys: keysWait)
                 forgetAttachment(of: current.id)
             } else {
-                // It stays on screen in the other pane, which keeps the expanded bar's reserve.
                 applyOtherPaneInsets(to: current)
             }
         }
@@ -501,10 +448,7 @@ extension BrowserViewController {
             engineUI.typedVisitTabs.remove(tab.id)
             engineUI.corrections.typed[tab.id] = nil
         }
-        // The store may have changed the panes with the tab: a split goes off screen for a tab of
-        // its own, or comes back with one of its halves (docs/research/split-tab-entry.md). The
-        // layout reads only how many panes there are and which has the focus, so an ordinary
-        // switch (a bar swipe, a tap in the strip) skips the pass.
+        // The store may have changed the panes with the tab. An ordinary switch skips the pass.
         if needsPaneLayout { updateDuoLayout() }
         if session.tabs.focusedPane != focusBefore { focusDidChange() }
         if tab.id != launchUI.plan.hint?.tabID { dropLaunchCover(animated: false) }
@@ -524,7 +468,6 @@ extension BrowserViewController {
         session.pool.defaultPaneSize = webContainer.bounds.size
         view.layoutIfNeeded()
         updatePageInsets()
-        // Another tab (the sidebar, a link's new tab): it opens with the whole bar.
         revealChrome(.newTab)
 
         tab.onProgress = { [weak self, weak tab] progress in
@@ -558,18 +501,16 @@ extension BrowserViewController {
         refreshNeighbourPreviews()
         updateButtons()
         syncPanes()
-        // The strip and the sidebar list this tab's mode only, from its second page tab: once the
-        // page is attached, so a change of mode fades the list without touching the page's show.
+        // Once the page is attached, so a change of mode fades the list without touching the page's
+        // show.
         updatePageTabCount()
-        // The last tab's web view may have held the keys; the new page takes them.
         if keysWait { passKeysOn(fieldFollows: keysGoToField, from: keysLeft) }
         claimKeyFocusIfFree()
-        // A refresh spinning for the tab left behind ends with it.
         pullIndicator.endRefreshing()
     }
 
-    /// Removes an empty tab off screen with no Reopen: a New Tab cancelled, or the empty private tab
-    /// Leave Private replaced. Never a tab still on screen or one that has something in it.
+    /// Removes an empty tab off screen with no Reopen. Never a tab still on screen or one that has
+    /// something in it.
     func dropEmptyTab(_ tab: Tab) {
         // A split's other pane may still show it (focus moved): it is still on screen.
         guard tab !== currentTab, session.tabs.isEmpty(tab.id), !isShownInOtherPane(tab.id) else { return }
@@ -579,10 +520,9 @@ extension BrowserViewController {
         session.tabs.discard(tab.id)
     }
 
-    /// Takes the page off screen with no tab in its place (the tab on screen is closing, or the
-    /// pane shows the start page). A tab still shown in a split's other pane stays attached there.
+    /// Takes the page off screen with no tab in its place. A tab still shown in a split's other pane
+    /// stays attached there.
     func clearPage() {
-        // The shown page is leaving the screen (tab closed or pane cleared): drop slide and queue.
         tabsUI.swipe.cancel()
         dropLaunchCover(animated: false)
         if let current = currentTab {
@@ -602,37 +542,29 @@ extension BrowserViewController {
         updateHandoff(page: nil, title: "", isPrivate: false)
         pill.display(url: nil)
         pill.progressBar.finish()
-        // An empty pane beside a private page is in the window's private mode.
         setPrivateChrome(showsPrivateMode)
         refreshNeighbourPreviews()
         updateButtons()
         updatePageState()
     }
 
-    /// Closes `tab` (docs/state-rules.md, "Closing a tab"). Every surface closes through here: ×
-    /// on a card, the strip and the sidebar, a card swiped away, ⌘W, the menus, Back on a
-    /// link-opened tab's first page and a page's `window.close()`. One result everywhere:
-    /// - Next applies only to the tab on screen: its opener (a child still on its first page),
-    ///   else the right neighbour, else the left one (`TabStore`). A tab closed off screen
-    ///   changes nothing on screen.
-    /// - A close that made a batch (a regular page) can be undone: ⌘Z and shake bring back
-    ///   exactly that batch, and `offer` says how the close offers it besides.
-    /// - The last tab of its list leaves the list's fallback, an empty tab of the same mode, with
-    ///   the search field: a private window stays private (docs/state-rules.md, principle 1).
+    /// Closes `tab`; every surface closes through here (docs/state-rules.md, "Closing a tab").
+    /// - The tab on screen gives way to its opener (a child still on its first page), else the right
+    ///   neighbour, else the left one. A tab closed off screen changes nothing on screen.
+    /// - A close that made a batch (a regular page) can be undone with ⌘Z and shake, and `offer` says
+    ///   how the close offers it besides.
+    /// - The last tab of its list leaves the list's fallback, an empty tab of the same mode.
     func closeTab(_ tab: Tab, offer: CloseOffer, animatesPage: Bool = true) {
         closeTabs([tab], offer: offer, animatesPage: animatesPage)
     }
 
-    /// Closes a split entry, both tabs as one close (the switcher's split card, docs/research/
-    /// tab-model-2026-11-30.md, section 5 "Close a split entry"): one batch, which Reopen and ⌘Z
-    /// bring back as the split; the toast only when it holds a regular page.
+    /// Closes a split entry, both tabs as one batch, which Reopen and ⌘Z bring back as the split.
     func closeSplit(_ id: UUID, offer: CloseOffer, animatesPage: Bool = true) {
         guard let split = (session.tabs.splits(private: false) + session.tabs.splits(private: true)).first(where: { $0.id == id })
         else { return }
         closeTabs(split.tabs.map { session.tabs.tab($0) }, offer: offer, animatesPage: animatesPage)
     }
 
-    /// `closeTab` for one tab or a split's two, as one close.
     private func closeTabs(_ closing: [Tab], offer: CloseOffer, animatesPage: Bool = true) {
         guard let tab = closing.first(where: { $0 === self.currentTab }) ?? closing.first else { return }
         let collapse = beginPaneCollapse()
@@ -642,10 +574,9 @@ extension BrowserViewController {
         // The field belongs to the page that goes: its text must never load into the next tab.
         if wasShown {
             if isEditingAddress { endAddressEditing() }
-            // Skip the cover while a bar swipe owns the page's motion: capturing before
-            // `clearPage()` cancels the swipe would install the cover at rest under the finger.
-            // Nor under the private shield: the last private tab closing itself (`window.close()`)
-            // takes the shield down with it, and the picture would show what it hid.
+            // Not while a bar swipe owns the page's motion: the cover would sit at rest under the
+            // finger. Nor under the private shield: the last private tab closing itself takes the
+            // shield down with it, and the picture would show what it hid.
             if animatesPage, offer != .gallery, view.window != nil, privateLockUI.shield == nil,
                tabsUI.gallery == nil, tabsUI.galleryTransition == nil,
                !tabsUI.swipe.isActive {
@@ -659,14 +590,13 @@ extension BrowserViewController {
             } else {
                 leaving = nil
             }
-            // The next tab is this one's mode, so the window never leaves it in between.
             tabsUI.closingMode = tab.isPrivate
             clearPage()
         } else {
             leaving = nil
             if let target = tabsUI.swipe.targetTabID, closing.contains(where: { $0.id == target }) {
-                // The in-flight swipe's destination is closing: end the visual slide now so settlement
-                // cannot hand over to the closed tab, while keeping queued presses for remaining tabs.
+                // The swipe's destination is closing: end the slide so it cannot hand over to the closed
+                // tab, keeping queued presses.
                 tabsUI.swipe.cancelSlide()
             }
         }
@@ -693,15 +623,13 @@ extension BrowserViewController {
         case .undoOnly:
             break
         case .gallery:
-            // The switcher shows its own Reopen, for exactly this batch.
             tabsUI.galleryCloseBatch = batch
         }
         // A closed half of a split took its pane with it: the page left takes the window.
         defer {
             settlePanesWithStore()
             collapse?()
-            // A mode change pours over the whole screen on its own (`beginModeChange` in
-            // `show`); drop any cover from the old mode so a private snapshot never stays over
+            // A mode change covers the whole screen on its own: a private snapshot never stays over
             // a regular pane.
             if wasShown, currentTab?.isPrivate != tab.isPrivate {
                 tabsUI.closeCovers.removeAll()
@@ -710,8 +638,6 @@ extension BrowserViewController {
                 if let shown = currentTab, shown.isPrivate == tab.isPrivate, !isEditingAddress,
                    pageClip === leaving.clip, webContainer === leaving.page,
                    wasSplit == (duo.layout?.splitShown == true) {
-                    // The swap's own layout (the pill's text, the buttons) lands now, unanimated, so
-                    // only the leaving page moves.
                     UIView.performWithoutAnimation { view.layoutIfNeeded() }
                     leaving.cover.frame = leaving.page.frame
                     leaving.cover.isUserInteractionEnabled = false
@@ -725,12 +651,9 @@ extension BrowserViewController {
         if let next = session.tabs.selected {
             show(next)
         } else {
-            // A window always shows a tab (principle 1): the list's fallback takes the screen,
-            // and it rests there: the start screen with no tabs, keyboard down, in both modes
-            // (owner, 2026-12-07: "go to the no tabs state"; until then the search field opened,
-            // which read as a new tab). The last private tab's is private, in a fresh private
-            // session (the old one ended with it): the window stays private until the user
-            // leaves (owner D3 = A).
+            // The list's fallback takes the screen at rest, keyboard down. After the last private
+            // tab it is a private one, in a fresh private session: the window stays private until
+            // the user leaves.
             showFallbackTab(private: tab.isPrivate, profile: tab.profileID)
             // The switcher still covers it when the last card goes there (`galleryLastTabClosed`).
             if offer != .gallery { makeStartScreen(.lastTabClosed) }
@@ -738,14 +661,9 @@ extension BrowserViewController {
         endClosingMode()
     }
 
-    /// Close Other Tabs on `tab` (docs/state-rules.md, "Closing a tab"), from every surface: the
-    /// tabs menu, a card's, a strip tab's or a sidebar row's menu, a split entry's, ⌥⌘W. The rest
-    /// of `tab`'s list (its mode and profile) closes as one batch; its split partner and pinned
-    /// tabs stay (`TabStore.tabsKept(byCloseOthersOn:)`). Asking first is the surface's
-    /// (`CloseOthersPrompt`). The same result as `closeTab` for each tab, once:
-    /// - The tab on screen changes only when it closed: the kept tab (with its split) takes it.
-    /// - A batch (regular tabs with pages) is one undo: ⌘Z and shake bring all of it back, and
-    ///   `offer` offers it once ("Reopen 7 Tabs"). Private leaves no batch, so nothing to offer.
+    /// Close Other Tabs on `tab`, from every surface: the rest of its list (its mode and profile) closes
+    /// as one batch, one undo; its split partner and pinned tabs stay
+    /// (`TabStore.tabsKept(byCloseOthersOn:)`). Asking first is the surface's (`CloseOthersPrompt`).
     /// `confirmed`: the tabs the menu counted and the question named; a tab opened since stays.
     func closeOtherTabs(besides tab: Tab, confirmed: [TabID], offer: CloseOffer, source: String) {
         let closing = Set(session.tabs.store.otherTabs(closedByCloseOthersOn: tab.id)).intersection(confirmed)
@@ -759,8 +677,6 @@ extension BrowserViewController {
             tabsUI.closingMode = tab.isPrivate
             clearPage()
         } else if let target = tabsUI.swipe.targetTabID, closing.contains(target) {
-            // The in-flight swipe's destination is closing: end the visual slide while keeping
-            // queued presses to resolve against the remaining tabs.
             tabsUI.swipe.cancelSlide()
         }
         for id in closing {
@@ -781,7 +697,6 @@ extension BrowserViewController {
                     button: CloseOthersWording.reopen(count: count)
                 )
             } else {
-                // An earlier offer must not read as this close's undo.
                 tabsUI.toast.hideOffer()
             }
         case .undoOnly:
@@ -799,9 +714,7 @@ extension BrowserViewController {
     }
 
     /// Shows a list's fallback tab (`TabStore.fallbackTabIDs`): a new empty tab of that mode (and
-    /// profile) where its last tab closed, or at launch with none (docs/state-rules.md,
-    /// principle 1). Alone, it shows the start screen "with nothing open"
-    /// (`ControlRules.standsForNoTab`).
+    /// profile) where its last tab closed, or at launch with none.
     @discardableResult
     func showFallbackTab(private isPrivate: Bool, profile: ProfileID?) -> Tab {
         let tab = session.tabs.newFallbackTab(isPrivate: isPrivate, profile: isPrivate ? nil : profile)
@@ -809,12 +722,9 @@ extension BrowserViewController {
         return tab
     }
 
-    /// The tab arriving content lands in (a link from another app, a widget, a system search, a
-    /// dropped link, a new window's page): the list's fallback when it is on screen, filled in
-    /// place, else a new tab of `isPrivate`'s mode, shown (docs/state-rules.md, principle 1). An
-    /// empty tab the user opened is never filled.
-    /// The fallback it fills is the user's tab from then on: content is on its way, so its list
-    /// has a tab even before the load commits (a lone fallback counts as no tabs).
+    /// The tab arriving content lands in: the list's fallback when it is on screen, filled in place,
+    /// else a new tab. An empty tab the user opened is never filled.
+    /// The fallback it fills counts as the user's tab at once, before the load commits.
     func tabForArrivingContent(private isPrivate: Bool) -> Tab {
         if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isFallback(current.id) {
             session.tabs.takeFallback(current.id)
@@ -830,32 +740,27 @@ extension BrowserViewController {
         return tab
     }
 
-    /// A list's fallback that is all the list holds, while another list is on screen (the
-    /// switcher picked a card there, or the sidebar's switch): that list has no tab, so a New Tab
-    /// of it, or content arriving for it, takes this one instead of adding a tab beside it (which
-    /// would leave an empty tab nobody opened). Nil when there is none, or it is on screen.
+    /// A fallback that is all its list holds, off screen: a New Tab of that list, or content arriving
+    /// for it, takes this one instead of leaving an empty tab nobody opened beside it.
     func offscreenLoneFallback(private isPrivate: Bool, profile: ProfileID?) -> Tab? {
         guard let id = session.tabs.loneFallback(private: isPrivate, profile: isPrivate ? nil : profile),
               id != currentTab?.id, !isShownInOtherPane(id) else { return nil }
         return session.tabs.tab(id)
     }
 
-    /// Runs `reopen`, which shows the tabs it brings back; a fallback that was on screen goes
-    /// with no trace, filled by them (docs/state-rules.md, principle 1: Reopen fills the fallback
-    /// instead of adding beside it).
+    /// Runs `reopen`, which shows the tabs it brings back; a fallback that was on screen goes.
     func fillingFallback(_ reopen: () -> Void) {
         let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
         reopen()
         if let fallback { dropEmptyTab(fallback) }
     }
 
-    /// How a close offers itself back, besides ⌘Z and shake, which every close that made a batch
-    /// gets.
+    /// How a close offers itself back, besides ⌘Z and shake.
     enum CloseOffer {
         /// The Reopen toast: a close by hand outside the switcher.
         case toast
-        /// No toast: Back on a child's first page and a page's `window.close()` are navigation,
-        /// and the page they land on is the answer.
+        /// Back on a child's first page and a page's `window.close()` are navigation: the page they land on
+        /// is the answer.
         case undoOnly
         /// The switcher's own Reopen toast (`galleryCloseBatch`).
         case gallery
@@ -863,13 +768,9 @@ extension BrowserViewController {
 
     // MARK: Changing mode
 
-    /// Where no ink pours (`beginModeChange`): the page area's picture before the change crossfades into
-    /// what shows next (docs/ui-motion.md, "Crossfade or slide": a mode change keeps its place). Above the
-    /// panes only: the chrome over it changes its own material on the same curve (`setPrivateChrome`), so
-    /// the pill and the field that rise from it never show twice. The new mode is on screen under `cover`:
-    /// it fades away over `Motion.modeChangeDuration`.
-    /// Input never waits (the picture takes no touches), and a second change starts its own
-    /// cover over this one, so nothing snaps.
+    /// Where no ink pours: `cover`, the page area's picture before the change, fades away over the new
+    /// mode (docs/ui-motion.md, "Crossfade or slide"). Above the panes only: the chrome changes its own
+    /// material on the same curve, so the pill never shows twice. The picture takes no touches.
     func crossfadeMode(from cover: UIView) {
         let signposter = Signposts.signposter
         let toPrivate = showsPrivateMode
@@ -904,16 +805,14 @@ extension BrowserViewController {
         )
     }
 
-    /// A mode crossfade is running (its picture is over the panes).
     var isChangingMode: Bool {
         // Its model alpha is already 0 once the fade is set: what shows is the presentation's.
         modeFillUI.holdsClock || view.subviews.contains { $0.tag == Self.modeCoverTag && ($0.layer.presentation()?.opacity ?? 1) > 0.5 }
     }
 
-    /// Private's ink, or a mode crossfade, still running ends at once: the switcher takes the screen (its picture
-    /// must never lie over the cards), the window changes size (it would no longer fit), or the
-    /// app leaves the front (a private page's picture must never reach the app switcher's
-    /// snapshot after Leave Private).
+    /// Ends a mode change's ink or crossfade at once: the switcher takes the screen, the window changes
+    /// size, or the app leaves the front (a private page's picture must never reach the app switcher's
+    /// snapshot).
     func dropModeCrossfades() {
         for cover in view.subviews where cover.tag == Self.modeCoverTag {
             cover.layer.removeAllAnimations()
@@ -926,27 +825,22 @@ extension BrowserViewController {
 
     static let modeCoverTag = 0x6D6F6465
 
-    /// The chrome's private tint, and private suggestions (no remote ones) in the search field.
     func setPrivateChrome(_ isPrivate: Bool) {
         if data.isPrivate != isPrivate { framelessUI.dropCovers() }
         data.isPrivate = isPrivate
         pullIndicator.isPrivate = isPrivate
-        // The lock hears every change of mode on screen (leaving private locks it; arriving
-        // while locked shows the locked screen).
         defer { updatePrivateShield(animated: true) }
         setChromeLook(private: isPrivate)
     }
 
-    /// The bars' glass and ground, and the lists' tabs.
     func setChromeLook(private isPrivate: Bool) {
         guard pill.isPrivateTint != isPrivate else { return }
         pill.isPrivateTint = isPrivate
         // Out of private by any way but the ink's: the clock is the system's again.
         if !isPrivate, modeFillUI.ink == nil { setClock(nil) }
-        // The search sheet takes the mode at once and the pill in `quick`: the field that opens
-        // with a change rises from the pill in the new mode. On the long ease their glass and blur
-        // kept the old mode's dark through the change and then switched in one frame; the pill's
-        // glass set at once vanished while it rose (frame strips, 2026-12-07).
+        // The search sheet takes the mode at once and the pill in `quick`: on the long ease their
+        // glass and blur keep the old mode's look through the change and then switch in one frame;
+        // the pill's glass set at once vanishes while it rises.
         UIView.performWithoutAnimation {
             sheet.setPrivate(isPrivate)
             launchUI.frost.setPrivateAccent(isPrivate)
@@ -957,8 +851,6 @@ extension BrowserViewController {
             Motion.animate(Motion.quick) { self.pill.setPrivate(isPrivate) }
         }
         if modeFillUI.fieldFollows { pill.coverWithMode() }
-        // The whole screen changes mode together: the material on the page area's crossfade, or
-        // whole and at once under the ink.
         let material = {
             self.duo.top.band.setPrivate(isPrivate)
             self.duo.strip?.setPrivate(isPrivate)
@@ -970,7 +862,6 @@ extension BrowserViewController {
             self.buttonBar.setPrivate(isPrivate)
             for slot in self.panes.slots { slot.setPrivate(isPrivate) }
             self.tabsUI.toast.setPrivate(isPrivate)
-            // The strip under the status bar too, so the whole screen says private, quietly.
             self.view.backgroundColor = isPrivate ? Paper.privateBackground : Paper.background
         }
         if modeFillUI.fills {
@@ -978,17 +869,13 @@ extension BrowserViewController {
         } else {
             Motion.animate(Motion.modeChange, changes: material)
         }
-        // The tab lists swap to the mode's own tabs (one crossfade each, `reloadTabs`).
         reloadTabLists()
     }
 
-    /// Follows the tab's observed state: the pill, the buttons, progress and the page's state.
     private func tabChanged(from old: TabSnapshot?, to new: TabSnapshot) {
-        // Plain Team's place cards beside the page say again whether they open (a page came, a
-        // translation was offered): Messages checks once, after this change has landed.
+        // Plain Team's place cards beside the page check again whether they open.
         shownMessages?.helpPlacesMayHaveChanged()
-        // Reload that failed again: the warning, as the error page shows again, unless the
-        // gallery or a sheet covers it.
+        // Reload that failed again: the warning, unless the gallery or a sheet covers it.
         if engineUI.retry.update(
             tab: old == nil ? nil : currentTab?.id, isLoading: new.isLoading, isFailed: new.isFailed,
             failures: new.loadFailures,
@@ -997,8 +884,8 @@ extension BrowserViewController {
             Haptic.failed.play(in: view)
         }
         if old?.shownAddress != new.shownAddress || old?.security != new.security || old?.isFailed != new.isFailed {
-            // A failed load shows the address that was tried, as Share and Copy Link use it
-            // (state rules §4), not the page before it. Nothing loaded, so nothing is "Not Secure".
+            // A failed load shows the address that was tried, not the page before it. Nothing loaded, so
+            // nothing is "Not Secure".
             let notSecure = !new.isFailed && (new.security == .notSecure || new.security == .certificateBypassed)
             pill.display(url: new.shownAddress, notSecure: notSecure)
             if !isEditingAddress { pill.textField.text = new.shownAddress?.absoluteString }
@@ -1041,7 +928,6 @@ extension BrowserViewController {
            ControlRules.opensSavedCopy(errorDomain: error.domain, code: error.code) {
             openSavedCopy(of: tried)
         }
-        // A new tab on screen, a new address or a finished load: the side pane follows the page.
         if old == nil || old?.url != new.url || old?.isLoading != new.isLoading { sidePanePageDidChange() }
         // A tab the person just made, in front: its first load ends the act (`SwitcherHint`).
         switcherHint.pageStateChanged(isLoading: new.isLoading, isFailed: new.isFailed)
@@ -1049,9 +935,7 @@ extension BrowserViewController {
 
     // MARK: Page state (crash, error, form waiting)
 
-    /// One sentence and one button over the page when it can't show (docs/ui-reference.md).
     func updatePageState() {
-        // Nothing to say and nothing shown yet: the view is not made for a page that loads fine.
         let needed = currentTab.map {
             engineUI.crashedTabs.contains($0.id) || $0.isAwaitingResubmit || ($0.loadError != nil && !$0.isLoading)
         } ?? false
@@ -1088,7 +972,6 @@ extension BrowserViewController {
                 tab?.reload()
             })
         } else if let error = tab.loadError, !tab.isLoading, showsAddressCorrection(for: tab, error: error) {
-            // A typed address being corrected, or its "Did you mean" page (`+DidYouMean`).
             state.show(nil)
         } else if let error = tab.loadError, !tab.isLoading {
             let retry = error.url ?? tab.url
@@ -1112,17 +995,16 @@ extension BrowserViewController {
                 ))
             } else if error.failure == .blockedByPlain, let retry, let host = retry.host(),
                       !session.blocker.isPageOpenedAnyway(retry, isPrivate: tab.isPrivate) {
-                // A `$document` rule of Plain's pages list blocked the page: trying again fails the
-                // same way. Go Back leaves; Open Anyway opens it and remembers the site, with its
-                // ads and trackers still blocked (docs/decisions.md, "Content blocking lists").
+                // A `$document` rule blocked the page: trying again fails the same way. Open Anyway
+                // remembers the site, with its ads and trackers still blocked (docs/decisions.md,
+                // "Content blocking lists").
                 let isPrivate = tab.isPrivate
                 let openAnyway = { [weak self, weak tab] in
                     Signposts.signposter.emitEvent(Signposts.pageStateAction, "open anyway")
                     self?.session.blocker.openPageAnyway(host: host, isPrivate: isPrivate)
                     tab?.load(retry)
                 }
-                // Go Back: to the page the blocked load left (still under the error page), else
-                // what Back does.
+                // To the page the blocked load left (still under the error page), else what Back does.
                 if tab.pageUnderFailedLoad != nil || canGoBack {
                     state.show(.init(
                         message: PageStateView.message(for: error), button: String(localized: "Go Back"),
@@ -1159,7 +1041,6 @@ extension BrowserViewController {
         if !isShowingReader { webContainer.bringSubviewToFront(state) }
     }
 
-    /// One failed load: another one is another error page.
     struct LostPageID: Hashable {
         var tab: UUID
         var failures: Int
@@ -1170,8 +1051,7 @@ extension BrowserViewController {
         state.runEnded = { [weak self] in self?.updatePageState() }
     }
 
-    /// Something lies over the error page, so the lost page waits: a menu, a sheet, the switcher,
-    /// the reader, the address bar at work, Messages or a side pane, a fold or a turn under way.
+    /// Something lies over the error page, so the lost page waits.
     private var coversLostPage: Bool {
         presentedViewController != nil || MenuPresence.isOpen || isShowingGallery || isShowingReader || isEditingAddress
             || isPageCovered || duo.isResizing || tabsUI.galleryTransition != nil || tabsUI.swipe.isActive
@@ -1179,9 +1059,7 @@ extension BrowserViewController {
 
     // MARK: Insets
 
-    /// Every inset change goes through here: the page and, while it shows, the reader. Values
-    /// come from `updatePageInsets()`, which decides them. The top is the status bar's height
-    /// (`pageStatusInset`), the same in every state of the bar.
+    /// Every inset change goes through here: the page and, while it shows, the reader.
     func applyPageInsets(obscuredBottom: CGFloat, minimumBottom: CGFloat, expandedBottom: CGFloat) {
         let top = pageStatusInset
         let obscured = UIEdgeInsets(top: top, left: 0, bottom: obscuredBottom, right: 0)
@@ -1197,14 +1075,10 @@ extension BrowserViewController {
         updateStatusGround()
     }
 
-    /// The status bar's area over a page Page Appearance converted while it showed
-    /// (`Tab.statusGround`): drawn here in the converted page's ground, where the page runs under
-    /// the status bar (phones, the Duo's outer screen). WebKit fills that area from the page as it
-    /// first showed and does not follow a conversion in place, so a darkened page kept a white
-    /// strip above it (docs/decisions.md, "The status area over a page darkened in place"). In the
-    /// focused pane's container, over the page, so it goes wherever the page goes (the switcher's
-    /// zoom, a crossfade), and under the reader, which opens over the page with its own top. The
-    /// top bar has its own band, and frameless has no clock to keep a ground for.
+    /// The status bar's area over a page converted while it showed, in the converted page's ground.
+    /// WebKit fills that area from the page as it first showed and does not follow a conversion in place
+    /// (docs/decisions.md, "The status area over a page darkened in place"). In the focused pane's
+    /// container, over the page and under the reader, so it goes wherever the page goes.
     func updateStatusGround() {
         let cover = engineUI.statusGround
         let color = chromeOnTop || framelessUI.isOn ? nil : currentTab?.statusGround
@@ -1216,9 +1090,8 @@ extension BrowserViewController {
         let container = webContainer
         cover.isUserInteractionEnabled = false
         cover.autoresizingMask = [.flexibleWidth, .flexibleBottomMargin]
-        // Right over the page's web view (attached after it, for another tab), so the reader, the
-        // page state's sentence, the start screen, the launch cover and a crossfade's picture
-        // stay above it.
+        // Right over the page's web view, so the reader, the page state, the start screen and the
+        // covers stay above it.
         let page = currentTab.flatMap { session.pool.scrollView(for: $0)?.superview }
         if let page, page.superview === container {
             let pageIndex = container.subviews.firstIndex(of: page)
@@ -1233,9 +1106,8 @@ extension BrowserViewController {
         if cover.isHidden { cover.isHidden = false }
     }
 
-    /// The same ground for `tab`'s live page outside the page container (the bar swipe's
-    /// neighbour, `TabSwipe`), so a page darkened in place slides in without WebKit's stale fill
-    /// above it; nil where none shows. Drawn once: the preview lives for one gesture.
+    /// The same ground for a live page outside the page container (the bar swipe's neighbour); nil where
+    /// none shows. Drawn once: the preview lives for one gesture.
     func statusGround(for tab: Tab, width: CGFloat) -> UIView? {
         let height = pageStatusInset
         guard !chromeOnTop, let color = tab.statusGround, height > 0 else { return nil }
@@ -1246,12 +1118,9 @@ extension BrowserViewController {
         return ground
     }
 
-    /// Under a bottom bar (phones, the Duo's outer screen) the page runs under the status bar, as
-    /// in Safari, and its obscured top inset is the status bar: a fixed header rests just under
-    /// the clock, and WebKit extends its color up behind the status bar the way Safari's does. The
-    /// page's first line starts under the status bar too: that is the scroll view's safe-area
-    /// adjustment (`setPageTopStart(0)`), the same height, so WebKit's own top and the scroll
-    /// range's start agree and nothing needs moving after a load.
+    /// The obscured top inset under a bottom bar is the status bar: a fixed header rests just under the
+    /// clock, and WebKit extends its color up behind it. The scroll range starts at the same height
+    /// (`setPageTopStart(0)`), so nothing needs moving after a load.
     var pageStatusInset: CGFloat { framelessUI.safeTop ?? view.safeAreaInsets.top }
 
     // MARK: Page commands
@@ -1265,20 +1134,15 @@ extension BrowserViewController {
         }
     }
 
-    /// Reload Without Cache: the page and everything on it from the site again. Only where Reload
-    /// itself shows (`ControlRules.reloadFromOrigin`), so never under the reader.
     func reloadPageFromOrigin() {
         guard currentRules().reloadFromOrigin else { return Haptic.nothingThere.play() }
-        // On screen it looks like any reload, so `tap` says the stronger one was taken.
+        // On screen it looks like any reload.
         Haptic.tap.play()
         dropLaunchCover(animated: true)
         currentTab?.reloadFromOrigin()
     }
 
-    /// Find on Page: in the reader while it shows, else on the page (`Tab.beginFind`, which emits
-    /// the signpost itself).
     func findOnPage(cause: PaneCause) {
-        // A list of matches beside the page where the side pane can show.
         if currentRules().findInSidePane {
             openSidePane(.find, focus: true, cause: cause)
             return
@@ -1286,8 +1150,8 @@ extension BrowserViewController {
         if engineUI.find == nil || engineUI.find?.interaction !== findInteraction {
             engineUI.find = FindBar(on: findInteraction, over: view)
         }
-        // Only this mark comes before the find bar: the keyboard that comes with it is not the page's. Plain's own
-        // bars change after it, while UIKit is not putting the bar in.
+        // Only this mark comes before the find bar: the keyboard that comes with it is not the
+        // page's. Plain's own bars change after it, while UIKit is not putting the bar in.
         engineUI.isOpeningFind = true
         if let reader = engineUI.reader.webView {
             Signposts.signposter.emitEvent(Signposts.findOnPage)
@@ -1295,38 +1159,33 @@ extension BrowserViewController {
         } else {
             currentTab?.beginFind()
         }
-        // The find bar replaces the bar; when it closes, the whole bar is back, but for frameless.
         revealChrome(.find)
         watchFindBar()
         engineUI.isOpeningFind = false
     }
 
-    /// Puts the find bar away; `watchFindBar` sees it go.
     func closeFind() {
         // A bar UIKit lost (`FindBarWatch`) has nothing to put away, and is not asked for again.
         if engineUI.find?.watch.isLost == true { engineUI.find = nil }
         findInteraction?.dismissFindNavigator()
     }
 
-    /// Frameless ends with Find open: the bars that come back are there to be seen and used, now.
+    /// Frameless ends with Find open: its bars come back at once.
     func closeFindForBars() {
         guard isFinding else { return }
         closeFind()
         setChromeHiddenForFind(false, animated: false)
     }
 
-    /// The find bar replaces the page's bar while it is open (state rules §7): the pill and the
-    /// buttons fade out, so the find bar never sits on top of them once the keyboard goes down,
-    /// and come back when it closes.
+    /// The pill and the buttons fade out while the find bar is open, so it never sits on top of them
+    /// once the keyboard goes down, and come back when it closes.
     private func watchFindBar() {
         engineUI.findWatch?.cancel()
         setChromeHiddenForFind(true)
-        // The Duo's vertical bar empties too (`ControlRules.barShown`).
         updateButtons()
         engineUI.findWatch = Task { [weak self] in
-            // The find bar can take a moment to show (it rides in with the keyboard): the chrome
-            // stays hidden until it has shown and closed again, or never showed within
-            // `FixedChoices.findBarShowWait`.
+            // The find bar can take a moment to show: the chrome stays hidden until it has shown and
+            // closed again, or never showed within `FixedChoices.findBarShowWait`.
             while !Task.isCancelled {
                 try? await Task.sleep(for: FixedChoices.findBarCloseCheck)
                 guard let self, !Task.isCancelled else { return }
@@ -1351,11 +1210,9 @@ extension BrowserViewController {
         content.isUserInteractionEnabled = !hidden
         let alpha: CGFloat = hidden ? 0 : 1
         guard content.alpha != alpha else { return }
-        // Once faded, the whole glass container hides, so the pill and the bar also leave the
-        // accessibility tree: the glass exposes its controls even inside a hidden content view.
-        // The gallery hides the same container; it cannot open while the find bar is up.
+        // The whole container hides, so the pill and the bar leave the accessibility tree: the
+        // glass exposes its controls even inside a hidden content view.
         if !hidden { chromeGlass.isHidden = isShowingGallery }
-        // The top band holds nothing while the find bar stands in for the bar.
         duo.top.isHiddenForFind = hidden
         guard animated else {
             content.alpha = alpha
@@ -1369,11 +1226,8 @@ extension BrowserViewController {
 
     // MARK: Page menu items
 
-    /// Desktop Site, blocking and dark pages for this site, all remembered per site. Desktop Site
-    /// and blocking apply by reloading; dark pages applies at once. `desktop`, `blocking` and
-    /// `darkPages` are the state rules' answer for the page (§4). Each item is named for what it
-    /// controls and checked while it is on (clarity audit 20): under a menu titled Site Settings,
-    /// "Turn Off … on This Site" said the same thing three ways and Desktop Site's state not at all.
+    /// Desktop Site, blocking and dark pages for this site, all remembered per site. Desktop Site and
+    /// blocking apply by reloading; dark pages applies at once.
     func siteMenuItems(
         for tab: Tab, url: URL, desktop showsDesktop: Bool, blocking showsBlocking: Bool, darkPages: Bool
     ) -> [UIMenuElement] {
@@ -1383,13 +1237,11 @@ extension BrowserViewController {
             title: String(localized: "Desktop Site"), image: UIImage(systemName: "desktopcomputer"), state: isDesktop ? .on : .off
         ) { [weak self, weak tab] _ in
             Signposts.signposter.emitEvent(Signposts.desktopSite)
-            // A tick: the state flipped, and the menu is gone before the reload shows (haptics
-            // plan, §4.2). Content Blocking and Cookie Banner Blocking tick the same way.
+            // The menu is gone before the reload shows.
             Haptic.selection.play(in: self?.view)
             tab?.setContentModeOverride(isDesktop ? .mobile : .desktop)
         }
         desktop.accessibilityIdentifier = "menu.desktopSite"
-        // In a private tab the choice is the private session's only (`ContentBlocker`).
         let cookies = cookieBannerMenuItems(for: tab, url: url)
         guard showsBlocking else { return [desktop] + cookies + darkPagesMenuItems(for: tab, shown: darkPages) }
 
@@ -1408,9 +1260,8 @@ extension BrowserViewController {
             + darkPagesMenuItems(for: tab, shown: darkPages)
     }
 
-    /// "Open Blocked Pages", checked, under Content Blocking, only on a site where the user chose
-    /// Open Anyway on a page Plain blocked (state rules §4): a tap forgets it, and the page loads
-    /// again under the full lists.
+    /// Only on a site where the user chose Open Anyway on a page Plain blocked: a tap forgets it, and
+    /// the page loads again under the full lists.
     private func openedPageMenuItems(for tab: Tab, url: URL, host: String, blocking: Bool) -> [UIMenuElement] {
         let isPrivate = tab.isPrivate
         guard blocking, session.blocker.isPageOpenedAnyway(url, isPrivate: isPrivate) else { return [] }
@@ -1425,9 +1276,7 @@ extension BrowserViewController {
         return [item]
     }
 
-    /// "Privacy Report", under Content Blocking, once Plain blocked a tracker on this page (state
-    /// rules §4): a page with none, or with blocking off, has nothing to report. It opens the
-    /// page's report; the last 30 days are one step further in a regular tab.
+    /// Shown once Plain blocked a tracker on this page.
     private func privacyReportMenuItems(for tab: Tab, blocking: Bool) -> [UIMenuElement] {
         let count = tab.blockedTrackers.count
         guard blocking, count > 0 else { return [] }
@@ -1442,7 +1291,6 @@ extension BrowserViewController {
         return [item]
     }
 
-    /// The page's Privacy Report as a sheet (`PagePrivacyReportView`).
     func showPagePrivacyReport(for tab: Tab) {
         let site = tab.url?.host().map(Self.siteName) ?? ""
         let page = PageTrackersReport(site: site, trackers: tab.blockedTrackers.sorted, isPrivate: tab.isPrivate)
@@ -1452,8 +1300,7 @@ extension BrowserViewController {
         )
     }
 
-    /// Cookie Banner Blocking for the site, checked while on (state rules §4, `cookieBanners`).
-    /// Applies by reloading, like the blocking switch; a private tab keeps it for its session.
+    /// Applies by reloading; a private tab keeps it for its session.
     private func cookieBannerMenuItems(for tab: Tab, url: URL) -> [UIMenuElement] {
         let item = currentRules().cookieBanners
         guard item != .hidden else { return [] }
@@ -1483,7 +1330,6 @@ extension BrowserViewController {
                 self?.closeReader(animated: true)
             }
             hide.accessibilityIdentifier = "menu.reader"
-            // On: the sheet's tile shows in the accent while the reader is open.
             hide.state = .on
             return [hide]
         case .show:
@@ -1499,10 +1345,8 @@ extension BrowserViewController {
 
     // MARK: Reader
 
-    /// Extracts the page's article, then shows it in the reader view over the page.
     func openReader() {
         guard let tab = currentTab, let page = session.pool.webView(for: tab) else { return }
-        // A page Screen Time covers has no article to show.
         guard pageContentIsReadable(tab) else { return Haptic.nothingThere.play() }
         engineUI.readerTask?.cancel()
         engineUI.readerTask = Task { [weak self, session] in
@@ -1514,14 +1358,12 @@ extension BrowserViewController {
         }
     }
 
-    /// Whether Reader and Summarize Page may read `tab`'s page: not while Screen Time covers it.
     func pageContentIsReadable(_ tab: Tab) -> Bool {
         PageContentGate.mayRead(tab.id, status: PoolScreenTimeStatus(tabs: session.tabs, pool: session.pool))
     }
 
-    /// A saved page failed to load for want of the network (`ControlRules.opensSavedCopy`): its
-    /// reader copy, if the reading list has one, opens over the error, as if the user had opened
-    /// the reader. Back or Hide Reader returns to the error and its Reload.
+    /// A saved page failed to load for want of the network: its reader copy, if the reading list has one,
+    /// opens over the error. Back or Hide Reader returns to the error and its Reload.
     func openSavedCopy(of url: URL) {
         guard let tab = currentTab, !isShowingReader, let failure = tab.loadError else { return }
         let signposter = Signposts.signposter
@@ -1530,13 +1372,11 @@ extension BrowserViewController {
         engineUI.readerTask = Task { [weak self, weak tab, data] in
             defer { signposter.endInterval(Signposts.readingListOfflineCopy, state) }
             guard let copy = await data.savedCopy(for: url), let article = await Self.decodeArticle(copy) else { return }
-            // Still the same failure: a new load (even one that failed another way, such as a
-            // certificate warning that must stay in front) or another tab makes the copy moot.
+            // Still the same failure: a new load (even one that failed another way, such as a certificate
+            // warning that must stay in front) or another tab makes the copy moot.
             guard let self, let tab, !Task.isCancelled, self.currentTab === tab, !tab.isLoading,
                   tab.loadError == failure
             else { return }
-            // Once the copy is on screen, say why the page reads as the reader and offer the live
-            // page again.
             await self.presentReader(article, over: tab) { [weak self, weak tab] in
                 self?.showToastWhenFree { [weak self, weak tab] in
                     self?.tabsUI.toast.show(String(localized: "Showing your saved copy"), button: String(localized: "Try Again")) {
@@ -1555,7 +1395,6 @@ extension BrowserViewController {
         try? JSONDecoder().decode(ReaderArticle.self, from: data)
     }
 
-    /// Puts `article` in the reader view over `tab`'s page; `shown` runs once it is on screen.
     private func presentReader(_ article: ReaderArticle, over tab: Tab, shown: (() -> Void)? = nil) async {
         framelessUI.isOn ? pauseFrameless(.reader) : expandChrome(animated: true)
         let reader = engineUI.reader
@@ -1578,7 +1417,6 @@ extension BrowserViewController {
         updateButtons()
     }
 
-    /// Back to the page under the reader.
     func closeReader(animated: Bool) {
         engineUI.readerTask?.cancel()
         engineUI.readerTask = nil
@@ -1605,14 +1443,10 @@ struct TabSnapshot: Equatable {
     var isAwaitingResubmit: Bool
     /// The page is in a language the user doesn't read (Translate Page applies).
     var canTranslate: Bool
-    /// Translated text is on screen (the pill's "Translated —").
     var isTranslated: Bool
-    /// What page appearance does on the page, and the document that said so.
     var darkPages: DarkPagesState
     var darkPagesDocument: String?
-    /// The status area's ground over a page converted in place (`Tab.statusGround`).
     var statusGround: UIColor?
-    /// The tab's page is its post frame (`Tab.showsPostFrame`).
     var showsPostFrame: Bool
     /// The page's zoom and desktop site: Plain Team's cards show both beside the page.
     var zoomPercent: Int
@@ -1648,10 +1482,9 @@ struct TabSnapshot: Equatable {
     }
 }
 
-/// Calls `changed` when the tab's observed state changes, at most once per main run loop turn
-/// however many properties changed, with the values before and after. The first call (old nil)
-/// is immediate. Observation instead of KVO: `Tab` is `@Observable`, and changes arrive only a
-/// few times per navigation (progress goes through `Tab.onProgress`).
+/// Calls `changed` when the tab's observed state changes, at most once per main run loop turn, with
+/// the values before and after. The first call (old nil) is immediate. Progress does not come here
+/// (`Tab.onProgress`).
 final class TabObservation {
     private weak var tab: Tab?
     private let changed: (TabSnapshot?, TabSnapshot) -> Void
@@ -1706,14 +1539,12 @@ final class PromptQueue {
     }
 }
 
-/// The key of `UIScrollView.autoFillBarRoom`.
 @MainActor private var autoFillBarRoomKey: UInt8 = 0
 
 extension UIScrollView {
-    /// Makes the page's scroll range end above the resting chrome: `obscuredContentInsets` places
-    /// fixed footers and the viewport, but leaves the range at the safe area, so without this the
-    /// page's last lines would stay under the expanded bar. Set with the obscured inset, once per
-    /// rest, never per frame: a range change, not a relayout.
+    /// Makes the page's scroll range end above the resting chrome: `obscuredContentInsets` leaves the
+    /// range at the safe area, so the page's last lines would stay under the expanded bar. Once per rest,
+    /// never per frame.
     func followObscuredBottom(_ obscuredBottom: CGFloat) {
         let room = autoFillBarRoom
         let system = adjustedContentInset.bottom - contentInset.bottom
@@ -1722,10 +1553,9 @@ extension UIScrollView {
         contentInset.bottom = bottom
     }
 
-    /// Room at the end of the page's scroll range while the AutoFill bar floats over the keyboard,
-    /// as tall as the bar: the page's last controls (a checkout's Pay button) can scroll clear of
-    /// it. Kept apart from the chrome's inset (`followObscuredBottom` adds it), so a rest of the
-    /// chrome while the bar shows keeps it, and taking it away leaves the chrome's inset alone.
+    /// Room at the end of the page's scroll range while the AutoFill bar floats over the keyboard, so the
+    /// page's last controls can scroll clear of it. Kept apart from the chrome's inset, so neither undoes
+    /// the other.
     var autoFillBarRoom: CGFloat {
         get { (objc_getAssociatedObject(self, &autoFillBarRoomKey) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0 }
         set {
@@ -1736,27 +1566,17 @@ extension UIScrollView {
         }
     }
 
-    /// Keeps a page that WebKit put at its top under a floating top bar, not behind it. WebKit's
-    /// top for a page is its obscured top inset: a load's first paint, a history restore and a
-    /// page's own `scrollTo(0, 0)` move the scroll view to exactly minus that inset
-    /// (`-[WKWebView _initialContentOffsetForScrollView]`), and under the top bar that inset is the
-    /// band as drawn (`pageObscuredTop`), short of the expanded bar mid-collapse or with the strip
-    /// tucked. The page's top rests lower,
-    /// at the scroll range's start under the expanded bar (`setPageTopStart`), so a move to
-    /// WebKit's top that no finger made goes on to there, in the same pass, before anything is
-    /// drawn. Moves under the finger, a fling's coast and a bounce are the reader's own and are
-    /// left alone, and so is a page already there (`previousY`, the offset this scroll view had
-    /// at its last callback, nil for none): a horizontal scroll or a zoom's end at a top the
-    /// reader left is no move to the top. Returns true when it moved the page.
+    /// Keeps a page that WebKit put at its top under a floating top bar, not behind it. A load's first
+    /// paint, a history restore and a page's own `scrollTo(0, 0)` move the scroll view to exactly minus
+    /// the obscured top inset (`-[WKWebView _initialContentOffsetForScrollView]`), short of where the
+    /// page's top rests under the expanded bar (`setPageTopStart`): the move goes on to there before
+    /// anything is drawn. The reader's own moves are left alone, and so is a page already there
+    /// (`previousY`, nil for none). Returns true when it moved the page.
     ///
-    /// A move that came up from just below (`FixedChoices.pageTopEaseReach`) while the page was
-    /// already moving up (`stepBefore`, the page's step at the callback before, upward) is the
-    /// last frame of a page's smooth scroll to its top (`scrollTo({top: 0, behavior: "smooth"})`,
-    /// which WebKit animates to its own top): the page goes on to the range's start in the scroll
-    /// view's own animated move, so the scroll eases into its rest instead of stepping the bar's
-    /// height in one frame. A load, a restore or a jump comes from farther, from above, or from a
-    /// page at rest, and still lands at once, before anything is drawn; so does every move under
-    /// Reduce Motion.
+    /// A move from just below (`FixedChoices.pageTopEaseReach`) while the page was already moving up
+    /// (`stepBefore`) is the last frame of a page's smooth scroll to its top: the scroll view's own
+    /// animated move finishes it, instead of stepping the bar's height in one frame. Not under Reduce
+    /// Motion.
     func keepPageTopUnderBar(webKitTop: CGFloat, previousY: CGFloat?, stepBefore: CGFloat? = nil) -> Bool {
         let start = -adjustedContentInset.top
         guard start < -webKitTop - 0.5, abs(contentOffset.y + webKitTop) < 0.01,
@@ -1772,15 +1592,13 @@ extension UIScrollView {
         return true
     }
 
-    /// The scroll view moves for the reader: a finger, a fling's coast or a bounce, a pinch.
+    /// A finger, a fling's coast or a bounce, a pinch.
     var isMovedByReader: Bool { isTracking || isDragging || isDecelerating || isZooming || isZoomBouncing }
 
-    /// Puts a page back at its rest while a resize holds it at its top (`PageScrollMark.holdsTop`):
-    /// WebKit lays a page out again when its pane or window changes size (a split opening, ending
-    /// or coming back, a fold, a web view moving to another pane) and leaves it a little off its
-    /// rest, near its own top (logged on the Duo's inner screen with the strip: rest -118, after a
-    /// split opened -84.5 and -74.67); `keepPageTopUnderBar` answers only a move to exactly
-    /// WebKit's top. Returns true when it moved the page.
+    /// Puts a page back at its rest while a resize holds it at its top (`PageScrollMark.holdsTop`): WebKit
+    /// lays a page out again when its pane or window changes size and leaves it a little off its rest,
+    /// which `keepPageTopUnderBar` (only a move to exactly WebKit's top) does not catch. Returns true when
+    /// it moved the page.
     func holdPageTop() -> Bool {
         let start = -adjustedContentInset.top
         guard abs(contentOffset.y - start) > 0.5 else { return false }
@@ -1788,29 +1606,22 @@ extension UIScrollView {
         return true
     }
 
-    /// No scroll edge effect where Plain's chrome floats: the page runs under the bottom pill and
-    /// under the inner screen's top bar, and the glass's own dense tint keeps the controls readable
-    /// (owner's rule: no band, docs/decisions.md). The top one would otherwise blur and dim a band
-    /// under the status row while reading, after the bar has gone. Set where the scroll view is
-    /// attached, once; a scroll view whose effects are hidden is left alone.
+    /// No scroll edge effect where Plain's chrome floats: the glass's own tint keeps the controls readable,
+    /// and the top one would blur and dim a band under the status row after the bar has gone.
     func hideChromeEdgeEffects() {
         if !bottomEdgeEffect.isHidden { bottomEdgeEffect.isHidden = true }
         if !topEdgeEffect.isHidden { topEdgeEffect.isHidden = true }
     }
 
-    /// The system's top edge effect under a status bar that spans the page (phones, the Duo's
-    /// outer screen), where the page now runs under the status bar: its soft blur keeps the clock
-    /// readable over the page's text, as in Safari. It covers the scroll view's top inset, which
-    /// there is the status bar alone (the safe area), never Plain's chrome. Off under the inner
-    /// screen's top bar, whose inset is the bar's (`hideChromeEdgeEffects`). Set with the insets.
+    /// The system's top edge effect under a status bar that spans the page: its soft blur keeps the clock
+    /// readable over the page's text. Off under the inner screen's top bar, whose inset is the bar's.
     func showStatusEdgeEffect(_ show: Bool) {
         if topEdgeEffect.isHidden == show { topEdgeEffect.isHidden = !show }
     }
 }
 
-/// A page scroll view as it was at its last scroll callback (`BrowserViewController.pageMarks`).
-/// One per scroll view, updated in place on every callback: no allocation and no map write while
-/// a page scrolls.
+/// A page scroll view as it was at its last scroll callback. One per scroll view, updated in place: no
+/// allocation and no map write while a page scrolls.
 @MainActor
 final class PageScrollMark {
     /// The scroll view's size (its pane's) and the page's.
@@ -1823,38 +1634,32 @@ final class PageScrollMark {
             contentSize = scrollView.contentSize
         }
 
-        /// The page is as wide as its scroll view: WebKit has laid it out for this width at its
-        /// fitting scale (not zoomed in, nothing wider than the viewport).
+        /// WebKit has laid the page out for this width at its fitting scale.
         var fitsWidth: Bool { abs(contentSize.width - size.width) <= 1 }
     }
 
     private(set) var offsetY: CGFloat
-    /// The offset at the callback before the last: with `offsetY`, the page's last step, which
-    /// tells a move already under way (a smooth scroll) from a page at rest.
+    /// The offset at the callback before the last: the page's last step tells a move already under way
+    /// from a page at rest.
     private(set) var previousOffsetY: CGFloat = 0
-    /// When the last callback came (`CACurrentMediaTime`): a step is part of a move under way only
-    /// if the next callback follows within a few frames.
+    /// When the last callback came (`CACurrentMediaTime`): a step is part of a move under way only if the
+    /// next callback follows within a few frames.
     private(set) var time: CFTimeInterval = 0
     private(set) var layout: Layout
     /// At its rest under the chrome (`-adjustedContentInset.top`), or pulled above it.
     private(set) var atTop: Bool
-    /// The strip's share this page allows under a top bar with a strip, nil elsewhere
-    /// (`BrowserViewController.stripReveal(_:for:keeping:)`).
+    /// The strip's share this page allows under a top bar with a strip, nil elsewhere.
     private(set) var stripReveal: CGFloat?
-    /// The page rested at its top when its scroll view changed width (a pane or window resize),
-    /// and WebKit's relayout for that size is not through: a move the reader did not make within
-    /// the chrome's height of its rest is the layout's, and the page goes back to its rest
-    /// (`UIScrollView.holdPageTop`) with the strip's share it had. Ends with a move of the reader
-    /// (finger, coast, bounce, pinch), a move farther than the chrome (the page's own: a restored
-    /// position, an anchor), the turn of the run loop in which the relayout landed (the page fits
-    /// its new width), or at the latest `FixedChoices.pageTopHoldLimit`. Never set without a
-    /// resize, so a page's own scroll at the top (a smooth scroll, an accordion's jump) is left
-    /// alone.
+    /// The page rested at its top when its scroll view changed width, and WebKit's relayout for that size is
+    /// not through: a move the reader did not make within the chrome's height of its rest is the layout's,
+    /// and the page goes back (`UIScrollView.holdPageTop`). Ends with a move of the reader, a move farther
+    /// than the chrome (the page's own), the run loop turn in which the relayout landed, or at the latest
+    /// `FixedChoices.pageTopHoldLimit`. Never set without a resize.
     var holdsTop = false
     /// Which resize the hold is for: a release meant for an older one leaves it alone.
     private(set) var holdGeneration = 0
-    /// While held: the page fitted its width before the resize, so the relayout has landed only
-    /// once it fits the new one.
+    /// While held: the page fitted its width before the resize, so the relayout has landed only once it fits
+    /// the new one.
     private(set) var fittedAtResize = false
 
     init(_ scrollView: UIScrollView, layout: Layout, stripReveal: CGFloat?, hold: (generation: Int, fitted: Bool)?) {

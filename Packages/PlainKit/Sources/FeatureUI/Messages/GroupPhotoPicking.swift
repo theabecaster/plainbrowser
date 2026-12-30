@@ -7,23 +7,19 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-// A group's photo in its Info, set the same way as the profile's own (`PassportPhoto`,
-// `PhotoCropView`). Any member changes it (docs/decisions.md, "Messages: group photos").
+// Any member changes a group's photo (docs/decisions.md, "Messages: group photos").
 
-/// The group's picture as a button with its menu (Choose Photo, Take Photo, Remove Photo), and the
-/// words under it. The picked photo shows at once, dimmed with a spinner while it is sent; it stays
-/// only if the group got it.
+/// The picked photo shows at once, dimmed with a spinner while it is sent; it stays only if the
+/// group got it.
 struct GroupPhotoControl: View {
     let model: any MessagesUIModel
     let summary: ChatSummary
     /// A current member of a group that still takes changes.
     let canEdit: Bool
 
-    /// Info's picture: small enough that the gallery's first row shows at Info's first height.
+    /// Small enough that the gallery's first row shows at Info's first height.
     static let side: CGFloat = 72
-    /// Beside the name, in a short container (Info's compact header).
     static let compactSide: CGFloat = 52
-    /// A short container: a smaller picture, to leave the gallery its height.
     var compact = false
     private var side: CGFloat { compact ? Self.compactSide : Self.side }
 
@@ -31,14 +27,13 @@ struct GroupPhotoControl: View {
     @State private var choosesPhoto = false
     @State private var takesPhoto = false
     @State private var cropping: CropSource?
-    /// The changes on their way, kept past this view: Info closed and opened again still waits.
+    /// Kept past this view: Info closed and opened again still waits.
     private var changes: GroupPhotoChanges { GroupPhotoChanges.shared }
-    /// The photo on its way to the group.
     private var sending: UIImage? { changes.underway[summary.id] ?? nil }
-    /// A change (a photo, or its removal) is on its way: one at a time, the menu waits.
+    /// One change at a time (a photo, or its removal): the menu waits.
     private var busy: Bool { changes.underway[summary.id] != nil }
-    /// How the last change ended, kept past this view as the changes on their way are; a local trouble
-    /// before sending (the picture could not be read) is this view's own.
+    /// Kept past this view; a trouble before sending (the picture could not be read) is this view's
+    /// own.
     private var failed: ChatFailure? {
         if let localFailure { return localFailure }
         if case .failed(let why)? = changes.ended[summary.id] { return why }
@@ -46,7 +41,6 @@ struct GroupPhotoControl: View {
     }
     private var pending: Bool { changes.ended[summary.id] == .pending && localFailure == nil }
     @State private var localFailure: ChatFailure?
-    /// The camera is off for Plain, or restricted.
     @State private var cameraNote: String?
     @State private var work: Task<Void, Never>?
 
@@ -55,7 +49,6 @@ struct GroupPhotoControl: View {
     var body: some View {
         if canEdit {
             VStack(spacing: Spacing.s) {
-                // One control: a camera badge in place of a line of words between the picture and the name.
                 Menu { menu } label: { picture.overlay(alignment: .bottomTrailing) { badge } }
                     .accessibilityLabel(hasPhoto ? MessagesWording.changeGroupPhoto : MessagesWording.addGroupPhoto)
                     .accessibilityIdentifier("chat.info.photoMenu")
@@ -98,8 +91,7 @@ struct GroupPhotoControl: View {
             }
             .onAppear {
                 #if DEBUG
-                // `-PlainMessagesGroupPhoto crop`: opens with a made-up photo in the crop circle, as a capture
-                // can't drive the simulator's picker; Choose sends it.
+                // Opens with a made-up photo in the crop circle, as a capture can't drive the simulator's picker.
                 if GroupPhotoDebug.mode?.hasSuffix("crop") == true || GroupPhotoDebug.mode == "crop-fails" || GroupPhotoDebug.mode == "crop-pending", !GroupPhotoDebug.opened, let image = FixturePhotos.landscape() {
                     GroupPhotoDebug.opened = true
                     cropping = CropSource(image: image)
@@ -119,8 +111,7 @@ struct GroupPhotoControl: View {
             .frame(width: side, height: side)
             .overlay {
                 if busy {
-                    // The picked photo (or, for a removal, the one that goes), dimmed while the change is on its
-                    // way; the group's own picture takes its place under it.
+                    // The picked photo, or the one that goes, dimmed while the change is on its way.
                     ZStack {
                         if let sending { Image(uiImage: sending).resizable().scaledToFill() }
                         Color.black.opacity(FixedChoices.messagesGroupPhotoSendingDim)
@@ -134,7 +125,6 @@ struct GroupPhotoControl: View {
             .contentShape(Circle())
     }
 
-    /// The camera on the picture's corner: the picture changes.
     private var badge: some View {
         let size = (side * 0.36).rounded()
         return Image(systemName: "camera.fill")
@@ -191,7 +181,6 @@ struct GroupPhotoControl: View {
         case camera(UIImage)
     }
 
-    /// Decodes the picked or taken photo off the main thread, then shows it in the crop circle.
     private func prepare(_ source: Source) {
         work?.cancel()
         localFailure = nil
@@ -221,12 +210,10 @@ struct GroupPhotoControl: View {
         }
     }
 
-    /// The circle's square, made into the stored photo off the main thread, then sent.
     private func finish(_ image: CGImage, crop: CGRect) {
         work?.cancel()
         work = Task {
             let interval = Signposts.signposter.beginInterval(Signposts.messagesGroupPhotoCrop)
-            // The preview is decoded there too, never on the main thread.
             let made = await Task.detached(priority: .userInitiated) { () -> (jpeg: Data, preview: Preview)? in
                 guard let jpeg = PassportPhoto.square(image, crop: crop) else { return nil }
                 let decoded = UIImage(data: jpeg)
@@ -262,12 +249,10 @@ struct GroupPhotoControl: View {
     }
 }
 
-/// A decoded picture, handed from the thread that decoded it to the main one.
 private struct Preview: @unchecked Sendable { let image: UIImage? }
 
 /// The group photo changes on their way, by group, with the picture each shows meanwhile (none for
-/// a removal). Not a view's own state: a change goes on when Info closes, and Info opened again
-/// must not start a second one over it.
+/// a removal). Not a view's own state: Info opened again must not start a second change over one.
 @MainActor @Observable
 final class GroupPhotoChanges {
     static let shared = GroupPhotoChanges()

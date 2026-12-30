@@ -4,9 +4,8 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// One quiet line over the composer that offers notifications ("Know when Ana replies."), once per
-/// device, after a sent message has left while iOS has never asked. × is an answer: it does not
-/// come back.
+/// Offers notifications ("Know when Ana replies."), once per device, after a sent message has left
+/// while iOS has never asked. × is an answer: it does not come back.
 final class ComposerNotificationsLine: UIView {
     var onTurnOn: () -> Void = {}
     var onClose: () -> Void = {}
@@ -80,7 +79,6 @@ final class ComposerNotificationsLine: UIView {
             close.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
             close.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
         ])
-        // As short as its tallest part allows.
         let fit = heightAnchor.constraint(equalToConstant: 0)
         fit.priority = .fittingSizeLevel
         fit.isActive = true
@@ -90,7 +88,7 @@ final class ComposerNotificationsLine: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// - Parameter name: the other person in a one-to-one conversation; nil for a group.
+    /// - Parameter name: nil for a group.
     func show(name: String?) {
         label.text = Self.line(name: name)
     }

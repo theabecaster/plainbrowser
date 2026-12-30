@@ -13,21 +13,19 @@ import Foundation
 enum ChatSwipeStart: Equatable {
     case reply, times, stack
 
-    /// What lay under the finger as it came down.
     struct Touch: Equatable {
         /// On a message a reply may start from (`ChatMessageCell.isOnMessage`, not a failed one).
         var onMessage: Bool
         /// On a pile of photos not spread out yet.
         var onPile: Bool
-        /// The row it came down on, if any.
         var at: IndexPath?
     }
 
     /// How much more sideways than up or down a swipe must start to be one (else it scrolls).
     static let sidewaysRatio: CGFloat = 1.4
 
-    /// The swipe's kind, or nil when it does not begin. `towardTrailing` is the sideways
-    /// velocity in reading order (positive toward the trailing edge), `vertical` the other.
+    /// Nil when the swipe does not begin. `towardTrailing` is the sideways velocity in reading order,
+    /// `vertical` the other.
     static func decide(towardTrailing: CGFloat, vertical: CGFloat, at touch: Touch) -> ChatSwipeStart? {
         guard abs(towardTrailing) > abs(vertical) * sidewaysRatio else { return nil }
         if touch.onPile { return .stack }
@@ -35,8 +33,8 @@ enum ChatSwipeStart: Equatable {
         return .times
     }
 
-    /// Whether the touch is kept from the navigation's full-width swipe back: only on a message or a
-    /// pile. Anywhere else Back begins as soon as the finger moves, with nothing to wait for.
+    /// On a message or a pile the touch is kept from the navigation's swipe back. Anywhere else Back
+    /// begins as soon as the finger moves.
     static func keepsFromBack(_ touch: Touch) -> Bool {
         touch.onMessage || touch.onPile
     }

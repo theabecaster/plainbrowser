@@ -1,7 +1,7 @@
 import Synchronization
 
-/// Maps gallery item ids to compact `Int` values for diffable data source snapshots. Entries are
-/// never removed, so an id is stable for the table's lifetime.
+/// Compact `Int` ids for diffable snapshots. Entries are never removed, so an id is stable for the
+/// table's lifetime.
 nonisolated final class ChatGalleryIDs: Sendable {
     private let state = Mutex(State())
 
@@ -26,7 +26,6 @@ nonisolated final class ChatGalleryIDs: Sendable {
         }
     }
 
-    /// The id for `string` if it has one; assigns nothing.
     func existingID(for string: String) -> Int? {
         state.withLock { $0.byString[string] }
     }

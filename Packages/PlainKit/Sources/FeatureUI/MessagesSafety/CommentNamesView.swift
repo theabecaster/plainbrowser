@@ -4,8 +4,6 @@ import DesignSystem
 import Messages
 import SwiftUI
 
-/// Passport > Your Name in Comments: the site, who wrote it and when, newest first. Remove My Name
-/// is on a swipe and in the row's menu; a tap opens the comment where it stands.
 public struct CommentNamesView: View {
     let model: PassportNamesModel
     let onDone: () -> Void
@@ -53,7 +51,6 @@ public struct CommentNamesView: View {
                     .paperRows()
                 }
                 .paperListSpacing()
-                // Under Reduce Motion the row goes inside a crossfade (below).
                 .animation(reduceMotion ? nil : Motion.content, value: model.rows)
             }
         }
@@ -63,7 +60,7 @@ public struct CommentNamesView: View {
         .alert(SiteCommentsWording.couldNotRemoveName, isPresented: $model.removalFailed) {
             Button(String(localized: "OK"), role: .cancel) {}
         }
-        // Read anew each time it opens: a kept list may miss rows.
+        // Each time it opens: a kept list may miss rows.
         .task { await model.refresh() }
         .accessibilityIdentifier("commentNames")
     }

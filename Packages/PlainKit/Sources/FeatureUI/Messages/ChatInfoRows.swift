@@ -6,10 +6,7 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-// Info's rows: SwiftUI views hosted in the UIKit list (`ChatInfoViewController`), and the state they
-// share with the sheet around them.
 
-/// What Info's rows, its bar and its alerts share.
 @MainActor
 @Observable
 final class ChatInfoState {
@@ -17,24 +14,23 @@ final class ChatInfoState {
     let conversation: UUID
     var name = ""
     var renamedTo: String?
-    /// Hide Media as the user just set it, until the model says so (or the ask said no).
+    /// Hide Media as the user just set it, until the model says so.
     var hidesMediaSet: Bool?
-    /// Bumped when the sheet goes or the app goes to the background: an ask to turn Hide Media
-    /// off that answers after is dropped.
+    /// Bumped when the sheet goes or the app goes to the background: an ask to turn Hide Media off that
+    /// answers after is dropped.
     var hidesMediaAsk = 0
     var isAdding = false
     var confirmsLeave = false
     var confirmsDelete = false
     var removing: ChatMember?
     var showsMembers = false
-    /// Safety's items for a member who is not the user (Report…, Block), read each time the row's
-    /// menu is drawn so Block follows the person's state. The shell's; none without it.
+    /// Report… and Block for a member who is not the user, read each time the row's menu is drawn so
+    /// Block follows the person's state.
     @ObservationIgnored var memberActions: (ChatMember) -> [UIMenuElement] = { _ in [] }
-    /// Info's list is short (a landscape form sheet, a small phone): the header sits in one row, picture
-    /// beside the name, so the tabs and a row of tiles show at the first height. From the list's height,
-    /// never the device.
+    /// Info's list is short: the header sits in one row, so the tabs and a row of tiles show at the
+    /// first height. From the list's height, never the device.
     var compactHeader = false
-    /// The header's name has scrolled under the sheet's bar: the bar shows it (`placeBarTitle`).
+    /// The header's name has scrolled under the sheet's bar (`placeBarTitle`).
     var barShowsName = false
 
     init(model: any MessagesUIModel, conversation: UUID) {
@@ -78,7 +74,6 @@ final class ChatInfoState {
         }
     }
 
-    /// The name and the photo are any member's to change.
     var canEdit: Bool {
         guard let summary else { return false }
         return model.capabilities.contains(.groups) && summary.isGroup && !summary.isReadOnly && model.members(of: conversation).contains { $0.isMe }
@@ -89,14 +84,12 @@ final class ChatInfoState {
     }
 }
 
-/// The picture, the name and the username or the member count. A group's picture is its photo's
-/// control, with its camera badge.
 struct ChatInfoHeaderRow: View {
     let state: ChatInfoState
 
     var body: some View {
         if let summary = state.summary, state.compactHeader {
-            // A short window: one row, the picture's edge on the cards' edge.
+            // The picture's edge on the cards' edge.
             HStack(spacing: Spacing.m) {
                 GroupPhotoControl(model: state.model, summary: summary, canEdit: state.canEdit, compact: true)
                 VStack(alignment: .leading, spacing: Spacing.xxs) {
@@ -142,13 +135,12 @@ struct ChatInfoHeaderRow: View {
     }
 }
 
-/// A group's name, as a field any member can change.
 struct ChatInfoNameRow: View {
     @Bindable var state: ChatInfoState
     @FocusState private var focused: Bool
 
     var body: some View {
-        // The pencil lines the name up with Members' words under it, and says it can be changed.
+        // The pencil lines the name up with Members' words under it.
         Label {
             TextField(MessagesWording.groupName, text: $state.name)
                 .focused($focused)
@@ -166,8 +158,7 @@ struct ChatInfoNameRow: View {
     }
 }
 
-/// A group's members as one row: the first faces and a chevron. The list is its own screen, so the
-/// gallery stays near the first height.
+/// The list is its own screen, so the gallery stays near the first height.
 struct ChatInfoMembersRow: View {
     let state: ChatInfoState
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -177,8 +168,8 @@ struct ChatInfoMembersRow: View {
         Button {
             state.showsMembers = true
         } label: {
-            // At the accessibility sizes the word needs the row, so no faces: even two break it as "Mem-bers"
-            // on a narrow screen, and a ViewThatFits keeps them. The count is read as the value.
+            // At the accessibility sizes no faces: even two break the word as "Mem-bers" on a narrow screen,
+            // and a ViewThatFits keeps them.
             row(members.filter { !$0.isMe }.prefix(typeSize.isAccessibilitySize ? 0 : 4))
                 .contentShape(Rectangle())
         }
@@ -207,8 +198,6 @@ struct ChatInfoMembersRow: View {
     }
 }
 
-/// The chat's options as one row of tiles under the header: Mute and Hide Media. Plain Team's help
-/// chat has nothing to hide: Mute alone.
 struct ChatInfoActionsRow: View {
     @Bindable var state: ChatInfoState
     @Environment(\.scenePhase) private var scenePhase
@@ -257,8 +246,6 @@ struct ChatInfoActionsRow: View {
         }
     }
 
-    /// Hide Media (docs/state-rules.md, "Messages: hidden messages"): on at once; off only once the
-    /// device's owner is confirmed (`ChatInfoState.setHidesMedia`).
     private func hideMedia(_ summary: ChatSummary) -> some View {
         // A Toggle, so VoiceOver hears a switch and its state.
         Toggle(isOn: Binding(get: { state.hidesMediaSet ?? summary.hidesMedia }, set: { state.setHidesMedia($0) })) {
@@ -273,7 +260,6 @@ struct ChatInfoActionsRow: View {
     }
 }
 
-/// A switch drawn as one of Info's tiles: on, the accent's wash and the filled symbol.
 struct ChatInfoTileToggleStyle: ToggleStyle {
     let symbol: String
     let title: String
@@ -288,8 +274,6 @@ struct ChatInfoTileToggleStyle: ToggleStyle {
     }
 }
 
-/// One of Info's tiles: a lifted card, the symbol over its word; on, the accent's wash behind a
-/// filled symbol.
 struct ChatInfoTile: View {
     let title: String
     let symbol: String
@@ -318,11 +302,9 @@ struct ChatInfoTile: View {
         .animation(.linear(duration: Motion.crossfadeDuration), value: on)
     }
 
-    /// The page sheet's tile corner.
     static let radius: CGFloat = 16
 }
 
-/// A tile under the finger shrinks a little; nothing moves under Reduce Motion.
 struct ChatInfoTileStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -335,8 +317,7 @@ struct ChatInfoTileStyle: ButtonStyle {
 
 // MARK: - Members
 
-/// A group's members, pushed from Info's Members row: each member, Add People, and Remove by a swipe
-/// or a hold (both for admins).
+/// Pushed from Info's Members row. Add People and Remove are for admins.
 struct ChatMembersView: View {
     @Bindable var state: ChatInfoState
 
@@ -399,8 +380,7 @@ struct ChatMembersView: View {
             }
         }
         .contextMenu {
-            // Report… and Block, as a DM's ••• has them (App Review 1.2): someone in a group can rename it,
-            // change its picture or react.
+            // Report… and Block (App Review 1.2).
             if !member.isMe {
                 ForEach(Array(ChatInfoView.leaves(state.memberActions(member)).enumerated()), id: \.offset) { _, action in
                     Button(role: action.attributes.contains(.destructive) ? .destructive : nil) {

@@ -8,10 +8,8 @@ import UIKit
 /// What Send hands over: the text trimmed, with the picked names moved by what the trim took; and
 /// the field as it was, to put back.
 struct ComposerMessage: Equatable {
-    /// The field's text and names, untouched.
     var raw: String
     var rawMentions: [ChatComposerMention]
-    /// The text that goes, and its names in it.
     var text: String
     var mentions: [ChatComposerMention]
 
@@ -33,19 +31,14 @@ struct ComposerMessage: Equatable {
     var trimmed: String { text }
 }
 
-/// The suggestions' hardware keys.
 enum ComposerMentionKey { case up, down, pick, close }
 
 extension NSAttributedString.Key {
-    /// A picked name's token on its characters in the composer: unique to the pick, so two names side
-    /// by side never merge into one run.
+    /// Unique to the pick, so two names side by side never merge into one run.
     static let plainMention = NSAttributedString.Key("PlainMention")
 }
 
-// Group mentions in the composer: the shared `MentionFieldController`, with the chat's binding (a
-// name whose words change keeps its words).
 extension ChatComposerView {
-    /// The controller, made on first use: a group's limit, the chat's signposts and motion.
     func makeMentionField() -> MentionFieldController {
         let controller = MentionFieldController(
             textView: textView, list: mentionList, binding: .loose, maxTokens: MessageMentions.maxRanges,
@@ -60,7 +53,6 @@ extension ChatComposerView {
 
     var mentionBaseAttributes: [NSAttributedString.Key: Any] { mentionField.baseAttributes }
 
-    /// The picked names in the field now, in its UTF-16 units.
     var mentions: [ChatComposerMention] { mentionField.mentions }
 
     /// Fills the field with `text` and its names (a draft, a message being edited). A name whose
@@ -84,7 +76,6 @@ extension ChatComposerView {
 
     func hideMentionSuggestions() { mentionField.hideSuggestions() }
 
-    /// The `@query` becomes the person's name and a space, one Undo step; the caret after it.
     func pickMention(_ person: ChatPerson, how: String) { mentionField.pick(person, how: how) }
 
     func mentionKey(_ key: ComposerMentionKey) -> Bool { mentionField.key(key) }

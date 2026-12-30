@@ -5,7 +5,6 @@ import MessagesCore
 /// What Messages' safety screens need from the engine: `MessagesService` in the app, a fake in
 /// tests. Plain types only.
 public protocol MessagesSafetyEngine: AnyObject {
-    /// Accepted conversations: a report of a whole conversation reads its title here.
     var conversations: [ConversationSummary] { get }
     func thread(for conversationID: String) -> MessagesThread
     func block(accountID: String) async throws
@@ -13,7 +12,7 @@ public protocol MessagesSafetyEngine: AnyObject {
     func blockedPeople() async throws -> [Friend]
     /// True: the server took the report. False: it is queued on this device and sends by itself.
     /// `profile`: a person as People Nearby showed them, which needs no message. `answers`: Plain
-    /// Team's answers among the chosen and context ids, as the sheet showed them (`teamAnswers`).
+    /// Team's answers among the ids, as the sheet showed them (`teamAnswers`).
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
         contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?, answers: [ReportedAnswer]
@@ -22,18 +21,17 @@ public protocol MessagesSafetyEngine: AnyObject {
     func setReadReceipts(_ on: Bool) async throws
     /// The ban's rule, or nil while the account is active (moderation §7.4).
     func banRule() async throws -> Int?
-    /// Hide Media and Hides set on this device that the published messages may not show yet
-    /// (`MessagesService.hiddenAhead`): Report leaves them out at once. Ids lowercased.
+    /// Set on this device and not yet in the published messages (`MessagesService.hiddenAhead`). Ids
+    /// lowercased.
     func mediaHiddenAhead(in conversationID: String) -> Bool?
     func hiddenAheadIDs(in conversationID: String) -> Set<String>
-    /// When someone's current reaction on a message was sent, if a report can send it (still the emoji
-    /// shown, its envelope kept on this device); nil otherwise.
+    /// When someone's current reaction was sent, if this device keeps its envelope and it is still the
+    /// emoji shown.
     func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date?
-    /// The group lines (someone else's new name or photo) whose envelope this device keeps, so a report
-    /// can send them. Ids as `MessageItem.id`.
+    /// The group lines (someone else's new name or photo) whose envelope this device keeps. Ids as
+    /// `MessageItem.id`.
     func reportableNoticeIDs(in conversationID: String) async -> Set<String>
-    /// Plain Team's answers its chat shows from the help log: they are not messages, so the thread
-    /// does not hold them. Empty for any other chat.
+    /// Plain Team's answers from the help log: the thread does not hold them. Empty for any other chat.
     func teamAnswers(in conversationID: String) async -> [ReportedAnswer]
 }
 
@@ -52,10 +50,9 @@ extension MessagesSafetyEngine {
     public func reportableNoticeIDs(in conversationID: String) async -> Set<String> { [] }
     public func teamAnswers(in conversationID: String) async -> [ReportedAnswer] { [] }
 
-    /// Which of `messages` are hidden on this account now: marked, a photo, video, file or link in a
-    /// Hide Media chat, or a Hide set on this device that is not published yet. Ids lowercased. A hidden
-    /// message is never a report's choice nor its context (docs/state-rules.md, "Messages: hidden
-    /// messages"), even while its cover is lifted for a look.
+    /// Which of `messages` are hidden on this account now, a Hide not published yet included. Ids
+    /// lowercased. A hidden message is never a report's choice nor its context (docs/state-rules.md,
+    /// "Messages: hidden messages"), even while its cover is lifted for a look.
     func hiddenIDs(in conversationID: String, among messages: some Sequence<MessageItem>) -> Set<String> {
         let hidesMedia = mediaHiddenAhead(in: conversationID)
             ?? conversations.first { $0.id == conversationID }?.hidesMedia ?? false
@@ -63,15 +60,14 @@ extension MessagesSafetyEngine {
             .union(hiddenAheadIDs(in: conversationID))
     }
 
-    /// Whether a report of `item` could send it. The report sheet's choices (`ReportModel.load`) and the
-    /// message menu's Report… both read this, so Report… never opens on "No messages to report."
+    /// The report sheet's choices and the menu's Report… both read this, so Report… never opens on "No
+    /// messages to report."
     public func canReport(_ item: MessageItem, now: Date = Date()) -> Bool {
         item.isReportable(now: now) && !hiddenIDs(in: item.conversationID, among: [item]).contains(item.id.lowercased())
     }
 }
 
 extension ReportedAnswer {
-    /// The answer as the report sheet lists it: Plain Team's words, like any received message.
     public func item(in conversationID: String, from team: Friend) -> MessageItem {
         MessageItem(
             id: id, conversationID: conversationID, sender: .init(accountID: team.id, handle: team.handle, name: team.name, isMe: false),
@@ -80,22 +76,18 @@ extension ReportedAnswer {
     }
 }
 
-/// What a report is about, as a menu builds it from what was long-pressed.
 public enum ReportTarget: Hashable, Sendable {
-    /// One message: it starts chosen.
+    /// It starts chosen.
     case message(MessageItem)
-    /// A whole conversation: its latest message from someone else starts chosen.
+    /// Its latest message from someone else starts chosen.
     case conversation(id: String)
-    /// A person: their latest message in `conversationID` starts chosen (your DM with them, or the
-    /// group whose member list they were picked from). A person with no message to send offers Block
-    /// alone.
+    /// Their latest message in `conversationID` starts chosen. With no message to send, Block alone.
     case person(Friend)
-    /// Someone's reaction on a message: the reaction itself starts chosen, its emoji the reported
-    /// content (`ReportedReactionID`). One this device keeps no envelope for offers Block alone.
+    /// The reaction itself starts chosen, its emoji the reported content (`ReportedReactionID`). With
+    /// no envelope kept, Block alone.
     case reaction(conversationID: String, messageID: String, authorID: String, reactor: Friend, emoji: String)
-    /// A person as their People Nearby row showed them: their username and name always go
-    /// (`ReportedProfile`), so a stranger with no conversation can be reported; their latest message in
-    /// the conversation with them, if one exists, starts chosen too.
+    /// Their username and name as their People Nearby row showed them always go, so a stranger with no
+    /// conversation can be reported.
     case nearby(Friend)
 
     var conversationID: String? {
@@ -107,7 +99,6 @@ public enum ReportTarget: Hashable, Sendable {
         }
     }
 
-    /// The person the report is about from the start, when it names one.
     var person: Friend? {
         switch self {
         case .person(let f), .nearby(let f): f
@@ -116,15 +107,13 @@ public enum ReportTarget: Hashable, Sendable {
         }
     }
 
-    /// What a People Nearby row showed, sent with the report: the username and at most 64
-    /// scalars of the name (a profile's limit).
+    /// At most 64 scalars of the name (a profile's limit).
     var profile: ReportedProfile? {
         guard case .nearby(let f) = self, !f.handle.isEmpty else { return nil }
         return ReportedProfile(handle: f.handle.lowercased(), name: String(String.UnicodeScalarView((f.name ?? "").unicodeScalars.prefix(64))))
     }
 }
 
-/// A one-line preview of a message as the report sheet lists it.
 extension MessageItem {
     var reportText: String? {
         switch content {
@@ -135,14 +124,12 @@ extension MessageItem {
             [items.count == 1 ? (items[0].kind == .video ? String(localized: "Video") : String(localized: "Photo")) : String(localized: "\(items.count) items"), text].compactMap { $0 }
                 .filter { !$0.isEmpty }.joined(separator: " · ")
         case .file(let file, let text): [file.name, text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        // A group's new name or photo is the member's own act. Only lines whose envelope is kept can go
-        // (`reportableNoticeIDs`).
+        // A group's new name or photo is the member's own act.
         case .notice(let notice) where isGroupLine: notice.line(by: sender)
         case .unsent, .unreadable, .unsupported, .notice: nil
         }
     }
 
-    /// A line for a group's new name or photo.
     var isGroupLine: Bool {
         switch content {
         case .notice(.renamed), .notice(.photoChanged): true
@@ -150,8 +137,7 @@ extension MessageItem {
         }
     }
 
-    /// Every text field a report of it sends: the text, and a card's title, caption, author,
-    /// handle and address (moderation §6.3 prints them all).
+    /// Every text field a report of it sends (moderation §6.3 prints them all).
     var reportFullText: String {
         switch content {
         case .card(let card, let text):
@@ -161,13 +147,12 @@ extension MessageItem {
         }
     }
 
-    /// A message this device received with text, a card, media or a file in it, inside the 30 days its
-    /// evidence is kept: the ones a report can send, unless hidden (`MessagesSafetyEngine.canReport`).
+    /// Received, with content, inside the 30 days its evidence is kept.
     func isReportable(now: Date) -> Bool {
         !sender.isMe && reportText != nil && now.timeIntervalSince(sentAt) < 30 * 24 * 3600
     }
 
-    /// Hidden on this account: marked, or a photo, video, file or link in a Hide Media chat.
+    /// Marked, or a photo, video, file or link in a Hide Media chat.
     func isHiddenHere(hidesMedia: Bool) -> Bool {
         if isHidden { return true }
         guard hidesMedia else { return false }
@@ -179,7 +164,6 @@ extension MessageItem {
 }
 
 extension Friend {
-    /// "@ana": the handle is what a person is known by in Messages.
     var atHandle: String { handle.isEmpty ? String(localized: "this person") : "@\(handle)" }
     var displayName: String { (name?.isEmpty == false ? name : nil) ?? atHandle }
 }

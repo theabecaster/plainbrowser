@@ -3,9 +3,8 @@ import CryptoKit
 import Foundation
 import MessagesCore
 
-// The made-up world's galleries: every chat's own photos, videos, addresses and files read from its
-// history, newest first, a page at a time; and, in the `gallery` scenario, Trail Crew's 3,000 items,
-// which live in the gallery only, so a long gallery opens without a long chat.
+// Every chat's gallery is read from its history; in the `gallery` scenario Trail Crew's 3,000
+// items live in the gallery only, so a long gallery opens without a long chat.
 extension MessagesFixtureModel {
     nonisolated public enum GalleryConversation {
         /// Trail Crew: six people, 3,000 items.
@@ -16,7 +15,6 @@ extension MessagesFixtureModel {
         public static let bigMonth = MessagesFixtureModel.id(303)
     }
 
-    /// Items per made-up page.
     nonisolated static let galleryPageSize = 120
 
     public func galleryPage(_ tab: ChatGalleryTab, in conversation: UUID, after cursor: ChatGalleryCursor?, includeHidden: Bool) async -> ChatGalleryPage {
@@ -45,8 +43,7 @@ extension MessagesFixtureModel {
 
     public func galleryItem(_ id: String, in conversation: UUID) async -> ChatGalleryItem? {
         galleryItemReads += 1
-        // Read as the store reads it, at one moment: the item, then (a test's hold) the answer comes later,
-        // so a change made while it waits is not in it.
+        // Read at one moment, as the store does: a change made while the answer waits is not in it.
         let item = itemNow(id, in: conversation)
         if holdsGalleryReads {
             await withCheckedContinuation {
@@ -65,17 +62,15 @@ extension MessagesFixtureModel {
         return item
     }
 
-    /// One item by its key, found by place as the store finds a message by its key: the cost does not
-    /// grow with the gallery or the chat.
+    /// Found by place, as the store finds a message by its key: the cost does not grow with the gallery
+    /// or the chat.
     private func itemNow(_ id: String, in conversation: UUID) -> ChatGalleryItem? {
         let pinned = (galleryPins[conversation] ?? []).contains(id)
-        // Trail Crew's own (its 3,000).
         if let own = galleryOnly[conversation], let at = galleryOnlyPlaces[conversation]?[id], own.indices.contains(at) {
             var item = own[at]
             item.isPinned = pinned
             return item
         }
-        // A history's item: its message, then that message's items alone.
         guard let messageID = UUID(uuidString: String(id.prefix { $0 != "/" })), let message = historyMessage(messageID, in: conversation) else {
             return nil
         }
@@ -85,8 +80,8 @@ extension MessagesFixtureModel {
         return nil
     }
 
-    /// A message of a chat's history by its place. The places are worked out again only when messages
-    /// come or go (the history's length): an edit, a pin or a download changes no place.
+    /// The places are worked out again only when the history's length changes: an edit, a pin or a
+    /// download changes no place.
     func historyMessage(_ id: UUID, in conversation: UUID) -> ChatMessage? {
         guard let messages = history[conversation] else { return nil }
         if historyPlaces[conversation]?.count != messages.count {
@@ -94,7 +89,7 @@ extension MessagesFixtureModel {
         }
         guard let at = historyPlaces[conversation]?.places[id] else { return nil }
         if messages.indices.contains(at), messages[at].id == id { return messages[at] }
-        // Moved by a write that kept the length (a sort): the places once more.
+        // A write kept the length (a sort).
         historyPlaces[conversation] = nil
         return historyMessage(id, in: conversation)
     }
@@ -114,8 +109,8 @@ extension MessagesFixtureModel {
         keepPins()
     }
 
-    /// `-PlainMessagesKeepPins`: the made-up pins outlive a relaunch, kept in the app's defaults
-    /// (`TestIsolation.defaults`; it takes `-PlainTestStore`), so a UI test sees a pin after a relaunch.
+    /// `-PlainMessagesKeepPins`: the made-up pins outlive a relaunch, kept in `TestIsolation.defaults`
+    /// (it takes `-PlainTestStore`).
     nonisolated static var keepsPins: Bool { ProcessInfo.processInfo.arguments.contains("-PlainMessagesKeepPins") }
     nonisolated static let keptPinsKey = "PlainMessagesKeptPins"
 
@@ -125,7 +120,6 @@ extension MessagesFixtureModel {
         TestIsolation.defaults.set(stored, forKey: Self.keptPinsKey)
     }
 
-    /// The pins kept by an earlier launch under `keptPinsKey`, over the made-up world's.
     private func restoreKeptPins() {
         guard Self.keepsPins, let stored = TestIsolation.defaults.dictionary(forKey: Self.keptPinsKey) as? [String: [String]] else { return }
         for (conversation, pins) in stored {
@@ -181,7 +175,7 @@ extension MessagesFixtureModel {
             load(item.message, item: item.index, in: conversation)
             return
         }
-        // Trail Crew's own: on its way (its ring, as a download shows), then here after a moment.
+        // Trail Crew's own: on its way, then here after a moment.
         guard let at = galleryOnlyPlaces[conversation]?[item.id], var own = galleryOnly[conversation], own.indices.contains(at) else { return }
         let id = item.id
         if case .media(var media) = own[at].content, media.state == .remote {
@@ -222,9 +216,8 @@ extension MessagesFixtureModel {
         galleryRevisions[conversation, default: 0] += 1
     }
 
-    /// One page of a chat's items for a tab, newest first, sliced off the main thread as the store reads
-    /// its pages: the main thread receives only this page (at most `galleryPageSize`) and its next
-    /// cursor, so timings measure Info, not the made-up store.
+    /// Sliced off the main thread, as the store reads its pages, so timings measure Info, not the
+    /// made-up store.
     @concurrent
     nonisolated static func galleryPageOffMain(
         _ tab: ChatGalleryTab, history: [ChatMessage], only: [ChatGalleryItem], pins: [String],
@@ -240,7 +233,6 @@ extension MessagesFixtureModel {
         )
     }
 
-    /// The pinned items of a tab, last pinned first, off the main thread too.
     @concurrent
     nonisolated static func galleryPinnedOffMain(
         _ tab: ChatGalleryTab, history: [ChatMessage], only: [ChatGalleryItem], pins: [String], includeHidden: Bool
@@ -250,13 +242,12 @@ extension MessagesFixtureModel {
         return pins.reversed().compactMap { byID[$0] }.filter { includeHidden || !$0.isHidden }
     }
 
-    /// An address's item name, as the store names it (`MessagesEngine.galleryKey`): its message and a
-    /// digest of the address, so an edit that swaps one address for another makes a new item.
+    /// As the store names it (`MessagesEngine.galleryKey`): its message and a digest of the address, so
+    /// an edit that swaps the address makes a new item.
     nonisolated static func linkKey(_ message: String, _ url: URL) -> String {
         message + "/l" + SHA256.hash(data: Data(url.absoluteString.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// A chat's items of a tab, newest first: its history's, then (Trail Crew) its own.
     nonisolated static func galleryItems(_ tab: ChatGalleryTab, history: [ChatMessage], only: [ChatGalleryItem], pins: Set<String>) -> [ChatGalleryItem] {
         var items = galleryItems(tab, of: history.reversed(), pins: pins)
         for item in only {
@@ -272,7 +263,6 @@ extension MessagesFixtureModel {
         return items
     }
 
-    /// The items of a tab in these history messages, in their order.
     nonisolated static func galleryItems(_ tab: ChatGalleryTab, of messages: some Sequence<ChatMessage>, pins: Set<String>) -> [ChatGalleryItem] {
         var items = [ChatGalleryItem]()
         for message in messages where message.kind == .message {
@@ -305,9 +295,8 @@ extension MessagesFixtureModel {
         return items
     }
 
-    /// Trail Crew: a group of six, a few messages in its chat, and 3,000 items in its gallery over
-    /// 18 months: 2,400 photos and videos (every fifth a video, every fiftieth not here yet, one
-    /// gone), 400 addresses, 200 files; four pinned.
+    /// Trail Crew: 3,000 items over 18 months: 2,400 photos and videos (every fifth a video, every
+    /// fiftieth not here yet, one gone), 400 addresses, 200 files; four pinned.
     func buildGallery() {
         let names: [(String, String)] = [("Ana Ruiz", "ana"), ("Sam Okafor", "sam"), ("Ivy Tran", "ivy"), ("Leo Park", "leo"), ("Noor Haddad", "noor")]
         let people = names.enumerated().map { ChatPerson(id: Self.id(310 + $0.offset), name: $0.element.0, handle: $0.element.1) }
@@ -315,7 +304,7 @@ extension MessagesFixtureModel {
         let messages = [
             ChatMessage(id: Self.id(3201), sender: people[0], isOwn: false, text: "Saturday: Mount Tam loop, 8am", date: now.addingTimeInterval(-7200)),
             ChatMessage(id: Self.id(3202), sender: me, isOwn: true, text: "I'm in", date: now.addingTimeInterval(-3600), delivery: .read),
-            // A post card in the chat itself: its row in Links opens Post View, as its bubble does.
+            // Its row in Links opens Post View, as its bubble does.
             ChatMessage(id: Self.id(3204), sender: people[3], isOwn: false, text: "", card: Self.cards[1], date: now.addingTimeInterval(-1800)),
             ChatMessage(id: Self.id(3203), sender: people[1], isOwn: false, text: "Bringing the map https://alltrails.com/trail/tam", date: now.addingTimeInterval(-600)),
         ]
@@ -352,7 +341,6 @@ extension MessagesFixtureModel {
             let site = sites[i % sites.count]
             let url = URL(string: "https://\(site)/\(i)") ?? URL(fileURLWithPath: "/")
             let message = Self.id(500_000 + i)
-            // A post card has its small picture, as a card's row does in the app.
             let isCard = i % 3 != 0
             let thumb: Data? = isCard ? {
                 let key = "link-\(i % 6)"
@@ -376,14 +364,14 @@ extension MessagesFixtureModel {
         }
         only.sort { $0.date > $1.date }
         galleryOnly[crew] = only
-        // Their places, fixed from here (later changes replace items in place).
+        // Fixed from here: later changes replace items in place.
         galleryOnlyPlaces[crew] = Dictionary(uniqueKeysWithValues: only.enumerated().map { ($0.element.id, $0.offset) })
         let mediaIDs = only.filter { $0.media != nil }.map(\.id)
         let linkIDs = only.filter { $0.link != nil }.map(\.id)
         galleryPins[crew] = [mediaIDs[40], linkIDs[3], mediaIDs[12], mediaIDs[2]]
         restoreKeptPins()
-        // The pictures and documents: 24 photos, one video and one file per name on disk, shared by the
-        // tiles and rows (each tile still decodes its own copy: its key is its id).
+        // 24 photos, one video and one file per name on disk, shared by the tiles and rows (each tile
+        // still decodes its own copy: its key is its id).
         galleryFilesTask = Task { [weak self] in
             let (files, documents) = await Task.detached(priority: .userInitiated) { () -> ([URL], [String: URL]) in
                 let photos = (0..<24).compactMap { FixtureMedia.photo(seed: $0 % 6, aspect: [1.0, 0.75, 1.5, 0.5625][$0 % 4], name: "crew-\($0)") }
@@ -449,8 +437,8 @@ extension MessagesFixtureModel {
         }
     }
 
-    /// Adds a conversation whose gallery holds one ready photo per calendar month across `months`
-    /// months, for testing incremental layout across many sections.
+    /// One ready photo per calendar month across `months` months, for incremental layout across many
+    /// sections.
     @discardableResult
     func addManyMonthsGallery(months: Int = 400) -> UUID {
         let conversation = GalleryConversation.manyMonths
@@ -499,8 +487,8 @@ extension MessagesFixtureModel {
         return conversation
     }
 
-    /// Adds a conversation whose gallery holds `count` ready photos in one calendar month, for measuring
-    /// the main thread's apply cost on one large section.
+    /// `count` ready photos in one calendar month, for the main thread's apply cost on one large
+    /// section.
     @discardableResult
     func addSingleMonthGallery(count: Int = 2_400) -> UUID {
         let conversation = GalleryConversation.bigMonth

@@ -8,17 +8,15 @@ import UIKit
 
 // MARK: - Send in Plain
 
-/// One message Send in Plain handed to the outbox: where, which, and the conversation's name.
 nonisolated public struct ChatSend: Hashable, Sendable {
     public var conversation: UUID
     public var message: UUID
     public var name: String
 }
 
-/// What Send in Plain's grid lists and finds, without its views.
 nonisolated enum SendPicker {
-    /// Where something can be sent, the most recently active first: a pinned chat is not moved up, as
-    /// the order is who the user talks to now. Not a group this account left or can't verify.
+    /// The most recently active first: a pinned chat is not moved up. Not a group this account left or
+    /// can't verify.
     static func order(_ conversations: [ChatSummary]) -> [ChatSummary] {
         // Plain Team takes nothing but words typed in its chat.
         conversations.filter { !$0.isHelpChat }.enumerated()
@@ -27,8 +25,8 @@ nonisolated enum SendPicker {
             .map(\.element)
     }
 
-    /// The live search: a conversation's name, or the name or username of someone in it, without case
-    /// or accents; a leading "@" is a username's sign, not part of it. Never the last message's text.
+    /// A conversation's name, or the name or username of someone in it, without case or accents; a
+    /// leading "@" is not part of it. Never the last message's text.
     static func search(_ conversations: [ChatSummary], _ query: String) -> [ChatSummary] {
         var typed = Substring(query.trimmingCharacters(in: .whitespaces))
         while typed.first == "@" { typed = typed.dropFirst() }
@@ -41,26 +39,24 @@ nonisolated enum SendPicker {
     }
 }
 
-/// The sheet's own words.
 nonisolated private enum SendWording {
     static func noMatch(_ query: String) -> String { String(localized: "No one matches “\(query)”.") }
 }
 
-/// Send in Plain: who gets the page, as a grid of faces, the page's card above them, and, once
-/// someone is picked, a line to go with it and Send (docs/state-rules.md, "Send in Plain and the
-/// share sheet: the people grid"). The card never gates a send.
+/// Send in Plain: who gets the page, as a grid of faces (docs/state-rules.md, "Send in Plain and
+/// the share sheet: the people grid"). The card never gates a send.
 public struct SendPageView: View {
     let model: any MessagesUIModel
     let url: URL
     let title: String?
     var onCancel: () -> Void
-    /// Handed to the outbox: what went where. Whoever shows the sheet says "Sent" once they left.
+    /// Handed to the outbox, not yet left: whoever shows the sheet says "Sent" once they did.
     var onSent: ([ChatSend]) -> Void
 
     @State private var card: PostCard
     @State private var picks = SharePicks<UUID>()
     @State private var text = ""
-    /// The note grew past what fits beside the link and was cut: said under it.
+    /// The note was cut to what fits beside the link: said under it.
     @State private var noteCut = false
     @State private var query = ""
     @State private var gridWidth: CGFloat = 0
@@ -68,9 +64,8 @@ public struct SendPageView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The card is ready and stays as it is (a Site Comment's): nothing is fetched for it.
+    /// The card stays as it is (a Site Comment's): nothing is fetched for it.
     private let isCardFixed: Bool
-    /// Grows the sheet to full height: a search with the keyboard up keeps the faces in view.
     var expand: () -> Void = {}
 
     public init(
@@ -90,7 +85,6 @@ public struct SendPageView: View {
         ))
     }
 
-    /// The sheet, ready to present: most of the screen's height, and full on a drag.
     public static func makeController(
         model: any MessagesUIModel, url: URL, title: String?, card: PostCard? = nil, onCancel: @escaping () -> Void,
         onSent: @escaping ([ChatSend]) -> Void
@@ -105,8 +99,7 @@ public struct SendPageView: View {
         if let presentation = host.sheetPresentationController {
             let share = FixedChoices.sendInPlainSheetShare
             presentation.detents = [.custom(identifier: .init("sendInPlain")) { $0.maximumDetentValue * share }, .large()]
-            // At the accessibility text sizes the sheet opens full, so the faces are on screen
-            // under the card from the start.
+            // So the faces are on screen under the card from the start.
             if UITraitCollection.current.preferredContentSizeCategory.isAccessibilityCategory {
                 presentation.selectedDetentIdentifier = .large
             }
@@ -115,7 +108,6 @@ public struct SendPageView: View {
         return host
     }
 
-    /// The picks still listed, in pick order.
     private var picked: [ChatSummary] { picks.picked(in: model.conversations).filter { !$0.isReadOnly } }
 
     /// A card carries only an https page (protocol §9 `card`): any other page goes as its link.
@@ -157,8 +149,7 @@ public struct SendPageView: View {
             .padding(.bottom, Spacing.xl)
         }
         .scrollDismissesKeyboard(.interactively)
-        // A search brings the keyboard: at full height the card scrolls away and the faces it finds
-        // stay in view.
+        // At full height the faces a search finds stay in view over the keyboard.
         .onChange(of: searching) { _, now in
             guard now else { return }
             expand()
@@ -187,7 +178,6 @@ public struct SendPageView: View {
         }
         .onChange(of: query) { Signposts.signposter.emitEvent(Signposts.messagesShareSearch) }
         .task {
-            // The card's text, then its picture, as they are read. The basic card stands meanwhile.
             guard !isCardFixed, sendsCard else { return }
             if let built = await model.card(for: url, textReady: { card = $0 }) { card = built }
         }
@@ -222,8 +212,7 @@ public struct SendPageView: View {
         .accessibilityIdentifier("sendPage.person")
     }
 
-    /// The line to go with it and Send, once someone is picked. While the search field has the
-    /// keyboard, only Send: the faces keep the room.
+    /// While the search field has the keyboard, only Send: the faces keep the room.
     private func composer(accessible: Bool) -> some View {
         let names = picked
         return VStack(spacing: Spacing.s) {
@@ -275,11 +264,10 @@ public struct SendPageView: View {
         Signposts.signposter.emitEvent(Signposts.messagesSharePick, "\(now ? "pick" : "unpick")")
     }
 
-    /// What the note may hold: all of a message beside a card, else what is left beside the link, which
-    /// goes in the same text and is never cut.
+    /// All of a message beside a card, else what is left beside the link, which goes in the same text
+    /// and is never cut.
     private var noteRoom: Int { sendsCard ? MessagesTextLimit.scalars : MessagesNote.room(beside: card.url.absoluteString) }
 
-    /// A note past its room is cut as it is typed or pasted, and the line under it says so.
     private func fitNote(_ typed: String) {
         guard typed.unicodeScalars.count > noteRoom else { return }
         text = MessagesNote.prefix(typed, scalars: noteRoom)
@@ -308,7 +296,6 @@ public struct SendPageView: View {
     }
 }
 
-/// Grows the presented sheet to its large detent (a phone; a wide screen's sheet has one size).
 @MainActor
 private final class SheetExpander {
     weak var host: UIViewController?
@@ -319,8 +306,6 @@ private final class SheetExpander {
     }
 }
 
-/// A face in the grid: the person's picture, a group's two people overlapping, and when picked the
-/// accent ring and a check on its edge.
 private struct SendAvatar: View {
     let summary: ChatSummary
     let picked: Bool
@@ -352,7 +337,6 @@ private struct SendAvatar: View {
     }
 
     @ViewBuilder private func faces(side: CGFloat) -> some View {
-        // A group with a photo shows it; without one, its two people.
         if summary.isGroup, summary.people.count >= 2, ProfilePhotos.shared.file(forGroup: summary.id.uuidString) == nil {
             let face = side * ShareGrid.groupFaceScale
             ZStack(alignment: .topLeading) {
@@ -369,7 +353,6 @@ private struct SendAvatar: View {
     }
 }
 
-/// A tile under the finger shrinks a little; nothing moves under Reduce Motion.
 private struct SendTileStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -380,7 +363,6 @@ private struct SendTileStyle: ButtonStyle {
     }
 }
 
-/// The page's card in the sheet: its mark, title and address, the picture when it has landed.
 private struct SendCardPreview: View {
     let card: PostCard
     @State private var picture: UIImage?

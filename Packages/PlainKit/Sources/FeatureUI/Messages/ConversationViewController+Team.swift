@@ -12,11 +12,8 @@ struct TeamCardsShown: Equatable {
     var values: [HelpPlace: String?]
 }
 
-// Plain Team's chat inside the conversation screen: what its cards do, the facts a report carries,
-// and the report's edit sheet.
 extension ConversationViewController {
-    /// The build and the window, as a report and a question carry them. A device card adds the exact
-    /// model itself (`TeamChat.deviceDetails`).
+    /// A device card adds the exact model itself (`TeamChat.deviceDetails`).
     func deviceFacts() -> TeamDeviceFacts {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -30,8 +27,8 @@ extension ConversationViewController {
         return TeamDeviceFacts(version: version, build: build, ios: ios, device: TeamDeviceFacts.deviceClass(width: width, isPad: isPad), lang: lang)
     }
 
-    /// The shell's places, read when a card shows. Each screen keeps its own (its cells hold it
-    /// weakly), so a second window's chat never takes it from this one.
+    /// Each screen keeps its own (its cells hold it weakly), so a second window's chat never takes it
+    /// from this one.
     var teamCardPlaces: (any TeamCardPlaces)? {
         guard let opener = helpPlaces else { return nil }
         if let teamPlacesBridge, teamPlacesBridge.isFor(opener) { return teamPlacesBridge }
@@ -41,7 +38,7 @@ extension ConversationViewController {
     }
 
     /// Redraws the visible cards when a place's opening or its value changed since they were drawn. One
-    /// check per run loop, and only on Plain Team's chat while it shows.
+    /// check per run loop.
     func helpPlacesMayHaveChanged(force: Bool = false) {
         if force { teamShown = nil }
         guard team != nil, !teamContextCheckPending, isViewLoaded, view.window != nil else { return }
@@ -63,9 +60,8 @@ extension ConversationViewController {
         }
     }
 
-    /// The AI card asks before anything is answered, so it must be read whole: when it opens taller
-    /// than what the keyboard leaves of the chat, the keyboard goes down. Elsewhere the keyboard stays
-    /// for the next question.
+    /// The AI card must be read whole: when it opens taller than what the keyboard leaves of the chat,
+    /// the keyboard goes down.
     func teamAICardMayNeedTheRoom(_ id: UUID) {
         guard team != nil, composer.textView.isFirstResponder, let index = indexByMessage[id], index < rows.count,
               case .bubble(_, let bubble) = rows[index].row, let card = bubble.message.team?.aiCard, card.answer == nil
@@ -116,12 +112,10 @@ extension ConversationViewController {
             teamCardAnswered(message.id)
             team.answerAICard(allow, entry: message.id)
         case .privacy:
-            // The policy names who processes the questions and what is kept. It opens in a tab, like a link
-            // in any chat.
+            // It opens in a tab, like a link in any chat.
             Signposts.signposter.emitEvent(Signposts.teamPrivacyOpen)
             host?.conversation(self, openLink: PassportEnvironment.current().privacyPolicyURL)
         case .aiReopen:
-            // The folded line opens the card again where it is, its question in sight below the header.
             animateNextLayout = true
             teamFolds = true
             showTeamCard(message.id)
@@ -129,13 +123,12 @@ extension ConversationViewController {
         }
     }
 
-    /// Send to the Team: refused here (its key, the day's five) is felt at once and the chat says why;
-    /// one on its way is felt when it ends.
+    /// Refused here (its key, the day's five) is felt at once and the chat says why; one on its way is
+    /// felt when it ends.
     private func sendTeamReport(_ team: TeamChat, entry: UUID, subject: String, words: String) {
-        // The card folds to its capsule where it is, and what is below closes up with it (`teamFolds`).
         animateNextLayout = true
         teamFolds = true
-        // This screen's own report: its end is felt here, only while this chat shows.
+        // Felt here only while this chat shows.
         let sent = team.sendReport(entry: entry, subject: subject, words: words) { [weak self] taken in
             guard let self, self.view.window != nil, self.isSurfaceShown else { return }
             (taken ? Haptic.success : Haptic.failed).play(in: self.view)
@@ -147,9 +140,8 @@ extension ConversationViewController {
         }
     }
 
-    /// An empty Plain Team chat (opened before its welcome came, or started again after a delete) shows
-    /// the app icon in the middle of the messages' room, so the chat is never a blank page. It fades in
-    /// and goes first when the first message comes.
+    /// An empty Plain Team chat shows the app icon in the middle of the messages' room, so it is never
+    /// a blank page.
     func showTeamEmpty(_ person: ChatPerson?) {
         guard let person else {
             guard let shown = teamEmptyView, shown.alpha > 0 else { return }
@@ -177,14 +169,12 @@ extension ConversationViewController {
         UIView.animate(withDuration: Motion.crossfadeDuration) { picture.alpha = 1 }
     }
 
-    /// Centers the empty chat's picture in the messages' visible room, above the composer.
     func placeTeamEmpty() {
         guard let picture = teamEmptyView else { return }
         let room = collectionView.frame.inset(by: collectionView.adjustedContentInset)
         picture.center = CGPoint(x: room.midX, y: room.midY)
     }
 
-    /// Opens a place a card names, if it can open now (checked again at the tap).
     func open(_ place: HelpPlace) {
         guard let opener = helpPlaces else { return }
         let availability = place.availability(in: opener.helpPlaceContext())
@@ -197,7 +187,6 @@ extension ConversationViewController {
         opener.openHelpPlace(place)
     }
 
-    /// The card's subject and words: every part the person can see and change.
     private func presentReportEditor(_ draft: TeamReportDraft, entry: UUID, line: String) {
         let editor = TeamReportEditor(subject: draft.subject, words: draft.words, line: line) { [weak self] subject, words in
             guard let self else { return }
@@ -213,7 +202,6 @@ extension ConversationViewController {
     }
 }
 
-/// `HelpPlaceOpening` as the cards read it.
 @MainActor
 final class TeamPlacesBridge: TeamCardPlaces {
     private weak var opener: (any HelpPlaceOpening)?
@@ -232,7 +220,6 @@ final class TeamPlacesBridge: TeamCardPlaces {
     func value(of place: HelpPlace) -> String? { opener?.helpPlaceValue(place) }
 }
 
-/// Send to the Team's edit sheet: the subject and the words, then Send.
 struct TeamReportEditor: View {
     @State var subject: String
     @State var words: String

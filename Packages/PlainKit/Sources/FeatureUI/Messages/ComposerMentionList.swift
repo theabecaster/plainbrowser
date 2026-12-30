@@ -3,19 +3,15 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// The people a group's composer offers after `@`: one paper card above the field, up to
-/// `FixedChoices.messagesMentionRows` rows before it scrolls. A tap or Return picks.
-///
-/// A table: only the rows on screen exist, so `@` with hundreds of friends does a screenful of work
-/// on the main thread, not a row for each person.
+/// The people a group's composer offers after `@`. A table, so `@` with hundreds of friends does a
+/// screenful of work on the main thread, not a row for each person.
 final class ComposerMentionList: UIView, UITableViewDataSource {
     var onPick: (ChatPerson) -> Void = { _ in }
-    /// The tallest the card may be (a share of the conversation's height, set by the composer).
     var maxHeight: CGFloat = .greatestFiniteMagnitude {
         didSet { if maxHeight != oldValue { fit() } }
     }
-    /// The card's height changed: its rows, the text size or `maxHeight`. A host that sizes the
-    /// card's container itself (Site Comments' strip) follows, or the container clips the rows.
+    /// A host that sizes the card's container itself (Site Comments' strip) must follow, or the
+    /// container clips the rows.
     var onHeight: (() -> Void)?
 
     private let table = UITableView(frame: .zero, style: .plain)
@@ -23,8 +19,7 @@ final class ComposerMentionList: UIView, UITableViewDataSource {
     private lazy var sizingRow = MentionRow(ChatPerson(id: UUID(), name: "", handle: ""), traits: traitCollection)
     private var height: NSLayoutConstraint!
     private(set) var people: [ChatPerson] = []
-    /// The row Return picks: the first until a hardware keyboard's arrow moves it. Drawn only once an
-    /// arrow was used, so a touch screen shows no highlight.
+    /// The row Return picks. Drawn only once a hardware keyboard's arrow was used.
     private(set) var highlighted = 0
     private(set) var arrowsUsed = false
     var scrollOffset: CGPoint { table.contentOffset }
@@ -63,8 +58,8 @@ final class ComposerMentionList: UIView, UITableViewDataSource {
             height,
         ])
         accessibilityIdentifier = "chat.mention.list"
-        // A text size reaches the card before its rows' labels: the card gives its rows their fonts for
-        // the new size, then measures them, in the same pass.
+        // The text size reaches the card before its rows' labels: it gives the rows their fonts, then
+        // measures them, in the same pass.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: ComposerMentionList, _) in
             view.sizingRow.setTextSize(view.traitCollection)
             for case let cell as MentionCell in view.table.visibleCells { cell.row.setTextSize(view.traitCollection) }
@@ -76,7 +71,6 @@ final class ComposerMentionList: UIView, UITableViewDataSource {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Shows `people`, the first highlighted. False when nothing changed.
     @discardableResult
     func show(_ people: [ChatPerson], reset: Bool = false) -> Bool {
         if people == self.people {
@@ -98,7 +92,6 @@ final class ComposerMentionList: UIView, UITableViewDataSource {
         return true
     }
 
-    /// The arrows of a hardware keyboard: the highlight moves and stays in view.
     func move(by step: Int) {
         guard !people.isEmpty else { return }
         // The first arrow shows where Return stands before it moves anything.
@@ -135,19 +128,15 @@ final class ComposerMentionList: UIView, UITableViewDataSource {
     }
 
     #if DEBUG
-    /// The rows on screen; UIKit's few kept for reuse are not counted.
     var builtRowCountForTest: Int { table.visibleCells.count }
-    /// The row views on screen, top to bottom.
     var visibleRowsForTest: [UIView] {
         table.indexPathsForVisibleRows?.sorted().compactMap { (table.cellForRow(at: $0) as? MentionCell)?.row } ?? []
     }
-    /// Whether the highlighted person's row is on screen.
     var highlightedRowIsVisibleForTest: Bool {
         table.indexPathsForVisibleRows?.contains(IndexPath(row: highlighted, section: 0)) == true
     }
     #endif
 
-    /// The card's height: its rows up to the limit, never past `maxHeight` (then it scrolls).
     private func fit() {
         let fitted = fittedHeight(width: bounds.width)
         guard fitted != height.constant else { return }
@@ -155,7 +144,7 @@ final class ComposerMentionList: UIView, UITableViewDataSource {
         onHeight?()
     }
 
-    /// The card's height for its rows at `width`: up to the limit, never past `maxHeight`.
+    /// Its rows up to the limit, never past `maxHeight` (then it scrolls).
     func fittedHeight(width: CGFloat) -> CGFloat {
         // Only the rows that show are measured: a 31-person group costs four.
         let rowHeights = people.prefix(FixedChoices.messagesMentionRows).map { person -> CGFloat in
@@ -178,8 +167,6 @@ final class ComposerMentionList: UIView, UITableViewDataSource {
     }
 }
 
-/// A table cell holding one `MentionRow`: the row is the control (tap, VoiceOver); the cell only
-/// places it.
 private final class MentionCell: UITableViewCell {
     static let reuse = "mention"
     let row = MentionRow(ChatPerson(id: UUID(), name: "", handle: ""), traits: UITraitCollection.current)
@@ -214,7 +201,6 @@ private final class MentionRow: UIControl {
         didSet { if isKeyHighlighted != oldValue { setHighlightLook() } }
     }
 
-    /// - Parameter traits: the card's, for the text size (`setTextSize`).
     init(_ person: ChatPerson, traits: UITraitCollection) {
         self.person = person
         super.init(frame: .zero)
@@ -253,8 +239,7 @@ private final class MentionRow: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The fonts for the card's text size. The card sets them before it measures, as the labels do not
-    /// adjust on their own.
+    /// Set before the card measures, as the labels do not adjust on their own.
     func setTextSize(_ traits: UITraitCollection) {
         name.font = .preferredFont(forTextStyle: .body, compatibleWith: traits)
         handle.font = .preferredFont(forTextStyle: .footnote, compatibleWith: traits)

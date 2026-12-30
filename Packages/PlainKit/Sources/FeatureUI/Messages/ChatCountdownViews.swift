@@ -4,14 +4,13 @@ import DesignSystem
 import MessagesCore
 import UIKit
 
-/// The countdown's ring: a thin track and the share of the span gone. The fill is one Core
-/// Animation to full at the end, so it moves with no work on the main thread; under Reduce Motion
-/// it steps once a minute (`step`).
+/// The share of the span gone. The fill is one Core Animation to full at the end, so it needs no
+/// work on the main thread; under Reduce Motion it steps once a minute (`step`).
 final class CountdownRingView: UIView {
     private let track = CAShapeLayer()
     private let fill = CAShapeLayer()
     private var animatingTo: Date?
-    /// The countdown shown: a cell configured before it is on screen starts its fill once it is.
+    /// A cell configured before it is on screen starts its fill once it is.
     private var shown: (countdown: ChatCountdown, reduceMotion: Bool)?
 
     override init(frame: CGRect) {
@@ -47,8 +46,8 @@ final class CountdownRingView: UIView {
         track.strokeColor = trackColor.cgColor
     }
 
-    /// Shows the countdown at `now`: running, the fill moves to full by itself at `end`
-    /// (`reduceMotion`: held at the current minute's share, stepped by `step`); otherwise full.
+    /// Running, the fill moves to full by itself at `end` (`reduceMotion`: held at the current minute's
+    /// share).
     func show(_ c: ChatCountdown, now: Date, reduceMotion: Bool) {
         shown = (c, reduceMotion)
         let progress = c.isRunning(at: now) ? c.progress(at: now) : 1
@@ -58,7 +57,7 @@ final class CountdownRingView: UIView {
             Self.withoutAnimation { fill.strokeEnd = reduceMotion && c.isRunning(at: now) ? Self.minuteStep(c, now: now) : CGFloat(progress) }
             return
         }
-        // Already on its way to this end: leave the running animation alone.
+        // Already on its way to this end.
         if animatingTo == c.end, fill.animation(forKey: "fill") != nil { return }
         animatingTo = c.end
         Self.withoutAnimation { fill.strokeEnd = 1 }
@@ -74,9 +73,7 @@ final class CountdownRingView: UIView {
     }
 
     #if DEBUG
-    /// The fill is moving to full by itself (`ChatMessageLiftTests`).
     var isFilling: Bool { fill.animation(forKey: "fill") != nil }
-    /// The fill's frame rate, while it moves (`CountdownViewTests`).
     var fillingRate: CAFrameRateRange? { fill.animation(forKey: "fill")?.preferredFrameRateRange }
     #endif
 
@@ -107,10 +104,9 @@ final class CountdownRingView: UIView {
     }
 }
 
-/// An answer button under someone else's countdown: its emoji, then its word ("👍 I'm in"). Drawn at
-/// its layout's height; it takes taps 44 pt tall. The conversation's tap answers (`part(at:)`);
-/// VoiceOver activates it as a button and hears the word alone. On an answer the emoji is what flies
-/// to the reaction chip (`emojiView`, `ChatMessageCell.showCountdown`).
+/// An answer button under someone else's countdown ("👍 I'm in"). It takes taps 44 pt tall through
+/// the conversation's tap (`part(at:)`); VoiceOver activates it as a button and hears the word
+/// alone.
 final class CountdownCapsule: UIButton {
     private(set) var answer: CountdownAnswer = .going
     let emojiView = UILabel()
@@ -136,7 +132,7 @@ final class CountdownCapsule: UIButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// In a column the emoji and word start at the leading inset, so the three line up; in a row they
-    /// sit in the middle of their own fitted width.
+    /// are centered.
     private var leading = false
 
     func show(_ answer: CountdownAnswer, font: UIFont, leading: Bool = false) {
@@ -177,8 +173,8 @@ final class CountdownCapsule: UIButton {
         updateEdge()
     }
 
-    /// The edge in the ink's own tone, firm enough to read as a button on the paper (the face alone is
-    /// 1.02:1 to the ground), and more under Increase Contrast.
+    /// Firm enough to read as a button on the paper (the face alone is 1.02:1 to the ground), and more
+    /// under Increase Contrast.
     private func updateEdge() {
         let high = traitCollection.accessibilityContrast == .high
         let dark = traitCollection.userInterfaceStyle == .dark
@@ -190,12 +186,10 @@ final class CountdownCapsule: UIButton {
             .withAlphaComponent(high ? 0.45 : (dark ? 0.24 : 0.16)).cgColor
     }
 
-    /// How this answer stands while one is being taken.
     enum Waiting: Equatable {
         case none
-        /// Tapped, not yet shown by the bubble: the press's tint holds and the emoji breathes.
+        /// Tapped, not yet shown by the bubble.
         case waiting
-        /// Another answer waits: this one steps back.
         case calm
     }
 
@@ -235,7 +229,6 @@ final class CountdownCapsule: UIButton {
 
     func clearRefused() { layer.removeAnimation(forKey: "answer.refused") }
 
-    /// The answer could not be taken: its edge turns Coral for a moment, then back.
     func showRefused() {
         let coral = Palette.coral.cgColor
         let edge = CABasicAnimation(keyPath: "borderColor")
@@ -260,7 +253,7 @@ final class CountdownCapsule: UIButton {
 }
 
 /// The message's own element while its answers are elements of their own; its actions are built
-/// only when VoiceOver asks, as the row's are.
+/// only when VoiceOver asks.
 final class CountdownSpokenElement: UIAccessibilityElement {
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
         get { (accessibilityContainer as? UIView)?.accessibilityCustomActions }
@@ -268,8 +261,7 @@ final class CountdownSpokenElement: UIAccessibilityElement {
     }
 }
 
-/// The answers' group for VoiceOver ("Answer to Ana's countdown"), with the one-time line read
-/// before the buttons when it shows.
+/// The answers' group for VoiceOver, with the one-time line read before the buttons when it shows.
 final class CountdownAnswersGroup: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)

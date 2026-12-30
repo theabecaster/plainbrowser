@@ -2,11 +2,9 @@ import BrowserCore
 import Foundation
 
 // The rules of Messages' safety screens as plain values (docs/messages-moderation.md §3, §5.1,
-// §7.4): the report categories, which messages a report sends, the note's normal form, the ban
-// rules' titles and the words for the server's limits. No UIKit, so `swift test` runs them.
+// §7.4). No UIKit, so `swift test` runs them.
 
-/// The report categories, in the app's words. The raw value is the manifest's `category`
-/// (moderation §3).
+/// The raw value is the manifest's `category` (moderation §3).
 nonisolated public enum ReportCategory: Int, CaseIterable, Identifiable, Sendable {
     case childSafety = 1, threats, harassment, spam, other
 
@@ -23,8 +21,7 @@ nonisolated public enum ReportCategory: Int, CaseIterable, Identifiable, Sendabl
     }
 }
 
-/// The nine rules of "What is not allowed in Plain Messages" (moderation §3), by number. The ban
-/// notice names the rule (§7.4).
+/// The nine rules of "What is not allowed in Plain Messages" (moderation §3), by number.
 nonisolated public enum MessagesRule {
     public static func title(_ number: Int) -> String? {
         switch number {
@@ -45,9 +42,8 @@ nonisolated public enum MessagesRule {
     }
 }
 
-/// One message a report could send: one this device received and keeps evidence for. Own messages
-/// are never items: they were not sealed to the reporter, so they could not be verified
-/// (protocol §12).
+/// One message this device received and keeps evidence for. Own messages are never items: they were
+/// not sealed to the reporter, so they could not be verified (protocol §12).
 nonisolated public struct ReportCandidate: Identifiable, Hashable, Sendable {
     public let id: String
     public let senderID: String
@@ -63,17 +59,16 @@ nonisolated public struct ReportCandidate: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Which messages a report sends (moderation §5.1): the reporter's chosen ones, and up to 20 around
-/// each as context (10 before, 10 after). Counted in items, as the server counts them: an edited
-/// message is its envelope plus one per edit. At most 10 chosen items from at most 5 people, and 40
-/// context items. Shown in full before Send.
+/// Which messages a report sends (moderation §5.1): at most 10 chosen items from at most 5 people,
+/// and 40 context items from the 10 messages before and after each. Counted in items, as the server
+/// counts them: an edited message is its envelope plus one per edit.
 nonisolated public struct ReportSelection: Equatable, Sendable {
     /// Oldest first.
     public let candidates: [ReportCandidate]
     /// Oldest first, the order sent.
     public private(set) var chosen: [String] = []
-    /// The last chosen message can't be unchosen: a report needs one. False when the report has other
-    /// evidence (a People Nearby profile).
+    /// The last chosen message can't be unchosen. False when the report has other evidence (a People
+    /// Nearby profile).
     public let keepsOne: Bool
 
     public init(candidates: [ReportCandidate], chosen: [String], keepsOne: Bool = true) {
@@ -84,7 +79,6 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
 
     public enum Refusal: Equatable, Sendable { case tooManyMessages, tooManyPeople, notReportable }
 
-    /// Chooses or unchooses a message (the last one: `keepsOne`).
     @discardableResult
     public mutating func toggle(_ id: String) -> Refusal? {
         if let index = chosen.firstIndex(of: id) {
@@ -106,14 +100,12 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
 
     private var chosenItems: Int { chosen.reduce(0) { sum, id in sum + (candidates.first { $0.id == id }?.items ?? 1) } }
 
-    /// The senders of the chosen messages, sorted (the manifest's order) and unique.
+    /// Sorted (the manifest's order) and unique.
     public var reportedAccountIDs: [String] {
         let ids = Set(chosen.compactMap { id in candidates.first { $0.id == id }?.senderID })
         return ids.sorted()
     }
 
-    /// The context messages, oldest first: within `reportContextEachSide` places of a chosen one,
-    /// the nearest kept while their items fit in `reportContextMax`.
     public var context: [String] {
         let chosenIndexes = candidates.indices.filter { chosen.contains(candidates[$0].id) }
         guard !chosenIndexes.isEmpty else { return [] }
@@ -134,17 +126,16 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
         return kept.sorted().map { candidates[$0].id }
     }
 
-    /// Every message that goes, oldest first: the preview's rows.
     public var sent: [String] {
         let all = Set(chosen).union(context)
         return candidates.map(\.id).filter(all.contains)
     }
 }
 
-/// The note's normal form (moderation §5.1): escaped line breaks and tabs become spaces, every
-/// character the moderation tool would escape (C0 and C1 controls, bidi controls, U+FEFF) goes,
-/// white space at either end goes, and it is cut to 280 scalars and 1,120 UTF-8 bytes. No Unicode
-/// normalization: the device signs these exact bytes.
+/// The note's normal form (moderation §5.1): line breaks and tabs become spaces, characters the
+/// moderation tool would escape (C0 and C1 controls, bidi controls, U+FEFF) go, the ends are
+/// trimmed, and it is cut to 280 scalars and 1,120 UTF-8 bytes. No Unicode normalization: the
+/// device signs these exact bytes.
 nonisolated public enum ReportNote {
     public static func escaped(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
@@ -157,15 +148,13 @@ nonisolated public enum ReportNote {
         var scalars = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
             switch scalar {
-            // Escaped breaks become a space, so words stay apart; U+2028 and U+2029 are not
-            // escaped and stay as typed.
+            // U+2028 and U+2029 are not escaped by the tool and stay as typed.
             case "\n", "\r", "\t", "\u{85}": scalars.append(" ")
             default: if !escaped(scalar) { scalars.append(scalar) }
             }
         }
         var result = trimmed(scalars)
-        // Cut by scalars, then by bytes, never inside a scalar; then trim again, since a cut can
-        // leave a space at the end.
+        // Never cut inside a scalar; trimmed again, since a cut can leave a space at the end.
         if result.count > FixedChoices.messagesReportNoteScalars {
             result = String.UnicodeScalarView(result.prefix(FixedChoices.messagesReportNoteScalars))
         }
@@ -181,12 +170,11 @@ nonisolated public enum ReportNote {
     }
 }
 
-/// What the server's limits say to the person (moderation §4.1, §5.2 step 4; wire §14 `429`).
-/// Sends never show a limit: the outbox waits and the message shows "Waiting to send".
+/// What the server's limits say to the person (moderation §4.1, §5.2). Sends never show a limit:
+/// the outbox waits.
 nonisolated public enum MessagesLimit: Sendable {
     case reports, requests, groups, groupAdds, lookups
 
-    /// The words for a `429 rate_limited` with `retry_after_s`.
     public func message(retryAfter seconds: TimeInterval) -> String {
         switch self {
         // A report's day ends at midnight UTC, close enough to "tomorrow".
@@ -199,7 +187,7 @@ nonisolated public enum MessagesLimit: Sendable {
     }
 
     /// "in a minute", "in 12 minutes", "in 3 hours": rounded up, so the promise holds, and each a whole
-    /// phrase, so the sentence around it reads in any language.
+    /// phrase for translation.
     static func when(_ seconds: TimeInterval) -> String {
         let minutes = Int((max(seconds, 1) / 60).rounded(.up))
         if minutes <= 1 { return String(localized: "in a minute") }

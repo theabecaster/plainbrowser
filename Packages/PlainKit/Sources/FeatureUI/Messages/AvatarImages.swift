@@ -4,8 +4,6 @@ import Foundation
 import Messages
 import UIKit
 
-/// Avatar pictures, decoded off the main thread once per photo and size, and kept while memory
-/// allows.
 @MainActor
 final class AvatarImages {
     static let shared = AvatarImages()
@@ -30,12 +28,10 @@ final class AvatarImages {
         return "d\(data.count).\(hasher.finalize())"
     }
 
-    /// The two decoded sizes (`pixels(for:)`): a row's, and the photo's own.
     static let sizes = [FixedChoices.messagesRowAvatarPixels, FixedChoices.profilePhotoSide]
 
     /// The photo decoded for `pixels`, else for the other size, so a photo already on screen somewhere
-    /// shows at once in a new view, never an initial and a fade.
-    /// `pixels` in the answer is the size the bitmap was decoded for.
+    /// shows at once in a new view. The answer's `pixels` is the size it was decoded for.
     func cached(_ key: String, pixels: Int) -> (image: UIImage, pixels: Int)? {
         for size in [pixels] + Self.sizes where size == pixels || Self.sizes.contains(size) {
             if let hit = cache.object(forKey: "\(key)@\(size)" as NSString) { return (hit, size) }

@@ -30,7 +30,6 @@ nonisolated enum MediaSaving {
         }
     }
 
-    /// Save's outcome; when access is off or restricted, with the way to Settings.
     @MainActor static func toast(saved: Bool) -> Toast {
         if saved { return Toast(MessagesWording.saved) }
         let access: SystemAccess = switch PHPhotoLibrary.authorizationStatus(for: .addOnly) {

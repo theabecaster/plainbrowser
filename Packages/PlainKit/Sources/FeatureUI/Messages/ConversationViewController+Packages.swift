@@ -5,17 +5,14 @@ import Observation
 import PerfSignposts
 import UIKit
 
-// Package tracking codes in a conversation: a code's tap tracks it in a new tab, the strip's glyph
-// saves it with a name, and the long-press menu has the same actions and Copy.
 
 extension ConversationViewController {
-    /// Whether `key` is saved, and its name.
     func packageState(_ key: String) -> (saved: Bool, name: String?) {
         guard let packages, packages.savedKeys.contains(key) else { return (false, nil) }
         return (true, packages.package(forKey: key)?.name)
     }
 
-    /// Follows the saved packages: every strip on screen fills or empties with them.
+    /// Every strip on screen follows the saved packages.
     func observePackages() {
         guard let packages, !packagesObserved else { return }
         packagesObserved = true
@@ -39,8 +36,8 @@ extension ConversationViewController {
         }
     }
 
-    /// Opens the package's carrier page in a new tab, as a link opens (never Apple's redirect). A
-    /// carrier with no address that takes the code: its tracking page, the code copied.
+    /// Opens the carrier's page in a new tab. A carrier with no address that takes the code: its
+    /// tracking page, the code copied.
     func trackPackage(_ code: PackageCode, from source: String) {
         Signposts.signposter.emitEvent(Signposts.packageTrack, "\(source, privacy: .public)")
         if let url = code.trackingURL {
@@ -58,7 +55,6 @@ extension ConversationViewController {
         Haptic.success.play(in: view)
     }
 
-    /// The strip's glyph: the naming card on it, or, saved, the package's detail.
     func savePackage(_ code: PackageCode, of message: ChatMessage) {
         if packageState(code.key).saved {
             Signposts.signposter.emitEvent(Signposts.packageDetail, "strip")
@@ -83,8 +79,7 @@ extension ConversationViewController {
         }
     }
 
-    /// The long-press menu's package items: Track Package, Save Package… or Show Package, Copy
-    /// Code. Two or more codes: a menu per code, named for its carrier and code.
+    /// Two or more codes: a menu per code, named for its carrier and code.
     func packageMenuItems(for message: ChatMessage) -> [UIMenuElement] {
         guard let index = indexByMessage[message.id], rows.indices.contains(index) else { return [] }
         let codes = rows[index].packageCodes
@@ -141,8 +136,8 @@ extension ConversationViewController {
         return items
     }
 
-    /// Asks Apple once, off the main thread, about weak codes the rows were measured without
-    /// (`packageAgreementPending`); the history is measured again only when an answer is new.
+    /// Asks Apple once about weak codes the rows were measured without; the history is measured again
+    /// only when an answer is new.
     func askPackageAgreements() {
         guard !packageAgreementsInFlight else { return }
         let asked = PackageAgreements.shared.takeWaiting()

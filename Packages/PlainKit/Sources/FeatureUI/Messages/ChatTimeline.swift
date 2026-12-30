@@ -1,9 +1,8 @@
 import BrowserCore
 import Foundation
 
-/// A conversation's history as the screen lists it: the messages, the lines between them (a day, a
-/// time after a long silence) and what each bubble shows because of its neighbors (name, avatar,
-/// space, delivery state). Pure: no geometry, no UIKit.
+/// A conversation's history as the screen lists it: the messages, the lines between them, and what
+/// each bubble shows because of its neighbors. No geometry, no UIKit.
 nonisolated struct ChatTimeline: Sendable {
     nonisolated struct RowID: Hashable, Sendable {
         enum Part: UInt8, Sendable { case separator, message }
@@ -13,53 +12,46 @@ nonisolated struct ChatTimeline: Sendable {
 
     nonisolated struct Bubble: Hashable, Sendable {
         var message: ChatMessage
-        /// The first of a run by one person: the name shows above it in a group.
+        /// The first of a run by one person.
         var startsRun: Bool
-        /// The last of a run: the avatar sits beside it and a turn's space follows.
         var endsRun: Bool
         var showsName: Bool
         var showsAvatar: Bool
-        /// The line under the bubble: "Delivered", "Read", "Not sent", "Waiting to send".
         var status: Status?
     }
 
     nonisolated enum Status: Hashable, Sendable {
         case delivery(ChatDelivery)
-        /// Not sent: the line carries Retry.
         case failed
         /// Retry was tapped: "Sending…" at once, until the send settles.
         case retrying
         /// Retry was tapped and the send failed again: "Couldn't send · Try Again".
         case failedAgain
-        /// Not sent, in a chat that never takes it (the chat with Plain Team): no Retry, which could only
-        /// fail again; Delete is in its menu.
+        /// Not sent, in a chat that never takes it (Plain Team's): no Retry, which could only fail again.
         case refused
         /// Sent, but not to these people yet: on every such message, not only the last.
         case notDelivered([String])
-        /// Held until the other person accepts the user's request: the clock on every such message, and
-        /// under the last of them "Sends when Ana accepts" (`name` is who).
+        /// Held until the other person accepts the request: the clock on every such message, and the words
+        /// under the last of them (`name` is who).
         case waitingForAccept(name: String?, showsLine: Bool)
-        /// Photos, a video or a file on their way up: the bar, on every such message, in the row "Delivered"
-        /// takes over.
+        /// On their way up: the bar, in the row "Delivered" takes over.
         case uploading
-        /// Waiting for an earlier upload (a chat keeps its order): "Waiting to send", under every photo,
-        /// video or file that waits and the last message.
+        /// Waiting for an earlier upload (a chat keeps its order): under every photo, video or file that
+        /// waits and the last message.
         case waitingTurn
-        /// An upload that ended above a newer message while the person moved the history: the bar's
-        /// row stays, empty, until they let go (`ConversationViewController.mayMove`).
+        /// An upload that ended while the person moved the history: the bar's row stays, empty, until they
+        /// let go (`ConversationViewController.mayMove`).
         case keptRow
-        /// Someone's photos or videos not all here: the bar's row stands from the first frame, with the bar
-        /// while they load (`loads`), and stays, empty, until the chat is next opened.
+        /// Someone's photos or videos not all here: the bar's row stands from the first frame and stays,
+        /// empty, until the chat is next opened.
         case receiving(loads: Bool)
     }
 
     nonisolated enum Row: Hashable, Sendable {
-        /// "Today 9:41 AM", above the first message of a day or after a long silence.
         case separator(RowID, String)
-        /// A line of the conversation itself.
         case notice(RowID, String)
         case bubble(RowID, Bubble)
-        /// Someone's key changed: Accept while it waits, one settled line after.
+        /// Accept while it waits, one settled line after.
         case keyChange(RowID, ChatMessage)
 
         var id: RowID {
@@ -70,13 +62,11 @@ nonisolated struct ChatTimeline: Sendable {
 
         var isBubble: Bool { if case .bubble = self { true } else { false } }
 
-        /// A bubble's message: what its open stack or shown edits are kept by.
         var messageID: UUID? { if case .bubble(_, let bubble) = self { bubble.message.id } else { nil } }
     }
 
     var rows: [Row] = []
 
-    /// What a failed message's menu offers: Retry (when the chat takes it) and Delete.
     enum FailedAction: Equatable, Sendable { case retry, delete }
     static func failedActions(takesRetries: Bool) -> [FailedAction] {
         takesRetries ? [.retry, .delete] : [.delete]
@@ -85,13 +75,12 @@ nonisolated struct ChatTimeline: Sendable {
     /// - Parameter now: for "Today" and "Yesterday".
     /// - Parameter retrying: messages whose Retry was just tapped; `failedAgain`: those whose Retry
     ///   failed again.
-    /// - Parameter acceptName: who a held message waits for (a DM's other person).
-    /// - Parameter uploadAhead: an earlier message than `messages` has is still going up (the tail of a
-    ///   chat measured alone).
+    /// - Parameter acceptName: who a held message waits for.
+    /// - Parameter uploadAhead: an earlier message than `messages` has is still going up (a tail
+    ///   measured alone).
     /// - Parameter keepsRow: messages whose bar's row stays when its upload ends.
     /// - Parameter waited: messages that said "Waiting to send": they say it until they are sent.
-    /// - Parameter takesRetries: false in a chat that refuses every message for good (the chat with
-    ///   Plain Team): a failed message there is `.refused`.
+    /// - Parameter takesRetries: false in a chat that refuses every message for good (Plain Team's).
     init(
         messages: [ChatMessage], isGroup: Bool, now: Date, calendar: Calendar = .current,
         retrying: Set<UUID> = [], failedAgain: Set<UUID> = [], acceptName: String? = nil, takesRetries: Bool = true,
@@ -104,8 +93,7 @@ nonisolated struct ChatTimeline: Sendable {
         // The last message held for an accept says so in words; the ones before it show the clock.
         let lastHeld = messages.lastIndex { $0.isOwn && $0.kind == .message && $0.delivery == .waitingForAccept && $0.notDeliveredTo.isEmpty }
 
-        // `now`'s day boundary and year, and the current message's calendar day and its label, are worked
-        // out once: two comparisons per message instead of two ICU calls.
+        // Worked out once: two comparisons per message instead of two ICU calls.
         let nowStart = calendar.startOfDay(for: now)
         let nowYear = calendar.component(.year, from: now)
         // `MessagesDates` formats in the system time zone, so `dayLabel` holds for a whole calendar day only
@@ -140,7 +128,7 @@ nonisolated struct ChatTimeline: Sendable {
                 ))
             }
 
-            // `next`'s separator is worked out once: `nextSeparated` here is `separated` at `index + 1`.
+            // `nextSeparated` here is `separated` at `index + 1`.
             let next = index + 1 < messages.count ? messages[index + 1] : nil
             let nextSeparated: Bool
             var nextDayStart = dayStart
@@ -226,25 +214,22 @@ nonisolated struct ChatTimeline: Sendable {
         }
     }
 
-    /// The user's own photos, video or file, still on their way.
     static func uploads(_ message: ChatMessage) -> Bool {
         message.isOwn && message.delivery == .sending && (!message.media.isEmpty || message.file != nil)
     }
 
-    /// How far someone's photos and videos have come, all of a message's together: those here, and
-    /// `transfer` of the one on its way.
+    /// All of a message's together: those here, and `transfer` of the one on its way.
     static func received(_ message: ChatMessage, transfer: Double?) -> Double {
         guard !message.media.isEmpty else { return 0 }
         let here = message.media.count { $0.state == .ready }
         return min(1, (Double(here) + (transfer ?? 0)) / Double(message.media.count))
     }
 
-    /// Whether `next` reads as one run with `message`: the same person, both plain messages,
-    /// close in time.
+    /// The same person, both plain messages, close in time.
     static func continues(_ message: ChatMessage?, _ next: ChatMessage?) -> Bool {
         guard let message, let next, message.kind != .notice, next.kind != .notice, message.kind != .keyChange, next.kind != .keyChange
         else { return false }
-        // In Plain Team's chat, Abe's words and automatic answers are two runs, each with its line.
+        // In Plain Team's chat, Abe's words and automatic answers are two runs.
         return message.sender.id == next.sender.id && message.isOwn == next.isOwn && message.team?.byline == next.team?.byline
             && next.date.timeIntervalSince(message.date) < FixedChoices.messagesGroupingSeconds
     }

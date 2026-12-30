@@ -4,15 +4,14 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// A chat video as it plays, on a bare layer: the system's player brings its own Close with its
-/// controls, a second one beside the viewer's. `VideoPlayback` owns the player, its sound and
-/// picture in picture.
+/// A chat video on a bare layer: the system's player brings its own Close, a second one beside the
+/// viewer's.
 @MainActor
 final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
     let surface = VideoSurface()
     let player: AVPlayer
     private(set) var pip: AVPictureInPictureController?
-    /// It started, stopped, moved, or may go to picture in picture now.
+    /// Also when it may go to picture in picture now.
     var changed: (() -> Void)?
     private let length: Double
     private var ticks: Any?
@@ -24,7 +23,6 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
     /// Asked to play: false again when a pause comes before the sound was ready.
     private var wantsToPlay = false
     private var hasStarted = false
-    /// It claimed the sound and has not given it back.
     private var hasSound = false
     private let source = UUID()
 
@@ -155,7 +153,6 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureController(
         _ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void
     ) {
-        // The viewer never left.
         done(true)
     }
 }
@@ -165,8 +162,8 @@ final class VideoSurface: UIView {
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }
 
-/// A video's last frame on its way back into its tile: the surface it played on, never a copy, cut
-/// to the flight's shape. Only the scale moves, so nothing is laid out again on the way.
+/// A video's last frame on its way back into its tile: the surface it played on, never a copy. Only
+/// the scale moves, so nothing is laid out again.
 final class VideoFlight: UIView {
     private let surface: VideoSurface
     private let picture: CGSize
@@ -194,8 +191,8 @@ final class VideoFlight: UIView {
     }
 }
 
-/// The sound of a chat's video: heard whatever the ring switch says, and what else was playing
-/// comes back when it pauses or ends. Listen to Page and dictation use the same session.
+/// Heard whatever the ring switch says; what else was playing comes back when it pauses or ends.
+/// Listen to Page and dictation use the same session.
 nonisolated enum VideoSound {
     private static let queue = DispatchQueue(label: "dev.plain.video-sound", qos: .userInitiated)
 
@@ -222,8 +219,7 @@ nonisolated enum VideoSound {
     }
 }
 
-/// The viewer's row for a playing video: play or pause, the time line over both times, sound,
-/// AirPlay, and picture in picture where the phone allows it.
+/// The viewer's row for a playing video.
 final class VideoRow: UIView {
     var playback: VideoPlayback? {
         didSet {
@@ -231,7 +227,6 @@ final class VideoRow: UIView {
             if playback != nil { update() }
         }
     }
-    /// The person used it: it stays a while longer.
     var used: (() -> Void)?
     private(set) var isDragging = false
 
@@ -259,7 +254,6 @@ final class VideoRow: UIView {
             label.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(for: .monospacedDigitSystemFont(ofSize: 11, weight: .medium))
             label.adjustsFontForContentSizeCategory = true
             label.textColor = Palette.inkSecondary
-            // The time line says the time.
             label.isAccessibilityElement = false
         }
         let times = UIStackView(arrangedSubviews: [elapsed, UIView(), left])
@@ -326,7 +320,6 @@ final class VideoRow: UIView {
         used?()
     }
 
-    /// As the player is now.
     func update() {
         guard let playback else { return }
         let running = playback.isRunning, time = playback.time, length = playback.duration
@@ -356,7 +349,7 @@ final class VideoRow: UIView {
     }
 }
 
-/// The time line: a finger 44 pt round it holds it, and VoiceOver moves it 10 s at a time.
+/// A finger 44 pt round it holds it, and VoiceOver moves it 10 s at a time.
 private final class VideoTimeLine: UISlider {
     var step: ((Double) -> Void)?
 

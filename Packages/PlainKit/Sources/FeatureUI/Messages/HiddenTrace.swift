@@ -3,11 +3,9 @@ import BrowserCore
 import QuartzCore
 import UIKit
 
-/// A frame-by-frame record of a hidden message's cover opening or closing, as drawn (presentation
-/// layers): the scroll offset, where the message and the row under the eye are on screen, and the
-/// cover's frame and opacity. Debug builds only: with `-PlainHiddenTrace` in an isolated test run
-/// the table is the value of a hidden accessibility element (`plainHiddenTrace`) once it ends, for a
-/// UI test to read.
+/// A frame-by-frame record of a hidden message's cover opening or closing, as drawn. Debug builds
+/// only: with `-PlainHiddenTrace` in an isolated test run the table is the value of a hidden
+/// accessibility element (`plainHiddenTrace`) once it ends.
 @MainActor
 final class HiddenTrace: NSObject {
     static let isOn = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainHiddenTrace")
@@ -41,7 +39,7 @@ final class HiddenTrace: NSObject {
         self.target = target
         self.controller = controller
         let collection = controller.collectionView
-        // The row under the middle of the history: what the reader's eye is on.
+        // What the reader's eye is on.
         let middle = CGPoint(x: collection.bounds.midX, y: collection.bounds.midY)
         let path = collection.indexPathForItem(at: middle)
             ?? collection.indexPathsForVisibleItems.sorted().dropFirst(collection.indexPathsForVisibleItems.count / 2).first
@@ -68,7 +66,6 @@ final class HiddenTrace: NSObject {
         if time >= Self.length { finish() }
     }
 
-    /// One line: what shows now.
     private func sample(time: CFTimeInterval, frame: CFTimeInterval) -> String {
         guard let controller else { return "" }
         let collection = controller.collectionView

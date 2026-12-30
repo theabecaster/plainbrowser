@@ -4,8 +4,7 @@ import DesignSystem
 import UIKit
 
 /// The conversation's measures, as plain numbers: the measurer reads them off the main thread, and
-/// `DesignSystem`'s `Spacing` and `Palette` belong to the main actor. Values Plain decides are in
-/// `FixedChoices+MessagesUI.swift`.
+/// `Spacing` and `Palette` belong to the main actor.
 nonisolated enum ChatMetrics {
     static let bubbleRadius = CGFloat(FixedChoices.messagesBubbleRadius)
     static let bubbleInsets = UIEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
@@ -14,7 +13,6 @@ nonisolated enum ChatMetrics {
     /// Between two bubbles of one run, and between two runs.
     static let runSpacing: CGFloat = 2
     static let turnSpacing: CGFloat = 10
-    /// A group's small avatar beside the last bubble of someone's run.
     static let smallAvatar: CGFloat = 28
     static let avatarGap: CGFloat = 6
     /// `Spacing`'s steps.
@@ -56,22 +54,19 @@ nonisolated enum ChatMetrics {
     }
 }
 
-/// The Messages interface's colors and sizes on the main actor.
 enum MessagesDesign {
     static let bubbleRadius = ChatMetrics.bubbleRadius
     static let listAvatar: CGFloat = 48
     static let pinnedAvatar: CGFloat = 64
-    /// The user's own picture in the list's header (the Passport): a symbol's size, inside a 44-point target.
+    /// A symbol's size, inside a 44-point target.
     static let headerAvatar: CGFloat = 30
 
     static let ownBubble = Palette.messageOwnBubble
     static let ownText = Palette.messageOwnText
     static let ownTextSecondary = Palette.messageOwnTextSecondary
-    /// Someone else's bubble: a paper card, a hair lifted from the ground.
     static let theirBubble = Palette.paperCard
     static let theirText = Palette.ink
     static let failed = Palette.messageFailed
-    /// An unread conversation's dot.
     static let unreadDot = Palette.accentOnPaper
 
     static func avatarTint(for id: UUID) -> UIColor {
@@ -79,23 +74,19 @@ enum MessagesDesign {
         return washes[(Int(id.uuid.15) &+ Int(id.uuid.14) &+ Int(id.uuid.7)) % washes.count]
     }
 
-    /// A person's wash from their account id (the Passport's `Friend.id`); nil when it is not a
-    /// UUID, and the avatar keeps the neutral letter fill.
+    /// Nil when the account id is not a UUID: the avatar keeps the neutral fill.
     static func avatarTint(forAccount id: String?) -> UIColor? {
         id.flatMap(UUID.init(uuidString:)).map(avatarTint(for:))
     }
 
-    /// An avatar's initial: New York semibold, as a site with no icon shows its letter.
     static func avatarInitialFont(side: CGFloat) -> UIFont {
         let base = UIFont.systemFont(ofSize: side * avatarInitialScale, weight: .semibold)
         return base.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 0) } ?? base
     }
 
-    /// The initial's size against the avatar's side.
     static let avatarInitialScale: CGFloat = 0.46
 
-    /// A screen's title in its pinned header: New York at the headline size, as every sheet's
-    /// (`sheetTitle`).
+    /// New York at the headline size, as every sheet's title (`sheetTitle`).
     static func titleFont() -> UIFont {
         let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .headline)
         return UIFont(descriptor: descriptor.withDesign(.serif) ?? descriptor, size: 0)

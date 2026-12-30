@@ -4,15 +4,14 @@ import Messages
 import Observation
 import PerfSignposts
 
-/// The Blocked list (docs/messages-moderation.md §4.3). Unblock answers in place: the row leaves at
-/// once and comes back if the server says no.
+/// The Blocked list (docs/messages-moderation.md §4.3). Unblock's row leaves at once and comes back
+/// if the server says no.
 @Observable
 public final class BlockedPeopleModel {
     public enum Phase: Equatable { case loading, loaded, failed }
 
     public private(set) var phase: Phase = .loading
     public private(set) var people: [Friend] = []
-    /// Unblock failed for this person: the row is back and says so.
     public private(set) var failedUnblock: String?
 
     @ObservationIgnored private let engine: any MessagesSafetyEngine
@@ -56,12 +55,10 @@ public final class BlockedPeopleModel {
     }
 }
 
-/// The Passport's privacy rows: Notifications, Read Receipts, Blocked.
 @Observable
 public final class MessagesPrivacyModel {
     public enum Notifications: Equatable {
-        /// iOS has not asked yet: "Not set up", with a button that asks. Plain also asks by itself after
-        /// the first send.
+        /// iOS has not asked yet; Plain also asks by itself after the first send.
         case notAsked
         case on
         /// Allowed, with alerts off.
@@ -72,12 +69,10 @@ public final class MessagesPrivacyModel {
     public private(set) var notifications: Notifications = .notAsked
     public private(set) var readReceipts = true
     public private(set) var isLoaded = false
-    /// Each row's own value has been read: Read Receipts and Notifications never wait for the blocked
-    /// list, a server call.
+    /// Read Receipts and Notifications never wait for the blocked list, a server call.
     public private(set) var readReceiptsLoaded = false
     public private(set) var notificationsLoaded = false
     public private(set) var readReceiptsFailed = false
-    /// A Read Receipts change is on its way: the switch waits for it.
     public private(set) var isSavingReadReceipts = false
     public let blocked: BlockedPeopleModel
     /// A `403 account_banned` on any call: the owner shows the ban notice (moderation §7.4).
@@ -113,7 +108,6 @@ public final class MessagesPrivacyModel {
         notifications = await readNotifications()
     }
 
-    /// Turn On Notifications, while iOS has not asked: its question, then its answer.
     public func turnOnNotifications() async {
         guard notifications == .notAsked else { return }
         await askNotifications()

@@ -1,22 +1,19 @@
 import Foundation
 import MessagesCore
 
-/// Plain Team as the fixtures play it (`MessagesFixtureModel`'s team scenarios): sends are taken
-/// a moment later, and a cloud question gets its answer after a short write. With `asksDevice`,
-/// a question gets the device card instead, and Share or Not Now gets the answer.
+/// Plain Team as the fixtures play it: sends are taken a moment later. With `asksDevice`, a
+/// question gets the device card, and Share or Not Now the answer.
 @MainActor
 final class FixtureTeamTransport: TeamChatTransport {
     private let trusted: Bool
     private let offer: TeamAssistOffer?
     private let asksDevice: Bool
-    /// The trust and the offer as stored before the chat opens; false: not known at open, read a
-    /// moment later (`team-unknown`).
+    /// False: the trust and the offer are not known at open, read a moment later (`team-unknown`).
     private let knownAtOpen: Bool
     /// No network (`team-offline`).
     private let offline: Bool
     private var inFlight: Set<String> = []
-    /// The account's AI choice on the made-up Plain Team: `-PlainFixtureTeamAccountChoice yes|no`
-    /// (Debug) says another device answered; "none" by default.
+    /// `-PlainFixtureTeamAccountChoice yes|no` (Debug) says another device answered; "none" by default.
     private var accountChoice: (text: String, epoch: Int) = {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -67,7 +64,6 @@ final class FixtureTeamTransport: TeamChatTransport {
             inFlight.remove(id)
         }
         let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-        // The account's AI choice: an ask hears it, and a choice is kept.
         if object?["t"] as? String == "team_consent", let state = object?["state"] as? String {
             if state == "ask" {
                 let choice = accountChoice

@@ -8,8 +8,7 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// Two windows (iPad) over one tab store, and profiles: what one window changes, the other
-/// follows (W14 of the 2026-12-20 bug audit).
+/// Two windows (iPad) over one tab store.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct CrossWindowTabsTests {
     init() { MainHeartbeat.start() }
 
@@ -27,8 +26,8 @@ import UIKit
         return (database, engines)
     }
 
-    /// Waits for `engine`'s lists to report a change after which `condition` holds (an archive
-    /// count lands off the main thread, then reports); the suite's time limit bounds it.
+    /// An archive count lands off the main thread, then reports; the suite's time limit bounds the
+    /// wait.
     private func wait(_ engine: EngineTabs, until condition: @escaping () -> Bool) async {
         var waiter: CheckedContinuation<Void, Never>?
         engine.onChange = {
@@ -42,8 +41,7 @@ import UIKit
         }
     }
 
-    /// W14b: a list that holds only its untouched fallback has no tab of the user's: it is no
-    /// other profile's tab for Tabs to open on.
+    /// A list that holds only its untouched fallback has no tab of the user's.
     @Test func anotherProfilesLoneFallbackIsNoTab() async throws {
         let (_, engines) = try await makeWindows(1)
         let engine = engines[0]
@@ -61,8 +59,8 @@ import UIKit
         #expect(engine.entry(mine.id) != nil)
     }
 
-    /// W14c: Reopen in window B brings a tab back to window A, still open, and the store shows
-    /// it there: window A is asked to show it through its own path, so its screen follows.
+    /// The tab is still open in window A, which is asked to show it through its own path, so its
+    /// screen follows.
     @Test func aReopenThatShowsATabInAnotherWindowAsksThatWindow() async throws {
         let (_, engines) = try await makeWindows(2)
         let (a, b) = (engines[0], engines[1])
@@ -89,8 +87,8 @@ import UIKit
         #expect(askedB.isEmpty)
     }
 
-    /// W14d: both windows' archive lists were read before either restored the tab. Window B's
-    /// restore makes no second engine tab: the tab stays window A's, and A is asked to show it.
+    /// Both windows' archive lists were read before either restored the tab. Window B's restore
+    /// makes no second engine tab.
     @Test func aTabRestoredInOneWindowIsNotRestoredAgainInAnother() async throws {
         let (_, engines) = try await makeWindows(2)
         let (a, b) = (engines[0], engines[1])
@@ -117,7 +115,6 @@ import UIKit
         #expect(asked == [tab.id])
     }
 
-    /// A row deleted in window A and then tapped in window B's stale list brings nothing back.
     @Test func aTabDeletedInOneWindowIsNotRestoredInAnother() async throws {
         let (_, engines) = try await makeWindows(2)
         let (a, b) = (engines[0], engines[1])
@@ -131,8 +128,6 @@ import UIKit
         #expect(b.existingTab(archived.id) == nil)
     }
 
-    /// Codex's finding on fix-tabs-windows: an Archived Tabs list open in window B follows the
-    /// archive when window A restores from it, so it never keeps a row that left it.
     @Test func anOpenArchiveListFollowsAnotherWindowsRestore() async throws {
         let (database, engines) = try await makeWindows(2)
         let (a, b) = (engines[0], engines[1])
@@ -157,8 +152,7 @@ import UIKit
         #expect(model.isEmpty)
     }
 
-    /// A prune in window A (each return, each move to the background) reaches window B's open
-    /// archive lists, with automatic archiving off too.
+    /// Each return and each move to the background prunes, with automatic archiving off too.
     @Test func aPruneInOneWindowReachesAnotherWindowsArchiveLists() async throws {
         let (_, engines) = try await makeWindows(2)
         let (a, b) = (engines[0], engines[1])
@@ -170,7 +164,6 @@ import UIKit
         #expect(changes == 2)
     }
 
-    /// W14e: window A empties the archive; window B stops offering Archived Tabs.
     @Test func anArchiveEmptiedInOneWindowIsNotOfferedInAnother() async throws {
         let (database, engines) = try await makeWindows(2)
         let (a, b) = (engines[0], engines[1])

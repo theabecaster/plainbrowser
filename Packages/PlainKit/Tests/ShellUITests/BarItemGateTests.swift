@@ -6,8 +6,7 @@ import WebKit
 import Testing
 import UIKit
 
-/// The bars' items change only off a press and off an open menu (b86 and b88 full sets, iPhone
-/// Duo: the tabs menu's lift dissolved when the bar's items were set again under the finger).
+/// Bar items set again under the finger dissolve the tabs menu's lift.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct BarItemGateTests {
     @Test func offAPressAChangeRunsAtOnce() {
         let gate = Self.gate()
@@ -33,7 +32,7 @@ import UIKit
         #expect(!gate.isHeld)
     }
 
-    /// A change and its undo while held leave nothing to set (a stale value never lands).
+    /// A stale value never lands.
     @Test func aChangeAndItsUndoWhileHeldSetNothing() async {
         let gate = Self.gate()
         var enabled = true
@@ -44,13 +43,11 @@ import UIKit
         gate.touchEnded()
         await nextTurn()
         #expect(enabled && writes == 0)
-        // Off the hold, an unchanged value is never set either.
         gate.update(.enabled(.back), current: { enabled }, to: true) { enabled = $0; writes += 1 }
         #expect(writes == 0)
     }
 
-    /// A write that sets off an update while the held changes are applied: the newer change runs
-    /// after, never under an older one.
+    /// The newer change runs after, never under an older one.
     @Test func aChangeSetOffByARelease() async {
         let gate = Self.gate()
         var value = "a"
@@ -65,7 +62,6 @@ import UIKit
         #expect(!gate.isHeld)
     }
 
-    /// A new touch before the scheduled release keeps the hold.
     @Test func aNewTouchBeforeTheReleaseKeepsTheHold() async {
         let gate = Self.gate()
         var runs = 0
@@ -82,10 +78,8 @@ import UIKit
         #expect(runs == 1 && released == 1)
     }
 
-    /// A gate whose safety limit never comes during a test: with the whole run's main actor busy
-    /// (a 110 s suite beside it in the b98 gate), more than the real 8 s passed between a touch
-    /// and its check, and the limit let go early (aSecondFingerKeepsTheHoldUntilTheLastLifts,
-    /// FLAKY 2026-12-17). The limit's own test sets its own.
+    /// The safety limit never comes during a test: on a busy main actor more than the real 8 s can
+    /// pass between a touch and its check. The limit's own test sets its own.
     private static func gate() -> BarItemGate {
         let gate = BarItemGate()
         gate.holdLimitSeconds = 3600
@@ -97,10 +91,9 @@ import UIKit
         await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
     }
 
-    /// A press the system cancels is how a context menu's lift starts, and the menu shows as
-    /// visible only once lifted: the hold stays for the lift's grace before the first look, so the
-    /// bar is never rebuilt under a lifting menu (b100, Duo's vertical bar; investigate-flakes).
-    /// The test ends the grace itself (`liftGraceForTests`): no clock to race on a busy runner.
+    /// The menu shows as visible only once lifted, so the hold stays for the lift's grace before
+    /// the first look. The test ends the grace itself (`liftGraceForTests`): no clock to race on a
+    /// busy runner.
     @Test func aCancelledPressKeepsTheHoldThroughTheMenusLift() async {
         let gate = Self.gate()
         var graceEnds: [@Sendable () -> Void] = []
@@ -120,9 +113,8 @@ import UIKit
         #expect(looks == 1)
     }
 
-    /// The lifted menu then shows: the hold lasts until it closes. The menu reports itself visible
-    /// only once its lift has ended, after the press's cancel and the next main-queue turns: a
-    /// look on the next turn (no grace) would find none and rebuild the bar under it.
+    /// The menu reports itself visible only once its lift has ended: a look on the next turn would
+    /// find none and rebuild the bar under it.
     @Test func aMenuThatLiftedAfterACancelKeepsTheHold() async {
         let gate = Self.gate()
         gate.menuCheckInterval = 0.01
@@ -137,7 +129,6 @@ import UIKit
         gate.touchEnded(cancelled: true)
         await nextTurn()
         #expect(runs == 0 && gate.isHeld, "held while the menu lifts")
-        // The lift ends within the grace: from now on the menu shows.
         lifted = true
         graceEnds.first?()
         #expect(runs == 0 && gate.isHeld, "the lifted menu keeps the hold")
@@ -148,7 +139,7 @@ import UIKit
         #expect(runs == 1 && !gate.isHeld)
     }
 
-    /// A finger lifted (not cancelled) still lets go on the next turn: no grace for a tap.
+    /// No grace for a tap.
     @Test func aLiftedPressReleasesWithoutTheGrace() async {
         let gate = Self.gate()
         gate.menuLiftGraceSeconds = 3600
@@ -181,7 +172,6 @@ import UIKit
         var lookedAgain: CheckedContinuation<Void, Never>?
         gate.menuIsVisible = {
             looks += 1
-            // The lift's look and two timer looks: the menu was seen open more than once.
             if looks == 3 { lookedAgain?.resume(); lookedAgain = nil }
             return menuShows
         }
@@ -217,9 +207,8 @@ import UIKit
         #expect(runs == 2)
     }
 
-    /// The cost a touch adds: at its start one walk up the touched view's ancestors (its moves
-    /// cost nothing: the watcher has no `touchesMoved`). Measured on a 30-deep chain, deeper than
-    /// the bar's real one (about 15).
+    /// One walk up the touched view's ancestors; its moves cost nothing. A 30-deep chain is deeper
+    /// than the bar's real one (about 15).
     @Test func aTouchsStartCostsMicroseconds() {
         var leaf = UIView()
         let root = leaf
@@ -235,8 +224,7 @@ import UIKit
         _ = root
     }
 
-    /// A touch whose end the gate never hears of holds at most `barChangeHoldLimit`, then the bar
-    /// is as it would have been anyway.
+    /// The hold lasts at most `barChangeHoldLimit`.
     @Test func aMissedEndLetsGoAtTheLimit() async {
         let gate = Self.gate()
         gate.holdLimitSeconds = 0.05

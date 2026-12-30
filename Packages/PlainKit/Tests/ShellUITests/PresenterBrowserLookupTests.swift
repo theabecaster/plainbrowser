@@ -3,9 +3,8 @@
 import Testing
 import UIKit
 
-/// The Passport's ticket lookup (`AppMessages.browser(for:)`): the browser whose window hosts the
-/// presenter wins over any other, then the presenter's own chain. Plain view controllers stand in
-/// for browsers.
+/// The browser whose window hosts the presenter wins over any other, then the presenter's own chain
+/// (`AppMessages.browser(for:)`). Plain view controllers stand in for browsers.
 @MainActor @Suite struct PresenterBrowserLookupTests {
     final class Browser: UIViewController {}
 
@@ -17,7 +16,7 @@ import UIKit
         let front = Browser(), back = Browser()
         let frontWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
         let backWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
-        // The presenter is not under the browser: only the shared window ties them.
+        // Only the shared window ties them.
         let container = UIViewController()
         backWindow.rootViewController = container
         for child in [back, UIViewController()] {
@@ -32,8 +31,7 @@ import UIKit
         defer { frontWindow.isHidden = true; backWindow.isHidden = true }
         // The front window's browser is listed first; the presenter's window still decides.
         #expect(PresenterBrowserLookup.browser(for: presenter, among: [front, back]) === back)
-        // Without a browser in its window: one in the same window scene, if the windows have one
-        // (the test host gives them its scene), else nothing (no browser up the chain).
+        // One in the same window scene, if the windows have one, else nothing.
         let sameScene = backWindow.windowScene != nil && backWindow.windowScene === frontWindow.windowScene
         #expect(PresenterBrowserLookup.browser(for: presenter, among: [front]) === (sameScene ? front : nil))
     }

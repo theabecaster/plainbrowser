@@ -6,14 +6,10 @@ import Storage
 import Testing
 @testable import WebEngine
 
-/// A tab asked to load is not empty while the load waits to reach its web view: a launch's or a
-/// return's first loads wait for the saved session cookies (`WebViewPool.holdForCookies`, up to
-/// `EngineChoices.sessionCookiesWait`, seconds on a loaded Mac). Read as empty, it was taken for
-/// an untouched tab: the debug seed dropped the first page's tab ("Close 1 Other Tab" with three
-/// pages), New Private Tab or Reopen dropped the fallback with the address just typed in it, a
-/// late launch made it the fallback that the next link reused, and a split's empty half with a
-/// page on its way went when another tab was chosen. The tests hold the loads as the cookie
-/// check does (`Slot.waitsForCookies`).
+/// A launch's or a return's first loads wait for the saved session cookies
+/// (`WebViewPool.holdForCookies`), seconds on a loaded Mac. A tab read as empty meanwhile would be
+/// dropped or reused as an untouched one. The tests hold the loads as the cookie check does
+/// (`Slot.waitsForCookies`).
 @MainActor @Suite(.timeLimit(.minutes(1))) struct AskedTabTests {
     private let page = URL(string: "https://example.invalid/asked")!
 
@@ -28,7 +24,6 @@ import Testing
         return engine
     }
 
-    /// The tab's web view, holding its loads as the session cookie check does.
     private func hold(_ tab: Tab, in engine: EngineTabs) throws -> WebViewPool.Slot {
         engine.pool.perform(in: tab) { _ in }
         let slot = try #require(engine.pool.slot(for: tab))
@@ -36,7 +31,7 @@ import Testing
         return slot
     }
 
-    /// The check settled: the held loads go out, as `holdForCookies` lets them.
+    /// As `holdForCookies` lets them.
     private func release(_ slot: WebViewPool.Slot) {
         slot.waitsForCookies = false
         slot.runPendingAfterRestore()
@@ -50,12 +45,12 @@ import Testing
         #expect(tab.url == nil, "the load waits")
         #expect(!engine.isEmpty(tab.id))
         release(slot)
-        // WebKit publishes a load's address as it starts (`WKWebView.url`, in `load`).
+        // WebKit publishes a load's address as it starts.
         #expect(tab.url == page)
         #expect(!engine.isEmpty(tab.id))
     }
 
-    /// A link from another app (the load that offers its redirects to apps) is asked for too.
+    /// The load that offers its redirects to apps.
     @Test func aLinkFromOutsideIsNotEmptyWhileItWaits() async throws {
         let engine = try await makeEngine()
         let tab = engine.newTab()
@@ -67,8 +62,7 @@ import Testing
     }
 
     /// New Private Tab, Reopen Closed Tab, an arriving link and the launch's fallback marking all
-    /// ask whether the tab on screen is still the untouched fallback; the seed's cleanup asks
-    /// whether it is empty.
+    /// ask this; the seed's cleanup asks whether the tab is empty.
     @Test func theFallbackAskedToLoadIsNoLongerUntouched() async throws {
         let engine = try await makeEngine()
         let fallback = engine.newFallbackTab(isPrivate: false)
@@ -117,8 +111,8 @@ import Testing
         release(slot)
     }
 
-    /// A warm web view's empty page publishes an address of its own while the asked load waits:
-    /// the load still goes out (it is known by its token, not by the address the tab shows).
+    /// The warm page publishes an address of its own: the waiting load is known by its token, not
+    /// by the address the tab shows.
     @Test func theAskedLoadGoesOutWhateverAddressTheTabShowedMeanwhile() async throws {
         let engine = try await makeEngine()
         let tab = engine.newTab()
@@ -130,7 +124,6 @@ import Testing
         #expect(engine.pool.existingWebView(for: tab)?.url == page)
     }
 
-    /// Over that address, a second load asked for replaces the waiting one, and Stop drops it.
     @Test func aLoadAskedOverAWaitingOneReplacesItAndStopDropsIt() async throws {
         let engine = try await makeEngine()
         let tab = engine.newTab()
@@ -143,8 +136,7 @@ import Testing
         #expect(engine.pool.existingWebView(for: tab)?.url == nil, "neither load went out after Stop")
     }
 
-    /// Two pages and the tab between them, as the user's split: `a` on screen with an empty half,
-    /// `b` elsewhere.
+    /// `a` on screen with an empty half, `b` elsewhere.
     private func splitWithEmptyHalf(in engine: EngineTabs) throws -> (Tab, Tab, Tab) {
         let store = engine.store
         let a = engine.newTab(url: URL(string: "https://example.invalid/a")!)

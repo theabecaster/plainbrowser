@@ -5,9 +5,7 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// The search sheet's morph draws the pill's glass at its real size between the open field and the
-/// resting pill: nothing is scaled, so its text is never stretched (owner, 2026-12-07) and its ends
-/// are round at every step (owner, 2026-12-23: "then it settles and boom it gets rounded").
+/// Nothing is scaled, so the text is never stretched and the ends are round at every step.
 @MainActor
 struct AddressPillMorphTests {
     private func pill(width: CGFloat) -> (AddressPill, UIWindow) {
@@ -35,7 +33,6 @@ struct AddressPillMorphTests {
         #expect(drawn.minX >= glass.minX - 0.5 && drawn.maxX <= glass.maxX + 0.5, "the host stays inside the scaled pill")
         let handle = pill.grabber.convert(pill.grabber.bounds, to: window)
         #expect(abs(handle.midX - glass.midX) < 0.5, "the handle stays in the middle")
-        // Where it will rest: centered, or pushed toward the leading end by Reload.
         #expect(drawn.midX <= glass.midX + 0.5, "the host sits where it rests")
     }
 
@@ -48,8 +45,8 @@ struct AddressPillMorphTests {
         #expect(pill.textField.transform == .identity)
     }
 
-    /// A new tab's first load makes Stop as the field closes. It slid over the site's name from the
-    /// corner: made inside an animation, it had no place yet.
+    /// A new tab's first load makes Stop as the field closes. Made inside an animation with no
+    /// place yet, it would slide over the site's name from the corner.
     @Test func stopHasItsPlaceFromTheStartAndWaitsForTheClose() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 200))
         window.isHidden = false
@@ -75,8 +72,8 @@ struct AddressPillMorphTests {
         #expect(stop.alpha == 1 && stop.isUserInteractionEnabled)
     }
 
-    /// Reload leaves at once as the field opens, and its room let the phone's leaving "⚠ host"
-    /// become "Not Secure — host" for a few pictures.
+    /// Reload leaves at once as the field opens; its room must not let the leaving "⚠ host" become
+    /// "Not Secure — host" for a few frames.
     @Test func theLeavingNameKeepsItsRestingForm() throws {
         let (pill, _) = pill(width: 226)
         pill.display(url: URL(string: "http://example-site.com/"), notSecure: true)
@@ -84,7 +81,6 @@ struct AddressPillMorphTests {
         pill.layoutIfNeeded()
         let resting = try #require(pill.hostLabelView.attributedText?.string)
         #expect(!resting.contains("Not Secure"), "the phone's bar has room for the symbol only")
-        // As the shell does it: the open field's rules hide Reload first.
         pill.willOpen()
         pill.setReload(.hidden)
         pill.setEditing(true)
@@ -99,8 +95,8 @@ struct AddressPillMorphTests {
         #expect(pill.hostLabelView.attributedText?.string.contains("Not Secure") == true, "at rest a wide pill has room for the words")
     }
 
-    /// A pill on its way from the open field (560 pt) to its rest (224 pt). `during` runs about half-way,
-    /// on a pill in a window, so UIKit's animation is a real one.
+    /// From the open field (560 pt) to its rest (224 pt). `during` runs about half-way, on a pill
+    /// in a window, so UIKit's animation is a real one.
     private func closing(
         _ url: String? = nil, isPrivate: Bool = false, to rest: CGSize = rest, during: (AddressPill) async throws -> Void
     ) async throws {
@@ -123,7 +119,7 @@ struct AddressPillMorphTests {
         try await during(pill)
     }
 
-    /// Until the closing glass is seen at `width` or less (or its animation is over).
+    /// Or until its animation is over.
     private func narrows(_ pill: AddressPill, to width: CGFloat) async {
         let limit = ContinuousClock.now + .seconds(30)
         while (pill.glassView.layer.presentation()?.bounds.width ?? 560) > width, pill.playsMorph, ContinuousClock.now < limit {
@@ -131,19 +127,19 @@ struct AddressPillMorphTests {
         }
     }
 
-    /// From and to: nil, the placeholder.
+    /// Nil: the placeholder.
     private nonisolated static let changes: [(from: String?, to: String?, isPrivate: Bool)] = [
         (nil, "https://longwalk.example/", false), ("https://longwalk.example/", nil, false),
         (nil, "https://longwalk.example/", true), ("https://longwalk.example/", nil, true),
         ("https://longwalk.example/", "https://notes.longwalk.example/", false),
     ]
     private static let rest = CGSize(width: 0.4, height: 1)
-    /// Slow: half-way after about a second and on its way for three more, so a busy Mac does not miss it.
+    /// Slow: on its way for about four seconds, so a busy Mac does not miss it.
     private static let spring = UISpringTimingParameters(mass: 1, stiffness: 4, damping: 4, initialVelocity: .zero)
 
     private func onGlass(_ pill: AddressPill) -> [UIView] { (pill.glassView as? UIVisualEffectView)?.contentView.subviews ?? [] }
 
-    /// Every view on the glass and in it, by where its layers draw it in the pill.
+    /// By where its layers draw it in the pill.
     private func places(_ pill: AddressPill) -> [(name: String, frame: CGRect)] {
         func all(_ view: UIView) -> [UIView] { view is UITextField ? [view] : [view] + view.subviews.flatMap(all) }
         return onGlass(pill).flatMap(all).map {
@@ -151,9 +147,7 @@ struct AddressPillMorphTests {
         }
     }
 
-    /// The words change while the closing field is on its way, and the bar then moves (the side pane
-    /// opens), so the close is played again from there. The site's name stood 95 pt right of its place
-    /// and 12 pt low, for good (the unfolded Duo, 2026-12-28).
+    /// The bar then moves (the side pane opens), so the close is played again from there.
     @Test(arguments: changes)
     func wordsThatChangeDuringTheCloseStandInTheirPlace(from: String?, to: String?, isPrivate: Bool) async throws {
         func end(_ pill: AddressPill) -> [(name: String, frame: CGRect)] {
@@ -193,8 +187,8 @@ struct AddressPillMorphTests {
         }
     }
 
-    /// A close stopped on its way goes on from where it is seen: neither the glass nor what stands on it
-    /// jumps, also with a name that came on the way, and at the second stop as at the first.
+    /// Neither the glass nor what stands on it jumps, also with a name that came on the way, and at
+    /// the second stop as at the first.
     @Test(arguments: [false, true], [1, 0.75])
     func aCloseTurnedAroundGoesOnFromWhereItIs(renamed: Bool, height: CGFloat) async throws {
         let rest = CGSize(width: 0.4, height: height)
@@ -206,7 +200,7 @@ struct AddressPillMorphTests {
             let label = pill.hostLabelView, glass = pill.glassView
             let reload = try #require(onGlass(pill).first { $0.accessibilityIdentifier == "pill.reload" })
             for stop in 1...2 {
-                // Drawn on its way: until then what is seen of it is not known.
+                // Until it is drawn on its way, what is seen of it is not known.
                 CATransaction.flush()
                 await narrows(pill, to: (glass.layer.presentation()?.bounds.width ?? 560) - 4)
                 try #require(pill.playsMorph)
@@ -228,7 +222,6 @@ struct AddressPillMorphTests {
         }
     }
 
-    /// A close taken back before it began: the glass is as wide as the open field already.
     @Test func aCloseTakenBackAtOnceLeavesTheHostInTheMiddle() throws {
         let (pill, window) = pill(width: 560)
         window.isHidden = false
@@ -245,7 +238,7 @@ struct AddressPillMorphTests {
         }
     }
 
-    /// Reload goes with the name beside it, and takes no tap on its way out.
+    /// It takes no tap on its way out.
     @Test func reloadLeavesWithTheName() throws {
         func find(_ view: UIView) -> UIView? {
             view.accessibilityIdentifier == "pill.reload" ? view : view.subviews.lazy.compactMap(find).first
@@ -267,12 +260,12 @@ struct AddressPillMorphTests {
         #expect(reload.alpha == 1 && reload.isUserInteractionEnabled)
     }
 
-    /// The last step of a close and the pill at rest are the same drawing, in every layer of the
-    /// glass, the border and the ground: whatever differs there is seen as a jump.
+    /// In every layer of the glass, the border and the ground: whatever differs there is seen as a
+    /// jump.
     @Test func theLastStepIsThePillAtRest() {
         func looks(_ pill: AddressPill, in window: UIWindow) -> [String] {
             func all(_ layer: CALayer) -> [CALayer] {
-                // Not what the glass keeps inside its shape layers: it is as large as it ever was, unseen.
+                // The glass's shape layers keep the largest size they ever had, unseen.
                 "\(type(of: layer))".contains("SDFLayer") ? [layer] : [layer] + (layer.sublayers ?? []).flatMap(all)
             }
             func r(_ value: CGFloat) -> Double { (Double(value) * 10).rounded() / 10 + 0 }
@@ -280,7 +273,6 @@ struct AddressPillMorphTests {
                 let frame = layer.convert(box, to: window.layer)
                 return "\(type(of: layer)) \(r(frame.minX)) \(r(frame.minY)) \(r(frame.width)) \(r(frame.height))"
             }
-            // The field keeps the open one's width and is out of sight.
             let glass = all(pill.glassView.layer).filter { layer in
                 !sequence(first: layer, next: \.superlayer).contains { $0 === pill.textField.layer }
             }

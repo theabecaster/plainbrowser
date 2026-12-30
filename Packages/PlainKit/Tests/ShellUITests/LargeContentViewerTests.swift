@@ -5,14 +5,12 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// The large content viewer on the chrome's glyphs (docs/decisions.md, "Large Content Viewer"):
-/// every glyph that keeps its size at the accessibility text sizes says it shows in the viewer,
-/// with its name and symbol, under a view that has the viewer's interaction. The viewer itself and
-/// the menus beside it are the UI test's (`LargeContentViewerTests` in PlainUITests).
+/// Every glyph that keeps its size at the accessibility text sizes (docs/decisions.md, "Large
+/// Content Viewer"). The viewer itself and the menus beside it are the UI test's
+/// (`LargeContentViewerTests` in PlainUITests).
 @MainActor
 struct LargeContentViewerTests {
-    /// The control shows in the viewer, named `title`, with a symbol, and the interaction that
-    /// finds it is on it or on one of its ancestors.
+    /// The interaction that finds the control is on it or on one of its ancestors.
     private func expectViewer(_ view: UIView?, _ title: String, sourceLocation: SourceLocation = #_sourceLocation) {
         guard let view else {
             Issue.record("no control for \(title)", sourceLocation: sourceLocation)
@@ -46,8 +44,8 @@ struct LargeContentViewerTests {
         }
     }
 
-    /// A button with a hold menu has no viewer interaction on it or above it, so the menu opens at
-    /// an ordinary hold; without the menu it has its own viewer again (`BarButton.menu`).
+    /// The menu then opens at an ordinary hold; without the menu the button has its own viewer
+    /// again (`BarButton.menu`).
     @Test func aBarButtonWithAMenuHasNoViewer() {
         let bar = ButtonBar(frame: CGRect(x: 0, y: 0, width: 300, height: 50))
         let back = bar.button(.back)

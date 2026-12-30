@@ -4,9 +4,8 @@ import Foundation
 import Testing
 @testable import ShellUI
 
-/// Plain Team's row in the Messages list (lead, 2026-12-16): only once its trust is known, and
-/// only with its first message (or questions asked here after a delete); empty only after Start
-/// Fresh (team-report, 2026-12-29).
+/// Only once its trust is known, and only with its first message (or questions asked here after a
+/// delete); empty only after Start Fresh.
 @MainActor
 struct PlainTeamRowTests {
     @Test func theRowComesWithItsFirstMessageOnceTrustIsKnown() {
@@ -20,8 +19,7 @@ struct PlainTeamRowTests {
         #expect(!MessagesServiceModel.showsPlainTeamRow(hasMessage: false, trust: false, askedHere: false, keptEmpty: true), "untrusted, nothing to show")
     }
 
-    /// New Message offers Plain Team only while it can be reached: the anchor set, its key the
-    /// shipped one, and not blocked (lead, 2026-12-16).
+    /// The anchor is set, its key is the shipped one, and it is not blocked.
     @Test func newMessageOffersPlainTeamOnlyWhileItCanBeReached() {
         let anchor = FixedChoices.PlainTeamAnchor(accountID: "04690d1f-e400-47e4-a59d-0fbe29efcd14", accountKey: "k")
         let person = MessagesServiceModel.plainTeamPerson(anchor: anchor, trust: true, blocked: [])
@@ -34,12 +32,10 @@ struct PlainTeamRowTests {
     }
 }
 
-/// Off the main actor: it reads and decodes the bundled help, as the app does off it.
+/// It reads and decodes the bundled help, as the app does off the main actor.
 struct PlainTeamWelcomeTests {
-    /// Plain Team's welcome in the app's language (owner, 2026-12-16): a Spanish app shows the
-    /// help's Spanish welcome, in the list's row and in the chat (both read `shownWelcome`); an
-    /// English app shows the welcome as it came; nothing changes for an untrusted sender, another
-    /// message, or a language the help lacks.
+    /// The list's row and the chat both read `shownWelcome`. Nothing changes for an untrusted
+    /// sender, another message, or a language the help lacks.
     @Test func theWelcomeShowsInTheAppsLanguage() throws {
         let welcomes = MessagesServiceModel.welcomeLines()
         let spanish = try #require(welcomes["es"], "the help has the Spanish welcome")

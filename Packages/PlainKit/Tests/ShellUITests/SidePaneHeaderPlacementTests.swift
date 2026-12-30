@@ -3,10 +3,8 @@ import CoreGraphics
 @testable import ShellUI
 import Testing
 
-/// The side pane's header against the top bar's row and the status items (owner, 2026-12-09, the
-/// Duo's inner screen in landscape: "the side pane top bar wastes too much space; it should be on
-/// the same line as the address bar on top"). The device's numbers: the status items' region
-/// x 807–951 (landscape) or 525–669 (portrait), y 0–82, as Device Hub's simulator reports it.
+/// The Duo's inner screen: the status items' region is x 807–951 (landscape) or 525–669 (portrait),
+/// y 0–82, as the simulator reports it.
 @MainActor
 struct SidePaneHeaderPlacementTests {
     static func bar(width: CGFloat) throws -> TopChromeGeometry {
@@ -48,8 +46,8 @@ struct SidePaneHeaderPlacementTests {
     }
 
     @Test func narrowAndUprightKeepTheWholeHeaderUnderTheItems() throws {
-        // Landscape Narrow (30%, 285 pt) and upright (250 pt): no room for the whole header
-        // beside the items, so all of it goes under them, one row, as before.
+        // Landscape Narrow (30%, 285 pt) and upright (250 pt): no room for the whole header beside
+        // the items, so all of it goes under them, in one row.
         for (width, paneWidth) in [(CGFloat(951), CGFloat(285.5)), (669, 250)] {
             let bar = try Self.bar(width: width)
             let corner = try #require(bar.corner)
@@ -72,8 +70,8 @@ struct SidePaneHeaderPlacementTests {
     }
 
     @Test func aMovingDividerHoldsTheHeaderUnderTheItemsUntilTheRest() throws {
-        // Widening past the line while the divider moves keeps the header under the items; the
-        // rest brings it up. Narrowing takes it down as soon as it no longer fits.
+        // The header stays under the items while the divider moves; the rest brings it up.
+        // Narrowing takes it down as soon as it no longer fits.
         let bar = try Self.bar(width: 951)
         let half = CGRect(x: 475.5, y: 0, width: 475.5, height: 669)
         #expect(Self.place(bar, column: half, holdsBelow: true).arrangement == .underStatusItems)
@@ -106,8 +104,8 @@ struct SidePaneHeaderPlacementTests {
     }
 
     @Test func itemsAtTheColumnsLeadingEndDropTheHeaderUnderThem() throws {
-        // Right-to-left with the items over the column's leading end (the seam side): nothing
-        // on the line would read as the pane's, so the header goes under them.
+        // Right-to-left with the items over the column's leading end: nothing on the line would
+        // read as the pane's, so the header goes under them.
         let bar = try Self.bar(width: 951)
         let column = CGRect(x: 600, y: 0, width: 351, height: 669)
         #expect(Self.place(bar, column: column, rightToLeft: true).arrangement == .underStatusItems)

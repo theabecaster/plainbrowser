@@ -3,16 +3,15 @@
 import Testing
 import UIKit
 
-/// The window's side request (`SidePaneUIState`): the one state "Messages is open" is read from
-/// (docs/state-rules.md, principle 9). It changes in one step and says so once, in the same turn,
-/// so what is drawn from it never sees half a change and never misses one.
+/// `SidePaneUIState` is the one state "Messages is open" is read from (docs/state-rules.md,
+/// principle 9). It changes in one step and says so once, in the same turn.
 @MainActor
 struct SideRequestTests {
     @Test func aChangeIsToldOnceWithBothValuesIn() {
         let state = SidePaneUIState()
         var seen: [(Bool, SidePaneSection)] = []
         state.onChange = { seen.append((state.isRequested, state.section)) }
-        // Open on Messages from closed on Reader: never "open on Reader" on the way.
+        // Never "open on Reader" on the way.
         state.set(requested: true, section: .messages, cause: .user)
         #expect(seen.count == 1)
         #expect(seen.first?.0 == true)
@@ -32,8 +31,7 @@ struct SideRequestTests {
     }
 
     @Test func everyRunOfTogglesEndsOnTheLastOne() {
-        // What the bar's button does: read the state, ask for the other. However many times and
-        // however fast, the state after the run is the last intent, and each change was told.
+        // As the bar's button does: read the state, ask for the other.
         for count in 1...9 {
             let state = SidePaneUIState()
             var told = 0

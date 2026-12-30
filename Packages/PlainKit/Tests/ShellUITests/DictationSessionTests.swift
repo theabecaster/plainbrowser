@@ -3,14 +3,12 @@ import AVFAudio
 @testable import ShellUI
 import Testing
 
-/// Dictation puts the audio session back as it found it: left on record, every later intro of the
-/// launch was silent (`SoundtrackPlayer.takeSession`). The session is the process's own, so one at
-/// a time; no microphone is opened.
+/// Left on record, every later intro of the launch is silent (`SoundtrackPlayer.takeSession`). The
+/// session is the process's own, so one test at a time; no microphone is opened.
 @Suite("Dictation's audio session", .serialized)
 struct DictationSessionTests {
     private let session = AVAudioSession.sharedInstance()
 
-    /// How the intro's music leaves the session, and how iOS gives it to an app.
     @Test func theSessionIsAsItWasBefore() throws {
         for (category, options) in [
             (AVAudioSession.Category.playback, AVAudioSession.CategoryOptions.mixWithOthers), (.soloAmbient, []), (.ambient, []),
@@ -27,7 +25,7 @@ struct DictationSessionTests {
         }
     }
 
-    /// A video or Listen to Page that took the session meanwhile keeps it.
+    /// The video or Listen to Page took the session meanwhile.
     @Test func aSessionSomethingElseTookIsLeftAlone() throws {
         try session.setCategory(.playback, mode: .default, options: .mixWithOthers)
         let loan = try FieldDictation.SessionLoan(taking: session)

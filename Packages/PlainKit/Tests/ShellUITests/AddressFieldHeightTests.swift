@@ -8,9 +8,8 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// The address field has one height in every pill, 44 pt, and its text and caret stand in the middle of
-/// the glass (docs/decisions.md, "The address field keeps one height"), also when the Duo unfolds with it
-/// open (owner's screen, 2026-12-27). `AddressFieldFoldTests` shows the same on a real fold.
+/// docs/decisions.md, "The address field keeps one height". `AddressFieldFoldTests` shows the same
+/// on a real fold.
 @MainActor
 @Suite(.serialized)
 struct AddressFieldHeightTests {
@@ -50,7 +49,7 @@ struct AddressFieldHeightTests {
         try #require(find("FieldEditor", in: pill.textField) as? UIScrollView, "the open field has its editor")
     }
 
-    /// The caret and the text's line as drawn, scroll offset and all, against the glass.
+    /// As drawn, scroll offset and all, against the glass.
     private static func expectCentred(_ pill: AddressPill, _ when: Comment) async throws {
         let editor = try editor(pill)
         let glass = pill.glassView.convert(pill.glassView.bounds, to: nil)
@@ -73,9 +72,9 @@ struct AddressFieldHeightTests {
         }
     }
 
-    /// The unfold as the field meets it: in one layout pass the pill gets shorter (48 to 44 pt) and comes to
-    /// lie in the top safe area. UIKit then scrolled the text of a field that got shorter with it 11 pt
-    /// down for good. In two passes, or without the safe area, it never did.
+    /// In one layout pass the pill gets shorter (48 to 44 pt) and comes to lie in the top safe
+    /// area: UIKit can then scroll the field's text 11 pt down for good. In two passes, or without
+    /// the safe area, it doesn't.
     @Test(arguments: ["", "dnj", "https://example.com/a-long-address/that-does-not-fit/in-the-field/of-the-closed-duo"])
     func theTextStaysInTheMiddleThroughAnUnfold(text: String) async throws {
         let (pill, window) = Self.makePill(height: 48)
@@ -119,7 +118,7 @@ struct AddressFieldHeightTests {
         try await Self.expectCentred(pill, "opened again")
     }
 
-    /// The 48 pt pill is taller than its field: a touch at its very edge is still the field's.
+    /// The 48 pt pill is taller than its field.
     @Test(arguments: [CGFloat(36), 44, 48])
     func theWholeGlassTakesTheFieldsTouches(height: CGFloat) {
         // The skinny bar: a 44 pt pill whose glass is 36.
@@ -159,7 +158,6 @@ struct AddressFieldHeightTests {
         browser.view.layoutIfNeeded()
     }
 
-    /// Search opens on `first`, then the window becomes the others with the field open.
     @Test(arguments: [
         [Screen.outer, .inner, .innerWide, .inner, .outer, .innerWide], [.inner, .outer, .inner], [.phone], [.pad, .inner],
     ])

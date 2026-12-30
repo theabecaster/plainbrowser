@@ -5,8 +5,8 @@ import SafariServices
 import Testing
 import UIKit
 
-/// The page's share item: every activity still gets the plain URL (Copy, Messages, Plain's Print and
-/// Save as PDF), and the sheet's header and a mail's subject get the title when there is one.
+/// Every activity still gets the plain URL (Copy, Messages, Plain's Print and Save as PDF); the
+/// sheet's header and a mail's subject get the title when there is one.
 @MainActor
 struct PageShareItemTests {
     let url = URL(string: "https://example.com/a")!
@@ -36,9 +36,7 @@ struct PageShareItemTests {
     }
 }
 
-/// Add to Home Screen (docs/decisions.md, "Add to Home Screen"): offered for a web page in a
-/// regular tab, named for the page, and never for a private tab or an address that is not a web
-/// page.
+/// docs/decisions.md, "Add to Home Screen".
 @MainActor
 struct HomeScreenItemTests {
     @Test func aWebPageIsOfferedUnderItsTitle() throws {

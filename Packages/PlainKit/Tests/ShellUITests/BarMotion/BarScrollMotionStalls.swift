@@ -1,12 +1,8 @@
 /// Frames the bar motion test recorded on an iPhone 17 simulator, as its "bar frames" attachments
-/// write them, with the probe's set-events (`sets`: every place the bar set for the glass since
-/// the last sample). Commit cd8e0a52e, 2026-12-11. Run fixmotion9 try 1 (a loaded test Mac):
-/// "turn mid-collapse", whose frame 16 comes 27 ms after a 57 ms stall and draws the second of
-/// three places the bar set in between, a place no sample showed as a model. Run fixmotion8 try 2
-/// (this Mac): "turn mid-collapse" with eight missed ticks, each frame drawn on a sampled model.
-/// `BarMotionCheckTests.theCheckReadsRecordedStalls` feeds them to the check itself (`BarMotionCheck`).
+/// write them. The first is "turn mid-collapse" where a frame after a 57 ms stall draws a place no
+/// sample showed as a model; the second is the same gesture with eight missed ticks, each frame
+/// drawn on a sampled model.
 enum BarScrollMotionStalls {
-    /// How many frames of these draw a place set between two samples that no sample showed.
     static let unsampledDrawn = 1
 
     static let runs: [(name: String, gestures: [(name: String, frames: String)])] = [

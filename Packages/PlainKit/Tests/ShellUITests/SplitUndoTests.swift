@@ -2,8 +2,7 @@ import Foundation
 @testable import ShellUI
 import Testing
 
-/// Undo Split and Undo Separate register their redo, and each redo its undo again
-/// (`SplitUndo`), under the change's own name.
+/// `SplitUndo`, under the change's own name.
 @MainActor
 struct SplitUndoTests {
     final class Splits {

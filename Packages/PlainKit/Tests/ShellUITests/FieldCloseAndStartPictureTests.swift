@@ -6,15 +6,13 @@ import Foundation
 import Testing
 import UIKit
 
-/// What the main thread does as an address is submitted, and an empty tab's card picture drawn off it.
-///
-/// Inside `PaneGateTests`, so they run one at a time: beside them, `SearchSheetRenderedMotionTests` got too
-/// few frames to measure its motion.
+/// Inside `PaneGateTests`, so they run one at a time: beside them `SearchSheetRenderedMotionTests`
+/// gets too few frames to measure its motion.
 extension PaneGateTests {
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct FieldCloseAndStartPictureTests {
     typealias Walk = PrivateFlowWalkTests
 
-    /// The keyboard works a new text over while it holds the field: the page's address comes after it.
+    /// The page's address comes after it.
     @Test func theKeyboardLetsGoBeforeTheFieldGetsThePagesAddress() async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
         defer { Walk.tearDown(browser, in: window) }
@@ -43,7 +41,6 @@ extension PaneGateTests {
         browser.endAddressEditing()
         browser.sheetUI.driver.complete()
         let id = try #require(browser.currentTab?.id)
-        // Before the paper's tile is made, a picture is flat, and another one than the finished.
         await Self.paperIsMade(in: browser, private: isPrivate)
         await Self.drawingEnds(in: browser)
         browser.tabsUI.startPictures = [:]
@@ -62,8 +59,8 @@ extension PaneGateTests {
         #expect(Self.pixels(aside) == Self.pixels(here))
     }
 
-    /// Private's paper is flat until its tile is made: a picture drawn before that is never the one
-    /// that stays, whether it is drawn on the spot or aside.
+    /// Private's paper is flat until its tile is made, whether the picture is drawn on the spot or
+    /// aside.
     @Test(arguments: [false, true])
     func aPictureOnUnfinishedPaperIsNotKept(aside: Bool) async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
@@ -89,7 +86,6 @@ extension PaneGateTests {
             browser.tabsUI.startPictures = [:]
             browser.prewarmStartPictures()
             #expect(!browser.tabsUI.startPictureWork.isEmpty)
-            // The tile comes while the picture is on its way.
             tileIsBack()
         }
         await Self.paperIsMade(in: browser, private: true)
@@ -107,8 +103,7 @@ extension PaneGateTests {
         #expect(Self.pixels(flat) != Self.pixels(fresh), "the flat one looks the same: this proves nothing")
     }
 
-    /// A card waits for the picture on its way, and one whose look changed meanwhile gets none: the
-    /// gallery would keep it under the old look.
+    /// The gallery would keep a changed card's picture under the old look.
     @Test(arguments: [false, true])
     func aCardWaitsForItsOwnLookOnly(changes: Bool) async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
@@ -133,7 +128,6 @@ extension PaneGateTests {
         #expect((picture == nil) == changes)
     }
 
-    /// The launch's keyboard comes first, then the card's picture.
     @Test func theCardWaitsForTheLaunchsKeyboard() async throws {
         let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
         defer { Walk.tearDown(browser, in: window) }
@@ -151,7 +145,7 @@ extension PaneGateTests {
         #expect(!browser.tabsUI.startPictureWork.isEmpty, "it is up")
     }
 
-    /// The tile of the paper the start screen stands on is there (it is made off the main thread).
+    /// The tile is made off the main thread.
     private static func paperIsMade(in browser: BrowserViewController, private isPrivate: Bool) async {
         let traits = isPrivate ? browser.view.traitCollection.modifyingTraits { $0.userInterfaceStyle = .dark } : browser.view.traitCollection
         let deadline = ContinuousClock.now + .seconds(30)
@@ -163,7 +157,7 @@ extension PaneGateTests {
         if Paper.awaitsTile(for: traits, private: isPrivate) { Issue.record("waited 30 s for the paper's tile") }
     }
 
-    /// No start picture is on its way, one drawn again included.
+    /// One drawn again included.
     private static func drawingEnds(in browser: BrowserViewController) async {
         while let work = browser.tabsUI.startPictureWork.values.first { await work.value }
     }

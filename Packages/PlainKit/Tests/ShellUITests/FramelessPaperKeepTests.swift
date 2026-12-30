@@ -6,7 +6,7 @@ import BrowserCore
 import Testing
 import UIKit
 
-/// The paper of frameless is there before the push: when it is made, renewed and given back.
+/// The paper is there before the push.
 @MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2))) struct FramelessPaperKeepTests {
     typealias Walk = PrivateFlowWalkTests
 
@@ -63,8 +63,8 @@ import UIKit
         #expect(fold.isReady, "made again on the return")
     }
 
-    /// The paper is made as the finger pushes and takes longer than the push: the bars leave alone, and the
-    /// paper joins them from past the window's edges, where nothing shows, so nothing jumps.
+    /// The paper takes longer than the push: the bars leave alone, and it joins them from past the
+    /// window's edges, where nothing shows.
     @Test func aPushThatBeatsThePaperGetsItOnItsWay() async throws {
         _ = await FrameFoldKit.load(FrameFoldLook(sheet: .day, isFlat: false))
         FrameFoldKit.debugCold.withLock { $0.takes = 0.2 }
@@ -87,7 +87,6 @@ import UIKit
         await Self.settle(browser)
         try #require(!ui.isOn)
 
-        // Turned back meanwhile: it goes back from where it is.
         fold.discard()
         try await Self.push(browser)
         await Self.until(5) { fold.hasJoined && (fold.currentMove?.value(at: CACurrentMediaTime()) ?? 0) > 0.1 }
@@ -136,7 +135,7 @@ import UIKit
         try #require(browser.framelessUI.isOn)
     }
 
-    /// No spring gets a display frame in this window: each is ended by hand.
+    /// No spring gets a display frame in this window.
     private static func settle(_ browser: BrowserViewController) async {
         let ui = browser.framelessUI
         await until(5) {
@@ -147,7 +146,6 @@ import UIKit
         #expect(!ui.showsMotion, "at rest")
     }
 
-    /// A bounded poll.
     private static func until(_ seconds: Double, _ condition: () -> Bool) async {
         let limit = ContinuousClock.now + .seconds(seconds)
         while !condition(), ContinuousClock.now < limit {

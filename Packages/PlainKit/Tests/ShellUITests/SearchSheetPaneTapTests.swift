@@ -4,12 +4,11 @@ import Storage
 import Testing
 import UIKit
 
-/// Tapping the visible side pane while the search sheet is open passes through the sheet's
-/// background to the pane: non-text touches close the sheet at once on touch-down so pane controls
-/// checking `isEditingAddress` can act, while touches on an editable text input wait for lift and
-/// record `.messages` after editing ended only when that input holds first responder. The mid-open
-/// case is covered by `PlainUITests/SidePaneSheetTapTests/testATapOnThePaneWhileTheSheetOpensClosesItAndActs`
-/// through `-PlainSheetPaneTapAfter`, because the package test host gives the spring no display ticks.
+/// Non-text touches close the sheet at once on touch-down, so pane controls checking
+/// `isEditingAddress` can act; touches on an editable text input wait for the lift and record
+/// `.messages` only when that input holds first responder. The mid-open case is in
+/// `PlainUITests/SidePaneSheetTapTests/testATapOnThePaneWhileTheSheetOpensClosesItAndActs` through
+/// `-PlainSheetPaneTapAfter`, because the package test host gives the spring no display ticks.
 @MainActor
 struct SearchSheetPaneTapTests {
     // MARK: Pass-through decision
@@ -45,12 +44,10 @@ struct SearchSheetPaneTapTests {
         sheet.setProgress(1)
         sheet.layoutIfNeeded()
 
-        // Background over the side pane lets the touch reach the pane underneath.
         #expect(sheet.hitTest(CGPoint(x: 860, y: 400), with: nil) == nil)
-        // Background outside the side pane stays with the sheet as an outside tap.
         #expect(sheet.hitTest(CGPoint(x: 30, y: 400), with: nil) === sheet)
         #expect(sheet.hitTest(CGPoint(x: 670, y: 400), with: nil) === sheet)
-        // The card itself never passes touches through, even if `passesTouch` would allow the point.
+        // Even if `passesTouch` would allow the point.
         #expect(!sheet.card.frame.isEmpty)
         let cardCenter = CGPoint(x: sheet.card.frame.midX, y: sheet.card.frame.midY)
         #expect(sheet.hitTest(cardCenter, with: nil) != nil)
@@ -70,9 +67,7 @@ struct SearchSheetPaneTapTests {
         #expect(watcher.gestureRecognizer(watcher, shouldRecognizeSimultaneouslyWith: other))
     }
 
-    /// A touch on a control waits for its lift to close the search (the control then acts on
-    /// the same lift, where the finger left it); a touch on anything else closes it at once.
-    /// After every block already on the main queue (the lift's close among them).
+    /// After every block already on the main queue, the lift's close among them.
     private static func nextMainTurn() async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { done.resume() } }
     }
@@ -96,7 +91,7 @@ struct SearchSheetPaneTapTests {
         disabled.isEnabled = false
         #expect(!SidePaneTouchWatcher.isControl(disabled), "a disabled control acts on nothing")
 
-        // The lift closes the search on the next turn of the main loop, after the control acts.
+        // On the next turn of the main loop, after the control acts.
         watcher.debugLiftControl()
         #expect(lifts == 0, "nothing closes before the control's own action")
         await Self.nextMainTurn()
@@ -166,7 +161,7 @@ struct SearchSheetPaneTapTests {
             #expect(watcher.trackedTextInput == nil)
         }
 
-        // A pure text-input batch keeps tracking; a later mixed batch closes at once.
+        // A text-input batch keeps tracking; a later mixed batch closes at once.
         let watcher = SidePaneTouchWatcher(target: nil, action: nil)
         watcher.shouldTrack = { true }
         var textBegins: [UIView] = []
@@ -212,8 +207,6 @@ struct SearchSheetPaneTapTests {
         let browser = try Self.makeBrowser()
         #expect(browser.isEditingAddress)
 
-        // Touch-down on a pane control closes the sheet immediately so controls checking
-        // `isEditingAddress` can act in the same tap.
         browser.paneTouchDidBegin(on: UIButton())
 
         #expect(!browser.isEditingAddress)
@@ -238,7 +231,7 @@ struct SearchSheetPaneTapTests {
         #expect(browser.sheetUI.paneTouchPending)
         #expect(browser.sheetUI.pendingPaneTextInput === input)
 
-        // Still editing at lift (the input did not take first responder): close with `.messages`.
+        // The input did not take first responder.
         browser.paneTouchedWhileSearching()
         browser.textFieldDidEndEditing(browser.pill.textField)
 
@@ -247,7 +240,6 @@ struct SearchSheetPaneTapTests {
         #expect(browser.sheetUI.pendingPaneTextInput == nil)
         #if DEBUG
         #expect(browser.sheetUI.debugLastDismissal == .messages)
-        // Pending state is consumed, so a repeat callback records nothing.
         browser.sheetUI.debugLastDismissal = nil
         browser.paneTouchedWhileSearching()
         #expect(browser.sheetUI.debugLastDismissal == nil)
@@ -266,8 +258,7 @@ struct SearchSheetPaneTapTests {
         #expect(browser.sheetUI.paneTouchPending)
         #expect(browser.sheetUI.pendingPaneTextInput === input)
 
-        // Pane's text input takes first responder before lift: editing ends first, then lift
-        // proves the remembered input holds focus and records `.messages` once.
+        // Editing ends first, then the lift proves the remembered input holds focus.
         input.fakeFirstResponder = true
         browser.textFieldDidEndEditing(browser.pill.textField)
         #expect(!browser.isEditingAddress)
@@ -282,7 +273,6 @@ struct SearchSheetPaneTapTests {
         #expect(browser.sheetUI.pendingPaneTextInput == nil)
         #if DEBUG
         #expect(browser.sheetUI.debugLastDismissal == .messages)
-        // Pending state is consumed, so a repeat callback records nothing.
         browser.sheetUI.debugLastDismissal = nil
         browser.paneTouchedWhileSearching()
         #expect(browser.sheetUI.debugLastDismissal == nil)
@@ -298,9 +288,7 @@ struct SearchSheetPaneTapTests {
         #expect(browser.sheetUI.paneTouchPending)
         #expect(browser.sheetUI.pendingPaneTextInput === input)
 
-        // Editing ended some other way (e.g. hardware-keyboard submit) while the finger was held
-        // on the pane's field: the input is not first responder at lift, so `.messages` is not
-        // recorded.
+        // As by a hardware keyboard's submit, while the finger is held on the pane's field.
         browser.textFieldDidEndEditing(browser.pill.textField)
         #expect(!browser.isEditingAddress)
         #expect(!input.isFirstResponder)
@@ -324,7 +312,6 @@ struct SearchSheetPaneTapTests {
         #expect(!browser.sheetUI.paneTouchPending)
         #expect(browser.sheetUI.pendingPaneTextInput == nil)
 
-        // A later lift from that pane touch cannot overwrite the explicit dismissal reason.
         input.fakeFirstResponder = true
         browser.paneTouchedWhileSearching()
         #if DEBUG

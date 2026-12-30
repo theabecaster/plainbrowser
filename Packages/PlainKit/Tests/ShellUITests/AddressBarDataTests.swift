@@ -10,7 +10,6 @@ struct AddressBarDataTests {
         let data = LiveAddressBarData()
         #expect(data.searchEngine == FixedChoices.defaultSearchEngine)
         #expect(await data.favorites().isEmpty)
-        // Recording before attach is a no-op, not a crash.
         data.pageVisited(url: URL(string: "https://example.com")!, title: "Example")
     }
 
@@ -52,7 +51,7 @@ struct AddressBarDataTests {
         await data.flush()
 
         var updates: [[AddressBarSuggestion]] = []
-        // Words, not an address: "swift.o" would be held back from the engine (SuggestionPolicy).
+        // Words, not an address: "swift.o" would be held back from the engine (`SuggestionPolicy`).
         await data.suggestions(for: "swift docs") { updates.append($0) }
 
         #expect(updates.count == 2)
@@ -75,8 +74,8 @@ struct AddressBarDataTests {
     }
 
     @Test func theFirstListForAKeystrokeAlreadyHasTheCachedEngineRows() async throws {
-        // The answer comes in time by design: a hold of a minute, not 120 ms, so a loaded Mac's
-        // slow delivery of the fake's answer is not read as a late one (it flaked: [] between).
+        // A hold of a minute, so a loaded Mac's slow delivery of the fake's answer is not read as a
+        // late one.
         let data = LiveAddressBarData(
             makeClient: { SuggestionClient(http: ByQueryEngine(answers: Self.answers)) }, holdWindow: .seconds(60)
         )
@@ -85,14 +84,13 @@ struct AddressBarDataTests {
 
         var updates: [[AddressBarSuggestion]] = []
         await data.suggestions(for: "kotli") { updates.append($0) }
-        // Local pages and the cached "kotl" answer arrive together, never pages alone first; the
-        // row the cache has no match for holds its place until the answer comes.
+        // The row the cache has no match for holds its place until the answer comes.
         #expect(updates.map(Self.searches) == [["kotlin docs", "kotl app"], ["kotlin docs", "kotlin coroutines"]])
     }
 
     @Test func engineRowsStayInPlaceUntilTheNextAnswer() async throws {
-        // The answer comes in time by design: a hold of a minute, not 120 ms, so a loaded Mac's
-        // slow delivery of the fake's answer is not read as a late one (it flaked: [] between).
+        // A hold of a minute, so a loaded Mac's slow delivery of the fake's answer is not read as a
+        // late one.
         let data = LiveAddressBarData(
             makeClient: { SuggestionClient(http: ByQueryEngine(answers: Self.answers)) }, holdWindow: .seconds(60)
         )
@@ -100,7 +98,7 @@ struct AddressBarDataTests {
         await data.suggestions(for: "swift") { _ in }
 
         var updates: [[AddressBarSuggestion]] = []
-        // Nothing cached fits "swiftx": the "swift" rows hold until its answer replaces them.
+        // The "swift" rows hold until the answer replaces them.
         await data.suggestions(for: "swiftx") { updates.append($0) }
         #expect(updates.map(Self.searches) == [["swift docs", "swift ownership"], ["swiftx one", "swiftx two"]])
     }
@@ -123,7 +121,7 @@ struct AddressBarDataTests {
         await data.suggestions(for: "swift") { _ in }
 
         var updates: [[AddressBarSuggestion]] = []
-        // Not typing on from "swift" (the field was cleared and new text typed): nothing held.
+        // The field was cleared and new text typed: nothing held.
         await data.suggestions(for: "kotlin") { updates.append($0) }
         #expect(updates.map(Self.searches) == [[], ["kotlin docs", "kotlin coroutines"]])
     }
@@ -134,7 +132,7 @@ struct AddressBarDataTests {
         await data.suggestions(for: "swift") { _ in }
 
         var updates: [[AddressBarSuggestion]] = []
-        // "swift", cleared (the field asks for nothing), then "s": more than one keystroke on.
+        // More than one keystroke on from "swift".
         await data.suggestions(for: "s") { updates.append($0) }
         #expect(updates.first.map(Self.searches) == [])
     }
@@ -145,7 +143,7 @@ struct AddressBarDataTests {
         await data.suggestions(for: "swift") { _ in }
 
         var updates: [[AddressBarSuggestion]] = []
-        // An address is never sent to the engine, so no answer is coming: nothing to hold for.
+        // An address is never sent to the engine, so no answer is coming.
         await data.suggestions(for: "swift.org") { updates.append($0) }
         #expect(updates.map(Self.searches) == [[]])
     }
@@ -199,7 +197,6 @@ struct AddressBarDataTests {
         await data.attach(personal) { $0 == workID ? work : nil }
         let home = URL(string: "https://home.example/")!, office = URL(string: "https://office.example/")!
         data.pageVisited(url: home, title: "Home", kind: .link, profile: Profile.defaultID)
-        // A Work tab's visit goes to Work, whichever profile the window shows.
         data.pageVisited(url: office, title: "Office", kind: .link, profile: workID)
         data.profile = workID
         #expect(await data.setFavorite(true, url: office, title: "Office"))
@@ -264,7 +261,6 @@ struct AddressBarDataTests {
         }
         #expect(pages.first == typed)
 
-        // Picking the other page for an input makes it first for that input.
         data.suggestionPicked(input: "example page", url: linked)
         await data.flush()
         await data.suggestions(for: "example page") { updates in
@@ -294,7 +290,6 @@ struct AddressBarDataTests {
     }
 }
 
-/// An engine endpoint that answers every request with `body`, without the network.
 private struct FakeEngine: HTTPLoading {
     let body: String
 
@@ -304,8 +299,7 @@ private struct FakeEngine: HTTPLoading {
     }
 }
 
-/// An engine endpoint that answers each query from `answers` (an empty list otherwise), after
-/// `delays[query]` when given, without the network.
+/// Answers each query from `answers` (an empty list otherwise), after `delays[query]` when given.
 private struct ByQueryEngine: HTTPLoading {
     let answers: [String: [String]]
     var delays: [String: Duration] = [:]

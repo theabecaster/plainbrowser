@@ -4,9 +4,8 @@ import FeatureUI
 import Testing
 import UIKit
 
-/// A Plain Team card's mark on Settings or the Passport plays only while the sheet that Open put
-/// up is the screen on top: never under an alert or another sheet, whether it came before the
-/// mark's first look or during its scroll, and never on a sheet on its way out.
+/// A Plain Team card's mark on Settings or the Passport plays only while the sheet that Open put up
+/// is on top: never under an alert or another sheet, and never on a sheet on its way out.
 @MainActor
 struct HelpPlaceSheetMarkTests {
     private typealias Screen = BrowserViewController.PresentedScreen
@@ -18,12 +17,12 @@ struct HelpPlaceSheetMarkTests {
     }
 
     @Test func somethingOverTheSheetStopsIt() {
-        // At the first look as at any later one: the check has no memory of what was on top.
+        // The check has no memory of what was on top.
         #expect(!BrowserViewController.isOnTopAndStaying(ObjectIdentifier(sheet), chain: [screen(sheet), screen(alert)]))
     }
 
     @Test func aCoveringScreenIsNeverTakenForTheSheet() {
-        // The alert alone on top (the sheet not up yet): the alert is not the destination.
+        // The sheet is not up yet: the alert is not the destination.
         #expect(!BrowserViewController.isOnTopAndStaying(ObjectIdentifier(sheet), chain: [screen(alert)]))
     }
 
@@ -37,8 +36,7 @@ struct HelpPlaceSheetMarkTests {
         #expect(!BrowserViewController.isOnTopAndStaying(ObjectIdentifier(sheet), chain: []))
     }
 
-    /// A window that goes mid-Open takes its Open with it: the mark is cancelled (it never plays
-    /// later), as its interval ends, with the state.
+    /// The mark is cancelled and never plays later.
     @Test func aWindowGoneMidOpenEndsItsMark() {
         let request = PlaceMarkRequest(target: "settings.searchEngine")
         var state: HelpPlacesUIState? = HelpPlacesUIState()

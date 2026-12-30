@@ -8,14 +8,13 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// The clock's color after unlocking private tabs: from the moment the locked screen starts to leave,
-/// it is the color of the screen under it, never the locked screen's own.
+/// From the moment the locked screen starts to leave, it is the color of the screen under it.
 @MainActor @Suite(.serialized, .ownMessages, .ownMotion, .timeLimit(.minutes(2)))
 struct PrivateClockTests {
     private typealias Walk = PrivateFlowWalkTests
 
-    /// A page leaves the color to the system (dark on a light page, light on a dark one). The locked
-    /// screen's own is light, also when it comes back.
+    /// The system picks dark on a light page, light on a dark one. The locked screen's own is
+    /// light.
     @Test(arguments: [UIUserInterfaceStyle.light, .dark])
     func aPageTakesItsClockBack(style: UIUserInterfaceStyle) async throws {
         let (browser, window) = try await Self.makeHost(style)
@@ -27,13 +26,13 @@ struct PrivateClockTests {
             #expect(locked.preferredStatusBarStyle == .lightContent, "locked, round \(round)")
             await Self.unlock(browser)
             #expect(browser.privateLockUI.shield == nil)
-            // The page is what shows: its address never loads here.
+            // The page's address never loads here.
             browser.tabsUI.prefersLightStatusBar = false
             #expect(locked.preferredStatusBarStyle == .default, "unlocked, round \(round)")
         }
     }
 
-    /// The empty private screen is drawn dark in either mode: the clock stays light all the way.
+    /// It is drawn dark in either mode.
     @Test(arguments: [UIUserInterfaceStyle.light, .dark])
     func theEmptyPrivateScreenKeepsItLight(style: UIUserInterfaceStyle) async throws {
         let (browser, window) = try await Self.makeHost(style)
@@ -48,8 +47,8 @@ struct PrivateClockTests {
         #expect(locked.preferredStatusBarStyle == .lightContent)
     }
 
-    /// Messages filling the window stands on its own paper: the clock is the system's from the moment its
-    /// edge reaches the clock, and light on the empty private screen again once it has left.
+    /// The clock is the system's from the moment Messages' edge reaches it, and light again once
+    /// Messages has left.
     @Test(arguments: [false, true])
     func messagesOverTheEmptyPrivateScreenHasItsOwnClock(reduceMotion: Bool) async throws {
         let (model, service) = (MessagesEntry.debugModelOverride, MessagesEntry.service)
@@ -63,7 +62,7 @@ struct PrivateClockTests {
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: true)
         await Walk.rest(browser)
-        // The clock turns with the change of mode, not with the tap.
+        // Not with the tap.
         while browser.isChangingMode || browser.modeFillUI.ink != nil { await Task.yield() }
         #expect(browser.preferredStatusBarStyle == .lightContent)
         Motion.debugReducesMotion = reduceMotion
@@ -85,8 +84,7 @@ struct PrivateClockTests {
         #expect(browser.preferredStatusBarStyle == .lightContent)
     }
 
-    /// Reduce Motion: the locked screen is gone at once, and its clear window lets touches through
-    /// until the system has seen the page.
+    /// The locked screen's clear window lets touches through until the system has seen the page.
     @Test func withReduceMotionTheClearWindowStaysAMoment() async throws {
         let (browser, window) = try await Self.makeHost(.light)
         defer { Walk.tearDown(browser, in: window) }
@@ -101,7 +99,7 @@ struct PrivateClockTests {
         while !over.isHidden { await Task.yield() }
     }
 
-    /// The slide is put at its end: a test's window without a screen gives it no frames. A fade ends by itself.
+    /// The slide is put at its end: a test's window without a screen gives it no frames.
     private static func messagesRests(in browser: BrowserViewController) async {
         if browser.messagesUI.surfaceDriver.isRunning { return browser.messagesUI.surfaceDriver.complete() }
         await withCheckedContinuation { continuation in
@@ -122,7 +120,8 @@ struct PrivateClockTests {
         browser.session.tabs.newTab(url: URL(string: "https://example.invalid/1")!, isPrivate: true)
     }
 
-    /// Private is shown, left (that locks it) and shown again: the locked screen's controller.
+    /// Private is shown, left (which locks it) and shown again. Returns the locked screen's
+    /// controller.
     private static func lock(
         _ browser: BrowserViewController, from regular: Tab, to tab: Tab
     ) async throws -> PrivateShieldController {

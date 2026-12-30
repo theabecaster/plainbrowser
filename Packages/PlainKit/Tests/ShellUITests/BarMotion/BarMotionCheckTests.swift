@@ -2,11 +2,8 @@ import CoreGraphics
 import Foundation
 import Testing
 
-/// The bar motion test's frame rules (`BarMotionCheck`) on stalls a loaded test Mac recorded
-/// (`BarScrollMotionStalls`): places the bar set between two samples (the probe's set-events),
-/// drawn in a late sample or the frame after it, passed because the probe saw them set, and by
-/// nothing else (the check's two mutations still fail on these frames). The frames are read as the
-/// live test attaches them. Logic only: macOS, no simulator.
+/// On stalls a loaded test Mac recorded (`BarScrollMotionStalls`), read as the live test attaches
+/// them. Logic only: macOS, no simulator.
 struct BarMotionCheckTests {
     @Test func theCheckReadsRecordedStalls() {
         var unsampled = 0
@@ -19,8 +16,8 @@ struct BarMotionCheckTests {
                 let judged = check.judge(frames)
                 #expect(judged.steps.isEmpty, "\(run.name) \(gesture.name): \(judged.steps.prefix(8).joined(separator: "; "))")
                 unsampled += judged.unsampled
-                // The same frames with the set-events dropped: every frame drawn on an unsampled
-                // set fails, so the sets, and nothing else, pass them.
+                // Without the set-events those frames must fail, so the sets, and nothing else,
+                // pass them.
                 let bare = frames.map { frame -> BarMotionCheck.Sample in
                     var frame = frame
                     frame.sets = []
@@ -33,8 +30,7 @@ struct BarMotionCheckTests {
         #expect(unsampled >= BarScrollMotionStalls.unsampledDrawn, "the recorded set places drawn between two samples: \(unsampled)")
     }
 
-    /// A frame as the live probe notes it (two decimals for a rect, four for the progress),
-    /// written and read back, is the same frame: the replay judges what the live test judged.
+    /// Two decimals for a rect, four for the progress: the replay judges what the live test judged.
     @Test func aLiveFrameReadsBackAsWritten() throws {
         let live = BarMotionCheck.Sample(
             time: 1234.5678, offset: 812.33, tracking: true, progress: 0.4567,
@@ -58,11 +54,10 @@ struct BarMotionCheckTests {
 
     // MARK: - The allowances' edges: frames a buggy bar would draw, each failed
 
-    /// One tick, in samples of the probe's 60 Hz.
+    /// In samples of the probe's 60 Hz.
     private static let tick = 1.0 / 60
 
-    /// A frame at `ticks` ticks, its progress, the glass's x drawn and set (100 × 20 pt), and the
-    /// x of every place the bar set since the last frame (`sets`; by default its model alone).
+    /// The glass is 100 × 20 pt; `sets` is its model alone by default.
     private static func frame(_ ticks: Double, _ progress: Double, drawn: CGFloat, model: CGFloat, sets: [CGFloat]? = nil) -> BarMotionCheck.Sample {
         func glass(_ x: CGFloat) -> CGRect { CGRect(x: x, y: 0, width: 100, height: 20) }
         return BarMotionCheck.Sample(time: ticks * tick, offset: 0, tracking: false, progress: progress,
@@ -72,8 +67,7 @@ struct BarMotionCheckTests {
                                      hostText: "", wideHostText: "", morphing: false, sets: (sets ?? [model]).map(glass))
     }
 
-    /// A frame at `ticks` ticks with full glass rects (for one-step reveal checks, where the
-    /// glass's y position and morphing state matter).
+    /// With full glass rects, for the one-step reveal checks.
     private static func revealFrame(_ ticks: Double, _ progress: Double, drawn: CGRect, model: CGRect,
                                     morphing: Bool = false, animations: Int = 0, sets: [CGRect]? = nil) -> BarMotionCheck.Sample {
         BarMotionCheck.Sample(time: ticks * tick, offset: 0, tracking: false, progress: progress,
@@ -87,10 +81,9 @@ struct BarMotionCheckTests {
         BarMotionCheck().judge(frames)
     }
 
-    /// The bar moving 22 pt a frame (0.1 of progress), drawn on its model, with a missed tick
-    /// (three ticks) before each frame in `late` holding the frame before's model until the frame
-    /// after catches up: the catch-up a stall makes, the step over the stall's span. `jump`: the
-    /// model of the frame after the first late one set that much further (a bar that skips).
+    /// 22 pt a frame (0.1 of progress), with a missed tick (three ticks) before each frame in
+    /// `late` that the next frame catches up. `jump`: the model of the frame after the first late
+    /// one set that much further.
     private static func catchUps(late: [Int], count: Int = 20, jump: CGFloat = 0) -> [BarMotionCheck.Sample] {
         var frames: [BarMotionCheck.Sample] = []
         var ticks = 0.0, extra: CGFloat = 0
@@ -105,30 +98,25 @@ struct BarMotionCheckTests {
         return frames
     }
 
-    /// One catch-up after a stall passes, by the step allowance over the stall's span.
     @Test func aCatchUpAfterAStallPasses() {
         let result = Self.judged(Self.catchUps(late: [3]))
         #expect(result.steps.isEmpty, "\(result.steps)")
         #expect(result.lateSteps == 1)
     }
 
-    /// A catch-up further than the bar's travel over the stall's span fails: the allowance is the
-    /// span's progress, never any step.
+    /// The allowance is the span's progress, never any step.
     @Test func aCatchUpPastTheSpanFails() {
         let result = Self.judged(Self.catchUps(late: [3], jump: 20))
         #expect(result.steps.contains { $0.hasPrefix("frame 4: stepped") }, "\(result.steps)")
     }
 
-    /// Allowances after missed ticks on more than a tenth of the frames fail, whichever allowance.
     @Test func catchUpsOnMoreThanATenthFail() {
         let result = Self.judged(Self.catchUps(late: [3, 8, 13]))
         #expect(result.steps.contains { $0.contains("more than a tenth") }, "\(result.steps)")
     }
 
-    /// Codex round 5's sequence: a fast move up through a place the probe saw set but never
-    /// sampled (x 33, between the samples at 22 and 88), a turn, then a late frame on the way back
-    /// replaying that drawing. The place was set three samples before, in none of the sets since
-    /// the sample before last: it fails, though it lies on the bar's path between the two samples.
+    /// A late frame replays a drawing set three samples before: it is in none of the recent sets,
+    /// though it lies on the bar's path between two samples.
     @Test func aStaleReplayAfterATurnFails() {
         var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 22),
                       Self.frame(4, 0.4, drawn: 33, model: 88, sets: [33, 66, 88]), Self.frame(5, 0.3, drawn: 66, model: 66),
@@ -139,9 +127,8 @@ struct BarMotionCheckTests {
         #expect(!result.steps.contains { $0.hasPrefix("frame 2: drawn") }, "\(result.steps)")
     }
 
-    /// Codex round 6's sequence: frame 2 draws the second of two places set in its tick (15, 20),
-    /// and frame 3 draws the first of them again, a place already replaced on screen, though it is
-    /// still within the window of sets. It fails: places are drawn in the order they were set.
+    /// Frame 3 draws a place already replaced on screen, though it is still within the window of
+    /// sets.
     @Test func aReplacedPlaceDrawnAgainFails() {
         var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 10),
                       Self.frame(2, 0.2, drawn: 20, model: 20, sets: [15, 20]), Self.frame(3, 0.3, drawn: 15, model: 30),
@@ -151,8 +138,7 @@ struct BarMotionCheckTests {
         #expect(result.steps.contains { $0.hasPrefix("frame 3: drawn") && $0.contains("before the one") }, "\(result.steps)")
     }
 
-    /// A late frame on a place the bar set between two samples (the probe saw it set, no sample
-    /// showed it as a model): it passes. What a stall's commit draws.
+    /// What a stall's commit draws.
     @Test func anUnsampledSetPasses() {
         var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 22),
                       Self.frame(2, 0.2, drawn: 22, model: 44), Self.frame(5, 0.4, drawn: 66, model: 88, sets: [66, 88])]
@@ -162,8 +148,7 @@ struct BarMotionCheckTests {
         #expect(result.unsampled == 1)
     }
 
-    /// The same late frame, drawn half way between two samples on the straight line between their
-    /// models (what the old curve rule passed), but at no place the probe saw set: it fails.
+    /// Half way on the straight line between two models, but at no place the probe saw set.
     @Test func aDrawingNotSetFailsOnThePath() {
         var frames = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 22),
                       Self.frame(2, 0.2, drawn: 22, model: 44), Self.frame(5, 0.4, drawn: 66, model: 88, sets: [77, 88])]
@@ -172,10 +157,8 @@ struct BarMotionCheckTests {
         #expect(result.steps.contains { $0.hasPrefix("frame 3: drawn") }, "\(result.steps)")
     }
 
-    /// A turn back through an earlier position (`[10, 20, 10]`): the two `10`s are at equal
-    /// distance from the drawn glass, so ties go to the earliest matching set place at or after
-    /// the frame before, and the next frame drawing `20` (set between the two `10`s) passes
-    /// instead of failing as out of order.
+    /// The two `10`s are equally near the drawn glass; taking the earliest lets the `20` between
+    /// them pass.
     @Test func aTurnBackToAnEarlierPlacePasses() {
         let turn = [Self.frame(0, 0, drawn: 0, model: 0), Self.frame(1, 0.1, drawn: 0, model: 10),
                     Self.frame(2, 0.1, drawn: 10, model: 10, sets: [20, 10]),
@@ -191,14 +174,9 @@ struct BarMotionCheckTests {
         #expect(acrossResult.steps.isEmpty, "\(acrossResult.steps)")
     }
 
-    /// A turn back through an earlier position with pixel rounding (`10.12`, then `20`, then `10`,
-    /// drawn as `10`, `20`, `10` with progress following the turn): one set per frame (`0`, `10.12`,
-    /// `20`, `10` with the model following them and progress `0`, `0.1`, `0.2`, `0.1`), and across
-    /// one candidate window (`[0]`, `[10.12]`, `[20, 10]` with drawn `0`, `0`, `10`, `20`, `10` and
-    /// progress `0`, `0.1`, `0.2`, `0.1`, `0.1`) where both `10.12` and the final `10` are
-    /// candidates for the first drawn `10`. Taking the earliest candidate within 0.5 pt assigns it
-    /// to `10.12` instead of the final `10`, so the following `20` passes instead of failing as out
-    /// of order.
+    /// `10.12`, then `20`, then `10`, drawn as `10`, `20`, `10`: once with one set per frame, once
+    /// with both `10.12` and the final `10` in one window. The earliest within 0.5 pt is `10.12`,
+    /// so the `20` is not out of order.
     @Test func aTurnWithPixelRoundingPasses() {
         let perFrame = [Self.frame(0, 0, drawn: 0, model: 0),
                         Self.frame(1, 0.1, drawn: 10, model: 10.12),
@@ -216,8 +194,7 @@ struct BarMotionCheckTests {
         #expect(sameWindowResult.steps.isEmpty, "\(sameWindowResult.steps)")
     }
 
-    /// A bar that holds a frame and then jumps two steps fails on the held frame, whether it holds
-    /// an intermediate set place or the last sample's model.
+    /// Whether it holds an intermediate set place or the last sample's model.
     @Test func aHeldFrameThenAJumpFails() {
         let progress = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
         let models: [CGFloat] = [0, 10, 20, 30, 40, 50, 60]
@@ -240,8 +217,6 @@ struct BarMotionCheckTests {
                 "\(modelResult.steps)")
     }
 
-    /// The bar at rest (model unchanged, a hold of the finger) drawn on the same place for several
-    /// frames passes.
     @Test func aHoldWithoutMotionPasses() {
         let rest = (0..<6).map { Self.frame(Double($0), 0.5, drawn: 40, model: 40, sets: $0 == 0 ? [40] : []) }
         let restResult = Self.judged(rest)
@@ -254,10 +229,8 @@ struct BarMotionCheckTests {
         #expect(heldResult.steps.isEmpty, "\(heldResult.steps)")
     }
 
-    /// A moving glass whose drawing is still within 1.5 pt of a set place drawn the frame before
-    /// (Codex round 8's two false-failure sequences), or that advances by one 3x pixel (0.33 pt),
-    /// passes: held is geometric (within 0.1 pt of the frame before's drawn glass, below a 3x
-    /// pixel), not by set index.
+    /// Held is within 0.1 pt of the last drawing, below a 3x pixel (0.33 pt), not the same set
+    /// index.
     @Test func aMovingGlassNearASetPlaceIsNotHeld() {
         let nearOne = [Self.frame(0, 0, drawn: 0, model: 0, sets: [0]),
                        Self.frame(1, 0.1, drawn: 9, model: 10, sets: [9, 10]),
@@ -279,11 +252,9 @@ struct BarMotionCheckTests {
         #expect(onePixelResult.steps.isEmpty, "\(onePixelResult.steps)")
     }
 
-    /// Codex round 8's missed-hold sequence: repeated sets give each held drawing a new index
-    /// once the earlier set falls out of the window, so an index check passes it. Frame 1 is the
-    /// first frame after rest (legitimately still showing frame 0's commit) and frame 2 moves to
-    /// 10; frame 3 (and frame 5) hold the glass within 0.1 pt while the model moved on this frame
-    /// and the one before, so the geometric check fails them as held.
+    /// Repeated sets give each held drawing a new index once the earlier set falls out of the
+    /// window, so only a geometric check finds the hold. Frame 1, the first after rest, may still
+    /// show frame 0's commit.
     @Test func aHoldBehindRepeatedSetsFails() {
         let models: [CGFloat] = [0, 10, 20, 30, 40, 50, 60]
         let sets: [[CGFloat]] = [[0], [10], [10, 20], [30], [30, 40], [50], [50, 60]]
@@ -296,10 +267,8 @@ struct BarMotionCheckTests {
         #expect(result.steps.contains { $0.hasPrefix("frame 5: drawn") && $0.contains("held a frame") }, "\(result.steps)")
     }
 
-    /// Codex round 9's sequence: frame 1 sets `[7, 8.5, 10]` and draws `10`, and frame 2 replays
-    /// `7` (a place already replaced on screen). Picking the nearest matching set place assigns
-    /// frame 1 to `10` instead of `8.5` (which is also within 1.5 pt of both `10` and `7`), so
-    /// frame 2's `7` can match only places set before frame 1's `10` and fails by the order rule.
+    /// Frame 1 draws `10` and frame 2 replays `7`. The nearest place gives frame 1 `10`, not `8.5`
+    /// (within 1.5 pt of both), so the `7` is out of order.
     @Test func aStaleReplayInsideOverlappingTolerancesFails() {
         let frames = [Self.frame(0, 0, drawn: 0, model: 0),
                       Self.frame(1, 0.1, drawn: 10, model: 10, sets: [7, 8.5, 10]),
@@ -310,11 +279,8 @@ struct BarMotionCheckTests {
         #expect(result.steps.contains { $0.hasPrefix("frame 2: drawn") && $0.contains("before the one") }, "\(result.steps)")
     }
 
-    /// Codex round 11's sequence: frame 1 sets `[8, 9.5, 10]` and draws `10`, and frame 2 replays
-    /// `8` (2 pt back). Picking the earliest match within 0.5 pt assigns frame 1 to `9.5`, and
-    /// frame 2's `8` is also within 1.5 pt of `9.5`, so both get the same place index. One place is
-    /// one commit and draws the same pixels each frame, so frame 2 fails because its drawing is
-    /// more than 0.5 pt from frame 1's drawing.
+    /// Frame 1 draws `10` and frame 2 replays `8`. Both would get `9.5`, but one place draws the
+    /// same pixels each frame, so frame 2 fails.
     @Test func aReplayInsideOnePlaceFails() {
         let frames = [Self.frame(0, 0, drawn: 0, model: 0),
                       Self.frame(1, 0.1, drawn: 10, model: 10, sets: [8, 9.5, 10]),
@@ -325,11 +291,8 @@ struct BarMotionCheckTests {
         #expect(result.steps.contains { $0.hasPrefix("frame 2: drawn") && $0.contains("drawn off the place") }, "\(result.steps)")
     }
 
-    /// Codex round 12's sequence: a settling reversal at 3x with sets `[[11.33], [10.33, 10],
-    /// [10.67]]` and drawn = model `[11.33, 10, 10.67]`. Frame 1 (`10`) picks `10.33` as the
-    /// earliest match within 0.5 pt, and frame 2 (`10.67`) would pick `10.33` too (0.34 pt away),
-    /// 0.67 pt from frame 1's drawing. Because frame 2 cannot be frame 1's commit, it picks again
-    /// among places strictly after `10.33` and lands on its own `10.67`, passing with no failures.
+    /// A settling reversal at 3x: frames 1 and 2 would both get `10.33`, 0.67 pt apart, so frame 2
+    /// picks again among the later places and lands on its own `10.67`.
     @Test func aSettlingReversalAtThreeXPasses() {
         let frames = [Self.frame(0, 0.12, drawn: 11.33, model: 11.33, sets: [11.33]),
                       Self.frame(1, 0.1, drawn: 10, model: 10, sets: [10.33, 10]),
@@ -338,10 +301,8 @@ struct BarMotionCheckTests {
         #expect(result.steps.isEmpty, "\(result.steps)")
     }
 
-    /// A short reveal window spanning a 0.2 s main-thread hold (`[before, reveal, next]`, where
-    /// `next` still draws where the reveal drew while the model moved) passes when given the
-    /// recording's 1/60 s tick: the 0.2 s gap counts as a missed tick instead of inflating the
-    /// window's own median tick and failing `next` as held.
+    /// The recording's tick makes the 0.2 s gap a missed tick; the window's own median would fail
+    /// `next` as held.
     @Test func aLongHoldWindowUsesTheRecordingsTick() {
         let window = [Self.frame(0, 2, drawn: 0, model: 0),
                       Self.frame(1, 0, drawn: 20, model: 20),
@@ -351,9 +312,7 @@ struct BarMotionCheckTests {
         #expect(check.failingFrames(window, tick: Self.tick).isEmpty)
     }
 
-    /// Codex rounds 7–8: after a one-step reveal, a glass drawn off screen above the window, or
-    /// still hidden below its resting place inside the window, fails both `shownAfterReveal` and
-    /// `judgeReveal`.
+    /// Off screen above the window, or still below its resting place.
     @Test func aRevealOffScreenFails() {
         let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
         let resting = CGRect(x: 62, y: 780, width: 190, height: 48)
@@ -379,8 +338,6 @@ struct BarMotionCheckTests {
         #expect(hiddenVerdict.retry == nil)
     }
 
-    /// Codex rounds 7–8: after a one-step reveal, a glass drawn at its resting place or lifted
-    /// inside the window passes both `shownAfterReveal` and `judgeReveal`.
     @Test func aRevealOnScreenPasses() {
         let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
         let resting = CGRect(x: 62, y: 780, width: 190, height: 48)
@@ -405,11 +362,8 @@ struct BarMotionCheckTests {
         #expect(liftedVerdict.retry == nil)
     }
 
-    /// Codex round 9: a failure seen on a try is never hidden by a retry for missing evidence. A
-    /// late morphing reveal frame (gap 3 ticks, morphing true) with a frame after still drawn
-    /// hidden returns both the frame-after failure and a retry reason; the same late morphing
-    /// reveal with a correct frame after returns no failures and a retry reason; an on-time reveal
-    /// at rest with a correct frame after returns no failures and no retry.
+    /// A late morphing reveal with a hidden frame after returns both the failure and a retry
+    /// reason.
     @Test func aSeenFailureIsNotHiddenByARetry() {
         let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
         let resting = CGRect(x: 62, y: 780, width: 190, height: 48)
@@ -443,9 +397,8 @@ struct BarMotionCheckTests {
         #expect(onTime.retry == nil)
     }
 
-    /// The field's opening as the render server plays it: the frame after the reveal draws the
-    /// glass on its way to the field, a place never set (the iPhone 17's frames of 2026-12-27,
-    /// three runs). The same frame off that way, or with nothing playing, still fails.
+    /// The frame after the reveal draws the glass on its way to the field, a place never set (an
+    /// iPhone 17's frames). Off that way, or with nothing playing, it still fails.
     @Test(arguments: [CGRect(x: 23.5, y: 319.8, width: 344.9, height: 48), CGRect(x: 42.67, y: 554.98, width: 289.96, height: 48),
                       CGRect(x: 43.4, y: 563.8, width: 287.8, height: 48)])
     func aGlassOnItsWayToTheFieldPasses(_ drawn: CGRect) {
@@ -466,9 +419,8 @@ struct BarMotionCheckTests {
         #expect(failures(hidden).count == 1)
     }
 
-    /// The main thread held through the reveal (0.68 s, a busy Mac, 2026-12-27): the first frame
-    /// seen is already on its way to the field. The try is made again, and nothing failed. On time,
-    /// off that way or with nothing playing, the same frame fails.
+    /// The main thread was held through the reveal, so the first frame seen is already on its way
+    /// to the field: the try is made again.
     @Test func aRevealSeenOnlyOnItsWayIsTriedAgain() {
         let resting = CGRect(x: 62, y: 792, width: 234, height: 48), field = CGRect(x: 12, y: 179, width: 378, height: 48)
         let hidden = CGRect(x: 59.25, y: 886, width: 283.5, height: 36)

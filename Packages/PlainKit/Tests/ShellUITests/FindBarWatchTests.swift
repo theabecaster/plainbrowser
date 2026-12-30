@@ -1,7 +1,6 @@
 import Testing
 @testable import ShellUI
 
-/// When Plain asks for a find bar UIKit lost again, and when it lets Find go.
 @MainActor struct FindBarWatchTests {
     private var watch = FindBarWatch(patience: 4)
 

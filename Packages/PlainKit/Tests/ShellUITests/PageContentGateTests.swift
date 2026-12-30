@@ -4,10 +4,8 @@ import Foundation
 @testable import ShellUI
 import Testing
 
-/// Reader and Summarize Page read nothing from a page a parent's Screen Time limit covers.
 @MainActor
 struct PageContentGateTests {
-    /// The pool, stubbed: these tabs are covered.
     struct StubPool: ScreenTimeStatus {
         var blocked: Set<TabID>
         func isBlockedByScreenTime(_ id: TabID) -> Bool { blocked.contains(id) }

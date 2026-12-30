@@ -8,10 +8,8 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// Nothing from another moment stays in the layout (owner, 2026-12-17 10:57, b98/b99, the Duo's
-/// outer screen: the vertical bar and a bottom pill too wide, running under the bar, until the
-/// app left and came back): a resize whose completion never comes still ends, and a layout pass
-/// puts back the bar's mode and the chrome's lane from the traits and bounds as they are.
+/// A resize whose completion never comes still ends, and a layout pass puts back the bar's mode and
+/// the chrome's lane from the traits and bounds as they are.
 @MainActor
 @Suite(.serialized)
 struct StaleLayoutTests {
@@ -59,7 +57,7 @@ struct StaleLayoutTests {
         defer { Self.tearDown(browser, in: window) }
         #expect(!browser.usesVerticalBar, "no vertical bar here")
         #expect(browser.buttonBar.superview != nil)
-        // The glass bar gone as for the vertical bar, while the traits still want it.
+        // As for the vertical bar, while the traits still want the glass bar.
         browser.buttonBar.removeFromSuperview()
         #expect(browser.barModeIsStale)
         browser.view.setNeedsLayout()
@@ -94,7 +92,7 @@ struct StaleLayoutTests {
         #expect(browser.duo.laneLeading.constant == lane.lowerBound)
     }
 
-    /// Waits for `condition`, polling; the deadline only guards against a hang.
+    /// The deadline only guards against a hang.
     private func eventually(_ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(30)
         while !condition(), Date() < deadline {
@@ -134,8 +132,7 @@ struct StaleLayoutTests {
     }
 }
 
-/// A transition coordinator that schedules the alongside work and calls the completion only when
-/// told to, or never: the transition UIKit never completes.
+/// It calls the completion only when told to, or never: the transition UIKit never completes.
 @MainActor
 private final class SilentCoordinator: NSObject, UIViewControllerTransitionCoordinator {
     private let duration: TimeInterval

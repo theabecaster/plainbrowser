@@ -8,16 +8,15 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// Reproduces the address field's off-centre text seen on the iPhone Duo inner screen when a
-/// forced layout pass lands during the focus morph from the pre-morph pill (48 pt tall, narrow)
-/// to the focused top-bar field (532x44).
+/// A forced layout pass can land during the focus morph from the pre-morph pill (48 pt tall,
+/// narrow) to the focused top-bar field (532x44), and leave the text off centre.
 @MainActor
 @Suite(.serialized)
 struct AddressFieldMorphLayoutTests {
-    /// Duo inner screen landscape geometry (matches `ToastKeyboardTieTests` / `DuoLayoutTests.innerLandscape`).
+    /// The Duo's inner screen in landscape.
     private static let innerScreenSize = CGSize(width: 951, height: 669)
-    /// Compact phone geometry used to give the pill a real pre-morph frame (48 pt tall, narrower
-    /// than the focused top-bar field) before transitioning the host window to the top bar.
+    /// A compact phone, so the pill has a real pre-morph frame before the window becomes the top
+    /// bar's.
     private static let preMorphSize = CGSize(width: 390, height: 844)
 
     // MARK: 1 — Control
@@ -190,9 +189,8 @@ struct AddressFieldMorphLayoutTests {
 
     // MARK: Helpers
 
-    /// Builds a `BrowserViewController` in a 951x669 regular/regular window (chrome on top once
-    /// laid out), laid out first at its pre-morph bottom-bar size (48 pt tall, narrower) with
-    /// focus deferred so `pill.beginEditing()` enters the morph into the 532x44 top-bar field.
+    /// Laid out first at its pre-morph size with focus deferred, so `pill.beginEditing()` enters
+    /// the morph into the 532x44 top-bar field.
     private static func makeMorphTopBarHost() throws -> (browser: BrowserViewController, window: UIWindow) {
         let database = try AppDatabase.inMemory()
         let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
@@ -208,7 +206,6 @@ struct AddressFieldMorphLayoutTests {
         browser.traitOverrides.verticalSizeClass = .regular
 
         let field = browser.pill.textField
-        // Prevent `viewIsAppearing` from taking first responder during the pre-morph layout pass.
         field.isEnabled = false
         window.rootViewController = browser
         window.makeKeyAndVisible()
@@ -218,8 +215,7 @@ struct AddressFieldMorphLayoutTests {
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
 
-        // Switch the host window to the Duo inner screen (951x669, regular/regular) without
-        // flushing layout yet, so the focus morph into the top-bar field is pending.
+        // No layout is flushed yet, so the morph into the top-bar field is pending.
         window.frame = CGRect(origin: .zero, size: innerScreenSize)
         window.traitOverrides.horizontalSizeClass = .regular
         window.traitOverrides.verticalSizeClass = .regular
@@ -304,7 +300,7 @@ struct AddressFieldMorphLayoutTests {
         )
     }
 
-    /// Walks `root`'s visible subviews breadth-first for the first view whose type name matches `predicate`.
+    /// Breadth-first over visible subviews, by type name.
     private static func findSubview(in root: UIView, matching predicate: (String) -> Bool) -> UIView? {
         var queue = root.subviews.filter { !$0.isHidden }
         var index = 0
@@ -326,7 +322,6 @@ struct AddressFieldMorphLayoutTests {
         findSubview(in: field) { $0 == "UIFieldEditor" || $0.contains("FieldEditor") }
     }
 
-    /// Finds `_UITextLayoutFragmentView` under `UIFieldEditor`.
     private static func findLayoutFragment(in field: UITextField) -> (editor: UIView, fragment: UIView)? {
         guard let editor = findFieldEditor(in: field) else { return nil }
         guard let fragment = findSubview(in: editor, matching: {

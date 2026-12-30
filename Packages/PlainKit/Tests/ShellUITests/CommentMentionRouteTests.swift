@@ -7,18 +7,15 @@ import MessagesCore
 import Testing
 import UIKit
 
-/// A mention row's tap (docs/research/comment-mentions-design.md §3): the pending route, on a
-/// scripted account, catch-up, store and window. Each test names its §6 edge-case rows.
-/// The app's background notification goes to the whole process: some tests here post it, which changes
-/// shared state for later suites, and one posted by another suite ends a route under test here. All
-/// take their turn (`OwnMotion`).
+/// The pending route, on a scripted account, catch-up, store and window. The app's background
+/// notification goes to the whole process: some tests here post it, and one posted by another suite
+/// ends a route under test here, so all take their turn (`OwnMotion`).
 @MainActor @Suite(.serialized, .ownMotion) struct CommentMentionRouteTests {
     static let account = "00000000-0000-7000-8000-00000000000a"
     static let host = "nytimes.com"
     static let comment = UUID(uuidString: "00000000-0000-7000-8000-0000000000cc")!
     static let page = URL(string: "https://www.nytimes.com/2026/12/10/climate/story.html")!
 
-    /// Holds whoever waits until opened.
     @MainActor final class Gate {
         private var opened = false
         private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -40,9 +37,8 @@ import UIKit
         var tasks: [Task<Void, Never>] = []
     }
 
-    /// The window: ready or not, what the person is doing, what it opened.
     @MainActor final class Window: CommentMentionWindow {
-        /// Its ready turn runs what waits for it, in that turn, as the app's window does.
+        /// Runs what waits for it in that turn, as the app's window does.
         var isReadyForCommentMention = false {
             didSet {
                 guard isReadyForCommentMention, !oldValue else { return }
@@ -59,24 +55,21 @@ import UIKit
         }
 
         var mark = "tab 1"
-        /// How many times the route read what the person is doing (each mark it takes).
         private(set) var marksRead = 0
         var commentMentionMark: AnyHashable {
             marksRead += 1
             return mark
         }
-        /// What the person started in the window (a tap, a key, Back, a link they followed).
+        /// A tap, a key, Back, a link they followed.
         var actions = 0
         var commentMentionActions: Int { actions }
-        /// The window's side-pane intent gate (captures tap-time tickets for the pane gate).
+        /// Captures tap-time tickets for the pane gate.
         var paneGate = IntentGate()
         func sidePaneTicket() -> IntentGate.Ticket { paneGate.ticket() }
         var opened: [CommentMentionTarget] = []
-        /// The pane causes passed to `openCommentMention`.
         var openedCauses: [PaneCause] = []
-        /// What the check in the opening turn said.
         var checks: [Bool] = []
-        /// The opening turn waits (a sheet giving way) until `runDeferred`.
+        /// The opening turn waits, as for a sheet giving way, until `runDeferred`.
         var defers = false
         private(set) var deferred: [@MainActor () -> Void] = []
 
@@ -96,20 +89,17 @@ import UIKit
             if defers { deferred.append(turn) } else { turn() }
         }
 
-        /// The sheet has gone: each waiting opening turn runs.
         func runDeferred() {
             let turns = deferred
             deferred = []
             for turn in turns { turn() }
         }
 
-        /// The chat path's opening: what its check said; where it went (nil: Messages) goes to
-        /// `onChat`.
+        /// What the check said; where it went (nil: Messages) goes to `onChat`.
         var chatChecks: [Bool] = []
-        /// The pane causes passed to `openCommentMentionChat`.
         var chatCauses: [PaneCause] = []
         var onChat: (@MainActor (String?) -> Void)?
-        /// The chat path's opening turn waits (a sheet giving way) until `runDeferredChats`.
+        /// As `defers`, for the chat path, until `runDeferredChats`.
         var defersChat = false
         private(set) var deferredChats: [@MainActor () -> Void] = []
 
@@ -124,7 +114,6 @@ import UIKit
             if defersChat { deferredChats.append(turn) } else { turn() }
         }
 
-        /// The chat path's sheet has gone: each waiting opening turn runs.
         func runDeferredChats() {
             let turns = deferredChats
             deferredChats = []
@@ -132,37 +121,33 @@ import UIKit
         }
     }
 
-    /// The account, the catch-up and the store, scripted, with what was asked in order.
     @MainActor final class Script {
         var account: CommentMentionRoute.Environment.Account = .ready(CommentMentionRouteTests.account)
-        /// What the catch-up answers; nil holds it at `gate`.
+        /// Nil holds it at `gate`.
         var caughtUp: Bool? = true
         let gate = Gate()
-        /// What a catch-up held at `gate` answers once it opens.
         var heldAnswer = false
-        /// When set before `environment()`, the catch-up's wait runs out only once this opens.
+        /// Set before `environment()`: the catch-up's wait runs out only once this opens.
         var deadline: Gate?
         /// The card is stored only once a catch-up ran (a tap before the message arrived).
         var storedAfterCatchUp = false
         var stored = true
         var valid = true
-        /// How many times the tap's chat changed (an unsend, a delete).
+        /// Such as an unsend or a delete.
         var changes = 0
         var window: Window? = Window() {
             didSet { wire() }
         }
-        /// Scene ids passed to `environment.window`, in order.
         var requestedSceneIDs: [String?] = []
-        /// Optional per-scene window lookup; nil falls back to `window`.
+        /// Nil falls back to `window`.
         var windowForScene: ((String?) -> Window?)?
-        /// Optional list of currently open windows; nil falls back to `window`.
+        /// Nil falls back to `window`.
         var openWindows: (() -> [Window])?
         var log: [String] = []
-        /// What the chat path opened, in any of the windows: the chat's id, or "Messages".
+        /// The chat's id, or "Messages".
         var chats: [String] = []
-        /// Where the tap's chat is in the account's lists.
         var chatPlace: CommentMentionRoute.Environment.ChatPlace = .chats
-        /// Steps the route's waits took: a wait seen going round is a wait that held.
+        /// A wait seen going round is a wait that held.
         var polls = 0
         var onCatchUp: (() -> Void)?
 
@@ -175,8 +160,8 @@ import UIKit
         func environment(
             accountWait: Duration = .seconds(5), catchUpWait: Duration = .seconds(5), chatWait: Duration = .seconds(5)
         ) -> CommentMentionRoute.Environment {
-            // Strong: the route's work may go on past the route, unheard (`within`), and past
-            // the test; the script holds no route, so nothing keeps itself alive.
+            // Strong: the route's work may go on past the route (`within`) and past the test. The
+            // script holds no route, so nothing keeps itself alive.
             var environment = CommentMentionRoute.Environment(
                 account: { [self] in account },
                 catchUp: { [self] in
@@ -210,7 +195,6 @@ import UIKit
                     try? await Task.sleep(for: .milliseconds(5))
                 }
             )
-            // The catch-up's wait runs out when the test says, not on a clock.
             if let deadline { environment.wait = { _ in await deadline.wait() } }
             return environment
         }
@@ -223,12 +207,11 @@ import UIKit
         )
     }
 
-    /// Waits until the route has ended.
     private func settled(_ route: CommentMentionRoute) async throws {
         try await eventually("the route ends") { !route.isPending }
     }
 
-    /// Waits for `condition` (the deadline guards against a hang; it is never a measurement).
+    /// The deadline guards against a hang; it is never a measurement.
     private func eventually(_ what: String, _ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(30)
         while !condition() {
@@ -263,12 +246,10 @@ import UIKit
         script.storedAfterCatchUp = true
         let route = CommentMentionRoute(script.environment())
         route.take(tap())
-        // Nothing is read before the account has loaded: the route goes round its wait.
         try await eventually("waiting for the account") { script.polls >= 3 }
         #expect(script.log.isEmpty)
         script.account = .ready(Self.account.uppercased())
         try await eventually("the card is looked up") { script.log == ["catchUp", "target"] }
-        // The saved tabs are not in yet: the route waits, with no deadline.
         let window = Window()
         script.window = window
         let before = script.polls
@@ -286,7 +267,6 @@ import UIKit
         let route = CommentMentionRoute(script.environment())
         route.take(tap())
         try await settled(route)
-        // A second tap: a catch-up of its own, before its look-up, whatever the first read.
         route.take(tap())
         try await settled(route)
         #expect(script.log == ["catchUp", "target", "catchUp", "target"])
@@ -313,7 +293,7 @@ import UIKit
     @Test func test28_test31b_aCardNoLongerThereOrAFailedCatchUpTakesTheChatPath() async throws {
         let script = Script()
         script.window?.isReadyForCommentMention = true
-        // Unsent, hidden, under Hide Media, blocked, or never arrived: no stored mention card.
+        // Unsent, hidden, under Hide Media, blocked, or never arrived.
         script.stored = false
         let route = CommentMentionRoute(script.environment())
         route.take(tap())
@@ -357,7 +337,7 @@ import UIKit
         let window = try #require(script.window)
         window.isReadyForCommentMention = true
         let route = CommentMentionRoute(script.environment())
-        // The look-up passes; the opening turn's check does not (a block lands in between).
+        // A block lands between the look-up and the opening turn's check.
         script.valid = true
         script.onCatchUp = { [weak script] in script?.valid = true }
         route.take(tap())
@@ -370,15 +350,13 @@ import UIKit
         #expect(script.chats.count == 1)
     }
 
-    /// Review C1 item 3: the card was checked only before the wait; an unsend while the route
-    /// waited for the window still opened the page. The card is looked up again.
+    /// The card is looked up again after the wait for the window.
     @Test func test28_c1_3_anUnsendWhileWaitingForTheWindowTakesTheChatPath() async throws {
         let script = Script()
         let window = try #require(script.window)
         let route = CommentMentionRoute(script.environment())
         route.take(tap())
         try await eventually("waiting for the window") { script.log == ["catchUp", "target"] }
-        // The unsend lands: the chat changed and the card is gone.
         script.changes += 1
         script.stored = false
         window.isReadyForCommentMention = true
@@ -386,7 +364,6 @@ import UIKit
         #expect(script.log == ["catchUp", "target", "target"])
         #expect(window.opened.isEmpty)
         #expect(script.chats.count == 1)
-        // A change that leaves the card (another message): looked up again, then opened.
         script.stored = true
         window.isReadyForCommentMention = false
         route.take(tap())
@@ -398,7 +375,6 @@ import UIKit
         #expect(window.opened.count == 1)
     }
 
-    /// Review C1 item 3: an unsend while a sheet gives way, before the opening turn.
     @Test func test28_c1_3_anUnsendDuringTheSheetsDismissalTakesTheChatPath() async throws {
         let script = Script()
         let window = try #require(script.window)
@@ -417,7 +393,6 @@ import UIKit
 
     // MARK: Cancelled
 
-    /// Review C1 item 5: once handed to the window the route could no longer be cancelled.
     /// Going to the background, or a newer tap, before the opening turn: that turn does nothing,
     /// not even the chat path.
     @Test func test31e_c1_5_aRouteCancelledBeforeItsOpeningTurnDoesNothing() async throws {
@@ -434,7 +409,6 @@ import UIKit
         window.runDeferred()
         #expect(window.opened.isEmpty)
         #expect(script.chats.isEmpty)
-        // A newer tap while the first waits for its turn: only the newer one opens.
         route.take(tap())
         try await eventually("the first handed over") { window.deferred.count == 1 }
         var second = tap()
@@ -475,9 +449,8 @@ import UIKit
         #expect(script.chats.isEmpty)
     }
 
-    /// The 2026-12-11 tier 1: a catch-up's task got its first turn after its route had ended
-    /// (a cancelled task still runs its body) and started the catch-up anyway. A route cancelled
-    /// in the turn it was taken starts none.
+    /// A cancelled task still runs its body, so a catch-up's task can get its first turn after its
+    /// route has ended.
     @Test func test31e_aRouteCancelledBeforeItsCatchUpBeginsStartsNone() async throws {
         let script = Script()
         let route = CommentMentionRoute(script.environment())
@@ -490,9 +463,8 @@ import UIKit
         #expect(script.chats.isEmpty)
     }
 
-    /// Codex code round 31, item 1: a signed-out or other-account tap with the window ready goes
-    /// to the chat path without waiting on anything. Cancelled in the turn it was taken, it hands
-    /// nothing to the window and opens no chat.
+    /// Such a tap goes to the chat path without waiting on anything. Cancelled in the turn it was
+    /// taken, it opens no chat.
     @Test func test31e_c31_1_aChatPathCancelledInTheTurnItWasTakenOpensNothing() async throws {
         for account: CommentMentionRoute.Environment.Account in [.elsewhere, .ready("00000000-0000-7000-8000-00000000000b")] {
             let script = Script()
@@ -509,8 +481,7 @@ import UIKit
         }
     }
 
-    /// Codex code round 31, item 2: the race is over (its wait ran first) before the work's task
-    /// gets its first turn. The work never starts. The two tasks are held back and released in
+    /// The wait runs out before the work's task gets its first turn. The two tasks are released in
     /// that order, so nothing here rests on the scheduler.
     @Test func test31e_c31_2_aRaceOverBeforeTheWorksFirstTurnStartsNoWork() async throws {
         let log = Script()
@@ -541,13 +512,11 @@ import UIKit
         #expect(log.log.isEmpty, "the work never started")
     }
 
-    /// Codex code round 3, item 2: following a link or going Back in the same tab during the
-    /// catch-up left the window's mark as it was, and the route took the screen from them.
+    /// Following a link or going Back in the same tab must move the window's mark.
     @Test func test31e_c3_2_aNavigationInTheSameTabDuringTheCatchUpWins() async throws {
         let script = Script()
         let window = try #require(script.window)
         window.isReadyForCommentMention = true
-        // Same tab, no switcher, no address field: only what the person started moves.
         script.onCatchUp = { [weak window] in window?.actions += 1 }
         let route = CommentMentionRoute(script.environment())
         route.take(tap())
@@ -556,8 +525,8 @@ import UIKit
         #expect(script.chats.isEmpty, "cancelled, not the chat path")
     }
 
-    /// Codex code round 4, item 2: the person starts something during the catch-up, and the
-    /// catch-up then fails, runs past its wait, or finds no card. Theirs still wins: no chat path.
+    /// Theirs still wins when the catch-up fails, runs past its wait, or finds no card: no chat
+    /// path.
     @Test func test31e_c4_2_somethingStartedDuringTheCatchUpWinsOverEveryChatPath() async throws {
         for outcome in ["failed", "past the wait", "no card", "another tab"] {
             let script = Script()
@@ -581,7 +550,6 @@ import UIKit
         }
     }
 
-    /// The same outcomes with nothing started: the chat path, as before.
     @Test func test31e_c4_2_withNothingStartedTheChatPathStays() async throws {
         for outcome in ["failed", "no card"] {
             let script = Script()
@@ -594,10 +562,8 @@ import UIKit
         }
     }
 
-    /// Codex code round 5, item 3: a cold tap took its mark only once the window was ready after
-    /// the catch-up, so something the person started in the restored window during the catch-up
-    /// became the route's baseline: a catch-up that succeeded opened the comment over it, one that
-    /// failed or ran past its wait took the chat path. The mark is the window's first ready turn.
+    /// The mark is the window's first ready turn, not the catch-up's end: what the person started
+    /// in the restored window meanwhile must count.
     @Test func test31e_c5_3_aColdTapMarksTheWindowsFirstReadyTurnDuringTheCatchUp() async throws {
         let cases: [(outcome: String, change: String)] = [
             ("caught up", "a link"), ("caught up", "another tab"), ("failed", "a link"), ("past the wait", "a link"),
@@ -623,8 +589,7 @@ import UIKit
         }
     }
 
-    /// The same for a window that came up while the account was still loading, then a catch-up
-    /// that ran past its wait.
+    /// The window comes up while the account is still loading, and the catch-up runs past its wait.
     @Test func test31e_c5_3_aColdTapMarksTheWindowsFirstReadyTurnWhileTheAccountLoads() async throws {
         let script = Script()
         let window = try #require(script.window)
@@ -645,8 +610,6 @@ import UIKit
         script.gate.open()
     }
 
-    /// With nothing started after the window came up, a cold tap opens the comment, or takes the
-    /// chat path on a failed catch-up, as before.
     @Test func test31e_c5_3_aColdTapWithNothingStartedStillOpensOrTakesTheChatPath() async throws {
         for outcome in ["caught up", "failed"] {
             let script = Script()
@@ -670,23 +633,19 @@ import UIKit
         }
     }
 
-    /// Codex code round 6, item 4: a cold tap's mark came from a watcher that polled, so what the
-    /// person started between the window's ready turn and the next poll became the baseline. Here
-    /// the change comes in the ready turn itself, before any poll can run: theirs still wins.
+    /// The change comes in the ready turn itself, before any poll can run.
     @Test func test31e_c6_4_somethingStartedInTheWindowsReadyTurnWins() async throws {
         let cases: [(outcome: String, change: String)] = [
             ("caught up", "a link"), ("caught up", "another tab"), ("failed", "a link"), ("failed", "another tab"),
         ]
         for (outcome, change) in cases {
             let script = Script()
-            // A cold start: the saved tabs are not in yet.
             let window = try #require(script.window)
             script.caughtUp = nil
             script.heldAnswer = outcome == "caught up"
             let route = CommentMentionRoute(script.environment())
             route.take(tap())
             try await eventually("\(outcome), \(change): catching up") { script.log == ["catchUp"] }
-            // One synchronous turn: the window is ready, and the person starts something.
             window.isReadyForCommentMention = true
             if change == "another tab" { window.mark = "tab 2" } else { window.actions += 1 }
             script.gate.open()
@@ -696,9 +655,8 @@ import UIKit
         }
     }
 
-    /// Codex code round 6, item 4: what the person starts after the tap while the saved tabs
-    /// still load (typing in the address field, which the route would close) counts too: the
-    /// count is the tap's, not the ready turn's.
+    /// Typing in the address field while the saved tabs still load counts too: the count is the
+    /// tap's, not the ready turn's.
     @Test func test31e_c6_4_somethingStartedBeforeTheWindowIsReadyWins() async throws {
         for outcome in ["caught up", "failed"] {
             let script = Script()
@@ -717,9 +675,8 @@ import UIKit
         }
     }
 
-    /// Codex code round 6, item 4: a chat path before the window was ready had no baseline at all
-    /// and opened the chat over what the person had started. It compares with the tap; with
-    /// nothing started it waits for the window, then opens the chat.
+    /// The chat path compares with the tap too; with nothing started it waits for the window, then
+    /// opens the chat.
     @Test func test31e_c6_4_aChatPathBeforeTheWindowIsReadyComparesWithTheTap() async throws {
         for started in [true, false] {
             let script = Script()
@@ -742,16 +699,13 @@ import UIKit
         }
     }
 
-    /// Codex code round 6, item 3: the chat path went to the app's notification open, which waited
-    /// up to ten more seconds for the chat, then closed the sheets and opened Messages with none of
-    /// the route's checks. It is the route's own now: while it waits for the chat, what the person
-    /// starts, an account switch, the background or a newer tap ends it with nothing opened.
+    /// While the chat path waits for the chat, what the person starts, an account switch, the
+    /// background or a newer tap ends it with nothing opened.
     @Test func test31e_c6_3_theChatPathsWaitStaysUnderTheRoutesChecks() async throws {
         for event in ["a link", "another tab", "an account switch", "the background", "a newer tap"] {
             let script = Script()
             let window = try #require(script.window)
             window.isReadyForCommentMention = true
-            // Offline: the catch-up fails, and the chat is not in the list yet.
             script.caughtUp = false
             script.chatPlace = .missing
             let route = CommentMentionRoute(script.environment())
@@ -767,7 +721,6 @@ import UIKit
             }
             // The chat arrives.
             script.chatPlace = .chats
-            // Ended: a cancelled route's task has stopped and nothing it handed over is left.
             try await settled(route)
             if event == "a newer tap" {
                 #expect(script.chats.count == 1, "only the newer tap's chat path opens")
@@ -778,8 +731,7 @@ import UIKit
         }
     }
 
-    /// Codex code round 6, item 3: the same while the chat path's sheet gives way, up to the turn
-    /// that opens the chat.
+    /// Up to the turn that opens the chat.
     @Test func test31e_c6_3_somethingStartedWhileTheChatPathsSheetGivesWayWins() async throws {
         for event in ["nothing", "a link", "an account switch", "the background"] {
             let script = Script()
@@ -809,8 +761,8 @@ import UIKit
         }
     }
 
-    /// Codex code round 6, item 3: a chat path from the comment's opening turn (the card unsent
-    /// while a sheet gave way) that must wait for its chat waits as the route, under its checks.
+    /// The card is unsent while a sheet gives way, and the chat path must wait for its chat under
+    /// the route's checks.
     @Test func test31e_c6_3_aChatPathFromTheOpeningTurnWaitsUnderTheRoutesChecks() async throws {
         let script = Script()
         let window = try #require(script.window)
@@ -831,9 +783,8 @@ import UIKit
         #expect(window.opened.isEmpty)
     }
 
-    /// With nothing started, the chat path opens the chat once it arrives, else Messages once its
-    /// wait has run out or the chat is a request; before the account step (signed out) it waits
-    /// for no chat.
+    /// Messages opens once the wait has run out or the chat is a request; before the account step
+    /// (signed out) it waits for no chat.
     @Test func test31e_c6_3_withNothingStartedTheChatPathOpensTheChatOrMessages() async throws {
         for place in ["arrives", "never arrives", "a request", "signed out"] {
             let script = Script()
@@ -853,8 +804,6 @@ import UIKit
         }
     }
 
-    /// Codex code round 3, item 2: something the person starts while a sheet gives way, before
-    /// the opening turn, wins too.
     @Test func test31e_c3_2_anActionDuringTheSheetsDismissalWins() async throws {
         let script = Script()
         let window = try #require(script.window)
@@ -871,8 +820,6 @@ import UIKit
         #expect(!route.isPending)
     }
 
-    /// Codex code round 3, item 3: a sign-out while the route waited for the window took the
-    /// chat path; after the account step it cancels.
     @Test func test31f_c3_3_aSignOutWhileWaitingForTheWindowCancelsTheRoute() async throws {
         let script = Script()
         let window = try #require(script.window)
@@ -886,8 +833,6 @@ import UIKit
         #expect(script.chats.isEmpty, "cancelled, not the chat path")
     }
 
-    /// Codex code round 3, item 3: an account switch while a sheet gives way took the chat path
-    /// through `otherwise`; it cancels.
     @Test func test31f_c3_3_anAccountSwitchDuringTheSheetsDismissalCancelsTheRoute() async throws {
         let script = Script()
         let window = try #require(script.window)
@@ -943,9 +888,8 @@ import UIKit
 
     // MARK: The live window
 
-    /// Codex code round 7, item 3, and independent round 4, item 1: with the address field already
-    /// focused at the tap, a key or a keystroke during the catch-up counted as nothing, and the route
-    /// closed the field and opened the comment. Both reach the browser's window and its watcher.
+    /// The address field is already focused at the tap; both inputs reach the browser's window and
+    /// its watcher.
     @Test func test31e_c7_3_aKeyOrTypingInAFocusedFieldDuringTheCatchUpWins() async throws {
         for input in ["a key", "typing"] {
             let live = LiveActivityWindow()
@@ -968,7 +912,7 @@ import UIKit
         }
     }
 
-    /// Plain setting the focused field's text meanwhile is not the person: the route opens.
+    /// Plain setting the focused field's text is not the person.
     @Test func test31e_c7_3_plainChangingAFocusedFieldDuringTheCatchUpDoesNotCancel() async throws {
         let live = LiveActivityWindow()
         defer { live.close() }
@@ -1027,13 +971,11 @@ import UIKit
             CommentMentionRoute.WindowCandidate(window: "A", sceneID: "scene-a", isKeyWindow: true, isForegroundActive: true),
             CommentMentionRoute.WindowCandidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: true),
         ]
-        // Unknown id: most recently activated live scene wins over key.
         let picked = CommentMentionRoute.pickWindow(
             candidates: candidates, connectedSceneIDs: ["scene-a", "scene-b"],
             sceneID: "scene-gone", recentSceneIDs: ["scene-b", "scene-a"]
         )
         #expect(picked == "B")
-        // A closed scene ahead of it in the history is skipped for the next live one.
         let afterClose = CommentMentionRoute.pickWindow(
             candidates: candidates, connectedSceneIDs: ["scene-a", "scene-b"],
             sceneID: "scene-gone", recentSceneIDs: ["scene-closed", "scene-b", "scene-a"]
@@ -1064,8 +1006,8 @@ import UIKit
         #expect(CommentMentionRoute.pickWindow(candidates: [Candidate](), connectedSceneIDs: [], sceneID: nil, recentSceneIDs: []) == nil)
     }
 
-    /// Codex round 60, item 1: a retained browser whose scene disconnected is never picked over
-    /// the most recently activated live scene, even when its stale scene id matches the tap.
+    /// A retained browser whose scene disconnected is never picked, even when its stale scene id
+    /// matches the tap.
     @Test func pickWindowExcludesRetainedDisconnectedBrowser() {
         typealias Candidate = CommentMentionRoute.WindowCandidate<String>
         let connected: Set<String> = ["scene-a", "scene-b"]
@@ -1075,14 +1017,12 @@ import UIKit
             Candidate(window: "A", sceneID: "scene-a", isKeyWindow: false, isForegroundActive: false),
             Candidate(window: "B", sceneID: "scene-b", isKeyWindow: false, isForegroundActive: true),
         ]
-        // Tap named the disconnected scene: fall back to the most recently activated live scene.
         #expect(
             CommentMentionRoute.pickWindow(
                 candidates: candidates, connectedSceneIDs: connected,
                 sceneID: "scene-stale", recentSceneIDs: ["scene-b", "scene-a"]
             ) == "B"
         )
-        // Stale scene still in recency or absent from connectedSceneIDs: still excluded.
         #expect(
             CommentMentionRoute.pickWindow(
                 candidates: candidates, connectedSceneIDs: connected,
@@ -1095,8 +1035,7 @@ import UIKit
                 sceneID: nil, recentSceneIDs: []
             ) == "B"
         )
-        // Even if a retained candidate was not flagged disconnected, omitting its scene id from
-        // connectedSceneIDs excludes it.
+        // A scene id missing from `connectedSceneIDs` excludes a candidate that was not flagged.
         let unflaggedStale = [
             Candidate(window: "Stale", sceneID: "scene-stale", isKeyWindow: true, isForegroundActive: true),
             Candidate(window: "A", sceneID: "scene-a", isKeyWindow: false, isForegroundActive: true),
@@ -1108,8 +1047,8 @@ import UIKit
                 sceneID: "scene-stale", recentSceneIDs: ["scene-b", "scene-a"]
             ) == "B"
         )
-        // A retained browser from an older disconnected instance of a reconnected session is not
-        // picked while the reconnected scene has no browser yet.
+        // A browser from an older, disconnected instance of a reconnected session, while the
+        // reconnected scene has no browser yet.
         let reconnecting = [
             Candidate(window: "OldB", sceneID: "scene-b", isConnected: false, isKeyWindow: true, isForegroundActive: true),
             Candidate(window: "A", sceneID: "scene-a", isKeyWindow: true, isForegroundActive: true),
@@ -1122,8 +1061,7 @@ import UIKit
         )
     }
 
-    /// Codex round 60, item 2: a connected target scene whose browser is not built yet returns
-    /// nil instead of falling back to another ready window; once it disconnects, recency wins.
+    /// Nil, not another ready window; once the scene disconnects, recency wins.
     @Test func pickWindowReturnsNilWhileConnectedTargetSceneHasNoBrowserYet() {
         typealias Candidate = CommentMentionRoute.WindowCandidate<String>
         let candidates = [
@@ -1143,8 +1081,8 @@ import UIKit
         )
     }
 
-    /// Codex round 60, item 2: when the tapped scene is connected but not ready (first not built,
-    /// then not ready) while another window is ready, the route waits and opens in the tapped one.
+    /// The tapped scene is connected (first not built, then not ready) while another window is
+    /// ready.
     @Test func aConnectedTargetSceneNotReadyYetWaitsInsteadOfOpeningInAnotherReadyWindow() async throws {
         for caughtUp in [true, false] {
             let script = Script()
@@ -1184,7 +1122,6 @@ import UIKit
             #expect(other.opened.isEmpty, "\(caughtUp): must not open in another ready window")
             #expect(otherChats.isEmpty, "\(caughtUp): must not open chat in another ready window")
             #expect(route.isPending, "\(caughtUp)")
-            // Tapped scene builds its browser, still not ready: route continues waiting.
             targetBuilt = true
             let beforeReady = script.polls
             try await eventually("\(caughtUp): waiting while tapped browser is not ready") {
@@ -1207,9 +1144,7 @@ import UIKit
         }
     }
 
-    /// Codex round 60, item 3: when the tapped window disconnects during catch-up, the route
-    /// falls back to another window with distinct marks and action counts and opens there instead
-    /// of cancelling across windows (for both the comment and chat paths).
+    /// The fallback window has marks and action counts of its own, which must not cancel the route.
     @Test func tappedWindowDisconnectingDuringCatchUpOpensInFallbackWindowWithDifferentBaseline() async throws {
         for caughtUp in [true, false] {
             let script = Script()
@@ -1249,7 +1184,6 @@ import UIKit
             let route = CommentMentionRoute(script.environment())
             route.take(tap(), sceneID: "scene-1")
             try await eventually("\(caughtUp): catching up") { script.log == ["catchUp"] }
-            // Tapped scene disconnects during catch-up while fallback has its own mark and actions.
             tappedConnected = false
             script.gate.open()
             try await settled(route)
@@ -1267,8 +1201,6 @@ import UIKit
         }
     }
 
-    /// Codex round 60, item 3: after falling back to another window, a new user action in that
-    /// fallback window still cancels the route in the opening turn (both comment and chat paths).
     @Test func actionInFallbackWindowAfterDisconnectStillCancelsInOpeningTurn() async throws {
         for caughtUp in [true, false] {
             let script = Script()
@@ -1327,9 +1259,8 @@ import UIKit
         }
     }
 
-    /// Codex round 61, item 1: on cold launch, no browser exists at `take`. When the browser
-    /// appears during catch-up and the person acts before catch-up ends, the route counts that
-    /// new window from zero and cancels instead of adopting its already-incremented count.
+    /// No browser exists at `take`. One that appears during the catch-up is counted from zero, so
+    /// its already-incremented count cancels the route.
     @Test func coldLaunchWindowCreatedDuringCatchUpCancelsWhenUserActsBeforeCatchUpEnds() async throws {
         for caughtUp in [true, false] {
             let script = Script()
@@ -1343,7 +1274,6 @@ import UIKit
             window.isReadyForCommentMention = true
             window.actions = 1
             script.window = window
-            // Wire a chat recorder directly on the new window (Codex round 62, items 1 and 2).
             var windowChats: [String?] = []
             window.onChat = { id in
                 windowChats.append(id)
@@ -1357,9 +1287,8 @@ import UIKit
         }
     }
 
-    /// Codex round 61, item 1: a fallback window that already existed at `take` with earlier
-    /// actions takes its own baseline when it becomes the target and opens, while a window
-    /// created after `take` with actions counts from zero and cancels.
+    /// A fallback window that existed at `take` takes its own baseline when it becomes the target;
+    /// one created after `take` counts from zero.
     @Test func preExistingFallbackWindowWithEarlierActionsOpensWhilePostTapWindowCancels() async throws {
         for caughtUp in [true, false] {
             let script = Script()
@@ -1389,7 +1318,7 @@ import UIKit
             let route = CommentMentionRoute(script.environment())
             route.take(tap(), sceneID: "scene-1")
             try await eventually("\(caughtUp): catching up") { script.log == ["catchUp"] }
-            // Advance fallback's count before disconnect so a tap-time baseline would fail (Codex round 62, items 1 and 2).
+            // So a tap-time baseline would fail.
             fallback.actions += 1
             tappedConnected = false
             script.gate.open()
@@ -1520,7 +1449,7 @@ import UIKit
             route.take(tap())
             try await eventually("\(caughtUp): catching up") { script.log == ["catchUp"] }
 
-            // A user side-pane change while catch-up awaits invalidates the tap-time ticket.
+            // Invalidates the tap-time ticket.
             window.paneGate.request()
             script.gate.open()
             try await settled(route)

@@ -8,10 +8,10 @@ import Observation
 @testable import ShellUI
 import Testing
 
-/// This account, in Messages' preview.
+/// In Messages' preview.
 private let liveTestsMe = "00000000-0000-7000-8000-000000000001"
 
-/// Answers the feed's reads (no account), by path.
+/// By path, with no account.
 private final class Reads: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var answers: [String: Data] = [:]
     static let lock = NSLock()
@@ -34,8 +34,8 @@ private final class Reads: URLProtocol, @unchecked Sendable {
     }
 }
 
-/// Messages' signed-in session, standing in: keeps each request and answers a POST with the
-/// comment as the server stores it, with the mentions it kept.
+/// Keeps each request and answers a POST with the comment as the server stores it, with the
+/// mentions it kept.
 private final class Session: SiteCommentsSession, @unchecked Sendable {
     let apiBaseURL = URL(string: "https://api.example.test")!
     let clientHeader = "ios/1/1"
@@ -53,7 +53,6 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
                 "id": posted["id"] ?? "", "author": ["account_id": liveTestsMe, "handle": "abe"],
                 "body": posted["body"] ?? "", "created_at": 1_796_385_600_000, "like_count": 0, "reply_count": 0, "state": "visible",
             ]
-            // The server keeps each mention, with the friend's current handle.
             stored["mentions"] = ((posted["mentions"] as? [[String: Any]]) ?? []).map { m in
                 var kept = m
                 kept["handle"] = "ana"
@@ -66,10 +65,9 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
     }
 }
 
-/// Comment mentions on the live path (docs/research/comment-mentions-design.md §1.1, §1.4, §2.1 to
-/// §2.3, §2.2 step 5): the shell's client over Messages' feed with the server's answers scripted
-/// at the wire, Messages' preview service behind it, the sheet's ties to Messages and its tab,
-/// and the Messages adapter's conversion of an engine message. No hand-built sheet fixtures.
+/// The shell's client over Messages' feed with the server's answers scripted at the wire, Messages'
+/// preview service behind it, the sheet's ties to Messages and its tab, and the adapter's
+/// conversion of an engine message. No hand-built sheet fixtures.
 @MainActor @Suite(.serialized) struct CommentMentionsLiveTests {
     static let host = "nytimes.com"
     static let me = liveTestsMe
@@ -79,8 +77,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
 
     // MARK: Support
 
-    /// Messages' side of the client, recording what it was handed. A post runs the request the
-    /// client gave it, as Messages does.
+    /// Messages' side of the client. A post runs the request the client gave it, as Messages does.
     @MainActor final class Owner: SiteCommentMentionsOwner {
         var drafts: [CommentMentionDraft] = []
         var deletes: [(id: UUID, host: String)] = []
@@ -111,7 +108,6 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         }
     }
 
-    /// The tab the sheet opened over: its address and whether it is private.
     @Observable @MainActor final class Tab {
         var url: URL?
         var isPrivate = false
@@ -122,7 +118,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         return SiteCommentsFeed(client: CommentsClient(session: session, readProtocols: [Reads.self]), likes: likes) { SiteCommentsViewer() }
     }
 
-    /// A bounded wait for what the check reads; it returns as soon as it holds.
+    /// Returns as soon as it holds.
     private func until(_ condition: @MainActor () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(30)
         while !condition(), ContinuousClock.now < deadline {
@@ -131,7 +127,6 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         }
     }
 
-    /// A request's JSON body.
     private static func json(_ request: URLRequest) throws -> [String: Any] {
         let data = try #require(request.httpBody)
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -160,7 +155,6 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(page.mentionsOn)
         let mention = try #require(page.comments.first?.mentions.first)
         #expect(mention == SiteCommentMention(accountID: Self.ana, handle: "ana", start: 3, length: 4, name: "Ana García"))
-        // The feature off: no flag, no mentions, the words plain.
         Reads.set("/v1/comments/read", ["mode": "open", "comments": [Self.wire(Self.comment, body: "hi @ana look")]])
         let off = try await client.read(host: Self.host, cursor: nil)
         #expect(!off.mentionsOn)
@@ -190,15 +184,13 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(mentions.first?["s"] as? Int == 0)
         #expect(mentions.first?["l"] as? Int == 4)
         #expect(mentions.first?["name"] as? String == "Ana")
-        // The stored comment comes back with the server's mentions.
         #expect(stored.id == id)
         #expect(stored.isOwn)
         #expect(stored.mentions == [SiteCommentMention(accountID: Self.ana, handle: "ana", start: 0, length: 4, name: "Ana")])
     }
 
-    /// Review C6 item 1: every post from the sheet, with names or without (a draft whose names
-    /// all went at the daily limit), reaches Messages with the account that tapped Post, so
-    /// Messages sends it only as that account.
+    /// With names or without (a draft whose names all went at the daily limit), so Messages sends
+    /// it only as the account that tapped Post.
     @Test func livePostCarriesTheTappingAccountWithOrWithoutNames() async throws {
         let session = Session()
         let owner = Owner()
@@ -257,7 +249,6 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(owner.removed == [Self.comment])
         owner.removeFailure = .offline
         await #expect(throws: SiteCommentsActionError.offline) { try await client.removeMyName(from: Self.comment) }
-        // Review C13 item 1: the account that tapped reaches Messages with each of them.
         owner.removeFailure = nil
         owner.deleteAnswer = .deleted
         #expect(await client.deleteWithinWindow(Self.comment, host: Self.host, tappedAt: tapped, as: Self.ana) == .deleted)
@@ -282,7 +273,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(converted(card)?.commentMention == ChatCommentMention(comment: Self.comment, nameRemoved: false))
         card.commentMention?.nameRemoved = true
         #expect(converted(card)?.commentMention == ChatCommentMention(comment: Self.comment, nameRemoved: true))
-        // An ordinary comment card (the recipient rules failed, or no `mention`): nothing to offer.
+        // The recipient rules failed, or there is no `mention`.
         card.commentMention = nil
         #expect(converted(card)?.commentMention == nil)
 
@@ -310,7 +301,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(model.ownAccountID() == Self.me)
         service.commentsDeleting = [Self.comment]
         #expect(model.isDeleting(Self.comment))
-        // The capsule's page: the tab's address as sent (no fragment), re-fixed on a new one.
+        // The tab's address as sent (no fragment).
         #expect(model.page == Self.page)
         let next = "https://www.nytimes.com/2026/12/11/world/other.html"
         tab.url = URL(string: next)
@@ -339,13 +330,12 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         )
         let wiring = SiteCommentsMentionWiring(model: model, messages: service) { (nil, false) }
         defer { wiring.stop() }
-        // Messages is still repeating this comment's Delete: the read keeps it hidden.
+        // Messages is still repeating this comment's Delete.
         service.commentsDeleting = [Self.comment]
         await model.load()
         #expect(model.mentionsOn)
         #expect(model.threads.isEmpty)
-        // Refused in the end: it comes back with "Couldn't delete.", and once the one open sheet
-        // has read the refusal Messages forgets it.
+        // Refused in the end. Once the one open sheet has read the refusal Messages forgets it.
         service.commentsDeleting = []
         service.commentDeleteRefused(Self.comment)
         await until { model.threads.contains { $0.id == Self.comment } }
@@ -353,7 +343,6 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(model.toast == "Couldn't delete")
         #expect(service.commentDeleteRefusals.isEmpty)
 
-        // The field names Messages' friends; a block takes that friend out at once.
         let anaID = try #require(UUID(uuidString: Self.ana))
         #expect(model.field.friends[anaID] != nil)
         try await service.block(accountID: Self.ana)
@@ -361,9 +350,8 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(model.field.friends[anaID] == nil)
     }
 
-    /// Independent review round 5: two windows' sheets both hide the comment whose Delete is
-    /// pending. One refusal reaches both, whichever looks first; a sheet opened after it shows
-    /// the comment.
+    /// Two windows' sheets hide the comment whose Delete is pending: one refusal reaches both,
+    /// whichever looks first.
     @Test func wiringPutsBackARefusedDeleteInEverySheetThatHidIt() async throws {
         let service = MessagesService.preview()
         Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [Self.wire(Self.comment, body: "mine")]])
@@ -379,42 +367,37 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         defer { first.wiring.stop() }
         let second = sheet()
         defer { second.wiring.stop() }
-        // Messages is still repeating this comment's Delete: both reads keep it hidden.
         service.commentsDeleting = [Self.comment]
         await first.model.load()
         await second.model.load()
         #expect(first.model.threads.isEmpty)
         #expect(second.model.threads.isEmpty)
-        // Refused in the end: each sheet puts it back with "Couldn't delete.".
         service.commentDeleteRefused(Self.comment)
         await until { [first.model, second.model].allSatisfy { $0.threads.contains { $0.id == Self.comment } } }
         for model in [first.model, second.model] {
             #expect(model.threads.map(\.id) == [Self.comment])
             #expect(model.toast == "Couldn't delete")
         }
-        // Both sheets read it, so Messages forgets it; the comment is no longer being deleted.
         #expect(service.commentDeleteRefusals.isEmpty)
         #expect(!service.commentsDeleting.contains(Self.comment))
-        // A sheet opened after the refusal never hides the comment, so it has nothing to put back.
+        // It never hid the comment, so it has nothing to put back.
         let third = sheet()
         defer { third.wiring.stop() }
         await third.model.load()
         #expect(third.model.threads.map(\.id) == [Self.comment])
         #expect(third.model.toast == nil)
-        // Every sheet closed: Messages keeps no reader, and a refusal nobody can have hidden is
-        // not kept.
+        // Every sheet closed: a refusal nobody can have hidden is not kept.
         for open in [first, second, third] { open.wiring.stop() }
         #expect(service.commentDeleteRefusalReaders.isEmpty)
         service.commentDeleteRefused(UUID())
         #expect(service.commentDeleteRefusals.isEmpty)
     }
 
-    /// Codex round 46, item 2: a mention card in a cached chat opens its kept page only while its
-    /// chat is an accepted DM whose peer is not blocked; blocking the peer (or listing them in
-    /// `blockedAccountIDs`), a group, or a request drops `page` so a tap opens the site's root.
+    /// Only while its chat is an accepted DM whose peer is not blocked; else a tap opens the site's
+    /// root.
     @Test func mentionCardOpensItsPageOnlyInAnUnblockedAcceptedDM() async throws {
         let service = MessagesService.preview()
-        // The preview sends its chats and its requests as two events: wait for both.
+        // The preview sends its chats and its requests as two events.
         await until { service.conversations.contains { $0.peer?.id == Self.ana } && !service.requests.isEmpty }
         let anaChat = try #require(service.conversations.first { $0.peer?.id == Self.ana })
         let group = try #require(service.conversations.first { $0.kind == .group })
@@ -427,12 +410,11 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(open.host == Self.host && open.comment == Self.comment)
         #expect(open.page?.absoluteString == Self.page)
 
-        // Listed in `blockedAccountIDs` before `peer.isBlocked` catches up: no page.
+        // Before `peer.isBlocked` catches up.
         service.apply(.blocked([Self.ana]))
         let inBlockedSet = try #require(BrowserViewController.mentionCardTarget(card, in: anaChat.id, service: service))
         #expect(inBlockedSet.host == Self.host && inBlockedSet.comment == Self.comment && inBlockedSet.page == nil)
 
-        // Blocked through the service (`peer.isBlocked` and `blockedAccountIDs`): no page.
         try await service.block(accountID: Self.ana)
         await until { service.conversations.first { $0.id == anaChat.id }?.peer?.isBlocked == true }
         let blocked = try #require(BrowserViewController.mentionCardTarget(card, in: anaChat.id, service: service))
@@ -447,14 +429,11 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         let unblocked = try #require(BrowserViewController.mentionCardTarget(card, in: anaChat.id, service: service))
         #expect(unblocked.page?.absoluteString == Self.page)
 
-        // A group or a request never yields the page.
         #expect(BrowserViewController.mentionCardTarget(card, in: group.id, service: service)?.page == nil)
         #expect(BrowserViewController.mentionCardTarget(card, in: request.id, service: service)?.page == nil)
     }
 
-    /// Independent round 43, item 2: two wired sheets already loaded on the same thread; when a
-    /// delete becomes pending in `MessagesService.commentsDeleting`, the second sheet hides the
-    /// loaded row at once, and a later refusal brings it back.
+    /// The second sheet hides the row it has already loaded, and a later refusal brings it back.
     @Test func wiringHidesAlreadyLoadedRowsWhenCommentsDeletingChanges() async throws {
         let service = MessagesService.preview()
         Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [Self.wire(Self.comment, body: "mine")]])
@@ -485,8 +464,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(second.model.toast == "Couldn't delete")
     }
 
-    /// Blocking a friend from outside the sheet triggers `SiteCommentsMentionWiring` to reread
-    /// loaded comments mentioning that account so the sheet converges to the server's truth.
+    /// `SiteCommentsMentionWiring` rereads loaded comments that mention the blocked account.
     @Test func wiringRereadsLoadedCommentWhenFriendIsBlockedOutsideSheet() async throws {
         let service = MessagesService.preview()
         await until { service.friends.contains { $0.id == Self.ana } }
@@ -506,7 +484,6 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         await model.load()
         #expect(model.threads.first?.root.mentions.map(\.accountID) == [Self.ana])
 
-        // Server removes Ana's mention when the block lands; Messages notifies the wired sheet.
         own["mentions"] = []
         Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [own]])
         try await service.block(accountID: Self.ana)
@@ -514,9 +491,8 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(model.threads.first?.root.mentions.isEmpty == true)
     }
 
-    /// Codex round 49, item 2: wiring delivers a confirmed deletion to an open sheet that never
-    /// observed the comment in `MessagesService.commentsDeleting`: its loaded row goes, an earlier
-    /// held read does not bring it back, and a later read shows a comment reusing that id.
+    /// The sheet never saw the comment in `MessagesService.commentsDeleting`. An earlier held read
+    /// must not bring the row back; a later read shows a comment reusing that id.
     @Test func row_c49_2_wiringDeliversConfirmedDeleteWhenPendingSetWasMissed() async {
         let service = MessagesService.preview()
         let own = SiteComment(id: Self.comment, authorID: Self.me, handle: "abe", isOwn: true, body: "mine", created: Date())
@@ -538,8 +514,8 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         let refresh = Task { await model.load() }
         await started.wait()
 
-        // Never publish `own.id` in `commentsDeleting`; deliver only the empty set and the
-        // confirmation event (matching a fast DELETE overtaking the pending-set publication).
+        // Only the empty set and the confirmation: a fast DELETE overtakes the pending-set
+        // publication.
         client.setPage(SiteCommentsPage(comments: [other], mentionsOn: true))
         client.setReadGates(started: nil, hold: nil)
         service.apply(.commentsDeleting([]))
@@ -548,13 +524,11 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(model.threads.map(\.id) == [other.id], "loaded row leaves even without observing commentsDeleting")
         #expect(service.commentDeleteConfirms.isEmpty, "confirmation is pruned once the open sheet reads it")
 
-        // Release the earlier read containing `own`: the confirmation window re-read keeps it gone.
         await hold.open()
         await refresh.value
         await until { model.isIdleForTesting }
         #expect(model.threads.map(\.id) == [other.id], "earlier read does not bring back the deleted comment")
 
-        // A later read shows a comment reusing the id.
         let reused = SiteComment(id: own.id, authorID: Self.me, handle: "abe", isOwn: true, body: "reused", created: Date())
         client.setPage(SiteCommentsPage(comments: [reused, other], mentionsOn: true))
         await model.load()
@@ -565,9 +539,8 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(service.commentDeleteConfirmReaders.isEmpty)
     }
 
-    /// Codex round 53, item 3: Clear History discarding an unknown-outcome Delete publishes
-    /// `.commentDeletesCancelled`, releasing local hiding in every open wired sheet and bringing
-    /// the comment back without a failure toast.
+    /// Clear History discards a Delete whose outcome is unknown (`.commentDeletesCancelled`): no
+    /// failure toast.
     @Test func row_c53_3_wiringCancelsPendingDeleteOnClearHistoryAndRestoresComment() async throws {
         let service = MessagesService.preview()
         Reads.set("/v1/comments/read", ["mode": "open", "mentions": true, "comments": [Self.wire(Self.comment, body: "still on server")]])
@@ -589,11 +562,9 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         #expect(first.model.threads.map(\.id) == [Self.comment])
         #expect(second.model.threads.map(\.id) == [Self.comment])
 
-        // Unknown-outcome delete hides the row in both open sheets.
         service.apply(.commentsDeleting([Self.comment]))
         await until { first.model.threads.isEmpty && second.model.threads.isEmpty }
 
-        // Clear History empties pending deletes and emits cancellation: both sheets restore it.
         service.apply(.commentsDeleting([]))
         service.apply(.commentDeletesCancelled([Self.comment]))
         await until {

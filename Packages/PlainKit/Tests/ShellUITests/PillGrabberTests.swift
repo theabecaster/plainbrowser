@@ -5,10 +5,7 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// The phone bar's grabber inside the pill (lead, 2026-12-11, variant B; docs/state-rules.md, "The
-/// phone bar"): centred at the glass's top inner edge, hidden until the rules want it and where
-/// the host's text would crowd it, never a touch target or an element, faded (never moved) by the
-/// collapse; the address carries the tab count.
+/// docs/state-rules.md, "The phone bar".
 @MainActor
 struct PillGrabberTests {
     private let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 200))
@@ -39,7 +36,7 @@ struct PillGrabberTests {
         #expect(grabber.isHidden, "hidden until the rules want it")
         grabber.setWanted(true)
         #expect(!grabber.isHidden)
-        // The host's line at the largest sizes comes within the clearance: the grabber yields.
+        // The host's line at the largest sizes comes within the clearance.
         grabber.place(in: content, hostTextTop: bottom + CGFloat(FixedChoices.pillGrabberClearance) - 0.5)
         #expect(grabber.isHidden)
         grabber.place(in: content, hostTextTop: bottom + 4)
@@ -48,8 +45,7 @@ struct PillGrabberTests {
         #expect(grabber.isHidden)
     }
 
-    /// The host's font stops growing at XXXL: there, in the 48 pt pill, the grabber still shows
-    /// (lead, 2026-12-11: large-text users keep the sign).
+    /// The host's font stops growing at XXXL: there, in the 48 pt pill, the grabber still shows.
     @Test func itShowsAtTheLargestHostSize() {
         let grabber = PillGrabber()
         grabber.setWanted(true)

@@ -5,8 +5,7 @@ import BrowserCore
 import Testing
 import UIKit
 
-/// The circle that says a round button is on, on the bars' Messages button (the search field's
-/// buttons: `FieldOptionsTests`).
+/// On the bars' Messages button (the search field's buttons: `FieldOptionsTests`).
 @MainActor @Suite(.serialized) struct OnCircleTests {
     private func buttons() throws -> [BarButton] {
         let bar = ButtonBar(frame: CGRect(x: 0, y: 0, width: 300, height: 44))
@@ -34,8 +33,7 @@ import UIKit
         }
     }
 
-    /// The outline is the button's own image in every state, so nothing of it changes when the
-    /// circle comes or goes; the circle's edge is the outline's.
+    /// The outline is the button's own image in every state; the circle's edge is the outline's.
     @Test func theOutlineStaysAndGivesWayAtTheCirclesEdge() throws {
         guard !Motion.prefersCrossfade else { return }
         for button in try buttons() {
@@ -51,7 +49,6 @@ import UIKit
         }
     }
 
-    /// Every part of a turn takes the same spring, from where it stood to where it rests.
     @Test func aTurnGoesFromWhereItStoodToWhereItRests() {
         for (start, end) in [(CGFloat(1), CGFloat(0.8)), (0.85, 1), (0, 22), (22, 0)] {
             let values = OnCircle.values(from: start, to: end)
@@ -61,7 +58,7 @@ import UIKit
         }
     }
 
-    /// The first frame of a turn is the look it starts from: every part has begun by then.
+    /// Every part has begun by then.
     @Test func aTurnStartsWithTheLookItLeaves() throws {
         guard !Motion.prefersCrossfade else { return }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
@@ -83,13 +80,13 @@ import UIKit
         }
         let radii = try #require((mask.animation(forKey: "cornerRadius") as? CAKeyframeAnimation)?.values as? [CGFloat])
         #expect(radii.first == circle.discFrame.width / 2)
-        // The glyph too: from the size it stood at to the outline's, by the view around it.
+        // By the view around it.
         let glyph = try #require(circle.subviews.last?.subviews.first?.layer.animation(forKey: "turnScale") as? CAKeyframeAnimation)
         #expect(glyph.keyPath == "transform")
         let first = try #require(glyph.values?.first as? NSValue).caTransform3DValue
         let last = try #require(glyph.values?.last as? NSValue).caTransform3DValue
         #expect(abs(first.m11 - 1) < 0.0001 && abs(last.m11 * 0.8 - 1) < 0.001)
-        // The system's bar takes the button out and puts it back: the turn goes on, not anew.
+        // The turn goes on, not anew.
         circle.removeFromSuperview()
         for key in keys { mask.removeAnimation(forKey: key) }
         window.addSubview(circle)
@@ -112,8 +109,8 @@ import UIKit
         }
     }
 
-    /// One haptic per tap: on, the commit; off, the lighter tick; a quick second tap takes the
-    /// first one's place. Nothing without a tap, from the pointer, or after a finger that slid away.
+    /// A quick second tap takes the first one's place. Nothing without a tap, from the pointer, or
+    /// after a finger that slid away.
     @Test func onlyATapIsFeltAndOnce() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let circle = OnCircle()
@@ -144,7 +141,6 @@ import UIKit
         #expect(circle.pendingHaptic == nil, "nothing seen to turn")
     }
 
-    /// Its moment is the circle's own, and soon enough to be the tap's answer.
     @Test func theHapticIsWhereTheCirclePassesTheGlyph() {
         let reached = Motion.optionTurn.value(target: Double(OnCircle.side / 2), time: Motion.optionTurnFelt)
         #expect(abs(reached - Double(OnCircle.side / 4)) < 0.1)
@@ -163,7 +159,7 @@ import UIKit
         #expect(vertical.onCircle?.discFrame.size == CGSize(width: Metrics.tapTarget, height: Metrics.tapTarget))
     }
 
-    /// The system's bar grows its symbols with the text: Messages' as much, both looks alike.
+    /// Messages' symbol grows as much.
     @Test func theVerticalBarsGlyphGrowsWithTheText() throws {
         let vertical = try buttons()[1]
         vertical.applyMessagesFace(selected: true, unread: .none)

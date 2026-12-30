@@ -8,38 +8,29 @@ import Foundation
 import Testing
 import UIKit
 
-/// What a message coming in costs the main thread, on the app's own path (the engine's preview
-/// behind the real adapter and thread), with every side state a screen can be in (lead,
-/// 2026-12-11, class A of chat-send-scroll: main-thread work must follow the change, not the
-/// history loaded). Each state at 60 and at 3,000 loaded messages; the cost is the main thread's
-/// own work (`work()`, the instructions it retired) from the arrival until its row shows and the
-/// screen is quiet, so any walk of the history on the main thread, or any history-sized value
-/// freed there, counts wherever it is. The bound states the class: flat in history size. The 60
-/// and the 3,000 are measured in turn in one run (which goes first alternates), several times
-/// each, and the median at 3,000 is held to a fixed factor of the median at 60 (`flatFactor`),
-/// never to wall time.
+/// What a message coming in costs the main thread on the app's own path, with every side state a
+/// screen can be in. The cost is the instructions it retires (`work()`) from the arrival until the
+/// row shows and the screen is quiet, so any walk of the history there counts wherever it is.
+///
+/// The bound is that it is flat in history size: 60 and 3,000 loaded messages are measured in turn
+/// in one run, and the median at 3,000 is held to a fixed factor of the median at 60
+/// (`flatFactor`), never to wall time.
 @MainActor
 @Suite(.serialized) struct ConversationStateCostTests {
-    /// The preview's group ("Saturday hike").
     private static let chatID = "00000000-0000-7000-8000-000000000023"
-    /// Another chat, for a Hide on its way there.
     private static let otherID = "00000000-0000-7000-8000-000000000021"
     private static let sizes = [60, 3000]
 
-    /// The states a screen can be in as a message comes in.
     enum SideState: String, CaseIterable, CustomTestStringConvertible {
         case plain
-        /// A Hide in another chat, still on its way.
         case hideWaitingElsewhere
-        /// A photo still loading, on screen.
         case transfer
-        /// A Retry of a send that did not go.
+        /// Of a send that did not go.
         case retry
-        /// A message's menu open: the rows wait under it.
+        /// The rows wait under it.
         case menuOpen
-        /// Two windows on the chat.
+        /// On the one chat.
         case twoScreens
-        /// All of the above at once.
         case all
         var testDescription: String { rawValue }
 
@@ -57,14 +48,9 @@ import UIKit
 
     // MARK: Measuring
 
-    /// The calling thread's work (here, the main thread's): the instructions it retired, in
-    /// millions, from the kernel's own count for the thread (`thread_selfcounts`). Until
-    /// 2026-12-15 this was the thread's CPU time, which a loaded test Mac moves by up to 2-3x for
-    /// the same work (clock speed, efficiency cores, caches): medians of seven crossed the bounds
-    /// in four of five merge gates with the work unchanged. The same samples in instructions
-    /// (lane ci-green-2, 8 runs on test Mac 2 under other lanes' jobs): one arrival within 2% run
-    /// to run, the 3,000 against the 60 at 0.92x to 1.22x in every state, where CPU time gave 0.77x
-    /// to 2.28x in the merge gates.
+    /// The instructions the calling thread retired, in millions (`thread_selfcounts`). Not CPU
+    /// time, which a loaded Mac moves by 2-3x for the same work (clock speed, efficiency cores,
+    /// caches); instructions stay within 2% run to run.
     private static func work() -> Double {
         guard let selfCounts = Self.selfCounts else { return .nan }
         var counts: (instructions: UInt64, cycles: UInt64) = (0, 0)
@@ -72,9 +58,9 @@ import UIKit
         return status == 0 ? Double(counts.instructions) / 1e6 : .nan
     }
 
-    /// `thread_selfcounts(1, …)`: this thread's instructions and cycles (xnu's per-thread fixed
-    /// counters; the simulator's processes run on the Mac's kernel). Looked up, not linked: a host
-    /// without it fails the tests (`requireWork`) instead of loading nothing.
+    /// This thread's instructions and cycles (xnu's per-thread fixed counters; the simulator's
+    /// processes run on the Mac's kernel). Looked up, not linked: a host without it fails the tests
+    /// (`requireWork`) instead of loading nothing.
     private typealias SelfCounts = @convention(c) (Int32, UnsafeMutableRawPointer, Int) -> Int32
     private static let selfCounts: SelfCounts? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "thread_selfcounts")
         .map { unsafeBitCast($0, to: SelfCounts.self) }
@@ -83,24 +69,18 @@ import UIKit
         try #require(!work().isNaN, "this host does not count a thread's instructions (thread_selfcounts)")
     }
 
-    /// Samples of each size per case, taken in turn.
+    /// Of each size per case, taken in turn.
     private static let repeats = 7
 
-    /// The class bound: at 3,000 loaded messages, the median main-thread work of a change is at
-    /// most this many times the median of the same change at 60. Why 2: the medians of seven at
-    /// 3,000 against 60 stay within 0.92x to 1.22x in every state (instructions, see `work`), so
-    /// twice leaves 1.6 times that. One history walk on the main thread, building 3,000 messages'
-    /// rows (`walk`, about 114 million instructions), is past the bound wherever the change at 60
-    /// costs less than the walk: every arrival, the cut, and the send too, because the send's
-    /// window counts only the sending screen (the second window's share is measured by
-    /// `aMessageComingIn(.twoScreens)`): each case prints `walk` and `teeth`.
+    /// The medians at 3,000 against 60 stay within 0.92x to 1.22x, so twice leaves room, and one
+    /// history walk on the main thread (`walk`, about 114 million instructions) is still past the
+    /// bound. The send's window counts only the sending screen; the second window's share is
+    /// measured by `aMessageComingIn(.twoScreens)`.
     static let flatFactor = 2.0
-    /// Below this, a median at 60 counts as this much: noise is not a factor of nothing. Two
-    /// million instructions, a quarter of the cheapest change measured (an arrival under an open
-    /// menu, about 8 million).
+    /// A median at 60 below this counts as this much: noise is not a factor of nothing. Two million
+    /// instructions, a quarter of the cheapest change (an arrival under an open menu).
     private static let floorWork = 2.0
-    /// Most a sent message's tap-to-bubble median at 3,000 loaded messages may exceed 60 loaded:
-    /// one frame at 60 Hz (lead, 2026-12-13).
+    /// How much longer tap-to-bubble may take at 3,000 than at 60: one frame at 60 Hz.
     static let sendShowFrameBudgetMs = 16.7
 
     private static func median(_ values: [Double]) -> Double { values.isEmpty ? .nan : values.sorted()[values.count / 2] }
@@ -112,8 +92,8 @@ import UIKit
 
     private static func ms(_ values: [Double]) -> String { values.map { String(format: "%.1f", $0) }.joined(separator: ",") }
 
-    /// The cheapest walk of the history on the main thread: building its rows once (what the
-    /// bound must still see).
+    /// The cheapest walk of the history on the main thread, building its rows once: what the bound
+    /// must still see.
     private static func walk(_ messages: [ChatMessage]) -> Double {
         let start = work()
         let rows = ChatTimeline(messages: messages, isGroup: true, now: MessagesFixtureModel.referenceNow).rows
@@ -121,10 +101,8 @@ import UIKit
         return work() - start
     }
 
-    /// The median at 3,000 within `flatFactor` of the median at 60 (`small`: the same change on a
-    /// small history), both from samples taken in turn.
-    /// `factor`: the bound's factor over the small history (`flatFactor`, or a regression guard's
-    /// for a change not flat yet, logged in docs/perf-log.md).
+    /// `small`: the same change on a small history. `factor`: `flatFactor`, or a regression guard's
+    /// for a change not flat yet (docs/perf-log.md).
     private static func expectFlat(
         _ name: String, key: String, small: [Double], large: [Double], walks: [Double], detail: String = "", factor: Double = flatFactor
     ) {
@@ -141,26 +119,25 @@ import UIKit
         )
     }
 
-    /// Where the main thread's time went in the last change (the screen's own clocks, DEBUG).
+    /// The screen's own clocks, DEBUG.
     private static func split(_ controller: ConversationViewController) -> String {
         func ms(_ duration: Duration) -> String { String(format: "%.1f", Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1000) }
         return "apply \(ms(controller.lastApply)) model \(ms(controller.lastModelChange)) return \(ms(controller.lastContinuation))"
             + " transfers \(ms(controller.lastTransfers)) plansHere \(controller.longPlansMadeHereForTests) notShown \(controller.measuresNotShownForTests.suffix(4))"
     }
 
-    /// Waits, without work on the main thread, until `done`; then until the screen is quiet (no
-    /// measure under way), and a moment more for what follows on the main thread.
+    /// Without work on the main thread, until `done`; then until no measure is under way, and a
+    /// moment more for what follows on the main thread.
     private func until(_ what: String, _ done: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(30)
         // A poll's interval inside a bounded wait: the chain from the engine's preview to the rows
-        // has no single event to wait on, and a sleep costs the main thread no CPU (what is
-        // measured), where a callback chain would add its own.
+        // has no single event to wait on, and a sleep adds no work to the main thread, where a
+        // callback chain would.
         while !done(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(4)) }
         #expect(done(), "\(what) did not happen")
     }
 
-    /// Resumes one checked continuation at most once, either when the awaited event fires or when
-    /// the 30 s hang guard expires.
+    /// At most once: when the awaited event fires or when the 30 s hang guard expires.
     @MainActor
     private final class EventWaiter {
         private var continuation: CheckedContinuation<Bool, Never>?
@@ -189,8 +166,6 @@ import UIKit
                     }
                     self.continuation = continuation
                     self.timeout = Task { @MainActor [weak self] in
-                        // A 30 s hang guard for an event-driven wait: resumes the continuation once
-                        // if the callback never fires, with no polling loop.
                         try? await Task.sleep(for: seconds)
                         guard !Task.isCancelled else { return }
                         self?.finish(false)
@@ -242,7 +217,7 @@ import UIKit
         let controllers = others ? [screen.controller] + screen.others.map(\.0) : [screen.controller]
         await waitForMeasures(controllers)
         // What follows the rows on the main thread (a read the change set off, a free) has no
-        // event: the pause lets it run. No check here depends on time; the CPU it takes counts.
+        // event: the pause lets it run. No check depends on the time; its work counts.
         try await Task.sleep(for: .milliseconds(30))
     }
 
@@ -279,8 +254,8 @@ import UIKit
         controller.view.layoutIfNeeded()
         var screen = Screen(backend: backend, model: model, chat: chat, controller: controller, window: window)
         try await until("the first rows") { !controller.rows.isEmpty }
-        // Read up the history, then hold it loaded: a screen reading above its newest message
-        // keeps its pages (at the newest message it lets them go).
+        // A screen reading above its newest message keeps its pages; at the newest message it lets
+        // them go.
         read(screen, distanceFromEnd: 300)
         while model.messages(in: chat).count < size, model.hasEarlier(in: chat) {
             let before = model.messages(in: chat).count
@@ -317,14 +292,12 @@ import UIKit
     }
 
     private static func hasArrived(_ id: UUID, in controller: ConversationViewController) -> Bool {
-        // The newest held rows only: this check runs on the main thread, and a walk of 3,000
-        // held rows on each look would count as the screen's (the suites at 17d85fdce: 22 ms
-        // at 3,000 under an open menu, with the screen's own clocks near zero).
+        // The newest held rows only: this runs on the main thread, and a walk of 3,000 held rows on
+        // each look would count as the screen's.
         controller.indexByMessage[id] != nil || controller.rowsAfterMenu?.suffix(4).contains { $0.id.message == id } == true
     }
 
-    /// One message comes in; the main thread's work until it is handled (its row, or under an
-    /// open menu its rows held) and the screen is quiet.
+    /// Until its row (or, under an open menu, its held row) is there and the screen is quiet.
     private func arrival(_ screen: Screen, state: SideState, step: Int) async throws -> Double {
         if state.has(.hideWaitingElsewhere), let other = UUID(uuidString: Self.otherID),
            let message = screen.model.messages(in: other).last {
@@ -334,8 +307,8 @@ import UIKit
         let id = try #require(await screen.backend.receiveForTests(.text("Coffee after? \(step)"), in: Self.chatID))
         let arrived = try #require(UUID(uuidString: id))
         let controller = screen.controller
-        // The poll's own wake-ups grew with the arrival's wall time and counted as the screen's
-        // cost (Time Profiler, menuOpen, 2026-12-13), so the wait is by events.
+        // By events: a poll's own wake-ups grow with the arrival's wall time and would count as the
+        // screen's cost.
         if !Self.hasArrived(arrived, in: controller) {
             let waiter = EventWaiter()
             controller.onRowsShownForTests = { controller in
@@ -347,12 +320,9 @@ import UIKit
         }
         #expect(Self.hasArrived(arrived, in: controller), "the arrival did not happen")
         try await quiet(screen)
-        // The quiet moment is no main-thread work; what ran in it, counts.
         return Self.work() - start
     }
 
-    /// A message coming in, in each side state: the main thread's cost follows the change, not
-    /// the history loaded.
     @Test(.timeLimit(.minutes(5)), arguments: SideState.allCases)
     func aMessageComingIn(_ state: SideState) async throws {
         try Self.requireWork()
@@ -430,8 +400,8 @@ import UIKit
             }
         }
         if state == .plain {
-            // Hold the loaded pages without a second screen so every send at 3,000 stays at 3,000
-            // instead of dropping earlier pages on the first send.
+            // Without a second screen, so every send at 3,000 stays at 3,000 instead of dropping
+            // earlier pages on the first send.
             for screen in screens.values {
                 if let first = screen.controller.rows.first?.id.message {
                     screen.model.setLease(in: screen.chat, screen: UUID(), anchors: [first])
@@ -577,19 +547,11 @@ import UIKit
         }
     }
 
-    /// The user's own message sent, at 60 and 3,000 loaded: the main thread's cost follows the
-    /// send, not the history (Codex review on 72a3e659d: the bubble copied the window and the
-    /// adapter walked it, on the main thread), and how soon the bubble shows, the tap to its row
-    /// (`sendMs`'s moment), is printed for the old-against-new pair (lead, 2026-12-11: at 3,000
-    /// no later than before by more than a frame, at 60 the same). A second window holds the
-    /// history loaded: the send takes this one to its newest message, which alone would let the
-    /// earlier pages go.
-    /// In a long chat, waiting on the whole loaded window's off-main measure delays the sent
-    /// bubble past a frame after tapping Send instead of appearing as fast as in a 60-message
-    /// chat (lead, 2026-12-13). If the sent row sits only in the data source without an
-    /// `indexByMessage` entry or a layout frame inside the visible bounds above the composer, the
-    /// person still sees no bubble after tapping Send even though tap-to-bubble timing would
-    /// falsely look fast (Codex r3 on 95c03ee67).
+    /// The cost follows the send, not the history; the tap to the row (`sendMs`) is printed too. A
+    /// second window holds the history loaded, because the send takes this one to its newest
+    /// message, which would let the earlier pages go. The sent row must have an `indexByMessage`
+    /// entry and a frame inside the visible bounds above the composer, or the timing would look
+    /// fast with no bubble on screen.
     @Test(.timeLimit(.minutes(5))) func aSendShows() async throws {
         try Self.requireWork()
         let twoScreens = try await measureSends(state: .twoScreens, recordWalks: true)
@@ -643,13 +605,9 @@ import UIKit
         )
     }
 
-    /// The user's own text message sent at 60 and 3,000 loaded with Hide Media on: Hide Media
-    /// makes every chat judge its covers, so the send must cost what it changed there too (the
-    /// visit's covers come from `HiddenIndex`, row by row, and since send-changed-rows only from
-    /// the rows the model says changed). Flat, like a plain send: at most twice the work at 60, so
-    /// one walk of the history (about 116 million instructions) already fails it. Measured
-    /// 2026-12-16: 93 at 60 and 97-101 at 3,000 on both test Macs (it read 606-614 extra before,
-    /// docs/perf-log.md).
+    /// Hide Media makes every chat judge its covers, so the send must cost only what it changed
+    /// there too (`HiddenIndex`). At most twice the work at 60: one walk of the history (about 116
+    /// million instructions) already fails it.
     @Test(.timeLimit(.minutes(5))) func aSendShowsUnderHideMedia() async throws {
         try Self.requireWork()
         let run = try await measureSends(state: .twoScreens, recordWalks: true, hideMedia: true)
@@ -663,9 +621,9 @@ import UIKit
         )
     }
 
-    /// Back at the newest message after reading up: the earlier pages are let go. What that
-    /// costs the main thread with 3,000 read, against the same cut with 120 read (two pages, the
-    /// smallest history with a page to let go); a fresh screen for each, the sizes in turn.
+    /// The earlier pages are let go. With 3,000 read, against the same cut with 120 read (two
+    /// pages, the smallest history with a page to let go); a fresh screen for each, the sizes in
+    /// turn.
     @Test(.timeLimit(.minutes(10))) func theEarlierPagesLetGo() async throws {
         try Self.requireWork()
         let sizes = [120, 3000]
@@ -687,7 +645,7 @@ import UIKit
     }
 }
 
-/// Records the main thread's CPU time for each run-loop pass while installed during one send.
+/// Its CPU time for each run-loop pass while installed.
 private final class MainRunLoopPasses {
     private var observer: CFRunLoopObserver?
     private var passStart: Double?
@@ -702,8 +660,8 @@ private final class MainRunLoopPasses {
         passes.removeAll(keepingCapacity: true)
         passStart = nil
         let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.afterWaiting.rawValue
-        // Order after Core Animation's transaction commit (2_000_000) so `.beforeWaiting` layout
-        // and commit work counts inside the pass rather than between passes.
+        // After Core Animation's transaction commit (order 2_000_000), so `.beforeWaiting` layout
+        // and commit work counts inside the pass.
         let created: CFRunLoopObserver? = CFRunLoopObserverCreateWithHandler(
             kCFAllocatorDefault,
             activities,

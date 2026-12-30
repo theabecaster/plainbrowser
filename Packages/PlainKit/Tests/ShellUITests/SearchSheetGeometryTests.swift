@@ -2,11 +2,9 @@ import CoreGraphics
 import Testing
 @testable import ShellUI
 
-/// The search sheet's open and close as numbers (docs/research/arc-address-expand.md).
 @MainActor
 struct SearchSheetGeometryTests {
     @Test func sheetTopFollowsArcOnTheDuoOuterScreen() {
-        // Arc Search: 127 pt on the 678 pt outer screen.
         #expect(SearchSheetGeometry.sheetTop(height: 678, safeTop: 20) == 127)
     }
 
@@ -37,7 +35,7 @@ struct SearchSheetGeometryTests {
         #expect(SearchSheetGeometry.progress(start: 1, translation: 900, travel: 430) == 0)
         // Taken mid-flight, it continues from there.
         #expect(SearchSheetGeometry.progress(start: 0.6, translation: 43, travel: 430) == 0.5)
-        // No travel (the field does not move): the drag does nothing.
+        // The field does not move.
         #expect(SearchSheetGeometry.progress(start: 1, translation: 100, travel: 0) == 1)
     }
 
@@ -61,7 +59,7 @@ struct SearchSheetGeometryTests {
         #expect(abs(shown.minX - rest.minX) < 0.001 && abs(shown.minY - rest.minY) < 0.001)
         #expect(abs(shown.width - rest.width) < 0.001 && abs(shown.height - rest.height) < 0.001)
         #expect(SearchSheetGeometry.transform(open: open, rest: rest, progress: 1) == .identity)
-        // Same size (a page on a phone): a pure move.
+        // Same size, as a page on a phone.
         let move = SearchSheetGeometry.transform(open: open, rest: open.offsetBy(dx: 0, dy: 400), progress: 0)
         #expect(move.a == 1 && move.d == 1 && move.ty == 400)
     }
@@ -72,7 +70,6 @@ struct SearchSheetGeometryTests {
             let words = SearchSheetGeometry.words(progress: p)
             #expect(words.host == 0 || words.field == 0, "the site and the address never both show: \(p)")
             #expect(SearchSheetGeometry.barAlpha(progress: p) == 0 || SearchSheetGeometry.cancelAlpha(progress: p) == 0)
-            // Nor on the straight line to the curve's next point.
             let next = p + 0.137
             #expect(words.host == 0 || SearchSheetGeometry.words(progress: next).field == 0, "\(p)")
             #expect(SearchSheetGeometry.barAlpha(progress: p) == 0 || SearchSheetGeometry.cancelAlpha(progress: next) == 0, "\(p)")

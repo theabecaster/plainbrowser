@@ -6,8 +6,7 @@ import FeatureUI
 import Testing
 import UIKit
 
-/// The default-browser ask's row in the search field: its close button is whole and full size, and
-/// the row keeps its height when it says Plain is the default, so nothing under it moves.
+/// The row keeps its height when it says Plain is the default, so nothing under it moves.
 @MainActor
 struct DefaultAskRowTests {
     private func row(_ item: SheetItem, width: CGFloat, text: UIContentSizeCategory = .large) -> (UIWindow, SuggestionRow) {
@@ -58,7 +57,7 @@ struct DefaultAskRowTests {
         #expect(!done.isEnabled && done.pick == nil)
     }
 
-    /// Rows are reused: a page after the ask gets its one line, whole width and no close button.
+    /// Rows are reused.
     @Test func aReusedRowKeepsNothingOfTheAsk() {
         let (window, row) = row(.defaultBrowser(done: false), width: 358)
         defer { window.isHidden = true }

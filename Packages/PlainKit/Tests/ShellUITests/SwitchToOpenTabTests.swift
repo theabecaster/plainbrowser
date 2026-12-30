@@ -7,9 +7,8 @@ import Testing
 import UIKit
 @testable import WebEngine
 
-/// Switching to an open tab from the address bar must tell the tab lists (strip, sidebar,
-/// switcher) that the store's selection moved, and when the switch started from an untouched New
-/// Tab, close that empty tab so it does not stay behind as the selected entry.
+/// The lists (strip, sidebar, switcher) must hear that the store's selection moved, and an
+/// untouched New Tab the switch started from closes.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct SwitchToOpenTabTests {
     init() { MainHeartbeat.start() }
 
@@ -46,9 +45,8 @@ import UIKit
         }
     }
 
-    /// Notification pin: this is the test that fails without `EngineTabs.select`'s
-    /// `scheduleChange()`, because moving selection from an empty tab fires no thumbnail or page
-    /// observation for the outgoing tab.
+    /// Needs `EngineTabs.select`'s `scheduleChange()`: moving the selection from an empty tab fires
+    /// no thumbnail or page observation for it.
     @Test func selectingAnotherTabTellsTheLists() async throws {
         let engine = try await makeEngine()
         let first = engine.newTab(url: URL(string: "https://example.invalid/a")!)
@@ -59,13 +57,10 @@ import UIKit
         engine.onChange = { changes += 1 }
         #expect(engine.selectedID == second.id)
 
-        // Selecting the already-selected tab leaves the store unchanged and schedules no reload.
         engine.select(second)
         await drainMainQueue()
         #expect(changes == 0)
 
-        // Moving selection from an empty tab to another tab must notify the lists even though no
-        // thumbnail or page observation fires for the outgoing empty tab.
         engine.select(first)
         await drainMainQueue()
         #expect(engine.selectedID == first.id)
@@ -184,11 +179,8 @@ import UIKit
         #expect(notifications >= 1)
         #expect(browser.session.tabs.selectedID == third.id)
         #expect(browser.currentTab?.id == third.id)
-        // TabStore.show's empty-half branch sees an untouched empty half (`emptyHalfTabIDs`) in
-        // the focused pane, `third` outside any split, and `canPair(first, third)`, so the store
-        // itself puts `third` in that half's place and removes `emptyHalfID` with no trace.
-        // `switchToOpenTab` skips `dropEmptyTab` for split halves and leaves the split a pair
-        // containing `first` and `third`.
+        // `TabStore.show` puts `third` in the untouched empty half's place (`emptyHalfTabIDs`) and
+        // removes it with no trace. `switchToOpenTab` skips `dropEmptyTab` for split halves.
         #expect(browser.session.tabs.entry(emptyHalfID) == nil)
         #expect(browser.session.tabs.panes == [first.id, third.id])
         #expect(browser.session.tabs.focusedPane == 1)
@@ -226,9 +218,8 @@ import UIKit
         #expect(notifications >= 1)
         #expect(browser.session.tabs.selectedID == third.id)
         #expect(browser.currentTab?.id == third.id)
-        // A user's empty tab paired in a split is not in `emptyHalfTabIDs`, so TabStore.show shows
-        // `third` alone and keeps `[first, empty]` as an off-screen pair; `switchToOpenTab` must
-        // not drop `empty` or it would break that split.
+        // A user's empty tab in a split is not in `emptyHalfTabIDs`: the pair stays, off screen,
+        // and `switchToOpenTab` must not drop `empty`.
         #expect(browser.session.tabs.panes == [third.id])
         #expect(browser.session.tabs.entry(empty.id) != nil)
         #expect(browser.session.tabs.split(of: empty.id)?.tabs == [first.id, empty.id])

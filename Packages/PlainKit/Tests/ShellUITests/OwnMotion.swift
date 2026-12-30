@@ -2,19 +2,18 @@
 @testable import DesignSystem
 import Testing
 
-/// For a suite or a test that sets `Motion`'s test switches, puts the private shield up or takes it
-/// down, or posts one of the app's or the scene's own notifications (the background, a memory warning): these are one
-/// for the whole process, suites run side by side, and a post changes shared state for the others. Its
-/// tests take turns with every other such test, and each starts with the switches off and no crossfade
-/// held.
+/// For a test that sets `Motion`'s test switches, puts the private shield up or takes it down, or
+/// posts one of the app's or the scene's own notifications: these are one for the whole process,
+/// and suites run side by side. Such tests take turns, and each starts with the switches off and no
+/// crossfade held.
 ///
-/// A suite that also has `.ownMessages` names that one first, always: two orders could wait for each
-/// other for ever.
+/// A suite that also has `.ownMessages` names that one first, always: two orders could wait for
+/// each other for ever.
 struct OwnMotion: SuiteTrait, TestTrait, TestScoping {
     var isRecursive: Bool { true }
 
-    /// Around a test with all its cases, and not around each case: a case's time limit counts what
-    /// its own scope waits for, and here it waits for the other suites.
+    /// Not around each case: a case's time limit counts what its own scope waits for, and here it
+    /// waits for the other suites.
     func scopeProvider(for test: Test, testCase: Test.Case?) -> Self? {
         test.isSuite || testCase != nil ? nil : self
     }

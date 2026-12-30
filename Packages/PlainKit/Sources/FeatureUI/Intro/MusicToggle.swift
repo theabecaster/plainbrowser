@@ -5,31 +5,20 @@ import MediaPlayer
 import Soundtrack
 import SwiftUI
 
-/// The intro music's one glyph (docs/research/intro-sound.md, "The music glyph"): a speaker that
-/// turns the music and the haptic music off and on together (owner, 2026-12-05: "music and
-/// haptics mute should be one button, not two separate controls"), on the screens they play on.
-/// On at every launch; the choice lasts for the app's session and is never saved.
+/// The intro music's one glyph: a speaker that turns the music and the haptic music off and on
+/// together. On at every launch; the choice lasts for the app's session and is never saved.
 ///
-/// Off fades both out over `soundtrackMuteFade` (1.2 s), the haptics on the music's envelope; On
-/// fades both in over `soundtrackFadeIn` (1.6 s). On a device with no Taptic Engine (an iPad) it
-/// is the music's alone.
+/// The device's volume at zero (`SystemVolume`) shows Off too. A tap then opens the system's own
+/// volume slider beside it (Plain never sets the volume).
 ///
-/// The device's volume at zero (`SystemVolume`) shows Off too, live with the volume buttons: the
-/// music is not heard, and the haptic music is not felt (owner, 2026-12-17). Its tap then opens
-/// the system's own volume slider beside it (Plain never sets the volume); once the volume is up
-/// the glyph shows On and the slider tucks away. Off by the user's own choice, the tap turns it
-/// On as always.
-///
-/// Where it goes: immediately before Skip (trailing where there is no Skip), and in Passport's
-/// header before its close control. Its face is the intro's one answer (`IntroSound.button`): Off
-/// too while iOS reports another app's audio, when a tap plays the music over it, and hidden,
-/// never dimmed, while a tap could change nothing (a call, a page's sound, a failed engine).
+/// Its face is `IntroSound.button`: Off too while another app plays audio, when a tap plays the
+/// music over it, and hidden, never dimmed, while a tap could change nothing (a call, a page's
+/// sound, a failed engine).
 public struct MusicToggle: View {
-    /// What the glyph sits on.
     public enum Ground: Sendable {
-        /// The dawn window's sky: white, as Skip and the rings.
+        /// The dawn window's sky: white.
         case sky
-        /// Paper (a wide layout's words column, Passport's header): ink.
+        /// Paper: ink.
         case paper
     }
 
@@ -37,12 +26,10 @@ public struct MusicToggle: View {
     static let sliderIdentifier = "introVolumeSlider"
     static let onSymbol = "speaker.wave.2"
     static let offSymbol = "speaker.slash"
-    /// The volume slider's length beside the glyph.
     static let sliderWidth: CGFloat = 132
 
     private let ground: Ground
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The system's volume slider is open beside the glyph.
     @State private var sliderShown = false
 
     public init(on ground: Ground = .sky) {
@@ -57,7 +44,6 @@ public struct MusicToggle: View {
         off ? String(localized: "Off") : String(localized: "On")
     }
 
-    /// What a tap does.
     enum TapAction: Equatable {
         /// Turn the music on or off (and, on with the volume at zero, open the slider too).
         case toggle(openSlider: Bool)
@@ -78,8 +64,6 @@ public struct MusicToggle: View {
         let soundtrack = Soundtrack.shared, volume = SystemVolume.shared
         let button = soundtrack.sound.button
         let shown = button != .hidden, off = button != .on
-        // It comes and goes in a short fade, and nothing beside it moves: Skip is after it, the
-        // spacer before.
         Group {
             if shown {
                 Button {
@@ -92,13 +76,11 @@ public struct MusicToggle: View {
                     }
                 } label: {
                     Image(systemName: Self.symbol(off: off))
-                        // Skip's weight and size, up to the largest plain text size; past that the
-                        // Large Content Viewer shows it, and the row keeps its room.
+                        // Past the largest plain text size the Large Content Viewer shows it, and the row keeps its room.
                         .font(.body.weight(.semibold))
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                         .foregroundStyle(tint)
-                        // Matched gaps with its neighbors, never under a 44 pt target.
                         .padding(.horizontal, IntroLayout.controlPadding)
                         .frame(minHeight: 44)
                         .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
@@ -115,16 +97,13 @@ public struct MusicToggle: View {
                     if sliderShown {
                         slider(volume)
                             .frame(width: Self.sliderWidth)
-                            // Its trailing end at the glyph's leading edge.
                             .offset(x: -Self.sliderWidth)
-                            // Grows out of the glyph.
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.6, anchor: .trailing)))
                     }
                 }
                 .transition(.opacity)
                 .animation(motion, value: off)
-                // Up again: the glyph shows On at once; the slider stays while it is still moving,
-                // then tucks away.
+                // The slider stays while the volume is still moving, then tucks away.
                 .task(id: volume.level) {
                     guard sliderShown, !volume.isSilent else { return }
                     try? await Task.sleep(for: .seconds(FixedChoices.introVolumeSliderLinger))
@@ -145,8 +124,7 @@ public struct MusicToggle: View {
         Group {
             #if DEBUG
             if volume.isFake {
-                // A simulator draws no system volume slider: a stand-in that moves the stand-in
-                // level (UI tests, the matrix).
+                // A simulator draws no system volume slider: a stand-in moves the stand-in level.
                 Slider(value: Binding(get: { Double(volume.level ?? 0) }, set: { volume.set(Float($0)) }), in: 0...1)
                     .tint(tint)
             } else {
@@ -162,7 +140,7 @@ public struct MusicToggle: View {
 }
 
 /// The system's own volume control (`MPVolumeView`): the public way to let someone set the
-/// device's volume. Only its slider; the route button is hidden.
+/// device's volume.
 private struct SystemVolumeSlider: UIViewRepresentable {
     let tint: Color
 
@@ -179,8 +157,8 @@ private struct SystemVolumeSlider: UIViewRepresentable {
     }
 }
 
-/// `showsRouteButton` is deprecated (AirPlay lives in `AVRoutePickerView` now) but still shown by
-/// default; reached through this protocol, it is set without a warning.
+/// `showsRouteButton` is deprecated but still shown by default; through this protocol it is set
+/// without a warning.
 private protocol RouteButtonHiding {
     var showsRouteButton: Bool { get set }
 }

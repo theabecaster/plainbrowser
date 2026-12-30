@@ -4,22 +4,18 @@ import os
 import PerfSignposts
 import UIKit
 
-/// The later ask's words and its trip to Settings. It is a row in the empty search field, and the
-/// start screen's card when the field is closed: one sentence and one button in
-/// place of the start screen's own (`EmptyTabView.Offer`), with a close button. The shell places
-/// both when `laterAsk()` says so.
+/// The later ask's words and its trip to Settings: a row in the empty search field, or the start
+/// screen's card when the field is closed. The shell places both when `laterAsk()` says so.
 extension DefaultBrowserPrompts {
     public static let cardMessage = String(localized: "Open links from every app in Plain, with blocking on.")
     public static let cardButtonTitle = String(localized: "Set as Default Browser")
-    /// The row in the field that sent the person to Settings, once the system said yes.
     public static let doneTitle = String(localized: "Plain is your default")
     public static let cardButtonID = "defaultBrowserCardButton"
     public static let cardCloseID = "defaultBrowserCardClose"
 
-    /// Opens the system's Default Apps settings, where Plain would be picked as the browser, and
-    /// asks the system again when Plain comes back (`DefaultBrowserStatus`), so the card goes on
-    /// its own once Plain is the default. The ask is kept before Settings opens, since iOS may
-    /// say it opened only once Plain is back, and taken away again if it did not.
+    /// Opens the system's Default Apps settings, and asks the system again when Plain comes back. The
+    /// ask is kept before Settings opens, since iOS may say it opened only once Plain is back, and
+    /// taken away again if it did not.
     @MainActor
     public static func openSettings() {
         let asked = Date.now
@@ -46,7 +42,6 @@ extension DefaultBrowserPrompts {
         }
     }
 
-    /// Opens the Default Apps list and says whether it opened.
     @MainActor
     static func openDefaultApps(opened: @escaping @MainActor (Bool) -> Void) {
         Signposts.signposter.emitEvent(Signposts.defaultBrowserPrompt)
@@ -59,7 +54,6 @@ extension DefaultBrowserPrompts {
         UIApplication.shared.open(url, options: [:]) { success in opened(success) }
     }
 
-    /// The system's answer to a trip, once Plain is back.
     @MainActor
     public static func answer(to trip: DefaultBrowserStatus.Trip) async -> DefaultBrowserStatus.TripAnswer {
         #if DEBUG
@@ -90,10 +84,10 @@ extension DefaultBrowserPrompts {
 }
 
 #if DEBUG
-/// `-PlainDefaultBrowserAnswer not,default` (Debug, isolated runs only): what the system says after
-/// each trip to Settings from the intro or a later ask (`default`, `not` or `limited`; the last one stays), with
-/// Settings never opened. With `-PlainForceDefaultBrowserPrompts`, or with `-PlainDefaultBrowserKept`,
-/// where it answers the check after the launch too (`limited` when not given).
+/// `-PlainDefaultBrowserAnswer not,default` (Debug, isolated runs only): what the system says
+/// after each trip to Settings (`default`, `not` or `limited`; the last one stays), with Settings
+/// never opened. With `-PlainForceDefaultBrowserPrompts` or `-PlainDefaultBrowserKept` it answers
+/// the check after the launch too (`limited` when not given).
 enum DefaultBrowserScript {
     fileprivate static var readings: [DefaultBrowserStatus.Reading] = parse(ProcessInfo.processInfo.arguments)
 

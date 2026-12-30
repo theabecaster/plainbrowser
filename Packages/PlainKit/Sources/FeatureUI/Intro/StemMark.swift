@@ -2,25 +2,19 @@
 import DesignSystem
 import UIKit
 
-/// The Stem mark drawn with Core Animation layers, so it can assemble on the splash: the stem and
-/// ring draw like a written P, the dawn rises in the window, and the coral fold folds over along
-/// its crease. Static elsewhere (the default-browser step, the empty-tab card).
-///
-/// It wears the chosen app icon's colors (`SplashTheme`, the generator's values), so the mark in
-/// the app is the icon on the Home Screen: Dawn's cream paper, coral fold and dawn by default.
-///
-/// Every animation runs on the render server at up to 120 Hz; the main thread only starts them.
+/// The Stem mark drawn with Core Animation layers, so it can assemble on the splash; static
+/// elsewhere. It wears the chosen app icon's colors (`SplashTheme`). Every animation runs on the
+/// render server.
 final class StemMarkView: UIView {
     private let geometry = StemGeometry()
     /// Fills the view; the whole mark's settle animates here, apart from the canvas's fit.
     private let stage = CALayer()
     /// The 1024 canvas, scaled to fit the mark's box into the view.
     private let canvas = CALayer()
-    /// The assembly's timed steps (mask off, landing, done), cancelled by a skip.
+    /// The assembly's timed steps, cancelled by a skip.
     private(set) var pending: [Task<Void, Never>] = []
     private let viewLayer = CALayer()
     private let sky = CAGradientLayer()
-    /// The sun's haze along the horizon, and the sun with its corona (`SunArt`).
     private let glow = CAGradientLayer()
     private let sun = CAGradientLayer()
     private let rim = CAShapeLayer()
@@ -29,7 +23,6 @@ final class StemMarkView: UIView {
     private let ringGroup = CALayer()
     private let paper = CALayer()
     private let flapShadow = CALayer()
-    /// The fold as the icon has it.
     private let flap = CAGradientLayer()
     /// The ring's corner lying flat, while the P is written.
     private let corner = CALayer()
@@ -39,23 +32,21 @@ final class StemMarkView: UIView {
     private let drawMask = CALayer()
     private let stemStroke = CAShapeLayer()
     private let bowlStroke = CAShapeLayer()
-    /// The ring's soft shadow on the paper under it, so cream paper holds its edge on cream paper.
+    /// The ring's soft shadow, so cream paper holds its edge on cream paper.
     private let shade = CALayer()
-    /// A soft glow of the icon's own field color around an ink ring (Paper), so the dark ring holds
-    /// its edge on dark paper as it does on the icon's cream. Off for paper rings.
+    /// A soft glow around an ink ring (Paper), so it holds its edge on dark paper. Off for paper
+    /// rings.
     private let halo = CALayer()
     private let shadowed: Bool
-    /// The icon whose colors the mark wears.
     private(set) var theme: SplashTheme
     /// The paper's fills on the ring and on the flap's front: body, top-left light, warm lower right.
     private var paperFills: [(body: CAGradientLayer, light: CAGradientLayer, warm: CAGradientLayer)] = []
 
-    /// Total length of `assemble()`: under the 1.2 s budget.
     static let assembleDuration: CFTimeInterval = 1.12
 
     /// - Parameters:
-    ///   - shadowed: casts the ring's shadow on the paper under it (the intro's paper).
-    ///   - theme: the app icon whose colors it wears (`SplashTheme.theme(for: AppIcons.current)`).
+    ///   - shadowed: casts the ring's shadow on the paper under it.
+    ///   - theme: the app icon whose colors it wears.
     init(shadowed: Bool = false, theme: SplashTheme = .dawn) {
         self.shadowed = shadowed
         self.theme = theme
@@ -113,7 +104,6 @@ final class StemMarkView: UIView {
             canvas.addSublayer(shade)
         }
 
-        // The view: sky, the sun's glow, the sun, the planet's mint rim and the planet.
         viewLayer.frame = full
         let windowMask = CAShapeLayer()
         windowMask.path = g.window
@@ -138,19 +128,16 @@ final class StemMarkView: UIView {
         planet.frame = CGRect(x: planetCenter.x - pr, y: planetCenter.y - pr, width: 2 * pr, height: 2 * pr)
         planet.cornerRadius = pr
         planet.masksToBounds = true
-        // Centred on the sun (the planet's top), reaching the window's bottom.
         planet.startPoint = CGPoint(x: 0.5, y: 0)
         planet.endPoint = CGPoint(x: 0.5 + (viewBox.maxY - g.horizonY + 40) / (2 * pr), y: (viewBox.maxY - g.horizonY + 40) / (2 * pr))
         for sub in [sky, glow, sun, rim, planet] { viewLayer.addSublayer(sub) }
         canvas.addSublayer(viewLayer)
 
-        // The paper: soft top-left light and warm lower right, like the icon's ring.
         ringGroup.frame = full
         paper.frame = full
         paperMask.path = g.paper
         paper.mask = paperMask
         for sub in paperFill(full) { paper.addSublayer(sub) }
-        // The flap's contact shadow on the ring, under the lifted edge.
         flapShadow.frame = full
         flapShadow.shadowPath = g.flap
         flapShadow.shadowRadius = 9
@@ -171,7 +158,6 @@ final class StemMarkView: UIView {
         ringGroup.addSublayer(corner)
         ringGroup.addSublayer(onPaper)
 
-        // The paper's underside, from the crease to its free edge.
         flap.frame = full
         flap.locations = [0, 0.18, 0.6, 1]
         let edge = g.creasePoint - g.normal * (StemGeometry.outer - StemGeometry.creaseDistance)
@@ -205,7 +191,6 @@ final class StemMarkView: UIView {
         showAssembled()
     }
 
-    /// Paper's linear body, its top-left light and its warm lower right (colored by `paint()`).
     private func paperFill(_ full: CGRect) -> [CALayer] {
         let box = StemGeometry.box
         let body = CAGradientLayer()
@@ -229,7 +214,6 @@ final class StemMarkView: UIView {
         return [body, light, warm]
     }
 
-    /// Wears another icon's colors, at once (no animation).
     func apply(_ theme: SplashTheme) {
         guard theme != self.theme else { return }
         self.theme = theme
@@ -241,7 +225,6 @@ final class StemMarkView: UIView {
         CATransaction.commit()
     }
 
-    /// Every color of the mark, from `theme`: the icon's paper, fold and the view in its window.
     private func paint() {
         let t = theme
         sky.colors = t.sky.map(\.cgColor)
@@ -263,7 +246,6 @@ final class StemMarkView: UIView {
 
     // MARK: From the splash
 
-    /// The splash's pictures of the mark, over this one while it takes their place.
     private var worn: CALayer?
 
     /// Shows the splash's own pictures, where this mark's own parts lie.
@@ -288,7 +270,6 @@ final class StemMarkView: UIView {
         CATransaction.commit()
     }
 
-    /// The splash's pictures fade off this mark, over `duration`.
     func shed(duration: CFTimeInterval) {
         guard let old = worn else { return }
         let now = CACurrentMediaTime()
@@ -308,7 +289,6 @@ final class StemMarkView: UIView {
 
     // MARK: States
 
-    /// Removes every animation: the mark as the icon shows it.
     func showAssembled() {
         pending.forEach { $0.cancel() }
         pending = []
@@ -342,7 +322,6 @@ final class StemMarkView: UIView {
         return Task.detached(priority: .userInitiated) { SplashFoldArt.drawStrips(theme: theme, unit: 1, scale: scale) }
     }
 
-    /// Plays the corner's fold from `start` over `duration`: the splash's fold, in the canvas.
     private func fold(_ pictures: SplashBitmap, theme: SplashTheme, scale: CGFloat, at start: CFTimeInterval, duration: CFTimeInterval) {
         let made = SplashFoldStrips(pictures: pictures.image, theme: theme, unit: 1, pixel: 1 / scale)
         CATransaction.begin()
@@ -366,8 +345,8 @@ final class StemMarkView: UIView {
         CATransaction.commit()
     }
 
-    /// Plays the assembly once (about 1.1 s). `onLanded` runs when the fold lands, for a haptic.
-    /// Under Reduce Motion it is a short fade-in of the finished mark instead.
+    /// Plays the assembly once. `onLanded` runs when the fold lands, for a haptic. Under Reduce
+    /// Motion the finished mark fades in instead.
     func assemble(onLanded: @escaping @MainActor () -> Void, completion: @escaping @MainActor () -> Void) {
         showAssembled()
         // The fold's pictures are drawn for the size it has on the screen.
@@ -380,7 +359,6 @@ final class StemMarkView: UIView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        // Write the P: stem up, then the bowl round from the left.
         ringGroup.mask = drawMask
         // The corner is a piece of its own from where it can bend.
         paperMask.path = Self.stillPaper
@@ -394,20 +372,16 @@ final class StemMarkView: UIView {
         add(stem, to: stemStroke)
         add(basic("strokeEnd", from: 0, to: 1, at: now + 0.16, duration: 0.46, timing: write), to: bowlStroke)
 
-        // The whole mark settles from slightly small.
         add(spring("transform.scale", from: 0.9, to: 1, at: now, duration: 1.0), to: stage, additive: true)
 
-        // The dawn: the window lights from night, the sun rises, its glow blooms.
         add(basic("opacity", from: 0, to: 1, at: now + 0.18, duration: 0.4), to: viewLayer)
         let night = BrandArt.nightSky.map(\.cgColor)
         add(basic("colors", from: night, to: theme.sky.map(\.cgColor), at: now + 0.2, duration: 0.7, timing: write), to: sky)
         add(basic("position.y", from: sun.position.y + 96, to: sun.position.y, at: now + 0.28, duration: 0.72, timing: write), to: sun)
         add(basic("opacity", from: 0, to: 1, at: now + 0.45, duration: 0.55), to: glow)
 
-        // The fold, starting as the bowl closes.
         let foldStart = now + 0.6, foldLength = 0.46
         let wearing = theme, drawn = strips(theme: wearing), scale = pixelsPerUnit
-        // The ring's shadow comes as the paper lands.
         add(basic("opacity", from: 0, to: 1, at: foldStart, duration: 0.45), to: shade)
         add(basic("opacity", from: 0, to: 1, at: foldStart, duration: 0.45), to: halo)
 
@@ -435,13 +409,11 @@ final class StemMarkView: UIView {
         after(Self.assembleDuration, completion)
     }
 
-    /// The ring in a mark filling `rect` (a square, as `side(unit:)`): the dawn comes out from behind it.
     static func ring(in rect: CGRect) -> (center: CGPoint, radius: CGFloat) {
         let c = StemGeometry.center, box = StemGeometry.box, unit = min(rect.width / box.width, rect.height / box.height)
         return (CGPoint(x: rect.midX + (c.x - box.midX) * unit, y: rect.midY + (c.y - box.midY) * unit), StemGeometry.outer * unit)
     }
 
-    /// The ring's paper up to where it can bend.
     private static let stillPaper = StemGeometry().paper
         .intersection(StemGeometry.polygon(SplashGeometry.side(of: SplashFold.bendsFrom, outward: false)))
 

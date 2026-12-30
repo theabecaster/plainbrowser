@@ -1,22 +1,20 @@
 import DesignSystem
 import Soundtrack
 
-/// The music of the screens that have it (the first-run intro, the update intros, Passport's
-/// sign-up), heard and felt: the soundtrack (docs/research/intro-sound.md) and its haptic
-/// companion (docs/research/intro-haptics.md) as one run, so a screen cannot start, move or end
-/// one without the other. Also the app's one call into the music from outside those screens.
+/// The music of the intro, the update intros and Passport's sign-up, heard and felt: the
+/// soundtrack and its haptic companion as one run, so a screen cannot start, move or end one
+/// without the other.
 public enum IntroMusic {
-    /// A run began in this launch: the companion exists.
     private static var everBegan = false
-    /// Call once the screen's first frame is out: the music's files open off the main thread, and
-    /// whether this device can play the haptic music is known before the first slide shows.
+    /// Call once the screen's first frame is out: opens the music's files off the main thread and
+    /// learns whether this device can play the haptic music.
     @MainActor
     public static func prepare() {
         Soundtrack.shared.prepare()
         HapticCompanion.shared.prepare()
     }
 
-    /// Starts a run of music on `cue`. Keep the run and end it from the exit the user takes.
+    /// Keep the run and end it from the exit the user takes.
     @MainActor
     public static func begin(_ cue: SoundtrackCue) -> IntroMusicRun {
         everBegan = true
@@ -25,8 +23,7 @@ public enum IntroMusic {
         return IntroMusicRun(Soundtrack.shared.begin(cue), felt: felt)
     }
 
-    /// A link, a widget, a shortcut or Handoff asked for something: its page is the change, so
-    /// music still ringing from the intro goes at once. Costs nothing when none ever played.
+    /// A link, a widget, a shortcut or Handoff asked for something: music still ringing goes at once.
     @MainActor
     public static func commandArrived() {
         Soundtrack.shared.cut()
@@ -43,12 +40,10 @@ public enum IntroMusic {
 
 /// One presentation's music, heard and felt. Made by `IntroMusic.begin`.
 ///
-/// End it once, from the exit taken: `.resolve` for a completion (the ending chord, and one pluck
-/// on it), `.fade` for any other way out, `.cut` for a link arriving or the scene going away. A
-/// run released without being ended is cut.
-///
-/// While it is live, every UI haptic quiets the haptic music for a moment, so the UI haptic is
-/// felt alone (docs/research/haptics.md §4.11). The UI haptic never waits for that.
+/// End it once: `.resolve` for a completion, `.fade` for any other way out, `.cut` for a link
+/// arriving or the scene going away. A run released without being ended is cut. While it is live,
+/// every UI haptic quiets the haptic music for a moment, so the UI haptic is felt alone; the UI
+/// haptic never waits for that.
 @MainActor
 public final class IntroMusicRun {
     private let run: SoundtrackRun
@@ -64,14 +59,10 @@ public final class IntroMusicRun {
     }
 
     isolated deinit {
-        // Its own token: a newer run's observer stays.
         if let observer { Haptic.removeObserver(observer) }
-        // Released without an end: cut, as its music is.
         if !ended { HapticCompanion.shared.end(.cut, run: felt) }
     }
 
-    /// A slide change: the mix moves at once, its figure lands on the next eighth note, and the
-    /// figure is felt as four small rising taps.
     public func move(to cue: SoundtrackCue) {
         run.move(to: cue)
     }
@@ -80,15 +71,14 @@ public final class IntroMusicRun {
         run.accent(accent)
     }
 
-    /// A sheet of Plain's went up over the slide, or came down: the haptic music is quiet under it.
+    /// The haptic music is quiet under a sheet of Plain's.
     public func setSheetUp(_ up: Bool) {
         HapticCompanion.shared.setSheetUp(up, run: felt)
     }
 
     public func end(_ ending: SoundtrackEnding) {
         run.end(ending)
-        // On the same line as the music's end: what is felt stops at once. Only upward after
-        // that: a cut retires a resolve's pluck.
+        // Only upward after the first end: a cut retires a resolve's pluck.
         if !ended || ending == .cut { HapticCompanion.shared.end(ending, run: felt) }
         ended = true
         // After a resolve the ending's pluck still makes room for Let's Go's success; the

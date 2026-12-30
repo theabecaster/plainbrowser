@@ -3,34 +3,27 @@ import DesignSystem
 import SwiftUI
 import UIKit
 
-/// The intro's dawn: the Stem mark's view (a sky, a coral sun and the curve of a deep-blue planet
-/// with its mint atmosphere) seen through a window in the paper. The window changes shape at each
-/// step and the sun rises a little more each time, so the day breaks as the intro goes on.
-///
-/// All Core Animation: frames move in one UIKit spring and the sky's colors in a matching layer
-/// animation, so the render server runs them at up to 120 Hz and the main thread only starts them.
+/// The intro's dawn: the Stem mark's view seen through a window in the paper. The window changes
+/// shape at each step and the sun rises a little more each time. All Core Animation: the render
+/// server runs it and the main thread only starts it.
 final class DawnView: UIView {
     /// The sun's radius in the lowest band.
     static let smallestSun: CGFloat = 10
 
-    /// One arrangement of the dawn.
     struct Scene: Equatable {
-        /// The window, in this view's coordinates.
         var frame: CGRect
         var cornerRadius: CGFloat
-        /// How far the sun is up: 0 just peeking over the planet, 1 well up in a morning sky, -1
-        /// under the horizon.
+        /// How far the sun is up: 0 just peeking over the planet, 1 well up, -1 under the horizon.
         var rise: CGFloat
         /// The horizon, as a share of the window's height from its top.
         var horizon: CGFloat = 0.72
-        /// The sun stays left of this (in the window's coordinates): in a band it would otherwise
-        /// rise into the top row's trailing controls (the haptic music's glyph, before Skip).
+        /// The sun stays left of this (in the window's coordinates): in a band it would otherwise rise
+        /// into the top row's trailing controls.
         var sunMaxX: CGFloat = .infinity
     }
 
     private let opening = UIView()
     private let sky = GradientView()
-    /// The sun's haze along the horizon, and the sun with its corona (`SunArt`).
     private let glow = GradientView()
     private let sun = GradientView()
     private let rim = UIView()
@@ -66,8 +59,7 @@ final class DawnView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Moves the dawn to `scene`. Animated, it is one soft spring (a 0.2 s crossfade under Reduce
-    /// Motion).
+    /// Animated, it is one soft spring (a 0.2 s crossfade under Reduce Motion).
     func apply(_ scene: Scene, animation: Animation? = nil) {
         guard scene != self.scene else { return }
         let first = self.scene == nil
@@ -158,7 +150,6 @@ final class DawnView: UIView {
         }
     }
 
-    /// Where everything lies in one scene.
     private struct Parts {
         var opening, sky, planet, rim, sun, glow: CGRect
         var corner, glowAlpha, sunAlpha: CGFloat
@@ -186,7 +177,6 @@ final class DawnView: UIView {
         let radius = max(size.width, 320) * 1.5
         let planetCenter = CGPoint(x: size.width * 0.4, y: horizonY + radius)
         let planet = CGRect(x: planetCenter.x - radius, y: planetCenter.y - radius, width: 2 * radius, height: 2 * radius)
-        // The sun: small in a narrow band, larger in a tall window; it climbs with `rise`.
         let sunRadius = min(max(min(size.height, size.width) * 0.09, Self.smallestSun), 34)
         let climb = -0.3 * sunRadius + (horizonY * 0.5 + 0.3 * sunRadius) * scene.rise
         let sunCenter = CGPoint(x: min(size.width * 0.7, scene.sunMaxX - sunRadius), y: horizonY - climb)
@@ -197,7 +187,6 @@ final class DawnView: UIView {
         )
     }
 
-    /// The sky lightens from dawn toward morning as the sun rises.
     private static func sky(_ scene: Scene) -> [CGColor] {
         let dawn = BrandArt.dawnSky
         let morning = BrandArt.morningSky
@@ -206,7 +195,6 @@ final class DawnView: UIView {
     }
 }
 
-/// A view whose layer is a gradient, so its frame moves in UIKit animations.
 private final class GradientView: UIView {
     override class var layerClass: AnyClass { CAGradientLayer.self }
     var gradient: CAGradientLayer { layer as! CAGradientLayer }

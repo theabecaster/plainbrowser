@@ -5,17 +5,12 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// The Browse for Me demo: a small mock of Plain's own search on a sheet of paper (native views,
-/// no model, no web view). A question types itself into the field, Browse for Me is pressed, three
-/// sources are read, and three short points arrive, each ending with its numbered citation, as
-/// the real summary writes them.
-///
-/// It plays once by itself; a tap on its Browse for Me row plays it again (the step's one
-/// control, as the blocking demo's toggle is). Every part keeps its place from the first frame,
-/// so nothing on the step moves while it plays.
+/// The Browse for Me demo: a mock of Plain's search (native views, no model). A question types
+/// itself in, Browse for Me is pressed, three sources are read, and three points arrive with
+/// their citations. It plays once by itself; a tap on the Browse for Me row plays it again. Every
+/// part keeps its place from the first frame, so nothing on the step moves while it plays.
 struct BrowseForMeDemo: View {
     @Bindable var model: IntroModel
-    /// Characters of the question in the field.
     @State private var typed = 0
     @State private var pressed = false
     @State private var sourcesShown = 0
@@ -23,7 +18,6 @@ struct BrowseForMeDemo: View {
     @State private var pointsShown = 0
     @State private var run: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    // The example's text follows Dynamic Type; its step caps it at the largest standard size.
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 15
     @ScaledMetric(relativeTo: .body) private var fieldHeight: CGFloat = 40
     @ScaledMetric(relativeTo: .subheadline) private var pointSize: CGFloat = 13
@@ -63,7 +57,6 @@ struct BrowseForMeDemo: View {
 
     // MARK: The parts
 
-    /// The search field, drawn like the resting pill: the placeholder, then the question typing in.
     private var field: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
@@ -85,7 +78,6 @@ struct BrowseForMeDemo: View {
         .background(IntroStyle.text.opacity(0.055), in: .capsule)
     }
 
-    /// The row above the field in the real search sheet. Tapping it plays the demo again.
     private var row: some View {
         Button(action: replay) {
             HStack(spacing: 10) {
@@ -108,8 +100,8 @@ struct BrowseForMeDemo: View {
         .accessibilityIdentifier("introBrowseDemo")
     }
 
-    /// The pages it reads: an open ring while reading, then the number the points cite. Where the
-    /// three don't fit in a row (large text on a narrow phone) they keep only their numbers.
+    /// The pages it reads. Where the three don't fit in a row (large text on a narrow phone) they
+    /// keep only their numbers.
     private var sourceChips: some View {
         ViewThatFits(in: .horizontal) {
             chipRow(sites: true)
@@ -125,14 +117,11 @@ struct BrowseForMeDemo: View {
                         if index < sourcesRead {
                             Text("\(index + 1)")
                                 .font(.system(size: numberSize, weight: .bold).monospacedDigit())
-                                // The sheet's own color: white by day, night blue on the lighter
-                                // night Lagoon.
                                 .foregroundStyle(Color(uiColor: IntroPaper.sheet))
                                 .frame(width: dotSize, height: dotSize)
                                 .background(Color(uiColor: Palette.accentOnPaper), in: .circle)
                                 .transition(reduceMotion ? .opacity : .scale(scale: 0.5).combined(with: .opacity))
                         } else {
-                            // Reading: an open ring that fills with the number once read.
                             Circle()
                                 .strokeBorder(Color(uiColor: Palette.accentOnPaper), lineWidth: 1.5)
                                 .transition(.opacity)
@@ -156,7 +145,6 @@ struct BrowseForMeDemo: View {
         }
     }
 
-    /// The answer: short points, each ending with small numbered citations in Lagoon.
     private var pointList: some View {
         VStack(alignment: .leading, spacing: 7) {
             ForEach(Array(Self.points.enumerated()), id: \.offset) { index, point in
@@ -193,7 +181,6 @@ struct BrowseForMeDemo: View {
     }
 
     private func replay() {
-        // The same tick as the blocking demo's toggle.
         Haptic.selection.play()
         play(typing: false)
     }
@@ -205,7 +192,6 @@ struct BrowseForMeDemo: View {
         pointsShown = Self.points.count
     }
 
-    /// Types the question (the first time), presses the row, reads the sources, writes the points.
     /// Under Reduce Motion the finished answer crossfades in instead.
     private func play(typing: Bool) {
         run?.cancel()
@@ -267,9 +253,8 @@ struct BrowseForMeDemo: View {
     }
 }
 
-/// Settings for Apple Intelligence. No public URL opens its page, so Plain's own page in Settings
-/// is the closest the API allows (`UIApplication.openSettingsURLString`); the step's line names
-/// where to go from there.
+/// Settings for Apple Intelligence. No public URL opens its page, so this opens Plain's own page
+/// in Settings; the step's line names where to go from there.
 @MainActor
 enum AppleIntelligenceSettings {
     static func open() {

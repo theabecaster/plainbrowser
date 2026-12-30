@@ -4,8 +4,8 @@ import DesignSystem
 import Soundtrack
 import UIKit
 
-/// What the launch splash leaves the intro on a first run: its pictures and where they lie, so that
-/// the mark on the screen goes on as the intro's own (docs/decisions.md, "First run: one logo").
+/// What the launch splash leaves the intro on a first run, so the mark on the screen goes on as
+/// the intro's own (docs/decisions.md, "First run: one logo").
 struct SplashHandover {
     let art: SplashArt
     let layout: SplashLayout
@@ -13,15 +13,12 @@ struct SplashHandover {
     var haptics: HapticCuePlayer?
 }
 
-/// The icon's paper from the splash, lying over the intro's. It opens from behind the mark, a round
-/// hole with its shadow on the paper below, until it has cleared the screen.
-///
-/// The hole (a circle's bounds, its corner radius and its shade) moves on the render
-/// server, with no mask. What shows in the hole is the intro's own paper again, lying where the paper
-/// under this view lies, so the view can go without a change.
+/// The icon's paper from the splash, lying over the intro's. It opens from behind the mark, a
+/// round hole with its shadow on the paper below, until it has cleared the screen. The hole moves
+/// on the render server, with no mask: what shows in it is the intro's own paper again, so the
+/// view can go without a change.
 final class IntroSheetView: UIView {
     let layout: SplashLayout
-    /// The clock and the battery are light on this paper.
     let statusBarIsLight: Bool
     private var haptics: HapticCuePlayer?
     private let opening: IntroSheetOpening
@@ -29,7 +26,6 @@ final class IntroSheetView: UIView {
     private let ground = IntroPaper.makeGround()
     private let shade = CAGradientLayer()
 
-    /// How dark the sheet's shadow is on the paper below, under the edge toward the light.
     private static let shadow = 0.3
 
     init(_ handover: SplashHandover) {
@@ -59,7 +55,6 @@ final class IntroSheetView: UIView {
         hole.layer.addSublayer(shade)
         addSubview(hole)
         place(0)
-        // Behind the mark, and not there at all before it opens.
         hole.layer.opacity = 0
     }
 
@@ -82,7 +77,6 @@ final class IntroSheetView: UIView {
         CATransaction.commit()
     }
 
-    /// Opens the sheet; `completion` once it has cleared the screen, or has been taken away.
     func open(completion: @escaping () -> Void) {
         // Background work that holds the main thread waits, as it does for the splash.
         MainThreadQuiet.hold()
@@ -121,7 +115,6 @@ final class IntroSheetView: UIView {
         haptics?.play(opening.haptics(), atHost: CACurrentMediaTime() + 1.0 / 60)
     }
 
-    /// Reduce Motion: the icon's paper fades off the intro's, under the mark, which stays.
     func fade(completion: @escaping () -> Void) {
         haptics = nil
         UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.curveEaseInOut]) {
@@ -129,7 +122,7 @@ final class IntroSheetView: UIView {
         } completion: { _ in completion() }
     }
 
-    /// Taken away, with the intro or by a new window size, before it has opened: nothing more is felt.
+    /// Taken away before it has opened: nothing more is felt.
     isolated deinit { haptics?.stop() }
 
     /// The share of the opening after which the clock is on the intro's paper.

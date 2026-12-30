@@ -4,29 +4,25 @@ import os
 import PerfSignposts
 import SwiftUI
 
-/// The blocking demo: a small mock page (native views, no web view) with a banner ad, a sponsored
-/// box, a sticky video ad, a cookie wall and a tracker count. "Block Ads and Trackers" clears them
-/// one after another while the article reflows up into the space; off brings them back.
-///
-/// It plays once by itself (cluttered, then clean), then the user can flip it. Plain's blocking
-/// is always on (`FixedChoices.contentBlockingAlwaysOn`); the caption says so.
+/// The blocking demo: a small mock page (native views, no web view) full of ads. "Block Ads and
+/// Trackers" clears them one after another while the article reflows; off brings them back. It
+/// plays once by itself, then the user can flip it. Plain's blocking is always on
+/// (`FixedChoices.contentBlockingAlwaysOn`); the caption says so.
 struct BlockingDemo: View {
     @Bindable var model: IntroModel
-    /// Each piece of clutter has its own flag so they can leave one after another.
     @State private var cookieWall = true
     @State private var videoAd = true
     @State private var bannerAd = true
     @State private var inlineAd = true
     @State private var trackersBlocked = false
     @State private var autoPlay: Task<Void, Never>?
-    /// The page's height, to tell a short window (the Duo's outer screen) from a tall one.
     @State private var pageHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
     private static let trackerCount = 9
-    /// Under this page height the mock is compact: the masthead goes, the photo and the cookie
-    /// wall are smaller, so the wall does not cover most of the photo.
+    /// Under this page height the mock is compact, so the cookie wall does not cover most of the
+    /// photo.
     private static let compactPageHeight: CGFloat = 340
 
     private var compact: Bool { pageHeight > 0 && pageHeight < Self.compactPageHeight }
@@ -60,8 +56,7 @@ struct BlockingDemo: View {
 
     // MARK: The page
 
-    /// The page takes the height the step gives it, never its content's: the mock is a window onto
-    /// a longer page, clipped at the bottom, so a short screen (the Duo's outer screen) still fits
+    /// The page takes the height the step gives it, never its content's: a short screen still fits
     /// the title, the toggle and the button.
     private var page: some View {
         Color.white
@@ -75,10 +70,8 @@ struct BlockingDemo: View {
                 }
             }
             .overlay(alignment: .bottom) { overlays }
-            // At night the white page is dimmed a little, so it does not glare on the night paper.
             .overlay { Color.black.opacity(colorScheme == .dark ? 0.1 : 0).allowsHitTesting(false) }
             .clipShape(.rect(cornerRadius: 20, style: .continuous))
-            // A sheet on the paper: a hairline edge and a soft shadow, as the feature cards.
             .overlay {
                 RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color(uiColor: BrandArt.ink).opacity(0.08), lineWidth: 1)
             }
@@ -89,7 +82,6 @@ struct BlockingDemo: View {
             .environment(\.colorScheme, .light)
     }
 
-    /// The cookie wall, floating over the bottom of the article.
     private var overlays: some View {
         ZStack(alignment: .bottom) {
             if cookieWall {
@@ -230,7 +222,7 @@ struct BlockingDemo: View {
     }
 
     private var cookie: some View {
-        // One compact row, so a short page (the Duo's outer screen) still shows the photo above it.
+        // One compact row, so a short page still shows the photo above it.
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("We value your privacy").font(.system(size: 13, weight: .bold)).foregroundStyle(.black)
@@ -261,14 +253,12 @@ struct BlockingDemo: View {
         .tint(IntroStyle.lagoon)
         .padding(.horizontal, 16)
         .frame(minHeight: 52)
-        // The demo's one control floats over the page, so it is Liquid Glass.
         .glassEffect(.regular.tint(Color(uiColor: Palette.glassTint)), in: .rect(cornerRadius: 18, style: .continuous))
         .accessibilityIdentifier("introBlockingToggle")
     }
 
     private func startAutoPlay() {
-        // Rebuilt after it has played (the layout changed with a fold or a rotation): the page
-        // shows the toggle's state, not the cluttered start.
+        // Rebuilt after it has played (a fold or a rotation): the page shows the toggle's state.
         apply(model.blockingOn, animated: false)
         guard !model.blockingDemoPlayed else { return }
         autoPlay = Task {
@@ -300,9 +290,6 @@ struct BlockingDemo: View {
         }
     }
 
-    /// Clean: the cookie wall drops away, the video ad shrinks into its corner, the banner and the
-    /// sponsored box fold shut and the article rises into their space, the tracker count turns
-    /// into "blocked". Cluttered is the same in reverse.
     private func apply(_ on: Bool, animated: Bool) {
         let steps: [(Double, () -> Void)] = [
             (0.0, { cookieWall = !on }),
@@ -324,7 +311,6 @@ struct BlockingDemo: View {
 }
 
 private extension AnyTransition {
-    /// A piece of clutter folding shut: it fades and squeezes to nothing while the page closes up.
     static var clutter: AnyTransition {
         .opacity.combined(with: .scale(scale: 0.92, anchor: .top))
     }

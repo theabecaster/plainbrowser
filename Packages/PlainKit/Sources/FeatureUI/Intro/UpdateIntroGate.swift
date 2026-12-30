@@ -2,27 +2,22 @@ import BrowserCore
 import Foundation
 import os
 
-/// Whether an update intro was seen, per id (docs/research/update-intro.md §2.2). The one reader
-/// and writer of both keys. Every write is a monotonic merge (add an id, raise `Newest`), never a
-/// remove or a lower value, so writers in any order give the same result. A writer names the
-/// intro it marks; nothing marks "the current one" implicitly except onboarding, whose rule is
-/// exactly that (§2.3).
-///
-/// Per device, in backups, never synced: `TestIsolation.defaults`, beside `IntroGate`.
+/// Whether an update intro was seen, per id: the one reader and writer of both keys. Every write
+/// is a monotonic merge (add an id, raise `Newest`), so writers in any order give the same
+/// result. Per device, in backups, never synced.
 public nonisolated enum UpdateIntroGate {
     /// Id to sequence of every intro seen here (`[String: Int]`).
     public static let seenKey = "PlainUpdateIntrosSeen"
     /// The highest sequence any build on this device declared as current (Int).
     public static let newestKey = "PlainUpdateIntroNewest"
 
-    /// Seen: its id is in the dictionary, or a newer intro was current here once (a downgrade
-    /// never revives a retired intro, seen or not).
+    /// Its id is in the dictionary, or a newer intro was current here once: a downgrade never revives
+    /// a retired intro.
     public static func isSeen(_ intro: UpdateIntro, defaults: UserDefaults = TestIsolation.defaults) -> Bool {
         if seen(defaults)[intro.id] != nil { return true }
         return intro.sequence < defaults.integer(forKey: newestKey)
     }
 
-    /// Records `intro` as seen, for good.
     public static func markSeen(_ intro: UpdateIntro, defaults: UserDefaults = TestIsolation.defaults) {
         var all = seen(defaults)
         if all[intro.id] == nil {
@@ -38,8 +33,8 @@ public nonisolated enum UpdateIntroGate {
         defaults.set(intro.sequence, forKey: newestKey)
     }
 
-    /// Onboarding finished or was skipped: the new user met the features there (or chose not
-    /// to), so every declared intro is spent, whatever its ships flag says (§2.3).
+    /// The new user met the features in onboarding (or chose not to), so every declared intro is
+    /// spent.
     public static func onboardingFinished(defaults: UserDefaults = TestIsolation.defaults) {
         for intro in UpdateIntros.declared { markSeen(intro, defaults: defaults) }
     }
@@ -49,8 +44,8 @@ public nonisolated enum UpdateIntroGate {
     }
 }
 
-/// What the launch arguments do to the update intro (update-intro.md §2.5). First match wins:
-/// skip, due, show, respect seen, the isolation off-switch, then the defaults.
+/// What the launch arguments do to the update intro. First match wins: skip, due, show, respect
+/// seen, the isolation off-switch, then the defaults.
 public nonisolated enum UpdateIntroOverride: Sendable, Equatable {
     /// A real launch: the keys and the intro's rules decide.
     case none
@@ -62,8 +57,8 @@ public nonisolated enum UpdateIntroOverride: Sendable, Equatable {
     /// `-PlainShowUpdateIntro` (Debug, isolated only): due whatever the keys say, the check
     /// answered `.show` at once.
     case show
-    /// `-PlainRespectUpdateIntroSeen` (Debug, isolated only): the isolated run's own keys and the
-    /// real check decide, as for a real user.
+    /// `-PlainRespectUpdateIntroSeen` (Debug, isolated only): the run's own keys and the real check
+    /// decide.
     case respectSeen
 
     public static let skipArgument = "-PlainSkipUpdateIntro"
@@ -88,8 +83,7 @@ public nonisolated enum UpdateIntroOverride: Sendable, Equatable {
         return isolated ? .off : .none
     }
 
-    /// Due whatever the keys and the ships flag say (the forced arguments: tests and captures in
-    /// any configuration).
+    /// Due whatever the keys and the ships flag say.
     var forcesDue: Bool {
         switch self {
         case .due, .show: true
@@ -97,7 +91,6 @@ public nonisolated enum UpdateIntroOverride: Sendable, Equatable {
         }
     }
 
-    /// The check is a double answering `.show` at once.
     var scriptsCheck: Bool {
         switch self {
         case .due(let scripted): scripted

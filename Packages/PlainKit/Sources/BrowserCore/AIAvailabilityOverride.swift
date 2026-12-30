@@ -8,8 +8,7 @@ import Foundation
 extension AIAvailability {
     /// The Debug launch override: `-PlainAIAvailability off,available` answers each check with
     /// the next state and keeps the last one. Honored only in Debug builds and isolated runs
-    /// (`TestIsolation`), so a UI test can walk every state on any simulator, whatever the Mac's
-    /// own Apple Intelligence says.
+    /// (`TestIsolation`), so a UI test can walk every state on any simulator.
     public static let overrideArgument = "-PlainAIAvailability"
 
     /// The states the override lists, in order, or nil when it is missing or names an unknown

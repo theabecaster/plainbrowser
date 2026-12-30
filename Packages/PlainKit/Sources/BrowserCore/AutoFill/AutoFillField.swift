@@ -1,7 +1,7 @@
 import Foundation
 
-/// What one form field asks for (docs/research/autofill.md). The contact kinds make an address,
-/// the card kinds a payment card; a field is one or neither, never both.
+/// What one form field asks for. The contact kinds make an address, the card kinds a payment
+/// card; a field is one or neither, never both.
 public enum AutoFillKind: String, Sendable, CaseIterable, Codable {
     case name, givenName, middleName, familyName
     case organization

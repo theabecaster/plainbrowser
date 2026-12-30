@@ -1,8 +1,8 @@
 import Foundation
 
-/// Reads a payment card from the text a camera recognized on it (docs/research/autofill.md,
-/// "Card scan"). iOS has no public card scanner, so Plain reads the card's printed text with
-/// VisionKit and finds the number and the expiry here. Pure: the camera view feeds it lines.
+/// Reads a payment card from the text a camera recognized on it. iOS has no public card scanner,
+/// so the camera view reads the printed text with VisionKit and the number and the expiry are
+/// found here.
 public enum CardScan {
     public struct Reading: Equatable, Sendable {
         /// Digits only, valid for its brand (length and check digit).

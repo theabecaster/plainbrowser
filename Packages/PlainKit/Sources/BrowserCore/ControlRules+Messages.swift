@@ -1,42 +1,26 @@
 import Foundation
 
-/// Messages' place in the shell (lane `msg-ui`; `messages-placement.md`, "Option A rules", and
-/// "Easy to find", owner 2026-12-07).
+/// Messages' place in the shell.
 extension ControlRules {
     /// Messages shows beside the page where the side pane can (the Duo's inner screen, iPad),
     /// and as a full-screen paper surface elsewhere.
     public var messagesInSidePane: Bool { state.canShowSidePane }
 
     /// Send in Plain: on a regular page that can be shared. Never in a private tab: a private
-    /// page's address leaves only through the system's Share, by the user's own hand. The shell
-    /// adds what the rules cannot see: signed in, with someone to send to.
+    /// page's address leaves only through the system's Share. The shell adds what the rules cannot
+    /// see: signed in, with someone to send to.
     public var sendInPlain: Bool { shareAndCopy && !state.isPrivate }
 
-    /// The Messages glyph inside the resting pill, at the end opposite Reload, only while something
-    /// is unread (owner, 2026-12-07, build 2612070846: "only show the message bubble there when
-    /// there's unread messages"). Always there, it read as part of the page; now it is a
-    /// notice that comes and goes. With unread, for everyone wherever Messages exists: on a page,
-    /// on the start screen, in private tabs and the reader (a place, not a page). Gone while the
-    /// field is open (the field takes the pill) and while Hide Items picks (the bar stands aside).
-    /// The bar's collapse fades it with Reload, so the compact pill and the slim band stay the host
-    /// alone. Selected while Messages is the side pane's section: a tap there hides the pane, as
-    /// Safari's sidebar button does. Nothing unread: the start screen's shortcut, More's dot and
-    /// the page sheet's chip are the ways in.
-    ///
-    /// Since 2026-12-07 (later, owner: "add the messages button to the side bar and equivalent in
-    /// other screens and take messages out from in the three dots menu"): the bar's own Messages
-    /// button (`messagesButton`) is the way in everywhere, so the pill's glyph is gone.
+    /// The Messages glyph inside the resting pill: always hidden, because the bar's Messages button
+    /// (`messagesButton`) is the way in everywhere.
     public func pillMessages(_ unread: MessagesUnread) -> PillMessagesFace { .hidden }
 
-    /// More carries no Messages dot: the page sheet no longer holds Messages; the bar's Messages
-    /// button carries the unread itself.
+    /// More carries no Messages dot: the bar's Messages button carries the unread itself.
     public func moreShowsUnread(_ unread: MessagesUnread) -> Bool { false }
 
-    /// The bar's Messages button (owner, 2026-12-07): in every bar Plain draws (the phone's bottom
-    /// row, the top bar, the skinny bar, the Duo's vertical bar), on pages and the start screen,
-    /// in private tabs too (Messages is a place, not a page: nothing of the tab reaches it),
-    /// wherever the app has Messages. The bar steps away while editing, finding and picking, and
-    /// the button with it.
+    /// The bar's Messages button: in every bar Plain draws, on pages and the start screen, wherever
+    /// the app has Messages. In private tabs too: Messages is a place, not a page, and nothing of
+    /// the tab reaches it. It steps away with the bar while editing, finding and picking.
     public var messagesButton: ControlVisibility { state.offersMessages ? .shown : .hidden }
 
     /// The button's face: selected while Messages is on screen (the side pane's section, or its
@@ -45,8 +29,7 @@ extension ControlRules {
 
     /// Messages fills the window beside the Duo's vertical bar (the outer screen): the page's
     /// buttons there have nothing on screen to act on, so they rest, and the Messages button,
-    /// selected, is the way back (owner, 2026-12-22: "they are pointless except the messages
-    /// button of course"). Never under a top bar: a chat at Full Width there keeps its page.
+    /// selected, is the way back. Never under a top bar: a chat at Full Width there keeps its page.
     public var barRestsForMessages: Bool { state.isMessagesSurfaceOpen && state.usesVerticalBar }
 
     /// What a page button of the bar shows, given its own rule: at rest, dim in its place. A

@@ -121,10 +121,10 @@ public enum AutoFillRules {
         }
     }
 
-    // No footers explain AutoFill (owner, 2026-12-09: "just provide the feature"): how it works,
-    // where cards live and what syncs are the privacy policy's (docs/ui-reference.md, "Settings").
-    /// The one line Settings > AutoFill shows, and only on a device with no passcode: the state
-    /// where cards can't be saved and the user can change that. Never names Face ID or the
-    /// iPhone: the same words are right with Touch ID and on an iPad.
+    // No footers explain AutoFill: how it works, where cards live and what syncs are the privacy
+    // policy's (docs/ui-reference.md, "Settings").
+    /// The one line Settings > AutoFill shows, only on a device with no passcode, where cards can't
+    /// be saved. Never names Face ID or the iPhone: the same words are right with Touch ID and on an
+    /// iPad.
     public static let noPasscodeLine = String(localized: "Set a passcode to save cards.")
 }

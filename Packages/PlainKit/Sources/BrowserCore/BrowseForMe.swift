@@ -38,11 +38,10 @@ public enum BrowseForMe {
     /// `a.result-link`; sponsored rows carry `result-sponsored`, and ad links go through `y.js`.
     static let duckDuckGoLite = Recipe(links: "a.result-link", ads: ".result-sponsored")
 
-    /// The recipes for engines whose own results page Plain reads, by engine id. Checked against
-    /// the live pages in a hidden view (2026-11-27): Bing's titles are `h2`s inside the result's
-    /// link, and its links go straight to the sites. Not here, so their users get DuckDuckGo's
-    /// lite page (docs/research/browse-for-me.md): Google answers a hidden view with its "turn on
-    /// JavaScript" page and no results; Brave links its results through encrypted `/go/v1#…`
+    /// The recipes for engines whose own results page Plain reads, by engine id. Bing's titles are
+    /// `h2`s inside the result's link, and its links go straight to the sites. Users of the engines
+    /// not here get DuckDuckGo's lite page: Google answers a hidden view with its "turn on
+    /// JavaScript" page and no results, and Brave links its results through encrypted `/go/v1#…`
     /// redirects that can't be read without following them.
     static let recipes: [String: (recipe: Recipe, hosts: [String])] = [
         SearchEngine.bing.id: (
@@ -52,8 +51,7 @@ public enum BrowseForMe {
     ]
 
     /// The results pages to try for `query`, in order: the user's engine when Plain has a recipe
-    /// for it (Bing), then DuckDuckGo's lite page. Every other engine, DuckDuckGo's own included,
-    /// goes straight to the lite page.
+    /// for it, then DuckDuckGo's lite page.
     public static func resultsPages(for query: String, engine: SearchEngine) -> [ResultsPage] {
         var pages: [ResultsPage] = []
         if let (recipe, hosts) = recipes[engine.id], let url = engine.resultsURL(for: query) {
@@ -100,10 +98,9 @@ public enum BrowseForMe {
         }
     }
 
-    /// The organic results among `links`, in page order: ads and their redirects out, the
-    /// engine's own pages out, engines' redirect links unwrapped, sites whose pages hold no
-    /// readable text out (`FixedChoices.browseSkippedSites`), and one page per site, so five
-    /// sources are five points of view. At most `limit`.
+    /// The organic results among `links`, in page order, at most `limit`: ads, the engine's own
+    /// pages and sites with no readable text (`FixedChoices.browseSkippedSites`) are out, engines'
+    /// redirect links are unwrapped, and one page per site is kept, for more points of view.
     public static func organicResults(
         _ links: [Link], engineHosts: [String], limit: Int = FixedChoices.browseCandidates
     ) -> [Result] {
@@ -231,8 +228,7 @@ public enum BrowseForMe {
 
     /// A long page brought to `limit` characters for Summarize Page: its opening (where articles
     /// put what matters) and then paragraphs spread evenly over the rest, in their own order, so
-    /// the summary covers the whole page in one pass of the model. A page that fits is returned
-    /// whole.
+    /// the model covers the whole page in one pass. A page that fits is returned whole.
     public static func condense(_ text: String, limit: Int) -> String {
         guard text.count > limit else { return text }
         let paragraphs = text.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -1,9 +1,8 @@
 import Foundation
 
 // docs/state-rules.md as plain values. The shell describes the state it is in (`ChromeState`,
-// `GalleryState`); these rules say which control shows, hides or dims. The view code only applies
-// the answer, so every "is this control on screen?" decision lives here and is tested over the
-// state matrix on macOS (BrowserCoreTests/ControlRulesTests).
+// `GalleryState`); these rules say which control shows, hides or dims, and the view code only
+// applies the answer.
 
 /// How a control appears in the current state.
 public enum ControlVisibility: Sendable, Equatable {
@@ -68,7 +67,7 @@ public enum PageAppearanceIndicator: Sendable, Equatable {
 }
 
 /// What page appearance is doing on the page on screen, toward the colors it shows in (dark in
-/// dark colors, light in light). docs/research/dark-pages-optin.md, the state table.
+/// dark colors, light in light).
 public enum DarkPagesPage: Sendable, Equatable {
     /// A page that already shows that way by its own design, or not checked yet.
     case none
@@ -99,8 +98,8 @@ public struct ChromeState: Sendable, Equatable {
     /// A tab is on screen. An empty tab counts; no tab at all (first run) does not.
     public var hasTab = false
     /// The tab on screen is its list's fallback (`TabStore.fallbackTabIDs`): the empty tab Plain
-    /// made where the last tab closed, or at launch with none. Alone, it stands where "no tab"
-    /// stood, and the bar looks as it did then (`standsForNoTab`).
+    /// made where the last tab closed, or at launch with none. Alone, it stands for "no tab"
+    /// (`standsForNoTab`).
     public var isFallback = false
     /// The tab on screen has an address: loaded, loading, failed or crashed. False is Start.
     public var hasPage = false
@@ -120,8 +119,8 @@ public struct ChromeState: Sendable, Equatable {
     public var hasQuery = false
     /// The empty field shows rows of its own (recent pages, closed tabs, a copied link).
     public var showsFocusRows = false
-    /// Open tabs besides the one on screen, regular and private together. An empty tab is a tab
-    /// and counts (owner, 2026-11-29; docs/state-rules.md, principle 7).
+    /// Open tabs besides the one on screen, regular and private together. An empty tab counts
+    /// (docs/state-rules.md, principle 7).
     public var others = 0
     /// Tabs in the on-screen tab's own list (regular or private), itself included.
     public var listCount = 0
@@ -141,8 +140,7 @@ public struct ChromeState: Sendable, Equatable {
     /// The archive holds at least one tab.
     public var hasArchived = false
     /// The window's profile keeps nothing yet (no favorites, recent pages or unread reading list)
-    /// and the import offer was never retired: the start screen offers Import from Another
-    /// Browser (docs/research/import.md).
+    /// and the import offer was never retired: the start screen offers Import from Another Browser.
     public var offersImport = false
     /// The buttons sit in the system's vertical bar (iPhone Duo): it dims instead of hiding.
     public var usesVerticalBar = false
@@ -151,8 +149,8 @@ public struct ChromeState: Sendable, Equatable {
     public var usesTopBar = false
     // Facts about the page, for the page menu.
     public var isWebPage = false
-    /// The tab shows a shared post in Plain's post frame (docs/research/messages.md §4): never a
-    /// web page (`isWebPage` is false), and the page's own tools have nothing to act on.
+    /// The tab shows a shared post in Plain's post frame: never a web page (`isWebPage` is false),
+    /// and the page's own tools have nothing to act on.
     public var isPostFrame = false
     public var isReaderAvailable = false
     public var isPDF = false
@@ -237,22 +235,19 @@ public struct ControlRules: Sendable, Equatable {
     public var barShown: Bool { !state.isEditing && !state.isFindOpen && !state.isHidingItems }
 
     /// Start mode with the field closed, in the glass bar: the bar holds at most Tabs and More, so
-    /// it shrinks to a round glass button beside the pill (a capsule with both) instead of a
-    /// full-width bar with one button at its end. Start is its own mode, so the bar may change
-    /// shape (§1, principle 5). The Duo's vertical bar packs its own items.
+    /// it shrinks to a round glass button beside the pill (a capsule with both). The Duo's vertical
+    /// bar packs its own items.
     public var barBesidePill: Bool { isStart && !state.isEditing && !state.usesVerticalBar }
 
     /// The phone's own bottom bar holds the buttons (every iPhone but the Duo, in portrait and on
-    /// its side): one row, Back, the pill, then Tabs and More (owner, 2026-11-29;
-    /// docs/research/phone-bar.md, option A). The Duo's vertical bar and the top bar are not it.
+    /// its side): one row, Back, the pill, then Tabs and More.
     public var usesPhoneBar: Bool { !state.usesVerticalBar && !state.usesTopBar }
 
     /// The bar may leave the screen while the user reads (state rules, "Chrome while reading"):
-    /// only on a loaded page. Not while it loads (the pill carries the progress and the page may
-    /// not have painted), not on a failed, crashed or resend page (its button is the next step),
-    /// not while editing or finding, and never for VoiceOver or Switch Control, which need the
-    /// bar in reach. The pill stays allowed in all of these, as it is today. The page must also
-    /// be long enough, which the shell checks from the scroll view.
+    /// only on a loaded page. Not while it loads (the pill carries the progress), not on a failed,
+    /// crashed or resend page (its button is the next step), not while editing or finding, and never
+    /// for VoiceOver or Switch Control, which need the bar in reach. The shell also checks from the
+    /// scroll view that the page is long enough.
     public var chromeMayHide: Bool {
         isPageShowing && state.condition == .loaded && !state.isEditing && !state.isFindOpen
             && !state.usesAssistiveTech
@@ -260,9 +255,7 @@ public struct ControlRules: Sendable, Equatable {
 
 
     /// Leftmost; dim inside Page so its place stays muscle memory. Hidden on Start, except in
-    /// the wide top bar, where Back and Forward are always in the row (owner, 2026-11-29: "both
-    /// forward and back should always exist, just dim when not available"), so the row never
-    /// changes shape.
+    /// the wide top bar, where Back and Forward are always in the row, so it never changes shape.
     public var back: ControlVisibility {
         guard !isStart else { return state.usesTopBar ? .dimmed : .hidden }
         // A narrow phone's bar has one place for history: with nowhere back, Forward has it.
@@ -276,9 +269,8 @@ public struct ControlRules: Sendable, Equatable {
 
     /// Hidden until there is somewhere forward; dim in the vertical bar and in the wide top bar,
     /// which always shows it (as `back`). In the reader it does nothing, so a Forward already
-    /// showing dims. In the phone bar a hidden Forward gives its slot to the pill: it joins Back's
-    /// capsule only while it can act, Back never moves, and the change waits while a finger is on
-    /// the bar (`forwardHeld`).
+    /// showing dims. In the phone bar it joins Back's capsule only while it can act, and the change
+    /// waits while a finger is on the bar (`forwardHeld`).
     public var forward: ControlVisibility {
         guard !isStart else { return state.usesTopBar ? .dimmed : .hidden }
         let base: ControlVisibility
@@ -291,9 +283,8 @@ public struct ControlRules: Sendable, Equatable {
     }
 
     /// Forward in the phone bar's row: always, except on a narrow phone (`narrowPhoneBar`) while
-    /// Back can act. There it is in Back's long press and the page sheet's address row; with
-    /// nowhere back it takes Back's place, so the history place is never empty and never two
-    /// wide (`forward` still says whether there is somewhere forward).
+    /// Back can act (then it is in Back's long press and the page sheet's address row). With nowhere
+    /// back it takes Back's place, so the history place is never empty and never two wide.
     public var forwardInPhoneBar: Bool { !narrowPhoneBar || !state.canGoBack }
 
     /// What the phone bar's Forward shows while a finger rests on the bar: its place (in the bar or
@@ -304,60 +295,43 @@ public struct ControlRules: Sendable, Equatable {
         return isPlaced ? .dimmed : .hidden
     }
 
-    /// New Tab in the Duo's bars (docs/research/new-tab.md): in every state with the bar, regular
-    /// or private, loaded or not, and on Start too: New Tab always adds a tab, so there is always
-    /// one to add (owner, 2026-11-29: "we should be able to open many new tabs as we want"). Never
-    /// in the phone bar (owner, 2026-11-29): there New Tab is the tabs menu's first item, the page
-    /// sheet's chip (`moreNewTab`), the swipe past the last tab, the switcher's "+" and Command-T
-    /// (the pill searches in the tab on screen since 2026-11-30, owner: "Same tab"). With no tabs
-    /// too, in both modes (owner, 2026-12-22: "when I close all tabs in regular mode, there's no way
-    /// to add more empty tabs if I wanted to"): the first tap makes the empty tab on screen the
-    /// user's, the next adds one.
+    /// New Tab in the Duo's bars: in every state with the bar, since New Tab always adds a tab.
+    /// Never in the phone bar: there it is the tabs menu's first item, the page sheet's chip
+    /// (`moreNewTab`), the swipe past the last tab, the switcher's "+" and Command-T. With no tabs
+    /// too, in both modes: the first tap makes the empty tab on screen the user's, the next adds one.
     public var newTab: ControlVisibility { usesPhoneBar || usesSkinnyBar ? .hidden : .shown }
 
     /// No tab of the user's on screen: none at all (before the saved tabs are in), or a fallback
-    /// tab alone in its list (docs/state-rules.md, principle 1). The window always shows a tab,
-    /// but a fallback alone in its list is the start screen "with no tabs" of that list, regular
-    /// or private, whatever the other list holds (owner, 2026-12-07: "I should be able to go to
-    /// the no tabs state by closing the last tab in both regular and private mode"): no New Tab
-    /// card and no Close Tab, which would each only make another one like it. New Tab stays
-    /// (`newTab`, `moreNewTab`). The Tabs
-    /// slot stays while the other list has tabs (`galleryHasCards`): the switcher is the way to
-    /// them.
+    /// tab alone in its list (docs/state-rules.md, principle 1), whatever the other list holds. Then
+    /// there is no New Tab card and no Close Tab, which would each only make another one like it.
+    /// New Tab stays (`newTab`, `moreNewTab`), and so does the Tabs slot while the other list has
+    /// tabs (`galleryHasCards`).
     public var standsForNoTab: Bool { !state.hasTab || (state.isFallback && state.listCount <= 1) }
 
     /// The wide top bar beside the sidebar (Tab Layout Left or Right): Back, Forward, the pill and
-    /// the sidebar's toggle only (owner, 2026-12-01: "leave back and forward and reload on the
-    /// address bar but settings (dots), new tab and tab switcher can be removed"). New Tab lives in
-    /// the sidebar's header; the mode, All Tabs and More (the page sheet) in its footer; the pill's
-    /// long press still opens the page sheet.
+    /// the sidebar's toggle only. New Tab lives in the sidebar's header; the mode, All Tabs and More
+    /// (the page sheet) in its footer; the pill's long press still opens the page sheet.
     public var usesSkinnyBar: Bool { state.usesTopBar && state.sideTabs }
 
     /// History, Settings and Edit Favorites apply everywhere: in the bar's More, or in the
     /// sidebar's More beside the skinny bar.
     public var more: ControlVisibility { usesSkinnyBar ? .hidden : .shown }
 
-    /// Tabs whenever the switcher has a card, the swipe up's predicate: with one page tab the tap
-    /// opens its card, as dragging the bar up does (owner, 2026-11-27). With
-    /// side tabs the slot shows and hides the sidebar, which is always there to toggle (M3).
+    /// Tabs whenever the switcher has a card, the swipe up's predicate. With side tabs the slot shows
+    /// and hides the sidebar, which is always there to toggle.
     public var tabsSlot: TabsSlotFace {
         state.sideTabs || opensGallery ? .tabs : .hidden
     }
 
     /// The switcher can open: it has a card, or the wide top bar shows, whose buttons each keep a
-    /// place of their own. With nothing open Tabs stays there and opens the empty switcher (its
-    /// New Tab, its Private side), so the bar has no hole (lead, 2026-12-22; it narrows the owner's
-    /// rule of 2026-11-26 to the phone and the Duo's outer screen).
+    /// place of their own. With nothing open Tabs stays there and opens the empty switcher, so the
+    /// bar has no hole.
     public var opensGallery: Bool { state.usesTopBar || galleryHasCards }
 
-    /// The phone bar draws the tabs slot as the grabber inside the pill (lead, variant B), not as
-    /// a button in the trailing capsule (owner, 2026-12-11: "the bottom bar seems too
-    /// overloaded ... maybe the tab switcher toggle since you can already go by swiping up the
-    /// bar, but that also needs to somehow be designed to be intuitive"). On a page the row is
-    /// Back, the pill, Messages and More; on Start the pill with Messages and More beside it (one
-    /// bar language on a phone; lead, 2026-12-11). The grabber says the bar pulls up and takes no
-    /// touch: the bar's swipe up opens the switcher, More's hold the tabs menu. The Duo's bars and
-    /// the top bar keep their Tabs.
+    /// The phone bar draws the tabs slot as the grabber inside the pill, not as a button, so the
+    /// bar isn't overloaded. The grabber says the bar pulls up and takes no touch: the bar's swipe
+    /// up opens the switcher, More's hold the tabs menu. The Duo's bars and the top bar keep their
+    /// Tabs.
     public var tabsSlotIsGrabber: Bool { usesPhoneBar && !state.sideTabs }
 
     /// The Tabs button in the bar: wherever the slot shows, except where the grabber is its face.
@@ -371,15 +345,12 @@ public struct ControlRules: Sendable, Equatable {
         tabsSlotIsGrabber && tabsSlot == .tabs && barShown ? .shown : .hidden
     }
 
-    /// The gallery has a card to show: another tab, or the tab on screen, an empty one too (one
-    /// tab shows its card alone, with New Tab in the bar under it). An empty tab is a tab with a
-    /// New Tab card (owner, 2026-11-29), as one page tab has its card (owner, 2026-11-27). Only
+    /// The gallery has a card to show: another tab, or the tab on screen, an empty one too. Only
     /// with no tab at all (first run, everything closed) is there nothing to show.
     public var galleryHasCards: Bool { state.others >= 1 || !standsForNoTab }
 
-    /// The swipe up from the bar opens the gallery whenever it has a card, so the gesture always
-    /// means the switcher; otherwise it bumps ("nothing there"). Off with side tabs: the sidebar
-    /// is the switcher.
+    /// The swipe up from the bar opens the gallery whenever it has a card; otherwise it bumps
+    /// ("nothing there"). Off with side tabs: the sidebar is the switcher.
     public var swipeUpOpensGallery: Bool { !state.sideTabs && galleryHasCards }
 
     /// The bar's gestures run; Find on Page owns the bottom while it is open (§7).
@@ -394,14 +365,12 @@ public struct ControlRules: Sendable, Equatable {
     /// Off on Start, in the reader, and on failed, crashed or resend pages (their button owns it).
     public var pullToRefresh: Bool { isPageShowing && !state.isReaderOpen }
 
-    /// The reload glyph at the resting pill's trailing end (owner, 2026-11-28: "easy access to
-    /// refresh"), with pull to refresh's predicate, so the button and the gesture never disagree
-    /// (principle 3): on a page that shows, Reload, or Stop while it loads. Not on Start (nothing
-    /// to reload), not in the reader (the article is already what the page has; Back leaves it),
-    /// not on a failed, crashed or resend page (its main button, Reload, is the next
-    /// step; a second would repeat it), not while editing (the pill is the field). Private tabs
-    /// keep it. The collapsed pill and the inner screen's slim band leave it out on their own:
-    /// they take a tap that brings the bar back, nothing else.
+    /// The reload glyph at the resting pill's trailing end, with pull to refresh's predicate, so the
+    /// button and the gesture never disagree (principle 3): on a page that shows, Reload, or Stop
+    /// while it loads. Not in the reader (the article is already what the page has), not on a
+    /// failed, crashed or resend page (its main button is Reload already), not while editing (the
+    /// pill is the field). The collapsed pill and the inner screen's slim band leave it out on their
+    /// own: they take only a tap that brings the bar back.
     public var pillReload: PillReloadFace {
         guard pullToRefresh, !state.isEditing else { return .hidden }
         return state.condition == .loading ? .stop : .reload
@@ -412,7 +381,7 @@ public struct ControlRules: Sendable, Equatable {
 
     // MARK: The tabs menu (§5)
 
-    /// Always: New Tab adds a tab, on an empty tab too (owner, 2026-11-29).
+    /// Always: New Tab adds a tab, on an empty tab too.
     public var menuNewTab: Bool { true }
 
     /// Always, as New Tab.
@@ -436,24 +405,22 @@ public struct ControlRules: Sendable, Equatable {
     public var menuShowAllTabs: Bool { state.sideTabs ? state.others >= 1 : galleryHasCards }
     /// Tab undo (Reopen Closed Tab, ⌘Z, shake, the start screen's Reopen) is off in private
     /// (docs/state-rules.md, "Closing a tab"): it would leave private to bring back a regular
-    /// tab, and a private close keeps nothing to bring back.
+    /// tab.
     public var offersTabUndo: Bool { state.hasClosed && !state.isPrivate }
     public var menuReopenClosedTab: Bool { offersTabUndo }
     public var menuArchivedTabs: Bool { state.hasArchived }
     /// Any tab on screen, an empty one too: it is a tab (its close offers no Reopen).
     public var menuCloseTab: Bool { !standsForNoTab }
     /// Close All N Private Tabs, on a private tab with another private tab open: every private tab
-    /// of the window goes and the private session ends, in one step, as Safari's and Chrome's
-    /// Close All; the window stays private on a fresh empty private tab (owner D3, D10). Confirmed
-    /// first, as in regular (D8). With one, Close Tab does the same.
+    /// of the window goes and the private session ends; the window stays private on a fresh empty
+    /// private tab. Confirmed first, as in regular. With one, Close Tab does the same.
     public var menuCloseAllPrivateTabs: Bool { state.isPrivate && state.listCount >= 2 }
-    /// Close All Tabs under Close Tab, as Safari's tabs button offers it: on a regular tab, with two
-    /// or more tabs it would close (one is Close Tab's job). Confirmed first, as in the gallery's
-    /// More (`CloseAllWording`, the same question in both modes).
+    /// Close All Tabs under Close Tab: on a regular tab, with two or more tabs it would close (one
+    /// is Close Tab's job). Confirmed first, as in the gallery's More (`CloseAllWording`).
     public var menuCloseAllTabs: Bool { !state.isPrivate && state.closableInList >= 2 }
-    /// Close Other Tabs, between Close Tab and Close All, as in Safari's tab menus: while the
-    /// tab's own list (its mode and profile) has another tab it would close (its split partner
-    /// and pinned tabs stay). The count is the other tabs it would close (`closableOthers`).
+    /// Close Other Tabs, between Close Tab and Close All: while the tab's own list (its mode and
+    /// profile) has another tab it would close (its split partner and pinned tabs stay). The count
+    /// is `closableOthers`.
     public var menuCloseOtherTabs: Bool { !standsForNoTab && state.closableOthers >= 1 }
 
     // MARK: The page menu (§4)
@@ -493,8 +460,7 @@ public struct ControlRules: Sendable, Equatable {
     public var blockingToggle: Bool { desktopSite }
 
     /// Site Settings' "Page Appearance" (Dark, Light, Off) on every web page itself (not under the
-    /// reader, not on an error page): how the site looks is the user's to choose in any colors of
-    /// Plain's, as it is separate from Plain's own Appearance.
+    /// reader, not on an error page), separate from Plain's own Appearance.
     public var pageAppearanceMenu: Bool {
         isPageShowing && state.isWebPage && !state.isReaderOpen
     }
@@ -502,8 +468,7 @@ public struct ControlRules: Sendable, Equatable {
     /// The control in the resting pill, while Plain chooses how the page looks: Dark (the site's
     /// dark design, or darkened), Light (its light design, or lightened), or Off when the user
     /// chose it for this site against a default (so the way back is where it was left). Absent
-    /// when nothing is applied (the page as the site made it, by default), while editing (the
-    /// field takes the pill), under the reader and on error pages.
+    /// when nothing is applied, while editing, under the reader and on error pages.
     public var pageAppearanceIndicator: PageAppearanceIndicator {
         guard isPageShowing, state.isWebPage, !state.isReaderOpen, !state.isEditing else { return .hidden }
         switch state.pageAppearance {
@@ -515,9 +480,8 @@ public struct ControlRules: Sendable, Equatable {
 
     /// Translate Page on a loaded page in a language the user doesn't read; Show Original while it
     /// is translated (also while loading: a translated page keeps translating what it adds).
-    /// Under the reader too: the reader follows the page's translation, so the item acts on the
-    /// article and the page; the article has finished, so the page's load state doesn't gate it
-    /// (nor does an error under it). Never on an error page without the reader.
+    /// Under the reader too, whatever the page's load state: the reader follows the page's
+    /// translation. Never on an error page without the reader.
     public var translate: TranslateItem {
         guard state.isWebPage, state.isReaderOpen ? state.hasPage : isPageShowing else { return .hidden }
         if state.isTranslated { return .showOriginal }
@@ -526,8 +490,7 @@ public struct ControlRules: Sendable, Equatable {
 
     /// Print and Save as PDF, Plain's actions in the share sheet, act on what finished loading: the
     /// page, a PDF, or the reader's article (which prints instead of the page under it). Not on
-    /// Start, while loading (half a page), or on an error or crashed page (Plain's own message,
-    /// nothing of the site's).
+    /// Start, while loading (half a page), or on an error or crashed page (Plain's own message).
     public var print: Bool {
         if state.isReaderOpen { return state.hasPage }
         return state.hasPage && state.condition == .loaded && (state.isWebPage || state.isPDF)
@@ -536,9 +499,9 @@ public struct ControlRules: Sendable, Equatable {
     /// As Print, except on a PDF, which is already one: "Save PDF to Files" keeps the original.
     public var saveAsPDF: Bool { print && (state.isReaderOpen || !state.isPDF) }
 
-    /// The screenshot editor's Full Page (`UIScreenshotService`), as Safari offers it: the whole
-    /// page that finished loading, or the reader's article. Not on Start, while loading, on an
-    /// error or crashed page (Plain's own message), or on a PDF (iOS shows the document itself).
+    /// The screenshot editor's Full Page (`UIScreenshotService`): the whole page that finished
+    /// loading, or the reader's article. Not on Start, while loading, on an error or crashed page
+    /// (Plain's own message), or on a PDF (iOS shows the document itself).
     public var fullPage: Bool {
         print && (state.isReaderOpen || (state.isWebPage && !state.isPDF)) && !state.isHidingItems
     }
@@ -584,11 +547,9 @@ public struct ControlRules: Sendable, Equatable {
     }
 
     /// Summarize Page: an article (the reader's own, or a loaded page Reader can read), where the
-    /// on-device model can run. A page Reader can't read has no article to summarize; without
-    /// the model the item is left out, never dimmed (§4). Not on a page in a language the user
-    /// doesn't read: the summary is written in the page's language, so Translate Page is the
-    /// item that helps there (and the menu keeps fitting the Duo's outer screen). Nor on a page in
-    /// a language the model doesn't write in: it could only fail there (2026-12-02).
+    /// on-device model can run; left out otherwise, never dimmed (§4). Not on a page in a language
+    /// the user doesn't read: the summary is written in the page's language, so Translate Page is
+    /// the item that helps there. Nor in a language the model doesn't write in.
     public var summarizePage: Bool {
         guard state.isAIAvailable, state.hasPage, !state.isUnreadLanguage, state.isSummaryLanguage else { return false }
         return state.isReaderOpen || (state.condition == .loaded && state.isReaderAvailable && !state.isPDF)
@@ -618,24 +579,21 @@ public struct ControlRules: Sendable, Equatable {
     public var historyInSidePane: Bool { state.canShowSidePane }
     public var findInSidePane: Bool { state.canShowSidePane && !state.isReaderOpen }
 
-    // The tabs menu's other items sit in More's top section in every state where they apply, one
-    // visible tap away; the long press on the tabs slot is a shortcut, never the only way (owner,
-    // 2026-11-26).
+    // The tabs menu's other items sit in More's top section in every state where they apply; the
+    // long press on the tabs slot is a shortcut, never the only way.
 
     /// Whether the start screen's first shortcut opens a private tab (Private Tab) rather than
-    /// leaving private (Leave Private). In private (any private tab, a page too, or an empty pane
-    /// in a private window) the page sheet has Leave Private too: the way out where every private
-    /// tab can reach it, the strip and the sidebar having none (owner D2 = B, 2026-11-30).
+    /// leaving private (Leave Private). In private the page sheet has Leave Private too: the way out
+    /// where every private tab can reach it, the strip and the sidebar having none.
     public var moreNewTabOpensPrivate: Bool { !state.isPrivate }
 
     /// New Tab, first among the page sheet's places: where the bar has no "+" (the phone bar),
-    /// on a page and on Start alike (New Tab always adds a tab). Not where the bar holds "+"
-    /// (principle 8). With no tabs too, as the "+" (`newTab`).
+    /// on a page and on Start alike, with no tabs too. Not where the bar holds "+" (principle 8).
     public var moreNewTab: Bool { usesPhoneBar }
 
     /// Show All Tabs in the page sheet, beside New Tab, where the tabs slot is the phone bar's
-    /// grabber: the one way to the switcher that is neither a gesture nor a small target (lead,
-    /// 2026-12-11). The swipe up's predicate (principle 3).
+    /// grabber: the one way to the switcher that is neither a gesture nor a small target. The swipe
+    /// up's predicate (principle 3).
     public var moreShowAllTabs: Bool { tabsSlotIsGrabber && swipeUpOpensGallery }
 
     // MARK: The search field (§6)
@@ -649,20 +607,16 @@ public struct ControlRules: Sendable, Equatable {
 
     /// While a query is typed on the start screen, the mark, sentence and shortcuts recede (fade,
     /// shrink a little, drift up) so suggestion rows never draw over them; they come back when the
-    /// query is cleared or the field closes (owner, 2026-11-26). The same while the empty field
-    /// shows rows of its own (recent pages, closed tabs, a copied link): they take the paper the
-    /// mark kept company.
+    /// query is cleared or the field closes. The same while the empty field shows rows of its own
+    /// (recent pages, closed tabs, a copied link).
     public var startScreenRecedes: Bool { isStart && state.isEditing && (state.hasQuery || state.showsFocusRows) }
     /// Small shortcuts under the mark on the start screen, only the ones that apply: a private tab
     /// always (a regular one from an empty private tab), Reopen Closed Tab with `closed`, Archived
-    /// Tabs with `archived`, and Import while a regular profile keeps nothing yet (`offersImport`):
-    /// where someone new looks first, gone for good once they keep anything.
+    /// Tabs with `archived`, and Import while a regular profile keeps nothing yet (`offersImport`).
     public var startShortcuts: [StartShortcut] {
         guard isStart else { return [] }
         var shortcuts: [StartShortcut] = [moreNewTabOpensPrivate ? .privateTab : .regularTab]
-        // No Messages shortcut: the bar's Messages button is on the start screen too, one tap
-        // away in the same place as on a page (owner, 2026-12-07: "that other navigation will
-        // be pointless at that point").
+        // No Messages shortcut: the bar's Messages button is on the start screen too.
         if offersTabUndo { shortcuts.append(.reopenClosedTab) }
         if state.hasArchived { shortcuts.append(.archivedTabs) }
         if state.offersImport, !state.isPrivate { shortcuts.append(.importData) }
@@ -670,8 +624,8 @@ public struct ControlRules: Sendable, Equatable {
     }
 }
 
-/// Close All's words (docs/research/tab-model-2026-11-30.md, D8): one question in both modes, the
-/// same on every surface (the tabs menu, the switcher's More), naming what it closes.
+/// Close All's words: one question in both modes, the same on every surface (the tabs menu, the
+/// switcher's More), naming what it closes.
 public enum CloseAllWording {
     /// The menu item and the confirmation's button: "Close All 5 Tabs", "Close All 3 Private
     /// Tabs"; with one, "Close 1 Tab", "Close 1 Private Tab".
@@ -794,16 +748,15 @@ public struct GalleryRules: Sendable, Equatable {
 
     /// The list the gallery opens on (true: private), or nil when it must not open (no tab to
     /// switch to). Opening the switcher never changes the mode: with a tab on screen, its list,
-    /// even when that list is empty once an empty tab is dropped (owner, 2026-11-29: "it should
-    /// stay in private if I'm in private regardless of the amount of actual tabs open on
-    /// private"). With no tab on screen, the regular list while it has tabs, else the private one.
+    /// even when that list is empty once an empty tab is dropped. With no tab on screen, the regular
+    /// list while it has tabs, else the private one.
     public static func listToOpen(screenTabIsPrivate: Bool?, regularCount: Int, privateCount: Int) -> Bool? {
         guard regularCount + privateCount > 0 else { return nil }
         if let screenTabIsPrivate { return screenTabIsPrivate }
         return regularCount == 0
     }
 
-    /// The last card of the shown list just closed. Never an empty gallery (Arc).
+    /// The last card of the shown list just closed. Never an empty gallery.
     public static func afterLastCard(screenTabStillOpen: Bool, otherListCount: Int) -> GalleryAfterLastCard {
         if screenTabStillOpen { return .openScreenTab }
         return otherListCount > 0 ? .switchList : .search
@@ -814,12 +767,11 @@ public struct GalleryRules: Sendable, Equatable {
 
 /// What the intro may promise on this screen.
 public enum IntroRules {
-    /// "Made for iPhone Duo — Unfold for two pages side by side" shows only on a phone that folds.
-    /// UIKit says so directly: a `UIHingeInteraction` gets a hinge only in a hierarchy that has
-    /// one (iOS 27.1). The traits back it up until that first answer: the outer screen (the system
-    /// gives it a vertical bar edge) or the inner one (both size classes regular). Only on the
-    /// phone idiom: a full-screen iPad is regular both ways too. Other iPhones can't unfold, and
-    /// the row would promise something they can't do. Never the device model (AGENTS.md).
+    /// "Made for iPhone Duo — Unfold for two pages side by side" shows only on a phone that folds:
+    /// a `UIHingeInteraction` gets a hinge only in a hierarchy that has one (iOS 27.1). The traits
+    /// back it up until that first answer: the outer screen (the system gives it a vertical bar
+    /// edge) or the inner one (both size classes regular). Only on the phone idiom: a full-screen
+    /// iPad is regular both ways too. Never the device model (AGENTS.md).
     public static func showsUnfoldRow(
         isPhone: Bool, hasHinge: Bool = false, hasVerticalBarEdge: Bool, widthRegular: Bool, heightRegular: Bool
     ) -> Bool {
@@ -835,18 +787,15 @@ public enum IntroRules {
     }
 
     /// Two columns where the window is regular both ways, wider than it is tall and wide enough
-    /// for two phone-width columns (`FixedChoices.splitMinimumPaneWidth` each, DuoLayout's test
-    /// for a split), at a text size below the accessibility sizes: the Duo's inner screen in
-    /// landscape and iPads in landscape. Elsewhere nil: one column (the phone's layout; the inner
-    /// screen upright, iPads upright and the accessibility sizes keep it). An upright iPad mini
-    /// (756 pt) or iPad Pro (1032 pt) is wide enough for two columns but taller still: two
-    /// narrow columns on a tall page leave the headline, the picture and the buttons far apart.
+    /// for two phone-width columns (`FixedChoices.splitMinimumPaneWidth` each), at a text size below
+    /// the accessibility sizes: the Duo's inner screen and iPads in landscape. Elsewhere nil: one
+    /// column. Upright iPads are wide enough but taller still: two narrow columns on a tall page
+    /// leave the headline, the picture and the buttons far apart.
     ///
     /// The columns meet at the fold when the window has a vertical one: always while it is folded
-    /// partway (book pose: one column per half, never a gutter across the crease), and flat when
-    /// both sides keep the minimum to its middle (DuoLayout's split rule), else at the middle. The
-    /// gutter is centered on the split and at least as wide as the crease plus
-    /// `chromeCreaseClearance` on each side. Without a fold the two keep to a centered
+    /// partway (never a gutter across the crease), and flat when both sides keep the minimum to its
+    /// middle, else at the middle. The gutter is centered on the split and at least as wide as the
+    /// crease plus `chromeCreaseClearance` on each side. Without a fold the two keep to a centered
     /// `FixedChoices.introWideMaxWidth`, so a large iPad shows one composition, not two islands.
     /// - Parameters:
     ///   - safe: the safe area's horizontal span.

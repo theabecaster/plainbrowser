@@ -39,13 +39,13 @@ public struct CalendarEventDraft: Sendable, Equatable {
     public var alarmDates: [Date] = []
 }
 
-/// Reads a calendar file into one `CalendarEventDraft`. Pure and Foundation-only, so it tests on
-/// the Mac; the engine runs it off the main thread.
+/// Reads a calendar file into one `CalendarEventDraft`. Pure and Foundation-only; the engine runs
+/// it off the main thread.
 ///
 /// Nil for anything the sheet could not show faithfully, so the file goes to Downloads whole
-/// instead of being added wrong: no event or more than one, a cancellation, a repeat EventKit's
-/// simple rules can't say (exceptions, extra dates, "the second Tuesday"), a time zone Plain can't
-/// name. Downloads opens it in Quick Look, which shows every event.
+/// (Quick Look shows every event) instead of being added wrong: no event or more than one, a
+/// cancellation, a repeat EventKit's simple rules can't say (exceptions, extra dates, "the second
+/// Tuesday"), a time zone Plain can't name.
 public enum CalendarFile {
     public static func event(from data: Data) -> CalendarEventDraft? {
         guard data.count <= FixedChoices.calendarFileMaxBytes, var text = decode(data) else { return nil }
@@ -140,8 +140,7 @@ public enum CalendarFile {
     /// Whether the file's own definition of `tzid` (if it has one) agrees with the system's `zone`
     /// in the year of `date`: the system's winter and summer offsets are among the file's, and
     /// both have daylight saving or neither does. A file with no definition of it is trusted (its
-    /// name is a known zone). Plain doesn't run the file's own rules: a file that disagrees goes to
-    /// Downloads.
+    /// name is a known zone). Plain doesn't run the file's own rules.
     static func zoneAgrees(_ tzid: String?, zone: TimeZone?, at date: Date, in zones: [String: FileZone]) -> Bool {
         guard let tzid, let zone, let file = zones[tzid.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))] else { return true }
         var calendar = Calendar(identifier: .gregorian)
@@ -438,7 +437,7 @@ public enum CalendarFile {
         }
         // Every second week (or more) on given days: which weeks count depends on the week's
         // first day (WKST), which EventKit's rule can't be given, unless the repeat is on the
-        // start's own weekday only. Saved as a download rather than added with the wrong dates.
+        // start's own weekday only.
         if rule.interval > 1, !rule.weekdays.isEmpty {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = zone ?? .current

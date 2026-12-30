@@ -81,11 +81,11 @@ public enum AutoFillSource: Sendable, Equatable {
 public enum AutoFillPlan {
     /// The fields to fill when the user picks `source` with the field at `focused` open.
     ///
-    /// Safety rules of the fill, all decided here from the script's report and checked again by
-    /// the script as it fills (docs/research/autofill.md, "Security"):
+    /// Safety rules of the fill, decided here from the script's report and checked again by the
+    /// script as it fills:
     /// - only the focused field's block, never the whole page;
     /// - only fields a person can see and edit: a hidden, transparent, tiny or off-page field
-    ///   gets nothing, which is the hidden-field phishing attack answered;
+    ///   gets nothing (hidden-field phishing);
     /// - only fields that are empty, and the focused one: what the user typed stays;
     /// - never the security code.
     public static func instructions(for source: AutoFillSource, in form: AutoFillForm, focused: Int) -> [AutoFillInstruction] {

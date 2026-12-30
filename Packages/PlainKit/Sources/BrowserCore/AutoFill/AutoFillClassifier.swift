@@ -1,17 +1,16 @@
 import Foundation
 
-/// Decides what each field of a form asks for (docs/research/autofill.md, "Detection").
+/// Decides what each field of a form asks for.
 ///
 /// Two signs, in this order:
 /// 1. The site's own `autocomplete` token (the HTML standard's autofill field names). It wins.
 /// 2. Words in the field's name, id, label, placeholder and accessibility label, in English and
-///    the common European languages, the way Chromium's and Firefox's heuristics read them. The
-///    word lists here are Plain's own, written from those projects' approach, not their code.
+///    the common European languages. The word lists are Plain's own, not code from Chromium or
+///    Firefox.
 ///
 /// A guess from words must be backed by the form: card fields need a card number beside them, and
-/// contact fields need two more contact fields (Chromium's three-field rule), so a search box
-/// named "name" or a coupon field named "code" is never offered a fill. An email field is enough
-/// alone.
+/// contact fields need two more contact fields, so a search box named "name" or a coupon field
+/// named "code" is never offered a fill. An email field is enough alone.
 ///
 /// Pure and nonisolated: the engine calls it off the main thread.
 public enum AutoFillClassifier {
@@ -252,8 +251,6 @@ public enum AutoFillClassifier {
              unless: ["email", "e mail", " mail ", " ip ", "web", "url", "mac address", "wallet", "bitcoin"]),
     ]
 
-    /// The field's name and id are the strongest words (a developer wrote them for this field);
-    /// then its label, its accessibility label and its placeholder.
     /// The field's name, id, label or placeholder names a card's security code. Any of the
     /// words is enough, with none of the guess's exceptions ("postal", "promo"): a label reading
     /// "Security code (not postal code)" must not talk its way out. Being wrong here only costs

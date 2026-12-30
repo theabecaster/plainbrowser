@@ -38,17 +38,16 @@ public enum AddressBarSuggestion: Hashable, Sendable {
 /// Order:
 /// 1. **Top hit**, the first of:
 ///    - the page the user picked most after typing this text before (adaptive history);
-///    - while the text can still be a host ("git", "github.co"), the site itself: the root page
-///      of the best matching host (`github.com`, not `github.com/apple/swift`), made from that
-///      host when only deeper pages were visited;
+///    - while the text can still be a host ("git", "github.co"), the root page of the best
+///      matching host (`github.com`, not `github.com/apple/swift`), made from that host when only
+///      deeper pages were visited;
 ///    - once the text reaches a path ("github.com/ap"), the best page whose address starts with it.
-///    So the obvious destination is one tap away.
-/// 2. **Pages**: favorites first, then unread saved pages, then history by frecency, up to `maxPages` in total with the top hit.
+/// 2. **Pages**: favorites first, then unread saved pages, then history by frecency, up to
+///    `maxPages` in total with the top hit.
 /// 3. **Searches** from the engine, filling the rest of the list.
 ///
-/// Pages are deduplicated by address, ignoring scheme, `www.`, a trailing slash and the fragment.
-/// Searches are deduplicated ignoring case, and the typed text itself is left out because the
-/// return key already searches for it.
+/// Pages are deduplicated by address (`addressKey`). Searches are deduplicated ignoring case, and
+/// the typed text itself is left out because the return key already searches for it.
 public enum AddressBarSuggestions {
     public static func merge(
         query: String,

@@ -1,6 +1,5 @@
 import Foundation
 
-
 /// The step's side of the asking, for `PassportFlow`. The app's is `PassportNotificationsAsk`;
 /// tests script one.
 @MainActor

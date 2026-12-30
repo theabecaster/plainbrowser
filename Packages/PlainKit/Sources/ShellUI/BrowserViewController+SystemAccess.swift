@@ -6,9 +6,8 @@ import UIKit
 import WebEngine
 
 /// Features the user, a parent or iOS has switched off for Plain (docs/ui-reference.md,
-/// "Switched-off features"; docs/research/permissions-states.md). One quiet line at the moment of
-/// need, once per site until the switch changes, with Settings where Plain's page there can turn
-/// it back on. Never at launch, never an alert, never a dead button.
+/// "Switched-off features"): one quiet line at the moment of need, once per site until the switch
+/// changes.
 extension BrowserViewController {
     // MARK: SystemAccessPresenter (part of EngineHost)
 
@@ -16,9 +15,8 @@ extension BrowserViewController {
         guard tab === currentTab else { return }
         let monitor = session.pool.systemAccess
         if features == [.photos] {
-            // Save Image is the user's own action: it is always answered, here with why.
+            // Save Image is the user's own action: it is always answered.
             guard let notice = SystemAccessRules.photosNotice(monitor.access(.photos)) else { return }
-            // The refusal bump plays with the toast that says why, when it shows.
             showNotice(notice, haptic: .nothingThere)
             return
         }
@@ -36,7 +34,7 @@ extension BrowserViewController {
         engineUI.privateAccessNotices.forget(features)
         guard features.contains(.cellular), let tab = currentTab else { return }
         if engineUI.networkBlockedTab == tab.id, pool.systemAccess.networkBlock == nil {
-            // Cellular data is back on for Plain: the page the user wanted loads by itself.
+            // Cellular data is back on for Plain.
             engineUI.networkBlockedTab = nil
             reloadFailedPage(tab, address: tab.loadError?.url ?? tab.url)
         } else {
@@ -46,7 +44,6 @@ extension BrowserViewController {
 
     // MARK: Showing
 
-    /// The line as a toast over the chrome, with Settings when Plain's page there can help.
     func showNotice(_ notice: SystemAccessNotice, haptic: Haptic? = nil) {
         Signposts.signposter.emitEvent(Signposts.systemAccessNotice, "\(notice.message, privacy: .public)")
         showToastWhenFree(isFailure: true) { [weak self] in
@@ -63,8 +60,6 @@ extension BrowserViewController {
         }
     }
 
-    /// Plain's page in the Settings app, where its camera, microphone, location, Photos and
-    /// cellular data switches are.
     static func openSettings() {
         Signposts.signposter.emitEvent(Signposts.openSettings)
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
@@ -73,10 +68,8 @@ extension BrowserViewController {
 
     // MARK: Site Settings
 
-    /// The permissions the site on screen has asked for, each with its value: Allowed, Not
-    /// Allowed, Off in Settings (a tap opens Settings) or Restricted (Screen Time, dimmed).
-    /// A tap on Allowed or Not Allowed changes the site's answer. Nothing for a site that never
-    /// asked.
+    /// The permissions the site on screen has asked for, each with its value. A tap on Allowed or Not
+    /// Allowed changes the site's answer; Off in Settings opens Settings.
     func sitePermissionMenuItems(for tab: Tab) -> [UIMenuElement] {
         let answers = session.pool.rememberedPermissions(for: tab)
         let askedWhileOff = session.pool.permissionsAskedWhileOff(for: tab)

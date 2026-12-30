@@ -12,24 +12,20 @@ import WebEngine
 // MARK: - Tabs: the tabs button, its menu, bar swipe hand-offs, archive, link menu
 
 extension BrowserViewController {
-    /// The bar's gestures (swipe between tabs, swipe up to the gallery) apply: the bar is expanded
-    /// and nothing covers it.
+    /// The bar's gestures (swipe between tabs, swipe up to the gallery) apply.
     var acceptsBarGestures: Bool { !isChromeCollapsed && isBarFree }
 
-    /// Nothing covers the bar, collapsed or not.
     var isBarFree: Bool {
         // Not while the search sheet still holds the pill (the last frames of its close).
         !isEditingAddress && !sheetUI.isLaidOutOpen && !isShowingGallery && presentedViewController == nil
             && currentRules().acceptsBarGestures
     }
 
-    /// The tabs slot (docs/state-rules.md §3): the gallery whenever it has a card, one page tab
-    /// included, as the swipe up. Pressed while the gallery is up, it goes back to the page.
+    /// The gallery whenever it has a card. Pressed while the gallery is up, it goes back to the page.
     func tabsButtonTapped() {
         // With side tabs, the button shows and hides the sidebar; the gallery stays in the menu.
         if !isShowingGallery, toggleSidebar() { return }
         if isShowingGallery {
-            // Over a Full Width pane the switcher goes back to what it covered (`presentGallery`).
             if tabsUI.gallery?.leavesToWhatItCovered == true { return leaveGalleryWithoutChoice() }
             if let id = currentTab?.id, tabsUI.galleryTabs?.isShowingPrivateTabs == currentTab?.isPrivate {
                 galleryOpenTab(id, picked: false)
@@ -47,8 +43,8 @@ extension BrowserViewController {
 
     private static let tabsMenuIdentifier = UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.tabs")
 
-    /// The tabs button's menu (a long press), built when it opens. Every bar gesture has its item
-    /// here, and the item names the gesture (docs/ui-reference.md).
+    /// The tabs button's menu (a long press). Every bar gesture has its item here, and the item names
+    /// the gesture (docs/ui-reference.md).
     func tabsMenu() -> UIMenu {
         UIMenu(identifier: Self.tabsMenuIdentifier, children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
@@ -57,9 +53,8 @@ extension BrowserViewController {
         ])
     }
 
-    /// A tab switch started or the slide and its queue finished: refresh cached rules, controls,
-    /// and every tabs menu holder (button bar, vertical toolbar, sidebar) so Previous/Next Tab
-    /// agree with the keyboard shortcuts.
+    /// A tab switch started, or the slide and its queue finished: the controls and every holder of the
+    /// tabs menu follow, so Previous/Next Tab agree with the keyboard shortcuts.
     func tabSwitchStateDidChange() {
         updateButtons()
         refreshTabsMenu(.buttonMenu(.tabs), interactions: [buttonBar.button(.tabs).contextMenuInteraction].compactMap { $0 }) { [weak self] in
@@ -92,8 +87,8 @@ extension BrowserViewController {
         #endif
     }
 
-    /// Updates a visible tabs menu in place on `interactions`; when none of them is showing the
-    /// tabs menu, runs `reassign` so the next opening builds a fresh menu.
+    /// Updates a visible tabs menu in place; when none shows, runs `reassign` so the next opening
+    /// builds a fresh menu.
     private func refreshTabsMenu(_ key: BarItemGate.Key, interactions: [UIContextMenuInteraction], reassign: @escaping () -> Void) {
         var visible = false
         for interaction in interactions {
@@ -103,13 +98,11 @@ extension BrowserViewController {
                 return menu.replacingChildren(tabsMenuElements(recordingOpen: false))
             }
         }
-        // Never under a press or an open menu (`BarItemGate`): the menu is built when it opens, so
-        // a held reassignment loses nothing.
+        // Never under a press or an open menu (`BarItemGate`).
         if !visible { barGate.apply(key, reassign) }
     }
 
-    /// Context menu interactions in `view`'s subtree (used for the system vertical toolbar, whose
-    /// `UIBarButtonItem` owns its button view internally).
+    /// For the system's vertical toolbar, whose `UIBarButtonItem` owns its button view internally.
     private static func contextMenuInteractions(in view: UIView?) -> [UIContextMenuInteraction] {
         guard let view else { return [] }
         var found = view.interactions.compactMap { $0 as? UIContextMenuInteraction }
@@ -119,7 +112,6 @@ extension BrowserViewController {
         return found
     }
 
-    /// The tabs menu, item by item from `ControlRules` (docs/state-rules.md §5).
     func tabsMenuElements(recordingOpen: Bool = true) -> [UIMenuElement] {
         if recordingOpen { TabsMenuTip.menuOpened() }
         let rules = currentRules()
@@ -172,12 +164,10 @@ extension BrowserViewController {
         var later: [UIMenuElement] = []
         if rules.menuReopenClosedTab { later.append(reopenClosedTabAction()) }
         if rules.menuArchivedTabs { later.append(archivedTabsAction()) }
-        // New Window and the app's other windows, where windows exist (`+Windows`).
         let windows = windowMenuItems()
         var sections = [opening, moves, windows, later].filter { !$0.isEmpty }.map {
             UIMenu(options: .displayInline, children: $0) as UIMenuElement
         }
-        // Tabs on the user's other devices (iCloud sync), its own titled section when any.
         sections.append(otherDevicesMenuElement())
         var closes: [UIMenuElement] = []
         if rules.menuCloseTab, let tab = currentTab {
@@ -187,21 +177,14 @@ extension BrowserViewController {
             close.accessibilityIdentifier = "menu.closeTab"
             closes.append(close)
         }
-        // Close Other Tabs between them, as in Safari's tab menus: the rest of this list.
         if rules.menuCloseOtherTabs, let others = closeOtherTabsAction(rules) { closes.append(others) }
-        // Safari's tabs button holds Close All too, under Close Tab, in both modes (`+Gestures`).
         if let closeAll = closeAllTabsAction(rules) { closes.append(closeAll) }
         if !closes.isEmpty { sections.append(UIMenu(options: .displayInline, children: closes)) }
         return sections
     }
 
-    /// Leave Private, in the page sheet on every private tab, a page too (owner D2 = B): an empty
-    /// regular tab shows with its field (the regular fallback when it is the tab seen last), an
-    /// empty private tab left goes with no trace, a private page stays in its list. New Private
-    /// Tab, Reopen Closed Tab and Archived Tabs live with the tabs they act on: the switcher, the
-    /// tabs menu and the start screen (docs/decisions.md, "The page sheet, simplified").
+    /// Leave Private, in the page sheet on every private tab.
     func leavePrivateAction() -> UIAction {
-        // The sheet with it opens now.
         modeFillUI.haptics.prepare(in: view)
         let action = UIAction(title: String(localized: "Leave Private"), image: UIImage(glyph: .leavePrivate)) { [weak self] _ in
             self?.leavePrivate()
@@ -210,8 +193,7 @@ extension BrowserViewController {
         return action
     }
 
-    /// New Tab, first among the page sheet's places, where the bar has no "+" (the phone bar,
-    /// `ControlRules.moreNewTab`): a tab of the kind on screen, as the bar's "+" opens on the Duo.
+    /// New Tab, first among the page sheet's places, where the bar has no "+".
     func newTabItemForMore(_ rules: ControlRules) -> [UIAction] {
         guard rules.moreNewTab else { return [] }
         let newTab = UIAction(title: String(localized: "New Tab"), image: UIImage(systemName: "plus")) { [weak self] _ in
@@ -223,9 +205,8 @@ extension BrowserViewController {
         return [newTab]
     }
 
-    /// Show All Tabs beside New Tab in the page sheet, where the tabs slot is the phone bar's
-    /// grabber (`ControlRules.moreShowAllTabs`): the way to the switcher that needs neither the
-    /// swipe nor the grabber's band (lead, 2026-12-11). The tabs menu's words.
+    /// Show All Tabs beside New Tab in the page sheet, where the tabs slot is the phone bar's grabber:
+    /// the way to the switcher that needs neither the swipe nor the grabber's band.
     func showAllTabsItemForMore(_ rules: ControlRules) -> [UIAction] {
         guard rules.moreShowAllTabs else { return [] }
         let all = UIAction(title: String(localized: "Show All Tabs"), image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
@@ -252,8 +233,7 @@ extension BrowserViewController {
         return action
     }
 
-    /// Reopen Closed Tab from a menu or the start screen: the last closed batch, on screen, with a
-    /// light tap (haptics plan, §4.11). ⌘⇧T comes here inside `Haptic.withoutFeedback`: silent.
+    /// The last closed batch, on screen. ⌘⇧T comes here inside `Haptic.withoutFeedback`: silent.
     func reopenLastClosed(source: StaticString) {
         fillingFallback {
             let ids = session.tabs.reopenLastClosed()
@@ -264,9 +244,7 @@ extension BrowserViewController {
         }
     }
 
-    /// New Tab and New Private Tab: a new empty tab, straight to the search field. Always a new
-    /// tab, from an empty tab too: as many as the user wants (owner, 2026-11-29; state rules,
-    /// principle 7).
+    /// A new empty tab, straight to the search field, from an empty tab too.
     /// `cause`: the door's own (a command from outside comes with its gate's ticket).
     func openNewTab(private isPrivate: Bool, keepingSwipeQueue: Bool = false, cause: PaneCause = .user) {
         // From outside the app private comes up locked, as on a launch.
@@ -274,25 +252,20 @@ extension BrowserViewController {
         OpenIntervals.begin(Signposts.newTabReady, until: UIResponder.keyboardDidShowNotification)
         OpenIntervals.begin(Signposts.newTabKeyboardStart, until: UIResponder.keyboardWillShowNotification)
         if isShowingGallery { dismissGalleryFading() }
-        // The window's fallback on screen stands for "nothing open" (principle 1 of the tab
-        // model): a New Tab of its mode is that tab, now the user's; one of the other mode takes
-        // its place, and the fallback goes with no trace (as Leave Private drops an empty private
-        // tab), so neither adds an empty tab beside it.
+        // The window's fallback on screen stands for "nothing open": a New Tab of its mode is that
+        // tab, now the user's; one of the other mode takes its place, and the fallback goes.
         let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
         switch NewTabRule.newTab(isPrivate: isPrivate, fallbackOnScreenIsPrivate: fallback?.isPrivate) {
         case .takeFallback:
             guard let fallback else { return }
-            // Opening a new tab directly takes over from any running slide and its queued presses.
             if !keepingSwipeQueue { tabsUI.swipe.cancel() }
             session.tabs.takeFallback(fallback.id)
-            // The tab and its row come in with the field, in one movement.
             tabsDidChange()
             givePageItsRoom(for: .requestedTab, cause: cause)
             beginAddressEditing()
         case .addTab(let dropsFallback):
-            // The new tab stays whatever its field does next: closing the field untouched leaves it
-            // on its start screen (owner, 2026-11-30: "It stays"). A list with no tab but its
-            // fallback, off screen, gets that one as the new tab, so no empty tab is left beside it.
+            // The new tab stays when its field closes untouched. A list with no tab but its fallback,
+            // off screen, gets that one, so no empty tab is left beside it.
             let tab: Tab
             if let lone = offscreenLoneFallback(private: isPrivate, profile: nil) {
                 session.tabs.takeFallback(lone.id)
@@ -305,15 +278,12 @@ extension BrowserViewController {
             // The field has the keys now, from the page that left: it goes (`passKeysOn`).
             session.pool.releaseKeyHolders()
             if dropsFallback, let fallback { dropEmptyTab(fallback) }
-            // Another tab the person made (its field open: the moment will see the keyboard).
             switcherHint.personOpenedTab(.inFront)
         }
     }
 
-    /// Leave Private (More on every private tab, the private start screen's shortcut): an empty
-    /// regular tab shows, with the field open (the regular fallback when it is the tab seen last,
-    /// else a new one). An empty private tab left behind goes with no trace, so leaving from it
-    /// adds no tab (state rules §3); a private page stays in the private list as it was.
+    /// An empty regular tab shows, with the field open. An empty private tab left behind goes with no
+    /// trace; a private page stays in the private list as it was.
     func leavePrivate() {
         Signposts.signposter.emitEvent(Signposts.privateMode, "leave")
         let left = currentTab.flatMap { $0.isPrivate && session.tabs.isEmpty($0.id) ? $0 : nil }
@@ -327,14 +297,13 @@ extension BrowserViewController {
         if let left { dropEmptyTab(left) }
     }
 
-    /// The bar's New Tab button: a tab of the kind on screen, like the swipe past the last tab, so
-    /// a private page's "+" stays private. No haptic: the result is on screen (haptics plan, rule 1).
+    /// A tab of the kind on screen, so a private page's "+" stays private.
     func newTabButtonTapped() {
         Signposts.signposter.emitEvent(Signposts.barNewTab, "tap")
         openNewTab(private: showsPrivateMode)
     }
 
-    /// The New Tab button's long press: the other kind, the one a tap does not open.
+    /// The other kind, the one a tap does not open.
     func newTabButtonMenu() -> UIMenu {
         UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
@@ -352,21 +321,18 @@ extension BrowserViewController {
         ])
     }
 
-    /// A bar swipe past the last tab let go on the New Tab card.
     func openNewTabFromSwipe() {
         openNewTab(private: showsPrivateMode, keepingSwipeQueue: true)
     }
 
-    /// A bar swipe landed on `tab`: it takes the page. `cover`, the picture that stood in for a tab
-    /// without a web view, stays over the page until the restored page has loaded.
+    /// `cover`, the picture that stood in for a tab without a web view, stays over the page until the
+    /// restored page has loaded.
     func completeTabSwipe(to tab: Tab, cover: UIView?) {
         showPicked(tab, keepingSwipeQueue: true)
         guard let cover else { return }
         holdCover(cover, over: tab)
     }
 
-    /// Keeps `cover`, a picture of `tab`, over the page while the tab on screen restores, then
-    /// fades it.
     func holdCover(_ cover: UIView, over tab: Tab) {
         cover.transform = .identity
         cover.frame = webContainer.bounds
@@ -385,22 +351,18 @@ extension BrowserViewController {
 
     // MARK: Neighbour previews
 
-    /// A picture of a tab without a web view: the 2x snapshot or thumbnail kept for neighbours,
-    /// pinned to the top; the paper where there is none. An empty tab shows its start screen (its
-    /// own picture, else its mode's), on Coal when private: a bar swipe onto it lands on what
-    /// moved in.
+    /// A picture of a tab without a web view, pinned to the top; the paper where there is none. An
+    /// empty tab shows its start screen, so a bar swipe onto it lands on what moved in.
     func tabPicture(for id: TabID, size: CGSize) -> UIView {
         let view = UIView(frame: CGRect(origin: .zero, size: size))
         let isPrivate = session.tabs.entry(id)?.isPrivate ?? false
-        // Private is drawn dark in a light app too, as its start screen is.
         if isPrivate { view.setPrivateLook(true) }
         Paper.apply(to: view, private: isPrivate)
         let empty = session.tabs.isEmpty(id)
         let picture = empty ? tabsUI.previews[id] ?? startPicture(for: id)
             : tabsUI.previews[id] ?? session.pool.thumbnails.cachedThumbnail(for: id)
-        // A start screen picture leaves out the strip a floating bar covers, as a thumbnail does:
-        // it sits that far down, where the live start screen shows the same.
-        // Only a full-screen preview starts at the top; a thumbnail kept as a preview does not.
+        // A start screen picture leaves out the strip a floating bar covers, as a thumbnail does.
+        // Only a full-screen preview starts at the top.
         let top = empty && !tabsUI.fullPreviews.contains(id) ? currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0 : 0
         if let image = picture, image.size.width > 0 {
             let imageView = UIImageView(image: image)
@@ -410,14 +372,10 @@ extension BrowserViewController {
         return view
     }
 
-    /// Before `incoming` replaces `outgoing` on screen: a neighbour of the new tab keeps a 2x
-    /// full-screen picture of itself, taken now while its page is still in the window.
+    /// Taken now, while the page is still in the window.
     func keepPreview(of outgoing: Tab, beside incoming: Tab) {
-        // An empty tab's picture is its start screen, still on screen now: its card and its
-        // neighbour preview both (the web view under it is blank).
+        // An empty tab's web view is blank: its picture is its start screen, still on screen now.
         if session.tabs.isEmpty(outgoing.id) {
-            // At rest it is its mode's picture, the card of every empty tab of that look; under the
-            // open field the resting one stays (`+StartPicture`).
             startScreenPicture()
             tabsUI.previews[outgoing.id] = nil
             tabsUI.fullPreviews.remove(outgoing.id)
@@ -435,8 +393,7 @@ extension BrowserViewController {
         }
     }
 
-    /// Keeps pictures for the new tab's two neighbours only, and fetches a thumbnail for one
-    /// without any (it has no web view and was not on screen this session).
+    /// Keeps pictures for the new tab's two neighbours only, and fetches a thumbnail for one without.
     func refreshNeighbourPreviews() {
         guard let current = currentTab else {
             tabsUI.previews = [:]
@@ -460,8 +417,7 @@ extension BrowserViewController {
 
     // MARK: Archive
 
-    /// Moves idle tabs to the archive, at launch once the saved tabs and the settings are in, and
-    /// on each return to the foreground (`settings.archiveAfter`, Settings > Archive Tabs).
+    /// At launch once the saved tabs and the settings are in, and on each return to the foreground.
     func archiveIdleTabs() {
         guard !tabsUI.isArchiving, session.tabs.isSessionLoaded, let setting = data.archiveAfter else { return }
         tabsUI.isArchiving = true
@@ -469,27 +425,21 @@ extension BrowserViewController {
             await session.tabs.archiveIdleTabs(after: setting)
             guard let self else { return }
             tabsUI.isArchiving = false
-            // This window's switcher; other windows' hear of it through `tabsDidChange`.
             offerArchiveNotice()
         }
     }
 
-    /// The switcher, up and at rest, says what archive passes moved since it last did (any
-    /// window's pass: the count is the app's `TabStore`'s). Called when a pass ends, when the
-    /// tabs change from elsewhere, when a sheet over it closes and when its open motion ends;
-    /// otherwise it says so as it next opens. The count is taken only where the notice shows: a
-    /// window in the background leaves it for one on screen (its own return runs a pass, which
-    /// offers it again).
+    /// The switcher, up and at rest, says what archive passes in any window moved since it last did.
+    /// The count is taken only where the notice shows: a window in the background leaves it for one on
+    /// screen.
     func offerArchiveNotice() {
         guard let gallery = tabsUI.gallery, tabsUI.galleryTransition == nil, presentedViewController == nil,
               view.window?.windowScene?.activationState == .foregroundActive else { return }
         gallery.showArchiveNotice(animated: true)
     }
 
-    /// The window became active (back from the background, Control Center or another window):
-    /// a notice held while it was not is offered now.
     public func sceneDidBecomeActive() {
-        // A start is no return: its own layout has just run, and it is checked after the first frame.
+        // Before the first frame the launch's own layout has just run.
         if isPastFirstFrame { relayOutOnReturn() } else { relaysOutAfterFirstFrame = true }
         noteActiveForAppLinks()
         offerArchiveNotice()
@@ -497,11 +447,7 @@ extension BrowserViewController {
         sheets.refreshPackages()
     }
 
-    /// The Archive screen, from the gallery's menu, the tabs menu, More or the start screen.
-    /// Restoring a tab closes it and opens the tab (from the gallery when it is up); a swipe
-    /// deletes one for good.
-    /// - Parameter profile: whose archive (the switcher showing another profile's list); nil is
-    ///   the window's.
+    /// - Parameter profile: whose archive; nil is the window's.
     func showArchive(of profile: ProfileID? = nil) {
         if isEditingAddress { endAddressEditing() }
         let footer = (data.archiveAfter ?? FixedChoices.defaultArchiveAfter).archiveFooter
@@ -512,8 +458,7 @@ extension BrowserViewController {
                 guard let self else { return }
                 let restore = session.tabs.restoreArchived(archived)
                 guard case .here(let tab) = restore else {
-                    // Another window restored it first and shows it there; or it left the archive
-                    // meanwhile: its row went, nothing opens.
+                    // Another window restored it first and shows it there; or it left the archive meanwhile.
                     if case .elsewhere = restore { closeSheet() } else { Haptic.nothingThere.play() }
                     return
                 }
@@ -530,7 +475,6 @@ extension BrowserViewController {
             },
             onDelete: { [weak self] ids in
                 self?.session.tabs.deleteArchived(ids)
-                // Another profile's archive may have just emptied: the switcher counts it again.
                 if let profile { self?.session.tabs.refreshArchiveState(of: profile) }
             },
             onDone: { [weak self] in self?.closeSheet() }
@@ -540,27 +484,22 @@ extension BrowserViewController {
 
     // MARK: Toast
 
-    /// Offers Reopen after a close outside the gallery, or one that left it (the gallery has its
-    /// own toast). Reopen brings back exactly `batch`, the close it was made for, and follows the
-    /// user: it shows over the page or the search field.
+    /// Offers Reopen after a close outside the gallery, or one that left it (the gallery has its own
+    /// toast). It brings back exactly `batch`.
     func offerReopen(_ batch: UUID, message: String = String(localized: "Tab closed"), button: String = String(localized: "Reopen")) {
-        // Shake, the three-finger swipe and ⌘Z undo the same close (`+KeyCommands`).
         registerUndoClose(batch)
-        // A close made in the switcher's list of another profile (its last card) is not offered
-        // over this profile's page: its Reopen would move the window to that profile unasked
-        // (F14). It stays in that profile's Reopen Closed Tab.
+        // A close made in the switcher's list of another profile is not offered here: its Reopen
+        // would move the window to that profile unasked.
         guard session.tabs.isWindowProfiles(closedBatch: batch) else { return }
         tabsUI.toast.show(message, button: button) { [weak self] in
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.tabReopen, "toast")
-            // Tab undo is off in private (`ControlRules.offersTabUndo`): the window went private
-            // since this regular close.
+            // Tab undo is off in private: the window went private since this regular close.
             guard !showsPrivateMode else { return Haptic.nothingThere.play() }
             fillingFallback {
                 guard !session.tabs.reopenClosed(batch).isEmpty, let tab = session.tabs.selected else {
                     return Haptic.nothingThere.play()
                 }
-                // The toast's button has no other answer than the page coming back (haptics plan, §4.7).
                 Haptic.tap.play(in: view)
                 endAddressEditing()
                 showPicked(tab)
@@ -572,16 +511,11 @@ extension BrowserViewController {
 // MARK: - Link menu
 
 extension BrowserViewController {
-    /// Where a split can show (the Duo's inner screen): it opens one, or uses the other pane.
     public func canOpenInOtherPane(from tab: Tab) -> Bool { canSplit }
 
-    /// Open in New Tab shows the link at once; Open in Background loads it behind the page and
-    /// says so with a toast that can show it.
     public func tab(_ tab: Tab, open url: URL, placement: LinkOpenPlacement) {
         if placement == .privateTab, unlocksFirst(then: { [weak self] in self?.tab(tab, open: url, placement: placement) }) { return }
-        // A page that comes to the front in this window (a link's menu in the post viewer over a
-        // chat): Messages over the page gives it back. Open in Background and a new window keep
-        // Messages where it is.
+        // A page that comes to the front in this window: Messages over it gives way.
         let comesToFront = placement != .backgroundTab && !(placement == .newWindow && canOpenNewWindow)
         if comesToFront { givePageItsRoom(for: .outside, cause: .user) }
         switch placement {
@@ -595,9 +529,8 @@ extension BrowserViewController {
             show(new)
             switcherHint.personOpenedTab(.inFront)
         case .privateTab:
-            // Private before the load, so nothing of it reaches history or the regular store; no
-            // opener, since its Back and its close stay in private (a dismissal or a close never
-            // changes the mode by itself).
+            // Private before the load, so nothing of it reaches history. No opener: a close never
+            // changes the mode by itself.
             let new = session.tabs.newTab(isPrivate: true)
             new.load(url)
             show(new)
@@ -610,14 +543,12 @@ extension BrowserViewController {
                 givePageItsRoom(for: .outside, cause: .user)
                 show(new)
             }
-            // The person put a tab behind the page: the taught swipe up's one moment.
             switcherHint.personOpenedTab(.behind)
         }
     }
 
     /// The page's link menu is one of the menus things that start on their own wait for.
     public func tab(_ tab: Tab, linkMenuShown shown: Bool) {
-        // It has Open in Private Tab.
         if shown, !tab.isPrivate { modeFillUI.haptics.prepare(in: view) }
         if shown { MenuPresence.opened(tab) } else { MenuPresence.ended(tab) }
     }
@@ -633,17 +564,15 @@ extension BrowserViewController {
 
 #if DEBUG
 extension BrowserViewController {
-    /// Debug builds only (`-PlainPrivateWalk <seconds>`): after `delay`, walks into private and
-    /// out again the ways a person does, with pauses, for frame strips of the mode change
-    /// (docs/state-rules.md, "Leave Private"): New Private Tab from a page, its field closed,
-    /// Leave Private from the private start screen; a private page opened, then Leave Private
-    /// from it. `page` is the address the private page loads (`-PlainPrivateWalkPage`).
+    /// `-PlainPrivateWalk <seconds>` (Debug builds): after `delay`, walks into private and out again
+    /// the ways a person does, with pauses, for frame strips. `page` is the address the private page
+    /// loads (`-PlainPrivateWalkPage`).
     public func debugPrivateWalk(after delay: Double, page: URL?) {
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             if let speed = Self.debugAnimationSpeed { self?.view.window?.layer.speed = speed }
             let logger = Logger(subsystem: Signposts.subsystem, category: "measure")
-            // Each step's time on the main thread, and how late the pause after it woke (a hang
+            // Logs each step's time on the main thread, and how late the pause after it woke (a hang
             // shows there), as `[plain-walk]` lines.
             func settle(_ name: String, from start: CFTimeInterval, pause seconds: Double = 1.8) async {
                 let ran = CACurrentMediaTime() - start

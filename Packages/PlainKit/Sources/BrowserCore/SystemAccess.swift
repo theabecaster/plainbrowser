@@ -1,9 +1,8 @@
 import Foundation
 
 // Features the user, a parent (Screen Time) or iOS itself can switch off for Plain, and what Plain
-// says when one is off (docs/research/permissions-states.md, docs/ui-reference.md "Switched-off
-// features"). Pure values and rules: the system is read in WebEngine (`SystemAccessMonitor`), the
-// words are shown by the shell. Tested on macOS.
+// says when one is off (docs/ui-reference.md "Switched-off features"). The system is read in
+// WebEngine (`SystemAccessMonitor`).
 
 /// Something Plain needs from iOS that can be switched off.
 public nonisolated enum SystemFeature: String, Sendable, CaseIterable, Codable {
@@ -28,8 +27,7 @@ public nonisolated enum SystemAccess: String, Sendable, Equatable, Codable {
     case allowed
     /// The user turned it off for Plain (Settings > Plain).
     case denied
-    /// Screen Time or a device profile doesn't allow it; the user can't turn it on in Plain's
-    /// settings.
+    /// Screen Time or a device profile doesn't allow it; Plain's settings can't turn it on.
     case restricted
     /// Location Services are off for the whole phone (location only).
     case servicesOff
@@ -44,11 +42,11 @@ public nonisolated enum SystemAccess: String, Sendable, Equatable, Codable {
 }
 
 /// The one quiet line Plain shows when something the user wanted is blocked by a switched-off
-/// feature: a toast (a site's request, Save Image) or the error page (cellular data).
+/// feature: a toast, or the error page (cellular data).
 public nonisolated struct SystemAccessNotice: Sendable, Equatable {
     public var message: String
-    /// "Settings" opens Plain's page in the Settings app. False where Plain's page can't change it
-    /// (Screen Time): then the line explains and offers nothing.
+    /// "Settings" opens Plain's page in the Settings app. False where that page can't change it
+    /// (Screen Time).
     public var opensSettings: Bool
 
     public init(message: String, opensSettings: Bool) {
@@ -65,13 +63,12 @@ public nonisolated enum SitePermissionValue: Sendable, Equatable {
     case notAllowed
     /// Off for Plain in Settings: no site can use it until it is turned back on there.
     case offInSettings
-    /// Screen Time or a profile doesn't allow it on this phone ("Restricted", Apple's word in
-    /// Screen Time's Content & Privacy Restrictions).
+    /// Screen Time or a profile doesn't allow it on this phone.
     case notAllowedOnPhone
 
-    /// The row's value, as Settings rows show theirs. Not Allowed names its scope: the answer is
-    /// this site's, where Off in Settings is all of Plain's. "Not Allowed on This Site" wrapped to two
-    /// lines in the menu on the SE and the Duo's outer screen (2026-11-28 captures).
+    /// The row's value. Not Allowed is this site's answer, where Off in Settings is all of Plain's.
+    /// Kept short: "Not Allowed on This Site" wraps to two lines on the SE and the Duo's outer
+    /// screen.
     public var label: String {
         switch self {
         case .allowed: String(localized: "sitePermission.allowed", defaultValue: "Allowed", comment: "A site permission's value: this site may use it")
@@ -83,8 +80,8 @@ public nonisolated enum SitePermissionValue: Sendable, Equatable {
 }
 
 public nonisolated enum SystemAccessRules {
-    /// The line for a request that needs `features`, or nil when none of them is blocked (iOS will
-    /// ask, or already allows them). Names only the blocked ones, in Plain's words.
+    /// The line for a request that needs `features`, or nil when none of them is blocked. Names
+    /// only the blocked ones.
     public static func notice(
         for features: [SystemFeature], access: (SystemFeature) -> SystemAccess
     ) -> SystemAccessNotice? {
@@ -102,7 +99,6 @@ public nonisolated enum SystemAccessRules {
         return SystemAccessNotice(message: offLine(blocked), opensSettings: true)
     }
 
-    /// Save Image when Plain may not add to Photos.
     public static func photosNotice(_ access: SystemAccess) -> SystemAccessNotice? {
         switch access {
         case .denied: SystemAccessNotice(message: String(localized: "Saving to Photos is off for Plain"), opensSettings: true)
@@ -113,8 +109,7 @@ public nonisolated enum SystemAccessRules {
 
     /// A site permission's row in Site Settings: the site's remembered answer under what iOS
     /// allows. A site that asked while the feature was off for Plain has no answer (WebKit refused
-    /// it before anyone was asked) but still gets its row, Off in Settings, so the way to change
-    /// it is where the user looks (clarity audit 12). Nil when the site never asked (no row).
+    /// it) but still gets its row, Off in Settings. Nil when the site never asked.
     public static func siteValue(remembered: Bool?, askedWhileOff: Bool = false, system: SystemAccess) -> SitePermissionValue? {
         guard let remembered else {
             guard askedWhileOff else { return nil }
@@ -131,16 +126,14 @@ public nonisolated enum SystemAccessRules {
         }
     }
 
-    // One whole sentence per feature, and per pair a site asks for together (camera and mic), so
-    // each language can word and agree it (docs/localization.md). "Camera and mic": short enough
-    // for one line on the narrowest toast (the Duo's outer screen), so the pair says "mic". A
-    // request asks for the camera, the mic, both, or the location; any other mix (none today)
-    // lists its features in one sentence, as the English always did.
+    // One whole sentence per feature, and per pair a site asks for together, so each language can
+    // word and agree it (docs/localization.md). "Mic", to fit one line on the narrowest toast (the
+    // Duo's outer screen).
 
     /// "Camera is off for Plain", "Camera and mic are off for Plain".
     static func offLine(_ features: [SystemFeature]) -> String {
         if Set(features) == [.camera, .microphone] {
-            // In the order the site asked, as the English always read.
+            // In the order the site asked.
             return features.first == .microphone ? String(localized: "Mic and camera are off for Plain") : String(localized: "Camera and mic are off for Plain")
         }
         if features.count > 1 {
@@ -174,8 +167,7 @@ public nonisolated enum SystemAccessRules {
         }
     }
 
-    /// "Camera and location": a list for the mixes above, short enough for one line on the
-    /// narrowest toast (the Duo's outer screen), so a list says "mic".
+    /// "Camera and location": a list for any other mix.
     static func names(_ features: [SystemFeature]) -> String {
         let words = features.enumerated().map { index, feature in
             let word = features.count > 1 && feature == .microphone ? String(localized: "Mic", comment: "The microphone, short, in a list of phone features") : name(feature)
@@ -199,7 +191,7 @@ public nonisolated enum SystemAccessRules {
 /// Why Dictate could not listen although Plain may use the microphone and speech recognition.
 public nonisolated enum DictationFailure: Sendable, Equatable {
     /// Dictation is off for the whole phone: the recogniser starts and gives up at once. The
-    /// keyboard's own microphone turns it on; the switch in Settings alone did not (2026-12-21).
+    /// keyboard's own microphone turns it on; the switch in Settings alone does not.
     case dictationOff
     /// Anything else: the language's files are missing, a call holds the microphone, the
     /// recogniser failed.
@@ -208,7 +200,7 @@ public nonisolated enum DictationFailure: Sendable, Equatable {
     /// The domain of the recogniser's own errors.
     public static let speechDomain = "kLSRErrorDomain"
 
-    /// From the error a recognition task ended with. Apple's table (`SFSpeechRecognitionTask.error`):
+    /// From the error a recognition task ended with (`SFSpeechRecognitionTask.error`):
     /// `kLSRErrorDomain` 201 is "Siri or Dictation is disabled"; `kAFAssistantErrorDomain` 1110 is
     /// "Failed to recognize any speech", which is silence, not a failure (nil).
     public init?(domain: String, code: Int) {
@@ -219,8 +211,7 @@ public nonisolated enum DictationFailure: Sendable, Equatable {
         }
     }
 
-    /// No button: Plain's page in Settings can't turn Dictation on. `keyboardIsUp`: the keyboard,
-    /// with its microphone, is on screen.
+    /// No button: Plain's page in Settings can't turn Dictation on.
     public func notice(keyboardIsUp: Bool) -> SystemAccessNotice {
         switch self {
         case .dictationOff:
@@ -234,16 +225,14 @@ public nonisolated enum DictationFailure: Sendable, Equatable {
     }
 }
 
-/// Which explanations a site has had, so each shows once per site until what iOS allows changes:
-/// a site that asks for the location on every page gets one line, not one per page. Kept in
+/// Which explanations a site has had, so each shows once per site until what iOS allows changes. In
 /// memory only, so Plain keeps no record of which sites asked.
 public nonisolated struct SystemAccessNoticeMemory: Sendable {
     private var shown: Set<String> = []
 
     public init() {}
 
-    /// True the first time `site` is told about `notice` for these features in their current
-    /// state; false after that.
+    /// True the first time `site` is told about `notice` for these features in their current state.
     public mutating func shouldShow(
         _ features: [SystemFeature], site: String, access: (SystemFeature) -> SystemAccess
     ) -> Bool {
@@ -277,9 +266,8 @@ public nonisolated enum NetworkBlock: Sendable, Equatable {
     }
 
     /// From what the path monitor and Core Telephony report when a load failed for want of the
-    /// network. `cellularDenied` is the path's own reason; `cellularRestricted` is Core
-    /// Telephony's answer for Plain (`CTCellularData`), which also covers a phone with cellular
-    /// that is simply out of Wi-Fi.
+    /// network. `cellularRestricted` is Core Telephony's answer for Plain (`CTCellularData`), which
+    /// also covers a phone with cellular that is simply out of Wi-Fi.
     public static func from(
         cellularDenied: Bool, wifiDenied: Bool, cellularRestricted: Bool, hasWiFi: Bool
     ) -> NetworkBlock? {

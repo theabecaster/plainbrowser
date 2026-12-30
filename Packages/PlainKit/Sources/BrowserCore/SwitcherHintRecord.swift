@@ -2,7 +2,7 @@ import Foundation
 
 /// How often the taught swipe up has shown, and whether it is done for good: at most
 /// `FixedChoices.switcherHintMaxShows` times in all, once per launch, never again once a swipe up
-/// has opened the switcher (lead, 2026-12-11; docs/ui-motion.md, "The taught swipe up").
+/// has opened the switcher (docs/ui-motion.md, "The taught swipe up").
 public struct SwitcherHintRecord: Equatable, Sendable {
     public private(set) var shows: Int
     public private(set) var isRetired: Bool
@@ -12,18 +12,15 @@ public struct SwitcherHintRecord: Equatable, Sendable {
         self.isRetired = isRetired || shows >= FixedChoices.switcherHintMaxShows
     }
 
-    /// Whether it may show now, `shownThisLaunch` being whether it already did since launch.
     public func mayShow(shownThisLaunch: Bool) -> Bool {
         !isRetired && !shownThisLaunch && shows < FixedChoices.switcherHintMaxShows
     }
 
-    /// It showed to its top: one of its few times used.
     public mutating func didShow() {
         shows += 1
         if shows >= FixedChoices.switcherHintMaxShows { isRetired = true }
     }
 
-    /// A swipe up opened the switcher: the gesture is known, the hint never shows again.
     public mutating func swipeOpenedSwitcher() {
         isRetired = true
     }
@@ -33,7 +30,7 @@ public struct SwitcherHintRecord: Equatable, Sendable {
     static let showsKey = "switcherHint.shows"
     static let retiredKey = "switcherHint.retired"
 
-    /// From `defaults` (`TestIsolation.defaults`: an isolated run never sees the owner's record).
+    /// From `defaults` (`TestIsolation.defaults`: an isolated run never sees the user's record).
     public static func load(from defaults: UserDefaults) -> SwitcherHintRecord {
         SwitcherHintRecord(shows: defaults.integer(forKey: showsKey), isRetired: defaults.bool(forKey: retiredKey))
     }
@@ -44,11 +41,11 @@ public struct SwitcherHintRecord: Equatable, Sendable {
     }
 }
 
-/// The screen at the taught swipe up's one moment, and whether it may start then (lead,
-/// 2026-12-11; docs/ui-motion.md, "The taught swipe up"). It never waits for a better moment:
-/// anything here that is not so skips it, and the next tab the person opens is the next try.
+/// Whether the taught swipe up may start at its one moment (docs/ui-motion.md, "The taught swipe
+/// up"). It never waits for a better one: anything here that is not so skips it, and the next tab
+/// the person opens is the next try.
 public struct SwitcherHintMoment: Equatable, Sendable {
-    /// Why it skipped. The first that applies, in the order below.
+    /// The first that applies, in the order below.
     public enum Skip: String, Sendable {
         /// Reduce Motion or VoiceOver.
         case settings

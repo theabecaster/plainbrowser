@@ -1,15 +1,13 @@
 import Foundation
 
-/// A tab's identity. The same id names the tab everywhere: `TabStore`, the web engine's `Tab`,
-/// its state file and its thumbnail.
+/// The same id names the tab everywhere: `TabStore`, the web engine's `Tab`, its state file and its
+/// thumbnail.
 public typealias TabID = UUID
 
-/// A browser window (one scene). Each window has its own tabs and pane selection, so "Open in
-/// New Window" can ship later without a rewrite (docs/plan.md, section 6).
+/// A browser window (one scene). Each window has its own tabs and pane selection.
 public typealias WindowID = UUID
 
-/// Where a tab's thumbnail lives. The web engine takes and stores the image; this is only the
-/// metadata that survives a relaunch.
+/// The web engine takes and stores the image; this is only the metadata that survives a relaunch.
 public struct TabThumbnail: Hashable, Sendable, Codable {
     /// File name inside the engine's thumbnail folder.
     public var fileName: String
@@ -22,8 +20,8 @@ public struct TabThumbnail: Hashable, Sendable, Codable {
     }
 }
 
-/// What `TabStore` knows about one tab. Page state (loading, back/forward, security) belongs to
-/// the engine's `Tab`; the shell copies the URL and title here so they survive a relaunch and the
+/// What `TabStore` knows about one tab. Page state (loading, back/forward, security) belongs to the
+/// engine's `Tab`; the shell copies the URL and title here so they survive a relaunch and the
 /// archive can be searched.
 public struct TabEntry: Identifiable, Hashable, Sendable, Codable {
     public let id: TabID
@@ -33,8 +31,8 @@ public struct TabEntry: Identifiable, Hashable, Sendable, Codable {
     public var openerID: TabID?
     /// Pinned tabs sit first in their window and are never archived or closed by Close All Tabs.
     public var isPinned: Bool
-    /// Private tabs live in their own list and are never written to the database (a file of
-    /// their own, with complete protection, keeps them for a relaunch: `PrivateTabsStore`).
+    /// Private tabs live in their own list and are never written to the database (a file with
+    /// complete protection keeps them for a relaunch: `PrivateTabsStore`).
     public let isPrivate: Bool
     /// The profile whose cookies, history and favorites the tab uses. A private tab records the
     /// profile it was opened from but uses the private session's store, never the profile's.
@@ -63,8 +61,7 @@ public struct TabEntry: Identifiable, Hashable, Sendable, Codable {
 }
 
 /// Two tabs the user put side by side. They stay a pair while another tab is on screen (the lists
-/// show them as one entry) until one closes or the user separates them
-/// (docs/research/split-tab-entry.md).
+/// show them as one entry) until one closes or the user separates them.
 public struct TabSplit: Identifiable, Hashable, Sendable, Codable {
     /// Stable through Swap Sides: the entry's identity in the strip and the sidebar.
     public let id: UUID
@@ -80,10 +77,8 @@ public struct TabSplit: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
-/// One entry of a window's list (docs/research/tab-model-2026-11-30.md, section 4): a tab, or a
-/// split's two tabs as one. The list's order is its tabs' order, with a split's halves always
-/// next to each other (`TabStore.seat`); this is that list read as entries, the one reading every
-/// surface shares (the strip, the sidebar, the wide switcher, Close and Reopen).
+/// One entry of a window's list: a tab, or a split's two tabs as one. The list's order is its tabs'
+/// order, with a split's halves always next to each other (`TabStore.seat`).
 public enum WindowEntry: Hashable, Sendable, Identifiable {
     case tab(TabID)
     case split(TabSplit)
@@ -122,30 +117,24 @@ public enum WindowEntry: Hashable, Sendable, Identifiable {
     }
 }
 
-/// One window's tabs and what its panes show.
-///
-/// A window has one pane, or two in a split (the Duo's inner screen). Each pane shows one tab or
-/// nothing (the start page). The focused pane is the one touched last; the shared bar buttons and
-/// a plain `select` act on it.
+/// One window's tabs and what its panes show: one pane, or two in a split. The focused pane is the
+/// one touched last; the shared bar buttons and a plain `select` act on it.
 public struct TabWindow: Identifiable, Hashable, Sendable {
     public let id: WindowID
-    /// Regular tabs of every profile in order, pinned ones first. Each profile's tabs keep their
-    /// own order inside it; `TabStore.tabs(in:private:profile:)` reads one profile's.
+    /// Regular tabs of every profile in order, pinned ones first.
+    /// `TabStore.tabs(in:private:profile:)` reads one profile's.
     public internal(set) var tabIDs: [TabID]
     /// The window's profile: the regular tab in its focused pane is always of it, and it changes
-    /// only by an explicit pick in the switcher (F14 of the tab model). New tabs open in it and the
-    /// gallery opens on its tabs.
+    /// only by an explicit pick in the switcher. New tabs open in it.
     public internal(set) var profileID: ProfileID
     /// Private tabs in order. Never persisted.
     public internal(set) var privateTabIDs: [TabID]
     /// The tab each pane shows; nil shows the start page. One or two panes.
     public internal(set) var panes: [TabID?]
     public internal(set) var focusedPane: Int
-    /// The window's splits, on screen or not: the list's split entries (`TabStore.entries`), each
-    /// with its id and its own focus. `panes` says what is on screen; this says which tabs are one
-    /// entry. A split is two tabs of one mode and, when regular, one profile (D9); a half may be an
-    /// empty tab (a split's empty pane is a tab, never nil). `TabStore` keeps the two in step
-    /// (`settleSplits`).
+    /// The window's splits, on screen or not: `panes` says what is on screen; this says which tabs
+    /// are one entry. A split is two tabs of one mode and, when regular, one profile; a half may be
+    /// an empty tab, never nil. `TabStore` keeps the two in step (`settleSplits`).
     public internal(set) var splits: [TabSplit]
 
     public init(
@@ -161,10 +150,8 @@ public struct TabWindow: Identifiable, Hashable, Sendable {
         self.focusedPane = min(max(0, focusedPane), self.panes.count - 1)
     }
 
-    /// The tab in the focused pane.
     public var selectedTabID: TabID? { panes[focusedPane] }
 
-    /// The split `tab` belongs to, on screen or not.
     public func split(of tab: TabID) -> TabSplit? {
         splits.first { $0.tabs.contains(tab) }
     }
@@ -176,7 +163,6 @@ public struct TabWindow: Identifiable, Hashable, Sendable {
     }
 }
 
-/// A tab as it was when closed, with enough to put it back where it was.
 public struct ClosedTab: Hashable, Sendable, Codable {
     public var entry: TabEntry
     public var windowID: WindowID
@@ -188,12 +174,12 @@ public struct ClosedTab: Hashable, Sendable, Codable {
     public var pane: Int?
     /// Its pane was the focused one; reopening focuses it again.
     public var wasFocused: Bool
-    /// The split it was in, when its partner closed in the same batch, and its side there (0
-    /// left, 1 right): reopening the batch makes them a split again.
+    /// The split it was in, when its partner closed in the same batch, and its side there (0 left,
+    /// 1 right): reopening the batch makes them a split again.
     public var splitID: UUID?
     public var splitSide: Int?
-    /// It was its split's focused half (`TabSplit.focused`), on screen or parked: the split comes
-    /// back with that half focused, not with the window's focus (a parked split has none of it).
+    /// It was its split's focused half, on screen or parked. Not the window's focus: a parked split
+    /// has none of it.
     public var splitFocused: Bool
 
     public init(
@@ -212,8 +198,7 @@ public struct ClosedTab: Hashable, Sendable, Codable {
     }
 }
 
-/// Tabs closed by one action: a single close, Close All Tabs or a closed window. Reopen brings
-/// back the whole batch.
+/// Tabs closed by one action. Reopen brings back the whole batch.
 public struct ClosedTabBatch: Identifiable, Hashable, Sendable, Codable {
     public let id: UUID
     public var closedAt: Date
@@ -250,8 +235,8 @@ public struct WindowSession: Hashable, Sendable {
     }
 }
 
-/// Everything about open tabs that survives a relaunch: windows in order, their regular tabs and
-/// selection, and the recently closed stack. The archive is not part of it; it is read on demand.
+/// Everything about open tabs that survives a relaunch. The archive is not part of it; it is read
+/// on demand.
 public struct TabSession: Hashable, Sendable {
     public var windows: [WindowSession]
     /// Every open regular tab, in no particular order; windows hold the order.
@@ -293,10 +278,10 @@ public enum TabChange: Sendable, Equatable {
 
 /// Where `TabStore` sends its changes. Storage's `TabSessionWriter` implements it.
 ///
-/// `enqueue` is called on the main thread after every change, so it must return at once and
-/// keep the order; the writing happens elsewhere.
+/// `enqueue` is called on the main thread after every change, so it must return at once and keep
+/// the order; the writing happens elsewhere.
 public protocol TabPersistence: Sendable {
     func enqueue(_ change: TabChange)
-    /// Writes everything enqueued so far. Call it when the app moves to the background.
+    /// Call it when the app moves to the background.
     func flush() async
 }

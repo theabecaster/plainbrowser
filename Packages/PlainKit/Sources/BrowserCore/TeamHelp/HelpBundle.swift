@@ -1,7 +1,7 @@
 import Foundation
 
-// The help this build ships (`scripts/help-build.sh` → FeatureUI's `help.json`; design §5, §18).
-// Plain values: decoded off the main thread once, then searched there too.
+// The help this build ships (`scripts/help-build.sh` → FeatureUI's `help.json`), decoded off the
+// main thread once.
 
 /// The whole help of one build.
 public struct HelpBundle: Codable, Sendable, Equatable {
@@ -9,9 +9,9 @@ public struct HelpBundle: Codable, Sendable, Equatable {
     public var articles: [HelpArticle]
     /// The catalog ids this build has (`HelpPlace`); an article's place outside it is dropped.
     public var places: [String]
-    /// Phrase lists by language, then by group (`safety`, `passOn`, `problem`, `everyday`,
-    /// `dangerWords` (single words that keep a message from small talk and off topic), and
-    /// the small-talk groups `thanks`, `hello`, `who`, `person`, `bot`, `privacy`, `rough`).
+    /// Phrase lists by language, then by group: `safety`, `passOn`, `problem`, `everyday`,
+    /// `dangerWords` (single words that keep a message from small talk and off topic), and the
+    /// small-talk groups `thanks`, `hello`, `who`, `person`, `bot`, `privacy`, `rough`.
     public var phrases: [String: [String: [String]]]
     /// The fixed lines by language, then by key (`HelpLine`).
     public var lines: [String: [String: String]]
@@ -66,19 +66,16 @@ public struct HelpBundle: Codable, Sendable, Equatable {
         lines.compactMapValues { $0[HelpLine.welcome.rawValue].flatMap { $0.isEmpty ? nil : $0 } }
     }
 
-    /// A fixed line in `lang`, else English, else the built-in default (so a help file without
-    /// lines still answers).
+    /// A fixed line in `lang`, else English, else the built-in default.
     public func line(_ key: HelpLine, lang: String) -> String {
         lines[lang]?[key.rawValue] ?? lines["en"]?[key.rawValue] ?? key.fallback
     }
 
-    /// The bundle in the app (FeatureUI's resource); nil when it is missing or unreadable.
     public static func decode(_ data: Data) -> HelpBundle? {
         try? JSONDecoder().decode(HelpBundle.self, from: data)
     }
 }
 
-/// One article (§5.1).
 public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
     public enum Kind: String, Codable, Sendable {
         /// How to do something.
@@ -141,43 +138,38 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
         body = try c.decodeIfPresent([String: String].self, forKey: .body) ?? [:]
     }
 
-    /// The title in `lang` when written, else English.
     public func title(in lang: String) -> String { titles[lang] ?? title }
 
     /// The reply shown, in `lang` when written, else English.
     public func answer(in lang: String) -> String { answer[lang] ?? answer["en"] ?? "" }
 
-    /// The reply when the phone answers alone: an answer that ends by announcing a list ("A few
-    /// things people love:") comes with it, the whole article.
+    /// The reply when the phone answers alone: an answer that ends by announcing a list comes with
+    /// it.
     public func wholeAnswer(in lang: String) -> String {
         let short = answer(in: lang)
         guard short.hasSuffix(":"), let whole = answer[lang] == nil ? body["en"] : body[lang], !whole.isEmpty else { return short }
         return whole
     }
 
-    /// The place this article opens, when this build has it.
     public var helpPlace: HelpPlace? { place.flatMap(HelpPlace.init(id:)) }
 }
 
-/// The fixed lines of the chat (§2.4, §11), written in `docs/help/lines.json`. The defaults here
-/// are the same words, for a build whose help file lacks one.
+/// The fixed lines of the chat, written in `docs/help/lines.json`. The defaults here are for a
+/// build whose help file lacks one.
 public enum HelpLine: String, Sendable, CaseIterable {
     case safety, offTopic, notSure, mightBe, sorry, stillWrong, thanks, hello, who, person, bot, rough, passOn, sent, tooMany, tooManyAll
     case cantReach, welcome
-    /// "Tell the team" while this account blocked Plain Team (owner, 2026-12-16).
+    /// "Tell the team" while this account blocked Plain Team.
     case blocked
     /// Plain Team's AI cannot answer now (no network, down, late): the phone gives no help answers
-    /// of its own, only this, with Send to the Team (owner's words, 2026-12-17).
+    /// of its own, only this, with Send to the Team.
     case unavailable
-    /// The identity lines with AI answers off: the phone answers, so it never says it is the AI
-    /// (lead's ruling, 2026-12-10).
+    /// The identity lines with AI answers off: the phone answers, so it never says it is the AI.
     case whoAuto, personAuto, botAuto
-    /// "Which company gets my questions?": where the policy is, and nothing more (owner,
-    /// 2026-12-10).
+    /// "Which company gets my questions?": where the policy is, and nothing more.
     case privacy
 
-    /// The line to show when AI answers are off for this person: the identity lines' auto-helper
-    /// form, every other line as it is.
+    /// The line to show when AI answers are off for this person.
     public func withAIAnswers(_ on: Bool) -> HelpLine {
         guard !on else { return self }
         switch self {

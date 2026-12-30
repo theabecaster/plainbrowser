@@ -1,12 +1,10 @@
 import Foundation
 
-/// Reads the model's plain-text answer into a `SummaryDraft` (2026-12-03). Summaries are written
-/// as text, not a generated type: Apple's permissive guardrails, meant for summarizing what the
-/// user chose to read, apply only to text answers, and with a generated type the on-device model
-/// refused ordinary news (docs/decisions.md). The instructions ask for `## Heading` lines and
-/// `- point` lines, a search's points ending with `[1, 3]`. The reader is lenient about what the
-/// model really writes: `## **Heading**`, `**Heading**`, `- - point`, `*`, `•` or `1.` bullets,
-/// `[1][3]` citations, a line wrapped under its point.
+/// Reads the model's plain-text answer into a `SummaryDraft`. Summaries are written as text, not a
+/// generated type: Apple's permissive guardrails, meant for summarizing what the user chose to
+/// read, apply only to text answers, and with a generated type the on-device model refuses ordinary
+/// news. The instructions ask for `## Heading` and `- point` lines, a search's points ending with
+/// `[1, 3]`; the reader is lenient about what the model really writes.
 public nonisolated enum SummaryText {
     /// What a finished answer is.
     public enum Ending: Sendable, Equatable {
@@ -17,10 +15,10 @@ public nonisolated enum SummaryText {
         case empty
     }
 
-    /// The draft so far, for the screen while the answer streams. Prose before the first
-    /// heading or point (a preamble) is held back, and so is a last line that may be the decline
-    /// mark on its way (`[[NO SUM`, `- **`); once the mark is written nothing shows. `sourceCount` is the
-    /// number of sources a search's answer cites, 0 for a page's own summary (it cites nothing).
+    /// The draft so far, while the answer streams. Prose before the first heading or point is held
+    /// back, and so is a last line that may be the decline mark on its way (`[[NO SUM`); once the
+    /// mark is written nothing shows. `sourceCount`: 0 for a page's own summary, which cites
+    /// nothing.
     public static func draft(from text: String, citing sourceCount: Int) -> SummaryDraft {
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         if lines.contains(where: isDeclineMark) { return SummaryDraft() }
@@ -32,12 +30,11 @@ public nonisolated enum SummaryText {
         return parse(lines, citing: sourceCount).draft
     }
 
-    /// The finished answer, decided once the model stops. A line that is only the decline mark
-    /// (the whole answer, a point, or under a heading) is the model declining; the mark quoted
-    /// inside a sentence is content. An answer without a heading or point is a summary in the
-    /// wrong layout: each paragraph shows as a point. Plain never guesses a refusal from the
-    /// model's wording or from how much it shares with the page (2026-12-03): wording works in
-    /// one language only, and both turn some real summaries into errors.
+    /// The finished answer. A line that is only the decline mark is the model declining; the mark
+    /// quoted inside a sentence is content. An answer without a heading or point shows each
+    /// paragraph as a point. Plain never guesses a refusal from the model's wording or from how
+    /// much it shares with the page: wording works in one language only, and both turn real
+    /// summaries into errors.
     public static func ending(of text: String, citing sourceCount: Int) -> Ending {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         if lines.contains(where: isDeclineMark) { return .declined }
@@ -50,13 +47,13 @@ public nonisolated enum SummaryText {
         return .summary(SummaryDraft(sections: [SummaryDraft.Section(heading: "", points: points)]))
     }
 
-    /// Whether a line is the decline mark and nothing else, in any case, once its layout goes.
+    /// In any case, once the line's layout goes.
     private static func isDeclineMark(_ line: Substring) -> Bool {
         markCore(line)?.caseInsensitiveCompare(FixedChoices.summaryDeclineMark) == .orderedSame
     }
 
-    /// A line without its layout (`#` marks, bullets, bold and code marks and a period around
-    /// it, spaces), or nil for a blank line.
+    /// A line without its layout (`#` marks, bullets, bold and code marks, a closing period), or
+    /// nil for a blank line.
     private static func markCore(_ line: Substring) -> String? {
         var text = line.trimmingCharacters(in: .whitespaces)
         if text.hasPrefix("#") { text = text.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) }
@@ -177,9 +174,9 @@ public nonisolated enum SummaryText {
     private static let spaceBeforePunctuationRegex = try! NSRegularExpression(pattern: #"\s+([.,;:!?])"#)
 
     /// A point from its raw text: its citations (`[1]`, `[1, 3]`, `[1][3]`) read and removed, an
-    /// unfinished one at the end of a streaming answer dropped, bold marks removed.
-    /// Only a search's answer cites (`sourceCount` > 0), and only brackets whose every number is a
-    /// source are citations: a page's `[2026]` or a search's `[0, 1]` stays as written.
+    /// unfinished one at the end of a streaming answer dropped, bold marks removed. Only brackets
+    /// whose every number is a source are citations: a page's `[2026]` or a search's `[0, 1]` stays
+    /// as written.
     private static func point(_ raw: String, citing sourceCount: Int) -> SummaryDraft.Point {
         var text = raw
         var sources: [Int] = []

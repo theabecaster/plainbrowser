@@ -1,7 +1,7 @@
 import Foundation
 
-/// Every value the Messages protocol fixes; the reasons are in docs/messages-protocol.md §16. Two
-/// implementations that differ on any of them stop interoperating.
+/// Every value the Messages protocol fixes (docs/messages-protocol.md §16). Two implementations
+/// that differ on any of them stop interoperating.
 public enum MessagesRules {
     public static let protocolVersion: UInt8 = 1
     public static let maxDevicesPerAccount = 5
@@ -15,15 +15,12 @@ public enum MessagesRules {
     public static let maxResendBodyBytes = 21000
     public static let maxTextScalars = 4000
     public static let prekeyWindowMs: UInt64 = 604_800_000
-    /// How far ahead of the sender's own clock a prekey window may start and still be sealed to,
-    /// when the server's time is not known (protocol §7 rule 3): a phone a few minutes slow must
-    /// still reach a device that enrolled moments ago (its first window starts at its own now). Ten
-    /// minutes covers ordinary clock drift and is a small share of a week's window, so rotation
-    /// holds; the recipient already keeps the keys of its windows ahead.
+    /// How far ahead of the sender's clock a prekey window may start when the server's time is not
+    /// known (protocol §7 rule 3): a phone a few minutes slow must still reach a device that
+    /// enrolled moments ago. A small share of a week's window, so rotation holds.
     public static let prekeyClockAllowanceMs: UInt64 = 600_000
     public static let prekeyWindowsAhead = 5
     public static let prekeyGraceMs: UInt64 = 600_000
-    /// One `POST /v1/devices/me/prekeys` carries 1 to 10 prekeys (wire §4).
     public static let maxPrekeyUpload = 10
     /// A private prekey goes this long after its `not_after`, whatever the server says (§7 rule 6).
     public static let prekeyHardDeleteMs: UInt64 = 30 * dayMs + hourMs
@@ -43,12 +40,11 @@ public enum MessagesRules {
     public static let editWindowMs: UInt64 = 15 * 60_000
     public static let maxEdits = 5
     public static let cardDataWindowMs: UInt64 = dayMs
-    /// The sender's window: Unsend shows for 2 minutes.
+    /// The sender's window.
     public static let unsendWindowMs: UInt64 = 2 * 60_000
-    /// The recipient's window (§9 `unsend`): 24 hours, so an unsend from an old build that offers 24
-    /// hours still lands. This build never sends one past `unsendWindowMs`.
+    /// The recipient's window (§9 `unsend`), longer than the sender's: an unsend from an old build
+    /// that offers 24 hours still lands.
     public static let unsendAcceptWindowMs: UInt64 = dayMs
-    /// A file's name and MIME type (§9 `file`).
     public static let maxFileNameScalars = 255
     public static let maxMimeTypeBytes = 127
     public static let typingMaxAgeMs: UInt64 = 30_000
@@ -56,13 +52,11 @@ public enum MessagesRules {
     public static let nseMaxAgeMs: UInt64 = 7 * dayMs
     public static let snapshotMaxBytes = 1 << 20
     public static let snapshotAvatarMaxBytes = 64 << 10
-    /// A profile photo as friends get it (protocol §9 `profile`): a JPEG of at most this many
-    /// bytes, so the same file serves the extensions' avatars (§14).
+    /// Small enough that the same file serves the extensions' avatars (§14).
     public static let profilePhotoMaxBytes = snapshotAvatarMaxBytes
     public static let attachmentChunkBytes = 65536
     public static let attachmentTagBytes = 16
-    /// The account's own profile blob (§9A): the server's cap, and the plaintext's padding, which
-    /// hides the name's length.
+    /// The server's cap, and the plaintext's padding, which hides the name's length.
     public static let profileBlobMaxBytes = 163_840
     public static let profilePadding = 1024
 

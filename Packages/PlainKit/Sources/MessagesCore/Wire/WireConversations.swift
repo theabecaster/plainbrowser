@@ -1,7 +1,6 @@
 import Foundation
 
-/// Conversations, commits and bundles (wire §5), read positions and mute (wire §7), requests and
-/// blocks (wire §8).
+/// Wire §5, §7 and §8.
 extension Wire {
     /// This account's state in a conversation (wire §6 `conversation_state`, §8).
     public enum ConversationState: String, Wire.Model { case accepted, request, deleted }
@@ -25,8 +24,7 @@ extension Wire {
         public let conversations: [ConversationSummary]
     }
 
-    /// `GET /v1/conversations/{id}` (wire §5). `generation` is the current DM request generation
-    /// (wire §8).
+    /// `GET /v1/conversations/{id}` (wire §5). `generation` is the current DM request's (wire §8).
     public struct ConversationResponse: Wire.Model {
         public struct Member: Wire.Model {
             public enum Role: String, Wire.Model { case member, admin }
@@ -62,8 +60,7 @@ extension Wire {
         }
     }
 
-    /// A commit with its conversation `seq`, as `GET …/commits` and `membership_stale` carry it
-    /// (wire §5, §14).
+    /// As `GET …/commits` and `membership_stale` carry it (wire §5, §14).
     public struct SeqCommit: Wire.Model {
         public let seq: UInt64
         public let commit: B64
@@ -142,12 +139,11 @@ extension Wire {
         public let membershipHash: B64
         public let excluded: [ID16]
         @Nullable public var retractSeq: UInt64?
-        /// The bundle hash, base64url SHA-256; the server recomputes it (`hash_mismatch`).
+        /// The server recomputes it (`hash_mismatch`).
         public let hash: B64
         public let envelopes: [BundleEnvelope]
         /// What the server may know of a countdown this bundle starts or changes (messages-api.md
-        /// "Countdowns"), outside the hash. Never the words. Absent when the bundle carries none; a
-        /// server without countdowns ignores it.
+        /// "Countdowns"), outside the hash. Never the words.
         public var countdown: CountdownStart?
         public var countdownChange: CountdownChange?
 
@@ -175,7 +171,6 @@ extension Wire {
             enum CodingKeys: String, CodingKey { case key, addS = "add_s", cancel, unsend }
         }
 
-        /// Builds the body and its hash from the hash input.
         public init(_ input: BundleHashInput) throws {
             clientID = input.clientID
             conversationID = input.conversationID
@@ -192,7 +187,7 @@ extension Wire {
             }
         }
 
-        /// The hash input, so `hash()` can be recomputed and compared with `hash`.
+        /// So `hash()` can be recomputed and compared with `hash`.
         public func hashInput() throws -> BundleHashInput {
             BundleHashInput(
                 clientID: clientID, conversationID: conversationID, membershipVersion: membershipVersion,
@@ -250,8 +245,8 @@ extension Wire {
         public init(seq: UInt64) { self.seq = seq }
     }
 
-    /// `GET /v1/unread` (wire §7): the account's counted rows above its read position, per
-    /// conversation, from one snapshot. A conversation with none is left out.
+    /// `GET /v1/unread` (wire §7), from one snapshot. A conversation with no unread rows is left
+    /// out.
     public struct UnreadSummary: Wire.Model {
         public struct Entry: Wire.Model {
             public let id: ID16
@@ -272,8 +267,7 @@ extension Wire {
 
         public let badge: UInt64
         public let conversations: [Entry]
-        /// Every read position of the account's conversations, unread or not. Absent from an old
-        /// server.
+        /// Of all the account's conversations, unread or not. Absent from an old server.
         public let reads: [Read]?
     }
 

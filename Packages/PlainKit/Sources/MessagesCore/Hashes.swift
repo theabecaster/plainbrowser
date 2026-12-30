@@ -2,8 +2,8 @@ import Foundation
 
 /// Safety numbers and the Passport code fingerprint (protocol §13).
 public enum SafetyNumber {
-    /// One side's 30 digits: `SHA-512(label("plain.safety.v1") || account_id || account_key)`, the
-    /// first 30 bytes as 6 chunks of 5, each a big-endian integer mod 100,000, 5 digits.
+    /// One side's 30 digits, from the first 30 bytes of `SHA-512(label("plain.safety.v1") ||
+    /// account_id || account_key)`.
     public static func fingerprint(account: ID16, accountKey: Bytes32) -> String {
         var w = ByteWriter()
         w.label("plain.safety.v1")
@@ -39,7 +39,7 @@ public enum SafetyNumber {
 
 public enum PushRef {
     /// base64url(`HMAC-SHA256(push_secret, label("plain.pushref.v1") || conversation_id)`[0:16])
-    /// (wire §13). The server and the NSE both compute it; it names a conversation to nobody else.
+    /// (wire §13). It names a conversation only to the server and this device.
     public static func ref(pushSecret: Data, conversation: ID16) -> String {
         var w = ByteWriter()
         w.label("plain.pushref.v1")
@@ -89,8 +89,8 @@ public struct BundleHashInput: Sendable {
         self.envelopes = envelopes
     }
 
-    /// Throws when the bundle cannot be hashed: no envelope, more than 160, two for one device, a
-    /// repeated exclusion, or more exclusions than a `u8` counts.
+    /// Throws for no envelope, more than 160, two for one device, a repeated exclusion, or more
+    /// exclusions than a `u8` counts.
     public func hash() throws -> Bytes32 {
         let excluded = excluded.sorted()
         let envelopes = envelopes.sorted { $0.deviceID < $1.deviceID }
@@ -138,9 +138,8 @@ public struct ReportManifest: Equatable, Sendable {
         }
     }
 
-    /// A person as People Nearby showed them (moderation §5.1): their username and the name on their
-    /// row. A report with one names exactly that person and may carry no message; its manifest is
-    /// `plain.report.v2`.
+    /// A person as People Nearby showed them (moderation §5.1). A report with one names exactly
+    /// that person and may carry no message.
     public struct Profile: Equatable, Sendable, Codable {
         /// Lowercase, without `@`.
         public let handle: String
@@ -177,11 +176,11 @@ public struct ReportManifest: Equatable, Sendable {
     public let profile: Profile?
     public let createdAt: UInt64
 
-    /// The note as sent and hashed: normalized (moderation §5.1).
+    /// Normalized (moderation §5.1).
     public let note: String
 
-    /// A note, normalized (moderation §5.1): no C0 or C1 control, bidi control or U+FEFF, no white
-    /// space at either end, and no other change (no Unicode normalization form).
+    /// Control characters, bidi controls, U+FEFF and outer white space go; nothing else changes (no
+    /// Unicode normalization form).
     public static func normalizedNote(_ note: String) -> String {
         var scalars = String.UnicodeScalarView()
         for u in note.unicodeScalars {
@@ -198,11 +197,7 @@ public struct ReportManifest: Equatable, Sendable {
         return String(out)
     }
 
-    /// Throws for anything the server would refuse: a report id that is not a UUIDv7, a category
-    /// outside 1 to 5 (moderation §3), a normalized note over 280 scalars or 1,120 bytes, 0 or more
-    /// than 5 reported accounts, 0 or more than 50 items. With a profile: exactly one reported
-    /// account, 0 to 50 items, a handle of 3 to 20 lowercase ASCII characters, a name of at most 64
-    /// scalars.
+    /// Throws for anything the server would refuse (moderation §3, §5.1).
     public init(
         reportID: ID16, reporterAccount: ID16, reporterDevice: ID16, conversationID: ID16, category: UInt8,
         note: String, reportedAccounts: [ID16], items: [Item], profile: Profile? = nil, createdAt: UInt64
@@ -237,8 +232,8 @@ public struct ReportManifest: Equatable, Sendable {
         self.createdAt = createdAt
     }
 
-    /// The signed bytes: `plain.report.v1`, or `plain.report.v2` with the profile's hash after the
-    /// items (protocol §12).
+    /// `plain.report.v1`, or `plain.report.v2` with the profile's hash after the items (protocol
+    /// §12).
     public func encoded() -> Data {
         var w = ByteWriter(capacity: 192 + reportedAccounts.count * 16 + items.count * 33)
         w.label(profile == nil ? "plain.report.v1" : "plain.report.v2")

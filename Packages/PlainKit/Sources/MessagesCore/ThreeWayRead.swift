@@ -1,15 +1,13 @@
 import Foundation
 
-/// Result of a three-way file or Keychain read: present with a value, confirmed absent (a
-/// missing-file error for files; `errSecItemNotFound` or the store's `nil` for the Keychain), or
-/// unreadable (any other I/O, permission, Keychain, decode or injected error).
+/// A file or Keychain read: present, confirmed absent, or unreadable (any other I/O, permission,
+/// Keychain or decode error), which must never be taken for absent.
 public enum ThreeWayRead<Value: Sendable>: Sendable {
     case present(Value)
     case absent
     case unreadable(any Error)
 
-    /// The value when `.present`, `nil` only when confirmed `.absent`; throws the underlying error
-    /// when `.unreadable`.
+    /// `nil` only when confirmed `.absent`; throws when `.unreadable`.
     public func valueOrAbsent() throws -> Value? {
         switch self {
         case .present(let value): value
@@ -19,7 +17,6 @@ public enum ThreeWayRead<Value: Sendable>: Sendable {
     }
 }
 
-/// Metadata returned by `FileRead.stat(at:)`.
 public struct FileStat: Equatable, Sendable {
     public let isDirectory: Bool
     public let size: Int64?
@@ -32,11 +29,10 @@ public struct FileStat: Equatable, Sendable {
     }
 }
 
-/// Fault-injection counts shared by `FileRead.FaultSeam` and `SecretRead.FaultSeam`.
 private final class FaultBox<Key: Hashable>: @unchecked Sendable { // test seam
     private struct Entry {
         var skip: Int
-        /// `nil` = fail until cleared; `Int` = fail for the next `n` accesses after `skip`.
+        /// `nil`: fail until cleared; otherwise the next `n` accesses after `skip`.
         var remaining: Int?
     }
 
@@ -86,12 +82,9 @@ private final class FaultBox<Key: Hashable>: @unchecked Sendable { // test seam
     }
 }
 
-/// The single three-way file read and removal primitive for Messages and MessagesCore.
-///
-/// Only a verified missing-file error (`isNoSuchFile`) counts as `.absent` (or already removed).
-/// Every other error is `.unreadable`.
+/// The only file read and removal primitive for Messages. Only a verified missing-file error
+/// (`isNoSuchFile`) counts as `.absent` or already removed.
 public enum FileRead {
-    /// Error surfaced when `FaultSeam` injects an unreadable failure for a file path.
     public struct InjectedFaultError: Error, Equatable, Sendable {
         public let path: String
         public init(path: String) { self.path = path }
@@ -99,8 +92,8 @@ public enum FileRead {
 
     // MARK: Fault seam
 
-    /// Test seam, keyed by standardized file path: each entry makes `FileRead` return `.unreadable`
-    /// (or throw on `removeIfPresent`) for the next `count` accesses (`nil`: until cleared).
+    /// Test seam, keyed by standardized file path: `FileRead` returns `.unreadable` (or
+    /// `removeIfPresent` throws) for the next `count` accesses (`nil`: until cleared).
     public enum FaultSeam { // test seam
         private static let box = FaultBox<String>()
 
@@ -108,23 +101,20 @@ public enum FileRead {
             url.standardizedFileURL.path
         }
 
-        /// Makes the next `count` accesses at `url` unreadable (`nil`: until cleared).
+        /// `nil`: until cleared.
         public static func fail(_ url: URL, count: Int? = nil) {
             box.fail(key(for: url), count: count)
         }
 
-        /// Lets `skip` accesses at `url` pass, then makes the next `count` unreadable (`nil`: until
-        /// cleared).
+        /// Lets `skip` accesses pass first.
         public static func failAfter(_ url: URL, skip: Int, count: Int? = nil) {
             box.fail(key(for: url), skip: skip, count: count)
         }
 
-        /// Clears any injected fault for `url`. // test seam
         public static func clear(_ url: URL) {
             box.clear(key(for: url))
         }
 
-        /// Clears all injected file faults. // test seam
         public static func clearAll() {
             box.clearAll()
         }
@@ -137,8 +127,7 @@ public enum FileRead {
 
     // MARK: Error classification
 
-    /// True only when `error` (or its `NSUnderlyingErrorKey` chain) proves the file does not exist:
-    /// `POSIXErrorCode.ENOENT`, `NSFileReadNoSuchFileError` or `NSFileNoSuchFileError`.
+    /// True only when `error` or its underlying chain proves the file does not exist.
     public static func isNoSuchFile(_ error: any Error) -> Bool {
         let nsError = error as NSError
         if nsError.domain == NSCocoaErrorDomain,
@@ -159,7 +148,6 @@ public enum FileRead {
 
     // MARK: Three-way reads
 
-    /// Three-way presence check (`stat`).
     public static func stat(at url: URL) -> ThreeWayRead<FileStat> {
         if let fault = FaultSeam.takeFault(for: url) { return .unreadable(fault) }
         do {
@@ -174,12 +162,11 @@ public enum FileRead {
         }
     }
 
-    /// Throwing presence check: false only when confirmed `.absent`; throws when `.unreadable`.
+    /// False only when confirmed `.absent`; throws when `.unreadable`.
     public static func exists(at url: URL) throws -> Bool {
         try stat(at: url).valueOrAbsent() != nil
     }
 
-    /// Three-way raw byte read.
     public static func bytes(at url: URL) -> ThreeWayRead<Data> {
         if let fault = FaultSeam.takeFault(for: url) { return .unreadable(fault) }
         do {
@@ -189,8 +176,7 @@ public enum FileRead {
         }
     }
 
-    /// Three-way read and decode. A file that exists but does not decode is `.unreadable`, never
-    /// `.absent`.
+    /// A file that exists but does not decode is `.unreadable`, never `.absent`.
     public static func read<T: Sendable>(at url: URL, decode: (Data) throws -> T) -> ThreeWayRead<T> {
         switch bytes(at: url) {
         case .absent:
@@ -206,8 +192,7 @@ public enum FileRead {
         }
     }
 
-    /// Three-way JSON read. A file that exists but does not decode is `.unreadable`, never
-    /// `.absent`.
+    /// A file that exists but does not decode is `.unreadable`, never `.absent`.
     public static func decode<T: Decodable & Sendable>(
         _ type: T.Type,
         at url: URL,
@@ -218,8 +203,8 @@ public enum FileRead {
 
     // MARK: Removal
 
-    /// Removes the item, without a `fileExists` check first. A confirmed missing file counts as
-    /// removed; any other failure throws, so the erase stays owed.
+    /// No `fileExists` check first. A confirmed missing file counts as removed; any other failure
+    /// throws, so the erase stays owed.
     public static func removeIfPresent(at url: URL) throws {
         if let fault = FaultSeam.takeFault(for: url) { throw fault }
         do {
@@ -231,12 +216,9 @@ public enum FileRead {
     }
 }
 
-/// The single three-way Keychain / `SecretStore` read primitive for Messages and MessagesCore.
-///
-/// Only `errSecItemNotFound` or the store's `nil` counts as `.absent`. Every other error is
-/// `.unreadable`.
+/// The only Keychain read primitive for Messages. Only `errSecItemNotFound` or the store's `nil`
+/// counts as `.absent`.
 public enum SecretRead {
-    /// Error surfaced when `FaultSeam` injects an unreadable failure for a `SecretItem`.
     public struct InjectedFaultError: Error, Equatable, Sendable {
         public let item: SecretItem
         public init(item: SecretItem) { self.item = item }
@@ -247,22 +229,20 @@ public enum SecretRead {
 
     // MARK: Fault seam
 
-    /// Test seam, keyed by `SecretItem`: each entry makes `SecretRead` return `.unreadable` for the
-    /// next `count` reads (`nil`: until cleared).
+    /// Test seam: `SecretRead` returns `.unreadable` for the next `count` reads (`nil`: until
+    /// cleared).
     public enum FaultSeam { // test seam
         private static let box = FaultBox<SecretItem>()
 
-        /// Makes the next `count` reads of `item` unreadable (`nil`: until cleared).
+        /// `nil`: until cleared.
         public static func fail(_ item: SecretItem, count: Int? = nil) {
             box.fail(item, count: count)
         }
 
-        /// Clears any injected fault for `item`. // test seam
         public static func clear(_ item: SecretItem) {
             box.clear(item)
         }
 
-        /// Clears all injected Keychain faults. // test seam
         public static func clearAll() {
             box.clearAll()
         }
@@ -274,7 +254,6 @@ public enum SecretRead {
 
     // MARK: Error classification
 
-    /// True ONLY when `error` is `SecretStoreError.keychain(errSecItemNotFound)`.
     public static func isItemNotFound(_ error: any Error) -> Bool {
         if let secretError = error as? SecretStoreError,
            case .keychain(let status) = secretError,
@@ -287,8 +266,7 @@ public enum SecretRead {
 
     // MARK: Three-way reads
 
-    /// Three-way read of `item`'s raw bytes from `store`. Data that is not 32 bytes is
-    /// `.unreadable`.
+    /// Data that is not 32 bytes is `.unreadable`.
     public static func read(_ item: SecretItem, from store: any SecretStore) -> ThreeWayRead<Data> {
         if let fault = FaultSeam.takeFault(for: item) { return .unreadable(fault) }
         do {
@@ -302,8 +280,7 @@ public enum SecretRead {
         }
     }
 
-    /// Three-way read and decode of `item`. An item that exists but does not decode is
-    /// `.unreadable`, never `.absent`.
+    /// An item that exists but does not decode is `.unreadable`, never `.absent`.
     public static func read<T: Sendable>(
         _ item: SecretItem,
         from store: any SecretStore,
@@ -322,8 +299,7 @@ public enum SecretRead {
             }
         }
     }
-    /// Three-way read of the durable `.signOutToken` ids: `.absent` only when confirmed empty or
-    /// `errSecItemNotFound`.
+    /// `.absent` only when confirmed empty or `errSecItemNotFound`.
     public static func signOutTokenIDs(from store: any SecretStore) -> ThreeWayRead<[ID16]> {
         do {
             let ids = try store.signOutTokenIDs()
@@ -335,17 +311,14 @@ public enum SecretRead {
 }
 
 extension SecretStore {
-    /// Three-way read through `SecretRead`.
     public func readThreeWay(_ item: SecretItem) -> ThreeWayRead<Data> {
         SecretRead.read(item, from: self)
     }
 
-    /// Three-way read + decode through `SecretRead`.
     public func readThreeWay<T: Sendable>(_ item: SecretItem, decode: (Data) throws -> T) -> ThreeWayRead<T> {
         SecretRead.read(item, from: self, decode: decode)
     }
 
-    /// Three-way read of durable `.signOutToken` ids through `SecretRead`.
     public func readSignOutTokenIDsThreeWay() -> ThreeWayRead<[ID16]> {
         SecretRead.signOutTokenIDs(from: self)
     }

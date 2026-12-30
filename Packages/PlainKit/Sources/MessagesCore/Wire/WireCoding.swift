@@ -1,22 +1,19 @@
 import Foundation
 
-/// The JSON models of the wire contract (docs/messages-api.md). Each type converts to the protocol
-/// types it carries (`SignedDeviceList`, `SignedCommit`, `SealedEnvelope`, ...) through accessors
-/// that can fail; decoding itself checks only the JSON rules of wire §3.
+/// The JSON models of the wire contract (docs/messages-api.md). Decoding checks only the JSON rules
+/// of wire §3; the accessors that convert to protocol types can fail.
 public enum Wire {
-    /// What every wire model conforms to.
     public typealias Model = Codable & Equatable & Sendable
 
-    /// Decodes under wire §3: the bytes must first pass `StrictJSON` (valid UTF-8, no lone
-    /// surrogates, no duplicate member names), and every number must be an integer in 0 to 2^53 −
+    /// The bytes must first pass `StrictJSON`, and every number must be an integer in 0 to 2^53 −
     /// 1, except `relevance-score`. Unknown members are ignored.
     public static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         try StrictJSON.validate(data, allowRelevanceScore: true)
         return try JSONDecoder().decode(type, from: data)
     }
 
-    /// Compact JSON with sorted keys. Members the spec always sends are written as `null` when
-    /// empty (`Wire.Nullable`), so a re-encoded body has the same members.
+    /// Sorted keys. Members the spec always sends are written as `null` when empty
+    /// (`Wire.Nullable`).
     public static func encode<T: Encodable>(_ value: T) throws -> Data {
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -25,8 +22,8 @@ public enum Wire {
 }
 
 extension Wire {
-    /// A member the spec always sends, `null` when it has no value (`retract_seq`, `bundle_seq`,
-    /// `generation`, `muted_until`, `list`; wire §4 to §7). It must be present when decoding.
+    /// A member the spec always sends, `null` when it has no value. It must be present when
+    /// decoding.
     @propertyWrapper
     public struct Nullable<Value: Wire.Model>: Wire.Model {
         public var wrappedValue: Value?
@@ -44,8 +41,8 @@ extension Wire {
         }
     }
 
-    /// Binary as base64url without padding (wire §3), decoded strictly by `Base64URL`: one text
-    /// form per byte string. Lengths are checked by the accessors that need them.
+    /// base64url without padding (wire §3): one text form per byte string. Lengths are checked by
+    /// the accessors that need them.
     public struct B64: Wire.Model, Hashable {
         public let data: Data
 
@@ -64,21 +61,20 @@ extension Wire {
             try c.encode(Base64URL.encode(data))
         }
 
-        /// A 16-byte value carried as base64url: prekey ids (wire §3).
+        /// Prekey ids (wire §3).
         public func id16() throws -> ID16 {
             guard let id = ID16(data) else { throw CanonicalError.badLength }
             return id
         }
 
-        /// `enc`, keys and hashes.
         public func bytes32() throws -> Bytes32 {
             guard let b = Bytes32(data) else { throw CanonicalError.badLength }
             return b
         }
     }
 
-    /// Standard base64 with padding, only for attachment `sha256` (wire §3, §9: as S3 expects).
-    /// Strict: the text must be the canonical encoding of its bytes.
+    /// Standard base64 with padding, only for attachment `sha256` (wire §9: as S3 expects). The
+    /// text must be the canonical encoding of its bytes.
     public struct StdB64: Wire.Model, Hashable {
         public let data: Data
 
@@ -100,7 +96,7 @@ extension Wire {
     }
 }
 
-/// Ids travel as lowercase UUID strings (wire §3); `init?(uuidString:)` refuses any other form.
+/// Lowercase UUID strings only (wire §3).
 extension ID16: Codable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.singleValueContainer()

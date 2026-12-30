@@ -1,8 +1,7 @@
 import Foundation
 
-/// What the server offers Plain Team's chat now (`team_assist` in the account status): cloud answers
-/// through `provider`. The app never names the provider or who processes the questions: the Privacy
-/// Policy the consent card links does.
+/// What the server offers Plain Team's chat now (`team_assist` in the account status). The app
+/// never names the provider: the Privacy Policy the consent card links does.
 nonisolated public struct TeamAssistOffer: Hashable, Sendable {
     /// The provider's id, never shown. The person's yes is tied to it, so a new provider asks again.
     public let provider: String

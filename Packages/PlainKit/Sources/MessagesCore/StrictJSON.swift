@@ -1,16 +1,15 @@
 import Foundation
 
-/// A JSON value read under the one set of rules every Messages parser shares (protocol §9 "JSON
-/// rules", wire §3): I-JSON (RFC 7493). Valid UTF-8, no lone surrogates, no duplicate member names,
-/// so two clients never read one signed body two ways.
+/// A JSON value under the rules every Messages parser shares (protocol §9 "JSON rules", wire §3;
+/// I-JSON, RFC 7493), so two clients never read one signed body two ways.
 public enum JSONValue: Equatable, Sendable {
     case object([Member])
     case array([JSONValue])
     case string(String)
     /// An integer in 0 to 2^53 − 1, the only numbers the protocol uses.
     case int(UInt64)
-    /// Any other number (negative, a fraction, an exponent, too large), kept as its text. Only
-    /// `relevance-score` may be one; every other reader refuses it.
+    /// Any other number, kept as its text. Only `relevance-score` may be one; every other reader
+    /// refuses it.
     case otherNumber(String)
     case bool(Bool)
     case null
@@ -49,7 +48,6 @@ public enum JSONValue: Equatable, Sendable {
         }
     }
 
-    /// Whether any number anywhere in the value is outside 0 to 2^53 − 1 or not an integer.
     public var hasOtherNumber: Bool {
         switch self {
         case .otherNumber: true
@@ -78,8 +76,8 @@ public enum JSONError: Error, Equatable, Sendable {
     case tooDeep
 }
 
-/// The strict parser. Hand-written because Foundation's accepts duplicate member names and lone
-/// surrogates, and reads large integers as doubles.
+/// Hand-written because Foundation's parser accepts duplicate member names and lone surrogates, and
+/// reads large integers as doubles.
 public struct StrictJSON {
     private static let apsKey: [UInt8] = [0x61, 0x70, 0x73]
     private static let relevanceScoreKey: [UInt8] = Array("relevance-score".utf8)
@@ -98,10 +96,8 @@ public struct StrictJSON {
         }
     }
 
-    /// Validates without building values, under wire §3 / I-JSON (RFC 7493): valid UTF-8, no lone
-    /// surrogates or noncharacters, no duplicate member names, limited nesting, no trailing
-    /// garbage, and every number an integer in 0 to 2^53 − 1 (or a fraction in 0 to 1 at
-    /// `aps.relevance-score` when `allowRelevanceScore` is true).
+    /// Validates without building values. Every number must be an integer in 0 to 2^53 − 1, or a
+    /// fraction in 0 to 1 at `aps.relevance-score` when `allowRelevanceScore` is true.
     public static func validate(_ data: Data, allowRelevanceScore: Bool = false) throws {
         try data.withUnsafeBytes { raw in
             let bytes = raw.bindMemory(to: UInt8.self)
@@ -120,7 +116,6 @@ public struct StrictJSON {
         (scalar & 0xFFFE) == 0xFFFE || (scalar >= 0xFDD0 && scalar <= 0xFDEF)
     }
 
-    /// RFC 3629 UTF-8 validation over raw bytes without allocating a `String`.
     private static func isValidUTF8(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
         var i = 0
         let count = bytes.count
@@ -167,8 +162,7 @@ public struct StrictJSON {
         return true
     }
 
-    /// Advances past one valid multi-byte UTF-8 sequence starting at `i` (where `bytes[i] >= 0x80`),
-    /// setting `hasNoncharacter` if the scalar is a Unicode noncharacter.
+    /// Advances past the multi-byte sequence at `i` (where `bytes[i] >= 0x80`).
     @inline(__always)
     private static func advanceNonASCII(
         in bytes: UnsafeBufferPointer<UInt8>, from i: Int, hasNoncharacter: inout Bool
@@ -208,7 +202,7 @@ public struct StrictJSON {
     ) throws -> Unicode.Scalar {
         var scalar = try hex4(in: bytes, at: &i)
         if (0xD800...0xDBFF).contains(scalar) {
-            // A high surrogate must be followed by an escaped low one (no lone surrogates).
+            // No lone surrogates.
             guard i + 2 <= bytes.count, bytes[i] == UInt8(ascii: "\\"), bytes[i + 1] == UInt8(ascii: "u") else {
                 throw JSONError.invalidUTF8
             }
@@ -244,8 +238,8 @@ public struct StrictJSON {
         }
     }
 
-    /// A key's raw UTF-8: a zero-copy slice of the input when unescaped, owned bytes when escapes
-    /// were present. Valid only within the enclosing `withUnsafeBytes` call.
+    /// A key's raw UTF-8: a slice of the input when unescaped. Valid only within the enclosing
+    /// `withUnsafeBytes` call.
     private enum KeyBytes: Hashable {
         case slice(UnsafeBufferPointer<UInt8>)
         case owned([UInt8])
@@ -577,8 +571,8 @@ public struct StrictJSON {
                     skipSpace()
                     guard try peek() == UInt8(ascii: "\"") else { throw JSONError.syntax }
                     let (name, key) = try stringWithKey()
-                    // Names are compared as Unicode scalar sequences, not canonical equivalence:
-                    // "é" spelled two ways is two names, as in every other JSON parser.
+                    // Compared as Unicode scalars, not by canonical equivalence: "é" spelled two
+                    // ways is two names, as in every other JSON parser.
                     if keySet != nil {
                         guard keySet!.insert(key).inserted else { throw JSONError.duplicateMember }
                     } else {
@@ -651,7 +645,7 @@ public struct StrictJSON {
             let digitsStart = i
             while i < bytes.count, bytes[i] >= 0x30, bytes[i] <= 0x39 { i += 1 }
             guard i > digitsStart else { throw JSONError.syntax }
-            // No leading zeros: "0" alone or a number that starts with 1 to 9.
+            // No leading zeros.
             if bytes[digitsStart] == 0x30, i - digitsStart > 1 { throw JSONError.syntax }
             let intEnd = i
             if i < bytes.count, bytes[i] == UInt8(ascii: ".") {
@@ -743,7 +737,7 @@ public struct StrictJSON {
 }
 
 extension JSONValue {
-    /// Compact JSON text, members in the order held. What it writes, `StrictJSON` reads back equal.
+    /// Members in the order held. What it writes, `StrictJSON` reads back equal.
     public func serialized() -> Data {
         var out = [UInt8]()
         write(into: &out)
@@ -795,8 +789,8 @@ extension JSONValue {
     }
 }
 
-/// Typed reads of an object's members, for the body and snapshot parsers. Every miss throws: a
-/// wrong type or length is `malformed`, never a default (protocol §9).
+/// Typed reads of an object's members. Every miss throws: a wrong type or length is `malformed`,
+/// never a default (protocol §9).
 public struct JSONObjectReader: Sendable {
     public struct Failure: Error, Equatable, Sendable {
         public let member: String
@@ -862,8 +856,7 @@ public struct JSONObjectReader: Sendable {
         do { return try JSONObjectReader(try required(name)) } catch { throw Failure(member: name) }
     }
 
-    /// An optional member: absent is nil; present with the wrong type still throws. JSON `null`
-    /// counts as absent only where the caller says so.
+    /// Absent is nil; present with the wrong type still throws.
     public func optional<T>(_ name: String, nullIsAbsent: Bool = false, _ read: (String) throws -> T) throws -> T? {
         guard let v = value.member(name) else { return nil }
         if nullIsAbsent, v == .null { return nil }

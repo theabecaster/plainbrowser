@@ -1,11 +1,9 @@
 import Foundation
 
-// The exact model a device card shows and sends. Only hardware identifiers read from Xcode's device
-// list (the `modelIdentifier` of each iPhone and iPad type in
-// /Library/Developer/CoreSimulator/Profiles/DeviceTypes). One not listed shows as itself
-// ("iPhone19,9"), never a guess.
+// Only hardware identifiers read from Xcode's device list (the `modelIdentifier` of each type in
+// /Library/Developer/CoreSimulator/Profiles/DeviceTypes). One not listed shows as itself, never a
+// guess.
 
-/// Hardware identifiers and the names Apple gives them.
 public enum TeamDeviceModels {
     /// Identifier → name. Keep in step with tools/plain-friends/assist/device.go (a Go test compares them).
     public static let names: [String: String] = [
@@ -94,11 +92,9 @@ public enum TeamDeviceModels {
         "iPhone19,4": "iPhone Duo",
     ]
 
-    /// The name for `identifier`, or the identifier itself when it is not in the table.
     public static func name(for identifier: String) -> String { names[identifier] ?? identifier }
 
-    /// This device's hardware identifier: `utsname.machine`, or in the simulator the device it
-    /// stands for (`SIMULATOR_MODEL_IDENTIFIER`).
+    /// `utsname.machine`, or in the simulator the device it stands for.
     public static func currentIdentifier(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
         if let simulated = environment["SIMULATOR_MODEL_IDENTIFIER"], !simulated.isEmpty { return simulated }
         var info = utsname()
@@ -108,6 +104,5 @@ public enum TeamDeviceModels {
         }
     }
 
-    /// This device's name as the card shows it ("iPhone 17 Pro").
     public static func current() -> String { name(for: currentIdentifier()) }
 }

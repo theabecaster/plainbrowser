@@ -25,8 +25,7 @@ public struct DeviceList: Equatable, Sendable {
 
     static let label = "plain.devicelist.v1"
 
-    /// Sorts the devices; throws when the list cannot be encoded (no device, more than 5, a
-    /// repeated id, version 0).
+    /// Throws when the list cannot be encoded (no device, more than 5, a repeated id, version 0).
     public init(
         accountID: ID16, accountKey: Bytes32, version: UInt64, prevHash: Bytes32, issuedAt: UInt64, devices: [Entry]
     ) throws {
@@ -42,13 +41,11 @@ public struct DeviceList: Equatable, Sendable {
 
     private static func check(version: UInt64, prevHash: Bytes32, devices: [Entry]) throws {
         guard version >= 1 else { throw CanonicalError.badValue }
-        // "32 zero bytes for version 1": the first list has no predecessor.
         guard version > 1 || prevHash.isZero else { throw CanonicalError.badValue }
         guard (1...MessagesRules.maxDevicesPerAccount).contains(devices.count) else { throw CanonicalError.badCount }
         for (a, b) in zip(devices, devices.dropFirst()) where !(a.deviceID < b.deviceID) {
             throw CanonicalError.unsorted
         }
-        // A device cannot have appeared in a version later than this one.
         guard devices.allSatisfy({ $0.addedIn >= 1 && $0.addedIn <= version }) else { throw CanonicalError.badValue }
     }
 
@@ -91,8 +88,8 @@ public struct DeviceList: Equatable, Sendable {
     public func device(_ id: ID16) -> Entry? { devices.first { $0.deviceID == id } }
 }
 
-/// A device list with its signature, as the wire carries it (`dl`, `sig`). It keeps the exact bytes
-/// it was made from: `list_hash` and the signature are over those.
+/// A device list with its signature. It keeps the exact bytes it was made from: `list_hash` and the
+/// signature are over those.
 public struct SignedDeviceList: Equatable, Sendable {
     public let dl: Data
     public let sig: Data
@@ -165,15 +162,13 @@ public struct Prekey: Equatable, Sendable {
         notBefore = try r.u64()
         notAfter = try r.u64()
         try r.finish()
-        // `not_after` = `not_before` + 7 days, exactly.
         let (end, overflow) = notBefore.addingReportingOverflow(MessagesRules.prekeyWindowMs)
         guard !overflow, notAfter == end else { throw CanonicalError.badValue }
     }
 
     public var prekeyID: ID16 { Identifiers.prekeyID(prekeyPub) }
 
-    /// The window is half-open: `not_before` ≤ t < `not_after`, so consecutive windows never both
-    /// contain one instant.
+    /// Half-open, so consecutive windows never both contain one instant.
     public func contains(_ ms: UInt64) -> Bool { ms >= notBefore && ms < notAfter }
 }
 

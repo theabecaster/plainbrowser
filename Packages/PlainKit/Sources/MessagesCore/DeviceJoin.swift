@@ -4,12 +4,10 @@ import Foundation
 /// Use Another Device (protocol §6A): the code a new device shows, and the sealed account key the
 /// old device sends back through the server.
 ///
-/// The code holds a join id, a 32-byte secret `S`, a one-time X25519 key `En` and the new device's
-/// key `Dn`. Only `S` and `En` decide who can open the answer, and they travel only through the
-/// camera: the server sees the join id and a commitment, never `S`. The old device seals the
-/// account key's seed with HPKE in PSK mode (`psk` = `S`), so only the device that showed the code
-/// opens it, and a server without `S` cannot forge an answer. The sealed checkpoint (the old
-/// device's list version and hash) lets the new device refuse a replayed older list.
+/// Only the secret `S` and the one-time key `En` decide who can open the answer, and they travel
+/// only through the camera; the server sees the join id and a commitment. The seed is sealed with
+/// HPKE in PSK mode (`psk` = `S`), so a server without `S` can neither open nor forge an answer.
+/// The sealed checkpoint lets the new device refuse a replayed older list.
 public enum DeviceJoin {
     /// The kind of the new device, one byte in the code and in the commitment.
     public enum Kind: UInt8, Sendable, CaseIterable {
@@ -17,13 +15,11 @@ public enum DeviceJoin {
         case pad = 2
     }
 
-    /// The text before the code's bytes: a version, and how a scanner tells a join code from a
-    /// friend's code.
+    /// A version, and how a scanner tells a join code from a friend's code.
     public static let prefix = "plainjoin1:"
     static let ciphersuite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
     static let codeLength = 16 + 16 + 32 + 32 + 32 + 1
 
-    /// What the code carries.
     public struct Code: Equatable, Sendable {
         public let account: ID16
         public let join: ID16
@@ -68,7 +64,7 @@ public enum DeviceJoin {
         }
 
         /// What the new device registers with the server and the old device checks against the
-        /// scanned code: SHA-256(label ‖ join ‖ En ‖ Dn ‖ kind). It holds no secret.
+        /// scanned code. It holds no secret.
         public var commit: Bytes32 {
             var w = ByteWriter(capacity: 128)
             w.label("plain.devicejoin.commit.v1")
@@ -101,7 +97,7 @@ public enum DeviceJoin {
         }
     }
 
-    /// What the answer holds: the account key's private seed and the checkpoint.
+    /// The account key's private seed and the checkpoint.
     public struct Payload: Equatable, Sendable {
         public let seed: Bytes32
         public let checkpoint: Checkpoint
@@ -127,7 +123,6 @@ public enum DeviceJoin {
         }
     }
 
-    /// The sealed answer as it travels.
     public struct Sealed: Equatable, Sendable {
         public let enc: Bytes32
         public let blob: Data
@@ -152,7 +147,6 @@ public enum DeviceJoin {
         return w.data
     }()
 
-    /// The old device's step: seal the payload to the code's recipient key, with `S` as the PSK.
     public static func seal(_ payload: Payload, to code: Code) throws(Failure) -> Sealed {
         do {
             let key = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: code.recipient.raw)
@@ -168,7 +162,6 @@ public enum DeviceJoin {
         }
     }
 
-    /// The new device's step: open with its one-time private key and the code it showed.
     public static func open(
         _ sealed: Sealed, code: Code, privateKey: Curve25519.KeyAgreement.PrivateKey
     ) throws(Failure) -> Payload {

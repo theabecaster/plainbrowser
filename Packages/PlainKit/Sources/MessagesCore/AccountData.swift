@@ -1,9 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// The account's settings record and history log as sealed for the server (protocol §9B, §9C;
-/// docs/messages-account-data.md). Every key is derived from the account key under its own
-/// label, so only the account's devices open them.
+/// The account's settings record and history log as sealed for the server (protocol §9B, §9C).
+/// Every key is derived from the account key, so only the account's devices open them.
 public enum AccountData {
     public static let version: UInt8 = 1
     /// version, key_id, nonce, tag.
@@ -16,8 +15,8 @@ public enum AccountData {
     public static let historyBuckets = MessagesRules.paddingBuckets + [32_768]
     public static var historyMaxBlobBytes: Int { minBlobBytes + historyBuckets.last! }
 
-    /// The sealed blob size for a settings JSON payload of `jsonBytes`, matching `sealSettings`;
-    /// nil when negative or too large to encode its length.
+    /// The sealed blob's size for a settings JSON of `jsonBytes`; nil when its length cannot be
+    /// encoded.
     public static func settingsSealedBytes(jsonBytes: Int) -> Int? {
         guard jsonBytes >= 0, jsonBytes <= Int(UInt32.max) else { return nil }
         let (unpadded, overflow1) = jsonBytes.addingReportingOverflow(settingsHeaderBytes)
@@ -30,8 +29,6 @@ public enum AccountData {
         return total
     }
 
-    /// Whether a settings JSON payload of `jsonBytes` fits within `settingsMaxBlobBytes` once
-    /// framed, padded to `settingsPadding`, and sealed.
     public static func settingsCanSeal(jsonBytes: Int) -> Bool {
         guard let total = settingsSealedBytes(jsonBytes: jsonBytes) else { return false }
         return total <= settingsMaxBlobBytes
@@ -63,7 +60,6 @@ public enum AccountData {
         )
     }
 
-    /// The keys one account's data needs, derived once.
     public struct Keys: Sendable {
         public let account: ID16
         public let keyID: Data
@@ -118,7 +114,6 @@ public enum AccountData {
             return Data(HMAC<SHA256>.authenticationCode(for: w.data, using: historyID)).prefix(16)
         }
 
-        /// The record id of a stored message's snapshot.
         public func snapshotRecordID(conversation: ID16, author: ID16, client: ID16) -> Data {
             var w = ByteWriter(capacity: 80)
             w.label("plain.historysnap.v1")
@@ -151,7 +146,6 @@ public enum AccountData {
             return Data(HMAC<SHA256>.authenticationCode(for: w.data, using: historyID)).prefix(16)
         }
 
-        /// The record id of an unsent message's place.
         public func unsentRecordID(conversation: ID16, author: ID16, client: ID16) -> Data {
             var w = ByteWriter(capacity: 80)
             w.label("plain.historyunsent.v1")
@@ -229,7 +223,6 @@ public enum HistoryOpened: Equatable, Sendable {
     case unreadable
 }
 
-/// One record of the history log (protocol §9C).
 public enum HistoryRecord: Equatable, Sendable {
     /// An envelope the account accepted, as it was opened, with its row's place.
     public struct Envelope: Equatable, Sendable {
@@ -252,7 +245,6 @@ public enum HistoryRecord: Equatable, Sendable {
         }
     }
 
-    /// A message as a device stored it, for history from before the log (§9C "Snapshots").
     public struct Snapshot: Equatable, Sendable {
         public let conversation: ID16
         public let seq: UInt64
@@ -273,8 +265,7 @@ public enum HistoryRecord: Equatable, Sendable {
     }
 
     /// An unsent message's place, without its words (§9C "Unsent places"): a phone that saw neither
-    /// the message nor its unsend still shows "Message unsent" there. It has its own id, since the
-    /// unsend forgot the snapshot's.
+    /// the message nor its unsend still shows "Message unsent" there.
     public struct Unsent: Equatable, Sendable {
         public let conversation: ID16
         public let seq: UInt64
@@ -291,9 +282,8 @@ public enum HistoryRecord: Equatable, Sendable {
         }
     }
 
-    /// A message deleted for me on a phone of this account (kind 4): no words, only which message,
-    /// so every phone, later ones too, deletes it and never shows it again. `at` is when it was
-    /// deleted; `seq` the message's, or 0 if it had none.
+    /// A message deleted for me (kind 4): no words, only which message, so later phones delete it
+    /// too. `at` is when it was deleted; `seq` the message's, or 0 if it had none.
     public typealias Deleted = Unsent
 
     case envelope(Envelope)

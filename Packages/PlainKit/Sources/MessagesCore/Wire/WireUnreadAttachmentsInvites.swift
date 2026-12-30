@@ -67,8 +67,7 @@ extension Wire {
         enum CodingKeys: String, CodingKey { case attachmentID = "attachment_id", size, expiresAt = "expires_at" }
     }
 
-    /// `GET /v1/attachments/{id}` (wire §9): a presigned `GET` and two expiries, the URL's and the
-    /// object's.
+    /// `GET /v1/attachments/{id}` (wire §9): two expiries, the URL's and the object's.
     public struct AttachmentDownloadResponse: Wire.Model {
         public let url: String
         public let urlExpiresAt: UInt64
@@ -79,8 +78,7 @@ extension Wire {
 
     public enum InviteState: String, Wire.Model { case valid, used, expired }
 
-    /// `POST /v1/invites` (wire §11). `id` is 16 random bytes, base64url; `code` is returned only
-    /// here.
+    /// `POST /v1/invites` (wire §11). `code` is returned only here.
     public struct InviteCreateResponse: Wire.Model {
         public let id: B64
         public let code: String
@@ -156,8 +154,7 @@ extension Wire {
             self.manifestSig = B64(manifestSig)
         }
 
-        /// The signed manifest this body describes; the reporter is the session's account and
-        /// device, which the body does not repeat.
+        /// The reporter is the session's account and device, which the body does not repeat.
         public func manifest(reporterAccount: ID16, reporterDevice: ID16) throws -> ReportManifest {
             try ReportManifest(
                 reportID: reportID, reporterAccount: reporterAccount, reporterDevice: reporterDevice,

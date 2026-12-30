@@ -1,8 +1,7 @@
 import Foundation
 
-/// What a reaction may be (protocol §9 `reaction`): one emoji the system keyboard offers, be it a
-/// single one, a skin tone, a ZWJ sequence, a flag or a keycap. Never letters, digits, punctuation
-/// or a run of emoji, so the field cannot carry words.
+/// What a reaction may be (protocol §9 `reaction`): one emoji, never letters, digits or a run of
+/// emoji, so the field cannot carry words.
 public enum ReactionEmoji {
     /// The one emoji `text` is, sanitized (§9 text rules), else nil.
     public static func single(_ text: String) -> String? {
@@ -11,20 +10,15 @@ public enum ReactionEmoji {
         return clean
     }
 
-    /// Whether one grapheme is an emoji, by the shape of emoji sequences (UTS #51): a keycap (0-9,
-    /// # or *, an optional U+FE0F, U+20E3), a flag (two regional indicators), a tag flag (U+1F3F4,
-    /// tags, U+E007F), or emoji joined by U+200D, each with an optional U+FE0F or a skin tone after
-    /// a base that takes one. Unassigned scalars in U+1F000 to U+1FAFF count, so an emoji from a
-    /// newer iOS works on an older one.
+    /// Whether one grapheme is an emoji, by the shape of emoji sequences (UTS #51). Unassigned
+    /// scalars in U+1F000 to U+1FAFF count, so an emoji from a newer iOS works on an older one.
     public static func isEmoji(_ c: Character) -> Bool {
         let s = Array(c.unicodeScalars)
         guard let first = s.first else { return false }
-        // A keycap.
         if s.last?.value == 0x20E3 {
             guard "0123456789#*".unicodeScalars.contains(first) else { return false }
             return s.count == 2 || (s.count == 3 && s[1].value == 0xFE0F)
         }
-        // A flag.
         if isRegional(first) { return s.count == 2 && isRegional(s[1]) }
         // A tag flag (England, Scotland, Wales): the black flag, tags, the cancel tag.
         if s.count > 2, s.dropFirst().contains(where: isTag) {
@@ -49,8 +43,7 @@ public enum ReactionEmoji {
         }
     }
 
-    /// An emoji that can start an element: never ASCII (the digits, # and * are emoji only as
-    /// keycaps), a tone, a regional indicator, a tag or a joiner.
+    /// An emoji that can start an element. Never ASCII: digits, # and * are emoji only as keycaps.
     private static func isBase(_ s: Unicode.Scalar) -> Bool {
         if s.isASCII || isRegional(s) || isTag(s) { return false }
         if isFuture(s) { return true }

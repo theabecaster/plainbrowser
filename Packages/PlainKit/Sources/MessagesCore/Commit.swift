@@ -63,7 +63,6 @@ public struct Commit: Equatable, Sendable {
         }
         for (a, b) in zip(targets, targets.dropFirst()) where !(a < b) { throw CanonicalError.unsorted }
         for (a, b) in zip(members, members.dropFirst()) where !(a.account < b.account) { throw CanonicalError.unsorted }
-        // A create, and only a create, has no predecessor: version 0 and 32 zero bytes.
         guard (op == .create) == (predVersion == 0), predVersion > 0 || predHash.isZero else { throw CanonicalError.badValue }
     }
 

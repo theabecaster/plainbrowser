@@ -1,7 +1,6 @@
 import Foundation
 
-/// Why a canonical byte string was refused (protocol §3: trailing bytes, out-of-range enum values,
-/// unsorted or duplicate list items, counts outside the stated range).
+/// Why a canonical byte string was refused (protocol §3).
 public enum CanonicalError: Error, Equatable, Sendable {
     case truncated
     case trailingBytes
@@ -13,8 +12,7 @@ public enum CanonicalError: Error, Equatable, Sendable {
     case badValue
 }
 
-/// `id` (protocol §3): 16 raw bytes. Account, device, conversation, client and prekey ids.
-/// Ordered bytewise, as every "sorted" list in the protocol is.
+/// `id` (protocol §3). Ordered bytewise, as every "sorted" list in the protocol is.
 public struct ID16: Hashable, Comparable, Sendable, CustomStringConvertible {
     public let hi: UInt64
     public let lo: UInt64
@@ -33,8 +31,8 @@ public struct ID16: Hashable, Comparable, Sendable, CustomStringConvertible {
         self.init(hi: hi, lo: lo)
     }
 
-    /// Lowercase UUID text, the only JSON form of an id (wire §3, protocol §9). Uppercase, braces
-    /// and missing hyphens are refused.
+    /// Lowercase UUID text, the only JSON form of an id (wire §3). Uppercase, braces and missing
+    /// hyphens are refused.
     public init?(uuidString s: String) {
         let u = Array(s.utf8)
         guard u.count == 36 else { return nil }
@@ -130,8 +128,8 @@ public enum Hex {
     }
 }
 
-/// base64url without padding (wire §3). Decoding is strict: no padding, no `+` or `/`, and only
-/// the one spelling of each byte string, so a value has exactly one text form.
+/// base64url without padding (wire §3). Decoding takes only the one spelling of each byte string,
+/// so a value has exactly one text form.
 public enum Base64URL {
     public static func encode(_ data: some DataProtocol) -> String {
         var s = Data(data).base64EncodedString()
@@ -158,8 +156,7 @@ public enum Base64URL {
     }
 }
 
-/// Writes the encoding primitives of protocol §3: fixed-width big-endian integers, raw ids, keys,
-/// signatures and hashes, and `label(s)` (a `u8` length, then ASCII).
+/// Writes the encoding primitives of protocol §3; integers are big-endian.
 public struct ByteWriter: Sendable {
     public private(set) var data: Data
 
@@ -185,8 +182,7 @@ public struct ByteWriter: Sendable {
     }
 }
 
-/// Reads the same primitives, strictly: every read checks the remaining length, and `finish()`
-/// refuses trailing bytes.
+/// Reads the same primitives, strictly: `finish()` refuses trailing bytes.
 public struct ByteReader: Sendable {
     private let data: Data
     public private(set) var offset: Int

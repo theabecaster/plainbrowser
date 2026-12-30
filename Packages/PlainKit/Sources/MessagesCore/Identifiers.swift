@@ -2,9 +2,8 @@ import Foundation
 
 /// The derived ids of protocol §4.
 public enum Identifiers {
-    /// A DM's conversation id: `SHA-256(label("plain.dm.v1") || min(a, b) || max(a, b))[0:16]`
-    /// with the UUID version nibble 8 and the variant bits `10`. Two people opening a DM at once
-    /// get the same id.
+    /// `SHA-256(label("plain.dm.v1") || min(a, b) || max(a, b))[0:16]` with UUID version 8 bits, so
+    /// two people opening a DM at once get the same id.
     public static func dmConversationID(_ a: ID16, _ b: ID16) -> ID16 {
         var w = ByteWriter()
         w.label("plain.dm.v1")
@@ -24,8 +23,7 @@ public enum Identifiers {
         return ID16(Crypto.sha256(w.data).raw.prefix(16))!
     }
 
-    /// A UUIDv7 (RFC 9562) client id: 48 bits of Unix milliseconds, version 7, variant `10`, the
-    /// rest random.
+    /// A UUIDv7 (RFC 9562).
     public static func makeClientID(nowMs: UInt64) -> ID16 {
         var g = SystemRandomNumberGenerator()
         return clientID(timestampMs: nowMs, randomA: UInt16(truncatingIfNeeded: g.next() as UInt64), randomB: g.next())
@@ -37,7 +35,7 @@ public enum Identifiers {
         return ID16(hi: hi, lo: lo)
     }
 
-    /// The 48-bit timestamp of a UUIDv7, or nil when the id is not one (wrong version or variant).
+    /// The 48-bit timestamp of a UUIDv7; nil for any other id.
     public static func clientIDTimestamp(_ id: ID16) -> UInt64? {
         guard id.hi >> 12 & 0xF == 7, id.lo >> 62 == 0b10 else { return nil }
         return id.hi >> 16

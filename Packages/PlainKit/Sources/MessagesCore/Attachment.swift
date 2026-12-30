@@ -10,9 +10,8 @@ public enum AttachmentError: Error, Equatable, Sendable {
     case badChunk
 }
 
-/// Attachment encryption (protocol §9): 65,536-byte chunks, each sealed with ChaChaPoly under one
-/// fresh key, nonce = 4 zero bytes then the chunk index, and the index and a `final` flag in the
-/// `aad`, so a truncated or reordered object fails to open.
+/// Attachment encryption (protocol §9). The chunk index and a `final` flag are in the `aad`, so a
+/// truncated or reordered object fails to open.
 public enum AttachmentCipher {
     static let chunk = MessagesRules.attachmentChunkBytes
     static let sealedChunk = MessagesRules.attachmentChunkBytes + MessagesRules.attachmentTagBytes
@@ -37,13 +36,12 @@ public enum AttachmentCipher {
         max(1, plaintextLength / chunk + (plaintextLength % chunk == 0 ? 0 : 1))
     }
 
-    /// The encrypted length of a plaintext of `length` bytes.
     public static func sealedLength(plaintextLength length: Int) -> Int {
         length + chunkCount(plaintextLength: length) * MessagesRules.attachmentTagBytes
     }
 
-    /// Seals chunk `index`. `final` is true for the last chunk only. The caller streams a large
-    /// file chunk by chunk, so a 100 MB video never sits in memory.
+    /// Seals chunk `index`. `final` is true for the last chunk only. Callers stream large files, so
+    /// a 100 MB video never sits in memory.
     public static func sealChunk(_ plaintext: Data, index: UInt64, final: Bool, key: Data) throws -> Data {
         guard key.count == 32 else { throw AttachmentError.badKey }
         // Never an empty chunk, unless the file is empty: then one empty chunk, index 0.
@@ -75,9 +73,8 @@ public enum AttachmentCipher {
         }
     }
 
-    /// The framing an object of `length` bytes must have (protocol §9 "Reading"): `n` = ⌈L /
-    /// 65,552⌉, at least 1, and the final chunk at least 16 bytes. Returns the chunk lengths' count
-    /// and the last chunk's length, or nil when no plaintext seals to that length.
+    /// The framing an object of `length` bytes must have (protocol §9 "Reading"); nil when no
+    /// plaintext seals to that length.
     public static func framing(objectLength length: Int) -> (chunks: Int, lastLength: Int)? {
         guard length >= MessagesRules.attachmentTagBytes else { return nil }
         let n = max(1, length / sealedChunk + (length % sealedChunk == 0 ? 0 : 1))
@@ -86,7 +83,7 @@ public enum AttachmentCipher {
         return (n, last)
     }
 
-    /// Whole-object forms, for photos and tests. Files that do not fit in memory use the chunk calls.
+    /// For photos and tests; larger files use the chunk calls.
     public static func seal(_ plaintext: Data, key: Data) throws -> Data {
         let plaintext = Data(plaintext)
         let n = chunkCount(plaintextLength: plaintext.count)
@@ -98,8 +95,7 @@ public enum AttachmentCipher {
         return out
     }
 
-    /// Refuses the object whole on any mismatch: its size or SHA-256 against the ref, its framing,
-    /// or any chunk.
+    /// Refuses the object whole on any mismatch: size, SHA-256, framing or any chunk.
     public static func open(_ object: Data, key: Data, expectedSize: Int, expectedSHA256: Bytes32) throws -> Data {
         let object = Data(object)
         guard object.count == expectedSize, let frame = framing(objectLength: object.count) else {
@@ -117,8 +113,8 @@ public enum AttachmentCipher {
 
     // MARK: Files
 
-    /// Seals the file at `source` into `destination`, chunk by chunk (a 100 MB video never sits in
-    /// memory), and returns the object's length and SHA-256. `progress` gets the fraction sealed.
+    /// Seals a file chunk by chunk; returns the object's length and SHA-256. `progress` gets the
+    /// fraction sealed.
     public static func sealFile(
         from source: URL, to destination: URL, key: Data, progress: ((Double) -> Void)? = nil
     ) throws -> (size: Int, sha256: Bytes32) {
@@ -146,9 +142,8 @@ public enum AttachmentCipher {
         return (written, Bytes32(Data(hash.finalize()))!)
     }
 
-    /// Opens the object at `source` into `destination`, chunk by chunk. Refuses the object whole,
-    /// as `open` does: its length against the ref and the framing first, then its SHA-256 over the
-    /// whole object before a byte is written, then each chunk; a failure leaves no `destination`.
+    /// Opens a file chunk by chunk and refuses the object whole, as `open` does. A failure leaves
+    /// no `destination`.
     public static func openFile(
         from source: URL, to destination: URL, key: Data, expectedSize: Int, expectedSHA256: Bytes32,
         beforeCreateDestination: (() -> Void)? = nil
@@ -157,7 +152,7 @@ public enum AttachmentCipher {
         guard length == expectedSize, let frame = framing(objectLength: length) else { throw AttachmentError.badLength }
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
-        // The hash first, in its own pass: nothing of an object that is not the one named is opened.
+        // The hash first: nothing is opened of an object that is not the one named.
         var hash = SHA256()
         while let part = try input.read(upToCount: 1 << 20), !part.isEmpty { hash.update(data: part) }
         guard Bytes32(Data(hash.finalize()))! == expectedSHA256 else { throw AttachmentError.badHash }
@@ -180,7 +175,6 @@ public enum AttachmentCipher {
         }
     }
 
-    /// The plaintext length of a well-framed object of `length` bytes.
     public static func plaintextLength(objectLength length: Int) -> Int? {
         framing(objectLength: length).map { length - $0.chunks * MessagesRules.attachmentTagBytes }
     }

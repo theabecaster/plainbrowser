@@ -3,24 +3,22 @@ import Foundation
 import MessagesCore
 import PlainSQLite
 
-// Pins, device lists, prekeys and membership chains: MessagesCore's pure values, cached here and
-// persisted in the store (docs/messages-protocol.md §5, §7, §10; storage "Protocol state").
+// MessagesCore's pure values, cached here and persisted in the store (docs/messages-protocol.md §5,
+// §7, §10; storage "Protocol state").
 extension MessagesEngine {
     // MARK: Trust
 
-    /// The row a key change leaves when no one has to accept it: `quiet` for an unverified
-    /// friend's new key taken by itself ("Leo's key changed." with Check Code), else the settled
-    /// line ("You accepted Leo's new key.") of a choice made on another of the account's devices.
+    /// The row a key change leaves when no one has to accept it: `quiet` for an unverified friend's
+    /// new key taken by itself, else the settled line of a choice made on another of the account's
+    /// devices.
     struct KeyNotice: Sendable, Equatable {
         var quiet: Bool
         var devicesOnly: Bool
     }
 
-    /// "Ana's identity changed.": one row in each conversation shared with the account, where
-    /// this device stands in it now (after the last message it has, before its own that wait).
-    /// Idempotent: a conversation that already has a waiting row keeps it, its words following
-    /// the candidate (a device change that became a new key says so). Returns the conversations
-    /// whose rows were added or changed.
+    /// "Ana's identity changed.": one row in each conversation shared with the account, where this
+    /// device stands in it now. Idempotent: a waiting row stays, its words following the candidate.
+    /// Returns the conversations whose rows were added or changed.
     nonisolated static func noteKeyChange(contact: Int64, devicesOnly: Bool, nowMs: UInt64, in db: Database) throws -> [String] {
         let reworded = try String.fetchAll(
             db,
@@ -55,8 +53,7 @@ extension MessagesEngine {
     }
 
     /// Every contact still `changed` has its waiting row in each active conversation shared with
-    /// it: one that became active since (a request accepted, a chat opened again), or one stored
-    /// before rows existed. `publishAll` calls it with the accounts it found missing a row.
+    /// it, one that became active since included.
     func reconcileKeyNotices(_ accounts: Set<String>) async {
         guard let store, !accounts.isEmpty else { return }
         var changed: [(account: ID16, devicesOnly: Bool)] = []
@@ -79,9 +76,8 @@ extension MessagesEngine {
         for conversation in Set(noted) { emit(.messagesChanged(conversationID: conversation)) }
     }
 
-    /// A conversation cleared through `through` (Delete, here or on another device): settled
-    /// rows go with its messages; one still waiting stays, moved to where the history now
-    /// starts, so Accept is still there when the conversation comes back.
+    /// At a delete through `through`: settled rows go with the messages; one still waiting moves to
+    /// where the history now starts, so Accept is still there when the conversation comes back.
     nonisolated static func clearKeyNotices(_ conversation: Int64, through: Int64, in db: Database) throws {
         try db.execute(
             sql: "DELETE FROM key_notice WHERE conversation_id = ? AND accepted_at IS NOT NULL AND sort_key <= ?", arguments: [conversation, through]
@@ -92,8 +88,8 @@ extension MessagesEngine {
         )
     }
 
-    /// A change that settled without waiting: one row in each active conversation shared with the
-    /// account, already settled, where this device stands in it now. Returns the conversations.
+    /// One already settled row in each active conversation shared with the account, where this
+    /// device stands in it now. Returns the conversations.
     nonisolated static func noteSettledKeyChange(contact: Int64, notice: KeyNotice, nowMs: UInt64, in db: Database) throws -> [String] {
         let rows = try Row.fetchAll(
             db,
@@ -113,9 +109,8 @@ extension MessagesEngine {
         return rows.map { $0["server_id"] }
     }
 
-    /// The change was accepted (here, or on another of the account's devices through the trust
-    /// choice): every row still waiting on it says so, as the quiet notice when it was taken by
-    /// itself. Returns their conversations.
+    /// The change was accepted here or on another of the account's devices. Returns the
+    /// conversations of the rows that waited on it.
     nonisolated static func settleKeyChange(contact: Int64, quiet: Bool = false, nowMs: UInt64, in db: Database) throws -> [String] {
         let conversations = try String.fetchAll(
             db,
@@ -132,9 +127,8 @@ extension MessagesEngine {
     }
 
     /// Fetches an account's current list and prekeys, and runs the list through the pin's rules
-    /// (first contact pins it `tofu`; a later list must extend the accepted one, protocol §5).
-    /// Returns the server's answer; the pin and the offered prekeys are updated. Throws
-    /// `.notStored` when the store did not take what the list says: as a fetch that failed.
+    /// (protocol §5). Throws `.notStored` when the store did not take what the list says: as a
+    /// fetch that failed.
     @discardableResult
     func refreshDevices(_ account: ID16) async throws(APIError) -> Wire.DevicesResponse {
         let answer: Wire.DevicesResponse = try await authed { token throws(APIError) in
@@ -144,9 +138,8 @@ extension MessagesEngine {
         return answer
     }
 
-    /// Applies fetched `/v1/accounts/{id}/devices` answers to the pins, in one write, and to the
-    /// prekey cache. Returns the accounts whose pin could not be brought up to them (a store that
-    /// refused, a chain the server did not answer for): nothing may be taken as final from these.
+    /// In one write. Returns the accounts whose pin could not be brought up to the answers: nothing
+    /// may be taken as final from these.
     func applyDevicesResponses(_ answers: [(account: ID16, answer: Wire.DevicesResponse)]) async -> Set<ID16> {
         let s = scope
         var items = [TrustItem]()
@@ -176,9 +169,8 @@ extension MessagesEngine {
         return failed
     }
 
-    /// Fetches `/v1/accounts/{id}/devices` for each unique account in `accounts` concurrently
-    /// (bounded to `FixedChoices.messagesDeviceFetchConcurrency`), returning answers in deterministic caller order
-    /// so the caller applies `offerList` sequentially without non-deterministic trust interleaving.
+    /// At most `FixedChoices.messagesDeviceFetchConcurrency` at once. Answers come in the caller's
+    /// order, so the lists are applied in a fixed one.
     func fetchDevicesBatch(_ accounts: [ID16]) async -> [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)] {
         var seen = Set<ID16>()
         let ordered = accounts.filter { seen.insert($0).inserted }
@@ -265,10 +257,9 @@ extension MessagesEngine {
         offered[account] = (nowMs, map)
     }
 
-    /// One list offered to an account's pin, fetching what the pin says is missing. A `device_list`
-    /// row for a list first learned out of band settles its removals at the row's place in the
-    /// queue. `also`: what lands in the same transaction (the row's commit); it never runs when this
-    /// throws, so the row comes again.
+    /// Fetches what the pin says is missing. A `device_list` row for a list first learned out of
+    /// band settles its removals at the row's place in the queue. `also` lands in the same
+    /// transaction (the row's commit); it never runs when this throws, so the row comes again.
     @discardableResult
     func offerList(
         _ list: SignedDeviceList, of account: ID16, source: ListSource, also: (@Sendable (Database) throws -> Void)? = nil
@@ -283,12 +274,12 @@ extension MessagesEngine {
         return decision.outcome
     }
 
-    /// Every list of an account above `after`, page by page (api §4). Throws what the server
-    /// answered, so a caller can tell no answer (wait) from a refusal (final).
+    /// Page by page (wire §4). Throws what the server answered, so a caller can tell no answer
+    /// (wait) from a refusal (final).
     func fetchListHistory(_ account: ID16, after: UInt64) async throws(APIError) -> [SignedDeviceList] {
         var out = [SignedDeviceList]()
         var cursor = after
-        // Pages of 100 (api §4); a chain longer than 50 pages is not a real account's.
+        // Pages of 100; a chain longer than 50 pages is not a real account's.
         for _ in 0..<50 {
             let path = "/v1/accounts/\(account.uuidString)/devices/history?after=\(cursor)&limit=100"
             let page: Wire.ListHistoryResponse = try await authed { token throws(APIError) in try await self.api.call("GET", path, token: token) }
@@ -311,9 +302,7 @@ extension MessagesEngine {
     }
 
     /// The Accept of protocol §6: the change whose newest list is `shown` becomes the pin, never a
-    /// later one. What waited on it follows at once: held messages are checked again at their own
-    /// place in the queue, commits that waited for the actor's key are applied, and messages sent
-    /// while the account was left out go to it now (review M1, M2, M3).
+    /// later one. What waited on it follows at once.
     @discardableResult
     func acceptChange(_ account: ID16, shown: Bytes32) async -> TrustAnswer {
         let answer = await settleTrust([TrustItem(account: account, event: .accept(shown: shown))])[0]
@@ -321,22 +310,21 @@ extension MessagesEngine {
         return answer
     }
 
-    /// What follows an Accept: held messages and commits, what the account was left out of, and
-    /// this account's name to the friend's new devices. (The account's trust choice landed with it.)
+    /// Held messages and commits, what the account was left out of, and this account's name to the
+    /// friend's new devices.
     func afterAccept(_ account: ID16) async {
         offered[account] = nil
         await resumeHeld(from: account)
         await resendExcluded(to: account)
-        // The friend hears this account's name and group names again
-        // (docs/messages-account-data.md §3, §6).
+        // The friend hears this account's name and group names again (docs/messages-account-data.md
+        // §3, §6).
         await resendAccountData(to: account)
         await publishAll()
         wakeOutbox()
     }
 
-    /// `afterAccept` for a change taken by itself, which may happen inside queue processing:
-    /// the pin is already saved, so the rest of the queue is checked against it, and what waited
-    /// follows in line once the queue is done (`resumeHeld` waits for it).
+    /// `afterAccept` for a change taken by itself, maybe inside queue processing: the pin is
+    /// already saved, and what waited follows once the queue is done (`resumeHeld` waits for it).
     func followAccept(_ account: ID16) {
         offered[account] = nil
         Task { await self.afterAccept(account) }
@@ -344,9 +332,8 @@ extension MessagesEngine {
 
     // MARK: Key-change policy
 
-    /// At start: a change held before "hold only verified friends" existed, or held while the
-    /// account's record said the friend was verified, is looked at again with what the record says
-    /// now. One write for all of them, and none when nothing would change.
+    /// At start: a held change is looked at again with what the account's record says now. One
+    /// write for all of them, and none when nothing would change.
     func applyKeyPolicyToHeld() async {
         guard let store, let own else { return }
         let accounts = (try? await store.read { db in
@@ -363,10 +350,9 @@ extension MessagesEngine {
         await followTrust(settleTrust(items), of: items.map(\.account))
     }
 
-    /// The account's record against this device's pins: a key the person verified or accepted on
-    /// another device is taken here, and a key this device holds that the account never accepted is
-    /// looked at (review N13). `entries` only say which pins are worth a look: each decision reads
-    /// the record again in its own write.
+    /// A key the person verified or accepted on another device is taken here, and a key this device
+    /// holds that the account never accepted is looked at. `entries` only say which pins are worth
+    /// a look: each decision reads the record again in its own write.
     func compareWithRecord(_ entries: [ID16: TrustEntry]) async {
         var items = [TrustItem]()
         for (account, entry) in entries.sorted(by: { $0.key < $1.key }) where account != own?.account {
@@ -376,10 +362,9 @@ extension MessagesEngine {
         await followTrust(settleTrust(items), of: items.map(\.account))
     }
 
-    /// The row's Accept (`MessagesBackend`). Throws when it was not stored: the change still waits, and
-    /// nothing of the Accept is kept. The plain Accept of protocol §6, unverified, of the
-    /// change the row showed. One that settled meanwhile (another device accepted, a code was
-    /// checked) is left alone, and so is a later one: its row is there and asks again.
+    /// The row's Accept: the plain, unverified Accept of protocol §6, of the change the row showed.
+    /// One that settled meanwhile is left alone, and so is a later one: its row asks again. Throws
+    /// when it was not stored: the change still waits.
     func acceptKeyChange(accountID: String, changeID: String) async throws {
         try await withSession {
             guard let account = ID16(uuidString: accountID), account != own?.account,
@@ -391,22 +376,22 @@ extension MessagesEngine {
 
     // MARK: Membership
 
-    /// The key of a commit's actor device from any list of its account's chain (bootstrap, a
-    /// 409, a gap). The actors' pins must be loaded first: `loadPins`.
+    /// From any list of its account's chain (bootstrap, a 409, a gap). Call `loadPins` for the
+    /// actors first.
     func historicalKey(_ account: ID16, _ device: ID16) -> Bytes32? { trust[account]?.historicalDeviceKey(device) }
 
-    /// The key of a commit's actor device for commits fetched outside the queue that move a
-    /// chain this device already holds (a 409, a gap; review N14): the current accepted list only.
-    /// Such a commit has no place in the queue to judge a removal at, so a removed (revoked,
-    /// maybe stolen) device never signs one, and nothing is taken from a pending identity change.
+    /// For commits fetched outside the queue that move a chain this device already holds (a 409, a
+    /// gap): the current accepted list only. Such a commit has no place in the queue to judge a
+    /// removal at, so a removed (revoked, maybe stolen) device never signs one, and nothing is
+    /// taken from a pending identity change.
     func currentActorKey(_ account: ID16, _ device: ID16) -> Bytes32? { trust[account]?.currentDeviceKey(device) }
 
-    /// Readies the actors of commits fetched outside the queue (`currentActorKey`): their pins
-    /// are read, and a device that no list here has ever shown is looked up once (a list this
-    /// device has not seen yet). False: an actor waits on an identity change the user has not
+    /// Before `currentActorKey`: the actors' pins are read, and a device that no list here has ever
+    /// shown is looked up once. False: an actor waits on an identity change the user has not
     /// accepted, and whatever needs these commits waits with it.
     func prepareOutOfBandActors(_ commits: [SignedCommit]) async -> Bool {
-        // A pin the store did not take: its device is not "unknown", so what needs these commits waits.
+        // A pin the store did not take: its device is not "unknown", so what needs these commits
+        // waits.
         guard await loadPins(commits.map(\.commit.actorAccount)) else { return false }
         var looked = Set<ID16>()
         var toRefresh: [ID16] = []
@@ -425,8 +410,8 @@ extension MessagesEngine {
         return !commits.contains { trust[$0.commit.actorAccount]?.state == .changed }
     }
 
-    /// Makes sure a pin exists for each account, fetching the list of the ones never seen. False
-    /// when the store did not take one, or the session ended.
+    /// Fetches the lists of accounts never seen. False when the store did not take one, or the
+    /// session ended.
     @discardableResult
     func loadPins(_ accounts: some Sequence<ID16>) async -> Bool {
         var missing: [ID16] = []
@@ -445,9 +430,9 @@ extension MessagesEngine {
         fetched.compactMap { account, result in (try? result.get()).map { (account, $0) } }
     }
 
-    /// `loadPins` for a row that must not be decided without them (a new conversation's
-    /// bootstrap): a fetch that failed for want of the network throws, so the row waits and is
-    /// tried again (review M6). An account the server refuses stays without a pin.
+    /// For a row that must not be decided without the pins: a fetch that failed for want of the
+    /// network throws, so the row is tried again. An account the server refuses stays without a
+    /// pin.
     func requirePins(_ accounts: some Sequence<ID16>) async throws(APIError) {
         var missing: [ID16] = []
         for account in Set(accounts).sorted() where await pin(of: account) == nil {
@@ -458,14 +443,14 @@ extension MessagesEngine {
         guard scope != nil else { throw .transport }
         let isStored = await applyDevicesResponses(Self.answered(fetched)).isEmpty
         for (_, result) in fetched {
-            // No answer, a server error, a rate limit or a session to renew: wait. A refusal
-            // about the account itself is final.
+            // No answer, a server error, a rate limit or a session to renew: wait. A refusal about
+            // the account itself is final.
             if case .failure(let error) = result, error.mustWait { throw error }
         }
         guard isStored else { throw .notStored }
     }
 
-    /// The conversation's chain: cached, else rebuilt from the stored commits.
+    /// Cached, else rebuilt from the stored commits.
     func chain(of conversation: ID16) async -> MembershipChain? {
         if let c = chains[conversation] { return c }
         guard let store else { return nil }
@@ -511,11 +496,9 @@ extension MessagesEngine {
         return chain
     }
 
-    /// A commit signed by a device no list here holds (the phone a reinstall replaced, which made
-    /// the DM): the account's earlier lists are fetched once a run and kept, so the chain can be
-    /// built again. Before this, a build that bootstrapped such a DM kept those lists in memory
-    /// only, and after a relaunch every send there failed without reaching the server (owner
-    /// 2026-12-07). A fetch that did not answer is tried again at the next need.
+    /// A commit signed by a device no list here holds (a phone since replaced): the account's
+    /// earlier lists are fetched once a run and stored, so the chain can be built again after a
+    /// relaunch too. A fetch that did not answer is tried again at the next need.
     func learnEarlierDevices(_ actors: [(account: ID16, device: ID16)]) async {
         await withSession(orElse: ()) {
             let missing = Set(actors.filter { historicalKey($0.account, $0.device) == nil }.map(\.account))
@@ -549,10 +532,8 @@ extension MessagesEngine {
         return try await !settleTrust([TrustItem(account: account, event: .earlierLists(lists))])[0].get().isStale
     }
 
-    /// Persists the chain's receive state after a commit was applied: the commit, the members,
-    /// the version.
-    /// `keys`: the account's data keys, for forgetting a group's records when this account is no
-    /// longer in it (below). Nil forgets nothing (a caller that cannot have them).
+    /// After a commit was applied. `keys`: the account's data keys, for forgetting a group's
+    /// records when this account is no longer in it; nil forgets nothing.
     nonisolated func saveChain(_ chain: MembershipChain, in db: Database, nowMs: UInt64, own: ID16, keys: AccountData.Keys? = nil, sessionKey: SessionKey) throws {
         guard let row = try db.conversationRowID(chain.conversationID) else { return }
         try db.execute(sql: "DELETE FROM membership_change WHERE conversation_id = ?", arguments: [row])
@@ -625,11 +606,9 @@ extension MessagesEngine {
             try db.execute(
                 sql: "UPDATE conversation SET state = ? WHERE id = ? AND state IN (0, 1)", arguments: [StoredConversationState.left.rawValue, row]
             )
-            // This account is no longer in the group, however that was learned (its own leave
-            // on another phone, a removal; from the queue, a commit that waited, a gap filled):
-            // here, with the state, the group's photo goes (its row holds the key of the
-            // server's copy; the file at the sweep that follows), and its name, the lines that
-            // say them, and their records in the account's history log.
+            // This account is no longer in the group, however that was learned: with the state go
+            // the group's photo (its row holds the key of the server's copy), its name, the lines
+            // that say them, and their records in the account's history log.
             if chain.kind == .group { try Self.forgetGroupWords(row, server: chain.conversationID, through: nil, keys: keys, in: db) }
             Task { [weak self] in
                 guard let self else { return }
@@ -641,9 +620,9 @@ extension MessagesEngine {
         }
     }
 
-    /// After `saveChain` took this account out of a group: the photo's file goes, the App Group
-    /// holds only what the store names, the lists follow, and the forgotten records leave the
-    /// history log. Behind the write that made the change (an empty write waits for it).
+    /// The photo's file goes, the App Group holds only what the store names, and the forgotten
+    /// records leave the history log. Behind the write that made the change (an empty write waits
+    /// for it).
     func sweepAfterLeaving() async {
         guard let store else { return }
         await store.attempt("messages.afterLeaving") { _ -> Void in }
@@ -655,7 +634,6 @@ extension MessagesEngine {
         await flushHistory()
     }
 
-    /// Creates the local row of a conversation whose chain was just verified.
     nonisolated func insertConversation(
         _ chain: MembershipChain, state: StoredConversationState, mutedUntil: UInt64?, generation: UInt64?, in db: Database, nowMs: UInt64,
         own: ID16, sessionKey: SessionKey

@@ -50,8 +50,8 @@ public struct ReplyTarget: Equatable, Sendable {
     }
 }
 
-/// The envelope header `H` (protocol §8): 200 bytes, or 232 with a reply target. It travels inside
-/// the sealed bytes, so a pushed envelope carries no identifier in the clear.
+/// The envelope header `H` (protocol §8). It travels inside the sealed bytes, so a pushed envelope
+/// carries no identifier in the clear.
 public struct EnvelopeHeader: Equatable, Sendable {
     public var envelopeClass: EnvelopeClass
     public var notify: Notify
@@ -147,7 +147,7 @@ public struct EnvelopeHeader: Equatable, Sendable {
         bodyLen = try r.u32()
         guard (1...UInt32(MessagesRules.maxResendBodyBytes)).contains(bodyLen) else { throw CanonicalError.badCount }
         bodyHash = try r.b32()
-        // "sender_ts MUST equal client_id's 48-bit timestamp": one more thing the signature fixes.
+        // The signature so fixes the client id's time too.
         guard Identifiers.clientIDTimestamp(clientID) == senderTs else { throw CanonicalError.badValue }
     }
 
@@ -177,11 +177,10 @@ public struct EnvelopePlaintext: Equatable, Sendable {
     public let headerBytes: Data
     public let body: Data
     public let sig: Data
-    /// `len(P)`.
     public let bucket: Int
 
-    /// For a plaintext a device stored after opening it (a held or parked envelope, storage
-    /// `held_envelope`): the parts are the ones `Envelope.parse` gave.
+    /// For a plaintext a device stored after opening it: the parts are the ones `Envelope.parse`
+    /// gave.
     public init(header: EnvelopeHeader, headerBytes: Data, body: Data, sig: Data, bucket: Int) {
         self.header = header
         self.headerBytes = headerBytes
@@ -204,8 +203,7 @@ public enum SealError: Error, Equatable, Sendable {
     case crypto
 }
 
-/// Why an envelope did not open, before anything in it is authenticated (protocol §8 "Opening",
-/// steps 1 to 3).
+/// Why an envelope did not open, before anything in it is authenticated.
 public enum DecryptFailure: Error, Equatable, Sendable {
     /// No private prekey, or HPKE did not open.
     case undecryptable
@@ -235,8 +233,8 @@ public enum Envelope {
         return w.data
     }
 
-    /// The smallest bucket that holds `length` bytes, or nil when none does. Only a `resend` may
-    /// use 32,768; an `ephemeral` envelope has the 512 bucket only.
+    /// The smallest bucket that holds `length` bytes, or nil. Only a `resend` may use 32,768; an
+    /// `ephemeral` envelope has the 512 bucket only.
     public static func bucket(for length: Int, resend: Bool = false, ephemeral: Bool = false) -> Int? {
         if ephemeral { return length <= MessagesRules.ephemeralBucket ? MessagesRules.ephemeralBucket : nil }
         if let b = MessagesRules.paddingBuckets.first(where: { $0 >= length }) { return b }
@@ -262,9 +260,8 @@ public enum Envelope {
         return p
     }
 
-    /// Signs the header with the sender's device key, pads, and seals to one recipient device's
-    /// prekey with a fresh HPKE context (steps 1 to 4 of "Signing and sealing"). `header` names the
-    /// recipient and the prekey; this checks that it agrees with `body` and `recipientPrekey`.
+    /// Signs, pads and seals to one recipient device's prekey with a fresh HPKE context (protocol
+    /// §8 "Signing and sealing"). `header` must agree with `body` and `recipientPrekey`.
     public static func seal(
         header: EnvelopeHeader, body: Data, deviceKey: DeviceKey, recipientPrekey: Bytes32, resend: Bool = false
     ) throws -> SealedEnvelope {
@@ -299,8 +296,7 @@ public enum Envelope {
         }
     }
 
-    /// Step 2 of "Opening": HPKE open with this device's ids in `info`. A wrong recipient, a
-    /// changed byte or a low-order `enc` all fail here.
+    /// Step 2 of "Opening". A wrong recipient, a changed byte or a low-order `enc` all fail here.
     public static func decrypt(
         _ sealed: SealedEnvelope, prekey: PrekeyPrivate, recipientAccount: ID16, recipientDevice: ID16
     ) throws(DecryptFailure) -> Data {
@@ -317,8 +313,7 @@ public enum Envelope {
         }
     }
 
-    /// Step 3 of "Opening": `P` is a bucket long, starts with a version 1 header, holds `body_len`
-    /// bytes of body and 64 of signature, and every remaining byte is zero.
+    /// Step 3 of "Opening": strict framing, and every padding byte must be zero.
     public static func parse(plaintext p: Data) throws(DecryptFailure) -> EnvelopePlaintext {
         guard isBucket(p.count) else { throw .malformed }
         do {
@@ -329,8 +324,8 @@ public enum Envelope {
             let sig = try r.bytes(64)
             let padding = try r.bytes(r.remaining)
             guard padding.allSatisfy({ $0 == 0 }) else { throw CanonicalError.trailingBytes }
-            // Only an `ephemeral` envelope is held to one bucket here; the 32,768 bucket and the
-            // larger body are a `resend`'s alone, which the body check decides (step 9).
+            // The 32,768 bucket and the larger body are a `resend`'s alone, which the body check
+            // decides (step 9).
             if header.envelopeClass == .ephemeral, p.count != MessagesRules.ephemeralBucket {
                 throw CanonicalError.badLength
             }
@@ -342,7 +337,6 @@ public enum Envelope {
         }
     }
 
-    /// Steps 1 to 3 together, for a caller that already found the prekey.
     public static func open(
         _ sealed: SealedEnvelope, prekey: PrekeyPrivate, recipientAccount: ID16, recipientDevice: ID16
     ) throws(DecryptFailure) -> EnvelopePlaintext {

@@ -1,8 +1,8 @@
 import Foundation
 
-// The one rule for a friend's pin (docs/research/messages-trust-serial.md §3). Pure: the engine
-// reads the pin and the account's record in a transaction, asks here, and writes what comes back in
-// the same transaction. The rows (L, R, P, S) are the design's.
+// The one rule for a friend's pin. Pure: the engine reads the pin and the account's record in a
+// transaction, asks here, and writes what comes back in the same transaction. The row names (L, R,
+// P, S) name the case that decided.
 
 /// How the account's settings record marks a friend's key (protocol §9B `trust`).
 public enum TrustMark: String, Codable, Sendable, CaseIterable {
@@ -10,11 +10,10 @@ public enum TrustMark: String, Codable, Sendable, CaseIterable {
     case checked
     /// A person accepted it without a code.
     case accepted
-    /// Taken by itself, for a friend nobody checked.
     case auto
 }
 
-/// A friend's entry in the account's settings record, with this phone's pending changes on top.
+/// With this phone's pending changes on top.
 public struct TrustEntry: Equatable, Hashable, Codable, Sendable {
     /// Base64url, as the record writes it: an entry that is no key still says someone chose.
     public var key: String
@@ -30,9 +29,9 @@ public struct TrustEntry: Equatable, Hashable, Codable, Sendable {
     func names(_ key: Bytes32) -> Bool { self.key == Base64URL.encode(key.raw) }
 }
 
-/// A choice for the account's record, and the entry it was made against (§4). Two phones choose at
-/// once, and an answer lost makes one choice go twice: the basis says whether what is there now is
-/// what the choice meant to replace.
+/// A choice for the account's record, and the entry it was made against. Two phones may choose at
+/// once, and a lost answer sends one choice twice: the basis says whether what is there now is what
+/// the choice meant to replace.
 public struct TrustChoice: Equatable, Codable, Sendable {
     public var key: String
     public var mark: TrustMark
@@ -48,7 +47,6 @@ public struct TrustChoice: Equatable, Codable, Sendable {
         self.isRepair = isRepair
     }
 
-    /// The entry after this choice is put on `entry`.
     public func applied(to entry: TrustEntry?) -> TrustEntry? {
         let new = TrustEntry(key: key, mark: mark)
         if isRepair { return entry == basis ? new : entry }
@@ -73,7 +71,6 @@ public struct TrustEvidence: Sendable, Equatable {
     /// The lists after the version the rule named, `after`.
     public var between: FetchedLists
     public var after: UInt64
-    /// The whole chain from version 1.
     public var full: FetchedLists
 
     public init(between: FetchedLists = .notAsked, after: UInt64 = 0, full: FetchedLists = .notAsked) {
@@ -90,8 +87,8 @@ public enum TrustEvent: Sendable, Equatable {
     case record(evidence: TrustEvidence)
     /// Accept of the change shown: the hash of its newest list.
     case accept(shown: Bytes32)
-    /// A code matched `key`. `list`: the staged first list of someone new, or nil; `shown`: the
-    /// candidate's hash when a change waited.
+    /// A code matched `key`. `list`: the staged first list of someone new; `shown`: the candidate's
+    /// hash when a change waited.
     case code(key: Bytes32, list: SignedDeviceList?, shown: Bytes32?)
     /// Add without a code.
     case add(SignedDeviceList, evidence: TrustEvidence)
@@ -99,7 +96,6 @@ public enum TrustEvent: Sendable, Equatable {
     case deleted(SignedDeviceList?)
     /// Lists before the first one held.
     case earlierLists([SignedDeviceList])
-    /// At start, for a change that waits.
     case look
     /// Own account: the list this device just signed or found.
     case enrolled(SignedDeviceList)
@@ -109,9 +105,7 @@ public struct TrustContext {
     public var isOwn: Bool
     public var nowMs: UInt64
     public var signed: CheckedSignatures
-    /// Read only when a row needs it: it costs a parse of the record.
     public var entry: () throws -> TrustEntry?
-    /// Whether an active conversation is shared with the account.
     public var sharesActiveChat: () throws -> Bool
 
     public init(
@@ -134,7 +128,6 @@ public struct TrustDecision: Equatable, Sendable {
 
     /// The row a change leaves when no one has to accept it.
     public struct Notice: Equatable, Sendable {
-        /// "Leo's key changed." with Check Code; else the settled line.
         public var isQuiet: Bool
         public var isDevicesOnly: Bool
 
@@ -144,22 +137,19 @@ public struct TrustDecision: Equatable, Sendable {
         }
     }
 
-    /// The design's row that decided.
     public var row: String
     /// The pin from now on; nil when there is none.
     public var pin: ContactTrust?
     public var outcome: ListOutcome = .unchanged
     public var notice: Notice?
     public var choice: TrustChoice?
-    /// Nothing was decided: fetch this and ask again.
     public var need: Need?
-    /// A change was taken (an Accept, a code, the record or the policy): what waited on it goes.
+    /// By an Accept, a code, the record or the policy: what waited on it goes.
     public var tookChange = false
-    /// The event does not fit the pin (another change came, another key): the caller asks again.
+    /// The event does not fit the pin: the caller asks again.
     public var isStale = false
-    /// The record's entry is still to be compared with the pin.
     public var comparesRecord = false
-    /// The comparison with the record is finished: the same one is not made again.
+    /// The same comparison is not made again.
     public var isCompared = false
 
     init(_ row: String, _ pin: ContactTrust?, _ outcome: ListOutcome = .unchanged) {
@@ -216,7 +206,7 @@ public enum TrustRule {
         }
     }
 
-    /// The record says what the pin says already (R2, R4, R15): nothing to decide.
+    /// R2, R4, R15: nothing to decide.
     public static func agrees(_ pin: ContactTrust, with entry: TrustEntry) -> Bool {
         if pin.state == .changed { return pin.candidate != nil && settled(pin, by: entry, row: "R15") == nil }
         return entry.names(pin.pinnedKey) && (entry.mark == .checked) == (pin.state == .verified)
@@ -244,8 +234,8 @@ public enum TrustRule {
             case .refused: break
             case .lists(let between):
                 outcome = t.offer(with(list, between), places: places, signed: context.signed)
-                // The pin moved back while they were fetched: asked again from where it is now. Else
-                // the server left a gap in its answer, and would again.
+                // The pin moved back while they were fetched: asked again from where it is now.
+                // Otherwise the server left a gap in its answer, and would again.
                 if case .refused(.missingVersions(let again)) = outcome, again < evidence.after { return needing(.lists(after: again), before, outcome) }
             }
         }
@@ -269,8 +259,7 @@ public enum TrustRule {
         }
     }
 
-    /// `t` holds a change that just came; the policy decides whether it waits ("hold only verified
-    /// friends", owner 2026-12-06).
+    /// The policy (hold only verified friends) decides whether the change waits.
     private static func changed(_ t: ContactTrust, from before: ContactTrust, _ outcome: ListOutcome, _ context: TrustContext) throws -> TrustDecision {
         var t = t
         guard let candidate = t.candidate, !context.isOwn else { return TrustDecision("L17", t, outcome) }
@@ -378,7 +367,6 @@ public enum TrustRule {
             case (true, true): return done("R4", pin)
             }
         }
-        // The record names another key. Where it stands against the pin decides.
         let key = Base64URL.decode(entry.key).flatMap(Bytes32.init)
         let source = ListSource.outOfBand(nowMs: context.nowMs)
         func held(at key: Bytes32, _ chain: [SignedDeviceList]) -> TrustDecision {
@@ -407,8 +395,8 @@ public enum TrustRule {
         switch evidence.full {
         case .notAsked: return needing(.fullChain, pin, .unchanged)
         case .lists(let lists) where ContactTrust.verifiesFromFirst(lists, account: pin.accountID, signed: context.signed): full = lists
-        // Nothing to read it from. A checked friend's pin waits for the person, never taken on the
-        // server's word; anyone else's goes on, and is looked at with the next record.
+        // A checked friend's pin waits for the person, never taken on the server's word; anyone
+        // else's goes on, and is looked at with the next record.
         case .refused, .lists: return entry.mark == .checked ? review("R8") : TrustDecision("R11", pin)
         }
         guard let here = full.firstIndex(where: { $0.listHash == pin.head.listHash }) else {
@@ -417,8 +405,8 @@ public enum TrustRule {
         if full[..<here].contains(where: { $0.list.accountKey == key }) {
             if isChecked { return repaired("R6") }
             if entry.mark == .checked { return held(at: key, Array(full[...here])) }
-            // Changed since the account last took their key, and nobody checked it: it goes on, and
-            // the conversations say so once one is on this phone.
+            // Nobody checked it: it goes on, and the conversations say so once one is on this
+            // phone.
             guard try context.sharesActiveChat() else { return TrustDecision("R9n", pin) }
             var out = done("R9n", pin)
             out.notice = .init(isQuiet: true, isDevicesOnly: false)
@@ -537,7 +525,6 @@ public enum TrustRule {
         return out
     }
 
-    /// A person's choice, unless the record says it already.
     private static func chosen(_ key: String, _ mark: TrustMark, _ entry: TrustEntry?) -> TrustChoice? {
         if let entry, entry.key == key, entry.mark == mark || entry.mark == .checked { return nil }
         return TrustChoice(key: key, mark: mark, basis: entry)
@@ -555,14 +542,13 @@ public enum TrustRule {
 }
 
 extension ContactTrust {
-    /// The waiting change asks about the pinned key itself (`holdForReview`), not about another key
-    /// or another device list.
+    /// About the pinned key itself (`holdForReview`), not another key or device list.
     var asksAboutTheKey: Bool {
         candidate.map { $0.prompt == .identityChanged && $0.head.list.accountKey == pinnedKey } ?? false
     }
 
-    /// Whether knowing the key settles the change that waits: a code matched, or the account's
-    /// record. Not for another device list on the same key: the key says nothing about it.
+    /// Whether a matching code or the account's record settles the change that waits. Not for
+    /// another device list on the same key: the key says nothing about it.
     public var canSettleByKey: Bool {
         guard let candidate, candidate.prompt == .identityChanged else { return false }
         if candidate.head.list.accountKey != pinnedKey { return true }

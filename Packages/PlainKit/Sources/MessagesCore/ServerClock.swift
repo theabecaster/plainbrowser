@@ -1,17 +1,14 @@
 import Foundation
 
-/// Server time on this phone (docs/research/chat-timer-plan.md §14 G2): one sample of the server's
-/// clock, taken from a response's `Date` header, anchored to the continuous clock (which runs
-/// through sleep and never jumps when someone changes the time). Server now is the sample plus the
-/// continuous time since. A sample from another boot session means nothing (the continuous clock
-/// starts again at boot): until a new one comes, the wall clock.
+/// One sample of the server's clock, anchored to the continuous clock (which runs through sleep and
+/// never jumps when someone changes the time). It means nothing after a reboot: until a new one
+/// comes, the wall clock serves.
 public struct ServerClock: Equatable, Sendable {
     public struct Sample: Equatable, Sendable {
         /// The server's time, ms.
         public let serverMs: UInt64
-        /// The continuous clock when the sample was taken, ns.
+        /// ns, when the sample was taken.
         public let continuousNs: UInt64
-        /// The boot session it belongs to.
         public let boot: UInt64
 
         public init(serverMs: UInt64, continuousNs: UInt64, boot: UInt64) {
@@ -25,8 +22,7 @@ public struct ServerClock: Equatable, Sendable {
 
     public init(sample: Sample? = nil) { self.sample = sample }
 
-    /// Keeps `new` if it is the first, from a newer boot, or taken later on the continuous clock
-    /// (a slow response that started earlier never replaces a fresher sample).
+    /// A slow response that started earlier never replaces a fresher sample.
     public mutating func observe(_ new: Sample) {
         guard let old = sample, old.boot == new.boot else {
             sample = new
@@ -35,14 +31,12 @@ public struct ServerClock: Equatable, Sendable {
         if new.continuousNs > old.continuousNs { sample = new }
     }
 
-    /// Server now, ms.
     public func now(continuousNs: UInt64, boot: UInt64, wallMs: UInt64) -> UInt64 {
         guard let sample, sample.boot == boot, continuousNs >= sample.continuousNs else { return wallMs }
         return sample.serverMs + (continuousNs - sample.continuousNs) / 1_000_000
     }
 
-    /// The server's instant `serverMs` on this phone's wall clock (for a Live Activity's end, which
-    /// the system counts against the wall clock).
+    /// On this phone's wall clock, which the system counts a Live Activity's end against.
     public func wallTime(ofServer serverMs: UInt64, continuousNs: UInt64, boot: UInt64, wallMs: UInt64) -> UInt64 {
         let server = now(continuousNs: continuousNs, boot: boot, wallMs: wallMs)
         return serverMs >= server ? wallMs + (serverMs - server) : wallMs - min(wallMs, server - serverMs)

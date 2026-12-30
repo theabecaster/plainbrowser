@@ -12,7 +12,7 @@ extension Wire {
             sig = B64(list.sig)
         }
 
-        /// Parses `dl` strictly; the signature is checked by the caller (`isSignedByOwnKey`).
+        /// The caller checks the signature (`isSignedByOwnKey`).
         public func parsed() throws -> SignedDeviceList { try SignedDeviceList(dl: dl.data, sig: sig.data) }
     }
 
@@ -26,7 +26,7 @@ extension Wire {
             sig = B64(prekey.sig)
         }
 
-        /// Parses `pk` strictly; the signature is checked by the caller against the device key.
+        /// The caller checks the signature against the device key.
         public func parsed() throws -> SignedPrekey { try SignedPrekey(pk: pk.data, sig: sig.data) }
     }
 
@@ -36,8 +36,8 @@ extension Wire {
         public let accountKey: B64
         public let list: SignedList
         public let prekeys: [SignedPK]
-        /// Start Fresh only: this phone's reset proofs (auth §7.8), read by the
-        /// server only at the daily limit. Absent when there are none; older servers ignore it.
+        /// Start Fresh only: this phone's reset proofs (auth §7.8), which the server reads only at
+        /// the daily limit.
         public let ended: [String]?
 
         public init(deviceID: ID16, accountKey: Bytes32, list: SignedList, prekeys: [SignedPK], ended: [Data] = []) {
@@ -143,7 +143,6 @@ extension Wire {
         public init(list: SignedList) { self.list = list }
     }
 
-    /// The answer to enrollment and list publication: `{"version": n}` (wire §4).
     public struct VersionResponse: Wire.Model {
         public let version: UInt64
     }
@@ -201,16 +200,14 @@ extension Wire {
         public let pushSecret: B64
         /// Whether this device takes clear and unsend pushes (wire §13).
         public let filtering: Bool
-        /// The Live Activities push-to-start token (countdowns tier B, messages-api.md §4): nil
-        /// leaves the stored one, `.clear` sends `null` (Live Activities off), `.set` a new one.
+        /// Push-to-start token for Live Activities (messages-api.md §4): nil leaves the stored one,
+        /// `.clear` sends `null`, `.set` a new one.
         public var activityToken: ActivityToken?
-        /// The signed-in account's opaque `accountTag` (countdowns tier B, messages-api.md §4,
-        /// chat-timer-plan.md §5.3, §13.3): nil leaves the stored one, `.clear` sends `null`,
-        /// `.set` a new one (1..64 bytes of `[A-Za-z0-9_-]`).
+        /// The account's opaque `accountTag` (messages-api.md §4), 1 to 64 bytes of
+        /// `[A-Za-z0-9_-]`. Nil, `.clear` and `.set` as above.
         public var activityTag: ActivityToken?
         /// This build's Live Activity follows the content state's pointer `k`, so a sender's
-        /// replace may change its card in place (owner, 2026-12-15). Always true from b77; the
-        /// server treats an absent field (older builds) as false.
+        /// replace may change its card in place. The server treats an absent field as false.
         public var activityInPlace: Bool = true
 
         public enum ActivityToken: Equatable, Sendable {

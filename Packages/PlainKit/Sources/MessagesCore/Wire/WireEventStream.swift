@@ -57,7 +57,7 @@ extension Wire {
         }
     }
 
-    /// `read`: this account's read position moved.
+    /// This account's read position moved.
     public struct ReadEvent: Wire.Model {
         public let conversationID: ID16
         public let seq: UInt64
@@ -65,8 +65,8 @@ extension Wire {
         enum CodingKeys: String, CodingKey { case conversationID = "conversation_id", seq }
     }
 
-    /// One stream event (wire §6). `unknown` is an event type this client ignores; `malformed` is a
-    /// known type whose data did not decode, which the client treats as a broken stream.
+    /// `unknown` is an event type this client ignores; `malformed` is a known type whose data did
+    /// not decode, which the client treats as a broken stream.
     public enum Event: Equatable, Sendable {
         case meta(MetaEvent)
         case row(QueueRow)
@@ -134,24 +134,21 @@ extension Wire {
         }
     }
 
-    /// An incremental `text/event-stream` parser (wire §6; the WHATWG event stream format): feed it
-    /// bytes in any chunks, get the complete events out. Lines end with LF or CRLF; `event:`,
-    /// `data:` and `id:` fields build an event, a blank line dispatches it, other fields are
-    /// ignored, and a comment is ignored except the `: hb` heartbeat.
+    /// An incremental `text/event-stream` parser (wire §6; the WHATWG format): feed it bytes in any
+    /// chunks. Comments are ignored except the `: hb` heartbeat.
     public struct EventStreamParser: Sendable {
         private var line: [UInt8] = []
         private var name: String?
         private var data: [UInt8] = []
         private var hasData = false
-        /// The last `id:` seen. The client resumes from its last processed `q`, not from this.
+        /// The client resumes from its last processed `q`, not from this.
         public private(set) var lastEventID: String?
 
         public init() {}
 
-        /// No line and no event's data is longer than this (the largest row is under 64 KiB). A
-        /// stream that passes it is not ours: the parser stops, and the client reconnects.
+        /// No line and no event's data is longer (the largest row is under 64 KiB). Past it the
+        /// stream is not ours: the parser stops, and the client reconnects.
         public static let maxBufferedBytes = 1 << 20
-        /// True once the stream broke the limits. Nothing more is parsed.
         public private(set) var failed = false
         private var skipLF = false
 

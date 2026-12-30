@@ -2,26 +2,26 @@ import BrowserCore
 import Foundation
 import MessagesCore
 
-/// The network seam (plan §8: "Seams for HTTP, the event stream…, each with a scripted double").
+/// The network seam; tests use a scripted double.
 protocol MessagesTransport: Sendable {
-    /// One request and its whole answer. Throws only for a transport failure.
+    /// Throws only for a transport failure.
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
     /// A streamed answer: the head, then the body in chunks as they arrive.
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>)
-    /// One request whose answer may be at most `limit` bytes. A longer one throws as soon as it
-    /// shows (its length header, or the byte past the limit), never read whole first.
+    /// A longer answer throws as soon as it shows (its length header, or the byte past the limit),
+    /// never read whole first.
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse)
-    /// Sends the file at `file` as the body (an attachment's PUT). `progress` gets the fraction sent.
+    /// `progress` gets the fraction sent.
     func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse
-    /// Saves the answer's body to `destination`, refusing one longer than `limit` bytes as soon as
-    /// it shows. `progress` gets the fraction received.
+    /// Refuses an answer longer than `limit` bytes as soon as it shows. `progress` gets the
+    /// fraction received.
     func download(
         _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse
 }
 
 extension MessagesTransport {
-    /// Test doubles answer from memory: the whole answer, then the same check.
+    /// For test doubles, which answer from memory.
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await data(for: request)
         guard data.count <= limit else { throw URLError(.dataLengthExceedsMaximum) }
@@ -30,7 +30,7 @@ extension MessagesTransport {
 }
 
 extension MessagesTransport {
-    /// Test doubles: the file as an in-memory body.
+    /// For test doubles.
     func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
         var request = request
         request.httpBody = try Data(contentsOf: file)
@@ -49,14 +49,14 @@ extension MessagesTransport {
     }
 }
 
-/// URLSession, with no cookies, no cache and no credentials store: the token travels only in
-/// the header Messages sets (docs/messages-auth.md §7.1).
+/// No cookies, no cache and no credentials store: the token travels only in the header Messages
+/// sets (docs/messages-auth.md §7.1).
 final class URLSessionTransport: MessagesTransport {
     private let session: URLSession
     private let sessionRouter: SessionRouter
     private let streamSession: URLSession
     private let streamRouter: SessionRouter
-    /// Attachments: one request may run for many minutes on a slow link (a 100 MB video).
+    /// One request may run for many minutes on a slow link (a 100 MB video).
     private let transferSession: URLSession
     private let transferRouter: SessionRouter
 
@@ -79,7 +79,7 @@ final class URLSessionTransport: MessagesTransport {
         self.sessionRouter = sessionRouter
         session = URLSession(configuration: configuration(resourceTimeout: FixedChoices.messagesRequestTimeout * 3), delegate: sessionRouter, delegateQueue: nil)
         let streaming = configuration(resourceTimeout: FixedChoices.messagesStreamMaxAge)
-        // The stream's own silence limit: no byte for this long ends it.
+        // No byte for this long ends the stream.
         streaming.timeoutIntervalForRequest = FixedChoices.messagesStreamSilence
         let streamRouter = SessionRouter()
         self.streamRouter = streamRouter
@@ -98,7 +98,7 @@ final class URLSessionTransport: MessagesTransport {
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        // Countdowns count in server time (chat-timer-plan §14 G2).
+        // Countdowns count in server time.
         ServerTime.shared.observe(http)
         return (data, http)
     }
@@ -133,8 +133,8 @@ final class URLSessionTransport: MessagesTransport {
     func download(
         _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse {
-        // Streamed through a bounded writer on the shared transfer session: a byte past `limit`
-        // is never written (an answer whose length header says more is refused before its body).
+        // A byte past `limit` is never written, and an answer whose length header says more is
+        // refused before its body.
         let writer = try BoundedWriter(destination: destination, limit: limit, progress: progress)
         let session = self.transferSession
         let router = self.transferRouter
@@ -157,7 +157,6 @@ final class URLSessionTransport: MessagesTransport {
     }
 }
 
-/// Task-keyed `URLSessionDataDelegate` router shared across a session's concurrent tasks.
 private protocol TaskHandler: AnyObject, Sendable {
     func didReceive(response: URLResponse) -> URLSession.ResponseDisposition
     func didReceive(data: Data, task: URLSessionDataTask)
@@ -196,7 +195,6 @@ private final class SessionRouter: NSObject, URLSessionDataDelegate, @unchecked 
     }
 }
 
-/// Chunked in-memory reader with an exact byte cap and cancellation.
 private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
     private let lock = NSLock()
     private let limit: Int
@@ -246,7 +244,7 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
             lock.withLock { failure = URLError(.badServerResponse) }
             return .cancel
         }
-        // Countdowns count in server time (chat-timer-plan §14 G2).
+        // Countdowns count in server time.
         ServerTime.shared.observe(http)
         guard http.expectedContentLength <= Int64(limit) else {
             lock.withLock { failure = URLError(.dataLengthExceedsMaximum) }
@@ -294,10 +292,8 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
     }
 }
 
-/// Chunked SSE line framer over `URLSessionDataDelegate`: splits incoming HTTP 200 `Data` chunks
-/// on LF, CRLF, or bare CR (matching `Wire.EventStreamParser`) with a hard per-line cap of
-/// `Wire.EventStreamParser.maxBufferedBytes`, while passing non-200 error bodies through bounded
-/// and verbatim.
+/// Splits a 200 stream into lines on LF, CRLF or bare CR, each at most
+/// `Wire.EventStreamParser.maxBufferedBytes`. A non-200 body passes through bounded and verbatim.
 private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
     private static let maxLineBytes = Wire.EventStreamParser.maxBufferedBytes
 
@@ -380,7 +376,7 @@ private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
             }?.finish()
             return .cancel
         }
-        // Countdowns count in server time (chat-timer-plan §14 G2).
+        // Countdowns count in server time.
         ServerTime.shared.observe(http)
         cont?.resume(returning: (http, stream))
         return .allow
@@ -492,8 +488,8 @@ private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
     }
 
     func didComplete(task: URLSessionTask, error: (any Error)?) {
-        // Return `stream` out of the lock so releasing the last strong reference (which can
-        // synchronously invoke `onTermination` -> `cancel()`) never re-enters `lock`.
+        // Released outside the lock: dropping the stream's last reference can synchronously call
+        // `onTermination` and `cancel()`, which take `lock` again.
         let (respCont, heldStream, streamCont, trailing, hadFailed) = lock.withLock {
             () -> (
                 CheckedContinuation<(HTTPURLResponse, AsyncThrowingStream<Data, any Error>), any Error>?,
@@ -527,8 +523,8 @@ private final class SSEStreamHandler: TaskHandler, @unchecked Sendable {
     }
 }
 
-/// An upload's task, its cancel and its progress: the task's byte counts are read on a timer
-/// (4 times a second) rather than by key-value observation, so nothing outlives the task.
+/// The byte counts are read on a timer (4 times a second) instead of observed, so nothing outlives
+/// the task.
 private final class TaskBox: @unchecked Sendable {
     private let lock = NSLock()
     private var task: URLSessionTask?
@@ -575,10 +571,9 @@ private final class TaskBox: @unchecked Sendable {
     deinit { timer?.cancel() }
 }
 
-/// A download's handler: writes each chunk to the file only while the total stays within the
-/// limit, throttles progress updates via `FixedChoices` (always reporting initial and completion),
-/// cancels non-200 bodies immediately while preserving their status, and runs `synchronize()` /
-/// `close()` off the shared transfer delegate queue so concurrent transfers never stall.
+/// Writes each chunk only while the total stays within the limit, and cancels a non-200 body at
+/// once while keeping its status. `synchronize()` and `close()` run off the shared delegate queue,
+/// so concurrent transfers never stall.
 private final class BoundedWriter: TaskHandler, @unchecked Sendable {
     private let lock = NSLock()
     private let handle: FileHandle
@@ -643,8 +638,7 @@ private final class BoundedWriter: TaskHandler, @unchecked Sendable {
                 failure = URLError(.badServerResponse)
                 return .cancel
             }
-            // Only a 200's body is the object; stop reading non-200 bodies promptly while
-            // keeping the HTTP status code for the caller.
+            // Only a 200's body is the object; the status of any other is kept for the caller.
             guard http.statusCode == 200 else {
                 non200Response = http
                 return .cancel

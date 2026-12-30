@@ -1,8 +1,7 @@
 import Foundation
 
-/// Text rules of protocol §9: NFC, no C0 or C1 controls except U+000A, no bidi controls. Senders
-/// apply them before sealing and recipients before display; length limits count Unicode scalars
-/// after that.
+/// Text rules of protocol §9. Senders apply them before sealing and recipients before display;
+/// length limits count Unicode scalars after that.
 public enum MessageText {
     static func isStripped(_ u: Unicode.Scalar) -> Bool {
         switch u.value {
@@ -19,9 +18,8 @@ public enum MessageText {
         return String(scalars).precomposedStringWithCanonicalMapping
     }
 
-    /// Whether `text` holds `@handle` as protocol §8 "When `ping` stands" defines a mention:
-    /// matched ASCII case-insensitively, preceded by the start or a character outside `[a-z0-9._]`,
-    /// followed by the end or a character outside `[a-z0-9_]` (so a `.` after the handle ends the mention).
+    /// Whether `text` holds `@handle` as protocol §8 "When `ping` stands" defines a mention. A `.`
+    /// after the handle ends it.
     public static func mentions(handle: String, in text: String) -> Bool {
         let needle = Array(("@" + handle).utf8).map(lower)
         guard needle.count > 1 else { return false }
@@ -75,7 +73,6 @@ public struct AttachmentRef: Equatable, Sendable {
         self.type = type
         w = try o.int("w")
         h = try o.int("h")
-        // `duration_ms` (video): required for a video, absent otherwise is fine.
         durationMs = type == .mp4 ? try o.int("duration_ms") : try o.optional("duration_ms", o.int)
         expiresAt = try o.int("expires_at")
         if let text = try o.optional("thumb", o.string) {
@@ -88,16 +85,14 @@ public struct AttachmentRef: Equatable, Sendable {
     }
 }
 
-/// A file ref (protocol §9 `file`): an attachment of any type, with the name the sender gave it.
-/// The same encryption and framing as an attachment ref; no picture members.
+/// A file ref (protocol §9 `file`): any type, encrypted and framed like an attachment ref.
 public struct FileRef: Equatable, Sendable {
     public let id: ID16
     public let key: Data
     public let sha256: Bytes32
-    /// Encrypted bytes, as in an attachment ref.
     public let size: UInt64
-    /// A MIME type, `type/subtype`, lowercase, ≤ 127 bytes. Only ever a hint for the icon and the
-    /// viewer: the recipient never runs or renders a file by it.
+    /// A MIME type, `type/subtype`, lowercase, ≤ 127 bytes. Only a hint for the icon and the viewer:
+    /// the recipient never runs or renders a file by it.
     public let type: String
     /// The file's name, sanitized (§9 text rules), with no `/`, `\` or `:` and no leading dot.
     public let name: String
@@ -115,7 +110,6 @@ public struct FileRef: Equatable, Sendable {
         }
     }
 
-    /// Whether a sanitized name is one a recipient can show and save as it is.
     public static func isFileName(_ name: String) -> Bool {
         guard (1...MessagesRules.maxFileNameScalars).contains(name.unicodeScalars.count), !name.hasPrefix("."),
               name.trimmingCharacters(in: .whitespaces) == name
@@ -148,12 +142,11 @@ public struct CardData: Equatable, Sendable {
     public let video: Bool?
     public let durationMs: UInt64?
     public let pages: UInt64?
-    /// `mention` (comment mentions, docs/research/comment-mentions-design.md §2.1): present, the
-    /// card says "you were mentioned in this comment". Nil when absent or not an object: a wrong
-    /// type here never makes the body `malformed`, the card is then an ordinary one.
+    /// Nil when absent or not an object: a wrong type here makes an ordinary card, never a
+    /// `malformed` body.
     public let mention: CardMention?
 
-    /// "A `card` with only `url` (and `text`) is a card still being built."
+    /// True while the card is still being built.
     public var isOnlyURL: Bool {
         title == nil && caption == nil && author == nil && handle == nil && image == nil && video == nil
             && durationMs == nil && pages == nil
@@ -178,7 +171,6 @@ public struct CardData: Equatable, Sendable {
 
 public enum BodyError: Error, Equatable, Sendable { case malformed }
 
-/// The kinds of protocol §9, by the member `t`.
 public enum BodyKind: String, Sendable, CaseIterable {
     case text, card, media, file, reaction, edit, unsend, receipt
     case groupMeta = "group_meta"
@@ -190,21 +182,20 @@ public enum BodyKind: String, Sendable, CaseIterable {
     public var isMessage: Bool { self == .text || self == .card || self == .media || self == .file }
 }
 
-/// A parsed body (protocol §9). Parsing applies the JSON rules and each kind's member table; a
-/// body that breaks either is `malformed`.
+/// A parsed body (protocol §9): one that breaks the JSON rules or its kind's member table is
+/// `malformed`.
 public enum Body: Equatable, Sendable {
     case text(text: String, mentions: [ID16])
     case card(CardData, text: String?)
     case media(items: [AttachmentRef], text: String?)
-    /// A document (2026-12-07). A build before it shows "This message needs a newer version of
-    /// Plain." (§9: an unknown `t` in class `message`).
+    /// A build that does not know it shows "This message needs a newer version of Plain."
     case file(FileRef, text: String?)
     case reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool)
     case editText(target: ID16, text: String)
     case editCard(target: ID16, CardData)
     case unsend(target: ID16, targetSeq: UInt64, previous: UnsendPrevious?)
-    /// `seq`: a group's `read` only (2026-12-09, group-seen): the conversation `seq` of the
-    /// newest message read, the reader's position for every member. Builds before it ignore it.
+    /// `seq`: a group's `read` only: the newest message read, the reader's position for every
+    /// member.
     case receipt(state: ReceiptState, targets: [ID16], seq: UInt64?)
     case groupMeta(commit: Bytes32, change: GroupMetaChange)
     case profile(name: String, photo: ProfilePhoto)
@@ -217,30 +208,22 @@ public enum Body: Equatable, Sendable {
 
     public enum ReceiptState: String, Sendable { case delivered, read }
 
-    /// What a `group_meta` changes (protocol §9 `group_meta`): the group's name, or its photo.
-    /// One body says one of them, so a name and a photo changed at the same moment by two members
-    /// both stand. A body with `name` is the name (the shape every build reads); one without it
-    /// is the photo, which a build before group photos refuses as `malformed` and so leaves alone.
+    /// What a `group_meta` changes (protocol §9): the name or the photo, never both, so two
+    /// members' changes at the same moment both stand.
     public enum GroupMetaChange: Equatable, Sendable {
-        /// Empty: the name was cleared. `of` as for the photo: nil for a change; set, the body
-        /// only says the name again (to someone added, to a new phone) and is ordered at that
-        /// `seq`, so a name said again late never undoes a newer one.
+        /// Empty: the name was cleared. `of` as for the photo.
         case name(String, of: UInt64?)
-        /// A photo to fetch, and the SHA-256 of its bytes: the photo's own name, the same when
-        /// the same picture is uploaded again under another ref.
-        /// `of`: nil for a change. Set, the body only says again what the change at that `seq`
-        /// said (to someone added, to a new phone): it is ordered at that `seq`, never above
-        /// its own envelope's, so a repeat that arrives late never undoes a newer change.
+        /// `hash` is the picture's own SHA-256, the same under another ref. `of`: nil for a change.
+        /// Set, the body only repeats the change at that `seq` (to someone added, to a new phone)
+        /// and is ordered there, so a late repeat never undoes a newer change.
         case photo(AttachmentRef, hash: Bytes32, of: UInt64?)
         case noPhoto(of: UInt64?)
-        /// An ask for the photo, as a build of 2026-12-09 sent it. Read so that it is not
-        /// `malformed`, and ignored: nothing asks now and nobody answers.
+        /// An old build's ask for the photo: read so that it is not `malformed`, and ignored.
         case wantPhoto
     }
 
-    /// What a `profile` says about the sender's photo (protocol §9 `profile`): a photo to fetch,
-    /// none (`no_avatar`: the sender removed it), or nothing (a profile sent before its photo
-    /// could go, or by a build without photos): the photo shown stays.
+    /// What a `profile` says about the sender's photo (protocol §9 `profile`). `no_avatar` removes
+    /// it; a body that says nothing leaves the photo shown.
     public enum ProfilePhoto: Equatable, Sendable {
         case photo(AttachmentRef)
         case none
@@ -260,14 +243,13 @@ public enum Body: Equatable, Sendable {
         public let envelopeClass: EnvelopeClass
         public let notify: Notify
         public let reply: ReplyTarget?
-        /// The original body's exact bytes.
         public let body: Data
     }
 
     public enum SyncOp: Equatable, Sendable {
-        /// `deleteID`: the delete's own id (review r28), the same in the settings record's
-        /// `cleared_by`, so a device that sees one delete twice (record and sync, in either order)
-        /// erases the Plain Team help log once. Absent from older senders.
+        /// `deleteID` is the same in the settings record's `cleared_by`, so a device that sees one
+        /// delete twice, in either order, erases the Plain Team help log once. Absent from old
+        /// senders.
         case deleteConversation(conversation: ID16, throughSeq: UInt64, deleteID: ID16? = nil)
         case markUnread(conversation: ID16, unread: Bool)
         case prefs(readReceipts: Bool)
@@ -302,7 +284,6 @@ public enum Body: Equatable, Sendable {
         }
     }
 
-    /// A string member, sanitized, with its length in Unicode scalars inside `min...max`.
     static func text(_ o: JSONObjectReader, _ name: String, max: Int, min: Int = 1) throws -> String {
         let s = MessageText.sanitized(try o.string(name))
         guard (min...max).contains(s.unicodeScalars.count) else { throw BodyError.malformed }
@@ -323,7 +304,6 @@ public enum Body: Equatable, Sendable {
         }
     }
 
-    /// Parses a body from an already-parsed `StrictJSON` value without re-parsing the raw bytes.
     public static func parse(_ json: JSONValue) throws(BodyError) -> Body {
         do {
             // "A fraction or exponent is `malformed`": in any member, known or ignored.
@@ -357,8 +337,8 @@ public enum Body: Equatable, Sendable {
             )
         case .reaction:
             let raw = MessageText.sanitized(try o.string("emoji"))
-            // "One grapheme, ≤ 32 bytes"; a recipient that sees more than one shows the first.
-            // That grapheme must be an emoji (any-emoji-reactions): letters or words are malformed.
+            // A recipient that sees more than one grapheme shows the first. It must be an emoji:
+            // letters or words are malformed.
             guard raw.utf8.count <= 32, let first = raw.first, ReactionEmoji.isEmoji(first) else { throw BodyError.malformed }
             return .reaction(
                 target: try o.id("target"), targetAuthor: try o.id("target_author"), emoji: String(first),
@@ -387,8 +367,7 @@ public enum Body: Equatable, Sendable {
             return .receipt(state: state, targets: try uniqueIDs(o, "targets", 1...100), seq: seq)
         case .groupMeta:
             let commit = try o.bytes32("commit")
-            // A `photo` is an attachment ref wherever it stands (a build before group photos
-            // refused a name whose `photo` was not one; this build agrees with it).
+            // A `photo` is an attachment ref wherever it stands, beside a name too.
             let photo = try o.optional("photo") { try AttachmentRef(try o.object($0)) }
             let of = try o.optional("of", o.int)
             if let of, of == 0 { throw BodyError.malformed }
@@ -445,12 +424,11 @@ public enum Body: Equatable, Sendable {
     }
 }
 
-/// The complete kind, class and `notify` matrix of protocol §8. Any combination outside it is
+/// The complete kind, class and `notify` matrix of protocol §8. Any other combination is
 /// `malformed`.
 public enum EnvelopeMatrix {
     public static func allows(kind: BodyKind?, envelopeClass c: EnvelopeClass, notify n: Notify) -> Bool {
         guard let kind else {
-            // An unknown kind.
             switch c {
             case .message: return n == .normal || n == .none
             case .control, .selfCopy: return n == .none
@@ -482,26 +460,22 @@ public enum EnvelopeMatrix {
         }
     }
 
-    /// "When `ping` stands": a recipient keeps `ping` only for a reply to its own message, a
-    /// mention that names its account and spells its current handle, or a valid mention range
-    /// (`MessageMentions`) that names its account (2026-12-09, group mentions). It never raises
-    /// a value.
-    ///
+    /// "When `ping` stands": only for a reply to the reader's own message, a mention that spells
+    /// their current handle, or a valid mention range over their name. It never raises a value.
     /// - Parameters:
-    ///   - ownName: the account's current shown name: a range alerts only when its words are
-    ///     that name or `@` and the handle (`MessageMentions.wordsName`).
-    ///   - mentionRanges: the body's accepted ranges (`MessageMentions.ranges(inBody:)`).
-    ///   - isGroup: ranges count only in a group; a DM's are plain text.
+    /// - ownName: a range alerts only when its words are this name, or `@` and the handle.
+    /// - mentionRanges: the body's accepted ranges (`MessageMentions.ranges(inBody:)`).
+    /// - isGroup: a DM's ranges are plain text.
     public static func effectiveNotify(
         _ notify: Notify, header: EnvelopeHeader, body: Body, ownAccount: ID16, ownHandle: String?, ownName: String? = nil,
         mentionRanges: [MentionRange] = [], isGroup: Bool = true
     ) -> Notify {
         guard notify == .ping else { return notify }
         if header.reply?.senderAccount == ownAccount { return .ping }
-        // A DM's mentions never alert: the message is already to the reader (design §4.3).
+        // A DM's mentions never alert: the message is already to the reader.
         guard isGroup, header.senderAccount != ownAccount, let text = body.messageText else { return .normal }
-        // One set for the old `@handle` rule and the new ranges (design §4.3): an `@handle`
-        // inside a web address, or under a range naming someone else, does not alert.
+        // One set for typed `@handle`s and ranges: an `@handle` inside a web address, or under a
+        // range naming someone else, does not alert.
         var listed = [ID16]()
         if case .text(_, let mentions) = body, mentions.contains(ownAccount) { listed = [ownAccount] }
         let ranges = MessageMentions.readerRanges(

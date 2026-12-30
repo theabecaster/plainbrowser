@@ -3,8 +3,7 @@ import Foundation
 import Security
 import BrowserCore
 
-/// The names that differ between Plain and Plain Dev (protocol §4 rule 1): the service prefix and
-/// the two access groups. The app target supplies them; nothing here knows a bundle id.
+/// The names that differ between Plain and Plain Dev (protocol §4 rule 1).
 public struct KeychainConfiguration: Sendable, Equatable {
     /// `<bundle-prefix>`; the service is `<bundle-prefix>.messages`.
     public let bundlePrefix: String
@@ -22,8 +21,8 @@ public struct KeychainConfiguration: Sendable, Equatable {
     public var service: String { bundlePrefix + ".messages" }
 }
 
-/// The attributes of one Keychain item, as plain values, so the storage classes of protocol §4 can
-/// be tested without a Keychain (a test process has no access group).
+/// One item's attributes as plain values, so tests can check protocol §4 without a Keychain (a test
+/// process has no access group).
 public struct KeychainAttributes: Equatable, Sendable {
     public let service: String
     public let account: String
@@ -39,7 +38,6 @@ public struct KeychainAttributes: Equatable, Sendable {
         synchronizable = item.synchronizable
     }
 
-    /// What identifies the item: class, service, account, group and whether it syncs.
     var query: [CFString: Any] {
         [
             kSecClass: kSecClassGenericPassword,
@@ -60,17 +58,14 @@ public struct KeychainAttributes: Equatable, Sendable {
     }
 }
 
-/// Errors thrown when `SecItemCopyMatching` succeeds (`errSecSuccess`) but returns an unexpected
-/// result type, a value of the wrong length, or a malformed matching item name. Never treated as
-/// confirmed absence (`errSecItemNotFound`).
+/// A successful read returned something unusable. Never treated as absence (`errSecItemNotFound`).
 public enum KeychainDecodeError: Error, Equatable, Sendable {
     case unexpectedResultType
     case badLength(Int)
     case malformedItemName(String)
 }
 
-/// Test seam: `Sendable` representation of a raw `SecItemCopyMatching` answer so unit tests can
-/// exercise `KeychainSecretStore`'s decode paths without touching the system Keychain. // test seam
+/// Test seam: a `Sendable` form of a raw `SecItemCopyMatching` answer.
 enum KeychainRawResult: Sendable {
     enum AttributeValue: Sendable {
         case string(String)
@@ -108,24 +103,22 @@ enum KeychainRawResult: Sendable {
     }
 }
 
-/// The Keychain store (protocol §4). Every item is a `kSecClassGenericPassword` in the data
-/// protection keychain with the raw 32-byte value as its data.
+/// The Keychain store (protocol §4): `kSecClassGenericPassword` items in the data protection
+/// keychain.
 public struct KeychainSecretStore: SecretStore {
     public let configuration: KeychainConfiguration
     public let process: SecretStoreProcess
-    /// Test seam: when non-nil, supplies `(OSStatus, KeychainRawResult)` in place of
-    /// `SecItemCopyMatching` for decode-path unit tests. // test seam
+    /// Test seam: when set, answers in place of `SecItemCopyMatching`.
     private let copyMatching: (@Sendable (String?) -> (OSStatus, KeychainRawResult))?
 
-    /// Internal: callers outside MessagesCore get a store through `make(...)`, which returns an
-    /// in-memory store under `TestIsolation`, so no test run can reach the owner's Keychain.
+    /// Internal: other modules use `make(...)`, so no test run can reach a real Keychain.
     init(configuration: KeychainConfiguration, process: SecretStoreProcess) {
         self.configuration = configuration
         self.process = process
         self.copyMatching = nil
     }
 
-    /// Test-only initializer with injectable `SecItemCopyMatching` answers. // test seam
+    /// Test seam.
     init(
         configuration: KeychainConfiguration,
         process: SecretStoreProcess,
@@ -136,9 +129,8 @@ public struct KeychainSecretStore: SecretStore {
         self.copyMatching = copyMatching
     }
 
-    /// The store the app uses: the Keychain, except in an isolated test run (UI and perf tests run
-    /// on the owner's phone), which gets an in-memory store and never calls `SecItem*`.
-    /// `isolated` is a parameter so a test can ask for either; the app passes nothing.
+    /// The store the app uses: the Keychain, except in an isolated test run on a real phone, which
+    /// gets an in-memory store. `isolated` is for tests; the app passes nothing.
     public static func make(
         configuration: KeychainConfiguration,
         process: SecretStoreProcess,
@@ -167,8 +159,7 @@ public struct KeychainSecretStore: SecretStore {
     static func decodeReadResult(status: OSStatus, result: Any?) throws -> Data? {
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw SecretStoreError.keychain(status) }
-        // Only `errSecItemNotFound` proves absence; an unexpected type or wrong length on a
-        // successful Keychain read throws so three-way readers treat it as unreadable.
+        // Only `errSecItemNotFound` proves absence.
         guard let data = result as? Data else { throw KeychainDecodeError.unexpectedResultType }
         guard data.count == 32 else { throw KeychainDecodeError.badLength(data.count) }
         return data
@@ -376,9 +367,7 @@ public struct KeychainSecretStore: SecretStore {
         return ids.sorted { $0.hex < $1.hex }
     }
 
-    /// Whether any account key is here (this device's, or one iCloud Keychain synced from another
-    /// device), without knowing its account: the update intro's check (messages-update-intro.md
-    /// §1.2). Reads attributes only, never the key.
+    /// Whether any account key is here, synced or not. Reads attributes only, never the key.
     public func hasAccountKey() throws -> Bool {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,

@@ -2,9 +2,8 @@ import Foundation
 import MessagesCore
 import PlainSQLite
 
-// Groups: creation and membership changes as signed commits (docs/messages-protocol.md §10),
-// the name and the photo as `group_meta` control messages (§9; the photo in
-// `MessagesEngine+GroupPhoto.swift`).
+// Creation and membership changes as signed commits (docs/messages-protocol.md §10), the name as a
+// `group_meta` control message (§9; the photo is in `MessagesEngine+GroupPhoto.swift`).
 extension MessagesEngine {
     func createGroup(name: String, memberAccountIDs: [String]) async throws -> String {
         try await withSession {
@@ -43,8 +42,8 @@ extension MessagesEngine {
         guard let chain = MembershipChain(created: signed, actorKey: deviceKey.publicKey) else { throw MessagesError.notAllowed }
         let account = own.account
         let sessionKey = s.key
-        // The chain counts once it is stored. A failed write leaves no group here; its create
-        // commit's queue row brings it (`handleCommit`).
+        // A failed write leaves no group here; its create commit's queue row brings it
+        // (`handleCommit`).
         do { try await writeStore.write("messages.createGroup") { db -> Void in
             try self.insertConversation(chain, state: .active, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account, sessionKey: sessionKey)
             guard let row = try db.conversationRowID(conversation) else { return }
@@ -107,10 +106,8 @@ extension MessagesEngine {
             guard parsed.count == list.count, !parsed.isEmpty else { throw MessagesError.notFound }
             return parsed
         }
-        // Leaving (declining a group request is leaving) is stored here first, whatever the server
-        // then answers or echoes: this group is never again a reason to sign an accept with no
-        // tap (protocol §10A).
-        // Not stored: nothing is sent, and the person can try again.
+        // Stored here first, whatever the server then answers or echoes: this group is never again
+        // a reason to sign an accept with no tap (protocol §10A). Not stored: nothing is sent.
         if case .leave = change {
             do {
                 try await startStore.write("messages.refuseOnLeave") { db -> Void in
@@ -118,7 +115,7 @@ extension MessagesEngine {
                 }
             } catch { throw surfaced(error) }
         }
-        // A commit that lost a race is built again on the new state, once (protocol §10 "Ordering").
+        // Built again on the new state, once (protocol §10 "Ordering").
         for attempt in 0..<2 {
             try s.checkLive()
             guard var chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }
@@ -196,8 +193,8 @@ extension MessagesEngine {
             let keys = accountDataKeys()
             let leaveAccountTag = left ? CountdownAccountTag.make(account: account, ensuringIn: config.secrets) : nil
             let sessionKey = s.key
-            // The server took the commit: sends see it at once, as before. A failed write drops
-            // the cache back to the stored chain, and the commit's own queue row moves it.
+            // Sends see it at once. A failed write drops the cache back to the stored chain, and
+            // the commit's own queue row moves it.
             if decision == .reseal { s.chains[conversation] = moved }
             let outcome: (title: String?, removed: [ID16])
             do { outcome = try await writeStore.write("messages.changeGroup") { db -> (title: String?, removed: [ID16]) in
@@ -211,8 +208,8 @@ extension MessagesEngine {
                         in: db
                     )
                 }
-                // Leaving (and declining a group's request) forgets the group's records in the
-                // account's history log as deleting does: its name and its photo's key.
+                // Leaving forgets the group's records in the account's history log as deleting
+                // does: its name and its photo's key.
                 let forget = try Self.forgetTargets(row, server: conversation, through: nil, in: db)
                 try Self.clearConversation(row, in: db)
                 try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ?", arguments: [row])
@@ -226,14 +223,12 @@ extension MessagesEngine {
             if left, !outcome.removed.isEmpty {
                 emit(.messagesCommitted(conversationIDs: [conversationID], removedMessages: Self.removedMessageUUIDs([conversation: outcome.removed])))
             }
-            // People just added see the group's name, not a list of handles (M25): it goes to
-            // them, like the photo, when this add comes back in the queue (`handleCommit`), so a
-            // name another member gave just before the add is the one they get.
+            // People just added get the group's name when this add comes back in the queue
+            // (`handleCommit`), so a name another member gave just before the add is the one they
+            // get.
             _ = outcome.title
-            // And this account's name and photo (the commit's own row does it on the other
-            // devices, `handleCommit`).
+            // The commit's own row does it on the other devices.
             if op == .add, decision == .reseal { await resendProfile(to: conversation) }
-            // The group's photo goes to them when this add comes back in the queue (`handleCommit`).
             // A chat left has no photo here any more: its file goes now.
             if left {
                 await recordImmediateLeaveCut(conversationServerID: conversation.uuidString)
@@ -250,12 +245,10 @@ extension MessagesEngine {
         }
     }
 
-    /// Names the group. Any member may (owner, 2026-12-09; before, admins only: a phone on a
-    /// build from before that refuses a member's `group_meta` and keeps the name it had). As
-    /// with the photo, nothing changes on this device until the name comes back from the
-    /// server at its `seq`: a name the server refuses (this account was just removed) never
-    /// shows here, and two names given at the same moment end the same on every phone. True
-    /// once it is applied here; false while it is still on its way (it stays in the outbox).
+    /// Any member may name the group. Nothing changes on this device until the name comes back from
+    /// the server at its `seq`: a refused name never shows here, and two names given at the same
+    /// moment end the same on every phone. True once it is applied here; false while it is still on
+    /// its way.
     @discardableResult
     func renameGroup(conversationID: String, name: String) async throws -> Bool {
         try await withSession {

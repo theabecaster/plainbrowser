@@ -13,11 +13,9 @@ import os
 /// Nothing is photographed or kept, and a number is taken only when it passes the check digit in
 /// two looks in a row.
 struct CardScannerView: UIViewControllerRepresentable {
-    /// A device with a camera that can read text (never the simulator).
     @MainActor static var isSupported: Bool { DataScannerViewController.isSupported }
 
     let onRead: (CardScan.Reading) -> Void
-    /// The camera could not start: the screen closes instead of asking for a card it can't see.
     var onFailed: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(onRead: onRead) }
@@ -69,14 +67,13 @@ struct CardScannerView: UIViewControllerRepresentable {
                 if case .text(let text) = item { return text.transcript } else { return nil }
             }.flatMap { $0.split(whereSeparator: \.isNewline).map(String.init) }
             guard let reading = CardScan.read(lines) else { return }
-            // The same number twice: one misread digit rarely passes the check digit, two in a row
-            // almost never.
+            // The same number twice: one misread digit rarely passes the check digit, two in a
+            // row the same way almost never.
             guard reading.number == last?.number else {
                 last = reading
                 return
             }
             didRead = true
-            // Keep an expiry either look found.
             var best = reading
             if best.expiryMonth == nil { (best.expiryMonth, best.expiryYear) = (last?.expiryMonth, last?.expiryYear) }
             onRead(best)
@@ -85,10 +82,8 @@ struct CardScannerView: UIViewControllerRepresentable {
 }
 
 struct CardScannerScreen: View {
-    /// The card read, or nil for Cancel.
     let onDone: (CardScan.Reading?) -> Void
     @State private var interval: OSSignpostIntervalState?
-    /// The camera permission: nil until iOS answered.
     @State private var cameraAllowed: Bool?
     @Environment(\.openURL) private var openURL
 

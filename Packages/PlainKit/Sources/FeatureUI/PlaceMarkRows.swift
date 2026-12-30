@@ -5,24 +5,20 @@ import Observation
 import SwiftUI
 
 /// A Plain Team card's mark on a SwiftUI screen (the UIKit form is `PlaceMark`): the row named
-/// `target` scrolls into view, then pulses once. The shell makes it with the screen and calls
-/// `fire()` once the sheet has settled, so the pulse never plays under a sheet still rising.
+/// `target` scrolls into view, then pulses once. The shell calls `fire()` once the sheet has settled.
 @MainActor
 @Observable
 public final class PlaceMarkRequest {
-    /// The row's mark id: the place's id (`HelpPlace.id`).
     public let target: String
     /// Runs once, as the pulse begins, or with `false` when the screen has no such row.
     @ObservationIgnored public var onMarked: ((Bool) -> Void)?
-    /// Whether the mark is still wanted: still this Open's, and its sheet not on its way out. Asked
-    /// before the scroll and again before the pulse, so a departing screen never pulses or takes
-    /// VoiceOver's focus; false ends the request as missing.
+    /// Whether the mark is still wanted where it would play: still this Open's, and its sheet not
+    /// on its way out. Asked before the scroll and again before the pulse; false ends the request
+    /// as missing, so a departing screen never pulses or takes VoiceOver's focus.
     @ObservationIgnored public var stillWanted: () -> Bool = { true }
     fileprivate(set) var scrollToken = 0
     fileprivate(set) var pulseToken = 0
-    /// The row that pulsed, for the debug probe.
     fileprivate(set) var marked: String?
-    /// How it looked ("tint+scale" or "tint"), for the probe.
     fileprivate(set) var look = ""
     fileprivate(set) var rested = false
     @ObservationIgnored fileprivate var hasReported = false
@@ -46,19 +42,17 @@ public final class PlaceMarkRequest {
     fileprivate var scrollTrigger: Trigger { Trigger(request: ObjectIdentifier(self), token: scrollToken) }
     fileprivate var pulseTrigger: Trigger { Trigger(request: ObjectIdentifier(self), token: pulseToken) }
 
-    /// The screen is up: the row comes into view, then pulses.
     public func fire() {
         guard !hasReported else { return }
         scrollToken += 1
     }
 
     /// The Open this request served has ended another way (a newer Open, the sheet gone, its
-    /// deadline): it scrolls, pulses and reports nothing from now on.
+    /// deadline): nothing scrolls, pulses or reports for it from now on.
     public func cancel() {
         hasReported = true
     }
 
-    /// Ended: marked, missing or cancelled.
     public var isEnded: Bool { hasReported }
 
     fileprivate func report(_ found: Bool) {
@@ -74,12 +68,12 @@ extension EnvironmentValues {
     /// `FixedChoices.helpPlaceMarkScalesBelow` of it does not scale: its card would grow past its
     /// margins.
     @Entry var placeMarkListWidth: CGFloat = 0
-    /// The list's frame on screen: a row is marked only while it lies in it.
     @Entry var placeMarkViewport: CGRect = .zero
 }
 
 extension View {
-    /// Lets a screen take a mark: wrap its scrolling list. Without a request it changes nothing.
+    /// The screen that can take a mark: wrap its scrolling list. Without a request it changes
+    /// nothing.
     func placeMarkScrolling(_ request: PlaceMarkRequest?) -> some View {
         modifier(PlaceMarkScrolling(request: request))
     }
@@ -146,7 +140,6 @@ private struct PlaceMarkScrolling: ViewModifier {
                             .accessibilityElement()
                             .accessibilityIdentifier(PlaceMark.probeIdentifier)
                             .accessibilityLabel(PlaceMark.probeTargetPrefix + marked)
-                            // The place, how its mark looked and whether it came to rest, as `PlaceMark`'s probe.
                             .accessibilityValue(marked + "#" + (request?.rested == true ? "rested:" : "") + (request?.look ?? ""))
                     }
                 }
@@ -165,7 +158,6 @@ private struct PlaceMarkRow: ViewModifier {
     @State private var tint: Double = 0
     @State private var scale: CGFloat = 1
     @State private var frame: CGRect = .zero
-    /// The list has the row on screen (made and not pushed under another screen).
     @State private var appeared = false
     private var width: CGFloat { frame.width }
     /// Bumped by each pulse: an earlier pulse's return leaves a later one's growth alone.
@@ -202,7 +194,6 @@ private struct PlaceMarkRow: ViewModifier {
         }
     }
 
-    /// Shown by the list, and at least half of it inside the list's frame.
     private var isInView: Bool {
         guard appeared, !frame.isEmpty, !viewport.isEmpty else { return false }
         let inside = frame.intersection(viewport)
@@ -210,7 +201,7 @@ private struct PlaceMarkRow: ViewModifier {
     }
 
     private func pulse(_ request: PlaceMarkRequest, looks: Int = 8) {
-        // The sheet may have begun to leave, or a newer Open come, during the scroll.
+        // The sheet began to leave (or a newer Open came) during the scroll: no pulse, no focus.
         guard request.stillWanted() else { return request.report(false) }
         // The last rows get their frame only some frames after the scroll, later on a busy device:
         // look again every 0.1 s for under a second, then report it missing.
@@ -238,8 +229,6 @@ private struct PlaceMarkRow: ViewModifier {
         play(request, scales: scales)
     }
 
-    /// Out to `pulseScale` on `quick`, back on `zoomReturn`; the tint in on `quick`, fading on
-    /// `content`. Reduce Motion: the tint alone.
     private func play(_ request: PlaceMarkRequest, scales: Bool) {
         request.look = scales ? "tint+scale" : "tint"
         pulses += 1

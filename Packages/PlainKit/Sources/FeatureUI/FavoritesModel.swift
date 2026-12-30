@@ -33,14 +33,12 @@ public final class FavoritesModel {
             if edits == editsAtStart { favorites = stored }
             loadFailed = false
         } catch {
-            // The list from an earlier read would be stale under the failure; it replaces it.
             if edits == editsAtStart { favorites = [] }
             loadFailed = true
         }
         isLoaded = true
     }
 
-    /// The name shown for a favorite: its title, or its address when it has none.
     public static func displayTitle(_ favorite: Favorite) -> String {
         if let title = favorite.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             return title
@@ -48,7 +46,6 @@ public final class FavoritesModel {
         return HistoryModel.displayAddress(favorite.url)
     }
 
-    /// Moves rows the way `List`'s `onMove` reports it.
     public func move(fromOffsets source: IndexSet, toOffset destination: Int) {
         let before = favorites.map(\.id)
         // `onMove`: the rows at `source`, in order, land before the row that was at `destination`.
@@ -82,7 +79,6 @@ public final class FavoritesModel {
         }
     }
 
-    /// Renames a favorite. An empty name is ignored.
     public func rename(_ favorite: Favorite, to title: String) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let id = favorite.id,
@@ -119,7 +115,6 @@ public final class FavoritesModel {
         if edits == mark { favorites = stored } else { reconcile() }
     }
 
-    /// Returns when every change so far is saved.
     func waitForSaves() async {
         await writes.drain()
     }

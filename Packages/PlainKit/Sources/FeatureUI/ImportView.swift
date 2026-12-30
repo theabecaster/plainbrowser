@@ -3,23 +3,20 @@ import BrowserImport
 import DesignSystem
 import SwiftUI
 
-/// Import from Another Browser: pushed from Settings, or a sheet of its own. One screen for the
-/// whole flow (choose, summary, Import, result), changed in place so nothing moves under the
-/// thumb (docs/ui-reference.md, "State rules").
+/// Import from Another Browser: pushed from Settings, or a sheet of its own. One screen for the whole
+/// flow, changed in place so nothing moves under the thumb.
 public struct ImportView: View {
     @Bindable private var model: ImportModel
-    /// A sheet of its own (Done in the header) rather than a screen pushed in Settings (Back).
     private let onDone: (() -> Void)?
     private let isSheet: Bool
-    /// The phase and failure on screen. Within a step they follow the model at once; a change of
-    /// step waits until the old step's rows have faded out.
+    /// The phase and failure on screen. Within one step they follow the model at once; a change of
+    /// step (choosing, the summary, the result) waits until the old step's rows have faded out.
     @State private var shownPhase: ImportModel.Phase
     @State private var shownFailure: String?
     @State private var rowsOpacity = 1.0
-    /// A step change is under way: later changes wait, and its swap shows the latest.
+    /// A step change is under way: later changes wait for it, and its swap shows the latest.
     @State private var swapping = false
 
-    /// - Parameter onDone: given when the screen is a sheet of its own.
     public init(model: ImportModel, isSheet: Bool = false, onDone: (() -> Void)? = nil) {
         self.model = model
         self.isSheet = isSheet
@@ -39,13 +36,10 @@ public struct ImportView: View {
 
     static let title = String(localized: "Import")
 
-    /// The in-place changes (the progress bar in Import's row, a failure line); a crossfade under
-    /// Reduce Motion.
     private var change: Animation {
         Motion.prefersCrossfade ? .easeInOut(duration: Motion.crossfadeDuration) : Motion.reflow
     }
 
-    /// Which step a phase belongs to: a change between steps swaps the rows in sequence.
     private static func step(_ phase: ImportModel.Phase) -> Int {
         switch phase {
         case .idle, .reading: 0
@@ -76,7 +70,6 @@ public struct ImportView: View {
             var swap = Transaction()
             swap.disablesAnimations = true
             withTransaction(swap) {
-                // The latest the model has, not the one that started the fade.
                 shownPhase = model.phase
                 shownFailure = model.failure
             }
@@ -216,8 +209,7 @@ public struct ImportView: View {
         }
     }
 
-    /// Import's row while it runs: its progress (after a moment, so a quick import shows no bar)
-    /// and Cancel, in the button's place and height.
+    /// Import's row while it runs. The bar shows only after a moment, so a quick import shows none.
     private var importing: some View {
         HStack(spacing: Spacing.m) {
             if model.showsProgress {

@@ -4,13 +4,12 @@ import DesignSystem
 import PerfSignposts
 import SwiftUI
 
-/// Report a summary: exactly what Plain gets, one reason, Send (docs/privacy.md, "Reporting a
-/// summary"). Nothing leaves the phone before Send. Once the server has it the sheet closes and
-/// the summary's row says Reported.
+/// Report a summary (docs/privacy.md, "Reporting a summary"). It shows exactly what Plain gets, and
+/// nothing leaves the phone before Send.
 struct SummaryReportView: View {
     let report: AIReport
     let model: SummaryScreenModel
-    /// The report's id, made when the sheet opens, so a second Send after a lost answer is the same
+    /// The report's id, made when the sheet opens: a second Send after a lost answer is the same
     /// report, which the server stores once.
     @State private var id = UUID()
     @State private var reason: AIReportReason?
@@ -55,7 +54,6 @@ struct SummaryReportView: View {
                         .accessibilityIdentifier("summaryReport.reason.\(item.rawValue)")
                     }
                 } header: {
-                    // Send stays dimmed until a reason is picked.
                     Text(String(localized: "Why are you reporting this?"))
                 } footer: {
                     Text(failed ? String(localized: "Couldn't send the report.") : String(localized: "Plain reads every report within 24 hours."))
@@ -88,7 +86,6 @@ struct SummaryReportView: View {
         .accessibilityIdentifier("summaryReportSheet")
     }
 
-    /// The fields as the server receives them.
     @ViewBuilder private var sent: some View {
         switch report.subject {
         case .page(let url):

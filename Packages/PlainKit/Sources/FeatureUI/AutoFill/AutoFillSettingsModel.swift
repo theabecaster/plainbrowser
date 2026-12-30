@@ -6,18 +6,13 @@ import Observation
 import PerfSignposts
 import Storage
 
-/// Settings > AutoFill: the saved addresses and cards (docs/decisions.md, "AutoFill"). The store
-/// reads and writes off the main thread; the model keeps what the list shows.
 @MainActor @Observable
 public final class AutoFillSettingsModel {
     public private(set) var addresses: [AutoFillAddress] = []
     public private(set) var cards: [PaymentCardSummary] = []
-    /// The device has a passcode, so cards can be kept.
     public private(set) var canKeepCards = true
     public private(set) var isLoaded = false
-    /// One line under the list when a save or a delete failed.
     public var errorMessage: String?
-    /// A name to start the first address with: the user's Passport name.
     public var suggestedName: String?
     private let store: any AutoFillStoring
     /// Runs after every change, so the suggestion bar and the save offers see it.
@@ -27,7 +22,6 @@ public final class AutoFillSettingsModel {
         self.store = store
     }
 
-    /// The Settings row's value.
     public var summary: String {
         isLoaded ? AutoFillRules.settingsValue(addresses: addresses.count, cards: cards.count) : ""
     }
@@ -51,8 +45,8 @@ public final class AutoFillSettingsModel {
     }
 
     static let loadFailedLine = String(localized: "Couldn't load.")
-    /// A save is running: a second one (Return, then Save) is refused, so one card is never saved
-    /// twice.
+    /// A save is running: a second tap (Save, or Return then Save) waits for it, so one card is
+    /// never saved twice.
     public private(set) var isSaving = false
 
     public var canAddAddress: Bool { addresses.count < FixedChoices.autoFillAddressLimit }
@@ -73,7 +67,6 @@ public final class AutoFillSettingsModel {
         await saving { await self.change("card") { try await self.store.save(card) } }
     }
 
-    /// Runs one save at a time; one asked for while another runs is refused (false).
     private func saving(_ work: () async -> Bool) async -> Bool {
         guard !isSaving else { return false }
         isSaving = true
@@ -86,8 +79,8 @@ public final class AutoFillSettingsModel {
         await change("card deleted") { try await self.store.deleteCard(id) }
     }
 
-    /// The card itself, after the Keychain asked for Face ID, Touch ID or the passcode. Nil when the
-    /// user said no or the ask failed (then `errorMessage` says so).
+    /// The card itself, after the Keychain asked for Face ID, Touch ID or the passcode. Nil when
+    /// the user said no; `errorMessage` says so when the ask failed.
     public func open(_ summary: PaymentCardSummary) async -> PaymentCard? {
         do {
             let card = try await store.card(summary.id, reason: AutoFillRules.showReason(summary))

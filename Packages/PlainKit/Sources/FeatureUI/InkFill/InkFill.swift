@@ -9,8 +9,8 @@ import simd
 /// A change's `share` says where it is: 0 regular, 1 private, the way between them the surface's
 /// height. The way is a little longer than the window at both ends, so the surface leaves it moving.
 nonisolated enum InkFill {
-    /// The band round the surface that the GPU draws, in points from its top: the shade on the page and
-    /// the crests, then ink of one color to its foot. Everything else is plain layers.
+    /// The band round the surface that the GPU draws, in points from its top: what the ink casts on the
+    /// page and the crests, then ink that is one color to the band's foot. Everything else is plain layers.
     enum Band {
         /// From the band's top to the surface at rest.
         static let above: CGFloat = 60
@@ -19,12 +19,11 @@ nonisolated enum InkFill {
         static let seam: CGFloat = 96
     }
 
-    /// The ways of one window: where the surface is for a share.
     struct Path: Equatable, Sendable {
         var height: CGFloat
 
-        /// Below the surface the ink is whole for a while, then clears over this much to what is black
-        /// itself: the bars, the search sheet, the start screen. A page waits (`InkFillView.ground`).
+        /// Below the surface the ink is whole for a while, then clears over this much to what is black itself:
+        /// the bars, the search sheet, the start screen. A page waits (`InkFillView.ground`).
         var clearing: CGFloat { height * 0.32 }
         /// The surface at share 1: well over the top, the last of the ink fading as it gets there (`body`).
         private var top: CGFloat { -(Band.height - Band.above) - clearing * 0.35 }
@@ -41,8 +40,8 @@ nonisolated enum InkFill {
         var drains: CGFloat { share(at: -8) }
         /// The band is out over the window's top: below it there is only ink.
         var fills: CGFloat { share(at: -(Band.height - Band.above)) }
-        /// How much of the ink under the surface is there: whole until the surface is out over the top,
-        /// then it dries to the paper under it.
+        /// How much of the ink under the surface is there: whole until the surface is out over the top, then
+        /// it dries to the paper under it.
         func body(_ share: CGFloat) -> CGFloat {
             let out = self.share(at: -Band.above)
             let left = min(max((1 - share) / (1 - out), 0), 1)
@@ -70,7 +69,6 @@ nonisolated enum InkFill {
         var rocked: Double?
 
         var to: Double { toPrivate ? 1 : 0 }
-        /// The whole change, or the shorter time of a shorter way.
         var duration: TimeInterval {
             let whole = toPrivate ? FixedChoices.inkPour : FixedChoices.inkDrain
             return whole * max(0.5, min(1, abs(to - from) / 0.8)).squareRoot() / pace
@@ -114,7 +112,6 @@ nonisolated enum InkFill {
 
     // MARK: Surface
 
-    /// Black lacquer, lit only at its surface.
     struct Look: Equatable, Sendable {
         var wave = FixedChoices.inkWave
         var second = FixedChoices.inkSecondWave
@@ -129,16 +126,16 @@ nonisolated enum InkFill {
     static func lean(in width: CGFloat) -> Double { within(FixedChoices.inkLean, 22 + (Double(width) - 402) / 60) }
     private static func within(_ range: ClosedRange<Double>, _ value: Double) -> Double { min(max(value, range.lowerBound), range.upperBound) }
 
-    /// How high the waves are with the surface at `level`: nearly flat at the foot of the window,
-    /// highest about the middle, calm again toward the top.
+    /// How high the waves are with the surface at `level`: nearly flat at the foot of the window, highest
+    /// about the middle, calm again toward the top.
     static func swell(at level: CGFloat, of height: CGFloat) -> Double {
         let up = Double(min(max(1 - level / height, 0), 1))
         func smooth(_ t: Double) -> Double { t * t * (3 - 2 * t) }
         return up < 0.5 ? 0.12 + 0.88 * smooth(up * 2) : 0.35 + 0.65 * smooth((1 - up) * 2)
     }
 
-    /// How much of the light and the shade is there with the surface at `level`: they come with the
-    /// pour and go as it settles, so nothing of them is left to vanish at the end.
+    /// How much of the light and the shade is there with the surface at `level`: they come with the pour and go
+    /// as it settles, so nothing of them is left to vanish at the end.
     static func lit(at level: CGFloat, of height: CGFloat) -> Double {
         let up = Double(min(max(1 - level / height, 0), 1))
         return min(1, 0.3 + up * 2.8, 0.25 + (1 - up) * 2.5)
@@ -153,7 +150,7 @@ nonisolated enum InkFill {
         let swell = swell(at: level, of: size.height), lit = Float(lit(at: level, of: size.height))
         let lean = move.rock(at: time) * lean(in: size.width) * (mirrored ? -1 : 1)
         let length = length(in: size.width)
-        // They travel with the surface, so they slow as it settles and go back as it does.
+        // They travel with the surface's own way, so they slow as it settles and go back as it does.
         return InkFillUniforms(
             view: SIMD4(Float(size.width), Float(Band.above), Float(scale), Float(Band.height)),
             wave: SIMD4(Float(look.wave * swell), Float(2 * .pi / length), Float(2 * .pi * (FixedChoices.inkTravel.main * share + 0.1)), Float(lean)),
@@ -164,13 +161,11 @@ nonisolated enum InkFill {
         )
     }
 
-    /// The surface's height over its resting place at `x`, as the shader works it out (for tests).
     static func height(at x: CGFloat, _ u: InkFillUniforms) -> CGFloat {
         let half = u.view.x / 2, x = Float(x)
         return CGFloat(u.wave.x * sin(u.wave.y * x - u.wave.z) + u.second.x * sin(u.second.y * x + u.second.z) + u.wave.w * (x - half) / half)
     }
 
-    /// sRGB, 0 to 1.
     struct Colors: Equatable, Sendable {
         var ink: SIMD3<Float>
         var light: SIMD3<Float>

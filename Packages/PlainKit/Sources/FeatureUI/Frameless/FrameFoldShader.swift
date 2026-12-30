@@ -34,8 +34,6 @@ nonisolated enum FrameFoldMesh {
 /// The paper frame: four sides mitred at the corners, each turning about the window's own edge, on
 /// one grid (instances 0 to 3 the sheets, 4 to 7 their cut edges), and each side's shadow on the
 /// page (drawn first). The page is never read: the shadow is black over it and the rest is clear.
-/// Flat paper under the light (`PaperLight.source`) is exactly its own color; the grain is laid on
-/// the sheet, so it turns with it.
 nonisolated let frameFoldShaderSource = """
 #include <metal_stdlib>
 using namespace metal;

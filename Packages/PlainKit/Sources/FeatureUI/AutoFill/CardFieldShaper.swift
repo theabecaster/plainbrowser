@@ -11,7 +11,6 @@ enum CardFieldShaper {
     enum Kind { case number, expiry }
 
     struct Edit: Equatable {
-        /// The shaped text.
         var text: String
         /// The caret, in UTF-16 units from the start.
         var caret: Int
@@ -38,8 +37,8 @@ enum CardFieldShaper {
         }
     }
 
-    /// Any text shaped whole, for a value that skips the delegate (the scanner, a saved card,
-    /// AutoFill).
+    /// Any text shaped whole (a value set from outside: the scanner, a saved card, AutoFill that
+    /// skips the delegate).
     static func shaped(text: String, as kind: Kind) -> String {
         var digits = text.filter(\.isNumber)
         if kind == .expiry, isWholeDate(text, digits: digits), let date = CardNumber.expiry(from: text) {
@@ -49,9 +48,10 @@ enum CardFieldShaper {
     }
 
     /// `text` after `replacement` takes `range` (UTF-16, as UIKit gives it), or nil when the edit
-    /// changes nothing. `selection` is the field's selection before the edit: when only a space or the
-    /// slash is deleted, it tells Delete (the digit before goes) from forward delete (the digit after
-    /// goes) and from a selected separator (nothing goes).
+    /// changes nothing (a letter, a digit past the most the field keeps). `selection` is the
+    /// field's selection before the edit: with it, deleting only a space or the slash tells
+    /// Delete (the digit before goes) from forward delete (the digit after goes) and from a
+    /// selected separator (nothing goes).
     static func edit(_ text: String, replacing range: NSRange, with replacement: String, as kind: Kind,
                      selection: NSRange? = nil) -> Edit? {
         let whole = text as NSString
@@ -63,7 +63,6 @@ enum CardFieldShaper {
 
         var inserted = replacement.filter(\.isNumber)
         if replacement.isEmpty, removed.isEmpty, end > start {
-            // Only a space or the slash deleted: see `selection` above.
             if let selection, selection.length == 0, selection.location == start {
                 guard !after.isEmpty else { return nil }
                 after.removeFirst()
@@ -74,7 +73,6 @@ enum CardFieldShaper {
                 before.removeLast()
             }
         } else if !replacement.isEmpty, inserted.isEmpty {
-            // Only letters and punctuation.
             return nil
         }
         if kind == .expiry {
@@ -91,7 +89,6 @@ enum CardFieldShaper {
         let all = before + inserted + after
         let digits = String(all.prefix(maxDigits(all, as: kind)))
         let shaped = shaped(digits, as: kind)
-        // The key went in past the end of a full field.
         if removed.isEmpty, !inserted.isEmpty, before.count >= digits.count { return nil }
         return Edit(text: shaped, caret: caret(in: shaped, after: min(before.count + inserted.count, digits.count)))
     }
@@ -102,8 +99,8 @@ enum CardFieldShaper {
         text.contains(where: { !$0.isNumber && !$0.isWhitespace }) || digits.count == 6
     }
 
-    /// The caret just after the `count`th digit of `shaped`; after all of them, the end (past a slash
-    /// that follows the month).
+    /// The caret just after the `count`th digit of `shaped`; after all of them, the end (past a
+    /// slash that follows the month).
     static func caret(in shaped: String, after count: Int) -> Int {
         let digitCount = shaped.reduce(0) { $0 + ($1.isNumber ? 1 : 0) }
         if count >= digitCount { return (shaped as NSString).length }

@@ -5,13 +5,10 @@ import Observation
 import PerfSignposts
 import Storage
 
-/// One open tab in the Search Tabs results.
 public nonisolated struct TabSearchRow: Hashable, Sendable, Identifiable {
     public var id: TabID
     public var url: URL
-    /// The page title, else the address.
     public var title: String
-    /// The address without scheme or `www.`.
     public var address: String
 
     init(_ candidate: OpenTabSearch.Candidate) {
@@ -23,9 +20,8 @@ public nonisolated struct TabSearchRow: Hashable, Sendable, Identifiable {
     }
 }
 
-/// State for the Search Tabs sheet (docs/decisions.md, "Find an open tab"): the shown list's
-/// matching open tabs, live on every keystroke from memory, then the listed profile's matching
-/// archived tabs, read after a short pause. The shell opens and restores (`onOpen`, `onRestore`).
+/// State for the Search Tabs sheet (docs/decisions.md, "Find an open tab"): open tabs match live from
+/// memory; the archive is read after a short pause. The shell opens and restores.
 @MainActor
 @Observable
 public final class TabSearchModel {
@@ -39,7 +35,6 @@ public final class TabSearchModel {
         }
     }
     public private(set) var open: [TabSearchRow] = []
-    /// More open tabs matched than `FixedChoices.tabSearchOpenLimit`: the section says to type more.
     public private(set) var hasMoreOpen = false
     public private(set) var archived: [ArchiveRow] = []
     /// The archive's answer for the current text is in (or there is no archive to read).
@@ -47,9 +42,7 @@ public final class TabSearchModel {
     /// The last archive read failed: the sheet says so with Try Again, never as no results.
     public private(set) var archiveFailed = false
 
-    /// Nothing typed yet: the sheet shows its one sentence.
     public var isIdle: Bool { OpenTabSearch.Query(query).isEmpty }
-    /// Typed, every answer in, and nothing matched.
     public var hasNoResults: Bool { !isIdle && isArchiveLoaded && !archiveFailed && open.isEmpty && archived.isEmpty }
 
     private let openTabs: () -> [OpenTabSearch.Candidate]
@@ -63,8 +56,8 @@ public final class TabSearchModel {
     private var generation = 0
 
     /// - Parameters:
-    ///   - openTabs: the shown list's tabs with a page, read again on every keystroke, as tabs can
-    ///     change under the sheet.
+    ///   - openTabs: the shown list's tabs with a page, read again on every keystroke (tabs can
+    ///     change under the sheet: a page loads, another window closes one).
     ///   - archive: the listed profile's archive; nil for the private list.
     public init(
         isPrivate: Bool,
@@ -82,15 +75,12 @@ public final class TabSearchModel {
         foldStale()
     }
 
-    /// The tabs changed while the sheet is up: closed tabs leave the results at once; changed or new
-    /// ones are folded off the main thread first.
     public func tabsChanged() {
         searchOpenTabs()
         foldStale()
     }
 
-    /// The archive changed outside this sheet (another window): reads the archived results again; the
-    /// rows shown stay until the new ones land.
+    /// The archive changed outside this sheet. The rows shown stay until the new ones land.
     public func archiveChanged() {
         guard archive != nil, !isIdle else { return }
         archiveTask?.cancel()
@@ -99,13 +89,12 @@ public final class TabSearchModel {
         archiveTask = Task { [weak self] in await self?.readArchive() }
     }
 
-    /// Waits for the fold under way, if any, for tests.
     func foldSettled() async {
         while let task = foldTask { await task.value; if foldTask == task { break } }
     }
 
-    /// Folds the words of tabs that have none or out-of-date ones, off the main thread, then searches
-    /// again. One fold at a time; a change during it is folded right after.
+    /// Folds the words of the tabs that have none or out-of-date ones, off the main thread, then
+    /// searches again. One fold at a time; a change during it is folded right after.
     private func foldStale(_ known: [OpenTabSearch.Candidate]? = nil) {
         guard foldTask == nil else {
             foldsAgain = true
@@ -137,12 +126,10 @@ public final class TabSearchModel {
         onRestore(row.tab)
     }
 
-    /// Waits for the archive read under way, if any, for tests.
     func archiveSettled() async {
         await archiveTask?.value
     }
 
-    /// Try Again after a failed archive read.
     public func retry() async {
         await readArchive()
     }
@@ -209,8 +196,7 @@ public final class TabSearchModel {
 #if os(iOS)
 import SwiftUI
 
-/// The Search Tabs sheet over the switcher: the field with the keyboard up, then the shown list's
-/// matching open tabs, then the archived ones. A tap opens or restores; closing stays on the cards.
+/// The Search Tabs sheet over the switcher. A tap opens or restores; closing stays on the cards.
 public struct TabSearchView: View {
     @Bindable private var model: TabSearchModel
     private let onDone: (() -> Void)?
@@ -303,7 +289,6 @@ public struct TabSearchView: View {
         Button("Copy Link", systemImage: "link") { copyLink(url) }
     }
 
-    /// When it moved to the archive, short: a time today, else the day.
     private func archivedTime(_ row: ArchiveRow) -> String {
         let date = row.tab.archivedAt
         return Calendar.autoupdatingCurrent.isDateInToday(date)

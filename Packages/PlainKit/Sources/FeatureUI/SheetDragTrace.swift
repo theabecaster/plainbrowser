@@ -24,23 +24,20 @@ enum SheetDragTrace {
     static let argument = "-PlainSheetTrace"
     static let isOn = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains(argument)
     static let identifier = "plainSheetTrace"
-    /// "recording" while a run is under way, "idle" between runs; a test waits for idle before it
-    /// reads the last run.
+    /// "recording" while a run is under way, "idle" between runs: a test waits for idle before
+    /// it reads the last run and drags.
     static let stateIdentifier = "plainSheetTraceState"
 
-    /// A body of the traced screen ran (counted by name).
     static func body(_ name: String) {
         guard isOn else { return }
         bodies[name, default: 0] += 1
     }
 
-    /// The sheet's container laid out.
     static func layout() {
         guard isOn else { return }
         layouts += 1
     }
 
-    /// Starts recording `sheet` (its presented view's place) and `content` (its height).
     static func attach(sheet: UIViewController, content: UIView) {
         guard isOn, link == nil else { return }
         reset()
@@ -97,7 +94,6 @@ enum SheetDragTrace {
         reset()
     }
 
-    /// Nothing of an earlier sheet's recording carries into the next.
     private static func reset() {
         element?.removeFromSuperview()
         element = nil
@@ -140,7 +136,6 @@ enum SheetDragTrace {
     private static var keyboardObserver: NSObjectProtocol?
     /// How many frames the run had when the keyboard began to move: the run ends there.
     private static var keyboardMovedAt: Int?
-    /// Whether the sheet stood still when the keyboard began to move.
     private static var keyboardMovedStill = false
     private static var busySince: CFTimeInterval = 0
     private static var busy: CFTimeInterval = 0
@@ -167,8 +162,8 @@ enum SheetDragTrace {
     }
 
     private static func tick(_ link: CADisplayLink) {
-        // The main thread's open awake span counts toward this frame, so work that runs across frames
-        // lands in the frames it ran in.
+        // The main thread's open awake span counts toward this frame, so work that runs across
+        // frames lands in the frames it ran in.
         if busySince > 0 {
             let now = CACurrentMediaTime()
             busy += now - busySince
@@ -190,7 +185,6 @@ enum SheetDragTrace {
         busy = 0
         bodies = [:]
         layouts = 0
-        // At rest while no drag runs.
         guard let rest = restY else {
             restY = y
             restScrollY = scrollY
@@ -243,15 +237,17 @@ enum SheetDragTrace {
     }
 
     private static func finish(in view: UIView, from rest: (sheetY: CGFloat, scrollY: CGFloat, height: CGFloat)) {
-        // `run`: the frames that moved. `all`: those and the still quarter second after them, whose
-        // work (a relayout as the finger lifts) counts too. Both end where the keyboard began to move.
+        // `run`: the frames that moved (its length and late frames). `all`: those and the still
+        // quarter second after them, whose work (a relayout as the finger lifts) counts too. Both
+        // end where the keyboard began to move.
         let cut = min(keyboardMovedAt ?? frames.count, frames.count)
         let all = Array(frames.prefix(cut))
         let run = all.prefix(max(0, min(cut, frames.count - stillFrames)))
-        // 0: the keyboard stood still; 1: it moved once the sheet had stopped; 2: while the sheet
-        // still moved, or the sheet moved after it. A sheet that had come back to where the drag took
-        // it from was done: a move after that is the keyboard's own (UIKit sets an iPad's form sheet
-        // lower once the keyboard goes). One that never left (only the page's scroll moved) was not.
+        // 0: the keyboard stood still; 1: it moved once the sheet had stopped; 2: while the
+        // sheet still moved, or the sheet moved after it (its scroll may follow the keyboard).
+        // A sheet that the drag moved and that had come back to where it was taken from was done:
+        // a move after that is the keyboard's own (UIKit sets a form sheet lower once the keyboard
+        // goes, on an iPad). One that never left (the page's scroll alone moved) was not.
         let sheetMovedAfter = cut < frames.count && frames[cut...].contains { abs($0.sheetY - frames[cut - 1].sheetY) > 0.5 }
         let sheetLeft = all.contains { abs($0.sheetY - rest.sheetY) > 0.5 }
         let backAtRest = sheetLeft && abs(frames[cut - 1].sheetY - rest.sheetY) <= 0.5
@@ -260,8 +256,8 @@ enum SheetDragTrace {
         stillFrames = 0
         stillSince = nil
         keyboardMovedAt = nil
-        // A single moving frame is published too: the test tells an undersampled drag (a starved Mac)
-        // from no drag at all.
+        // Every run is published, a single moving frame too: the test tells an undersampled
+        // drag (a starved Mac) from no drag at all.
         guard !run.isEmpty else { return }
         runs += 1
         var heightChanges = 0

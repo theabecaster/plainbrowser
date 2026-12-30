@@ -20,7 +20,6 @@ public enum PreviewData {
         FavoritesModel(store: SampleFavorites())
     }
 
-    /// A reading list with unread and read pages, some with a saved copy.
     public static func readingListModel() -> ReadingListModel {
         let database = try! AppDatabase.inMemory()
         let model = ReadingListModel(store: database)
@@ -44,7 +43,6 @@ public enum PreviewData {
         return model
     }
 
-    /// Downloads in every state: running with a known size, starting, finished, cancelled, failed.
     public static func downloads() -> SampleDownloads {
         let folder = FileManager.default.temporaryDirectory.appending(path: "PreviewDownloads")
         return SampleDownloads(directory: folder, downloads: [
@@ -124,7 +122,6 @@ public enum PreviewData {
         func clearHistoryAndData() async throws {}
     }
 
-    /// History in memory, filtered by plain substring match.
     actor SampleHistory: HistoryStoring {
         private var visits: [HistoryVisit]
 
@@ -163,7 +160,6 @@ public enum PreviewData {
         }
     }
 
-    /// Favorites in an in-memory database.
     final class SampleFavorites: FavoritesStoring {
         private let database: AppDatabase
 

@@ -20,7 +20,6 @@ public final class SwipeBack: NSObject, UIGestureRecognizerDelegate {
         self.navigation = navigation
     }
 
-    /// Gives `navigation`'s pop gestures their swipe back again. Repeat calls are free.
     public static func keep(_ navigation: UINavigationController) {
         let keeper: SwipeBack
         if let existing = objc_getAssociatedObject(navigation, &key) as? SwipeBack {
@@ -38,12 +37,11 @@ public final class SwipeBack: NSObject, UIGestureRecognizerDelegate {
         keeper.placeContentPop()
     }
 
-    /// Moves the full-width pop where it belongs after a screen came or went, or the width changed.
     static func place(_ navigation: UINavigationController) {
         (objc_getAssociatedObject(navigation, &key) as? SwipeBack)?.placeContentPop()
     }
 
-    /// The sheet may outlive the stack, so its pop leaves the sheet's container too.
+    /// The stack is gone and the sheet may stay: its pop leaves the sheet's container too.
     isolated deinit {
         if let contentPop, navigation == nil { contentPop.view?.removeGestureRecognizer(contentPop) }
     }
@@ -62,7 +60,6 @@ public final class SwipeBack: NSObject, UIGestureRecognizerDelegate {
         placeContentPop(sheet: isSheetsChild ? presented.presentationController?.containerView : nil)
     }
 
-    /// `sheet` is the container of the sheet the stack is a child in; nil when there is none.
     func placeContentPop(sheet: UIView?) {
         guard let navigation, let pop = navigation.interactiveContentPopGestureRecognizer else { return }
         // The window's width, not the stack's: a form sheet stays compact inside a wide window.
@@ -71,13 +68,12 @@ public final class SwipeBack: NSObject, UIGestureRecognizerDelegate {
         if pop.view !== place { place.addGestureRecognizer(pop) }
     }
 
-    /// Whether a touch at `point` is on the sheet's card, or in the strip between it and the
-    /// screen's edge.
+    /// Whether a touch at `point` is on the sheet's card, or beside it within the strip a sheet
+    /// leaves at the screen's edge.
     nonisolated static func takesTouch(at point: CGPoint, card: CGRect) -> Bool {
         card.insetBy(dx: -FixedChoices.sheetEdgeSwipeReach, dy: 0).contains(point)
     }
 
-    /// The rule both pops follow: a screen to go back to, and none arriving or leaving.
     public static func mayPop(_ navigation: UINavigationController) -> Bool {
         navigation.viewControllers.count > 1 && navigation.transitionCoordinator == nil
     }
@@ -109,16 +105,15 @@ public final class SwipeBack: NSObject, UIGestureRecognizerDelegate {
 }
 
 /// A screen with its own swipe toward the trailing edge on some of its content (a conversation's
-/// reply): the full-width swipe back leaves those touches to it (`SwipeBack`).
+/// reply on a message): the full-width swipe back leaves those touches to it (`SwipeBack`).
 @MainActor
 protocol SwipeBackContent: AnyObject {
     /// Whether the swipe that starts with `touch` is the screen's, not Back's. Asked as the finger
-    /// comes down, so it must be cheap.
+    /// comes down, so it must be cheap (frames only).
     func keepsContentSwipe(for touch: UITouch) -> Bool
 }
 
 extension View {
-    /// The swipe back for the stack this screen is in, while its bar is hidden (`SwipeBack`).
     func keepsSwipeBack() -> some View {
         background { SwipeBackProbe().frame(width: 0, height: 0).accessibilityHidden(true) }
     }
@@ -140,8 +135,8 @@ struct SwipeBackProbe: UIViewRepresentable {
             keep()
         }
 
-        /// Folding or unfolding moves the card to the screen's edge or away from it. Only the window's
-        /// width tells: the sheet's own can stay compact.
+        /// Folding or unfolding moves the card to the screen's edge or away from it. Only the
+        /// window's width tells: the sheet's own can stay compact.
         private func watchWidth() {
             guard window !== watched else { return }
             if let widthChange { watched?.unregisterForTraitChanges(widthChange) }

@@ -20,7 +20,7 @@ final class WriteQueue {
     }
 
     /// Runs `operation` after every earlier one finishes and returns its result. Reads go through
-    /// here too, so a read never misses a change the user already made.
+    /// here too, so a read never sees the store from before a change the user already made.
     func perform<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
         let previous = last
         let task = Task<T, any Error> {
@@ -31,7 +31,6 @@ final class WriteQueue {
         return try await task.value
     }
 
-    /// Returns when every write started so far has finished.
     func drain() async {
         await last?.value
     }

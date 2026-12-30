@@ -49,11 +49,9 @@ public nonisolated struct ArchiveRow: Hashable, Sendable, Identifiable {
 public nonisolated enum ArchivePeriod: Int, Hashable, Sendable, CaseIterable {
     /// Since midnight (or later than now, if the clock moved back).
     case today
-    /// The calendar day before.
     case yesterday
     /// The five days before yesterday: with Today and Yesterday, the last seven calendar days.
     case thisWeek
-    /// Before that, up to the archive's 30 days.
     case earlier
 
     public var title: String {
@@ -65,7 +63,6 @@ public nonisolated enum ArchivePeriod: Int, Hashable, Sendable, CaseIterable {
         }
     }
 
-    /// The period of a tab archived at `date`, seen at `now`.
     static func of(_ date: Date, now: Date, calendar: Calendar) -> ArchivePeriod {
         let today = calendar.startOfDay(for: now)
         if date >= today { return .today }
@@ -75,7 +72,6 @@ public nonisolated enum ArchivePeriod: Int, Hashable, Sendable, CaseIterable {
     }
 }
 
-/// One section of the Archive screen: the tabs archived in one period, newest first.
 public nonisolated struct ArchiveSection: Hashable, Sendable, Identifiable {
     public var id: ArchivePeriod { period }
     public var period: ArchivePeriod
@@ -83,18 +79,15 @@ public nonisolated struct ArchiveSection: Hashable, Sendable, Identifiable {
     public var title: String { period.title }
 }
 
-/// State for the Archive screen: archived tabs in sections by period, searched by title and
-/// address. The shell restores and deletes (`onRestore`, `onDelete`); the row leaves the list at once.
+/// State for the Archive screen. The shell restores and deletes (`onRestore`, `onDelete`); the row
+/// leaves the list at once.
 @Observable
 public final class ArchiveModel {
     public private(set) var sections: [ArchiveSection] = []
-    /// Every row, in order, for tests.
     public var rows: [ArchiveRow] { sections.flatMap(\.rows) }
-    /// Nothing to show: no section is ever left empty.
     public var isEmpty: Bool { sections.isEmpty }
     /// False until the first load finishes, so the screen doesn't flash its empty state.
     public private(set) var isLoaded = false
-    /// The search text. Changing it searches after a short pause.
     public var query = "" {
         didSet {
             guard query != oldValue else { return }
@@ -129,7 +122,6 @@ public final class ArchiveModel {
         self.calendar = calendar
     }
 
-    /// Loads the list. Call from the view's `.task`.
     public func load() async {
         loadTask?.cancel()
         await reload()
@@ -142,20 +134,17 @@ public final class ArchiveModel {
         loadTask = Task { [weak self] in await self?.reload() }
     }
 
-    /// One tap: the tab comes back and opens.
     public func restore(_ row: ArchiveRow) {
         Signposts.signposter.emitEvent(Signposts.tabUnarchive)
         remove(row.id)
         onRestore(row.tab)
     }
 
-    /// Swipe to delete: gone for good, no confirmation (docs/ui-reference.md, swipe actions).
     public func delete(_ row: ArchiveRow) {
         remove(row.id)
         onDelete([row.id])
     }
 
-    /// Takes a row off the screen for good; a section left empty goes with it.
     private func remove(_ id: TabID) {
         deleted.insert(id)
         sections = Self.removing([id], from: sections)
@@ -188,8 +177,8 @@ public final class ArchiveModel {
         let current = generation
         let state = Signposts.signposter.beginInterval(Signposts.archiveLoad)
         defer { Signposts.signposter.endInterval(Signposts.archiveLoad, state) }
-        // With no query, the whole archive (at most `archivedTabLimit`), so every section is
-        // complete; a search shows its best matches.
+        // The whole archive with no query (it holds at most `archivedTabLimit`), so every section
+        // is complete; a search shows its best matches.
         let isSearch = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let limit = isSearch ? FixedChoices.archiveSearchLimit : FixedChoices.archivedTabLimit
         do {
@@ -202,14 +191,12 @@ public final class ArchiveModel {
             loadFailed = false
         } catch {
             guard current == generation, !(error is CancellationError) else { return }
-            // Rows from an earlier read would be stale under the failure; it replaces them.
             sections = []
             loadFailed = true
         }
         isLoaded = true
     }
 
-    /// Rows for `tabs` (newest first) in their periods, off the main thread.
     @concurrent
     nonisolated static func group(_ tabs: [ArchivedTab], now: Date, calendar: Calendar) async -> [ArchiveSection] {
         var sections: [ArchiveSection] = []

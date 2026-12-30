@@ -4,16 +4,14 @@ import Foundation
 import SwiftUI
 import simd
 
-/// The paper frame's shape for every point of the way, 0 (the bars) to 1 (frameless). It depends on
-/// the progress alone, so a spring, a finger and a way back draw the same.
+/// The paper frame's shape for every point of the way, 0 (the bars) to 1 (frameless): plain numbers,
+/// the same for a spring, a finger and a way back, so what is drawn depends on the progress alone.
 nonisolated enum FrameFold {
     /// The frame's sides in the order they let go: from the ones nearest the light to the one
     /// farthest from it.
     enum Side: Int, CaseIterable, Sendable { case top, left, right, bottom }
 
-    /// One side at one moment.
     struct Pose: Equatable, Sendable {
-        /// How far it has come in from the window's edge, 0 to 1.
         var arrived: Double
         /// How far this side is on its own turn, 0 to 1.
         var open: Double
@@ -60,8 +58,8 @@ nonisolated enum FrameFold {
 
     // MARK: Time
 
-    /// A move from where the frame is to one of its ends. The renderer's thread and the shell read the
-    /// same numbers, so the paper and the bars never part.
+    /// A move from where the frame is to one of its ends. The renderer's thread and the shell read
+    /// the same numbers, so the paper and the bars never part.
     struct Move: Sendable {
         var from: Double
         var to: Double
@@ -101,7 +99,7 @@ nonisolated enum FrameFold {
     // MARK: Felt
 
     /// In: a full lift as the first side lets go, a crisp end as the last one clears the screen. Back:
-    /// one full landing. A moment the motion already has behind it is not played.
+    /// one full landing. The moments are the motion's own; one it has behind it is not played.
     @MainActor static func figure(for move: Move) -> HapticFigure? {
         guard abs(move.to - move.from) > FixedChoices.paperHapticsMinimumWay else { return nil }
         let moments: [(Double, HapticFigure.Style, Double)] = move.to > move.from
@@ -109,13 +107,12 @@ nonisolated enum FrameFold {
                (FixedChoices.framelessFoldClears, .rigid, FixedChoices.framelessHapticClear)]
             : [(FixedChoices.framelessFoldLifts, .medium, FixedChoices.framelessHapticLand)]
         return HapticFigure(move.to > move.from ? "framelessIn" : "framelessBack", taps: moments.compactMap { at, style, intensity in
-            // A press has already brought the paper to its lift, so letting go is that moment.
+            // A press has brought the paper to its lift already: the tap that lets it go is that moment.
             let isPressed = move.to > move.from && at <= move.from && move.from <= FixedChoices.framelessFoldPressed
             return (isPressed ? 0 : move.time(passing: at)).map { HapticFigure.Tap(time: $0, style: style, intensity: intensity) }
         })
     }
 
-    /// Where nothing folds (Reduce Motion, Low Power Mode, a hot phone): a single tap.
     @MainActor static func crossfadeFigure(in entering: Bool) -> HapticFigure {
         HapticFigure(entering ? "framelessIn" : "framelessBack", taps: [
             .init(time: 0, style: .medium, intensity: entering ? FixedChoices.framelessHapticLift : FixedChoices.framelessHapticLand),

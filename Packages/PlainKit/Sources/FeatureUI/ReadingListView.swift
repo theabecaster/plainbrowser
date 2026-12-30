@@ -2,10 +2,8 @@
 import DesignSystem
 import SwiftUI
 
-/// The Reading List sheet: unread pages, then read ones, searchable. Tap a row to open it; swipe
-/// right to mark it read or unread, left to delete it.
-///
-/// `onOpen` gets the page to open; the presenter decides where and dismisses the sheet.
+/// The Reading List sheet. `onOpen` gets the page to open; the presenter decides where and dismisses
+/// the sheet.
 public struct ReadingListView: View {
     @Bindable private var model: ReadingListModel
     private let onOpen: (URL) -> Void
@@ -112,7 +110,7 @@ struct ReadingListRowView: View {
         }
         .tint(.primary)
         .accessibilityIdentifier("readingListRow")
-        // Not the Read section's heading: this is one page's state (Spanish: "Leída", "Leídas").
+        // One page's state, not the Read section's heading over many (Spanish: "Leída", "Leídas").
         .accessibilityValue(row.isRead
             ? String(localized: "readingList.row.read", defaultValue: "Read", comment: "VoiceOver value: this page has been read")
             : String(localized: "readingList.row.unread", defaultValue: "Unread", comment: "VoiceOver value: this page has not been read"))

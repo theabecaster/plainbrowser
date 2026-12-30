@@ -8,7 +8,6 @@ import SwiftUI
 /// What Settings' first row says: who the person is, or without an account the line the
 /// Passport's sign-in page leads with.
 struct SettingsPassportContent: Equatable {
-    /// The row leads with the person's picture (an account), or with the Passport's glyph.
     var showsAvatar: Bool
     var title: String
     var subtitle: String?
@@ -46,7 +45,6 @@ struct SettingsPassportContent: Equatable {
         }
     }
 
-    /// One phrase for VoiceOver: the name, then the username or the state's line.
     var accessibilityLabel: String {
         [title, subtitle].compactMap { $0 }.joined(separator: ", ")
     }
@@ -68,9 +66,8 @@ public struct SettingsPassport {
     }
 }
 
-/// Settings' first row (docs/ui-reference.md, "Settings"): the person's picture, name and
-/// username, or without an account Messages and the sign-in page's line. The picture's size is
-/// fixed, as in the Passport's rows; the words follow Dynamic Type.
+/// Settings' first row (docs/ui-reference.md, "Settings"): the account, or Messages and the sign-in
+/// page's line.
 struct SettingsPassportRow: View {
     let passport: SettingsPassport
 
@@ -103,8 +100,8 @@ struct SettingsPassportRow: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                // The system's own chevron color, as in the rows under it: `.tertiary` inside a button
-                // draws darker.
+                // The system's own chevron color, so it matches the rows under it (`.tertiary`
+                // inside a button drew it darker).
                 Image(glyph: .disclosure)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Color(uiColor: .tertiaryLabel))

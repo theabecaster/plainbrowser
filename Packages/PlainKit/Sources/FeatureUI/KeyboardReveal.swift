@@ -5,9 +5,7 @@ import SwiftUI
 import UIKit
 
 // Keeping a field in view with the keyboard up (docs/ui-reference.md, "Forms with the keyboard
-// up"). SwiftUI can leave a growing multi-line field in a List, or a field in a sheet the keyboard
-// rises over, under the keys. These scroll the field, and what belongs under it, clear of the
-// keyboard once it has risen.
+// up"): SwiftUI can leave a growing field in a List, or a field in a sheet, under the keys.
 
 extension View {
     /// The scroll view's visible height: its container less its insets, the keyboard's among them.
@@ -40,7 +38,7 @@ private struct KeyboardReveal<ID: Hashable, Growth: Equatable>: ViewModifier {
     let focused: Bool
     let growth: Growth
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The scroll waiting for the keyboard: a newer one replaces it, losing focus cancels it.
+    /// The scroll waiting for the keyboard: a newer one replaces it; losing focus cancels it.
     @State private var pending: Task<Void, Never>?
 
     func body(content: Content) -> some View {
@@ -83,13 +81,12 @@ private struct KeyboardReveal<ID: Hashable, Growth: Equatable>: ViewModifier {
 /// with every frame the sheet is dragged down behind a still keyboard.
 class KeyboardFittingSheet<Content: View>: UIViewController {
     private let hosting: UIHostingController<KeyboardFree<Content>>
-    /// The content's foot: the sheet's foot less the keyboard's room (`keyboardWillMove`).
     private var foot: NSLayoutConstraint?
-    /// The keyboard's frame on the screen as it last came to rest, or is coming to; nil with none.
+    /// The keyboard's frame on the screen as it last came to rest, or is coming to rest; nil
+    /// with no keyboard.
     private var keyboard: CGRect?
     /// The screen `keyboard` is on: the frame means nothing on another one.
     private weak var keyboardScreen: UIScreen?
-    /// The window scene's geometry, watched for a window that moves over a still keyboard.
     private var sceneGeometry: NSKeyValueObservation?
 
     /// The room follows the keyboard live (`keyboardLayoutGuide`, with SwiftUI's own room on): for
@@ -108,15 +105,14 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // The sheet's paper behind the keyboard while it moves.
         Paper.apply(to: view)
         addChild(hosting)
         // The hosting view's own white would show as a block at the foot of a leaving sheet.
         hosting.view.backgroundColor = .clear
         hosting.view.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(hosting.view)
-        // With no keyboard the content runs to the sheet's foot (SwiftUI keeps the home indicator's
-        // room); with one, to the keyboard's top (`keyboardWillMove`).
+        // With no keyboard the content runs to the sheet's foot (SwiftUI keeps the home
+        // indicator's room); with one, to the keyboard's top (`keyboardWillMove`).
         let foot: NSLayoutConstraint
         if followsKeyboardLive {
             view.keyboardLayoutGuide.usesBottomSafeArea = false
@@ -143,12 +139,11 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         center.addObserver(self, selector: #selector(revealFocusedField), name: UIResponder.keyboardDidShowNotification, object: nil)
         center.addObserver(self, selector: #selector(fieldBegan), name: UITextView.textDidBeginEditingNotification, object: nil)
         center.addObserver(self, selector: #selector(fieldBegan), name: UITextField.textDidBeginEditingNotification, object: nil)
-        // A note that wraps to another line grows under the keyboard.
         center.addObserver(self, selector: #selector(fieldGrew), name: UITextView.textDidChangeNotification, object: nil)
     }
 
     /// The keyboard is about to move (rise, go, change height, or settle after a drag): the content
-    /// takes its new room once, in the keyboard's own animation.
+    /// takes its new room in the keyboard's own animation, once.
     @objc private func keyboardWillMove(_ note: Notification) {
         guard isOnThisScreen(note) else { return }
         keep(note)
@@ -168,8 +163,8 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         }
     }
 
-    /// The keyboard came to rest: fits the room again, in case the sheet itself moved for it (a form
-    /// sheet rises on a wide screen), then brings the focused field into view.
+    /// Fits the room again, in case the sheet itself moved for the keyboard (a form sheet rises on a wide
+    /// screen).
     @objc private func keyboardDidMove(_ note: Notification) {
         guard isOnThisScreen(note) else { return }
         keep(note)
@@ -198,20 +193,18 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.refit() }
     }
 
-    /// Whether a keyboard notification is for the screen this sheet shows on (its object is the
-    /// keyboard's screen): another display can have its own keyboard and a window of Plain.
+    /// A keyboard notification for the screen this sheet shows on (its object is the keyboard's
+    /// screen). Another display's keyboard, with a window of Plain there too, is not this sheet's.
     private func isOnThisScreen(_ note: Notification) -> Bool {
         guard let screen = note.object as? UIScreen, let own = view.window?.windowScene?.screen else { return true }
         return screen === own
     }
 
-    /// The notification's keyboard frame and the screen it is on.
     private func keep(_ note: Notification) {
         keyboard = Self.keyboardFrame(note)
         keyboardScreen = note.object as? UIScreen ?? view.window?.windowScene?.screen
     }
 
-    /// The keyboard's frame on the screen, from a keyboard notification.
     private static func keyboardFrame(_ note: Notification) -> CGRect? {
         guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect, !frame.isEmpty else { return nil }
         return frame
@@ -221,14 +214,12 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
     /// not docked at its foot (floating or split on an iPad).
     private func keyboardRoom() -> CGFloat {
         guard let keyboard, let screen = view.window?.windowScene?.screen else { return 0 }
-        // The window went to another display: that keyboard is not over this sheet.
         if let keyboardScreen, keyboardScreen !== screen { return 0 }
         guard keyboard.minY < screen.bounds.maxY, keyboard.maxY >= screen.bounds.maxY - 1 else { return 0 }
         let top = view.convert(keyboard, from: screen.coordinateSpace).minY
         return min(view.bounds.height, max(0, view.bounds.maxY - top))
     }
 
-    /// After the field's own layout for the new line.
     @objc private func fieldGrew() {
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(50))
@@ -244,8 +235,7 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         }
     }
 
-    /// Scrolls the sheet's own focused field, only when hidden, into the part of its scroll view
-    /// the keyboard leaves.
+    /// Scrolls the sheet's own focused field, only when hidden, clear of the keyboard.
     @objc private func revealFocusedField() {
         guard presentedViewController == nil, let field = view.firstResponderView, field.isDescendant(of: view) else { return }
         var ancestor = field.superview
@@ -261,8 +251,8 @@ class KeyboardFittingSheet<Content: View>: UIViewController {
         super.viewDidAppear(animated)
         // The keyboard may have moved while the sheet was on its way in.
         if let foot, abs(foot.constant + keyboardRoom()) > 0.5 { foot.constant = -keyboardRoom() }
-        // A window moved or resized over a still keyboard (Stage Manager) sends no keyboard
-        // notification and no size change, so watch the scene's geometry.
+        // A window moved or resized over a still keyboard (Stage Manager): no keyboard
+        // notification and no size change come, so the scene's geometry says it.
         if sceneGeometry == nil, let scene = view.window?.windowScene {
             sceneGeometry = scene.observe(\.effectiveGeometry) { [weak self] _, _ in
                 MainActor.assumeIsolated {
@@ -352,7 +342,6 @@ final class KeyboardExpandingSheet<Content: View>: UIHostingController<Content> 
 }
 
 private extension UIView {
-    /// The view that holds the keyboard focus in this view's hierarchy.
     var firstResponderView: UIView? {
         if isFirstResponder { return self }
         for subview in subviews {
@@ -362,9 +351,9 @@ private extension UIView {
     }
 }
 
-/// Whether the field with the keyboard holds marked text (Japanese or Chinese input): its Return
-/// confirms that text, so a hardware Return that would post or send must be left to the text
-/// system. SwiftUI's fields don't say; the first responder does.
+/// Whether the field with the keyboard holds text still being composed (marked text, as in
+/// Japanese or Chinese input): its Return confirms the text, so a hardware Return that would
+/// post or send leaves it to the text system. SwiftUI's fields don't say; the first responder does.
 @MainActor enum KeyboardComposition {
     static var isComposing: Bool {
         (firstResponder as? UITextInput)?.markedTextRange != nil

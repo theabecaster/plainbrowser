@@ -2,8 +2,7 @@
 import DesignSystem
 import SwiftUI
 
-/// Settings > App Icon: the four colorways, the current one checked. Picking one changes the Home
-/// Screen icon at once (the system confirms it with its own alert).
+/// Settings > App Icon. A pick changes the Home Screen icon at once; the system confirms it.
 struct AppIconView: View {
     @Binding var current: AppIconChoice
     @State private var previews: [AppIconChoice: UIImage] = [:]
@@ -16,7 +15,6 @@ struct AppIconView: View {
                         guard choice != current else { return }
                         let previous = current
                         current = choice
-                        // As the intro's tiles (`IntroModel.pick`): a tick, a bump on a refusal.
                         Haptic.selection.play()
                         Task {
                             if await !AppIcons.set(choice) {

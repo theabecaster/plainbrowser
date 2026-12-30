@@ -3,17 +3,14 @@ import BrowserCore
 import DesignSystem
 import SwiftUI
 
-/// The History sheet: visits grouped by day, searchable, swipe a row to delete it, tap to open it.
-///
-/// `onOpen` gets the page to open; the presenter decides where and dismisses the sheet. The side
-/// pane (`isInPane`) has its own close, so it shows no Done button.
+/// The History sheet. `onOpen` gets the page to open; the presenter decides where and dismisses the
+/// sheet. The side pane (`isInPane`) has its own close, so it shows no Done button.
 public struct HistoryView: View {
     @Bindable private var model: HistoryModel
     private let onOpen: (URL) -> Void
     private let onDone: (() -> Void)?
     private let isInPane: Bool
     @State private var pendingClear: HistoryClearRange?
-    /// The list is a side pane's width: a row's time goes under its title.
     @State private var isNarrow = false
 
     public init(model: HistoryModel, onOpen: @escaping (URL) -> Void, onDone: (() -> Void)? = nil, isInPane: Bool = false) {
@@ -40,7 +37,6 @@ public struct HistoryView: View {
         }
     }
 
-    /// The sheet: a pinned header; the search field is the list's first row and scrolls away.
     private var sheetBody: some View {
         NavigationStack {
             list(searchRow: true)
@@ -50,7 +46,6 @@ public struct HistoryView: View {
         }
     }
 
-    /// The side pane: no bar, one compact row with the search field and Clear on the rows' paper.
     private var paneBody: some View {
         VStack(spacing: 8) {
             if !isEmptyHistory { paneSearchRow }
@@ -63,7 +58,6 @@ public struct HistoryView: View {
     /// From the pane's edges to the search row and the cards: the side pane's one margin.
     static let paneMargin = CGFloat(FixedChoices.sidePaneMargin)
 
-    /// No history at all (not a search that found nothing): no search field and no Clear.
     private var isEmptyHistory: Bool { model.isLoaded && !model.hasHistory }
 
     private var paneSearchRow: some View {

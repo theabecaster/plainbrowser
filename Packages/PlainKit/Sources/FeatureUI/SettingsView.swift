@@ -11,21 +11,14 @@ public struct SettingsView: View {
     @State private var confirmingClear = false
     /// The Home Screen icon. Read from the system, not stored: the system owns it.
     @State private var appIcon = AppIcons.current
-    /// The App Icon row shows only where the icon can change (`AppIconSupport`).
     private let showsAppIcon: Bool
-    /// The window's profile's Privacy Report; nil leaves its row out.
     @State private var privacyReport: PrivacyReportModel?
     /// The window's import; nil until its profile's data is open.
     private let importModel: ImportModel?
-    /// Saved addresses and cards; nil leaves the AutoFill row out.
     private let autoFill: AutoFillSettingsModel?
-    /// The account behind Messages, for the first row; nil leaves it out.
     private let passport: SettingsPassport?
-    /// Plain can be the default browser and is not known to be it (`DefaultBrowserPrompts`).
     @State private var offersDefaultBrowser = DefaultBrowserPrompts.showsSettingsRow()
-    /// This window is the active one (`readsSceneFront`).
     @State private var isFront = false
-    /// A Plain Team card's mark: the row it names scrolls into view and pulses once.
     private let mark: PlaceMarkRequest?
 
     /// - Parameter showsAppIcon: whether the icon can change here.
@@ -70,7 +63,6 @@ public struct SettingsView: View {
                     }
                     clearSection
                 }
-                // Every other row has its paper from `placeMarkRow`.
             }
             .placeMarkScrolling(mark)
             .paperList()
@@ -101,10 +93,8 @@ public struct SettingsView: View {
         }
     }
 
-    /// How you browse: where a search goes and what happens to tabs.
     private var browsingSection: some View {
         Section {
-            // Opens the system's Settings, where the choice is made; Plain stores nothing.
             if offersDefaultBrowser {
                 Button { DefaultBrowserPrompts.openSettings() } label: {
                     SettingsLabel(DefaultBrowserPrompts.cardButtonTitle, glyph: Glyph.open.rawValue)
@@ -183,10 +173,8 @@ public struct SettingsView: View {
         }
     }
 
-    /// What Plain keeps for you.
     @ViewBuilder private var dataSection: some View {
         Section {
-            // Its value says what is saved.
             if let autoFill {
                 NavigationLink {
                     AutoFillSettingsView(model: autoFill)
@@ -249,7 +237,6 @@ public struct SettingsView: View {
     }
 }
 
-/// Settings > Search Engine: the catalog, the custom engine if any, and the field to set one.
 struct SearchEngineView: View {
     @Bindable var model: SettingsModel
     @FocusState private var fieldFocused: Bool
@@ -285,7 +272,6 @@ struct SearchEngineView: View {
                 }
 
                 Section {
-                    // An example address, not words: shown as is.
                     TextField("https://example.com/search?q=%s" as String, text: $model.customTemplate)
                         .keyboardType(.URL)
                         .textContentType(.URL)

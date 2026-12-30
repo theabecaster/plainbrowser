@@ -4,16 +4,13 @@ import DesignSystem
 import PerfSignposts
 import SwiftUI
 
-/// The few style values the FeatureUI screens share. Colors come from `DesignSystem`.
 enum Style {
     /// Lagoon Blue, the one accent color, a step deeper on paper so it reads as text.
     static let accent = Color(uiColor: Palette.accentOnPaper)
-    /// Text on paper, and its supporting step.
     static let ink = Color(uiColor: Palette.ink)
     static let inkSecondary = Color(uiColor: Palette.inkSecondary)
     /// A swipe's Delete: the system's red, which the sheets' accent tint would otherwise turn blue.
     static let destructive = Color(uiColor: .systemRed)
-    /// A card of rows, and the hairline between them.
     static let card = Color(uiColor: Palette.paperCard)
     static let hairline = Color(uiColor: Palette.paperHairline)
 }
@@ -50,8 +47,8 @@ extension View {
             .listSectionSpacing(Spacing.xl)
     }
 
-    /// Rows on a paper card with ink hairlines; put it on the rows, a `ForEach` or a `Section`. One
-    /// flat color per row, no texture or shadow, so lists scroll at full rate.
+    /// Rows on a lifted paper card with ink hairlines. Put it on the rows, a `ForEach` or a
+    /// `Section`: one flat color per row, no texture or shadow, so lists scroll at full rate.
     func paperRows() -> some View {
         modifier(PaperRowsModifier())
     }
@@ -76,7 +73,6 @@ extension View {
         modifier(SheetHeaderModifier(title: title, leading: leading(), trailing: trailing()))
     }
 
-    /// The same, with nothing on the leading side.
     func sheetTitle(_ title: String, onDone: (() -> Void)?) -> some View {
         sheetTitle(title, onDone: onDone) { EmptyView() }
     }
@@ -94,7 +90,6 @@ extension EnvironmentValues {
     @Entry var sheetIsPrivate = false
 }
 
-/// The sheet's ground: Paper, or Coal for a private sheet.
 struct SheetGround: View {
     @Environment(\.sheetIsPrivate) private var isPrivate
 
@@ -133,7 +128,7 @@ private struct SheetHeaderModifier<Leading: View, Trailing: View>: ViewModifier 
         content
             .navigationTitle(title)
             .toolbar(.hidden, for: .navigationBar)
-            // Hiding the bar turns off the swipe back on pushed screens (`SwipeBack`).
+            // The hidden bar took the swipe back with it: pushed screens keep it (`SwipeBack`).
             .keepsSwipeBack()
             .safeAreaInset(edge: .top, spacing: 0) {
                 SheetHeader(title: title, titleShows: titleShows, leading: leading, trailing: trailing)
@@ -141,14 +136,13 @@ private struct SheetHeaderModifier<Leading: View, Trailing: View>: ViewModifier 
     }
 }
 
-/// The pinned header: the title in New York, semibold, centered between the two sides. It grows
-/// with Dynamic Type until it would crowd the buttons. Opaque paper, so rows scroll under it.
+/// The pinned header. Opaque paper, so rows scroll under it. The title grows with Dynamic Type until
+/// it would crowd the buttons.
 struct SheetHeader<Leading: View, Trailing: View>: View {
     let title: String
     var titleShows = true
     let leading: Leading
     let trailing: Trailing
-    /// The header's safe area insets at its sides (the system's vertical bar, a landscape notch).
     @State private var safeInsets = EdgeInsets()
 
     /// How far the title shrinks before it truncates, so a long one keeps its last word at the
@@ -206,15 +200,13 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
     }
 }
 
-/// The header's three parts: the sides in their corners, the title centered on the header (not on
-/// the space between the sides), never closer than `gap` to a side. A title too wide for that
-/// leaves the center for the free room; one wider than all the room shrinks, then truncates.
+/// The header's sides in their corners, the title centered on the header, never closer than `gap` to
+/// a side: too wide, it leaves the center; wider than all the room, it shrinks, then truncates.
 struct SheetHeaderLayout: Layout {
     let gap: CGFloat
 
     /// The title's center and the width it gets, for its own full width `ideal`.
     static func titlePlace(ideal: CGFloat, in width: CGFloat, leading: CGFloat, trailing: CGFloat, gap: CGFloat) -> (center: CGFloat, room: CGFloat) {
-        // An empty side has no control to keep clear of.
         let start = leading > 0 ? leading + gap : 0
         let end = width - (trailing > 0 ? trailing + gap : 0)
         let room = max(0, end - start)
@@ -251,8 +243,8 @@ struct SheetHeaderLayout: Layout {
 }
 
 extension EnvironmentValues {
-    /// The list is as narrow as a side pane (`FixedChoices.timedRowOneLineWidth`), so its rows' times
-    /// go under the titles (`TimedRowLabel`). Set once on the list, so no row measures itself.
+    /// The list is as narrow as a side pane (`FixedChoices.timedRowOneLineWidth`): its rows' times
+    /// go under the titles (`TimedRowLabel`). The list says it once, so no row measures itself.
     @Entry var listIsNarrow = false
 }
 
@@ -311,7 +303,6 @@ struct TimedRowLabel: View {
     }
 }
 
-/// Done, in the header's trailing corner: the sheet's one confirming action, in semibold.
 struct SheetDone: View {
     var onDone: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
@@ -324,7 +315,6 @@ struct SheetDone: View {
     }
 }
 
-/// Back, on a pushed screen.
 struct SheetBack: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -379,14 +369,11 @@ struct QuietDestructiveButtonStyle: ButtonStyle {
     }
 }
 
-/// A list's search field as its first row: it scrolls away with the rows (docs/decisions.md,
-/// "Search field"). Put it first in the `List`.
+/// A list's search field. Put it first in the `List`: it scrolls away with the rows.
 struct SheetSearchRow: View {
     let prompt: String
     @Binding var text: String
-    /// The field's focus, for a sheet that opens with the keyboard up (Search Tabs).
     var focus: FocusState<Bool>.Binding?
-    /// The field's identifier (UI tests).
     var identifier: String?
     @Environment(\.sheetIsPrivate) private var isPrivate
 
@@ -416,7 +403,6 @@ struct SheetSearchRow: View {
         }
         .padding(.horizontal, 10)
         .frame(minHeight: 36)
-        // A step darker than the cards, so it reads as a field.
         .background(Style.ink.opacity(0.07), in: Capsule())
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
@@ -433,11 +419,9 @@ struct SheetSearchRow: View {
 /// secondary step, which the sheet's ink would otherwise flatten.
 struct ValueLabel: View {
     let title: String
-    /// Nil: the row has none now.
     let value: String?
     /// What VoiceOver reads for a value that is short on screen ("2": "2 friend requests").
     let spokenValue: String?
-    /// The row's leading symbol (an SF Symbol name), or none.
     let glyph: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -467,10 +451,10 @@ struct ValueLabel: View {
     }
 }
 
-/// Where a long word may break, in the app's language.
 enum Hyphenation {
-    /// `text` with a soft hyphen at each syllable of its long words, shown only where a line breaks.
-    /// Words with anything but letters (an address, a handle, a number) stay as they are.
+    /// `text` with a soft hyphen at each syllable of its long words: it shows, as a hyphen, only
+    /// where a line breaks there. Words with anything but letters (an address, a handle, a number)
+    /// stay as they are.
     static func softened(_ text: String, locale: Locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")) -> String {
         guard CFStringIsHyphenationAvailableForLocale(locale as CFLocale) else { return text }
         return text.split(separator: " ", omittingEmptySubsequences: false).map { word in
@@ -479,7 +463,7 @@ enum Hyphenation {
             let softened = NSMutableString(string: String(word))
             let whole = CFRange(location: 0, length: CFStringGetLength(string))
             var end = whole.length
-            // Last syllable first, so an inserted hyphen never moves the places still to come.
+            // Last syllable first, so a hyphen put in never moves the places still to come.
             while true {
                 let place = CFStringGetHyphenationLocationBeforeIndex(string, end, whole, 0, locale as CFLocale, nil)
                 guard place != kCFNotFound, place > 0, place < end else { break }
@@ -499,7 +483,6 @@ enum Hyphenation {
 struct GlyphRow<Content: View>: View {
     let glyph: String
     @ViewBuilder let content: Content
-    /// One column for every row's symbol, so the names start in one line; it grows with the text.
     @ScaledMetric(relativeTo: .body) private var glyphColumn: CGFloat = 28
 
     var body: some View {
@@ -509,7 +492,6 @@ struct GlyphRow<Content: View>: View {
                 .frame(width: glyphColumn)
                 .accessibilityHidden(true)
             content
-                // The row's hairline starts under the name, as under a Label's.
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         }
     }
@@ -552,7 +534,6 @@ struct ChoiceRow<Choice: Hashable>: View {
                     Text(name).foregroundStyle(Style.ink)
                 }
             }
-            // A menu centers its label's lines.
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             // The menu's button is only as large as its label, and a touch in the list's margins around it
@@ -566,7 +547,6 @@ struct ChoiceRow<Choice: Hashable>: View {
         .padding(.vertical, -Self.reachDown)
     }
 
-    /// At least the list's margins around a row's content.
     private static var reachAcross: CGFloat { Spacing.xl }
     private static var reachDown: CGFloat { Spacing.l }
 }
@@ -598,8 +578,6 @@ struct PaperEmptyState: View {
     var footer: String?
     /// The sentence with a symbol in it, shown in place of `message`, which VoiceOver then reads.
     var symbolMessage: Text?
-    /// The one main button an empty state may have (docs/ui-reference.md, "Empty and first-run
-    /// states").
     var action: PaperEmptyAction?
 
     var body: some View {
@@ -638,7 +616,6 @@ struct PaperEmptyState: View {
     }
 }
 
-/// An empty state's main button.
 struct PaperEmptyAction {
     let title: String
     let systemImage: String

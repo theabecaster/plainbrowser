@@ -8,32 +8,23 @@ import Observation
 import PerfSignposts
 import UIKit
 
-/// People Nearby for any screen: the live list (`session.people`), where each person stands with you
-/// (`relation`), the people who added you from it (`incoming`), and Add, Accept and Message in
-/// place. Add on someone who already added you accepts, so two people who both tap Add are friends.
-/// The radio runs only while a screen shows it (`setShown`).
+/// People Nearby for any screen. Add on someone who already added you accepts, so two people who both
+/// tap Add are friends. The radio runs only while a screen shows it (`setShown`).
 @MainActor
 @Observable
 public final class PassportNearby {
-    /// Where you stand with one person nearby.
     public enum Relation: Equatable, Sendable {
-        /// Add.
         case none
         case adding
-        /// Sent: their phone shows it live; they accept there.
         case sent
-        /// They added you: Accept (Add does the same).
         case wantsYou(requestID: String)
         case accepting
-        /// Friends now (or already): Message opens the conversation.
         case friends(conversationID: String?)
         /// A friend on this phone whose acceptance the server is asked about (a moment).
         case checking
-        /// The one line under the row; Add again tries again.
         case failed(String)
     }
 
-    /// Someone who added this phone from People Nearby while it was shown.
     public struct Incoming: Identifiable, Equatable, Sendable {
         public var id: String { from.id }
         public var from: Friend
@@ -48,16 +39,16 @@ public final class PassportNearby {
     }
 
     public let session: NearbySession
-    /// People who added you from People Nearby while it was shown, newest last. One stays until you
-    /// accept or their request is gone.
+    /// People who added you from People Nearby while it was shown, newest last. One stays until
+    /// you accept, or their request is gone.
     public private(set) var incoming: [Incoming] = []
 
     @ObservationIgnored private var shownCount = 0
     @ObservationIgnored private weak var service: (any PassportService)?
     @ObservationIgnored private var listeners: [Task<Void, Never>] = []
     private var steps: [String: Step] = [:]
-    /// Friends on this phone whose acceptance the server confirmed (true) or denied (false: still
-    /// "Sent"). Asked once per person while shown.
+    /// Friends on this phone whose acceptance the server confirmed (true) or denied (false: they
+    /// never accepted, so still "Sent"). Asked once per person while shown.
     private var confirmed: [String: Bool] = [:]
     @ObservationIgnored private var confirming: Set<String> = []
     /// When a confirmation last failed, per account: asked again only after a while.
@@ -72,7 +63,6 @@ public final class PassportNearby {
         for listener in listeners { listener.cancel() }
     }
 
-    /// The account's own card: its profile name, handle and key fingerprint.
     public static func me(_ service: any PassportService) -> @MainActor () -> NearbySession.Me? {
         { [weak service] in
             guard let service, let handle = service.account.account?.handle else { return nil }
@@ -106,7 +96,6 @@ public final class PassportNearby {
         }
     }
 
-    /// Adds from People Nearby and accepts of this phone's requests, live, while it runs.
     private func listen() {
         guard listeners.isEmpty, let service else { return }
         let scans = service.scans(), accepts = service.accepts()
@@ -164,7 +153,6 @@ public final class PassportNearby {
             case true?: return .friends(conversationID: friend.conversationID)
             case false?: return .sent
             case nil:
-                // Unknown is never "Friends" (see above): ask.
                 confirm(account)
                 return .checking
             }
@@ -184,7 +172,6 @@ public final class PassportNearby {
             if let accepted {
                 self.confirmed[account] = accepted
             } else {
-                // No answer: asked again a little later (a relation read then retries).
                 self.confirmFailed[account] = Date()
                 self.confirmed[account] = nil
             }
@@ -201,9 +188,9 @@ public final class PassportNearby {
 
     // MARK: Add, Accept, Message
 
-    /// Add: the same check as a typed handle, with the key their own phone sent, and their meet code so
-    /// their phone shows it live. On someone who already added you it accepts. A key that doesn't match,
-    /// a block or a changed identity opens the found card, which says why.
+    /// Add: the same check as a typed handle, with the key their own phone sent, and their meet
+    /// code so their phone shows it live. On someone who already added you it accepts. A key
+    /// that doesn't match, a block or a changed identity opens the found card, which says why.
     public func add(_ person: NearbySession.Person, coordinator: PassportCoordinator) async {
         let account = person.accountID.lowercased()
         switch relation(person) {
@@ -221,7 +208,7 @@ public final class PassportNearby {
             let check = try await withPassportTimeout(FixedChoices.scanCheckTimeout) {
                 try await service.check(code, scanned: false)
             }
-            // They may have added this phone while the check ran: accept theirs, never send a second request.
+            // They may have added this phone while the check ran: accept theirs, never a second request.
             if case .wantsYou(let requestID) = relationIgnoringStep(account) {
                 steps[account] = nil
                 return await accept(requestID: requestID, from: check.friend)
@@ -247,7 +234,6 @@ public final class PassportNearby {
         }
     }
 
-    /// Accept on someone who added you from People Nearby.
     public func accept(_ incoming: Incoming) async {
         await accept(requestID: incoming.requestID, from: incoming.from)
     }
@@ -269,7 +255,6 @@ public final class PassportNearby {
         }
     }
 
-    /// Message on a friend: opens the conversation.
     public func open(accountID: String, coordinator: PassportCoordinator) {
         guard case .friends(let conversation?) = relation(accountID: accountID) else { return }
         coordinator.onOpenConversation?(conversation)

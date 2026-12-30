@@ -50,8 +50,8 @@ public final class DeviceOwner {
         return TestIsolation.isActive
     }
 
-    /// Whether the device can ask at all (a passcode is set), and what it asks with. Read it each
-    /// time: Face ID can be turned off for Plain at any moment.
+    /// Whether the device can ask at all (a passcode is set), and what it asks with. Read when it
+    /// matters (Face ID can be turned off for Plain at any time).
     public func availability() -> (canAsk: Bool, biometry: PrivateLockBiometry) {
         #if DEBUG
         if let debugBiometry { return (true, debugBiometry) }
@@ -61,7 +61,6 @@ public final class DeviceOwner {
         if isTestRun { return (false, .none) }
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return (false, .none) }
-        // Enrolled and usable now; else the passcode asks.
         guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return (true, .none) }
         return switch context.biometryType {
         case .faceID: (true, .faceID)
@@ -85,8 +84,8 @@ public final class DeviceOwner {
         return error?.domain == LAErrorDomain && error?.code == LAError.Code.passcodeNotSet.rawValue
     }
 
-    /// Asks. `reason` shows under the app's name in Touch ID's and the passcode's sheet (Face ID
-    /// shows `NSFaceIDUsageDescription` once, then nothing).
+    /// Asks. `reason` is the line Touch ID's and the passcode's sheet show under the app's name
+    /// (Face ID shows `NSFaceIDUsageDescription` once, then nothing).
     public func ask(reason: String) async -> Outcome {
         #if DEBUG
         if debugBiometry != nil {

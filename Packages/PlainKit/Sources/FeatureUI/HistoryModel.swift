@@ -5,21 +5,16 @@ import Observation
 import PerfSignposts
 import Storage
 
-/// One row on the History screen.
 public nonisolated struct HistoryRow: Hashable, Sendable, Identifiable {
     public var id: Int64
     public var url: URL
     public var title: String
-    /// The address without scheme or `www.`, shown under the title.
     public var address: String
     public var visitedAt: Date
 }
 
-/// One day of history, newest first.
 public nonisolated struct HistoryDay: Hashable, Sendable, Identifiable {
-    /// The day's start.
     public var id: Date
-    /// "Today", "Yesterday" or the date.
     public var title: String
     public var rows: [HistoryRow]
 }
@@ -30,7 +25,6 @@ public final class HistoryModel {
     public private(set) var days: [HistoryDay] = []
     /// False until the first load finishes, so the screen doesn't flash its empty state.
     public private(set) var isLoaded = false
-    /// The search text. Changing it searches after a short pause.
     public var query = "" {
         didSet {
             guard query != oldValue else { return }
@@ -93,9 +87,8 @@ public final class HistoryModel {
     private let calendarProvider: () -> Calendar
     private let localeProvider: () -> Locale
     private var limit = FixedChoices.historyPageSize
-    /// Whether the last load filled `limit`, so there may be more to load.
     private var mayHaveMore = false
-    /// What the loaded rows were built from: a page is appended only while this still matches.
+    /// Prefix state for incremental page appending (validated off-main before appending the tail).
     private var loadedPrefix: [VisitKey] = []
     private var loadedEnvironment: GroupingEnvironment?
     private var loadTask: Task<Void, Never>?
@@ -126,19 +119,16 @@ public final class HistoryModel {
         self.localeProvider = localeProvider
     }
 
-    /// Loads the first page. Call from the view's `.task`.
     public func load() async {
         loadTask?.cancel()
         resetPagination()
         await reload(append: false)
     }
 
-    /// Records that the user opened a row's page. The view calls the presenter's open callback.
     public func opened(_ row: HistoryRow) {
         Signposts.signposter.emitEvent(Signposts.historyOpen)
     }
 
-    /// Loads the next page when `row` is the last one shown.
     public func rowAppeared(_ row: HistoryRow) {
         guard mayHaveMore, row.id == days.last?.rows.last?.id else { return }
         mayHaveMore = false
@@ -199,7 +189,6 @@ public final class HistoryModel {
 
     private func scheduleReload(after delay: Duration?, append: Bool) {
         loadTask?.cancel()
-        // Results for the old query or page are stale from now on.
         generation += 1
         loadTask = Task { [weak self] in
             if let delay {
@@ -222,8 +211,8 @@ public final class HistoryModel {
         let (snapshotCalendar, snapshotLocale) = Self.snapshot(calendar: calendarProvider(), locale: localeProvider())
         do {
             let visits = try await store.visits(matching: query, limit: limit)
-            // A search that finds nothing says nothing about the rest of history: read a single visit
-            // to tell whether there is any.
+            // A search that finds nothing says nothing about the rest of history: one more read of
+            // a single visit tells whether there is any.
             let anyHistory = if visits.isEmpty, !query.isEmpty {
                 try await !store.visits(matching: "", limit: 1).isEmpty
             } else {
@@ -267,7 +256,6 @@ public final class HistoryModel {
             isLoaded = true
         } catch {
             guard current == generation, !(error is CancellationError) else { return }
-            // Rows from an earlier read would be stale under the failure; it replaces them.
             resetPagination()
             days = []
             mayHaveMore = false
@@ -289,8 +277,8 @@ public final class HistoryModel {
         return (concreteCalendar, concreteLocale)
     }
 
-    /// Validates the loaded prefix off the main thread, then appends only the new tail, or regroups
-    /// everything when an existing visit or the date environment changed.
+    /// Validates the full loaded prefix off the main thread and either appends only the new tail
+    /// or regroups everything when any existing visit or the date environment changed.
     @concurrent
     private nonisolated static func resolveGrouping(
         visits: [HistoryVisit],
@@ -328,7 +316,6 @@ public final class HistoryModel {
         return .replace(grouped, visits.map(VisitKey.init))
     }
 
-    /// Groups visits (newest first) by calendar day, off the main thread.
     @concurrent
     nonisolated static func group(
         _ visits: [HistoryVisit], now: Date, calendar: Calendar, locale: Locale, indexOffset: Int = 0

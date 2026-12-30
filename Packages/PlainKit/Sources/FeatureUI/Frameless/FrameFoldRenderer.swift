@@ -9,7 +9,6 @@ import Synchronization
 import UIKit
 import simd
 
-/// The paper's colors where the frame opens, and its grain.
 nonisolated struct FrameFoldLook: Hashable, Sendable {
     var sheet: PaperTexture.Sheet
     /// Increase Contrast and Reduce Transparency: the flat color, as every Paper surface.
@@ -43,11 +42,8 @@ nonisolated final class FrameFoldPaper: @unchecked Sendable {
     }
 }
 
-/// What every frame needs whatever the window or look: two pipelines and the grid. Made off the
-/// main thread for the first push, from the parts the splash and the Passport card share
-/// (`PaperMetal`).
-///
-/// `@unchecked Sendable`: `let`s set in `init`; Metal's objects are thread-safe.
+/// Two pipelines and the grid, the same for every window and look. Made off the main thread for the
+/// first push. `@unchecked Sendable`: `let`s set in `init`; Metal's objects are thread-safe.
 nonisolated final class FrameFoldKit: @unchecked Sendable {
     let device: MTLDevice
     let queue: MTLCommandQueue
@@ -144,15 +140,13 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     private static let shared = Mutex<FrameFoldKit?>(nil)
 
     #if DEBUG
-    /// `salt`: a shader Metal has not compiled before, as after a first install (`-PlainPaperCold`).
-    /// `takes`: the paper is made only at the push and takes so many seconds, so the push beats it
-    /// (`-PlainPaperTakes <seconds>`).
+    /// `salt`: a shader Metal has not compiled before, as after a first install (`-PlainPaperCold`). `takes`: the
+    /// paper is made at the push only and takes so many seconds, so the push beats it (`-PlainPaperTakes <seconds>`).
     struct DebugCold {
         var salt: String?
         var takes = 0.0
     }
 
-    /// The arguments work in isolated runs only.
     static let debugCold = Mutex<DebugCold>({
         let arguments = ProcessInfo.processInfo.arguments
         guard TestIsolation.isActive else { return DebugCold() }
@@ -173,9 +167,8 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
 
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "frameless")
 
-    /// The paper of `look`, made off the main thread. Nil where there is no Metal. It runs ahead of the
-    /// page's idle work even at a quiet moment: at a low priority a shader's first compile can starve
-    /// for many seconds.
+    /// The paper of `look`, made off the main thread and ahead of the page's own idle work, at a quiet
+    /// moment too: it lets go in a moment, and a shader's first compile starved for many seconds at a low priority. Nil where there is no Metal.
     static func load(_ look: FrameFoldLook) async -> FrameFoldPaper? {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -199,7 +192,6 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
 /// Draws the frame (`PaperLinkRenderer`). Lives for one motion, its drawables gone with it.
 nonisolated final class FrameFoldRenderer: PaperLinkRenderer, @unchecked Sendable {
     enum Drive: Sendable {
-        /// Under a finger.
         case held(Double)
         case move(FrameFold.Move)
     }
@@ -219,7 +211,6 @@ nonisolated final class FrameFoldRenderer: PaperLinkRenderer, @unchecked Sendabl
         super.init(device: paper.kit.device, queue: paper.kit.queue, scale: scale, name: "PlainFrameFold")
     }
 
-    /// What to draw from the next frame on.
     func set(_ drive: Drive) {
         self.drive.withLock { $0 = drive }
         if case .move = drive { recordAgain() }
@@ -261,9 +252,8 @@ nonisolated final class FrameFoldRenderer: PaperLinkRenderer, @unchecked Sendabl
             under: SIMD4(FrameFoldLook.rgb(colors.under), look.isFlat ? 0 : isDay ? 2.5 : 1.5),
             edge: SIMD4(FrameFoldLook.rgb(colors.edge), isDay ? 0.5 : isCoal ? 0.2 : 0.1),
             shade: SIMD4(isDay ? 0.34 : 0.4, isDay ? 0.22 : 0.26, 1.5, 0.45),
-            // Night's grain is a level or two of 255: under a moving light it takes more to be seen.
-            // Coal's is stronger in the tile itself, and its light goes a little to white, as black times
-            // any light stays black.
+            // Night's grain is a level or two of 255: under a moving light it takes more to be seen. Coal's is
+            // stronger in the tile itself, and its light goes a little to white: black times any light stays black.
             tone: SIMD4(isDay ? 1 : isCoal ? 1.6 : 3, isDay ? 0 : isCoal ? 0.85 : 1, 0, 0),
             sides: (side(.top), side(.left), side(.right), side(.bottom))
         )

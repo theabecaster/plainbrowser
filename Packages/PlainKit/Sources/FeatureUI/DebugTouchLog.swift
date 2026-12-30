@@ -4,9 +4,8 @@ import OSLog
 import UIKit
 #endif
 
-/// Debug's touch log for a UI test (`-PlainTouchLog`): where each touch lands, what the list and
-/// the report card do with it, and each redraw, so a tap that opens nothing can be told from one
-/// that never arrived. Read it with `log stream --predicate 'subsystem == "plain.touchlog"'`.
+/// Debug's touch log for a UI test (`-PlainTouchLog`), so a tap that opens nothing can be told from
+/// one that never arrived. Read it with `log stream --predicate 'subsystem == "plain.touchlog"'`.
 public enum DebugTouchLog {
     public static let isOn = ProcessInfo.processInfo.arguments.contains("-PlainTouchLog")
     private static let log = Logger(subsystem: "plain.touchlog", category: "touch")
@@ -22,7 +21,6 @@ public enum DebugTouchLog {
 extension DebugTouchLog {
     @MainActor private static var observer: (any NSObjectProtocol)?
 
-    /// Watches every window that becomes key.
     @MainActor public static func attach() {
         guard isOn, observer == nil else { return }
         observer = NotificationCenter.default.addObserver(forName: UIWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
@@ -62,7 +60,6 @@ extension DebugTouchLog {
         override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
         override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
-        /// The point, the view hit and its nearest identified ancestor.
         private static func describe(_ touch: UITouch) -> String {
             let point = touch.location(in: nil)
             var named = touch.view

@@ -8,9 +8,8 @@ import Synchronization
 import UIKit
 import simd
 
-/// What the ink's surface needs on the GPU: one pipeline, no texture, no buffer. Made off the main
-/// thread at a quiet moment or as a press that may change the mode begins; let go on a memory
-/// warning and in the background.
+/// What the ink's surface needs on the GPU: one pipeline, no texture, no buffer. Made off the main thread
+/// at a quiet moment or as a press that may change the mode begins; let go on a memory warning and in the background.
 ///
 /// `@unchecked Sendable`: `let`s set in `init`; Metal's objects are thread-safe.
 nonisolated final class InkFillKit: @unchecked Sendable {
@@ -18,7 +17,7 @@ nonisolated final class InkFillKit: @unchecked Sendable {
     let queue: MTLCommandQueue
     let surface: MTLRenderPipelineState
 
-    /// `mayDraw`: asked before the one draw here, as the GPU may not be used in the background.
+    /// `mayDraw`: asked before the one draw here; no GPU work in the background.
     init(cacheDirectory: URL?, mayDraw: () -> Bool = { true }) throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw SplashError(description: "no Metal device")
@@ -58,7 +57,6 @@ nonisolated final class InkFillKit: @unchecked Sendable {
     func encode(_ uniforms: InkFillUniforms, into target: MTLTexture, with cb: MTLCommandBuffer) {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
-        // Every pixel is written.
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
         guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
@@ -80,19 +78,15 @@ nonisolated final class InkFillKit: @unchecked Sendable {
 
     static var ready: InkFillKit? { shared.withLock { $0.kit } }
 
-    /// How often it was asked for at once, by a press or a menu that may change the mode (tests).
     static var asked: Int { shared.withLock { $0.asked } }
 
-    /// The app says it directly, in case a notice was missed.
     static func note(isAway: Bool) { shared.withLock { $0.isAway = isAway } }
 
-    /// A memory warning: lets go now, and makes it again after `delay`.
     static func drop(returnsAfter delay: TimeInterval) {
         shared.withLock { ($0.kit, $0.warnings) = (nil, $0.warnings + 1) }
         builder.asyncAfter(deadline: .now() + delay) { warm(.utility) }
     }
 
-    /// Builds it off the main thread if needed. Cheap to repeat.
     static func warm(_ qos: DispatchQoS.QoSClass) {
         let (builds, watches, warnings) = shared.withLock { shared in
             if qos == .userInitiated { shared.asked += 1 }
@@ -102,7 +96,6 @@ nonisolated final class InkFillKit: @unchecked Sendable {
             return (builds, watches, shared.warnings)
         }
         if watches {
-            // Holds nothing in the background, and is there again before the first tap back.
             NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in
                 drop(returnsAfter: FixedChoices.inkReturns)
             }
@@ -114,8 +107,7 @@ nonisolated final class InkFillKit: @unchecked Sendable {
                 warm(.utility)
             }
         }
-        // One building at a quiet moment's pace is waited for now: a serial queue hurries what
-        // stands before this.
+        // One at a quiet moment's pace is waited for now: a serial queue hurries what stands before this.
         guard builds else {
             if qos == .userInitiated, ready == nil { builder.async(qos: .userInitiated, flags: .enforceQoS) {} }
             return
@@ -124,7 +116,6 @@ nonisolated final class InkFillKit: @unchecked Sendable {
             let begun = CACurrentMediaTime()
             let kit = try? InkFillKit(cacheDirectory: SplashDiskCache.directory(), mayDraw: { !shared.withLock { $0.isAway } })
             shared.withLock {
-                // Not for an app that has left meanwhile, nor after a warning.
                 if !$0.isAway, $0.warnings == warnings { $0.kit = kit }
                 $0.isBuilding = false
             }
@@ -159,8 +150,8 @@ nonisolated final class InkFillRenderer: PaperLinkRenderer, @unchecked Sendable 
 
     func set(_ move: InkFill.Move) { self.move.withLock { $0 = move } }
 
-    /// The surface as it stands at the start, drawn in the transaction that puts the band on screen: the
-    /// link's first frame comes a frame or two later, and the band's ends must not show.
+    /// The surface as it stands at the start, on the main thread, in the transaction that puts the band on the
+    /// screen: the link's first frame comes a frame or two after it, and the band's ends must not show.
     @MainActor func drawFirst() {
         layer.presentsWithTransaction = true
         defer { layer.presentsWithTransaction = false }

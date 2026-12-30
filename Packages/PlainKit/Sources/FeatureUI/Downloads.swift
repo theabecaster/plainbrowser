@@ -7,11 +7,9 @@ public protocol DownloadListItem: AnyObject {
     var filename: String { get }
     /// Bytes so far and in all (`totalUnitCount` is -1 or 0 while unknown).
     var progress: Progress { get }
-    /// The saved file, once finished.
     var fileURL: URL? { get }
     var isInProgress: Bool { get }
     var isCancelled: Bool { get }
-    /// Failed or cancelled, and it can download again (its tab is still open).
     var canRetry: Bool { get }
     func cancel()
     /// Downloads it again; the new download takes this row's place.
@@ -19,7 +17,6 @@ public protocol DownloadListItem: AnyObject {
     /// A finished row whose file is known to be its own (its identity was kept). A row without an
     /// identity offers no Delete File: its file can't be proved to be the one it saved.
     var canDeleteFile: Bool { get }
-    /// Deletes the finished file and its row.
     func deleteFile()
 }
 
@@ -29,7 +26,6 @@ public protocol DownloadListSource: AnyObject {
     associatedtype Item: DownloadListItem
     /// Oldest first; the list shows the newest on top.
     var downloads: [Item] { get }
-    /// The downloads folder, for "Show in Files".
     var directory: URL { get }
     /// Clear List: the rows that ended go, the files stay.
     func clearList()
@@ -37,7 +33,6 @@ public protocol DownloadListSource: AnyObject {
     func refreshFiles() async
 }
 
-/// What a row says under the file name.
 nonisolated enum DownloadStatusText {
     static func subtitle(
         isInProgress: Bool, isCancelled: Bool, isFinished: Bool, completed: Int64, total: Int64
@@ -56,7 +51,6 @@ nonisolated enum DownloadStatusText {
         ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
     }
 
-    /// The Files app's address for a folder in the app's Documents.
     static func filesAppURL(for folder: URL) -> URL? {
         URL(string: "shareddocuments://" + folder.path(percentEncoded: true))
     }
@@ -70,13 +64,11 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The Downloads sheet: newest first, with progress and Cancel while running; tap a finished file
-/// for Quick Look, or long-press for Show in Files and Share.
+/// The Downloads sheet, newest first.
 public struct DownloadsView<Source: DownloadListSource>: View {
     private let source: Source
     private let onDone: (() -> Void)?
     @State private var preview: URL?
-    /// The finished row whose file Delete File asked about.
     @State private var pendingDelete: Source.Item?
     @Environment(\.openURL) private var openURL
 
@@ -138,7 +130,6 @@ public struct DownloadsView<Source: DownloadListSource>: View {
                 }
             }
             .sheetTitle(String(localized: "Downloads"), onDone: onDone) {
-                // Only rows that ended can go; a running one keeps its row until it ends.
                 if items.contains(where: { !$0.isInProgress }) {
                     Button("Clear") { source.clearList() }
                         .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))
@@ -151,7 +142,6 @@ public struct DownloadsView<Source: DownloadListSource>: View {
         }
         .tint(Style.accent)
         .onAppear { Signposts.signposter.emitEvent(Signposts.downloadsShow) }
-        // A file deleted in Files leaves the list.
         .task { await source.refreshFiles() }
     }
 
@@ -167,8 +157,7 @@ public struct DownloadsView<Source: DownloadListSource>: View {
     }
 }
 
-/// The symbol column shared by the file rows and Show in Files: 32 pt (the widest title2 symbol),
-/// growing with the text, `Spacing.m` to it.
+/// The symbol column shared by the file rows and Show in Files: 32 pt, the widest title2 symbol.
 struct DownloadGlyph: View {
     let symbol: String
     @ScaledMetric(relativeTo: .title2) private var column: CGFloat = 32
@@ -182,9 +171,7 @@ struct DownloadRow<Item: DownloadListItem>: View {
     let item: Item
     let open: (URL) -> Void
     let showInFiles: (URL) -> Void
-    /// Delete File, which the list confirms.
     let delete: () -> Void
-    /// The row's place on screen, where the share sheet presents from.
     @State private var anchor = ShareAnchor()
 
     var body: some View {
@@ -241,15 +228,14 @@ struct DownloadRow<Item: DownloadListItem>: View {
         }
     }
 
-    /// The symbol, name and status, with progress while it runs.
     private var rowContent: some View {
         let file = item.fileURL
         return HStack(spacing: Spacing.m) {
             DownloadGlyph(symbol: symbol)
                 .foregroundStyle(file == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Style.accent))
             VStack(alignment: .leading, spacing: 4) {
-                // An ended download with no file reads as inactive but stays legible: secondary, not the
-                // disabled dimming.
+                // An ended download with no file (failed, cancelled) reads as inactive,
+                // but stays legible: secondary, not the disabled dimming.
                 Text(item.filename)
                     .foregroundStyle(file == nil && !item.isInProgress ? .secondary : .primary)
                     .lineLimit(1)
@@ -302,12 +288,11 @@ struct DownloadRow<Item: DownloadListItem>: View {
 }
 
 /// Where a row's share sheet presents from: the row's own UIKit view, so the sheet comes from the
-/// row's window (the Duo's inner screen can have two) and, on a wide screen, points at it.
+/// window the row is in (the Duo's inner screen can have two) and, on a wide screen, points at it.
 @MainActor
 final class ShareAnchor {
     weak var view: UIView?
 
-    /// Emits the share signpost and presents the share sheet for `file` over whatever is on top.
     func share(_ file: URL) {
         guard let view, var top = view.window?.rootViewController else { return }
         while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
@@ -319,7 +304,6 @@ final class ShareAnchor {
     }
 }
 
-/// An empty view behind the row that hands `ShareAnchor` the row's place in UIKit.
 private struct ShareAnchorView: UIViewRepresentable {
     let anchor: ShareAnchor
 
@@ -352,7 +336,6 @@ public final class FilePreviewController: QLPreviewController, QLPreviewControll
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Whether Quick Look can show `file`.
     public static func canPreview(_ file: URL) -> Bool {
         QLPreviewController.canPreview(file as NSURL)
     }

@@ -13,17 +13,14 @@ public final class SettingsModel {
     public private(set) var isLoaded = false
     /// The custom engine the user defined, kept after switching away so it can be picked again.
     public private(set) var customEngine: SearchEngine?
-    /// The custom engine address being typed.
     public var customTemplate = "" {
         didSet { customError = nil }
     }
-    /// Why the typed custom address was rejected, as a sentence for the footer.
     public private(set) var customError: String?
     public private(set) var isClearing = false
     /// A tab list fits here (the Duo's inner screen). Elsewhere the Tab Layout row is left out; the
     /// stored choice stays for when a wide window returns.
     public var isTabLayoutAvailable = true
-    /// A one-sentence error for an alert, or nil.
     public var errorMessage: String?
 
     public let about: AboutInfo
@@ -31,7 +28,8 @@ public final class SettingsModel {
     private let store: any SettingsStoring
     private let clearer: any BrowsingDataClearing
     private let writes = WriteQueue()
-    /// Bumped by every edit, so a read that started before an edit is not applied over it.
+    /// Bumped by every change the user makes, so a read that started before it is not applied
+    /// over it.
     private var edits = 0
 
     public init(store: any SettingsStoring, clearer: any BrowsingDataClearing, about: AboutInfo = .current) {
@@ -40,8 +38,8 @@ public final class SettingsModel {
         self.about = about
     }
 
-    /// Reads the stored settings; repeat calls are safe. The choices stay disabled until the first
-    /// read finishes, so a change can never save defaults over the stored values.
+    /// Reads the stored settings. Safe to call more than once. The choices stay disabled until
+    /// the first read finishes, so a change can never save defaults over the stored values.
     public func load() async {
         let editsAtStart = edits
         let store = store
@@ -52,7 +50,7 @@ public final class SettingsModel {
                 async let custom = store.savedCustomSearchEngine()
                 return try await (settings, custom)
             }
-            // An edit made while reading is newer than what was read.
+            // A change made while reading is newer than what was read.
             guard edits == editsAtStart else { return }
             self.settings = loaded
             customEngine = savedCustom ?? (loaded.searchEngine.isCustom ? loaded.searchEngine : nil)
@@ -65,7 +63,6 @@ public final class SettingsModel {
 
     // MARK: Choices
 
-    /// The engines offered: the catalog, then the custom engine when there is one.
     public var engineChoices: [SearchEngine] {
         SearchEngine.catalog + (customEngine.map { [$0] } ?? [])
     }
@@ -89,7 +86,6 @@ public final class SettingsModel {
         save { $0.archiveAfter = archive }
     }
 
-    /// Saves the choice; the shell applies it to every window as the save is handed to it.
     public func setAppearance(_ appearance: Appearance) {
         guard isLoaded, appearance != settings.appearance else { return }
         settings.appearance = appearance
@@ -112,8 +108,8 @@ public final class SettingsModel {
         await waitForSaves()
     }
 
-    /// Makes the typed address the search engine if it is valid. Returns whether it was accepted;
-    /// otherwise `customError` says why.
+    /// Validates the typed address and, when it is good, makes it the search engine. Returns
+    /// whether it was accepted; otherwise `customError` says why.
     @discardableResult
     public func useCustomTemplate() -> Bool {
         guard isLoaded else { return false }
@@ -175,7 +171,6 @@ public final class SettingsModel {
         writes.enqueue({ _ = try await store.updateSettings(change) }) { [weak self] _ in
             guard let self else { return }
             errorMessage = Wording.saveFailed
-            // Show what is really stored, so the failed choice can be made again.
             reconcile()
         }
     }
@@ -187,7 +182,7 @@ public final class SettingsModel {
         let store = store
         writes.enqueue({ [weak self] in
             let stored = try await store.settings()
-            // If this read fails, the custom engine on offer stays; the settings still come back.
+            // Unread, the custom engine on offer stays as it is; the settings still come back.
             let savedCustom: SearchEngine?? = try? await store.savedCustomSearchEngine()
             await self?.apply(stored, customEngine: savedCustom, ifUnchangedSince: mark)
         }, onError: { _ in })
@@ -204,7 +199,6 @@ public final class SettingsModel {
         }
     }
 
-    /// Returns when every change so far is saved.
     public func waitForSaves() async {
         await writes.drain()
     }
@@ -232,7 +226,6 @@ extension PageAppearance {
 // MARK: - Wording
 
 extension TabLayout {
-    /// The row value and picker label.
     public var title: String {
         switch self {
         case .above: String(localized: "Above")
@@ -243,7 +236,6 @@ extension TabLayout {
 }
 
 extension ArchiveAfter {
-    /// The row value and picker label.
     public var title: String {
         switch self {
         case .twelveHours: String(localized: "After 12 Hours")
@@ -266,7 +258,6 @@ extension ArchiveAfter {
 }
 
 extension Appearance {
-    /// The row value and picker label.
     public var title: String {
         switch self {
         case .system: String(localized: "System")
@@ -286,7 +277,6 @@ enum Wording {
     static let archiveReadFailed = String(localized: "Plain couldn't load your archived tabs.")
     static let favoritesReadFailed = String(localized: "Plain couldn't load your favorites.")
     static let historyEditFailed = String(localized: "Plain couldn't change your history. Try again.")
-    /// The words of the empty states that show More's symbol (Style.swift); VoiceOver reads these.
     static let favoritesEmpty = String(localized: "Tap More on a page, then Favorite.")
     static let readingListEmpty = String(localized: "Tap More on a page, then Read Later.")
     static let favoritesFailed = String(localized: "Plain couldn't change your favorites. Try again.")

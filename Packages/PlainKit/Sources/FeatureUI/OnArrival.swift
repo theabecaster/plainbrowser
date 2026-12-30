@@ -31,8 +31,8 @@ private struct ArrivalProbe: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             guard window != nil, action != nil else { return }
-            // The next turn of the run loop: only then does the push that adds this view have a
-            // coordinator to wait on.
+            // The next turn of the run loop: by then the push that adds this view has begun and
+            // its coordinator is there to wait on.
             DispatchQueue.main.async { [weak self] in self?.arrive() }
         }
 

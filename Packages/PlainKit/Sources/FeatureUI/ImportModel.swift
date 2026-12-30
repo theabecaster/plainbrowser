@@ -6,25 +6,18 @@ import Observation
 import PerfSignposts
 import Storage
 
-/// The import screen's state: choose a file (or the system's import sheet), read it off the main
-/// thread, show what it holds, import it into the window's profile.
-///
-/// The shell keeps one per window, so leaving the screen never stops an import. Only Cancel stops
-/// it, between batches; what was written stays.
+/// The import screen's state. The shell keeps one per window, so leaving the screen never stops an
+/// import. Only Cancel stops it, between batches; what was written stays.
 @Observable
 public final class ImportModel {
     public enum Phase: Equatable {
-        /// Nothing chosen yet (or a failure, `failure`).
         case idle
-        /// Reading the chosen files.
         case reading
-        /// Read: the summary and Import.
         case ready
         case importing
         case done(ImportResult)
     }
 
-    /// Where the import goes, said under the summary when it matters.
     public struct Destination: Equatable, Sendable {
         /// The window's profile, named only when there are two or more.
         public var profileName: String?
@@ -38,7 +31,6 @@ public final class ImportModel {
     }
 
     public private(set) var phase = Phase.idle
-    /// What the chosen files hold, once read.
     public private(set) var contents: ImportContents?
     /// The history file to import when the files hold several (Safari's profiles).
     public var historySource: HistorySource.ID?
@@ -46,25 +38,23 @@ public final class ImportModel {
     public private(set) var progress = 0.0
     /// A read or an import has taken longer than `FixedChoices.importProgressDelay`: its row shows.
     public private(set) var showsProgress = false
-    /// Why the last read or import failed, one sentence; nil otherwise.
     public private(set) var failure: String?
     public private(set) var destination: Destination
     /// The system's import sheet can show (the browser entitlement); otherwise the screen offers
     /// Safari's export and the file picker.
     public let offersSystemImport: Bool
 
-    /// The shell's actions: the file picker, the system's import sheet, Safari's export in Settings.
     @ObservationIgnored public var chooseFiles: () -> Void = {}
     @ObservationIgnored public var chooseFromBrowser: () -> Void = {}
     @ObservationIgnored public var openSafariExport: () -> Void = {}
-    /// Where an import would go now, read when the summary shows and when Import starts: the
-    /// window's profile can change while the screen is kept.
+    /// Where an import would go now (the window's profile can change while the screen is kept):
+    /// read when the summary shows and when Import starts.
     @ObservationIgnored public var currentDestination: (() -> Destination)?
-    /// Runs as Import is tapped, before the write starts: the shell fixes the database at the same
-    /// moment as the destination the screen names.
+    /// Runs as Import is tapped, before the write starts: the shell fixes the database the write
+    /// goes to at the same moment as the destination the screen names.
     @ObservationIgnored public var willImport: (() -> Void)?
-    /// Runs when an import ends: the shell reloads what the profile keeps, so the favorites above
-    /// the keyboard and the start screen are current before the sheet closes.
+    /// Runs when an import ends: the shell reads what the profile keeps again, so the favorites
+    /// above the keyboard and the start screen are current before the sheet closes.
     @ObservationIgnored public var didImport: ((ImportResult) -> Void)?
 
     public typealias Reader = @Sendable ([URL]) async throws -> ImportContents
@@ -88,10 +78,8 @@ public final class ImportModel {
         progressDelay?.cancel()
     }
 
-    /// Reading or writing: the screen holds its rows still and a new file waits.
     public var isBusy: Bool { phase == .reading || phase == .importing }
 
-    /// The window's profile or mode changed while nothing runs: the next import goes there.
     public func update(destination: Destination) {
         guard !isBusy else { return }
         self.destination = destination
@@ -119,8 +107,8 @@ public final class ImportModel {
         }
     }
 
-    /// What the system's import stream delivered (another browser's data): shows the same summary,
-    /// and writes nothing before Import.
+    /// What the system's import stream delivered (another browser's data): the same summary,
+    /// nothing written before Import.
     public func receive(_ contents: ImportContents) {
         guard !isBusy else {
             failure = Wording.importBusy
@@ -133,18 +121,15 @@ public final class ImportModel {
         }
     }
 
-    /// The stream failed or had nothing: the same message as a file that couldn't be read.
     public func receiveFailed() {
         guard !isBusy else { return }
         fail(Wording.importUnreadable)
     }
 
-    /// Another transfer arrived while one is being read or written.
     public func reportBusy() {
         failure = Wording.importBusy
     }
 
-    /// Safari's export couldn't open from here: the screen says where it is.
     public func reportSafariExportUnavailable() {
         failure = Wording.importSafariExportUnavailable
     }
@@ -157,7 +142,6 @@ public final class ImportModel {
         progress = 0
         let write = write
         let source = historySource
-        // Progress comes from the writer's queue; it lands on the main actor.
         let progress: @Sendable (Double) -> Void = { [weak self] value in
             Task { @MainActor [weak self] in
                 guard let self, self.phase == .importing else { return }
@@ -175,7 +159,6 @@ public final class ImportModel {
         }
     }
 
-    /// Stops an import between batches (what was written stays), or a read.
     public func cancel() {
         task?.cancel()
         if phase == .reading {
@@ -184,7 +167,6 @@ public final class ImportModel {
         }
     }
 
-    /// Back to choosing a file.
     public func chooseAnother() {
         guard !isBusy else { return }
         contents = nil
@@ -257,7 +239,6 @@ public final class ImportModel {
 
     // MARK: Words
 
-    /// The summary's rows, one for each kind the files hold.
     public var summary: [SummaryRow] {
         guard let contents else { return [] }
         var rows: [SummaryRow] = []
@@ -284,7 +265,6 @@ public final class ImportModel {
         }
     }
 
-    /// Under the summary: where it goes, when that isn't obvious; else nothing.
     public var summaryFooter: String {
         var lines: [String] = []
         if destination.fromPrivateWindow { lines.append(Wording.importIntoRegular) }
@@ -292,7 +272,6 @@ public final class ImportModel {
         return lines.joined(separator: " ")
     }
 
-    /// The result in one or two sentences.
     public static func resultText(_ result: ImportResult) -> String {
         if result.historyCleared { return Wording.importStoppedByClear }
         var parts: [String] = []

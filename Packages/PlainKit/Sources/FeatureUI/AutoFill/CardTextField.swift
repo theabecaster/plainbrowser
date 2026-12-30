@@ -11,9 +11,7 @@ struct CardTextField: View {
     let title: String
     let kind: CardFieldShaper.Kind
     @Binding var text: String
-    /// The editor's focus is on this field.
     let isFocused: Bool
-    /// The field took (true) or left (false) the keyboard.
     let onFocus: (Bool) -> Void
 
     var body: some View {
@@ -24,12 +22,11 @@ struct CardTextField: View {
     }
 }
 
-/// What both UIKit fields share: the caret, an edit applied with its undo, and focus.
+/// What both fields share: the caret, an edit applied with its undo, and focus.
 @MainActor
 private protocol CardInput: UIView, UITextInput {
     var currentText: String { get set }
     var wantsFocus: Bool { get set }
-    /// Tells the editor the field's new text.
     var onText: ((String) -> Void)? { get set }
 }
 
@@ -54,8 +51,8 @@ private extension CardInput {
         }
     }
 
-    /// Applies an edit and registers its undo: the field's own undo stack can't follow text set in
-    /// code.
+    /// Applies an edit and registers its undo (the field's own undo stack can't follow text set
+    /// in code).
     func apply(_ edit: CardFieldShaper.Edit) {
         registerUndo(back: currentText, selection: selection)
         place(edit.text, caret: edit.caret)
@@ -63,13 +60,12 @@ private extension CardInput {
     }
 
     func registerUndo(back text: String, selection: NSRange) {
-        // Both field classes answer it (`@objc(undoCardEdit:)`); a protocol extension can't name it
-        // with #selector.
+        // Both field classes answer it (`@objc(undoCardEdit:)`); a protocol extension can't name
+        // it with #selector.
         undoManager?.registerUndo(withTarget: self, selector: NSSelectorFromString("undoCardEdit:"),
                                   object: [text, selection.location, selection.length] as NSArray)
     }
 
-    /// Undo or redo: puts back the text and selection, and registers the way back.
     func undoCardEdit(_ state: NSArray) {
         guard state.count == 3, let text = state[0] as? String, let location = state[1] as? Int,
               let length = state[2] as? Int else { return }
@@ -78,7 +74,6 @@ private extension CardInput {
         onText?(text)
     }
 
-    /// Takes or leaves the keyboard as the editor asks, once the field is in a window.
     func applyFocus() {
         if wantsFocus, window != nil, !isFirstResponder {
             DispatchQueue.main.async { [weak self] in

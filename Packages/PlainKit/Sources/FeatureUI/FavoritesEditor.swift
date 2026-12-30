@@ -3,10 +3,8 @@ import DesignSystem
 import Storage
 import SwiftUI
 
-/// The Favorites sheet: tap a favorite to open it; Rename and Delete are a swipe away and in the
-/// row's menu. Edit shows the reorder handles and delete buttons, and a tap then renames.
-///
-/// `onOpen` gets the page to open; the presenter decides where and dismisses the sheet.
+/// The Favorites sheet. `onOpen` gets the page to open; the presenter decides where and dismisses
+/// the sheet.
 public struct FavoritesEditor: View {
     @Bindable private var model: FavoritesModel
     private let onOpen: (URL) -> Void
@@ -71,7 +69,6 @@ public struct FavoritesEditor: View {
                 }
             } trailing: {
                 if isEditing {
-                    // Ends the editing, not the sheet.
                     Button("Done") { editMode = .inactive }
                         .buttonStyle(SheetHeaderButtonStyle(font: .headline, alignment: .trailing))
                 } else {

@@ -2,13 +2,12 @@ import BrowserCore
 import Foundation
 import Storage
 
-// What the FeatureUI screens need from the rest of the app. The app passes `AppDatabase`
-// (conformances below) or a small adapter to the models' initializers.
+// What the FeatureUI screens need from the rest of the app. The models take these through their
+// initializers; the app passes `AppDatabase` (conformances below) or a small adapter.
 //
 // Every requirement is async and nonisolated, so the database work runs on Storage's queues and
 // never on the main thread.
 
-/// Reads and saves the stored settings.
 public nonisolated protocol SettingsStoring: Sendable {
     func settings() async throws -> BrowserSettings
     func saveSettings(_ settings: BrowserSettings) async throws
@@ -34,7 +33,6 @@ public nonisolated protocol BrowsingDataClearing: Sendable {
     func clearHistoryAndData() async throws
 }
 
-/// The favorites list in the user's order.
 public nonisolated protocol FavoritesStoring: Sendable {
     func favorites() async throws -> [Favorite]
     func renameFavorite(id: Int64, title: String) async throws
@@ -47,7 +45,6 @@ public enum HistoryClearRange: Hashable, Sendable, CaseIterable {
     case today
     case all
 
-    /// The earliest visit the range removes, or nil for all history.
     public func start(now: Date, calendar: Calendar) -> Date? {
         switch self {
         case .lastHour: now.addingTimeInterval(-3600)
@@ -63,12 +60,11 @@ public nonisolated protocol HistoryStoring: Sendable {
     func visits(matching query: String, limit: Int) async throws -> [HistoryVisit]
     /// Removes every visit to `url`. Goes through `HistoryRecorder`, the one owner of history writes.
     func deleteHistory(for url: URL) async throws
-    /// Removes visits made since `start`, or all history when `start` is nil.
     func clearHistory(since start: Date?) async throws
 }
 
 extension AppDatabase: SettingsStoring {}
 extension AppDatabase: FavoritesStoring {}
-// In an extension because the declaration form trips a compiler bug. History deletes go through
-// `AppDatabase.historyRecorder`, the one writer of history.
+// In an extension, not on the declaration: the declaration form trips a compiler bug. History
+// deletes go through `AppDatabase.historyRecorder`, the one writer of history.
 extension AppDatabase: HistoryStoring {}

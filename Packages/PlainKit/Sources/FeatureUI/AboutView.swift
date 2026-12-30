@@ -12,7 +12,6 @@ public struct AboutView: View {
 
     public var body: some View {
         List {
-            // The name on the paper itself, in the intro's New York with its coral fold.
             Section {
                 VStack(spacing: 6) {
                     DisplayText(emphasis: info.name)
@@ -49,7 +48,6 @@ public struct AboutView: View {
         .sheetTitle(String(localized: "About"))
     }
 
-    /// A row that opens a page: its name, and the arrow that says it leaves the sheet.
     private func linkRow(_ title: LocalizedStringKey, _ url: URL, id: String? = nil) -> some View {
         Link(destination: url) {
             EdgeSymbolLabel(title: Text(title), symbol: "arrow.up.right")
@@ -73,7 +71,6 @@ struct EdgeSymbolLabel: View {
     }
 }
 
-/// Credits as rows: what it is, where it is from, its license, and a link to the source's page.
 struct CreditsView: View {
     let title: String
     let credits: [AboutInfo.Credit]
@@ -83,7 +80,6 @@ struct CreditsView: View {
             Section {
                 ForEach(credits) { credit in
                     Link(destination: credit.url) {
-                        // The arrow stays at the trailing edge, centered, however long the source line wraps.
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(credit.part)
@@ -107,7 +103,6 @@ struct CreditsView: View {
     }
 }
 
-/// One license or notice text, read off the main thread when it opens.
 struct DocumentView: View {
     let document: AboutInfo.Document
     @State private var text: String?

@@ -10,7 +10,6 @@ public nonisolated protocol PrivacyReportStoring: Sendable {
     func privacyReport() async throws -> PrivacyReportSummary
 }
 
-/// The last 30 days of the Privacy Report, loaded off the main thread.
 @MainActor
 @Observable
 public final class PrivacyReportModel {
@@ -42,7 +41,6 @@ nonisolated enum HostWrapping {
 }
 
 #if os(iOS)
-/// A host name (`HostWrapping`), read by VoiceOver as itself.
 struct HostText: View {
     let host: String
 
@@ -53,7 +51,6 @@ struct HostText: View {
     }
 }
 
-/// `ValueLabel` with a host name for its title.
 struct HostValueLabel: View {
     let host: String
     let value: String
@@ -67,7 +64,6 @@ struct HostValueLabel: View {
     }
 }
 
-/// The page's trackers, for the sheet Site Settings opens.
 public struct PageTrackersReport: Sendable {
     public let site: String
     public let trackers: [(tracker: String, hosts: [String])]
@@ -81,7 +77,6 @@ public struct PageTrackersReport: Sendable {
 }
 
 extension Wording {
-    /// "3 trackers", "1 tracker": one plural key each.
     static func trackers(_ count: Int) -> String { String(localized: "\(count) trackers") }
     static func sites(_ count: Int) -> String { String(localized: "\(count) sites") }
     static let privacyReportEmpty = String(localized: "No trackers blocked in the last 30 days.")
@@ -133,7 +128,6 @@ public struct PagePrivacyReportView: View {
         .task { await model?.load() }
     }
 
-    /// The hosts the page asked, where they say more than the tracker's name.
     private static func detail(_ item: (tracker: String, hosts: [String])) -> String? {
         let others = item.hosts.filter { $0 != item.tracker && $0 != "www." + item.tracker }
         return others.isEmpty ? nil : others.joined(separator: ", ")
@@ -188,7 +182,6 @@ public struct PrivacyReportView: View {
     }
 }
 
-/// A tracker: its name, and the hosts the page asked under it when they differ.
 private struct TrackerRow: View {
     let name: String
     let detail: String?
@@ -201,7 +194,7 @@ private struct TrackerRow: View {
                 HostText(detail)
                     .font(.footnote)
                     .foregroundStyle(Style.inkSecondary)
-                    // Every host at the accessibility sizes, where two lines hold only a word or two.
+                    // Every host at the accessibility sizes, where two lines hold a word or two.
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     .truncationMode(.middle)
             }

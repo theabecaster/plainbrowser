@@ -1,7 +1,7 @@
 import os
 
-/// The signposts every user-visible interaction emits (AGENTS.md rule 5). The app emits them and
-/// the UI tests measure them by these exact names, so both sides read them from here.
+/// The signposts every user-visible interaction emits. The UI tests measure them by these exact
+/// names, so both sides read them from here.
 ///
 /// See them live: Instruments > os_signpost, subsystem `dev.abrahamgonzalez.plainbrowser`.
 public enum Signposts {
@@ -14,23 +14,21 @@ public enum Signposts {
     /// or the last tab's picture and resting bar in place (message: the opening screen).
     public static let launch: StaticString = "launch"
     /// Interval from `main` entering to the first display-link callback after the first window
-    /// became visible: the run loop turn that showed the window is done and the main thread runs
-    /// the next frame's work. The perf gate's cold launch (`launchMs`): Apple's
-    /// XCTApplicationLaunchMetric records nothing for Plain on the device and only some runs on a
-    /// simulator. Time before `main` (dyld, static initializers) is not in it.
+    /// became visible: the perf gate's cold launch (`launchMs`). Apple's XCTApplicationLaunchMetric
+    /// records nothing for Plain on the device and only some runs on a simulator. Time before
+    /// `main` (dyld, static initializers) is not in it.
     public static let launchFirstFrame: StaticString = "launch.firstFrame"
     /// Event: the search field became first responder at launch.
     public static let searchFieldReady: StaticString = "launch.searchFieldReady"
     /// Interval: the pool creating the warm web view after the first frame.
     public static let webViewWarmUp: StaticString = "webView.warmUp"
-    /// Interval: generating one paper texture tile (DesignSystem `PaperTexture`), off the main
-    /// thread, once per appearance.
+    /// Interval: generating one paper texture tile (`PaperTexture`), off the main thread, once per
+    /// appearance.
     public static let paperTile: StaticString = "paper.tile"
     /// Interval: making the paper's pattern color from a generated tile, on the main thread, once
     /// per appearance and display scale.
     public static let paperPattern: StaticString = "paper.pattern"
-    /// Interval: the user submitting the address bar, until the load is handed to the web view
-    /// (parsing the input, getting a web view, starting the load).
+    /// Interval: the user submitting the address bar, until the load is handed to the web view.
     public static let addressSubmit: StaticString = "address.submit"
     /// Interval from a navigation starting to its first content committing.
     public static let navCommit: StaticString = "nav.commit"
@@ -54,9 +52,8 @@ public enum Signposts {
     /// Event: the user reordered, renamed or deleted favorites.
     public static let favoritesEdit: StaticString = "favorites.edit"
 
-    /// Event: a haptic played (message: its kind). On the same timeline as the motion intervals
-    /// (`tabSwipe`, `galleryCardClose`, …), which is how its sync with the picture is checked
-    /// (docs/research/haptics.md §5).
+    /// Event: a haptic played (message: its kind). On the same timeline as the motion intervals,
+    /// which is how its sync with the picture is checked.
     public static let haptic: StaticString = "haptic"
 
     // MARK: Shell (address bar, toolbar, page)
@@ -65,36 +62,32 @@ public enum Signposts {
     /// sheet's layout applied (the first visual response).
     public static let urlBarFocus: StaticString = "urlBar.focus"
     /// Interval: building the focused field's content (copied link, the page, recent and closed
-    /// pages) from what is already in memory, before the frame that shows the field. Main thread;
-    /// no disk.
+    /// pages) from memory, before the frame that shows the field. Main thread.
     public static let focusContent: StaticString = "urlBar.focusContent"
-    /// Interval: reading the favorites and recent pages for the focused field, off the main
-    /// thread, ahead of the next focus.
+    /// Interval: reading the favorites and recent pages for the focused field, off the main thread.
     public static let focusContentLoad: StaticString = "urlBar.focusContentLoad"
     /// Event: a row the focused field offered before typing was used ("copy", "edit", "copied",
     /// "recent", "closed").
     public static let focusAction: StaticString = "urlBar.focusAction"
     /// Event: the page sheet opened (More, or a long press on the pill).
     public static let pageSheet: StaticString = "pageSheet.open"
-    /// Interval from the page sheet being asked for (the tap on More) to it at rest: the popover's
-    /// growth done on a wide screen (`Motion.popoverOpenRest` after the first frame), the system's
-    /// presentation done otherwise.
+    /// Interval from the tap on More to the page sheet at rest: the popover's growth done on a wide
+    /// screen (`Motion.popoverOpenRest` after the first frame), the system's presentation done
+    /// otherwise.
     public static let pageSheetShow: StaticString = "pageSheet.show"
-    /// Event: the page sheet's first frame is handed to the commit (its view is about to appear
-    /// and, in a popover, its growth is added). From `pageSheet.show`'s start: the main thread's
-    /// part of the tap's dead time, not the frame reaching the glass.
+    /// Event: the page sheet's first frame is handed to the commit. From `pageSheet.show`'s start:
+    /// the main thread's part of the tap's dead time, not the frame reaching the glass.
     public static let pageSheetFirstFrame: StaticString = "pageSheet.firstFrame"
     /// Event: the page sheet's popover starts shrinking back into its button.
     public static let pageSheetClose: StaticString = "pageSheet.close"
     /// Event: editing the page's address began (the page sheet's address, or the page's row).
     public static let editAddress: StaticString = "urlBar.editAddress"
     /// Interval from a tap on the URL pill to the keyboard at rest under the focused field
-    /// (`keyboardDidShow`; `OpenIntervals`). The perf gate's `focusMs`: the system keyboard's own
-    /// rise is inside it, so the app's part is what delays the rise's start.
+    /// (`keyboardDidShow`; `OpenIntervals`). The perf gate's `focusMs`; the system keyboard's own
+    /// rise is inside it.
     public static let urlBarReady: StaticString = "urlBar.ready"
     /// Interval: the search sheet growing from the pill ("open") or shrinking back into it
-    /// ("close"), from the first frame of the motion to its rest. Ends "retargeted" when the other
-    /// direction took over mid-flight.
+    /// ("close"). Ends "retargeted" when the other direction took over mid-flight.
     public static let searchSheetMorph: StaticString = "urlBar.sheetMorph"
     /// Event: how the open search sheet was closed without going anywhere ("outside": a tap on
     /// the dimmed page; "grabber"; "cancel"; "swipe"; "escape").
@@ -109,12 +102,11 @@ public enum Signposts {
     /// "dismiss" (Escape or Forward Delete), "backspace" (taken away), "return" (Return opened it).
     public static let inlineCompletion: StaticString = "urlBar.completion"
     /// The part of `urlBar.ready` before the keyboard starts rising: a tap on the URL pill to
-    /// `keyboardWillShow` (the shell's work, the commit of that frame and the keyboard's setup).
-    /// The rest of `urlBar.ready` is the system keyboard's own rise. Reported beside `focusMs`.
+    /// `keyboardWillShow`. The rest is the system keyboard's own rise. Reported beside `focusMs`.
     public static let urlBarKeyboardStart: StaticString = "urlBar.keyboardStart"
-    /// The reference screen's tap to keyboard at rest (`-PlainPerfReference`, test runs only): a
-    /// bare UIKit screen with one text field and a button, so `urlBar.ready` and `tab.newReady` can
-    /// be read against what UIKit alone takes on the same device (docs/research/perf-pass-3.md).
+    /// The reference screen's tap to keyboard at rest (`-PlainPerfReference`, test runs only), so
+    /// `urlBar.ready` and `tab.newReady` can be read against what UIKit alone takes on the same
+    /// device.
     public static let referenceReady: StaticString = "reference.ready"
     /// The reference screen's tap to `keyboardWillShow`, as `urlBar.keyboardStart`.
     public static let referenceKeyboardStart: StaticString = "reference.keyboardStart"
@@ -124,8 +116,8 @@ public enum Signposts {
     /// Interval from a keystroke in the address bar to its local suggestions (history and
     /// favorites) being on screen. Engine suggestions arrive later and are not part of it.
     public static let suggestionsShown: StaticString = "search.suggestions"
-    /// Interval: the search sheet putting one suggestion list on screen (matching rows to
-    /// suggestions, laying them out, starting their animation). Main-thread work per update; a
+    /// Interval: the search sheet putting one suggestion list on screen. Main-thread work per
+    /// update; a
     /// keystroke makes one or more updates (local pages, then the engine's suggestions).
     public static let suggestionsApply: StaticString = "search.suggestionsApply"
     /// Event: the user began scrolling the search sheet's rows (one event per drag begin).
@@ -147,18 +139,17 @@ public enum Signposts {
     /// Interval: from frameless ending to the bars at rest. Message: why it ended.
     public static let framelessLeave: StaticString = "frameless.leave"
     /// Event: the tab strip, part way under the top bar's band with the bar already out, comes the
-    /// rest of the way out in its own spring (another tab shown, the reader asking for the tabs).
+    /// rest of the way out in its own spring.
     public static let stripRelease: StaticString = "toolbar.stripRelease"
     /// Event: a move up the page under the top bar brings the tucked tab strip back with the bar
-    /// (the reader's drag passed `FixedChoices.stripRevealDragTravel`, or an upward flick let go).
-    /// Message: "drag" or "flick".
+    /// (past `FixedChoices.stripRevealDragTravel`, or an upward flick let go). Message: "drag" or
+    /// "flick".
     public static let stripScrollReveal: StaticString = "toolbar.stripScrollReveal"
     /// Event: the status items fade out with the top bar's collapse, or back in as it expands
     /// ("hidden", "shown"; the Duo's inner screen).
     public static let statusItems: StaticString = "toolbar.statusItems"
-    /// Interval: the shell's work in one page scroll callback (the toolbar's tracking, pull to
-    /// refresh). Emitted only while a signpost recorder listens; the main-thread cost per scroll
-    /// frame.
+    /// Interval: the shell's main-thread work in one page scroll callback. Emitted only while a
+    /// signpost recorder listens.
     public static let scrollStep: StaticString = "toolbar.scrollStep"
     /// Event: pull to refresh crossed its threshold and is armed.
     public static let pullToRefreshArm: StaticString = "ptr.arm"
@@ -169,8 +160,7 @@ public enum Signposts {
     /// Event: Back or Forward from a button (the swipe gestures show up as navigations).
     public static let navBack: StaticString = "nav.back"
     public static let navForward: StaticString = "nav.forward"
-    /// Event: the share sheet opened (message: what from, where it says: "download" from the
-    /// Downloads list).
+    /// Event: the share sheet opened (message: what from).
     public static let share: StaticString = "share.open"
     /// Events: page menu actions.
     public static let reload: StaticString = "page.reload"
@@ -331,8 +321,8 @@ public enum Signposts {
     /// leaves (or rejoins) every page of the site.
     public static let openPageAnyway: StaticString = "contentBlocking.openPageAnyway"
     /// Interval: the tab restored at launch waiting for its rule lists before it loads
-    /// (`ContentBlocker.firstRulesAttached`): about 1 ms on a normal launch; after a format change,
-    /// until the priority list has compiled.
+    /// (`ContentBlocker.firstRulesAttached`): about 1 ms, or until the priority list has compiled
+    /// after a format change.
     public static let contentBlockingFirstRules: StaticString = "contentBlocking.firstRules"
 
     // MARK: Session restore
@@ -353,20 +343,21 @@ public enum Signposts {
     public static let launchPictureHandoff: StaticString = "launch.pictureHandoff"
     /// Event: a fresh search opened over the last tab (message: "launch" or "return").
     public static let freshSearch: StaticString = "launch.freshSearch"
-    /// Interval, twice a launch: the launch splash's work on the main thread before the first
-    /// frame ("prepare": the icon read and starting the off-main work as the scene connects;
-    /// "show": its window and layers). Inside `launch.firstFrame`.
+    /// Interval, twice a launch: the launch splash's work on the main thread before the first frame
+    /// ("prepare": the icon read and starting the off-main work; "show": its window and layers).
+    /// Inside `launch.firstFrame`.
     public static let launchSplashBuild: StaticString = "launch.splashBuild"
     /// Interval: the launch splash on screen, from the app's first frame to the splash gone
-    /// (message: how it ended: "metal", "iris", "crossfade", "skipped", "left", or "missed" when its pictures were not drawn in time and no splash showed).
+    /// (message: how it ended: "metal", "iris", "crossfade", "skipped", "left", or "missed" when
+    /// its pictures were not drawn in time and no splash showed).
     public static let launchSplash: StaticString = "launch.splash"
     /// Interval: the dive itself, from its first movement to the app filling the screen.
     public static let launchSplashDive: StaticString = "launch.splashDive"
     /// Event: the dive's frame timing (message: frames, intervals, late frames, CPU and GPU time).
     public static let launchSplashFrames: StaticString = "launch.splashFrames"
     /// Interval: the first-run launch's fold before the dive, from scheduling it to the corner
-    /// landing (Core Animation's completion; message "landed", or "missed" as an event when its
-    /// pictures were not drawn in time and the splash went on without it).
+    /// landing (message "landed", or "missed" as an event when its pictures were not drawn in
+    /// time).
     public static let launchSplashFold: StaticString = "launch.splashFold"
     /// Event: a haptic cue with an animation (the fold's landing, the dive's build-up). Message:
     /// the cue, its taps and how far ahead it was scheduled (ms).
@@ -374,14 +365,12 @@ public enum Signposts {
 
     // MARK: Tabs (TabStore). The shell emits these around its `TabStore` calls.
 
-    /// Interval: a new tab, from the open request (new-tab button, link, popup) to its pane
-    /// showing it (or, in the background, to it being in the list). Message: "shown",
-    /// "background", "popup", or "reused" when New Tab found an empty tab of its kind on screen
-    /// and opened the field on it.
+    /// Interval: a new tab, from the open request to its pane showing it (or, in the background, to
+    /// it being in the list). Message: "shown", "background", "popup", or "reused" when New Tab
+    /// opened the field on an empty tab already on screen.
     public static let tabOpen: StaticString = "tab.open"
-    /// Interval from New Tab (a menu, the gallery, a swipe past the last tab) to the keyboard at
-    /// rest under the new tab's focused search field (`keyboardDidShow`; `OpenIntervals`). The perf
-    /// gate's `newTabMs`.
+    /// Interval from New Tab to the keyboard at rest under the new tab's focused search field
+    /// (`keyboardDidShow`; `OpenIntervals`). The perf gate's `newTabMs`.
     public static let newTabReady: StaticString = "tab.newReady"
     /// Event: the bar's New Tab button, tapped ("tap") or its long-press menu's other kind ("menu");
     /// the page sheet's New Tab chip where the bar has none ("sheet").
@@ -418,13 +407,12 @@ public enum Signposts {
     /// Interval: a swipe along the expanded address bar, from the finger starting to move until the
     /// page settles. Exclusive and without an end message, so XCTOSSignpostMetric measures it.
     public static let tabSwipe: StaticString = "tab.swipe"
-    /// Interval: a bar swipe from the finger lifting until the page settles (visibly at rest,
-    /// `visualSettle`) and the new tab has taken over. The part Plain owns: it leaves out the
-    /// finger's own travel, which in UI tests is the test's scripted drag.
+    /// Interval: a bar swipe from the finger lifting until the page visibly rests (`visualSettle`)
+    /// and the new tab has taken over. The part Plain owns: it leaves out the finger's own travel.
     public static let tabSwipeSettle: StaticString = "tab.swipeSettle"
-    /// Interval inside `tab.swipeSettle`: the page at rest on the neighbour, its web view moving
-    /// into the page container (`completeTabSwipe`). A live neighbour takes touches when it ends; a
-    /// restored one keeps its picture over the page until it has loaded (up to 1.5 s).
+    /// Interval inside `tab.swipeSettle`: the neighbour's web view moving into the page container.
+    /// A live neighbour takes touches when it ends; a restored one keeps its picture over the page
+    /// until it has loaded (up to 1.5 s).
     public static let tabSwipeHandoff: StaticString = "tab.swipeHandoff"
     /// Event right after `tab.swipe` ends: where it landed, "switched" (the neighbour tab),
     /// "stayed", "newTab" (past the last tab) or "cancelled".
@@ -465,7 +453,7 @@ public enum Signposts {
     /// Event: the gallery switched to another profile's tabs from its profile switcher.
     public static let profileShow: StaticString = "profile.show"
     /// Event: a way to another profile's tab that is not an explicit pick was refused, and the
-    /// window kept its profile (F14 of the tab model).
+    /// window kept its profile.
     public static let profileKept: StaticString = "profile.kept"
     /// Event: a profile was made, from the gallery's More menu or the switcher.
     public static let profileCreate: StaticString = "profile.create"
@@ -489,30 +477,27 @@ public enum Signposts {
     /// Event: a line saying a feature is off for Plain (a site's camera, microphone or location
     /// request, Save Image, cellular data). The message says which.
     public static let systemAccessNotice: StaticString = "systemAccess.notice"
-    /// Event: Settings from such a line, or a Site Settings row that is off in Settings: Plain's page
-    /// in the Settings app opens.
+    /// Event: Plain's page in the Settings app opens, from such a line or a Site Settings row that
+    /// is off in Settings.
     public static let openSettings: StaticString = "systemAccess.openSettings"
     /// Event: Site Settings changed a site's camera, microphone, location or motion answer.
     public static let sitePermissionChange: StaticString = "site.permission"
 
     // MARK: Tab gallery (TabGalleryUI emits these)
 
-    /// Interval: opening the gallery, from the tabs button or the swipe up (the shell getting the
-    /// gallery ready and the page's snapshot, since 2026-11-27) until the page visibly rests on
+    /// Interval: opening the gallery, from the tabs button or the swipe up until the page visibly
+    /// rests on
     /// its card (`visualSettle`; Core Animation finishes the spring's tail a few hundred ms later).
     public static let galleryShow: StaticString = "gallery.show"
     /// Where `gallery.show` counts the page as at rest, in points: within this distance of its card
-    /// on every edge, and moving less than this in a frame (so a page still crossing the card's
-    /// frame at speed doesn't count). Half a point is below what the eye can see move.
+    /// on every edge, and moving less than this in a frame. Half a point is below what the eye can
+    /// see move.
     public static let visualSettle: Double = 0.5
-    /// Interval: a card zooming into its page, until the page visibly rests there (`visualSettle`,
-    /// the same rule as `gallery.show`, since 2026-11-27); the live page takes over then.
+    /// Interval: a card zooming into its page, until the page visibly rests there (`visualSettle`).
     public static let galleryOpenTab: StaticString = "gallery.openTab"
-    /// Interval: the dead time before the page moves into its card, from where `gallery.show`
-    /// starts (the tabs button's action, or the swipe up's pan starting) to the first frame whose
-    /// page has moved at least a quarter point. A late start reads as lag however quick the spring
-    /// is (docs/research/motion-audit.md); the gallery perf test reports it, unbudgeted. Not under
-    /// Reduce Motion (nothing moves).
+    /// Interval: the dead time from where `gallery.show` starts to the first frame whose page has
+    /// moved at least a quarter point. A late start reads as lag however quick the spring is; the
+    /// gallery perf test reports it, unbudgeted. Not under Reduce Motion (nothing moves).
     public static let galleryShowFirstFrame: StaticString = "gallery.showFirstFrame"
     /// Interval: the same for `gallery.openTab`, from the card's tap to its first moved frame.
     public static let galleryOpenTabFirstFrame: StaticString = "gallery.openTabFirstFrame"
@@ -545,25 +530,24 @@ public enum Signposts {
     /// Event: a finger spun the mark on the start screen.
     public static let startMarkSpin: StaticString = "start.markSpin"
 
-    /// Interval: putting a tab's page on screen (tab switch). Restoring a discarded tab starts here
-    /// too; its page coming back is `tab.restore`.
+    /// Interval: putting a tab's page on screen. Restoring a discarded tab starts here too; its
+    /// page coming back is `tab.restore`.
     public static let tabAttach: StaticString = "tab.attach"
     /// Interval from a discarded tab's restore starting to its page committing.
     public static let tabRestore: StaticString = "tab.restore"
     /// Interval: checking that WebKit still has a store's session cookies (launch, return from the
-    /// background) and putting the saved ones back when it lost them. Page loads in that store
-    /// wait for it (`SessionCookieKeeper`).
+    /// background) and putting the saved ones back. Page loads in that store wait for it
+    /// (`SessionCookieKeeper`).
     public static let sessionCookiesCheck: StaticString = "sessionCookies.check"
     /// Interval from a tab's discard starting (reading its state) to its web view being released.
     public static let tabDiscard: StaticString = "tab.discard"
     /// Interval of a tab thumbnail snapshot, until WebKit returns the image.
     public static let tabSnapshot: StaticString = "tab.snapshot"
-    /// Interval: drawing an empty tab's card, its mode's resting start screen, off screen (the
-    /// first card of a look: a mode, appearance, text size, profile name or shortcuts). The
-    /// message is the mode ("regular", "private").
+    /// Interval: drawing an empty tab's card off screen, the first of a look (mode, appearance,
+    /// text size, profile name or shortcuts). The message is the mode ("regular", "private").
     public static let startPictureDraw: StaticString = "startPicture.draw"
-    /// Interval: fetching a site's icon, from the page's answer to the icon stored (or none
-    /// found). Off the main thread but for the page's answer. The message is "stored" or "none".
+    /// Interval: fetching a site's icon, from the page's answer to the icon stored. The message is
+    /// "stored" or "none".
     public static let faviconFetch: StaticString = "favicon.fetch"
     /// Interval: decoding a stored icon at a view's size, off the main thread.
     public static let faviconDecode: StaticString = "favicon.decode"
@@ -596,16 +580,16 @@ public enum Signposts {
     /// Event: Clear List in the Downloads sheet (the rows go, the files stay).
     public static let downloadsClear: StaticString = "downloads.clear"
     /// Interval: PassKit loaded, off the main thread, the first time a page serves a Wallet pass
-    /// (once per process; it is never loaded at launch); the message is "loaded" or "missing".
+    /// (once per process); the message is "loaded" or "missing".
     public static let walletLoad: StaticString = "wallet.load"
     /// Interval: a downloaded Wallet pass (or bundle) read off the main thread, from the finished
     /// download to the passes PassKit read; the message is "read" or "unreadable".
     public static let walletRead: StaticString = "wallet.read"
     /// Event: the system's Add to Wallet sheet shown for a pass a page sent.
     public static let walletShow: StaticString = "wallet.show"
-    /// Interval: EventKit or Contacts (with their UI frameworks) loaded, off the main thread, the
-    /// first time a page sends a calendar file or a contact card (once per process each); the
-    /// message is the kind and "loaded" or "missing".
+    /// Interval: EventKit or Contacts loaded, off the main thread, the first time a page sends a
+    /// calendar file or a contact card (once per process each); the message is the kind and
+    /// "loaded" or "missing".
     public static let systemFileLoad: StaticString = "systemFile.load"
     /// Interval: a downloaded calendar file, contact card or 3D model read off the main thread;
     /// the message is the kind and "read" or "unreadable".
@@ -759,8 +743,7 @@ public enum Signposts {
     /// Event: another window was brought forward from the tabs menu.
     public static let windowSwitch: StaticString = "window.switch"
     /// Interval: a size change of the window (fold, unfold, rotation), from
-    /// `viewWillTransition(to:with:)` to its completion. The page insets apply with each pane's
-    /// new frame within it. The message is the target size.
+    /// `viewWillTransition(to:with:)` to its completion. The message is the target size.
     public static let foldTransition: StaticString = "fold.transition"
     /// Event: a page back at the size it was read at after a turn went back to exactly that place
     /// (`PageTurnAnchor`).
@@ -832,12 +815,10 @@ public enum Signposts {
     #if DEBUG
     // MARK: Messages phase 0 proofs (Debug only; docs/research/messages-proofs.md)
 
-    // The post zoom's intervals (`messages.openPost`, `messages.backToConversation`) are Messages'
-    // own now: `Signposts+MessagesUI.swift`.
+    // The post zoom's intervals are in `Signposts+MessagesUI.swift`.
     /// Event: a proof screen opened (message: which).
     public static let proofOpen: StaticString = "proof.open"
-    // The card build's intervals (`proof.card*`) are in `Signposts+MessagesUI.swift`: the
-    // builder is Messages' own now.
+    // The card build's intervals (`proof.card*`) are in `Signposts+MessagesUI.swift`.
     /// Interval: an embed's host page shown, until the embed's iframe fired `load` (message: platform).
     public static let proofEmbedLoad: StaticString = "proof.embedLoad"
     /// Event: the first real tap on an embed.

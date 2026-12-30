@@ -6,15 +6,15 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import WebKit
 
-// Links that belong to an app (docs/research/app-links.md): the engine's part. A tapped link in
-// a page is WebKit's (`.allow` lets it hand a cross-host tap to the app that claims it). This is
-// the rest: the redirect hops of a load Plain started from outside, and custom schemes.
+// Links that belong to an app. A tapped link in a page is WebKit's (`.allow` lets it hand a
+// cross-host tap to the app that claims it). This is the rest: the redirect hops of a load Plain
+// started from outside, and custom schemes.
 
 // MARK: - A real tap
 
-/// Sees touches on a web view without taking part in them: it recognizes nothing, prevents
-/// nothing and delays nothing. A tap is a touch that ended where it began (a scroll is not one);
-/// a hardware Return or Space counts too (a focused link activated from the keyboard).
+/// Sees touches on a web view without taking part in them: it recognizes nothing, prevents nothing
+/// and delays nothing. A tap is a touch that ended where it began; a hardware Return or Space
+/// counts too.
 final class RealTapRecognizer: UIGestureRecognizer {
     /// Any finger came down, or a key: the user is acting on the page.
     var onTouch: (() -> Void)?
@@ -85,9 +85,9 @@ extension WebViewPool {
             self.decide = decide
         }
 
-        /// One dropped unanswered is cancelled: WebKit raises (NSInternalInconsistencyException,
-        /// a crash) when a decision handler goes away uncalled, e.g. when the pool went (its
-        /// window closed) while the app check waited.
+        /// One dropped unanswered is cancelled: WebKit raises an exception (a crash) when a
+        /// decision handler goes away uncalled, e.g. when the window closed while the app check
+        /// waited.
         isolated deinit {
             settle(.cancel)
         }
@@ -99,13 +99,12 @@ extension WebViewPool {
         }
     }
 
-    /// The redirect window of the load Plain started in a tab (`AppLinkRedirectWindow`), tied to
-    /// that load's navigation.
+    /// The redirect window of the load Plain started in a tab, tied to that load's navigation.
     final class AppLinkWindowState {
         var rules: AppLinkRedirectWindow
-        /// The navigation `load(_:)` returned: a hop is one of its requests, nothing else.
+        /// A hop is one of its requests, nothing else.
         weak var navigation: WKNavigation?
-        /// The hop being offered to apps: WebKit waits for this answer.
+        /// WebKit waits for this answer.
         var held: HeldDecision?
 
         init(rules: AppLinkRedirectWindow, navigation: WKNavigation?) {
@@ -114,13 +113,12 @@ extension WebViewPool {
         }
     }
 
-    /// What a slot keeps for app links.
     struct SlotAppLinks {
-        /// The last real tap on the web view; nil once it opened a direct scheme (one tap opens
-        /// one composer or call, never a script's second one).
+        /// Nil once it opened a direct scheme: one tap opens one composer or call, never a script's
+        /// second one.
         var lastTap: ContinuousClock.Instant?
         var promptGate = ExternalPromptGate()
-        /// "Couldn't open this link" showed for the page on screen (once per tab per page).
+        /// Said once per tab per page.
         var toldOpenFailed = false
         var window: AppLinkWindowState?
         var recognizer: RealTapRecognizer?
@@ -130,11 +128,10 @@ extension WebViewPool {
 // MARK: - Pool
 
 extension WebViewPool {
-    /// Watches the slot's web view for real taps.
     func installTapWatch(on slot: Slot) {
         let recognizer = RealTapRecognizer()
-        // Any touch on the page (a tap, a scroll, a pinch, a long press) ends the redirect
-        // window, and a held arrival's wait, as the finger comes down: the tab is the user's now.
+        // Any touch on the page ends the redirect window, and a held arrival's wait, as the finger
+        // comes down: the tab is the user's now.
         recognizer.onTouch = { [weak self, weak slot] in
             guard let self, let slot else { return }
             if let tab = slot.tab { self.endAppLinkWait(of: tab) } else { self.endAppLinkWindow(slot) }
@@ -148,9 +145,8 @@ extension WebViewPool {
         slot.appLinks.recognizer = recognizer
     }
 
-    /// A link or form the user tapped started a page load in this window (a new window's too).
-    /// The update intro reads it at launch: a tapped link started something
-    /// (docs/research/update-intro.md §3.1).
+    /// A tapped link or form started a page load in this window (a new window's too). The update
+    /// intro reads it at launch.
     func noteTappedNavigation(_ tab: Tab, _ action: WKNavigationAction) {
         guard action.navigationType == .linkActivated || action.navigationType == .formSubmitted,
               isTapped(tab, isLinkActivation: true) else { return }
@@ -167,7 +163,7 @@ extension WebViewPool {
     }
 
     /// A custom-scheme navigation (`mailto:`, `tel:`, another app's scheme), already cancelled in
-    /// the page (docs/research/app-links.md, 4.3). Only for the tab on screen.
+    /// the page. Only for the tab on screen.
     func openExternally(_ url: URL, from tab: Tab, isLinkActivation: Bool, isMainFrame: Bool) {
         guard isAttached(tab), let host, let slot = slot(for: tab) else { return }
         let tapped = isTapped(tab, isLinkActivation: isLinkActivation)
@@ -222,8 +218,8 @@ extension WebViewPool {
 
     // MARK: Redirect hops
 
-    /// Loads `url` in `tab` and offers the load's GET redirect hops to apps until the page
-    /// commits (4.2). `url` itself was offered before the tab was made.
+    /// Offers the load's GET redirect hops to apps until the page commits. `url` itself was offered
+    /// before the tab was made.
     func loadOfferingRedirects(_ url: URL, in tab: Tab, closesTab: Bool) {
         userNavigated(in: tab)
         performAskedLoad(url, in: tab) { [weak self] webView in
@@ -291,7 +287,6 @@ extension WebViewPool {
         held?.settle(.cancel)
     }
 
-    /// The window's navigation committed or failed.
     func appLinkNavigationEnded(_ navigation: WKNavigation?, in slot: Slot, committed: Bool) {
         guard let state = slot.appLinks.window else { return }
         if committed || navigation === state.navigation { endAppLinkWindow(slot) }
@@ -299,8 +294,8 @@ extension WebViewPool {
 
     // MARK: An arrival still waiting for its answer
 
-    /// Shows `url` as the tab's address with the load bar, loading nothing: a link from another
-    /// app whose app check has not answered in time (4.4).
+    /// Shows `url` as the tab's address with the load bar, loading nothing: the app check for a
+    /// link from another app has not answered in time.
     func holdForApp(_ url: URL, in tab: Tab) {
         endAppLinkWait(of: tab)
         tab.appLinkHold = url
@@ -309,7 +304,6 @@ extension WebViewPool {
         tab.setProgress(EngineChoices.heldLoadProgress)
     }
 
-    /// The late answer for a held tab. `.dropped` when the tab no longer waits.
     func resolveAppHold(of tab: Tab, opened: Bool) -> Tab.AppHoldOutcome {
         guard let url = tab.appLinkHold else { return .dropped }
         tab.appLinkHold = nil
@@ -351,14 +345,14 @@ extension Tab {
         case dropped
         /// No app took the link: it loads now.
         case loaded
-        /// An app took the link: the shell closes the tab.
+        /// The shell closes the tab.
         case closes
     }
 
-    /// Loads a link that came from outside the page (another app, a chat, a comment, a post
-    /// frame) after no app took it: the load's redirect hops are offered to apps until the page
-    /// commits, and when one takes a hop the engine tells the host (`appTookLinkIn`), which
-    /// closes the tab if `closesTabOnHandoff`. A private tab loads it plainly.
+    /// Loads a link that came from outside the page (another app, a chat, a comment, a post frame)
+    /// after no app took it. Its redirect hops are offered to apps until the page commits; when one
+    /// takes a hop the host hears it (`appTookLinkIn`) and closes the tab if `closesTabOnHandoff`.
+    /// A private tab loads it plainly.
     public func loadFromOutside(_ url: URL, closesTabOnHandoff: Bool) {
         guard let pool else { return }
         if isPrivate {

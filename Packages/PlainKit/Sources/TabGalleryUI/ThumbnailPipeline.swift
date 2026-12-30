@@ -2,20 +2,18 @@
 import BrowserCore
 import UIKit
 
-/// Turns the data source's images into ready-to-draw bitmaps at the size a card shows them.
-///
-/// Decoding and downsampling run off the main thread (`byPreparingThumbnail(ofSize:)`), so a cell
-/// only ever assigns a decoded image and Core Animation never decodes during a scroll. One load per
-/// key at a time: a visible cell and a prefetch asking for the same image share one task.
+/// Turns the data source's images into decoded bitmaps at the size a card shows them, off the main
+/// thread, so Core Animation never decodes during a scroll. One load per key at a time: a visible
+/// cell and a prefetch asking for the same image share one task.
 @MainActor
 final class ThumbnailPipeline {
     nonisolated struct Key: Hashable, Sendable {
         let id: UUID
         let revision: Int
-        /// Pixel width the image is prepared at; a new card width prepares a new copy.
+        /// A new card width prepares a new copy.
         let pixelWidth: Int
-        /// The tallest part kept, as height over width in thousandths (0 keeps all). A card shows
-        /// only the top of its page, so only that part is decoded and cached.
+        /// The tallest part kept, as height over width in thousandths (0 keeps all): a card shows
+        /// only the top of its page.
         let maxAspectPermille: Int
         let kind: Kind
     }
@@ -33,7 +31,6 @@ final class ThumbnailPipeline {
         cache.object(forKey: KeyBox(key))
     }
 
-    /// The prepared image for `key`, loading it with `source` when it is not cached.
     func image(for key: Key, source: @escaping @MainActor () async -> UIImage?) async -> UIImage? {
         if let image = cached(key) { return image }
         if let task = inFlight[key] { return await task.value }
@@ -51,7 +48,6 @@ final class ThumbnailPipeline {
         return image
     }
 
-    /// Starts loading `key` without waiting for it (prefetching).
     func warm(_ key: Key, source: @escaping @MainActor () async -> UIImage?) {
         guard cached(key) == nil, inFlight[key] == nil else { return }
         Task { _ = await image(for: key, source: source) }
@@ -61,9 +57,8 @@ final class ThumbnailPipeline {
         cache.removeAllObjects()
     }
 
-    /// Downsamples to `pixelWidth`, keeps the top `maxAspectPermille` of it, and decodes, all off
-    /// the main thread (`@concurrent`). Drawing into an image renderer leaves a decoded bitmap, so
-    /// Core Animation never decodes it during a scroll.
+    /// Downsamples to `pixelWidth` and keeps the top `maxAspectPermille` of it. Drawing into an
+    /// image renderer leaves a decoded bitmap.
     @concurrent private nonisolated static func prepare(
         _ image: UIImage, pixelWidth: Int, maxAspectPermille: Int, opaque: Bool
     ) async -> UIImage? {

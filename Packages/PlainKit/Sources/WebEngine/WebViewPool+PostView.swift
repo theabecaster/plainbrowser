@@ -4,20 +4,16 @@ import PerfSignposts
 import UIKit
 import WebKit
 
-/// Post View in a tab (docs/research/post-viewing.md, "Post View"; owner, 2026-12-08): a post of
-/// a platform with an official embed that ends up in Plain shows in the post frame, Plain's own
-/// view of it, with Show Website always on screen.
+/// Post View in a tab: a post of a platform with an official embed shows in the post frame, Plain's
+/// own view of it, with Show Website always on screen.
 ///
 /// It is decided when the page's answer arrives (`decidePolicyFor response`), never when the
-/// navigation starts: by then WebKit has already offered a tapped link to the app that claims it
-/// (`.allow` in the action's decision), and Plain's own loads from other apps and chats were
-/// offered before the tab was made (`AppLinkCenter`). An app link that an app takes never
-/// reaches this point, so Post View never stands in the way of iOS's app links.
+/// navigation starts: by then the link has already been offered to the app that claims it, so Post
+/// View never stands in the way of iOS's app links.
 extension WebViewPool {
-    /// What a slot keeps for Post View.
     struct SlotPostView {
         /// The main-frame navigation in flight that went to a post: the first post address it
-        /// reached and what Plain knew of the navigation then. Nil for any other navigation.
+        /// reached and what Plain knew of the navigation then.
         var pending: (url: URL, navigation: PostViewRules.Navigation, id: WKNavigation?)?
         /// The page Show Website's load of a post already in History showed (`Tab.postViewVisited`): its title does not rename the post's visit.
         weak var quietItem: WKBackForwardListItem?
@@ -26,21 +22,19 @@ extension WebViewPool {
         var revealWatch: Task<Void, Never>?
     }
 
-    /// A main-frame navigation's decision: notes whether it is going to a post. A hop of the
-    /// same navigation (a share link's redirect, or the platform's own redirect to a sign-in
-    /// page) keeps the post it already reached.
+    /// Notes whether a main-frame navigation is going to a post. A hop of the same navigation (a
+    /// share link's redirect, or the platform's own redirect to a sign-in page) keeps the post it
+    /// already reached.
     func notePostViewAction(_ action: WKNavigationAction, url: URL, in slot: Slot, webView: WKWebView) {
-        // A redirect hop of the navigation that reached the post keeps it: the same navigation
-        // where WebKit names it, else an untapped hop while that navigation is in flight (Plain's
-        // own loads, Back and Forward clear the post first: `userNavigated`).
+        // The same navigation where WebKit names it, else an untapped hop while that navigation is
+        // in flight (Plain's own loads, Back and Forward clear the post first: `userNavigated`).
         let isHop: Bool = {
             guard let pending = slot.postView.pending, slot.isNavigationProvisional else { return false }
             if let id = pending.id, let current = action.mainFrameNavigation { return id === current }
             return action.navigationType == .other
         }()
         if isHop { return }
-        // A link the user taps in the page an outside link opened is met inside Plain. A real
-        // tap only: WebKit calls a script's `click()` a link activation too, and a page an
+        // A real tap only: WebKit calls a script's `click()` a link activation too, and a page an
         // outside link opened must not click its way into Post View.
         if let tab = slot.tab, tab.arrivedFromOutside,
            action.navigationType == .linkActivated || action.navigationType == .formSubmitted,
@@ -55,9 +49,9 @@ extension WebViewPool {
             || action.navigationType == .formResubmitted
         slot.postView.pending = (url, PostViewRules.Navigation(
             isBackForward: action.navigationType == .backForward, isReload: action.navigationType == .reload,
-            // The page on screen: its committed history item. `webView.url` is already the new
-            // address for a load Plain starts (a typed address, a link from another app or a
-            // chat), which made such a post look like a tap inside its own site.
+            // The page on screen is its committed history item: `webView.url` is already the new
+            // address for a load Plain starts, which would make such a post look like a tap inside
+            // its own site.
             isFormSubmission: isForm, isRestoring: slot.isRestoring, from: webView.backForwardList.currentItem?.url,
             websiteWanted: slot.tab?.postViewWebsiteWanted ?? [],
             // The load Plain started for a link from outside, its redirects and whatever the
@@ -66,8 +60,8 @@ extension WebViewPool {
         ), action.mainFrameNavigation)
     }
 
-    /// The page's answer came: the post Post View shows in its place, or nil when the page
-    /// loads. Called once per main-frame answer that WebKit will show.
+    /// The post Post View shows in place of the page, or nil when the page loads. Called once per
+    /// main-frame answer that WebKit will show.
     func postViewAnswer(final: URL?, in slot: Slot) -> SocialLink? {
         guard let pending = slot.postView.pending else { return nil }
         slot.postView.pending = nil
@@ -75,8 +69,8 @@ extension WebViewPool {
         return PostViewRules.post(for: pending.url, final: final, navigation: pending.navigation)
     }
 
-    /// The tab's navigation was answered with a post: Post View takes the page's place. The
-    /// page the link was tapped on, if any, stays in the web view under it; Back shows it again.
+    /// The page the link was tapped on, if any, stays in the web view under Post View; Back shows
+    /// it again.
     func showPostView(_ link: SocialLink, in tab: Tab) {
         guard let slot = slot(for: tab) else { return }
         let coversPage = slot.webView.url != nil
@@ -84,8 +78,6 @@ extension WebViewPool {
         framePost(FramedPost(link: link), in: tab)
         tab.postFrame?.coversPage = coversPage
         TestIsolation.note("postView")
-        // A change of what the page area shows, in place: a crossfade from the page the link was
-        // on (ui-motion §4.2), never a cut.
         if let surface = tab.postFrame?.surface, surface.window != nil {
             surface.alpha = 0
             UIView.animate(
@@ -96,27 +88,22 @@ extension WebViewPool {
             UIAccessibility.post(notification: .screenChanged, argument: surface)
         }
         if coversPage { tab.set(\.canGoBack, true) }
-        // The tab shows the post now: its title, its address (`showPostFrame`) and, once the
-        // frame is on screen, its embed. The page under it is no longer loading.
+        // The page under it is no longer loading.
         tab.set(\.isLoading, tab.postFrame?.phase == .loading)
-        // A visit to the post once the post shows, as its page's would be once it loaded
-        // (`PostFrame.change`). A post the platform will not show falls back to its page, whose
-        // own load is then the one visit.
+        // One visit, once the post shows. A post the platform will not show falls back to its page,
+        // whose own load is then the one visit.
         tab.postFrame?.recordsVisit = true
     }
 
-    /// The post Post View took a page's place for is on screen: one visit to it, as its page
-    /// would have been. History finds it later (the shell keeps none for a private tab, and a
-    /// viewer's page in no list reports nothing).
+    /// The post is on screen: one visit to it, as its page would have been.
     func recordPostViewVisit(_ frame: PostFrame) {
         guard let tab = frame.tab, tab.postFrame === frame, tab.showsPostFrame else { return }
         tab.onVisit?(frame.post.url, frame.post.title)
         tab.postViewVisited = PostViewRules.websiteKey(frame.post.link)
     }
 
-    /// Show Website (or the platform would not show the post): the post's own page loads in
-    /// the tab, through Plain's normal navigation, with Post View's picture over it until the
-    /// page has drawn, then one crossfade. The user's choice stays for this post in this tab.
+    /// The post's own page loads in the tab, with Post View's picture over it until the page has
+    /// drawn. The user's choice stays for this post in this tab.
     func showWebsite(in tab: Tab, why: PostViewExit) {
         guard tab.pool === self, tab.showsPostFrame, let frame = tab.postFrame else { return }
         let link = frame.post.link
@@ -128,8 +115,8 @@ extension WebViewPool {
         // A post not shown yet left no visit: the website's own load is the one.
         frame.recordsVisit = false
         load(frame.post.url, in: tab)
-        // Over a page the link was tapped on, Post View was a stand-in for this one load: the
-        // website now has its place in the tab's history, and Back goes to the page before.
+        // Post View was a stand-in for this one load: the website now has its place in the tab's
+        // history, and Back goes to the page before.
         if covered { dropPostFrame(of: tab) }
         if let slot, let cover { revealWebsite(in: slot, under: cover, url: frame.post.url) }
     }
@@ -140,8 +127,8 @@ extension WebViewPool {
         Signposts.signposter.emitEvent(Signposts.postFrameLeave, "\(PostViewExit.back.rawValue, privacy: .public)")
         // Left before it showed: no visit to a post the user never saw.
         tab.postFrame?.recordsVisit = false
-        // The live surface fades over the page first: a snapshot of it goes blank once the frame
-        // rests (its embed web view leaves), so Back would cut instead of crossfading.
+        // The live surface fades, not a snapshot: that goes blank once the frame rests (its embed
+        // web view leaves).
         if let surface = tab.postFrame?.surface, surface.window != nil, surface.alpha > 0 {
             surface.isUserInteractionEnabled = false
             UIView.animate(
@@ -171,16 +158,15 @@ extension WebViewPool {
         UIAccessibility.post(notification: .screenChanged, argument: webView)
     }
 
-    /// The tab has no post frame any more (nothing to return to).
     private func dropPostFrame(of tab: Tab) {
         restPostFrame(of: tab)
         tab.postFrame = nil
         postFrameDidChange?(tab)
     }
 
-    /// Keeps `cover` (Post View's picture) over the tab's page until the website has drawn its
-    /// first screen (committed, and `FixedChoices.postViewRevealProgress` of its load), at most
-    /// `postViewRevealWait`, then fades it.
+    /// Keeps `cover` over the tab's page until the website has committed and reached
+    /// `FixedChoices.postViewRevealProgress` of its load, at most `postViewRevealWait`, then fades
+    /// it.
     private func revealWebsite(in slot: Slot, under cover: UIView, url: URL) {
         endReveal(slot)
         guard let container = slot.container else { return }
@@ -195,7 +181,6 @@ extension WebViewPool {
         slot.postView.revealWatch = Task { [weak self, weak slot] in
             while ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(50))
-                // The tab closed or its page went: the picture goes with it, now.
                 guard !Task.isCancelled, let slot, slot.postView.revealCover === cover,
                       slot.container != nil, slot.webView.superview === cover.superview else {
                     return cover.removeFromSuperview()
@@ -230,7 +215,6 @@ extension WebViewPool {
         }
     }
 
-    /// The tab left the screen or its page changed hands: the reveal's picture goes now.
     func endReveal(_ slot: Slot) {
         slot.postView.revealWatch?.cancel()
         slot.postView.revealWatch = nil
@@ -243,7 +227,6 @@ extension Tab {
     /// Post View shows over the page the post's link was tapped on: Back shows that page again.
     public var postViewCoversPage: Bool { showsPostFrame && postFrame?.coversPage == true }
 
-    /// Show Website in Post View: the post's own page, in this tab.
     public func showWebsite() {
         pool?.showWebsite(in: self, why: .website)
     }

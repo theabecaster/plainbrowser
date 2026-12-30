@@ -5,26 +5,22 @@ import os
 import PerfSignposts
 import WebKit
 
-/// One page's translation state, kept on its slot.
 struct SlotTranslation {
     /// Bumped for every new document, so answers about an older page are dropped.
     var page = 0
-    /// The pair the page is being translated with.
     var pair: (source: Locale.Language, target: Locale.Language)?
-    /// The pair is ready (downloaded): the translator may start in the page and the reader.
+    /// Downloaded: the translator may start in the page and the reader.
     var isReady = false
     /// Bumped by every Translate Page, so an older attempt's download answer can't start it.
     var attempt = 0
     /// The page itself (not the reader over it) reported its first pass for this attempt; until
-    /// then `FixedChoices.translateFirstPassTimeout` runs, even if the reader finished first.
+    /// then `FixedChoices.translateFirstPassTimeout` runs.
     var pageReported = false
     var interval: OSSignpostIntervalState?
-    /// The reader view over this tab's page, while it shows (`WebViewPool.setReader(_:for:)`).
     weak var reader: WKWebView?
-    /// The reader document the translator was started in, so each reader page starts it once.
+    /// So each reader page starts the translator once.
     var readerDocument: URL?
-    /// Tests only: stands in for Screen Time's answer (`WebViewPool.isBlockedByScreenTime`),
-    /// which only a parent's real limit can give.
+    /// Tests only: stands in for Screen Time's answer, which only a parent's real limit can give.
     var screenTimeForTests: Bool?
     /// Tests only: runs in place of the translator's start script (one that throws).
     var startSourceForTests: String?
@@ -35,7 +31,6 @@ struct SlotTranslation {
 // MARK: - Translate Page (PageTranslation)
 
 extension WebViewPool {
-    /// A new main-frame document: its language is unknown again and it shows the site's text.
     func translationPageDidCommit(_ slot: Slot) {
         slot.translation.page += 1
         slot.translation.pair = nil
@@ -50,8 +45,8 @@ extension WebViewPool {
         tab.set(\.pagePackageCodesURL, nil)
     }
 
-    /// The page's pieces of text with six digits in a row: its package codes, strong forms only
-    /// (a page has no cue a chat has), recognized off the main thread. Never in a private tab.
+    /// Pieces of text with six digits in a row, for the page's package codes: strong forms only (a
+    /// page has no cue a chat has). Never in a private tab.
     func receivePageCodes(_ text: String, in slot: Slot) {
         guard let tab = slot.tab, !tab.isPrivate else { return }
         let page = slot.translation.page
@@ -72,9 +67,9 @@ extension WebViewPool {
         }
     }
 
-    /// The language check reported. Recognized off the main thread, then the shell's translator
-    /// says whether the user needs it translated. A tab that is following a translation
-    /// (`FixedChoices.translationFollowsTab`) translates a page in the same language at once.
+    /// Recognized off the main thread, then the shell's translator says whether the user needs it
+    /// translated. A tab that is following a translation (`FixedChoices.translationFollowsTab`)
+    /// translates a page in the same language at once.
     func receivePageLanguage(declared: String, sample: String, in slot: Slot) {
         guard let translator, let tab = slot.tab else { return }
         let page = slot.translation.page
@@ -98,11 +93,9 @@ extension WebViewPool {
         }
     }
 
-    /// Translate Page: makes the language pair ready (the system may ask to download it), then
-    /// injects the translator and starts it, in the page and in the reader over it. The page
-    /// reports when the first text is translated.
-    /// A page a parent's Screen Time limit covers is never translated: its text would leave the
-    /// page for the translator, as Reader's and summaries' would (they offer nothing either).
+    /// Makes the language pair ready (the system may ask to download it), then starts the
+    /// translator in the page and in the reader over it. A page a parent's Screen Time limit covers
+    /// is never translated: its text would leave the page.
     func translate(_ tab: Tab) {
         guard let translator, let slot = slot(for: tab), let source = tab.pageLanguage,
               let target = tab.translationTarget, tab.translation == .original,
@@ -135,13 +128,12 @@ extension WebViewPool {
             let start = slot.translation.startSourceForTests ?? PageTranslation.translatorSource + PageTranslation.startSource
             let script = start + "\ntrue;"
             slot.webView.evaluateJavaScript(script, in: nil, in: PageTranslation.world) { [weak self, weak slot] result in
-                // A start that threw never reports: the tab would stay Translating for good.
                 guard case .failure(let error) = result, (error as? WKError)?.code != .javaScriptResultTypeIsUnsupported,
                       let self, let slot, slot.translation.page == page,
                       slot.translation.attempt == attempt, slot.tab?.translation == .translating
                 else { return }
-                // A start that threw part way may have left the translator running: it stops and
-                // puts the page back, so a later Translate Page starts afresh.
+                // It may have left the translator running part way: it stops and puts the page
+                // back, so a later Translate Page starts afresh.
                 slot.webView.evaluateJavaScript(PageTranslation.restoreSource, in: nil, in: PageTranslation.world) { _ in }
                 self.translationFailed(in: slot, fromReader: false)
             }
@@ -151,10 +143,8 @@ extension WebViewPool {
         }
     }
 
-    /// A first pass that never reports (`FixedChoices.translateFirstPassTimeout`): this attempt,
-    /// on the same page and not shown original after `timeout`, whose page has not reported
-    /// (a reader over it that did is not enough: closing it would show an untranslated page
-    /// marked translated), stops and fails, so a later Translate Page starts afresh.
+    /// Stops and fails an attempt whose page has not reported after `timeout`. A reader over it
+    /// that did is not enough: closing it would show an untranslated page marked translated.
     private func failTranslation(of slot: Slot, page: Int, attempt: Int, ifStillTranslatingAfter timeout: Duration) {
         Task { [weak self, weak slot] in
             try? await Task.sleep(for: timeout)
@@ -167,8 +157,8 @@ extension WebViewPool {
         }
     }
 
-    /// Show Original: the page's own text comes back at once, without a reload, and the tab stops
-    /// following the translation. The reader over it, if any, shows its original too.
+    /// The page's own text comes back at once, without a reload, and the tab stops following the
+    /// translation. The reader over it shows its original too.
     func showOriginal(_ tab: Tab) {
         guard let slot = slot(for: tab) else { return }
         Signposts.signposter.emitEvent(Signposts.showOriginal)
@@ -183,11 +173,10 @@ extension WebViewPool {
 
     // MARK: The reader
 
-    /// The reader view now over `tab`'s page, or nil once it closes. The reader is a view of the
-    /// page, so it follows the tab's translation: while the page is translated (or being
-    /// translated), each reader page gets the same translator, and Translate Page and Show
-    /// Original under the reader act on both. Its messages come to the pool like the page's.
-    /// Cheap to call on every chrome update: it acts only when the reader or its page changed.
+    /// The reader view now over `tab`'s page, or nil once it closes. It follows the tab's
+    /// translation: each reader page gets the same translator, and Translate Page and Show Original
+    /// act on both. Cheap to call on every chrome update: it acts only when the reader or its page
+    /// changed.
     public func setReader(_ webView: WKWebView?, for tab: Tab) {
         guard let slot = slot(for: tab) else { return }
         if slot.translation.reader !== webView {
@@ -210,8 +199,7 @@ extension WebViewPool {
         startReaderTranslation(slot)
     }
 
-    /// Starts the translator in the reader page once it has loaded, while the tab's page is
-    /// translated with a ready pair. Once per reader page.
+    /// Once per reader page, when it has loaded and the pair is ready.
     private func startReaderTranslation(_ slot: Slot) {
         guard let reader = slot.translation.reader, slot.translation.pair != nil, slot.translation.isReady,
               let tab = slot.tab, tab.translation != .original,
@@ -235,7 +223,6 @@ extension WebViewPool {
     /// The reader's page scheme (`ReaderRenderer.scheme`; WebEngine doesn't import Reader).
     nonisolated static let readerScheme = "plain-reader"
 
-    /// The reader shows its article's own text again; its next page starts afresh.
     private func restoreReader(of slot: Slot) {
         slot.translation.readerDocument = nil
         slot.translation.reader?.evaluateJavaScript(
@@ -243,9 +230,8 @@ extension WebViewPool {
         ) { _ in }
     }
 
-    /// A message from the page's translation scripts (or the reader's). Only `translate` has a
-    /// reply: the translations, or nil when they failed (the page then puts its text back and
-    /// reports).
+    /// Only `translate` has a reply: the translations, or nil when they failed (the page then puts
+    /// its text back and reports).
     func receiveTranslationMessage(_ body: [String: Any], in slot: Slot, fromReader: Bool = false) async -> Any? {
         switch body["type"] as? String {
         case "language":
@@ -273,8 +259,8 @@ extension WebViewPool {
         }
     }
 
-    /// The translation failed in the page (or the reader): both show their own text again, the
-    /// tab stops following it, and the shell says so.
+    /// The page and the reader both show their own text again, the tab stops following the
+    /// translation, and the shell says so.
     private func translationFailed(in slot: Slot, fromReader: Bool) {
         guard let tab = slot.tab, slot.translation.pair != nil else { return }
         tab.set(\.translation, .original)
@@ -299,8 +285,8 @@ extension WebViewPool {
         Signposts.signposter.endInterval(Signposts.translatePage, interval, "\(outcome)")
     }
 
-    /// Receives the translation scripts' messages, with replies: the page's, or, with `reader`,
-    /// the reader view's over it. The controller keeps it strongly, so it holds both weakly.
+    /// The page's messages, or, with `reader`, the reader view's over it. The controller keeps it
+    /// strongly, so it holds both weakly.
     final class TranslationMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
         private weak var slot: Slot?
         private weak var reader: WKWebView?
@@ -327,8 +313,8 @@ extension WebViewPool {
     }
 }
 
-/// Recognizes a page's language from a sample of its text, with its `<html lang>` as the fallback
-/// (docs/research/translate.md, section 2). Off the main thread.
+/// Recognizes a page's language from a sample of its text, with its `<html lang>` as the fallback.
+/// Off the main thread.
 nonisolated enum PageLanguageRecognizer {
     /// Shorter samples say too little for the recognizer; the declared language decides.
     static let minimumSample = 40

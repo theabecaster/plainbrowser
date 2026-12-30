@@ -8,7 +8,7 @@ import UIKit
 import UniformTypeIdentifiers
 import WebKit
 
-/// A site's icon, decoded at the size a view shows it, with how it sits on its tile.
+/// A site's icon, decoded at the size a view shows it.
 public nonisolated struct SiteIcon: Sendable {
     public let image: UIImage
     public let style: SiteIconStyle
@@ -27,15 +27,12 @@ public nonisolated enum SiteIconScope: Hashable, Sendable {
 
 /// Site icons for everything that lists tabs (docs/decisions.md, "Site icons").
 ///
-/// Once per site: when a page finishes and its site has no fresh icon, the page is asked for its
-/// `<link rel="icon">` and `apple-touch-icon` links (one script call, nothing injected into
-/// pages), the best is downloaded with `/favicon.ico` as the last resort, scaled down to
-/// `FixedChoices.faviconStoredPixelSize` and stored as PNG in the tab's profile's database.
-/// Private tabs' icons stay in memory and go with the private session. Views get icons decoded
-/// at their exact pixel size. The download, the scaling, the database and every decode run off
-/// the main thread; the main thread only assigns a ready bitmap.
+/// When a page finishes and its site has no fresh icon, the page is asked for its icon links (one
+/// script call, nothing injected into pages), and the best is downloaded and stored as PNG in the
+/// tab's profile's database. Private tabs' icons stay in memory and go with the private session.
+/// The download, the scaling, the database and every decode run off the main thread.
 public final class FaviconService {
-    /// A profile's database, or nil while it is not open. Without one icons live in memory only.
+    /// Nil while the database is not open: icons then live in memory only.
     public typealias Databases = @MainActor (ProfileID) async -> AppDatabase?
 
     private nonisolated struct Key: Hashable, Sendable {
@@ -44,7 +41,7 @@ public final class FaviconService {
     }
 
     private enum Status {
-        /// A fetch is running; its number tells it from a later fetch of the same site.
+        /// Its number tells it from a later fetch of the same site.
         case loading(Int)
         case stored
         /// No icon was found, at this time.
@@ -52,37 +49,35 @@ public final class FaviconService {
     }
 
     private let databases: Databases?
-    /// A site's icon arrived or changed (the site key), or every icon was cleared (nil). The
-    /// shell reads its tab lists again.
+    /// A site's icon arrived or changed (the site key), or every icon was cleared (nil).
     public var onChange: ((String?) -> Void)?
 
     private var status: [Key: Status] = [:]
     private var revisions: [Key: Int] = [:]
-    /// Bumped by `clear()`, so every revision changes at once and nothing decoded or fetched
-    /// before it is kept after it.
+    /// Bumped by `clear()`, so every revision changes at once and nothing decoded or fetched before
+    /// it is kept after it.
     private var epoch = 0
     /// The same for the private tabs alone, bumped when the private session ends.
     private var privateEpoch = 0
     private var nextLoad = 0
     /// Sites the database has no icon for, so a row asking again costs no read.
     private var absent: Set<Key> = []
-    /// Icons kept in memory only: the private tabs', and every icon when there is no database.
+    /// The private tabs' icons, and every icon when there is no database.
     private var memoryData: [Key: Data] = [:]
     private var memoryOrder: [Key] = []
     private let cache = NSCache<CacheKey, IconBox>()
     private let privateCache = NSCache<CacheKey, IconBox>()
     private var decoding: [CacheKey: Task<SiteIcon?, Never>] = [:]
 
-    /// Posted on the main thread around Clear History and Data deleting the stored icons: from
-    /// `storedIconsWillClear` every window's service drops what it holds, forgets its fetches
-    /// and starts none; from `storedIconsCleared` it fetches again. So no icon is written into a
-    /// database after its clear.
+    /// Posted on the main thread around Clear History and Data deleting the stored icons. Between
+    /// this and `storedIconsCleared` every window's service starts no fetch, so no icon is written
+    /// into a database after its clear.
     public nonisolated static let storedIconsWillClear = Notification.Name("plain.favicons.willClear")
     public nonisolated static let storedIconsCleared = Notification.Name("plain.favicons.cleared")
     private var clearObservers: [any NSObjectProtocol] = []
-    /// Where the clear's pair is posted: `.default` in the app, a test's own center in a test.
+    /// Where the clear's pair is posted: a test uses its own center.
     private let notices: NotificationCenter
-    /// Clears under way (one per notification pair): no fetch starts and none is kept.
+    /// Clears under way: no fetch starts and none is kept.
     private var clearing = 0
 
     init(databases: Databases?, notices: NotificationCenter = .default) {
@@ -119,19 +114,19 @@ public final class FaviconService {
         FaviconRules.siteKey(for: url)
     }
 
-    /// Changes when `site`'s icon arrives or changes, so a list knows to show it.
+    /// Changes when `site`'s icon arrives or changes.
     public func revision(site: String, scope: SiteIconScope) -> Int {
 (epoch &+ (scope == .privateTabs ? privateEpoch : 0)) &* 100_000 &+ revisions[Key(scope: scope, site: site), default: 0]
     }
 
-    /// The icon if it is decoded in memory now. Never touches the disk.
+    /// Only if it is decoded in memory now. Never touches the disk.
     public func cachedIcon(site: String, scope: SiteIconScope, pixelSize: Int) -> SiteIcon? {
         let key = CacheKey(scope: scope, site: site, revision: revision(site: site, scope: scope), pixelSize: pixelSize)
         return cache(for: scope).object(forKey: key)?.icon
     }
 
-    /// The icon decoded at `pixelSize` square, or nil when the site has none (yet). Reads and
-    /// decodes off the main thread; rows asking for the same icon share one decode.
+    /// Nil when the site has none (yet). Reads and decodes off the main thread; rows asking for the
+    /// same icon share one decode.
     public func icon(site: String, scope: SiteIconScope, pixelSize: Int) async -> SiteIcon? {
         let key = Key(scope: scope, site: site)
         let asked = revision(site: site, scope: scope)
@@ -166,21 +161,21 @@ public final class FaviconService {
         scope == .privateTabs ? privateCache : cache
     }
 
-    /// The stored PNG for `key`: from memory, else from its profile's database.
+    /// From memory, else from its profile's database.
     private func storedData(for key: Key) async -> Data? {
         if let data = memoryData[key] { return data }
         guard case let .profile(profile) = key.scope, let database = await databases?(profile) else { return nil }
         let before = revisions[key, default: 0]
         let data = (try? await database.favicon(forHost: key.site))?.data
-        // Nothing stored and nothing arrived meanwhile: remember it, so the next row does not ask.
+        // Nothing stored and nothing arrived meanwhile: the next row does not ask.
         if data == nil, revisions[key, default: 0] == before { absent.insert(key) }
         return data
     }
 
     // MARK: Fetching
 
-    /// A main-frame load finished in `tab`: its site's icon is fetched unless one is stored and
-    /// fresh, or the site was asked not long ago. One dictionary lookup for a site already seen.
+    /// The site's icon is fetched unless one is stored and fresh, or the site was asked not long
+    /// ago.
     func pageDidFinish(_ webView: WKWebView, tab: Tab) {
         // During Clear History and Data nothing is fetched: the site is asked on its next load.
         guard clearing == 0, let page = webView.url, let site = FaviconRules.siteKey(for: page) else { return }
@@ -197,7 +192,7 @@ public final class FaviconService {
         Task { [weak self, weak webView] in await self?.load(key, number: load, page: page, webView: webView) }
     }
 
-    /// This fetch is still the one in charge of `key`: not cleared, forgotten or replaced since.
+    /// Not cleared, forgotten or replaced since.
     private func isCurrent(_ number: Int, for key: Key) -> Bool {
         if case .loading(number) = status[key] { return true }
         return false
@@ -231,8 +226,8 @@ public final class FaviconService {
         let candidates = await Self.reportedIcons(in: webView, page: page)
         let data = await Self.fetch(FaviconRules.ranked(candidates, page: page), page: page)
         signposter.endInterval(Signposts.faviconFetch, interval, "\(data == nil ? "none" : "stored")")
-        // Cleared or forgotten meanwhile (Clear History and Data, the private session's end), or
-        // a later fetch took over: an icon fetched before that is not kept after it.
+        // Cleared, forgotten or replaced meanwhile: an icon fetched before that is not kept after
+        // it.
         guard isCurrent(number, for: key) else { return }
         guard let data else {
             // A failed refresh keeps the icon there was.
@@ -262,8 +257,7 @@ public final class FaviconService {
             let oldest = memoryOrder.removeFirst()
             memoryData[oldest] = nil
             status[oldest] = nil
-            // Its revision goes with it, so the bookkeeping is bounded like the icons. The
-            // scope's epoch moves on, so no cache entry of the dropped revision is read again.
+            // The scope's epoch moves on, so no cache entry of the dropped revision is read again.
             revisions[oldest] = nil
             if oldest.scope == .privateTabs {
                 privateEpoch += 1
@@ -275,9 +269,8 @@ public final class FaviconService {
         }
     }
 
-    /// A long session visited thousands of sites: forget which were settled and their revisions
-    /// (they are asked again on their next visit, one database read each). The epoch moves on,
-    /// so rows read their icons again and no cache entry of a dropped revision is read.
+    /// Bounds a long session's bookkeeping: dropped sites are asked again on their next visit, one
+    /// database read each. The epoch moves on, so no cache entry of a dropped revision is read.
     private func trimSettled() {
         status = status.filter { entry in
             if case .loading = entry.value { return true }
@@ -292,7 +285,6 @@ public final class FaviconService {
 
     // MARK: Forgetting
 
-    /// The private session ended: its icons go with it.
     func endPrivateSession() {
         let isPrivate: (Key) -> Bool = { $0.scope == .privateTabs }
         memoryData = memoryData.filter { !isPrivate($0.key) }
@@ -309,8 +301,7 @@ public final class FaviconService {
         privateEpoch += 1
     }
 
-    /// Clear History and Data removed the stored icons: memory follows, and lists show letters
-    /// until the sites are visited again.
+    /// Clear History and Data removed the stored icons: memory follows.
     func clear() {
         status = [:]
         revisions = [:]
@@ -335,7 +326,7 @@ public final class FaviconService {
         memoryOrder.removeAll { $0.scope == scope }
     }
 
-    /// Decoded icons are dropped on a memory warning; they decode again from the database.
+    /// On a memory warning; icons decode again from the database.
     func dropMemoryCache() {
         cache.removeAllObjects()
         privateCache.removeAllObjects()
@@ -343,7 +334,7 @@ public final class FaviconService {
 
     // MARK: The page's icons
 
-    /// Asked once per site: the page's icon links. Nothing is injected into pages for it.
+    /// Asked once per site: the page's icon links.
     private static let reportSource = """
         const out = [];
         for (const link of document.querySelectorAll('link[rel][href]')) {
@@ -454,7 +445,7 @@ public final class FaviconService {
         return output as Data
     }
 
-    /// Decodes a stored icon at `pixelSize` square and reads its style from the pixels.
+    /// Also reads the icon's style from its pixels.
     @concurrent
     nonisolated static func decode(_ data: Data, pixelSize: Int) async -> SiteIcon? {
         decodeNow(data, pixelSize: pixelSize)
@@ -531,8 +522,8 @@ private nonisolated struct Bitmap {
     }
 }
 
-/// Downloads an icon response in chunks up to `limit` bytes, keeping redirects within
-/// `FaviconRules.allows` and cancelling as soon as status, size, or task cancellation rejects it.
+/// Downloads in chunks up to `limit` bytes, keeping redirects within `FaviconRules.allows` and
+/// cancelling as soon as status, size, or task cancellation rejects it.
 private nonisolated final class BoundedIconReader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let page: URL
     private let limit: Int

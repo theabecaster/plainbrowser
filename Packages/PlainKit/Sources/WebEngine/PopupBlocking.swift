@@ -4,20 +4,18 @@ import Foundation
 import WebKit
 
 // Pop-ups a page opens without a tap (docs/decisions.md, "Pop-ups: held back without a tap, said
-// once, allowed per site"). WebKit keeps the gate: `javaScriptCanOpenWindowsAutomatically` is off,
-// so a window opens only from a user gesture, exactly as WebKit judges one, and a refused one
-// never reaches `createWebViewWith`. This is how Plain learns of the refusal and opens it later
-// when the user asks.
+// once, allowed per site"). WebKit keeps the gate (`javaScriptCanOpenWindowsAutomatically` is off),
+// and a refused window never reaches `createWebViewWith`. This is how Plain learns of the refusal
+// and opens it later when the user asks.
 
-/// Whether the user let a site open pop-ups by itself, remembered automatically (Site Settings,
-/// or Allow Pop-ups on the notice's menu). Read when a page's pop-up is refused, so it answers
-/// from memory: load the stored list at launch and write changes behind it.
+/// Whether the user let a site open pop-ups by itself. Read when a page's pop-up is refused, so it
+/// answers from memory: load the stored list at launch and write changes behind it.
 public protocol SitePopupStore: AnyObject {
     func popupsAllowed(forSite site: String) -> Bool
     func setPopupsAllowed(_ allowed: Bool, forSite site: String)
 }
 
-/// Pop-up choices kept in memory. The default until Storage provides a persistent store.
+/// The default until Storage provides a persistent store.
 public final class InMemorySitePopupStore: SitePopupStore {
     private var allowed: Set<String> = []
 
@@ -32,9 +30,8 @@ public final class InMemorySitePopupStore: SitePopupStore {
     }
 }
 
-/// A private session's pop-up choices over the persistent ones: it reads them (a site allowed in
-/// regular tabs is allowed in private ones too, as blocking's choices are), and keeps its own
-/// changes in memory, gone with the private session.
+/// A private session's pop-up choices over the persistent ones: a site allowed in regular tabs is
+/// allowed in private ones too; the session's own changes stay in memory.
 final class LayeredPopupStore: SitePopupStore {
     private let base: any SitePopupStore
     private var own: [String: Bool] = [:]
@@ -52,21 +49,17 @@ final class LayeredPopupStore: SitePopupStore {
     }
 }
 
-/// What the shell says about pop-ups. Every requirement has a default, so a shell without it
-/// keeps compiling.
 public protocol PopupPresenter: AnyObject {
     /// A page in `tab` tried to open a pop-up without a tap and Plain held it back; `count` held
-    /// back on this page load so far. The shell says so when `tab` is on screen and nothing covers
-    /// the page, and returns whether it did: the engine asks again on this page load only after
-    /// the user taps the page. Default: says nothing, returns false.
+    /// back on this page load so far. Returns whether the shell said so: the engine asks again on
+    /// this page load only after the user taps the page. Default: false.
     func tab(_ tab: Tab, heldBackPopups count: Int) -> Bool
-    /// Captures the shell's side-pane ticket synchronously when a pop-up request starts (e.g. a
-    /// site-allowed pop-up or a child-window open), so deferred replay/fallback/child callbacks
-    /// carry that ticket instead of claiming `.user` (B1). Default: nil.
+    /// The shell's side-pane ticket, captured synchronously when a pop-up request starts, so
+    /// deferred callbacks carry it instead of claiming `.user`. Default: nil.
     func popupPaneTicket(for tab: Tab) -> IntentGate.Ticket?
     /// Opens a held-back pop-up's URL in a new tab when the originating main frame could not run
-    /// its replay script (`WebViewPool.openNext` completion fallback), carrying `ticket` from the
-    /// user's Open tap so any side-pane effect runs as `.late` while the tab still opens (B1).
+    /// its replay script. `ticket` is from the user's Open tap, so any side-pane effect runs as
+    /// `.late` while the tab still opens.
     func tab(_ tab: Tab, openPopupFallback url: URL, ticket: IntentGate.Ticket?)
 }
 
@@ -85,21 +78,19 @@ extension PopupPresenter {
 /// The page-world watch over `window.open`.
 enum PopupWatch {
     static let handlerName = "plainPopup"
-    /// Where Plain opens a held-back pop-up: a world of its own, whose `window.open` is the
-    /// browser's, whatever the page did to its own.
+    /// A world of its own, whose `window.open` is the browser's, whatever the page did to its own.
     static let world = WKContentWorld.world(name: "PlainPopups")
 
-    /// Every frame, from document start. It must run in the page's world to see the page's calls.
+    /// It must run in the page's world to see the page's calls.
     static let script = WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
 
-    /// Reports a window the browser refused: `window.open` that returned null although the page
-    /// had no tap to spend (`navigator.userActivation`). With `noopener` a null comes back either
-    /// way, so only the missing tap says it was refused. A script's click on a `target=_blank`
-    /// link is not watched: its link can change before and after the click, and the address,
-    /// opener and referrer rules a later Open would use could not be read reliably (review round
-    /// 3); such a refusal stays silent, as before. A blank window (`window.open()`) is never
-    /// reported: there is nothing to show. The handler is looked up at each call; a page that
-    /// posts on its own can only report a window it could have asked the user to open anyway.
+    /// Reports a `window.open` that returned null although the page had no tap to spend
+    /// (`navigator.userActivation`). With `noopener` a null comes back either way, so only the
+    /// missing tap says it was refused. A script's click on a `target=_blank` link is not watched:
+    /// its link can change around the click, and the address, opener and referrer rules a later
+    /// Open would use could not be read reliably. A blank window is never reported: there is
+    /// nothing to show. A page that posts on its own can only report a window it could have asked
+    /// the user to open anyway.
     static let source = """
         (() => {
           const open = window.open;
@@ -141,21 +132,20 @@ enum PopupWatch {
         """
 }
 
-/// A pop-up the browser refused, as the page asked for it. Its window name is not kept: Plain
-/// opens it as a new window (`_blank`) whatever the page named, so a report can never load over
-/// the page or one of its frames. Of its features only `noopener` and `noreferrer` are kept
-/// (a tab has no size or position), read from the whole string.
+/// A pop-up the browser refused. Its window name is not kept: Plain opens it as `_blank` whatever
+/// the page named, so a report can never load over the page or one of its frames. Of its features
+/// only `noopener` and `noreferrer` are kept.
 struct HeldPopup {
     let url: URL
     let features: String
-    /// The asking document's origin, as `location.origin` spells it: the open runs only while the
-    /// frame still shows a document of it.
+    /// The asking document's `location.origin`: the open runs only while the frame still shows a
+    /// document of it.
     let originText: String
     /// The same origin as an address, for its site.
     var origin: URL? { URL(string: originText) }
 
-    /// An origin as `location.origin` spells it: "https://example.com", "http://[::1]:8080";
-    /// "null" for an opaque one (a sandboxed frame), which no document matches.
+    /// As `location.origin` spells it: "https://example.com", "http://[::1]:8080"; "null" for an
+    /// opaque one (a sandboxed frame), which no document matches.
     static func originText(of origin: WKSecurityOrigin) -> String {
         guard !origin.host.isEmpty, !origin.protocol.isEmpty else { return "null" }
         let host = origin.host.contains(":") ? "[\(origin.host)]" : origin.host
@@ -165,25 +155,23 @@ struct HeldPopup {
     /// The longest features string searched; a longer one keeps both protections.
     static let featuresReadLimit = 16_384
 
-    /// `noopener` and/or `noreferrer` for the replay, by a plain substring rule: a features
-    /// string that contains `noopener` or `noreferrer` anywhere, in any case, opens without an
-    /// opener, and `noreferrer` also without a referrer; otherwise the opener is kept. No
-    /// tokenizing and no values: a replay can never lose a protection the page asked for. Odd
-    /// strings such as `noopener=0` are over-protected (docs/decisions.md, "Pop-ups").
+    /// `noopener` and/or `noreferrer` for the replay, by a plain substring rule with no tokenizing
+    /// and no values, so a replay can never lose a protection the page asked for. Odd strings such
+    /// as `noopener=0` are over-protected (docs/decisions.md, "Pop-ups").
     static func protections(in features: String) -> String {
-        // A page decides how long the string is: past this, no search runs on the main thread,
-        // and the replay keeps both protections.
+        // A page decides how long the string is: past this, no search runs on the main thread, and
+        // the replay keeps both protections.
         guard features.utf16.count <= featuresReadLimit else { return "noopener,noreferrer" }
         let opener = features.range(of: "noopener", options: .caseInsensitive) != nil
         let referrer = features.range(of: "noreferrer", options: .caseInsensitive) != nil
         return [opener || referrer ? "noopener" : nil, referrer ? "noreferrer" : nil].compactMap(\.self).joined(separator: ",")
     }
 
-    /// The frame that asked: the pop-up opens from it, so `window.opener` is the frame's window.
+    /// The pop-up opens from the frame that asked, so `window.opener` is the frame's window.
     let frame: WKFrameInfo
 
-    /// Reads a report of `PopupWatch.source`. Nil for anything else a page posts, an address
-    /// that isn't a web page's (or a blob the page made), or one too long.
+    /// Nil for anything but a report of `PopupWatch.source`, an address that isn't a web page's (or
+    /// a blob the page made), or one too long.
     init?(body: Any, frame: WKFrameInfo) {
         guard let body = body as? [String: Any], let text = body["url"] as? String,
               text.utf16.count <= FixedChoices.popupMaxURLLength, let url = URL(string: text),
@@ -197,24 +185,22 @@ struct HeldPopup {
     }
 }
 
-/// What a tab keeps about pop-ups.
 struct SlotPopups {
-    /// This page load's count (`PagePopups`); a new document starts a new one.
+    /// This page load's count; a new document starts a new one.
     var page = PagePopups()
     /// The last one held back: the notice's Open opens it.
     var waiting: HeldPopup?
     /// Bumped when a new document commits: an open queued for the old one never runs.
     var document = 0
-    /// Held-back pop-ups Plain will open, one at a time, with the document they belong to,
-    /// whether a new tab stands in when their frame is gone, and the side-pane ticket captured
-    /// when the pop-up was requested (B1).
+    /// Held-back pop-ups Plain will open, one at a time. `fallBack`: a new tab stands in when their
+    /// frame is gone. `ticket`: captured when the pop-up was requested.
     var queue: [(popup: HeldPopup, document: Int, fallBack: Bool, ticket: IntentGate.Ticket?)] = []
-    /// The open running now: until its script returns, one child tab may open from this tab, and
-    /// no other (`WebViewPool.mayOpenChild`).
+    /// The open running now: until its script returns, one child tab may open from this tab, and no
+    /// other (`WebViewPool.mayOpenChild`).
     var opening: Int?
     /// The running open is one an allowed site made by itself (not the user's Open).
     var openingByItself: Int?
-    /// The side-pane ticket captured when the running open was requested (B1).
+    /// The side-pane ticket captured when the running open was requested.
     var openingTicket: IntentGate.Ticket?
     var openedWhileOpening = false
     var nextOpen = 0
@@ -222,11 +208,10 @@ struct SlotPopups {
     var pageURL: URL?
     /// This tab is a pop-up an allowed site opened by itself: it never opens one by itself in turn.
     var openedByItself = false
-    /// Pop-ups this tab's pages opened by themselves, across page loads (`FixedChoices.popupsOpenedPerTab`).
+    /// Across page loads (`FixedChoices.popupsOpenedPerTab`).
     var openedInTab = 0
 }
 
-/// Receives `PopupWatch`'s reports for one tab.
 final class PopupMessageHandler: NSObject, WKScriptMessageHandler {
     private weak var slot: WebViewPool.Slot?
 

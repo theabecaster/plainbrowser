@@ -1,33 +1,25 @@
 #if canImport(UIKit)
 import WebKit
 
-/// Sign-in in web pages (docs/research/sign-in.md).
+/// Sign-in in web pages.
 ///
-/// Passwords need no code: WebKit hands login fields to iOS AutoFill (the Passwords app and the
-/// password managers the user turned on), and the engine keeps out of its way (no input accessory,
-/// no keyboard overrides, page fields left as the site wrote them). The system shows AutoFill's
-/// Passwords button on web fields only to apps with Apple's web-browser entitlement (measured).
+/// Passwords need no code: WebKit hands login fields to iOS AutoFill, and the engine keeps out of
+/// its way (no input accessory, no keyboard overrides). The system shows AutoFill's Passwords
+/// button on web fields only to apps with Apple's web-browser entitlement.
 ///
-/// Passkeys need that entitlement (`com.apple.developer.web-browser`) too, which Apple granted to
-/// the TestFlight app's id only (2026-12-02; Plain Dev signs without it; `FixedChoices.passkeysEnabled`);
-/// with it WebKit handles them on its own. Without it
-/// WebKit still exposes `PublicKeyCredential`, and `getClientCapabilities()` even claims a platform
-/// authenticator, but every request fails, seconds later or only at the request's timeout. So
-/// where the entitlement is missing (Plain Dev) the engine adds `passkeyFallback` to every frame:
-/// - Feature checks say "no passkeys": `isUserVerifyingPlatformAuthenticatorAvailable()` and
-///   `isConditionalMediationAvailable()` resolve false, and `getClientCapabilities()` reports the
-///   passkey capabilities false. Sites then show their password sign-in, as they do in a browser
-///   without passkeys, instead of a passkey button or prompt that can only fail.
+/// Passkeys need that entitlement (`com.apple.developer.web-browser`) too; Plain Dev signs without
+/// it (`FixedChoices.passkeysEnabled`). Without it WebKit still exposes `PublicKeyCredential`, and
+/// `getClientCapabilities()` even claims a platform authenticator, but every request fails, seconds
+/// later or only at its timeout. So there the engine adds `passkeyFallback` to every frame:
+/// - Feature checks say "no passkeys", so sites show their password sign-in instead of a passkey
+///   button that can only fail.
 /// - A passkey request a site makes anyway is refused at once with `NotAllowedError`, the error
-///   WebKit would give later, so the site's own fallback runs right away, and the page reports it
-///   so the shell can say why, once per site per launch
-///   (`SignInPresenter.tab(_:couldNotUsePasskeysOn:)`). Silent (conditional) requests go to WebKit
-///   untouched and never report.
+///   WebKit would give later, and reported so the shell can say why. Silent (conditional) requests
+///   go to WebKit untouched.
 ///
 /// The overrides are `Proxy` objects around WebKit's own functions, so they keep their names and
 /// still read as native code to sites that check.
 struct SignInScripts {
-    /// The engine-world message handler the passkey report arrives on.
     static let passkeyHandlerName = "plainPasskey"
 
     /// In the page's world: it changes what the page's own scripts see. Every frame, at document
@@ -117,14 +109,10 @@ struct SignInScripts {
     }
 }
 
-/// What the shell says about sign-in. Every requirement has a default, so a shell without it keeps
-/// compiling.
 public protocol SignInPresenter: AnyObject {
-    /// A page in `tab` asked for a passkey and was refused, because this build has no web-browser
-    /// entitlement (Plain Dev; `FixedChoices.passkeysEnabled`). The shell
-    /// says so in one sentence when `tab` is on screen, and returns whether it did: the engine
-    /// stops asking for that site, this launch, only once the user was told. Private tabs too.
-    /// Default: says nothing, returns false.
+    /// A page asked for a passkey and was refused, because this build has no web-browser
+    /// entitlement. Returns whether the shell said so: the engine stops asking for that site, this
+    /// launch, only once the user was told. Private tabs too. Default: false.
     func tab(_ tab: Tab, couldNotUsePasskeysOn site: String) -> Bool
 }
 

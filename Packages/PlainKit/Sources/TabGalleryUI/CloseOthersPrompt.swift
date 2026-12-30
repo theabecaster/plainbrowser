@@ -3,9 +3,8 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// Close Other Tabs' item and question, one for every surface that offers it (the tabs menu, a
-/// card's, a strip tab's, a sidebar row's and a split entry's menu; docs/state-rules.md, "Closing
-/// a tab"). The words are `CloseOthersWording`'s, in Close All's style.
+/// Close Other Tabs' item and question, one for every surface that offers it (docs/state-rules.md,
+/// "Closing a tab").
 @MainActor
 public enum CloseOthersPrompt {
     /// The menu item, or nil when there is nothing else to close (`count` 0). `ask` runs on a pick.
@@ -20,8 +19,8 @@ public enum CloseOthersPrompt {
     }
 
     /// Closes at once when it would close one tab; with more, asks first with the count, from
-    /// `source` (an action sheet; a popover on a wide screen), as Close All does (owner D8). The
-    /// haptic comes with the destructive choice, never with the question (ui-reference, Haptics).
+    /// `source`.
+    /// The haptic comes with the destructive choice, never with the question.
     public static func confirm(
         count: Int, isPrivate: Bool, from presenter: UIViewController, source: UIView?, sourceItem: (any UIPopoverPresentationControllerSourceItem)? = nil,
         close: @escaping () -> Void

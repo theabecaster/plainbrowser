@@ -1,11 +1,9 @@
 import CoreGraphics
 import Foundation
 
-/// The Stem mark's proportions, in the icon's own units (Brand/tools/gen_icon.py): the one place
-/// every drawing of the mark takes its size and its fold from. The intro's animated mark
-/// (`StemGeometry`, layers on the 1024 canvas) and the start screen's spinnable mark (`MarkView`, a
-/// 600 x 620 box) are two drawings of it, with their own motion and gradients; they agree on the box
-/// they fit into a view, so a view sized for one fits the other, and on the folded corner.
+/// The Stem mark's proportions, in the icon's own units (Brand/tools/gen_icon.py): the intro's
+/// animated mark (`StemGeometry`) and the start screen's (`MarkView`) take their box and folded
+/// corner from here, so a view sized for one fits the other.
 public nonisolated enum MarkGeometry {
     /// The ring's outer radius.
     public static let outer: CGFloat = 300
@@ -29,8 +27,8 @@ public nonisolated enum MarkGeometry {
 
     /// Where the fold's colors lie, from the crease (0) to the free edge (1).
     public static let foldStops: [CGFloat] = [0, 0.18, 0.6, 1]
-    /// The flap's contact shadow on the paper, from the one light at the top left: a soft one under the
-    /// lift and a tight one at the edge. Offsets and Gaussian deviations in the icon's units.
+    /// The flap's contact shadow: a soft one under the lift and a tight one at the edge. Offsets
+    /// and Gaussian deviations in the icon's units.
     public static let foldShadows: [(dx: CGFloat, dy: CGFloat, deviation: CGFloat, opacity: Double)] = [
         (3, 10, 12, 0.28), (1, 3, 2.5, 0.36),
     ]

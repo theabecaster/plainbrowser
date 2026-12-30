@@ -11,10 +11,9 @@ enum SharedInput {
         for case let item as NSExtensionItem in items {
             let title = item.attributedTitle?.string ?? item.attributedContentText?.string
             for provider in item.attachments ?? [] {
-                // What the sharing app offers, by type only (never its content): how a new app's
-                // share is learned (docs/research/post-previews.md).
+                // What the sharing app offers, by type only, never its content.
                 Self.log.debug("share item types: \(provider.registeredTypeIdentifiers.joined(separator: " "), privacy: .public)")
-                // The app's own preview picture of the link (some apps hand one over with it).
+                // The app's own preview picture of the link.
                 if content.picture == nil, provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
                    !provider.hasItemConformingToTypeIdentifier(UTType.url.identifier), let picture = await picture(provider) {
                     content.picture = picture
@@ -30,14 +29,13 @@ enum SharedInput {
                 }
             }
         }
-        // Text that is only a link is a link.
         if content.url == nil, let text = content.text?.trimmingCharacters(in: .whitespacesAndNewlines),
            !text.contains(where: \.isWhitespace), let url = URL(string: text), url.scheme == "https" || url.scheme == "http", url.host() != nil {
             content.url = url
             content.text = nil
         }
-        // A link's text from the host is its title or a copy of the address, not a note from the
-        // user: with no title from the item, a short text is the link's title.
+        // Text the host gives with a link is its title or a copy of the address, not the user's
+        // note.
         if content.url != nil {
             if content.title == nil, let text = content.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
                text != content.url?.absoluteString, !text.contains("://") {
@@ -56,12 +54,10 @@ enum SharedInput {
 
     private static let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser.share", category: "input")
 
-    /// The picture as a card's (`CardBuilder.thumbnail`: at most 1,080 px, JPEG), made off the
-    /// main thread; nil when it is too large to read here or no image.
+    /// Nil when it is too large to read here or no image.
     private static func picture(_ provider: NSItemProvider) async -> Data? {
-        // As a file, checked for size and decoded from disk on the provider's own queue (the
-        // file is gone when the handler returns): the whole picture is never in the extension's
-        // memory.
+        // As a file, decoded on the provider's own queue (it is gone when the handler returns), so
+        // the whole picture is never in the extension's memory.
         await withCheckedContinuation { done in
             _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { file, _ in
                 done.resume(returning: file.flatMap {

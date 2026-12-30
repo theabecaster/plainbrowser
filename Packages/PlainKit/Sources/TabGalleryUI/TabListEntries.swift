@@ -1,18 +1,15 @@
 import BrowserCore
 import Foundation
 
-/// A split as the strip and the sidebar need it: which two listed tabs are one entry
-/// (docs/research/split-tab-entry.md). `TabStore` owns the split; this is a reading of it.
+/// Which two listed tabs are one entry. `TabStore` owns the split; this is a reading of it.
 public struct TabListSplit: Hashable, Sendable, Identifiable {
     /// The split's own id: the entry keeps it through Swap Sides and a change of focus.
     public let id: UUID
-    /// The left pane's tab.
     public var left: UUID
-    /// The right pane's tab.
     public var right: UUID
     /// The half focused last: 0 left, 1 right.
     public var focused: Int
-    /// The split is on screen now (both panes show).
+    /// Both panes show now.
     public var isOnScreen: Bool
 
     public init(id: UUID, left: UUID, right: UUID, focused: Int, isOnScreen: Bool) {
@@ -36,7 +33,7 @@ public enum TabListEntry: Hashable, Sendable, Identifiable {
         }
     }
 
-    /// The tabs the entry stands for, in list order (left then right).
+    /// In list order (left then right).
     public var tabs: [TabGalleryItem] {
         switch self {
         case .tab(let item): [item]
@@ -58,10 +55,8 @@ public enum TabListEntry: Hashable, Sendable, Identifiable {
 }
 
 public enum TabListEntries {
-    /// Folds a list's tabs into entries (`TabStore.entries` read for the strip and the sidebar):
-    /// a split whose two tabs are both listed (a page and an empty half too: a split's empty
-    /// pane is an empty tab) is one entry at the place of the first of them; every other tab is
-    /// an entry of its own.
+    /// Folds a list's tabs into entries: a split whose two tabs are both listed is one entry at the
+    /// place of the first of them.
     public static func make(tabs: [TabGalleryItem], splits: [TabListSplit]) -> [TabListEntry] {
         guard !splits.isEmpty else { return tabs.map(TabListEntry.tab) }
         var byID: [UUID: TabGalleryItem] = [:]
@@ -87,10 +82,11 @@ public enum TabListEntries {
         return entries
     }
 
-    /// Where a moved entry lands in `tabs` (the list's tabs in order) once its own tabs are out
-    /// of it: just before the first tab of the entry that will follow it, else at the end. What
-    /// `TabStore.move(_:to:among:)` takes. By the neighbour's identity, not by counting tabs: a
-    /// split's halves may stand apart in the list (a pinned half).
+    /// Where a moved entry lands in `tabs` once its own tabs are out of it, as
+    /// `TabStore.move(_:to:among:)` takes it: just before the first tab of the entry that will
+    /// follow it.
+    /// By the neighbour's identity, not by counting tabs: a split's halves may stand apart in the
+    /// list (a pinned half).
     public static func tabIndex(forEntry id: UUID, movedTo index: Int, in entries: [TabListEntry], tabs: [UUID]) -> Int {
         let moved = Set(entries.first { $0.id == id }?.tabs.map(\.id) ?? [])
         let rest = tabs.filter { !moved.contains($0) }
@@ -100,8 +96,7 @@ public enum TabListEntries {
         return rest.firstIndex(where: next.contains) ?? rest.count
     }
 
-    /// A page's title as the entry's menu names it: Close "<title>", cut to
-    /// `FixedChoices.splitEntryMenuTitleLimit` characters.
+    /// Cut to `FixedChoices.splitEntryMenuTitleLimit` characters.
     public static func menuTitle(_ item: TabGalleryItem) -> String {
         let title = item.compactTitle
         let limit = FixedChoices.splitEntryMenuTitleLimit
@@ -109,13 +104,12 @@ public enum TabListEntries {
         return title.prefix(limit - 1).trimmingCharacters(in: .whitespaces) + "…"
     }
 
-    /// What VoiceOver reads for a split's entry.
     public static func accessibilityLabel(left: TabGalleryItem, right: TabGalleryItem, isPrivate: Bool) -> String {
         let label = String(localized: "Split, \(left.displayTitle) and \(right.displayTitle)")
         return isPrivate ? String(localized: "Private, \(label)") : label
     }
 
-    /// The entry's VoiceOver value: nothing while it is not on screen.
+    /// Nothing while it is not on screen.
     public static func accessibilityValue(_ split: TabListSplit, left: TabGalleryItem, right: TabGalleryItem) -> String? {
         guard split.isOnScreen else { return nil }
         let focused = split.focused == 1 ? right : left

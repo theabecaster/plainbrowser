@@ -1,9 +1,7 @@
 import Foundation
 
-// Color math for the pull to refresh arrow's cycle (docs/research/gestures.md, "Pull to
-// refresh"): Björn Ottosson's OKLab, so a blend between two brand colors keeps an even lightness
-// and never dips through grey the way an sRGB blend of blue and coral does. Pure, so it tests on
-// macOS; the UIKit side only reads the finished table.
+// Color math for the pull to refresh arrow's cycle: Björn Ottosson's OKLab, so a blend between two
+// brand colors keeps an even lightness and never dips through grey as an sRGB blend does.
 
 /// An sRGB color with components from 0 to 1.
 nonisolated public struct SRGB: Sendable, Equatable {
@@ -66,9 +64,8 @@ nonisolated public struct OKLab: Sendable, Equatable {
         return [c.red, c.green, c.blue].allSatisfy { $0 >= -0.0001 && $0 <= 1.0001 }
     }
 
-    /// The same lightness and hue with as much of its chroma as sRGB can show: a color moved to a
-    /// lightness its hue can't reach there gives up saturation, never lightness (clamping each
-    /// channel would change both).
+    /// The same lightness and hue with as much of its chroma as sRGB can show; clamping each
+    /// channel would change both.
     public var intoGamut: OKLab {
         guard !isInGamut else { return self }
         var low = 0.0, high = 1.0
@@ -119,8 +116,7 @@ nonisolated public struct ColorCycle: Sendable, Equatable {
     }
 
     /// Where in the loop the pull is: `turns` times the square of how far it has come, so the
-    /// colors change faster the nearer the pull is to its threshold (the speed grows with it), and
-    /// a pull just begun barely moves.
+    /// colors change faster the nearer the pull is to its threshold.
     public static func phase(fraction: Double, turns: Double) -> Double {
         let clamped = min(max(fraction, 0), 1)
         return turns * clamped * clamped

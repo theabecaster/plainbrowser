@@ -5,9 +5,8 @@ import UIKit
 #endif
 
 /// Two or three taps tied to a signature motion's own moments (docs/ui-reference.md, "Haptics",
-/// rule 1): private's ink, the notification that sticks. They answer a person's touch, so they are
-/// UI haptics like the eight kinds: the system's generators play them and iOS's System Haptics
-/// switch rules them. `HapticCue` (Soundtrack, Core Haptics) is the splash's and the intro's only.
+/// rule 1). They answer a person's touch, so the system's generators play them and System Haptics
+/// rules them, not Core Haptics as in the splash's and the intro's `HapticCue`.
 public struct HapticFigure: Sendable, Equatable {
     public enum Style: Sendable { case soft, light, medium, rigid }
 
@@ -36,8 +35,8 @@ public struct HapticFigure: Sendable, Equatable {
         self.taps = taps
     }
 
-    /// At most `mostTaps`, in order, each `gap` or more after the one before (two that close are one
-    /// event), within a generator's range.
+    /// At most `mostTaps`, in order, each `gap` or more after the one before, within a generator's
+    /// range.
     public func keepsLimits(gap: TimeInterval = Haptic.Timing().minimumGap) -> Bool {
         taps.count <= Self.mostTaps
             && taps.allSatisfy { $0.time >= 0 && (0...1).contains($0.intensity) }
@@ -46,9 +45,8 @@ public struct HapticFigure: Sendable, Equatable {
 }
 
 #if canImport(UIKit)
-/// Plays one figure at a time, each tap at its own moment on the media clock and through the gates of
-/// every haptic (`Haptic.figure`). A tap the main thread is too late for is dropped, never felt late.
-/// Keep one per place that plays figures.
+/// Plays one figure at a time, each tap at its own moment on the media clock. A tap the main thread
+/// is too late for is dropped, never felt late. Keep one per place that plays figures.
 @available(iOSApplicationExtension, unavailable)
 @MainActor
 public final class HapticFigurePlayer {
@@ -64,15 +62,14 @@ public final class HapticFigurePlayer {
 
     public init() {}
 
-    /// Readies the generators for `styles`, as the press that may start the motion begins. Cheap to
-    /// repeat (`PrepareFlag`).
+    /// Readies the generators as the press that may start the motion begins.
     public func prepare(_ styles: [HapticFigure.Style], in view: UIView?) {
         for style in styles { Haptic.prepareFigure(style, in: view) }
     }
 
-    /// Plays `figure` with its time 0 at `begin` (`CACurrentMediaTime()`'s clock). What was still
-    /// playing is cancelled. A caller that waits for its motion's first frame asks
-    /// `Haptic.isSuppressed` before the wait.
+    /// Plays `figure` with its time 0 at `begin` (`CACurrentMediaTime()`'s clock) and cancels one
+    /// still playing. A caller that waits for its motion's first frame asks `Haptic.isSuppressed`
+    /// before the wait.
     public func play(_ figure: HapticFigure, in view: UIView?, from begin: CFTimeInterval) {
         cancel()
         guard !Haptic.isSuppressed, !figure.taps.isEmpty else { return }

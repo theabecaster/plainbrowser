@@ -3,8 +3,8 @@ import CoreGraphics
 import Foundation
 
 /// Makes the pictures of the start screen's relief: what the one light (`PaperLight`) does to paper
-/// pressed up from below by a shape. Made once per look and size, off the main thread; in the motion
-/// only their opacity changes. No UIKit, so tests render it on macOS.
+/// pressed up from below by a shape. Made once per look and size, off the main thread. No UIKit, so
+/// tests render it on macOS.
 package nonisolated enum StartReliefArt {
     /// Room around a shape for its soft foot, in points.
     package static let margin: CGFloat = 12
@@ -59,10 +59,9 @@ package nonisolated enum StartReliefArt {
         package var sheet: PaperTexture.Sheet
         /// The paper's color, 0 to 1.
         package var paper: SIMD3<Float>
-        /// How fast each channel falls in shade, and in the foot of a wall. On warm paper the shade
-        /// is warm: blue falls first, as in the paper's own fibres.
+        /// How fast each channel falls in shade, and in the foot of a wall.
         package var shade: SIMD3<Float>, foot: SIMD3<Float>
-        /// The lit edge's color and strength. Night paper needs a sheen to show one at all.
+        /// The lit edge's color and strength: night paper shows none without a sheen.
         package var sheen: SIMD3<Float>, sheenGain: Float
         /// How much the paper's fibres catch the light where it is stretched over the shape.
         package var fibre: Float
@@ -77,15 +76,15 @@ package nonisolated enum StartReliefArt {
             sheet: .night, paper: [10 / 255, 33 / 255, 51 / 255], shade: [1.35, 1.35, 1.35], foot: [1.3, 1.3, 1.3],
             sheen: [0.674, 0.848, 1], sheenGain: 2.85, fibre: 0.13, sheenLeaves: 0.75
         )
-        /// Private: the lit edge in Coal's own ink.
         package static let coal = Look(
             sheet: .coal, paper: [18 / 255, 18 / 255, 18 / 255], shade: [1.35, 1.35, 1.35], foot: [1.3, 1.3, 1.3],
             sheen: [0.93, 0.93, 0.93], sheenGain: 3.25, fibre: 0.13, sheenLeaves: 0.75
         )
     }
 
-    /// A part's two pictures. The shade darkens what is under it; the lit edge is its own picture
-    /// because it has to leave as the color comes: a sheen that suits bare paper is too much on blue.
+    /// A part's two pictures. The lit edge is its own picture because it has to leave as the color
+    /// comes:
+    /// a sheen that suits bare paper is too much on blue.
     package struct Pictures: @unchecked Sendable {
         package var frame: CGRect
         package var shade: CGImage
@@ -103,7 +102,7 @@ package nonisolated enum StartReliefArt {
         package var bytes: Int { shade.bytesPerRow * shade.height + sheen.bytesPerRow * sheen.height }
     }
 
-    /// The walls' height, in points: small, a printer's press and not a button.
+    /// The walls' height, in points.
     private static let depth: Float = 6.4 / 3
     /// Levels are drawn below 1, where the context would clip them.
     private static let headroom: CGFloat = 2
@@ -128,7 +127,7 @@ package nonisolated enum StartReliefArt {
     }
 
     /// What the light does to `part`, pixel by pixel: how far it turns away from the light, how far
-    /// toward it, and how deep it lies in the foot of a wall. Flat paper is left out.
+    /// toward it, and how deep it lies in the foot of a wall.
     package static func light(
         on part: Part, sheet: PaperTexture.Sheet, fibre: Float, scale: CGFloat, begin: (_ count: Int) -> Void,
         pixel: (_ index: Int, _ under: Float, _ over: Float, _ foot: Float) -> Void
@@ -208,7 +207,6 @@ package nonisolated enum StartReliefArt {
                     guard let gradient = CGGradient(colorsSpace: gray, colors: colors as CFArray, locations: stops) else { return false }
                     context.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
                 case .ink(let picture):
-                    // The picture's opacity as a stencil: a flipped picture in a flipped context.
                     let box = CGRect(origin: .zero, size: part.frame.size)
                     context.saveGState()
                     context.translateBy(x: 0, y: box.height)
@@ -251,8 +249,8 @@ package nonisolated enum StartReliefArt {
         return out
     }
 
-    /// The paper's own grain as heights: the tile the sheet is drawn with, so a fibre that is lit is
-    /// one that is seen.
+    /// The paper's own grain as heights: the tile the sheet is drawn with, so a lit fibre is one
+    /// that is seen.
     private struct Grain {
         private let heights: [Float]
         private static var side: Int { PaperTexture.side }
@@ -302,9 +300,9 @@ package nonisolated enum StartReliefArt {
     }
 
     /// The same bytes in a nameless file, read through memory: iOS may let these pages go and read
-    /// them back, so the pictures of both papers wait for their tab without counting as Plain's
-    /// memory (5 MB at 3x). The file loses its name before anything is written, so none is left behind
-    /// however Plain ends. Nil where it cannot be written (a full disk): then they stay in memory.
+    /// them back, so the pictures do not count as Plain's memory (5 MB at 3x). The file loses its
+    /// name before anything is written, so none is left behind. Nil where it cannot be written (a
+    /// full disk).
     package static func onDisk(_ bytes: [UInt8], in folder: String = NSTemporaryDirectory()) -> CGDataProvider? {
         guard !bytes.isEmpty else { return nil }
         var name = Array((folder + "/relief.XXXXXX").utf8CString)
@@ -313,8 +311,8 @@ package nonisolated enum StartReliefArt {
         defer { close(file) }
         guard unlink(name) == 0 else { return nil }
         #if os(iOS)
-        // Class C, until the first unlock after a restart: a page read back while the phone is locked
-        // must never fail, that would end Plain. Set here, not left to the app's default, and read back.
+        // Class C, until the first unlock after a restart: a page read back while the phone is
+        // locked must never fail, that would end Plain.
         let untilFirstUnlock: Int32 = 3
         guard onSimulator || (fcntl(file, F_SETPROTECTIONCLASS, untilFirstUnlock) == 0 && fcntl(file, F_GETPROTECTIONCLASS) == untilFirstUnlock)
         else { return nil }

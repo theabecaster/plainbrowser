@@ -1,14 +1,11 @@
 #if canImport(UIKit)
 import QuartzCore
 
-/// When background work that must still hold the main thread for a few frames may run: not while
-/// a launch animation plays (the splash, the launch picture fading to its page), and not right
-/// after a touch, so a scroll, a swipe or a tap never meets it.
+/// When background work that must hold the main thread for a few frames may run: not while a launch
+/// animation plays, and not right after a touch.
 ///
-/// The one user is the content-rule compile after a first install or a format change: WebKit
-/// parses each list's JSON on the main thread before it compiles on its own queue, 6 to 40 ms a
-/// list on the simulator (docs/decisions.md, "Content blocking lists"). The priority list goes at
-/// once, since a restored page waits for it; the others wait here.
+/// Its user is the content-rule compile: WebKit parses each list's JSON on the main thread, 6 to 40
+/// ms a list, before it compiles on its own queue (docs/decisions.md, "Content blocking lists").
 @MainActor
 public enum MainThreadQuiet {
     /// Media time (`CACurrentMediaTime`) of the last touch event in a browser window.
@@ -29,8 +26,7 @@ public enum MainThreadQuiet {
     }
 
     /// Returns once `isQuiet(afterTouch:)`, or after `longest` at most, so the work never waits
-    /// on a hold that was not released or on endless scrolling. The values are the caller's
-    /// (`FixedChoices.mainThreadQuietAfterTouch`, `mainThreadQuietLongestWait`).
+    /// forever on an unreleased hold or on endless scrolling.
     public static func wait(afterTouch: Duration, longest: Duration) async {
         let deadline = ContinuousClock.now + longest
         while !isQuiet(afterTouch: afterTouch), ContinuousClock.now < deadline {

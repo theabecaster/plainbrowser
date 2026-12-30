@@ -4,19 +4,17 @@ import Foundation
 import os
 import PerfSignposts
 
-/// What the soundtrack reports, in order, for anything that follows the music (a haptic
-/// companion). Every event carries its transport's generation; a follower drops events of a
-/// generation it is not following. Beats are counted from the transport's start and are render
-/// times (`SoundtrackTimeline`). `scene` and `oneShot` are sent as soon as their beat is chosen,
-/// at least the scheduling lead (about 20 to 30 ms) before it.
+/// What the soundtrack reports, in order. A follower drops events of a generation it is not
+/// following. Beats are counted from the transport's start and are render times
+/// (`SoundtrackTimeline`). `scene` and `oneShot` are sent at least the scheduling lead (about 20 to
+/// 30 ms) before their beat.
 public enum SoundtrackEvent: Sendable, Equatable {
     /// A transport started, from bar 1.
     case started(SoundtrackTimeline)
-    /// The mix moves to a scene (its name in score.json); `atBeat` is where its figure lands,
-    /// whether or not one plays.
+    /// `atBeat` is where the scene's figure lands, whether or not one plays.
     case scene(generation: Int, scene: String, atBeat: Double)
-    /// A one-shot was scheduled (a stinger, the stamp, the ending). With no audio it is chosen
-    /// the same way, so a follower keeps its accents.
+    /// A stinger, the stamp or the ending was scheduled. With no audio it is chosen the same way,
+    /// so a follower keeps its accents.
     case oneShot(generation: Int, id: Int, clip: String, atBeat: Double, hostTime: UInt64)
     /// One-shots that were cleared before or while they sounded.
     case cancelled(generation: Int, ids: [Int])
@@ -24,24 +22,21 @@ public enum SoundtrackEvent: Sendable, Equatable {
     case ducked(generation: Int, Bool)
     /// The music glyph faded the sound out (true) or back in. The clock keeps running.
     case muted(generation: Int, Bool)
-    /// Beat 0's host time, read again from the audio engine's own clock (the players' position):
-    /// a late first buffer or a drift moved it. Followers take every later time from it.
+    /// Beat 0's host time, read again from the audio engine's own clock. Followers take every later
+    /// time from it.
     case reanchored(generation: Int, beatZeroHostTime: UInt64)
-    /// The first buffer of a transport with sound was rendered, `milliseconds` after its start
-    /// was asked for: the fade-in's curve begins there (warm-up hidden in its quiet start).
+    /// `milliseconds` after the start was asked for: the fade-in's curve begins there.
     case firstBuffer(generation: Int, milliseconds: Int)
     /// The route's output latency changed without a restart.
     case latency(generation: Int, seconds: TimeInterval)
-    /// What the intro sounds and feels now: at each run's start and on every change, before the
-    /// transport follows it.
+    /// At each run's start and on every change, before the transport follows it.
     case sound(IntroSound)
-    /// An ending was accepted.
     case ending(generation: Int, SoundtrackEnding)
     /// The transport is over. A new `started` may follow (a new timeline).
     case stopped(generation: Int, reason: SoundtrackStopReason)
 }
 
-/// Fans the events out to every listener. Any thread.
+/// Any thread.
 final class SoundtrackEventHub: Sendable {
     private let listeners = OSAllocatedUnfairLock(initialState: [Int: AsyncStream<SoundtrackEvent>.Continuation]())
     private let nextID = OSAllocatedUnfairLock(initialState: 0)
@@ -60,19 +55,16 @@ final class SoundtrackEventHub: Sendable {
     }
 }
 
-/// Owns the audio: the rules, the graph, the session and every fade, on its own serial queue so
-/// no blocking audio call ever runs on the main thread or the shared pool. The main actor's
-/// `Soundtrack` only sends it messages, which it handles in the order sent.
+/// Owns the audio: the rules, the graph, the session and every fade, on its own serial queue, so no
+/// blocking audio call ever runs on the main thread or the shared pool.
 actor SoundtrackPlayer {
     enum Message: Sendable {
         /// Open the files ahead of a run, which takes them over.
         case prepare
-        /// A new run: the player looks who else is heard, then begins.
         case begin(run: Int, cue: SoundtrackCue)
-        /// Something may have changed who else is heard: look now, and once more when the look is
-        /// due (iOS can say so before its own answer has changed).
+        /// Look who else is heard now, and once more when the look is due (iOS can say so before
+        /// its own answer has changed).
         case look
-        /// The one scheduled look is due.
         case lookDue
         case event(SoundtrackRules.Event)
         /// A stem's queued pass was taken by its player.
@@ -83,8 +75,7 @@ actor SoundtrackPlayer {
         /// Read beat 0's place from the audio engine's clock again (after the first buffer, then
         /// once a loop).
         case anchorCheck(generation: Int)
-        /// VoiceOver turned on or off (and its state at each run's start): the music sits
-        /// under speech while it runs. A level only: it never starts or stops a run.
+        /// A level only: it never starts or stops a run.
         case voiceOver(Bool)
     }
 
@@ -104,8 +95,8 @@ actor SoundtrackPlayer {
 
         var generation: Int { timeline.generation }
 
-        /// Where the music clock is: the players' position, or the host clock with no sound (and
-        /// in the moment before the players start).
+        /// The players' position, or the host clock with no sound (and in the moment before the
+        /// players start).
         var frame: Int64 {
             if let frame = graph?.currentFrame { return frame }
             return Int64((timeline.beat(atHostTime: HostClock.now) * 60 / timeline.bpm * SoundtrackGraph.sampleRate).rounded())
@@ -123,8 +114,8 @@ actor SoundtrackPlayer {
     /// Unit tests: who else is heard, in place of the session. The clock then runs with no engine.
     private let standIn: StandIn?
     private let hub: SoundtrackEventHub
-    /// The player's own inbox: what the system and the players report goes through the same
-    /// ordered stream as the facade's messages, so nothing overtakes a `begin`.
+    /// What the system and the players report goes through the same ordered stream as the facade's
+    /// messages, so nothing overtakes a `begin`.
     private let inbox: AsyncStream<Message>.Continuation
     private let onReadings: @Sendable (IntroSound.Readings) -> Void
 
@@ -132,10 +123,8 @@ actor SoundtrackPlayer {
     private var score: SoundtrackScore?
     private var sources: [SoundtrackGraph.Source] = []
     private var clips: [String: AVAudioPCMBuffer] = [:]
-    /// The stems are open and the one-shots decoded.
     private var assetsReady = false
     private var transport: Transport?
-    /// The mixer's speech level (`Message.voiceOver`), kept for the next graph.
     private var speechLevel: Double = 1
     /// Graphs fading out after a stop, until they are released.
     private var fading: [SoundtrackGraph] = []
@@ -164,8 +153,7 @@ actor SoundtrackPlayer {
         self.onReadings = onReadings
     }
 
-    /// Handles the facade's messages, in order, until the stream ends (the facade went away):
-    /// then whatever sounds is cut and nothing is left listening.
+    /// Until the stream ends: then whatever sounds is cut and nothing is left listening.
     func run(_ messages: AsyncStream<Message>) async {
         observeSession()
         handle(.device)
@@ -195,7 +183,7 @@ actor SoundtrackPlayer {
                 look(due: ContinuousClock.now - reasonSince >= .seconds(FixedChoices.soundtrackLook))
             case let .event(event):
                 // What ends a call or an interruption may start the sound: never over someone
-                // else's, which can have begun unheard meanwhile.
+                // else's, which can have begun meanwhile.
                 switch event {
                 case .call(false), .interrupted(false), .active(true), .foreground(true): if rules.answer.waits { look() }
                 default: break
@@ -228,8 +216,7 @@ actor SoundtrackPlayer {
             hub.send(.sound(answer))
         }
         for command in commands { perform(command) }
-        // Nothing plays and nothing fades: the files close. (Not between `prepare` and the run
-        // it was for, when nothing has begun yet.)
+        // Not between `prepare` and the run it was for.
         if !(wasIdle && rules.phase == .idle) || event == .cutAll { releaseAssetsIfIdle() }
         if rules.readings != told {
             if rules.answer != IntroSound.decide(told) { log(rules.answer, after: event) }
@@ -255,15 +242,14 @@ actor SoundtrackPlayer {
         }
     }
 
-    /// One line for every change of what an intro sounds and feels, in every build: a silent start
-    /// says why. Nothing about the user or their audio but that there is some.
+    /// In every build: a silent start says why. Nothing about the user or their audio but that
+    /// there is some.
     private func log(_ answer: IntroSound, after event: SoundtrackRules.Event) {
         let line = "sound \(answer.sound) haptics \(answer.haptics) button \(answer.button) reason \(answer.reason?.rawValue ?? "none")"
         Self.log.notice("\(line, privacy: .public)")
         SoundtrackTrace.log("\(line) after \(event) \(sessionTrace)")
     }
 
-    /// The session as the trace shows it.
     private var sessionTrace: String {
         #if os(iOS) && DEBUG
         guard SoundtrackTrace.isOn else { return "" }
@@ -277,7 +263,6 @@ actor SoundtrackPlayer {
 
     // MARK: Preparing
 
-    /// Reads the manifest (kept once read), opens the stems and decodes the one-shots.
     private func prepare() {
         guard let directory = directory ?? SoundtrackScore.directory else { return }
         if score == nil { score = try? SoundtrackScore.load(from: directory) }
@@ -291,8 +276,7 @@ actor SoundtrackPlayer {
         }
     }
 
-    /// Closes the stem files and frees the one-shots once nothing plays or fades any more. The
-    /// next run opens them again.
+    /// The next run opens them again.
     private func releaseAssetsIfIdle() {
         guard transport == nil, fading.isEmpty else { return }
         releaseAssets()
@@ -342,8 +326,9 @@ actor SoundtrackPlayer {
                     onConfigurationChange: { [inbox] in inbox.yield(.event(.configurationChanged(generation: generation))) }
                 )
                 made.setScene(score.gains(forScene: cue.scene), at: 0, over: 0)
-                // From the first rendered sample (frame 0 of the music clock), so a late first
-                // buffer only delays the quiet start of the curve: never a jump.
+                // From the first rendered sample, so a late first buffer only delays the quiet
+                // start of the curve:
+                // never a jump.
                 made.setStemLevel(1, at: 0, over: frames(FixedChoices.soundtrackFadeIn), curve: .equalPower)
                 made.setDuck(ducked ? 0 : 1, at: 0, over: 0)
                 made.setSpeech(speechLevel, at: 0, over: 0)
@@ -366,7 +351,6 @@ actor SoundtrackPlayer {
         tick()
     }
 
-    /// A slide change: the mix starts to move now; its figure lands on the next eighth note.
     private func scene(_ cue: SoundtrackCue) {
         guard let score, var transport else { return }
         let now = transport.frame
@@ -415,8 +399,7 @@ actor SoundtrackPlayer {
         tick()
     }
 
-    /// The music button changed while the sound runs: the sound fades out or back in while the
-    /// clock runs on. Only the level moves: the session is left as it is.
+    /// Only the level moves: the clock runs on and the session is left as it is.
     private func mute(_ muted: Bool) {
         guard let transport else { return }
         transport.graph?.setMute(muted ? 0 : 1, at: transport.frame, over: frames(muted ? FixedChoices.soundtrackMuteFade : FixedChoices.soundtrackFadeIn))
@@ -424,7 +407,6 @@ actor SoundtrackPlayer {
         tick()
     }
 
-    /// VoiceOver came or went: the music moves to its level under speech, or back.
     private func voiceOver(_ running: Bool) {
         let level = running ? FixedChoices.soundtrackVoiceOverLevel : 1
         guard level != speechLevel else { return }
@@ -434,8 +416,8 @@ actor SoundtrackPlayer {
         tick()
     }
 
-    /// A resolve or a fade. The stems fade; for a resolve the ending clip lands on the next
-    /// eighth note, never sooner than the cut fade, so cleared stingers are gone before it.
+    /// For a resolve the ending clip lands on the next eighth note, never sooner than the cut fade,
+    /// so cleared stingers are gone before it.
     private func finish(_ ending: SoundtrackEnding) {
         guard let score, var transport else {
             // Nothing runs (no manifest): the ending is over as it begins.
@@ -448,7 +430,6 @@ actor SoundtrackPlayer {
         hub.send(.ending(generation: generation, ending))
         let fade = frames(FixedChoices.soundtrackEndFade), cut = frames(FixedChoices.soundtrackCutFade)
         let resolves = ending == .resolve && score.clip(SoundtrackScore.endingClip) != nil
-        // What is cleared: ringing and waiting stingers; for a fade, the stamp too.
         let cleared = transport.pending.filter { $0.end > now && ($0.stinger || !resolves) }
         if !cleared.isEmpty { hub.send(.cancelled(generation: generation, ids: cleared.map(\.id))) }
         transport.pending.removeAll { item in cleared.contains { $0.id == item.id } }
@@ -483,9 +464,8 @@ actor SoundtrackPlayer {
             releaseAssetsIfIdle()
             return
         }
-        // The sound goes over the fade; then the engine is stopped and released. The session is
-        // left as it is: an idle ambient session interrupts nobody, and a cleanup that touched it
-        // could undo a session a page took in the meantime.
+        // The session is left as it is: a cleanup that touched it could undo a session a page took
+        // meanwhile.
         let seconds = switch fade {
         case .cut: FixedChoices.soundtrackCutFade
         case .quick: FixedChoices.soundtrackOtherAudioFade
@@ -544,8 +524,7 @@ actor SoundtrackPlayer {
 
     // MARK: The audio session
 
-    /// How far ahead a one-shot is scheduled: two I/O buffers and a margin, so it is never
-    /// asked for a moment that has already been rendered.
+    /// Two I/O buffers and a margin, so a one-shot's moment has never been rendered already.
     private var leadSeconds: Double {
         #if os(iOS)
         let buffers = AVAudioSession.sharedInstance().ioBufferDuration * 2
@@ -555,8 +534,8 @@ actor SoundtrackPlayer {
         return min(FixedChoices.soundtrackCutFade, buffers + FixedChoices.soundtrackSchedulingMargin)
     }
 
-    /// From a buffer's render to the speaker: the route's latency and one I/O buffer. Read
-    /// again on every route change (AirPods add 150 to 250 ms).
+    /// The route's latency and one I/O buffer. Read again on every route change (AirPods add 150 to
+    /// 250 ms).
     private var outputLatency: TimeInterval {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
@@ -566,9 +545,8 @@ actor SoundtrackPlayer {
         #endif
     }
 
-    /// iOS reports that another app plays: true for one that streams silence too, and there is no
-    /// public way to tell. Only `isOtherAudioPlaying`, not the hint, which can follow Plain's own
-    /// changes (its notification is only a reason to look).
+    /// Also true for an app that streams silence, with no public way to tell. Only
+    /// `isOtherAudioPlaying`, not the hint, which can follow Plain's own changes.
     private var otherAudioIsPlaying: Bool {
         #if os(iOS)
         // A run that makes no sound is never in anyone's way.
@@ -589,11 +567,9 @@ actor SoundtrackPlayer {
         #endif
     }
 
-    /// Playback mixed with others, always (owner, 2026-12-05: the ringer does not matter): heard
-    /// whether the ringer is on or off, mixed with the user's audio, never interrupting or ducking
-    /// it. Starting the engine activates the session. Whoever had it before (a chat's video) is
-    /// done with it: the music never starts while someone else in Plain is heard. It never
-    /// deactivates the session and never puts a category back.
+    /// Playback mixed with others: heard whether the ringer is on or off, and it never interrupts
+    /// or ducks the user's audio. Starting the engine activates the session. It never deactivates
+    /// the session and never puts a category back.
     private func takeSession() throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
@@ -617,7 +593,6 @@ actor SoundtrackPlayer {
         #if os(iOS)
         // A run that makes no sound is never in a call's way.
         if !silent { callWatch = CallWatch { [inbox] in inbox.yield(.event(.call($0))) } }
-        // Another app's audio may have begun or ended.
         observe(AVAudioSession.silenceSecondaryAudioHintNotification) { _ in .look }
         // iOS 27's lifecycle: the system took the session (a call, Siri, an alarm) ...
         observe(AVAudioSession.didBecomeInactiveNotification) { notification in
@@ -638,9 +613,8 @@ actor SoundtrackPlayer {
         #endif
     }
 
-    /// Where the players say beat 0 was rendered, against the timeline's: a difference over half
-    /// a millisecond moves the timeline (and every follower) to the engine's clock. Then again
-    /// in a loop's time, so nothing accumulates.
+    /// Where the players say beat 0 was rendered, against the timeline's: a difference over half a
+    /// millisecond moves the timeline (and every follower) to the engine's clock.
     private func checkAnchor(_ generation: Int) {
         guard var transport, transport.generation == generation, let graph = transport.graph else { return }
         if let actual = graph.hostTime(ofFrame: 0) {

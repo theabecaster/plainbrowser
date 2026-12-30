@@ -1,27 +1,25 @@
 import CoreGraphics
 import Foundation
 
-/// When the page on screen changes between desktop and mobile after its pane changed size (a fold,
-/// an unfold, a split or the side pane opening), and when it waits for the next navigation
-/// instead (docs/decisions.md, "Desktop or mobile across the fold"). Pure, so it tests without a
-/// web view.
+/// When the page on screen changes between desktop and mobile after its pane changed size, and when
+/// it waits for the next navigation instead (docs/decisions.md, "Desktop or mobile across the
+/// fold").
 nonisolated enum ContentModeRules {
-    /// The mode a page wants now: the site's remembered choice always wins, otherwise the pane's
-    /// size picks (`NavigationRules.contentMode(forPaneSize:widePanesGetDesktop:)`).
+    /// The site's remembered choice always wins, otherwise the pane's size picks.
     static func wantedMode(siteChoice: ContentMode?, paneSize: CGSize, widePanesGetDesktop: Bool) -> ContentMode {
         siteChoice ?? NavigationRules.contentMode(forPaneSize: paneSize, widePanesGetDesktop: widePanesGetDesktop)
     }
 
     /// Why a page keeps the mode it has until its next navigation.
     enum KeepReason: String, Sendable, Equatable {
-        /// Not an http(s) page (an error page, `about:blank`): there is nothing to switch.
+        /// Not an http(s) page (an error page, `about:blank`).
         case notWebPage
         /// A PDF looks the same in both modes.
         case pdf
-        /// The page came from a form submission: reloading would send it again.
+        /// Reloading would send the form again.
         case formResult
-        /// Another page's script wrote what shows (`window.open('').document.write(...)`): no address
-        /// holds it, so a reload would lose it.
+        /// Another page's script wrote what shows (`window.open('').document.write(...)`): no
+        /// address holds it, so a reload would lose it.
         case written
         /// The page has not finished its own load; it is checked again when it has.
         case loading
@@ -32,13 +30,13 @@ nonisolated enum ContentModeRules {
         case download
         case find
         case translation
-        /// Text typed into a field, a changed choice or checkbox: a reload would lose it.
+        /// Typed text, a changed choice or checkbox: a reload would lose it.
         case typedInput
         /// A field or an editable area has the keyboard focus.
         case editing
     }
 
-    /// What the page is doing now, from the engine's own state (no page script needed).
+    /// From the engine's own state, with no page script.
     struct PageState: Equatable, Sendable {
         var isWebPage = true
         var isPDF = false
@@ -54,14 +52,13 @@ nonisolated enum ContentModeRules {
         var isTranslated = false
     }
 
-    /// What the page script says about the page (`ContentModeScripts.probe`).
+    /// What `ContentModeScripts.probe` says about the page.
     struct PageReport: Equatable, Sendable {
         var hasTypedInput = false
         var isEditing = false
     }
 
     enum Decision: Equatable, Sendable {
-        /// The page already has the mode it wants.
         case none
         /// The page keeps its mode for now; its next navigation gets the wanted one.
         case keep(KeepReason)
@@ -78,9 +75,8 @@ nonisolated enum ContentModeRules {
         return .askPage
     }
 
-    /// The second step, once the page script answered. A page that could not answer (a frozen
-    /// process, a timeout) keeps its mode: losing typed text is worse than a page in the wrong
-    /// mode until the next navigation.
+    /// The second step, once the page script answered. A page that could not answer keeps its mode:
+    /// losing typed text is worse than a page in the wrong mode until the next navigation.
     static func decide(current: ContentMode, wanted: ContentMode, state: PageState, report: PageReport?) -> Decision {
         let first = decide(current: current, wanted: wanted, state: state)
         guard first == .askPage else { return first }
@@ -108,13 +104,12 @@ nonisolated enum ContentModeRules {
 }
 
 /// Coalesces the pane changes of one gesture (a fold, then a quick unfold; a rotation's several
-/// layout passes) into one check, `settle` after the last of them. Pure timing, testable with
-/// any clock reading.
+/// layout passes) into one check, `settle` after the last of them.
 nonisolated struct ContentModeDebounce: Sendable {
     private(set) var generation = 0
 
-    /// A pane changed: any check scheduled before is void. Returns the generation the new check
-    /// must still match when it runs.
+    /// Voids any check scheduled before. Returns the generation the new check must still match when
+    /// it runs.
     mutating func paneDidChange() -> Int {
         generation += 1
         return generation

@@ -1,18 +1,15 @@
 #if canImport(UIKit)
 import UIKit
 
-/// A stand-in for the shell's tabs, for tests, previews and the screenshot host. It keeps its own
-/// list, draws fake page thumbnails and site icons off the main thread, and remembers closed
-/// tabs so "Reopen Tab" works.
+/// A stand-in for the shell's tabs, for tests, previews and the screenshot host.
 public final class TabGalleryDemoData: TabGalleryDataSource {
     public private(set) var tabs: [TabGalleryItem]
     public private(set) var selectedTabID: UUID?
     public var canOpenInOtherPane = false
     public var canReopenClosedTab: Bool { !closed.isEmpty }
 
-    /// Called after the user opens a tab; the host runs the open transition from here.
+    /// The host runs the open transition from here.
     public var onSelect: ((UUID) -> Void)?
-    /// Called after New Tab.
     public var onNewTab: ((UUID) -> Void)?
     /// Makes `thumbnail(for:)` wait this long, to see the gallery before images arrive.
     public var thumbnailDelay: Duration = .zero
@@ -21,10 +18,6 @@ public final class TabGalleryDemoData: TabGalleryDataSource {
     private var thumbnails: [UUID: UIImage] = [:]
     private var sites: [UUID: Site] = [:]
 
-    /// - Parameters:
-    ///   - count: how many tabs.
-    ///   - selectedIndex: the tab the page shows.
-    ///   - privateIndices: tabs that are private.
     public init(count: Int, selectedIndex: Int? = 0, privateIndices: Set<Int> = []) {
         var tabs: [TabGalleryItem] = []
         var sites: [UUID: Site] = [:]
@@ -99,7 +92,6 @@ public final class TabGalleryDemoData: TabGalleryDataSource {
 
     public func openInOtherPane(_ id: UUID) {}
 
-    /// A full-size fake page for `id`, as the shell would snapshot it, for the open transition.
     public func pageImage(for id: UUID, size: CGSize) async -> UIImage? {
         guard let site = sites[id], let index = tabs.firstIndex(where: { $0.id == id }) else { return nil }
         return await Self.drawPage(site, variant: index, width: size.width, aspect: size.height / max(size.width, 1))
@@ -160,13 +152,11 @@ public final class TabGalleryDemoData: TabGalleryDataSource {
             let brand = UIColor(hue: site.hue, saturation: 0.62, brightness: site.darkPage ? 0.75 : 0.82, alpha: 1)
             page.setFill()
             cg.fill(CGRect(origin: .zero, size: size))
-            // Site header.
             brand.setFill()
             cg.fill(CGRect(x: 0, y: 0, width: size.width, height: 26 * k))
             UIColor.white.withAlphaComponent(0.9).setFill()
             UIBezierPath(roundedRect: CGRect(x: 10 * k, y: 8 * k, width: 50 * k, height: 10 * k), cornerRadius: 3 * k).fill()
             var y = 38 * k
-            // Headline.
             strongInk.setFill()
             for line in 0..<2 {
                 let w = (line == 0 ? 170 : 110) * k
@@ -174,14 +164,12 @@ public final class TabGalleryDemoData: TabGalleryDataSource {
                 y += 16 * k
             }
             y += 6 * k
-            // A picture for most layouts.
             if variant % 3 != 1 {
                 let hero = UIColor(hue: site.hue, saturation: 0.35, brightness: site.darkPage ? 0.4 : 0.9, alpha: 1)
                 hero.setFill()
                 UIBezierPath(roundedRect: CGRect(x: 12 * k, y: y, width: size.width - 24 * k, height: 92 * k), cornerRadius: 6 * k).fill()
                 y += 104 * k
             }
-            // Body text.
             ink.setFill()
             var line = 0
             while y < size.height - 10 * k {

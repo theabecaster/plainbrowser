@@ -1,10 +1,9 @@
 #if canImport(UIKit)
 import UIKit
 
-/// Messages' colors (lane `msg-ui`): bubbles, avatars and the states of a message, on paper.
+/// Messages' colors, on paper.
 extension Palette {
-    /// The user's own bubble: ink, the way a stamp sits on paper. Deep Lagoon by day, Paper by
-    /// night; its text is the other one (15.9:1 both ways).
+    /// The user's own bubble; `messageOwnText` on it is 15.9:1 in both modes.
     public static let messageOwnBubble = ink
     public static let messageOwnText = UIColor(light: UIColor(rgb: 0xFFF6E6), dark: UIColor(rgb: 0x0A2133))
     /// Supporting text inside the user's bubble (a quote): 7:1 and above on the bubble.
@@ -14,8 +13,7 @@ extension Palette {
     /// Something that did not go and can be tried again: Coral, deepened by day to keep 4.5:1 on
     /// paper.
     public static let messageFailed = UIColor(light: UIColor(rgb: 0xC2362C), dark: UIColor(rgb: 0xFF8A7C))
-    /// Soft washes for avatars with no picture: the brand's colors thinned, so the ink initial
-    /// reads on each (7:1 and above). The same person gets the same wash everywhere.
+    /// Washes for avatars with no picture: the ink initial reads 7:1 or more on each.
     public static let avatarWashes: [UIColor] = [
         UIColor(light: UIColor(rgb: 0xCFE0FF), dark: UIColor(rgb: 0x254A85)),
         UIColor(light: UIColor(rgb: 0xC5F2EA), dark: UIColor(rgb: 0x1C5A5A)),

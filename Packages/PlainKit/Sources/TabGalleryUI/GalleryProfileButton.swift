@@ -2,14 +2,13 @@
 import DesignSystem
 import UIKit
 
-/// The profile switcher over the cards (docs/state-rules.md §6): the shown profile's name and a
-/// chevron on a glass capsule, a menu of the profiles under it. Shown only with a second profile.
+/// The profile switcher over the cards (docs/state-rules.md §6). Shown only with a second profile.
 final class GalleryProfileButton: UIView {
     let button = MenuReportingButton(type: .system)
     private let glass = Glass.makeView(shape: .capsule, interactive: true, tint: Palette.glassTintOnPaper)
 
     static let height: CGFloat = 36
-    /// The room it takes over the cards: its height and a gap under the safe area's top.
+    /// The room it takes over the cards.
     static let reserve: CGFloat = height + Spacing.s
 
     override init(frame: CGRect) {
@@ -40,7 +39,6 @@ final class GalleryProfileButton: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The shown profile's name.
     var title: String? {
         get { button.configuration?.title }
         set {

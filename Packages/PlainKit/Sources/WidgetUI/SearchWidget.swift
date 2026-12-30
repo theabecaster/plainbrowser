@@ -4,9 +4,9 @@ import PlainShared
 import SwiftUI
 import WidgetKit
 
-/// One timeline entry: the favorites to show. The app reloads the timeline when favorites change
-/// (`SystemSync`), so there is one entry and no refresh schedule, unless the file could not be
-/// read: then the widget reads it again after `SearchWidgetContent.retryAfterFailedRead`.
+/// The app reloads the timeline when favorites change (`SystemSync`), so there is no refresh
+/// schedule, unless the file could not be read: then it is read again after
+/// `SearchWidgetContent.retryAfterFailedRead`.
 public struct SearchEntry: TimelineEntry, Sendable {
     public let date: Date
     public let content: SearchWidgetContent
@@ -17,12 +17,10 @@ public struct SearchEntry: TimelineEntry, Sendable {
     }
 }
 
-/// Reads the favorites the app shares through the App Group. Nothing else: no network, no
-/// database, no refresh until the app asks for one.
+/// Reads the favorites the app shares through the App Group. No network, no database.
 public struct SearchProvider: TimelineProvider {
     private let read: @Sendable () -> SearchWidgetContent
 
-    /// - Parameter read: the favorites now (tests pass a fixed list).
     public init(read: @escaping @Sendable () -> SearchWidgetContent = { SearchWidgetContent(file: .shared) }) {
         self.read = read
     }
@@ -53,9 +51,8 @@ public struct SearchProvider: TimelineProvider {
     }
 }
 
-/// The search widget: Home Screen (small, medium), StandBy (small, shown large) and the Lock
-/// Screen (circular, rectangular, inline). Every tap opens Plain's search field, except a
-/// favorite, which opens its page.
+/// The search widget: Home Screen (small, medium), StandBy (small) and Lock Screen (circular,
+/// rectangular, inline). Every tap opens Plain's search field, except a favorite's.
 public struct SearchWidget: Widget {
     public static let kind = "dev.abrahamgonzalez.plainbrowser.search"
 

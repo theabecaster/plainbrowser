@@ -7,16 +7,15 @@ import Synchronization
 import CoreHaptics
 #endif
 
-/// A short figure felt with an animation, outside the music: the launch splash's fold landing
-/// and the dive's build-up (docs/decisions.md, "Launch splash: the fold first", "the fold on every splash"). Taps, in
-/// seconds from the cue's start; one may have a short dying tail (`Tap.body`), never a held buzz.
+/// A short figure felt with an animation, outside the music (docs/decisions.md, "Launch splash: the
+/// fold first"). Taps, in seconds from the cue's start; never a held buzz.
 public struct HapticCue: Sendable, Equatable {
     public struct Tap: Sendable, Equatable {
         public var time: Double
         public var intensity: Double
         public var sharpness: Double
-        /// Seconds of a tail under the tap, full at once and dying away over its own length
-        /// (`HapticPattern.Touch.struck`): a thump instead of a click. 0: the tap alone.
+        /// Seconds of a tail under the tap, full at once and dying away: a thump instead of a
+        /// click. 0: the tap alone.
         public var body: Double
 
         public init(time: Double, intensity: Double, sharpness: Double, body: Double = 0) {
@@ -46,10 +45,8 @@ public struct HapticCue: Sendable, Equatable {
     }
 
     /// Whether the cue keeps the haptic music's limits: taps at least `introHapticsMinimumGap`
-    /// apart (and `after` before the first) and never over another's body, within the motor's full
-    /// range, no body longer than `introHapticsMaxContinuous`, and the motor on for at most
-    /// `introHapticsMaxDuty` of `introHapticsDutyWindow` (a tap counts as
-    /// `introHapticsTransientLength`, one with a longer body as its body).
+    /// apart (and `after` before the first), never over another's body, and the motor on for at
+    /// most `introHapticsMaxDuty` of `introHapticsDutyWindow`.
     public func keepsLimits(after previous: Double? = nil) -> Bool {
         let times = taps.map(\.time)
         guard times == times.sorted() else { return false }
@@ -72,18 +69,14 @@ public struct HapticCue: Sendable, Equatable {
 }
 
 /// Plays the launch splash's `HapticCue`s at their animation's own times, on a haptic engine of its
-/// own, off the main thread. The splash is its only user.
+/// own, off the main thread.
 ///
-/// It plays where the intro's one answer allows (`IntroSound.openingTaps`): not with the music
-/// button off, in Low Power Mode or on a hot phone, nor with no Taptic Engine or in isolated test
-/// runs. Another app's audio or a call is no reason (owner, 2026-12-24): the opening is felt whatever is
-/// heard. The engine plays haptics only and no audio session is set or activated, so it cannot
-/// duck, pause or interrupt that audio. iOS may still mute every app's haptics while the
-/// microphone is in use, as in a call; nothing here can tell or change that.
+/// Another app's audio or a call is no reason for silence: no audio session is set or activated, so
+/// the engine cannot duck, pause or interrupt that audio. iOS may still mute every app's haptics
+/// while the microphone is in use; nothing here can tell or change that.
 ///
 /// An engine that does not start, or that the system stops or resets, is replaced once
-/// (`splashHapticsEngineRestarts`), and what is still to come is sent to the new one. Whatever
-/// leaves the opening silent says why in one log line (category `hapticCue`).
+/// (`splashHapticsEngineRestarts`) and sent what is still to come.
 ///
 /// `@unchecked Sendable`: every mutable property is touched only on `queue`.
 public final class HapticCuePlayer: @unchecked Sendable {
@@ -98,26 +91,22 @@ public final class HapticCuePlayer: @unchecked Sendable {
     /// Raised with every engine let go, so a late callback of an old one means nothing.
     private var generation = 0
     #endif
-    /// Nothing more is played: refused, given up, stopped or done.
     private var stopped = false
-    /// The owner has stopped: set at once, on the caller's thread, so nothing still waiting on `queue`
-    /// (a cue behind an engine that is slow to start) plays after it.
+    /// Set at once, on the caller's thread, so a cue behind an engine that is slow to start never
+    /// plays after a stop.
     private let cancelled = Atomic(false)
-    /// Every cue asked for, with its start on the host clock: a new engine gets what is left of them.
+    /// Every cue asked for, with its start on the host clock: a new engine gets what is left.
     private var asked: [(cue: HapticCue, host: Double)] = []
-    /// The last tap's time on the host clock, for the release.
     private var lastTap = 0.0
     /// The owner has sent its last cue: the engine goes once that has played.
     private var finished = false
     private var restarts = 0
-    /// A cue, or what was left of it, has gone to an engine.
     private var played = false
 
     /// What to do about a lost engine.
     enum Recovery: Equatable { case restart, giveUp, nothingLeft }
 
     /// - Parameters:
-    ///   - restarts: how often it was replaced already.
     ///   - suspended: the app itself was suspended: the opening is over.
     ///   - left: a tap is still to come, or a cue still to be asked for.
     static func recovery(restarts: Int, suspended: Bool, left: Bool) -> Recovery {
@@ -142,10 +131,10 @@ public final class HapticCuePlayer: @unchecked Sendable {
 
     private init() {}
 
-    /// Plays `cue` with its time 0 at `host` (seconds on `CACurrentMediaTime()`'s clock, which is
-    /// the host clock). Taps whose moment has passed are dropped, never played late.
-    /// - Parameter last: the owner's last cue: the engine is released once it has played. Until
-    ///   then it is kept however long the next cue takes (or until `stop`).
+    /// Plays `cue` with its time 0 at `host` (seconds on `CACurrentMediaTime()`'s clock). Taps
+    /// whose moment has passed are dropped, never played late.
+    /// - Parameter last: the engine is released once this cue has played. Until then it is kept (or
+    ///   until `stop`).
     public func play(_ cue: HapticCue, atHost host: Double, last: Bool = true) {
         queue.async { [self] in
             guard !stopped else { return }
@@ -153,7 +142,6 @@ public final class HapticCuePlayer: @unchecked Sendable {
             lastTap = max(lastTap, host + (cue.taps.last?.time ?? 0))
             if last { finished = true }
             schedule(cue, at: host)
-            // Released once the last cue has played, whether or not it had taps left to play.
             if finished { releaseWhenDone() }
         }
     }
@@ -172,7 +160,6 @@ public final class HapticCuePlayer: @unchecked Sendable {
 
     private var tapsLeft: Bool { !finished || lastTap > Self.now }
 
-    /// Silent from here on, and why: once, in one line.
     private func giveUp(_ why: String) {
         guard !stopped else { return }
         stopped = true
@@ -189,8 +176,8 @@ public final class HapticCuePlayer: @unchecked Sendable {
     }
 
     #if os(iOS)
-    /// The phone check's proof that the haptic engine answers (`HardwareProbe`): one engine started
-    /// and stopped, off the main thread. False where there is no haptic hardware (a simulator).
+    /// Whether the haptic engine answers (`HardwareProbe`). False where there is no haptic
+    /// hardware.
     public nonisolated static func probeEngineStart() -> Bool {
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics,
               let engine = try? CHHapticEngine(audioSession: nil) else { return false }
@@ -204,7 +191,6 @@ public final class HapticCuePlayer: @unchecked Sendable {
     private func startEngine() {
         // Started again after the last tap: nothing to start for (`releaseWhenDone` ends it).
         guard !stopped, !cancelled.load(ordering: .acquiring), tapsLeft else { return }
-        // Asked here, not on the main thread: a call into the system.
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return giveUp("no Taptic Engine") }
         do {
             // nil and haptics only: the app's audio session is neither set nor activated.
@@ -231,11 +217,10 @@ public final class HapticCuePlayer: @unchecked Sendable {
         } catch {
             return engineLost("the engine did not start, \(Self.short(error))")
         }
-        // Asked for while there was no engine, or lost with the last one.
         for (cue, host) in asked where engine != nil && host + (cue.taps.last?.time ?? 0) > Self.now { schedule(cue, at: host) }
     }
 
-    /// The engine is gone. A new one, once, a moment later; the taps that pass meanwhile are lost.
+    /// The engine is gone: a new one, once, a moment later. The taps that pass meanwhile are lost.
     private func engineLost(_ why: String, suspended: Bool = false) {
         guard !stopped else { return }
         release()
@@ -268,8 +253,8 @@ public final class HapticCuePlayer: @unchecked Sendable {
         }
         let start = host + (HapticClock.offset(samples) ?? 0)
         do {
-            // Making the player takes time. Past its start by then, Core Haptics would play it at once
-            // and every tap late: made again from what is left now.
+            // Making the player takes time. Past its start, Core Haptics would play it at once and
+            // every tap late: it is made again from what is left.
             while !cancelled.load(ordering: .acquiring) {
                 let late = engine.currentTime + FixedChoices.introHapticsLead - start
                 let pattern = cue.left(late: late), begin = start + max(late, 0)

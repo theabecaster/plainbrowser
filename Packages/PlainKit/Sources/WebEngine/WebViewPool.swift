@@ -6,55 +6,49 @@ import Storage
 import UIKit
 import WebKit
 
-/// Owns every `WKWebView` the app shows (AGENTS.md: one owner per piece of state). The shell asks
-/// the pool for tabs and puts them on screen with `attach(_:to:)`; it never creates, keeps or
-/// configures a web view itself.
+/// Owns every `WKWebView` the app shows. The shell asks the pool for tabs and puts them on screen
+/// with `attach(_:to:)`; it never creates, keeps or configures a web view itself.
 ///
-/// Tabs move between three tiers (docs/plan.md, "Engine rules" 2):
+/// Tabs move between three tiers:
 /// - **Live:** attached (on screen).
-/// - **Suspended:** detached but keeping its web view, up to `EngineChoices.maxWebViews` web views
-///   in all, most recently used first. WebKit suspends a page as soon as it leaves the window
-///   (`inactiveSchedulingPolicy` stays at its `.suspend` default: it lives on a `WKPreferences`
-///   that every copied configuration shares, so it can't be set per tab).
+/// - **Suspended:** detached but keeping its web view, up to `EngineChoices.maxWebViews` in all,
+///   most recently used first. WebKit suspends a page as soon as it leaves the window
+///   (`inactiveSchedulingPolicy` lives on a `WKPreferences` that every copied configuration shares,
+///   so it can't be set per tab).
 /// - **Discarded:** the rest. Only `interactionState` and sessionStorage stay, in memory and in
-///   Storage's `TabStateStore`; the web view is released. A memory warning discards every tab
-///   that is not on screen. Tabs playing media, in fullscreen or picture in picture, capturing
-///   camera or microphone, or downloading are never discarded.
+///   Storage's `TabStateStore`. A memory warning discards every tab that is not on screen. Busy
+///   tabs (media, fullscreen, capture, downloads) are never discarded.
 ///
-/// State is saved for relaunch after every main-frame load (debounced) and for every tab when
-/// the app resigns active, not only on discard.
+/// State is saved for relaunch after every main-frame load (debounced) and for every tab when the
+/// app resigns active, not only on discard.
 public final class WebViewPool {
-    /// The shell. Without one, popups are refused, dialogs dismissed and permissions denied.
+    /// Without a host, popups are refused, dialogs dismissed and permissions denied.
     public weak var host: (any EngineHost)?
-    /// Whether the private tabs are locked: nothing Plain starts by itself asks a site for one then
-    /// (`WebViewPool+Stop`). The app's lock answers.
+    /// While they are locked, nothing Plain starts by itself asks a site for one.
     public var privateTabsAreLocked: () -> Bool = { false }
     /// The child tab being handed to the host, when a link the person tapped opened it.
     private var childByLinkTap: UUID?
 
-    /// While the host takes a new child tab (`TabPresenter.pool(_:didOpen:from:)`): whether a link
-    /// the person tapped opened it (`target=_blank`), rather than a script's `window.open`.
+    /// While the host takes a new child tab: whether a link the person tapped opened it
+    /// (`target=_blank`), rather than a script's `window.open`.
     public func openedByLinkTap(_ tab: Tab) -> Bool { childByLinkTap == tab.id }
-    /// Called on a memory warning, before hidden tabs are discarded: the shell drops what it keeps
-    /// for them (swipe previews).
+    /// Called before hidden tabs are discarded: the shell drops what it keeps for them (swipe
+    /// previews).
     public var onMemoryWarning: (() -> Void)?
     /// Page loads a tap on a link or form started (`noteTappedNavigation`).
     public internal(set) var tappedNavigations = 0
-    /// Back and Forward in a page on screen (the buttons, the keys, the history menu, the page's
-    /// edge swipe), never a restore: a mention row's tap waiting meanwhile gives way to them.
+    /// Back and Forward in a page on screen, never a restore: a mention row's tap waiting meanwhile
+    /// gives way to them.
     public internal(set) var historyNavigations = 0
 
-    /// The size of a page pane when the tab is not attached: the shell sets it to its main pane's
-    /// size. Attached tabs use their container's bounds. Desktop or mobile is decided from it when
-    /// a navigation starts; a page on screen follows a later size change only through
-    /// `panesDidChange()` (`WebViewPool+ContentMode`).
+    /// The size of a page pane when the tab is not attached. Desktop or mobile is decided from it
+    /// when a navigation starts; a page on screen follows a later size change only through
+    /// `panesDidChange()`.
     public var defaultPaneSize = CGSize(width: 390, height: 844)
 
-    /// The app's light or dark colors as the window shows them (Settings > Appearance, or iOS
-    /// with System). Every web view gets it, so `prefers-color-scheme` is right for pages that
-    /// load off screen (a background tab, the warm web view) and the first frame of a tab coming
-    /// on screen. Pages on screen follow their window anyway; this keeps the hidden ones with them.
-    /// `.unspecified` leaves every web view to its window.
+    /// The app's light or dark colors as the window shows them. Every web view gets it, so
+    /// `prefers-color-scheme` is right for pages that load off screen and for the first frame of a
+    /// tab coming on screen. `.unspecified` leaves every web view to its window.
     public var interfaceStyle: UIUserInterfaceStyle = .unspecified {
         didSet {
             guard interfaceStyle != oldValue else { return }
@@ -66,12 +60,10 @@ public final class WebViewPool {
     }
 
     /// A trait override, not `overrideUserInterfaceStyle`: a web view outside a window resolves
-    /// only overrides set this way (measured: a detached web view with
-    /// `overrideUserInterfaceStyle = .dark` still matched `prefers-color-scheme: light`).
+    /// only overrides set this way.
     ///
-    /// A site whose page appearance is Dark or Light gets that style instead (its own dark or
-    /// light design, through `prefers-color-scheme`), on its web view alone: Plain's own windows and
-    /// chrome keep their colors.
+    /// A site whose page appearance is Dark or Light gets that style instead, on its web view
+    /// alone.
     @discardableResult
     func applyInterfaceStyle(to webView: WKWebView, site: String? = nil, isPrivate: Bool = false) -> Bool {
         let style = pageStyle(site: site, isPrivate: isPrivate)
@@ -87,8 +79,7 @@ public final class WebViewPool {
         return true
     }
 
-    /// The style a page of `site` is drawn in: Dark or Light by its page appearance, otherwise
-    /// the colors Plain shows.
+    /// Dark or Light by the site's page appearance, otherwise the colors Plain shows.
     private func pageStyle(site: String?, isPrivate: Bool) -> UIUserInterfaceStyle {
         guard let site else { return interfaceStyle }
         switch pageAppearanceChoices(isPrivate: isPrivate).appearance(for: site) {
@@ -109,103 +100,93 @@ public final class WebViewPool {
 
     public let downloads: DownloadCoordinator
     public let thumbnails: ThumbnailService
-    /// Site icons for the tab lists (`FaviconService`).
     public let favicons: FaviconService
 
-    /// Made when the first web view is (the warm-up after the first frame): WebKit's
-    /// preferences and the data store cost the launch's first frame several ms otherwise.
+    /// Made when the first web view is: WebKit's preferences and the data store cost the launch's
+    /// first frame several ms otherwise.
     private lazy var baseConfiguration = Self.makeBaseConfiguration(dataStore: dataStore)
     private let tabStates: TabStateStore?
     private let permissionStore: any SitePermissionStore
     private let contentModes: any SiteContentModeStore
-    /// Whether a wide pane gets desktop sites without a site's choice (not on an iPhone).
+    /// Without a site's own choice (`EngineChoices.widePanesGetDesktopSites(on:)`).
     let widePanesGetDesktop: Bool
     private let pageZooms: any SitePageZoomStore
-    /// The sites the user let open pop-ups by themselves (`WebViewPool+Popups`).
     private let popupStore: any SitePopupStore
     private let darkPages: any PageAppearanceStore
-    /// The items hidden per site (Hide Distracting Items), the app's.
     let hiddenItems: any HiddenItemsStore
-    /// Private tabs' hidden items, for the private session only.
+    /// For the private session only.
     private var privateHiddenItemsStore: LayeredHiddenItemsStore?
-    /// The hidden-items start script per kind of tab (regular, private), with the choices it was
-    /// built from.
+    /// Per kind of tab (regular, private), with the choices it was built from.
     private var hiddenItemsScripts: [Bool: (choices: HiddenItemsChoices, script: WKUserScript)] = [:]
     /// How long items Show Hidden Items brings back take to fade in (the shell gives
     /// `Motion.crossfadeDuration`).
     public var hiddenItemsReturnFade: TimeInterval = 0.2
-    /// The choices the pages were last told, per kind of tab (which sites changed).
+    /// The choices the pages were last told, per kind of tab.
     var appliedHiddenItems: [Bool: HiddenItemsChoices] = [:]
     let contentRules: (any UserContentRules)?
     private let pageScripts: (any PageScripts)?
-    /// Translate Page's engine, from the shell. Without one, pages are never offered translation.
+    /// From the shell. Without one, pages are never offered translation.
     let translator: (any PageTranslator)?
-    /// A translation failed after it started (the page is back to its own text): the shell says so.
+    /// A translation failed after it started: the page is back to its own text.
     public var onTranslationFailed: ((Tab) -> Void)?
     /// A field in one of the tab's frames took the keys (true) or lost them.
     public var onFieldFocus: ((Tab, Bool) -> Void)?
-    /// The tab is about to have another page: its answer is in, after every redirect, or it commits (true).
-    /// Called before anything of it is drawn.
+    /// The tab is about to have another page: its answer is in, after every redirect, or it commits
+    /// (true). Called before anything of it is drawn.
     public var onPageArriving: ((Tab, Bool) -> Void)?
     /// The process that draws the tab's page ended. Called before the pool loads the page again.
     public var onPageLost: ((Tab) -> Void)?
-    /// False without the web-browser entitlement (Plain Dev: Apple granted it to the TestFlight
-    /// app's id only, 2026-12-02): pages then get `SignInScripts`' passkey fallback
-    /// (`FixedChoices.passkeysEnabled`).
+    /// False without the web-browser entitlement (Plain Dev): pages then get `SignInScripts`'
+    /// passkey fallback.
     let passkeysEnabled: Bool
-    /// The passkey fallback and its relay, made once per pool (their event name is random).
+    /// Made once per pool: their event name is random.
     private let signInScripts: SignInScripts?
-    /// Sites already told that passkeys can't work yet, this launch: one toast per site, not one
-    /// per attempt. Private tabs keep theirs apart and drop them with the private session.
+    /// Sites already told that passkeys can't work, this launch: one toast per site. Private tabs
+    /// keep theirs apart and drop them with the private session.
     private var passkeyNoticeSites: Set<String> = []
     private var privatePasskeyNoticeSites: Set<String> = []
-    /// Personal's website data store, made on first use (the warm-up), not in the launch's first
-    /// frame.
+    /// Personal's, made on first use (the warm-up), not in the launch's first frame.
     lazy var dataStore: WKWebsiteDataStore = makeDataStore()
     private let makeDataStore: () -> WKWebsiteDataStore
     /// Where Copy Link and Copy Image write. Tests use a private one: reading the general
-    /// pasteboard needs the user's permission. An isolated run gets a private one too
-    /// (`UIPasteboard.plain`). Asked for at the first copy: opening one waits for the system's
-    /// pasteboard service, and the pool is made before the first frame.
+    /// pasteboard needs the user's permission. Asked for at the first copy: opening one waits for
+    /// the system's pasteboard service, and the pool is made before the first frame.
     lazy var pasteboard = UIPasteboard.plain
     let trustExceptions = ServerTrustExceptions()
 
     private var slots: [UUID: Slot] = [:]
-    /// Desktop or mobile checks after a pane changes size (`WebViewPool+ContentMode`).
+    /// Desktop or mobile checks after a pane changes size.
     let modeChecks = ContentModeCoordinator()
-    /// Private tabs' website data store: one non-persistent store shared by every private tab, made
-    /// with the first one and dropped by `endPrivateSession()`, so the next private tab starts with
-    /// no cookies or storage.
+    /// One non-persistent store shared by every private tab, dropped by `endPrivateSession()`, so
+    /// the next private tab starts with no cookies or storage.
     private var privateDataStore: WKWebsiteDataStore?
-    /// Where a profile's store comes from (every profile but Personal, whose store is
-    /// `dataStore`). Tests pass throwaway stores.
+    /// Every profile's store but Personal's (`dataStore`). Tests pass throwaway stores.
     private let profileStore: (ProfileID) -> WKWebsiteDataStore
     private let sessionCookies: (WKWebsiteDataStore) -> SessionCookieKeeper?
-    /// Each profile's store, made with its first web view this launch.
+    /// Made with each profile's first web view this launch.
     private var profileStores: [ProfileID: WKWebsiteDataStore] = [:]
-    /// What private tabs answer and choose per site, kept in memory for the private session only.
+    /// For the private session only.
     private var privateSiteChoices: SiteChoices?
-    /// Private tabs' dark pages choices, for the private session only.
+    /// For the private session only.
     private var privatePageAppearanceStore: LayeredPageAppearanceStore?
-    /// The warm web view, its controller, and the navigation of its empty warm-up page (nil once
-    /// that page has loaded or failed: `Slot.warmUpNavigation`).
+    /// `navigation` is its empty warm-up page's, nil once that page has loaded or failed
+    /// (`Slot.warmUpNavigation`).
     private var warm: (webView: WKWebView, controller: WKUserContentController, navigation: WKNavigation?)?
     /// A rewarm is waiting for the app to be idle.
     private var rewarmScheduled = false
-    /// Memory warnings received: a rewarm scheduled before the latest one never runs.
+    /// A rewarm scheduled before the latest memory warning never runs.
     private var memoryWarnings = 0
-    /// Between `keyboardWill…` and `keyboardDid…`: the keyboard is rising or falling.
+    /// Between `keyboardWill…` and `keyboardDid…`.
     public private(set) var isKeyboardMoving = false
     /// Hidden web views lent out (`makeHiddenWebView`), with their controllers, so their content
     /// rules are released when they are.
     var hiddenWebViews: [ObjectIdentifier: WKUserContentController] = [:]
     private var useClock: UInt64 = 0
-    /// How long the link menu waits for the pressed image (`EngineChoices.pressedElementTimeout`).
     /// Tests on a loaded simulator raise it: a cap that runs out leaves the menu without image
-    /// items, which is what the product wants on a busy page but not what those tests check.
+    /// items.
     var pressedElementTimeout = EngineChoices.pressedElementTimeout
-    /// The time popups are counted at (`EngineChoices.popupWindow`). A test holds it still, so a
-    /// burst is one burst however slowly a loaded simulator delivers its asks.
+    /// A test holds it still, so a burst is one burst however slowly a loaded simulator delivers
+    /// its asks.
     var popupClock: () -> ContinuousClock.Instant = { .now }
     private var popupLimiter = RateLimiter(limit: EngineChoices.popupLimit, window: EngineChoices.popupWindow)
     private var dialogLimiter = RateLimiter(limit: EngineChoices.dialogLimit, window: EngineChoices.dialogWindow)
@@ -213,41 +194,39 @@ public final class WebViewPool {
         limit: EngineChoices.externalAppLimit, window: EngineChoices.externalAppWindow
     )
     private var crashLimiter = RateLimiter(limit: EngineChoices.crashReloadLimit, window: EngineChoices.crashWindow)
-    /// `EngineChoices.heldPageSettleTimeout`; tests lengthen or shorten it.
+    /// Tests lengthen or shorten it.
     var heldPageSettleTimeout = EngineChoices.heldPageSettleTimeout
-    /// State-file writes and deletes run one after another, in the order they were issued, so an
-    /// older write never lands after a newer one or after the tab was closed.
+    /// State-file writes and deletes run in the order they were issued, so an older write never
+    /// lands after a newer one or after the tab was closed.
     private var stateWrites: Task<Void, Never>?
-    /// Permission prompts in flight, so two requests for the same site and permissions ask once.
+    /// Two requests for the same site and permissions ask once.
     private var pendingPermissionAsks: [String: Task<Bool, Never>] = [:]
     private var lifecycleObservers: [any NSObjectProtocol] = []
-    /// What iOS lets Plain use (camera, microphone, location, Photos, cellular data), read after
-    /// the first frame and on each return to the app.
+    /// Read after the first frame and on each return to the app.
     public let systemAccess = SystemAccessMonitor()
-    /// The switched-off features whose requests pages are watched for (`AccessRequestWatch`);
-    /// empty while everything is on, so pages get no script of Plain's in their world.
+    /// The switched-off features whose requests pages are watched for; empty while everything is
+    /// on, so pages get no script of Plain's in their world.
     private(set) var accessWatch: Set<SystemFeature> = []
     private var systemAccessStarted = false
-    /// Remembered permission answers per site (`rememberedPermissions(for:)`).
+    /// Remembered permission answers per site.
     private var siteAnswers: [String: [SitePermission: Bool]] = [:]
     /// Permissions each site asked for while iOS had them off for Plain, so Site Settings can show
-    /// their row (Off in Settings). In memory only: nothing was answered, so nothing is kept.
+    /// their row. In memory only: nothing was answered.
     private var askedWhileOff: [String: Set<SitePermission>] = [:]
     /// Bumped when the private session ends, so a private read still on its way is dropped.
     private var privateSessionGeneration = 0
-    /// Bumped when Clear History and Data deleted the stored site choices, so a read of any kind
-    /// still on its way is dropped (it may have read rows that are gone now).
+    /// Bumped when Clear History and Data deleted the stored site choices, so a read still on its
+    /// way is dropped (it may have read rows that are gone now).
     private var siteSettingsGeneration = 0
     /// False while the app is in the background or inactive. Tests never leave the active state.
     private(set) var isAppActive = true
     /// Presses a page dispatched itself count (tests only, `UserScripts.trustCheck`).
     let allowsSyntheticPresses: Bool
     /// Whether a loopback page over plain HTTP counts as secure for cards: the local server of a
-    /// test run only (`AutoFillScripts.trustsLoopbackArgument`, read in Debug builds; the package
-    /// tests set it). Everywhere else cards need HTTPS.
+    /// test run only. Everywhere else cards need HTTPS.
     var autoFillTrustsLoopback = AutoFillScripts.trustsLoopbackByArgument
-    /// Typing a page dispatched itself counts as the user's for AutoFill (what a sent form
-    /// reports): Debug builds only, where the tests type with `dispatchEvent`. Never in Release.
+    /// Typing a page dispatched itself counts as the user's: Debug builds only, where the tests
+    /// type with `dispatchEvent`. Never in Release.
     private var autoFillAllowsSynthetic: Bool {
         #if DEBUG
         allowsSyntheticPresses
@@ -255,48 +234,33 @@ public final class WebViewPool {
         false
         #endif
     }
-    /// The official embeds' web views (the post frame and the Debug proofs,
-    /// `WebViewPool+Embeds`): at most `EmbedChoices.maxLive`, oldest first.
+    /// The official embeds' web views: at most `EmbedChoices.maxLive`, oldest first.
     var embeds: [EmbedEntry] = []
-    /// Makes the view a tab's post frame shows (`WebViewPool+PostFrame`): the shell's, set once.
+    /// Makes the view a tab's post frame shows: the shell's, set once.
     public var makePostFrameSurface: ((PostFrame) -> any PostFrameSurface)?
     /// A tab's post frame became its page, or stopped being it: the shell keeps it for a relaunch.
     public var postFrameDidChange: ((Tab) -> Void)?
-    /// Post frames kept from the last launch, for tabs that have no web view yet (`restorePostFrames`).
+    /// Post frames kept from the last launch, for tabs that have no web view yet
+    /// (`restorePostFrames`).
     var savedPostFrames: [UUID: SavedPostFrame] = [:]
 
     /// - Parameters:
-    ///   - dataStore: one store for every tab, so cookies and logins are shared. A private-tabs
-    ///     pool passes `.nonPersistent()`.
+    ///   - dataStore: Personal's store. A private-tabs pool passes `.nonPersistent()`.
     ///   - tabStates: where discarded tabs' state is written; nil keeps it in memory only.
-    ///   - permissionStore: remembered camera, microphone, location and motion answers.
-    ///   - contentModes: remembered desktop/mobile choices from the page menu.
-    ///   - contentRules: content blocking, applied to each web view's own controller.
-    ///   - pageScripts: user scripts added to each tab's own controller (Reader's check).
-    ///   - thumbnailDirectory: where thumbnails are written. Defaults to Caches/Thumbnails, or a
-    ///     temporary folder in an isolated test run (its pruning must never reach the owner's).
-    ///   - downloadDirectory: where downloads go when `downloads` is nil. Defaults to
-    ///     Documents/Downloads (Files-visible), or a temporary folder in an isolated test run.
+    ///   - thumbnailDirectory: defaults to Caches/Thumbnails, or a temporary folder in an isolated
+    ///     test run (its pruning must never reach the user's).
+    ///   - downloadDirectory: used when `downloads` is nil. Defaults to Documents/Downloads, or a
+    ///     temporary folder in an isolated test run.
     ///   - downloads: the app's one coordinator, shared by every window's pool, so each window's
     ///     Downloads lists the same files; nil makes one for this pool.
-    ///   - pageZooms: remembered page zoom per site.
-    ///   - passkeysEnabled: whether the app has the web-browser entitlement, so WebKit can use
-    ///     passkeys. Tests pass both.
-    ///   - darkPages: the default page appearance and each site's own.
-    ///   - translator: Translate Page's engine (Apple's Translation framework, from the shell).
-    ///   - profileStore: the website data store of each profile but Personal (whose store is
-    ///     `dataStore`): its own, so profiles never share cookies or logins.
-    ///   - iconDatabases: each profile's database, where its site icons are stored; nil keeps
-    ///     icons in memory only.
-    ///   - iconNotices: where Clear History and Data posts the site icons' pair
-    ///     (`FaviconService.storedIconsWillClear`): `.default` in the app, a test's own center.
+    ///   - iconDatabases: where each profile's site icons are stored; nil keeps icons in memory
+    ///     only.
+    ///   - iconNotices: where Clear History and Data posts the site icons' pair: `.default` in the
+    ///     app, a test's own center.
     ///   - allowsSyntheticPresses: whether presses a page dispatched itself count for the link
-    ///     menu (`UserScripts.trustCheck`). Nil reads the launch argument (off outside UI tests);
-    ///     the package tests pass true to press with `dispatchEvent`.
-    ///   - widePanesGetDesktop: whether a wide pane gets desktop sites without a site's choice
-    ///     (`EngineChoices.widePanesGetDesktopSites(on:)`: off the iPhone only). Tests pass both.
-    ///   - sessionCookies: the keeper of a store's session cookies (`SessionCookieKeeper`), whose
-    ///     check every load in that store waits for; nil for a store without one (private).
+    ///     menu. Nil reads the launch argument (off outside UI tests).
+    ///   - sessionCookies: the keeper whose check every load in that store waits for; nil for a
+    ///     store without one (private).
     public init(
         dataStore: @autoclosure @escaping () -> WKWebsiteDataStore = AppWebsiteData.store,
         profileStore: @escaping (ProfileID) -> WKWebsiteDataStore = { AppWebsiteData.store(forProfile: $0) },
@@ -370,10 +334,8 @@ public final class WebViewPool {
         ]
     }
 
-    /// The folders the app's downloads use: Documents/Downloads (visible in Files) and its staging
-    /// folder in Caches, each a test run's own in an isolated run (TestIsolation), so a test or
-    /// perf run never writes into the owner's Downloads. The shell's one coordinator takes them
-    /// from here too (`AppStores`).
+    /// Documents/Downloads (visible in Files) and its staging folder in Caches, each a test run's
+    /// own in an isolated run, so a test never writes into the user's Downloads.
     public static func downloadFolders() -> (directory: URL, staging: URL) {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -387,8 +349,8 @@ public final class WebViewPool {
 
     isolated deinit {
         lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
-        // The pool goes with its window: a redirect hop still waiting for the app check is
-        // cancelled now, while its web view is still there (as in `tearDown`).
+        // A redirect hop still waiting for the app check is cancelled now, while its web view is
+        // still there (as in `tearDown`).
         for (id, slot) in slots {
             endAppLinkWindow(slot)
             PageAudio.setHeard(false, by: id)
@@ -404,22 +366,19 @@ public final class WebViewPool {
         configuration.allowsInlineMediaPlayback = true
         configuration.allowsPictureInPictureMediaPlayback = true
         configuration.allowsAirPlayForMediaPlayback = true
-        // Like Safari: muted video autoplays, sound waits for a tap.
+        // Muted video autoplays, sound waits for a tap.
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
-        // Pinch zoom works on every page, as in Safari.
+        // Pinch zoom works on every page.
         configuration.ignoresViewportScaleLimits = true
-        // Phone numbers, addresses, dates and flights in the text become tappable, as in Safari.
         configuration.dataDetectorTypes = EngineChoices.dataDetectorTypes
-        // Screen Time's website limits: since iOS 26 every WKWebView runs Screen Time's webpage
-        // controller itself (usage, and a parent's limit covers the page with the system's
-        // blocking view, as in Safari). A second `STWebpageController` of Plain's per web view
-        // would count each visit twice and stack two covers. The default, stated: the cover stays.
+        // Since iOS 26 every WKWebView runs Screen Time's webpage controller itself (usage, and the
+        // blocking view of a parent's limit). A second `STWebpageController` of Plain's would count
+        // each visit twice and stack two covers. The default, stated: the cover stays.
         configuration.showsSystemScreenTimeBlockingView = true
 
         let preferences = configuration.preferences
-        // As in Safari: element fullscreen (the Fullscreen API) only off the iPhone. On an iPhone,
-        // the Duo included, sites' players fall back to the video's own fullscreen, the native
-        // player (EngineChoices.allowsElementFullscreen).
+        // Only off the iPhone: there sites' players fall back to the video's own fullscreen, the
+        // native player (EngineChoices.allowsElementFullscreen).
         preferences.isElementFullscreenEnabled = EngineChoices.allowsElementFullscreen(on: UIDevice.current.userInterfaceIdiom)
         // WebKit then asks `createWebViewWith` only for popups a user gesture opened.
         preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -427,13 +386,13 @@ public final class WebViewPool {
 
         let page = configuration.defaultWebpagePreferences!
         page.preferredHTTPSNavigationPolicy = .automaticFallbackToHTTP
-        // `.maximizeCompatibility` turns the JIT off (docs/research/notes.md).
+        // `.maximizeCompatibility` turns the JIT off.
         page.securityRestrictionMode = .none
         return configuration
     }
 
-    /// Every web view gets its own copy of the configuration and its own
-    /// `WKUserContentController`, so per-site content-blocking changes stay in one tab.
+    /// Every web view gets its own `WKUserContentController`, so per-site content-blocking changes
+    /// stay in one tab.
     private func makeConfiguration(
         isPrivate: Bool = false, profile: ProfileID = Profile.defaultID
     ) -> (WKWebViewConfiguration, WKUserContentController) {
@@ -450,20 +409,18 @@ public final class WebViewPool {
         return controller
     }
 
-    /// The engine's scripts, the shell's page scripts, and dark pages with the current list of
-    /// sites where it is off.
     private func installScripts(in controller: WKUserContentController, isPrivate: Bool) {
         controller.addUserScript(UserScripts.preconnect)
-        // Pop-ups the browser refuses for want of a tap; its handler is added by the tab's `Slot`.
+        // Its handler is added by the tab's `Slot`.
         controller.addUserScript(PopupWatch.script)
         UserScripts.pressScripts(allowsSynthetic: allowsSyntheticPresses).forEach(controller.addUserScript)
-        // Its message handler is added by the tab's `Slot`, which receives the reports, like dark pages'.
+        // Its message handler is added by the tab's `Slot`, like dark pages'.
         controller.addUserScript(UserScripts.media)
         if let signInScripts {
             controller.addUserScript(signInScripts.passkeyFallback)
             controller.addUserScript(signInScripts.passkeyRelay)
         }
-        // AutoFill: a private tab's script has no part that reports a sent form.
+        // A private tab's script has no part that reports a sent form.
         controller.addUserScript(AutoFillScripts.script(
             captures: FixedChoices.autoFillSavesInPrivate || !isPrivate, allowsSynthetic: autoFillAllowsSynthetic
         ))
@@ -475,11 +432,11 @@ public final class WebViewPool {
             controller.addUserScript(isPrivate ? PageTranslation.privateLanguageScript : PageTranslation.languageScript)
         }
         if !accessWatch.isEmpty { controller.addUserScript(AccessRequestWatch.script) }
-        // Its message handler is added by the tab's `Slot`, which judges the reports.
+        // Its message handler is added by the tab's `Slot`.
         if contentRules?.trackerJudge != nil { controller.addUserScript(UserScripts.blockedLoads) }
     }
 
-    /// Dark pages for the tabs of one kind, built from its choices once per change of them.
+    /// Built once per change of the choices.
     private func darkPagesScript(isPrivate: Bool) -> WKUserScript {
         let choices = pageAppearanceChoices(isPrivate: isPrivate)
         if let cached = darkPagesScripts[isPrivate], cached.choices == choices { return cached.script }
@@ -488,8 +445,7 @@ public final class WebViewPool {
         return script
     }
 
-    /// The switch and the sites' choices for one kind of tab (private tabs: the session's own
-    /// site choices over the regular ones).
+    /// Private tabs: the session's own site choices over the regular ones.
     public func pageAppearanceChoices(isPrivate: Bool) -> PageAppearanceChoices {
         (isPrivate ? privatePageAppearance() : darkPages).choices
     }
@@ -499,7 +455,7 @@ public final class WebViewPool {
         darkPagesScript(isPrivate: isPrivate).source
     }
 
-    /// Hidden items for the tabs of one kind, built from its choices once per change of them.
+    /// Built once per change of the choices.
     func hiddenItemsScript(isPrivate: Bool) -> WKUserScript {
         let choices = hiddenItemsChoices(isPrivate: isPrivate)
         if let cached = hiddenItemsScripts[isPrivate], cached.choices == choices { return cached.script }
@@ -508,13 +464,12 @@ public final class WebViewPool {
         return script
     }
 
-    /// The sites' hidden items for one kind of tab (private tabs: the session's own lists over the
-    /// regular ones).
+    /// Private tabs: the session's own lists over the regular ones.
     public func hiddenItemsChoices(isPrivate: Bool) -> HiddenItemsChoices {
         (isPrivate ? privateHiddenItems() : hiddenItems).choices
     }
 
-    /// Where a tab's hidden items are kept: the app's store, or the private session's.
+    /// The app's store, or the private session's.
     func hiddenItemsStore(isPrivate: Bool) -> any HiddenItemsStore {
         isPrivate ? privateHiddenItems() : hiddenItems
     }
@@ -526,8 +481,7 @@ public final class WebViewPool {
         return store
     }
 
-    /// Swaps the hidden-items script in every controller for one built from the current choices
-    /// (WebKit removes user scripts only all at once: every other script goes back as it was).
+    /// WebKit removes user scripts only all at once: every other script goes back as it was.
     func rebuildHiddenItemsScripts() {
         hiddenItemsScripts = [:]
         var controllers: [(WKUserContentController, Bool)] = slots.values.map { ($0.controller, $0.tab?.isPrivate ?? false) }
@@ -540,27 +494,24 @@ public final class WebViewPool {
         }
     }
 
-    /// Every web view with its tab, for the hidden-items updates.
     var tabWebViews: [(tab: Tab, webView: WKWebView)] {
         slots.values.compactMap { slot in slot.tab.map { ($0, slot.webView) } }
     }
 
-    /// The pool's private session, for a pick that must not outlive it.
+    /// For a pick that must not outlive the private session.
     var privateSessionMark: Int { privateSessionGeneration }
-    /// Clear History and Data's count, for a pick that must not outlive it.
+    /// For a pick that must not outlive Clear History and Data.
     var siteSettingsMark: Int { siteSettingsGeneration }
 
-    /// The dark-pages script per kind of tab (regular, private), with the choices it was built from.
+    /// Per kind of tab (regular, private), with the choices it was built from.
     private var darkPagesScripts: [Bool: (choices: PageAppearanceChoices, script: WKUserScript)] = [:]
 
-    /// Bumped by every change of Dark Pages' choices; each web view remembers the one its page
-    /// was told (`Slot.darkPagesRevision`), so a tab off screen catches up as it comes on screen.
+    /// Bumped by every change of the choices; each web view remembers the one its page was told
+    /// (`Slot.darkPagesRevision`), so a tab off screen catches up as it comes on screen.
     private var darkPagesRevision = 0
 
-    /// Dark Pages' choices changed (the switch, a site's choice, or the stored copy read after
-    /// launch): every web view's next page gets them, and the pages on screen take them now,
-    /// without a reload. Returns once the pages on screen have drawn the change (for the
-    /// crossfade); pages off screen take it when they come on screen.
+    /// Every web view's next page gets the new choices, and the pages on screen take them now,
+    /// without a reload. Returns once those have drawn the change (for the crossfade).
     @discardableResult
     public func darkPagesChoicesDidChange() async -> Bool {
         // Every window's pool hears every change, and the acting pool asks too: a policy already
@@ -570,8 +521,6 @@ public final class WebViewPool {
             for slot in slots.values {
                 let site = NavigationRules.siteKey(for: slot.tab?.url), isPrivate = slot.tab?.isPrivate ?? false
                 applyInterfaceStyle(to: slot.webView, site: site, isPrivate: isPrivate)
-                // A page whose choice changed is converted, lightened or shown in its own other
-                // design without a reload.
                 if let site, let before = appliedPageAppearanceChoices[isPrivate], let after = current[isPrivate],
                    before.appearance(for: site) != after.appearance(for: site) {
                     slot.appearanceChangedWhileShown()
@@ -601,13 +550,12 @@ public final class WebViewPool {
     /// The pages on screen taking the newest choices, until they answered.
     private var darkPagesApplying: Task<Bool, Never>?
 
-    /// Swaps the dark-pages script in every controller for one built from the current choices.
     private func rebuildDarkPagesScripts() {
         darkPagesScripts = [:]
         var controllers: [(WKUserContentController, Bool)] = slots.values.map { ($0.controller, $0.tab?.isPrivate ?? false) }
         if let warm { controllers.append((warm.controller, false)) }
-        // WebKit removes user scripts only all at once: keep every other script (the shell's
-        // page scripts registered message handlers that must not be added twice) and swap ours.
+        // WebKit removes user scripts only all at once: keep every other script (the shell's page
+        // scripts registered message handlers that must not be added twice) and swap ours.
         for (controller, isPrivate) in controllers {
             let others = controller.userScripts.filter { !DarkPages.isDarkPagesScript($0) }
             controller.removeAllUserScripts()
@@ -616,8 +564,8 @@ public final class WebViewPool {
         }
     }
 
-    /// Tells `slot`'s page the current choice for its site. `waiting`: answers once the page drew
-    /// it, with its document's token (nil without an engine or a site).
+    /// `waiting`: answers once the page drew the change, with its document's token (nil without an
+    /// engine or a site).
     @discardableResult
     private func applyDarkPagesChoice(to slot: Slot, waiting: Bool) async -> String? {
         slot.darkPagesRevision = darkPagesRevision
@@ -651,7 +599,6 @@ public final class WebViewPool {
         #endif
         applyBaseInterfaceStyle(to: webView)
         webView.allowsBackForwardNavigationGestures = true
-        // The system find bar for "Find on Page" (`Tab.beginFind()`).
         webView.isFindInteractionEnabled = true
         #if DEBUG
         if TestIsolation.disablesMenuDrag { Self.disableDrag(of: webView) }
@@ -661,8 +608,7 @@ public final class WebViewPool {
     }
 
     #if DEBUG
-    /// `TestIsolation.disablesMenuDrag` (isolated UI tests only): WebKit's own drag policy, set
-    /// to never drag, so a link's long press opens its menu without a drag lift under it.
+    /// Isolated UI tests only: a link's long press opens its menu without a drag lift under it.
     /// `_dragInteractionPolicy` is WebKit SPI (`_WKDragInteractionPolicyAlwaysDisable` = 2); it
     /// never runs outside a test.
     private static func disableDrag(of webView: WKWebView) {
@@ -673,15 +619,13 @@ public final class WebViewPool {
     }
     #endif
 
-    /// A web view for a link preview: no engine scripts but dark pages (a light-only page
-    /// previews dark in a dark app, as it will open), no delegates. The caller applies and
+    /// For a link preview: no engine scripts but dark pages, no delegates. The caller applies and
     /// releases the content rules on the returned controller.
     func makePreviewWebView(isPrivate: Bool = false, profile: ProfileID = Profile.defaultID) -> (WKWebView, WKUserContentController) {
         let configuration = baseConfiguration.copy() as! WKWebViewConfiguration
         useStore(of: isPrivate, profile: profile, in: configuration)
         let controller = WKUserContentController()
         controller.addUserScript(darkPagesScript(isPrivate: isPrivate))
-        // A preview shows the site as its tab would: without the items hidden there.
         controller.addUserScript(hiddenItemsScript(isPrivate: isPrivate))
         configuration.userContentController = controller
         // Nothing in a preview can be tapped: finding phone numbers there would be wasted work.
@@ -693,12 +637,12 @@ public final class WebViewPool {
 
     // MARK: - Warm-up (docs/plan.md, "Engine rules" 1)
 
-    /// Creates one offscreen web view and starts its WebContent and Networking processes. The first
-    /// web view costs 47–100+ ms; later ones 2–8 ms (docs/research/notes.md). Call it once the first
-    /// frame is on screen, never before. The first tab that needs a web view gets this one.
+    /// Creates one offscreen web view and starts its WebContent and Networking processes: the first
+    /// web view costs 47–100+ ms, later ones 2–8 ms. Call it once the first frame is on screen,
+    /// never before. The first tab that needs a web view gets this one.
     ///
-    /// It loads an empty HTML string, which leaves no back/forward item (measured: the first real
-    /// load has an empty back list), so Back never leads to a blank page.
+    /// It loads an empty HTML string, which leaves no back/forward item, so Back never leads to a
+    /// blank page.
     public func warmUp() {
         startSystemAccess()
         // Personal's saved session cookies go back now, before its first page loads.
@@ -712,10 +656,9 @@ public final class WebViewPool {
         Signposts.signposter.endInterval(Signposts.webViewWarmUp, state)
     }
 
-    /// The warm web view was taken: another is made once the app is idle (`EngineChoices.rewarmDelay`,
-    /// default run loop mode only, never while the keyboard moves), so the next tab that needs one
-    /// finds it ready. Not in the background, and not again after a memory warning dropped it (only
-    /// a later take rewarms).
+    /// The warm web view was taken: another is made once the app is idle
+    /// (`EngineChoices.rewarmDelay`), so the next tab that needs one finds it ready. Not in the
+    /// background, and not after a memory warning dropped it (only a later take rewarms).
     private func scheduleRewarm() {
         guard !rewarmScheduled else { return }
         rewarmScheduled = true
@@ -732,9 +675,8 @@ public final class WebViewPool {
     }
 
     /// A memory warning since the take (`generation` behind) cancels it; so does the app not being
-    /// active (in the background, or covered by the app switcher or a system sheet). While the
-    /// keyboard rises or falls it waits a little more (at most `EngineChoices.rewarmRetries` times,
-    /// should a keyboard notification never come), so the web view is not made in that motion.
+    /// active. While the keyboard moves it waits a little more, at most
+    /// `EngineChoices.rewarmRetries` times, should a keyboard notification never come.
     private func rewarm(generation: Int, retries: Int) {
         guard warm == nil, generation == memoryWarnings, UIApplication.shared.applicationState == .active else {
             rewarmScheduled = false
@@ -748,8 +690,8 @@ public final class WebViewPool {
     }
 
     /// Takes the warmed web view, or makes a new one. Only Personal's tabs take the warm one: it
-    /// uses Personal's data store.
-    /// With the warm one comes its warm-up page's navigation, if that page is still loading.
+    /// uses Personal's data store. With it comes its warm-up page's navigation, if that page is
+    /// still loading.
     private func takeWebView(isPrivate: Bool, profile: ProfileID) -> (WKWebView, WKUserContentController, WKNavigation?) {
         if !isPrivate, profile == Profile.defaultID, let warm {
             self.warm = nil
@@ -761,24 +703,20 @@ public final class WebViewPool {
     }
 
     /// Where a pane keeps the web view of a page the app makes itself (the reader view): one per
-    /// pane, so the main page and the side pane each have their own. The pool owns the view
-    /// (`auxiliaryWebView(in:…)`) until the pane releases it (`releaseAuxiliaryWebView(in:)`).
+    /// pane. The pool owns the view until the pane releases it (`releaseAuxiliaryWebView(in:)`).
     nonisolated public struct AuxiliarySlot: Hashable, Sendable {
         let id = UUID()
         public init() {}
     }
 
-    /// The web views auxiliary slots hold now.
     private var auxiliaryViews: [AuxiliarySlot: WKWebView] = [:]
 
-    /// How many auxiliary web views the pool holds (tests).
+    /// For tests.
     var auxiliaryWebViewCount: Int { auxiliaryViews.count }
 
-    /// A new web view in `slot`, for a page the app makes itself (the reader view). It shares the
-    /// tabs' data store and identity, gets no content rules, page scripts or tab handler, and
-    /// `configure` runs on its configuration first (custom schemes, JavaScript off). A view the
-    /// slot still held is released first. It never becomes a tab; the pane shows it while its
-    /// page is up and releases the slot after.
+    /// A new web view in `slot`. It shares the tabs' data store and identity, gets no content
+    /// rules, page scripts or tab handler, and `configure` runs on its configuration first (custom
+    /// schemes, JavaScript off). A view the slot still held is released first.
     public func auxiliaryWebView(
         in slot: AuxiliarySlot, isPrivate: Bool = false, profile: ProfileID = Profile.defaultID,
         configure: (WKWebViewConfiguration) -> Void
@@ -789,8 +727,7 @@ public final class WebViewPool {
         return webView
     }
 
-    /// The pool lets go of `slot`'s web view and stops its load. Taking it off screen is the
-    /// pane's (it may fade out first). Nothing when the slot is empty.
+    /// Also stops its load. Taking the view off screen is the pane's (it may fade out first).
     public func releaseAuxiliaryWebView(in slot: AuxiliarySlot) {
         guard let webView = auxiliaryViews.removeValue(forKey: slot) else { return }
         webView.stopLoading()
@@ -810,21 +747,19 @@ public final class WebViewPool {
         return webView
     }
 
-    /// The tab's web view, for engine-layer helpers that run scripts in its page (Reader's
-    /// `article(in:)` and `isAvailable(in:)`). Pass it straight to the helper: never keep it, add
-    /// it to a view or change it. Nil when the tab has no web view (discarded).
+    /// For engine-layer helpers that run scripts in the tab's page. Pass it straight to the helper:
+    /// never keep it, add it to a view or change it. Nil when the tab has no web view (discarded).
     public func webView(for tab: Tab) -> WKWebView? {
         slots[tab.id]?.webView
     }
 
-    /// The web views tabs have now, under the same rule as `webView(for:)`. None is made or woken.
+    /// Under the same rule as `webView(for:)`. None is made or woken.
     public var liveWebViews: [WKWebView] { slots.values.map(\.webView) }
 
     // MARK: - Tabs
 
-    /// A new tab, without a web view until it is attached or loads something. Pass `restoring` to
-    /// bring back a tab from a previous launch: it restores history, scroll and sessionStorage on
-    /// first attach.
+    /// Without a web view until it is attached or loads something. `restoring` brings back a tab
+    /// from a previous launch on first attach.
     public func makeTab(
         id: UUID = UUID(), restoring state: TabRestorationState? = nil, isPrivate: Bool = false,
         profile: ProfileID = Profile.defaultID
@@ -832,16 +767,15 @@ public final class WebViewPool {
         Tab(id: id, openerID: nil, isPrivate: isPrivate, profileID: profile, pool: self, restoring: state)
     }
 
-    /// A regular tab that is in no list: the post viewer's page (docs/research/post-viewing.md).
-    /// The pool owns its web view as any tab's, and writes nothing of it to disk: no state file,
-    /// no thumbnail. `adoptDetached` makes it an ordinary tab.
+    /// A regular tab that is in no list: the post viewer's page. Nothing of it is written to disk;
+    /// `adoptDetached` makes it an ordinary tab.
     public func makeDetachedTab(profile: ProfileID = Profile.defaultID) -> Tab {
         let tab = makeTab(profile: profile)
         tab.isDetached = true
         return tab
     }
 
-    /// "Open as Tab": the detached tab is a listed tab from here on, saved like any other.
+    /// The detached tab is a listed tab from here on, saved like any other.
     public func adoptDetached(_ tab: Tab) {
         guard tab.isDetached else { return }
         tab.isDetached = false
@@ -849,9 +783,8 @@ public final class WebViewPool {
     }
 
     /// A tab saved earlier (a relaunch, Reopen Closed Tab, the archive) that shows `url` and
-    /// `title` until it is opened. Its history, scroll and sessionStorage come from its state file
-    /// in `tabStates`, read and decoded off the main thread when it first gets a web view; without
-    /// a readable file, `url` loads.
+    /// `title` until it is opened. The rest comes from its state file in `tabStates`, read off the
+    /// main thread when it first gets a web view; without a readable file, `url` loads.
     public func makeSavedTab(id: UUID, url: URL?, title: String, profile: ProfileID = Profile.defaultID) -> Tab {
         let state = TabRestorationState(url: url, title: title, interactionState: nil, sessionStorage: nil)
         let tab = Tab(id: id, openerID: nil, profileID: profile, pool: self, restoring: state)
@@ -859,9 +792,9 @@ public final class WebViewPool {
         return tab
     }
 
-    /// A private tab's back/forward list and scroll as they are now (`interactionState`,
-    /// UI-process data: reading it wakes nothing), for the private tabs a relaunch brings back
-    /// (docs/decisions.md, "Private tabs come back, locked"). Nil before it has any.
+    /// A private tab's back/forward list and scroll now, for the private tabs a relaunch brings
+    /// back (docs/decisions.md, "Private tabs come back, locked"). UI-process data: reading it
+    /// wakes nothing. Nil before it has any.
     public func interactionState(ofPrivate tab: Tab) -> Data? {
         guard tab.isPrivate else { return nil }
         if let slot = slots[tab.id] {
@@ -871,9 +804,8 @@ public final class WebViewPool {
         return tab.restoration?.interactionState
     }
 
-    /// Puts `tab`'s page into `container`, filling it, and makes it live. A discarded tab is
-    /// restored. Moving an attached tab to another container (the other Duo pane) re-parents the
-    /// same web view without a reload.
+    /// Puts `tab`'s page into `container`, filling it, and makes it live. Moving an attached tab to
+    /// another container (the other Duo pane) re-parents the same web view without a reload.
     public func attach(_ tab: Tab, to container: UIView) {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabAttach, id: signposter.makeSignpostID())
@@ -883,8 +815,8 @@ public final class WebViewPool {
         slot.lastUse = tick()
         let webView = slot.webView
         if slot.holdsKeysHidden {
-            // Back before its keys moved on (a switch and back in one turn): shown again, on top
-            // of its container as an attach puts it.
+            // Back before its keys moved on (a switch and back in one turn): shown again, on top of
+            // its container.
             slot.holdsKeysHidden = false
             webView.isHidden = false
             if webView.superview === container { container.bringSubviewToFront(webView) }
@@ -924,9 +856,8 @@ public final class WebViewPool {
         signposter.endInterval(Signposts.tabAttach, interval)
     }
 
-    /// Takes the web views `detach(_:keepingKeys:)` left hidden in the window out of it, once
-    /// the keys have moved on (to the next page, the field): none holds them any more, so leaving
-    /// costs nothing. One still holding them (nothing took them) gives them up here.
+    /// Takes the web views `detach(_:keepingKeys:)` left hidden out of the window, once the keys
+    /// have moved on. One still holding them (nothing took them) gives them up here.
     public func releaseKeyHolders() {
         for slot in slots.values where slot.holdsKeysHidden {
             slot.holdsKeysHidden = false
@@ -935,17 +866,17 @@ public final class WebViewPool {
         }
     }
 
-    /// `view` is inside a web view `detach(_:keepingKeys:)` left hidden in the window: the page
-    /// that left still holds the keys.
+    /// `view` is inside a web view `detach(_:keepingKeys:)` left hidden: the page that left still
+    /// holds the keys.
     public func isHiddenKeyHolder(_ view: UIView) -> Bool {
         slots.values.contains { $0.holdsKeysHidden && view.isDescendant(of: $0.webView) }
     }
 
-    /// `tab`'s web view moved to another parent of the same size (two panes trading places):
-    /// WebKit tells accessibility where the page is only when the web view's own geometry
-    /// changes, which such a move never does, so VoiceOver would find the page where it was.
-    /// A half-point change of its height and back, in one layout pass, makes WebKit tell it again;
-    /// the width stays, so the page does not reflow. Call once the move has laid out.
+    /// `tab`'s web view moved to another parent of the same size (two panes trading places): WebKit
+    /// tells accessibility where the page is only when the web view's own geometry changes, so
+    /// VoiceOver would find the page where it was. A half-point change of its height and back, in
+    /// one layout pass, makes WebKit tell it again without a reflow. Call once the move has laid
+    /// out.
     public func webViewDidMove(_ tab: Tab) {
         guard let webView = slots[tab.id]?.webView, webView.superview != nil else { return }
         let frame = webView.frame
@@ -954,14 +885,12 @@ public final class WebViewPool {
         webView.frame = frame
     }
 
-    /// Takes `tab` off screen: stores a thumbnail and applies the tier limits. It stays live until
-    /// newer tabs push it down.
+    /// Takes `tab` off screen: stores a thumbnail and applies the tier limits.
     /// - Parameter keepingKeys: the page holds the keys (a hardware keyboard). Its web view only
     ///   hides, still in the window, until the shell has passed the keys straight to their next
-    ///   holder (the next page, the address field), then `releaseKeyHolders`.
-    ///   Taken out of the window it would give them up on the spot, a WebKit and keyboard round
-    ///   trip (about 30 ms of the main thread on the simulator), and the next page would pay as
-    ///   much again to take them (perf pass, 2026-12-18).
+    ///   holder, then `releaseKeyHolders`. Taken out of the window it would give them up on the
+    ///   spot, a WebKit and keyboard round trip of about 30 ms, and the next page would pay as much
+    ///   again.
     public func detach(_ tab: Tab, keepingKeys: Bool = false) {
         guard let slot = slots[tab.id], slot.container != nil else { return }
         captureThumbnail(of: slot, for: tab)
@@ -989,9 +918,8 @@ public final class WebViewPool {
     /// Releases everything the pool holds for `tab`: web view, thumbnail and saved state.
     ///
     /// - Parameter keepingSavedState: keeps the tab's state file and thumbnail on disk, with its
-    ///   latest history and scroll written first, so Reopen Closed Tab and the archive bring it
-    ///   back where it was (`makeSavedTab`). Storage deletes the file once no row names the tab.
-    ///   Private tabs keep nothing.
+    ///   latest history and scroll written first, for `makeSavedTab`. Storage deletes the file once
+    ///   no row names the tab. Private tabs keep nothing.
     public func close(_ tab: Tab, keepingSavedState: Bool = false) {
         let keep = keepingSavedState && !tab.isPrivate && tabStates != nil
         tab.appLinkHold = nil
@@ -1024,8 +952,7 @@ public final class WebViewPool {
         enforceTiers()
     }
 
-    /// Ends the private session once no private tab is left: the private data store (cookies,
-    /// caches, storage) and the per-site answers given in private tabs are dropped. Call it after
+    /// Drops the private data store and the per-site answers given in private tabs. Call it after
     /// closing the last private tab.
     public func endPrivateSession() {
         guard let store = privateDataStore else { return }
@@ -1036,7 +963,6 @@ public final class WebViewPool {
         privateHiddenItemsStore = nil
         hiddenItemsScripts[true] = nil
         appliedHiddenItems[true] = hiddenItems.choices
-        // Private answers go with the session; a read still on its way is dropped.
         siteAnswers = siteAnswers.filter { !$0.key.hasPrefix(Self.privateAnswersPrefix) }
         askedWhileOff = askedWhileOff.filter { !$0.key.hasPrefix(Self.privateAnswersPrefix) }
         privateSessionGeneration += 1
@@ -1046,10 +972,8 @@ public final class WebViewPool {
     }
 
     /// Clear History and Data has deleted every site's stored choices: the pool forgets the
-    /// permission answers it remembered (regular and private, and any read still on its way) and
-    /// the private session's own choices (permissions, zoom, desktop or mobile, page appearance),
-    /// so Site Settings and the next page see none of them. The private session itself (its
-    /// tabs and website data) goes on. Pages on screen take the page appearance at once.
+    /// permission answers it remembered (and any read still on its way) and the private session's
+    /// own choices. The private session itself (its tabs and website data) goes on.
     public func siteSettingsWereCleared() {
         siteAnswers = [:]
         siteSettingsGeneration += 1
@@ -1060,11 +984,9 @@ public final class WebViewPool {
         Task { await darkPagesChoicesDidChange() }
     }
 
-    /// A picture of the attached tab's page at `width` points and
-    /// `EngineChoices.swipeSnapshotPixelsPerPoint`, for a full-screen preview (the bar swipe's
-    /// neighbour). The snapshot starts at once, so call it before taking the tab off screen.
-    /// `completion` gets nil when the tab is not on screen or the page does not answer within
-    /// `timeout`.
+    /// A picture of the attached tab's page at `width` points, for a full-screen preview. The
+    /// snapshot starts at once, so call it before taking the tab off screen. `completion` gets nil
+    /// when the tab is not on screen or the page does not answer within `timeout`.
     public func snapshot(
         of tab: Tab, width: CGFloat, timeout: Duration = EngineChoices.webKitReplyTimeout,
         completion: @escaping (UIImage?) -> Void
@@ -1093,18 +1015,18 @@ public final class WebViewPool {
         }
     }
 
-    /// Stores a thumbnail of an attached tab now, for example before the gallery opens over it.
+    /// For example before the gallery opens over the tab.
     public func captureThumbnail(of tab: Tab) {
         guard let slot = slots[tab.id], slot.container != nil else { return }
         captureThumbnail(of: slot, for: tab)
     }
 
-    /// A snapshot draws the page under Screen Time's cover, so a page a parent's limit blocks
-    /// gets no thumbnail, and loses the one it had: the gallery shows no card image for it.
+    /// A snapshot draws the page under Screen Time's cover, so a page a parent's limit blocks gets
+    /// no thumbnail, and loses the one it had.
     private func captureThumbnail(of slot: Slot, for tab: Tab) {
         // A page in no list has no card to picture.
         guard !tab.isDetached else { return }
-        // Under a post frame the tab's own web view is not what the tab shows: no picture of it.
+        // Under a post frame the tab's own web view is not what the tab shows.
         if slot.webView.isBlockedByScreenTime || tab.showsPostFrame {
             thumbnails.remove(tab.id)
             // The gallery keeps its own copy of the card's image until the revision moves.
@@ -1114,34 +1036,31 @@ public final class WebViewPool {
         }
     }
 
-    /// A parent's Screen Time limit covers the tab's page now (WebKit's blocking view). Features
-    /// that read or show the page's content outside the web view (Reader, summaries, Find, the
-    /// side pane) offer nothing for it.
+    /// A parent's Screen Time limit covers the tab's page now. Features that read or show the
+    /// page's content outside the web view (Reader, summaries, Find, the side pane) offer nothing
+    /// for it.
     public func isBlockedByScreenTime(_ tab: Tab) -> Bool {
         slots[tab.id]?.webView.isBlockedByScreenTime ?? false
     }
 
-    /// The tab's last thumbnail, decoded off the main thread and prepared for display.
+    /// Decoded off the main thread and prepared for display.
     public func thumbnail(for tab: Tab) async -> UIImage? {
         await thumbnails.thumbnail(for: tab.id)
     }
 
-    /// How much of the top of the tab's web view a bar covers (its `obscuredContentInsets.top`):
-    /// thumbnails leave it out, so the gallery's zoom does too. Zero without a web view.
+    /// How much of the top of the tab's web view a bar covers: thumbnails leave it out, so the
+    /// gallery's zoom does too. Zero without a web view.
     public func obscuredTop(for tab: Tab) -> CGFloat {
         slots[tab.id]?.webView.obscuredContentInsets.top ?? 0
     }
 
-    /// The page's scroll view, for the collapsing toolbar's scroll delegate. Nil when the tab has
-    /// no web view.
+    /// For the collapsing toolbar's scroll delegate. Nil when the tab has no web view.
     public func scrollView(for tab: Tab) -> UIScrollView? {
         slots[tab.id]?.webView.scrollView
     }
 
     /// Sets the insets the toolbar covers. A change of `obscured` moves WebKit's fixed and sticky
-    /// layers in the same commit, without a relayout while the viewport insets stay (the top
-    /// bar sets its top every frame of the band's motion, `followBandWithPages`); the bottom bar
-    /// sets it once per resting state.
+    /// layers in the same commit, without a relayout while the viewport insets stay.
     public func setInsets(
         for tab: Tab, obscured: UIEdgeInsets, minimumViewport: UIEdgeInsets, maximumViewport: UIEdgeInsets
     ) {
@@ -1154,16 +1073,15 @@ public final class WebViewPool {
         if tab.showsPostFrame { tab.postFrame?.surface?.setObscured(obscured) }
     }
 
-    /// Sets only the top of the tab's obscured insets (the top bar's band as drawn, every frame
-    /// of its motion): the viewport insets and the scroll view stay as they are.
+    /// Only the top of the obscured insets (the top bar's band, every frame of its motion): the
+    /// viewport insets and the scroll view stay as they are.
     public func setObscuredTop(_ top: CGFloat, for tab: Tab) {
         guard let webView = slots[tab.id]?.webView, webView.obscuredContentInsets.top != top else { return }
         webView.obscuredContentInsets.top = top
         if tab.showsPostFrame { tab.postFrame?.surface?.setObscured(webView.obscuredContentInsets) }
     }
 
-    /// Discards every tab that is not on screen (Firefox's fix for watchdog kills). Called on
-    /// `UIApplication.didReceiveMemoryWarningNotification`.
+    /// Discards every tab that is not on screen.
     public func handleMemoryWarning() {
         warm = nil
         memoryWarnings += 1
@@ -1176,8 +1094,8 @@ public final class WebViewPool {
         }
     }
 
-    /// Saves every tab with a web view, so a kill in the background loses nothing. Runs on
-    /// `willResignActive` inside a background task.
+    /// Runs on `willResignActive` inside a background task, so a kill in the background loses
+    /// nothing.
     public func saveAllTabs() async {
         let background = BackgroundWork.begin("Plain.saveTabs")
         defer { background?.end() }
@@ -1212,14 +1130,14 @@ public final class WebViewPool {
     /// How many times a kept page (`Slot.committed`) was read from its web view, for tests.
     var keptStateReads = 0
 
-    /// How many tabs hold a web view, for tests and debugging.
+    /// For tests and debugging.
     var liveWebViewCount: Int { slots.count }
 
     // MARK: - Sign-in
 
-    /// A page in `tab` asked for a passkey and was refused (`SignInScripts`). Tells the shell
-    /// until it has told the user once for the site this launch. The site is the tab's page, also
-    /// when the request came from one of its frames: that is the site the user is signing in to.
+    /// Tells the shell until it has told the user once for the site this launch. The site is the
+    /// tab's page, also when the request came from one of its frames: that is the site the user is
+    /// signing in to.
     func passkeyRequestFailed(in tab: Tab) {
         guard !passkeysEnabled, let site = NavigationRules.siteKey(for: tab.url) else { return }
         let told = tab.isPrivate ? privatePasskeyNoticeSites.contains(site) : passkeyNoticeSites.contains(site)
@@ -1241,19 +1159,19 @@ public final class WebViewPool {
 
     func load(_ url: URL, in tab: Tab) {
         userNavigated(in: tab)
-        // The user's own load in a tab whose saved file could not be read (D7).
+        // The user's own load in a tab whose saved file could not be read.
         if let slot = slots[tab.id], slot.savedStateUnreadable { slot.savedStateUserLoad = true }
         performAskedLoad(url, in: tab) { $0.load(URLRequest(url: url)) }
     }
 
     /// Runs a load Plain was asked for. In a tab with no address it may wait for the saved cookies
-    /// or a restore: the tab is not empty meanwhile (`Tab.askedURL`). The load is known by its own
-    /// token, not by what the tab shows (a warm web view's empty page publishes an address of its
-    /// own): a later load asked meanwhile replaces it, and Stop or a discard drops it.
+    /// or a restore (`Tab.askedURL`). The load is known by its own token, not by what the tab shows
+    /// (a warm web view's empty page publishes an address of its own): a later load asked meanwhile
+    /// replaces it, and Stop or a discard drops it.
     func performAskedLoad(_ url: URL, in tab: Tab, _ load: @escaping (WKWebView) -> Void) {
         var token: UUID?
-        // A tab with no address, or one whose asked load still waits (the address it shows is
-        // the warm web view's own).
+        // A tab with no address, or one whose asked load still waits (the address it shows is the
+        // warm web view's own).
         if tab.url == nil || tab.askedLoad != nil {
             let id = UUID()
             token = id
@@ -1267,8 +1185,8 @@ public final class WebViewPool {
             }
             guard let tab, tab.askedLoad == token else { return }
             tab.askedLoad = nil
-            // WebKit publishes the load's address as it starts (`WKWebView.url`, in `load`): it
-            // stands for the tab from here, in the same turn.
+            // WebKit publishes the load's address as it starts: it stands for the tab from here, in
+            // the same turn.
             tab.pool?.slot(for: tab)?.stop.newLoadAsked()
             load(webView)
             tab.set(\.askedURL, nil)
@@ -1281,10 +1199,8 @@ public final class WebViewPool {
         tab.set(\.askedURL, nil)
     }
 
-    /// Reloads; a discarded tab's restore is its reload.
     func reload(_ tab: Tab) {
         guard tab.pool === self else { return }
-        // Reload reloads the embed.
         if tab.showsPostFrame { return reloadPostFrame(of: tab) }
         // A discarded tab's restore is its reload; a form's result's sends the form, as the user
         // asked, once (`performUserLoad`).
@@ -1308,18 +1224,15 @@ public final class WebViewPool {
     }
 
     /// `Tab.reloadAtTop`: the page's own address loaded again in place, revalidating what WebKit
-    /// keeps, as a reload does. A load of the address on screen replaces its history entry (no
-    /// new step back) and, unlike `reload()`, restores no scroll position: WebKit's reload puts
-    /// the page back where its history entry last kept it, even after the page has come back to
-    /// its top (measured: telling WebKit the top first, by a script's scroll or by waiting for the page to
-    /// rest there, did not change it). An
-    /// address with a fragment would be a same-document jump, and a form's result (a POST) or a
-    /// page waiting to resend one must resend it: those reload as before. A discarded tab's
-    /// restore is its reload.
+    /// keeps. A load of the address on screen replaces its history entry and, unlike `reload()`,
+    /// restores no scroll position: WebKit's reload puts the page back where its history entry last
+    /// kept it, even after the page has come back to its top. An address with a fragment would be a
+    /// same-document jump, and a form's result must resend its form: those reload as before. A
+    /// discarded tab's restore is its reload.
     func reloadAtTop(_ tab: Tab) {
         if tab.showsPostFrame { return reload(tab) }
-        // A tab still being restored may turn out to show a form's result (a saved tab's file):
-        // its Reload is the user's answer to that restore (`performUserLoad`).
+        // A tab still being restored may turn out to show a form's result: its Reload is the user's
+        // answer to that restore (`performUserLoad`).
         guard tab.pool === self, let slot = slots[tab.id], !slot.isRestoring, !tab.isAwaitingResubmit, !tab.isFormResult else {
             return reload(tab)
         }
@@ -1333,7 +1246,7 @@ public final class WebViewPool {
         }
     }
 
-    /// `Tab.reloadFromOrigin`: after any restore, so the restored page is the one asked for again.
+    /// After any restore, so the restored page is the one asked for again.
     func reloadFromOrigin(_ tab: Tab) {
         guard tab.pool === self else { return }
         if tab.showsPostFrame { return reload(tab) }
@@ -1358,12 +1271,11 @@ public final class WebViewPool {
         if isNew { enforceTiers() }
     }
 
-    /// `perform` for a load the user asked for (Reload, Back, Forward, a history pick); `work`
-    /// says whether it started one. On a form's result that waits for the user (`Slot.holdsForm`)
-    /// it is their OK, given when it runs: by then nothing else can start a load that sends a form
-    /// (WebKit's own load of the restored page has been decided, `Slot.settlesHeldPage`), so the
-    /// next one is this command's and goes, ending the hold (`TabWebViewHandler`). A command
-    /// waiting behind a restore answers it: nothing is asked.
+    /// `perform` for a load the user asked for (Reload, Back, Forward, a history pick); `work` says
+    /// whether it started one. On a form's result that waits for the user (`Slot.holdsForm`) it is
+    /// their OK, given when it runs: by then WebKit's own load of the restored page has been
+    /// decided (`Slot.settlesHeldPage`), so the next one is this command's and goes, ending the
+    /// hold. A command waiting behind a restore answers it: nothing is asked.
     func performUserLoad(in tab: Tab, _ work: @escaping (WKWebView) -> Bool) {
         guard tab.pool === self else { return }
         let isNew = slots[tab.id] == nil
@@ -1371,7 +1283,7 @@ public final class WebViewPool {
         slot.userLoadsWaiting += 1
         slot.whenRestored { [weak slot, weak tab] webView in
             slot?.userLoadsWaiting -= 1
-            // The user's own load in a tab whose saved file could not be read (D7).
+            // The user's own load in a tab whose saved file could not be read.
             if slot?.savedStateUnreadable == true { slot?.savedStateUserLoad = true }
             let held = slot?.holdsForm == true
             // Past the deadline with the page's own load still to come, no OK can be given.
@@ -1392,16 +1304,14 @@ public final class WebViewPool {
         if isNew { enforceTiers() }
     }
 
-    /// Whether the web view's current history entry is a web page (restored history WebKit could
-    /// not read leaves the warm web view's empty page, or nothing).
+    /// Restored history WebKit could not read leaves the warm web view's empty page, or nothing.
     private static func hasHeldPage(_ webView: WKWebView) -> Bool {
         webView.backForwardList.currentItem.map { NavigationRules.schemeKind(of: $0.url) == .web } ?? false
     }
 
-    /// The user's reload of a held form result that never committed (its load was held, or its
-    /// history could not be read): WebKit's reload has no page to reload. Its history entry is
-    /// loaded, which sends the form; with no entry, its address. False when the tab holds no such
-    /// page.
+    /// The user's reload of a held form result that never committed: WebKit's reload has no page to
+    /// reload. Its history entry is loaded, which sends the form; with no entry, its address. False
+    /// when the tab holds no such page.
     private func loadHeldPage(of tab: Tab, in webView: WKWebView) -> Bool {
         guard slots[tab.id]?.holdsForm == true else { return false }
         if Self.hasHeldPage(webView), webView.url == nil, let item = webView.backForwardList.currentItem {
@@ -1423,15 +1333,12 @@ public final class WebViewPool {
         slots[tab.id]?.container != nil
     }
 
-    /// Whether `tab`'s page is in a pane on screen now.
     public func isOnScreen(_ tab: Tab) -> Bool {
         isAttached(tab)
     }
 
-    /// Sets the page appearance of the tab's site (the control in the pill, Site Settings), or
-    /// clears it (nil: the site follows the default); remembered like the other per-site choices
-    /// (a private tab's for its session only). Applies to the pages on screen at once, without a
-    /// reload; returns once they drew it.
+    /// Nil: the site follows the default. A private tab's choice lasts for its session only.
+    /// Applies to the pages on screen at once, without a reload; returns once they drew it.
     @discardableResult
     func setPageAppearance(_ appearance: PageAppearance?, for tab: Tab, source: String = "menu") async -> Bool {
         guard tab.pool === self, let site = NavigationRules.siteKey(for: tab.url) else { return false }
@@ -1451,9 +1358,9 @@ public final class WebViewPool {
     }
 
     /// A page reports the choice its script holds. A page kept from before a change (the
-    /// back-forward cache, or one that loaded while the change was on its way) gets the current one.
-    /// Its colors then change in place, under the status area WebKit filled from it as it showed:
-    /// the page `document` is marked so (`Slot.appearanceChangedWhileShown`) once its load ends.
+    /// back-forward cache, or one that loaded while the change was on its way) gets the current
+    /// one. Its colors then change in place, so `document` is marked
+    /// (`Slot.appearanceChangedWhileShown`) once its load ends.
     func reconcileDarkPages(appearance: PageAppearance?, isOwn: Bool, document: String?, in tab: Tab) {
         guard let site = NavigationRules.siteKey(for: tab.url), let slot = slots[tab.id] else { return }
         let choices = pageAppearanceChoices(isPrivate: tab.isPrivate)
@@ -1464,9 +1371,9 @@ public final class WebViewPool {
         if wanted != appearance { slot.appearanceChangedOnReport(document: document) }
     }
 
-    /// The page's address changed without a new document (a single-page app): a page Plain
-    /// doesn't convert checks itself again, and so does a lightened one (it may now show a
-    /// player or a map, which stays as made).
+    /// The page's address changed without a new document: a page Plain doesn't convert checks
+    /// itself again, and so does a lightened one (it may now show a player or a map, which stays as
+    /// made).
     func darkPagesAddressChanged(in slot: Slot) {
         guard let tab = slot.tab, tab.darkPages != .converted || tab.pageTheme == .light,
               tab.darkPages != .inactive || !tab.isLoading else { return }
@@ -1475,15 +1382,15 @@ public final class WebViewPool {
 
     func setContentModeOverride(_ mode: ContentMode?, for tab: Tab) {
         guard let site = NavigationRules.siteKey(for: tab.url) else { return }
-        // A choice that matches what the pane would pick anyway is no override: the site goes back
-        // to the automatic choice, so it follows the pane again (Duo inner vs outer screen).
+        // A choice that matches what the pane would pick anyway is no override: the site follows
+        // the pane again (Duo inner vs outer screen).
         let automatic = NavigationRules.contentMode(forPaneSize: paneSize(of: tab), widePanesGetDesktop: widePanesGetDesktop)
         siteChoices(for: tab).contentModes.setContentMode(mode == automatic ? nil : mode, forSite: site)
         reload(tab)
     }
 
-    /// Applies a zoom now and remembers it for the tab's site (100% forgets it). A discarded tab
-    /// gets it when its page commits again.
+    /// Remembered for the tab's site (100% forgets it). A discarded tab gets it when its page
+    /// commits again.
     func setPageZoom(_ zoom: Double, for tab: Tab) {
         guard tab.pool === self else { return }
         if let site = NavigationRules.siteKey(for: tab.url) {
@@ -1494,9 +1401,8 @@ public final class WebViewPool {
         Signposts.signposter.emitEvent(Signposts.pageZoom, "\(PageZoom.percent(zoom))")
     }
 
-    /// The site's remembered zoom, applied when a main-frame page commits, so the first paint of
-    /// a new page already has it. WebKit's `pageZoom` outlives navigations; this resets it on a
-    /// site without a remembered zoom.
+    /// Applied when a main-frame page commits, so the first paint already has it. WebKit's
+    /// `pageZoom` outlives navigations; this resets it on a site without a remembered zoom.
     func applyRememberedZoom(to webView: WKWebView, in tab: Tab) {
         let site = NavigationRules.siteKey(for: webView.url)
         let zooms = siteChoices(for: tab).pageZooms
@@ -1505,15 +1411,14 @@ public final class WebViewPool {
         tab.set(\.pageZoom, zoom)
     }
 
-    /// Shows the system find bar on the tab's page. Only for a tab on screen.
+    /// Only for a tab on screen.
     func beginFind(in tab: Tab) {
         guard let slot = slots[tab.id], slot.container != nil else { return }
         Signposts.signposter.emitEvent(Signposts.findOnPage)
         slot.webView.findInteraction?.presentFindNavigator(showingReplace: false)
     }
 
-    /// Downloads `url` with the tab's cookies through `DownloadCoordinator`, as if the page had
-    /// served it as an attachment. "Download Linked File" and "Save PDF to Files".
+    /// Downloads `url` with the tab's cookies, as if the page had served it as an attachment.
     func startDownload(_ url: URL, from tab: Tab) {
         let isPrivate = tab.isPrivate
         let session = downloads.privateSession
@@ -1538,14 +1443,13 @@ public final class WebViewPool {
         return currentState(of: slot, tab: tab, sessionStorage: session)
     }
 
-    /// The tab's state now. Read after any sessionStorage round trip to the WebContent process:
-    /// by then its latest scroll position has reached the history item.
+    /// The tab's state now. Read after any sessionStorage round trip to the WebContent process: by
+    /// then its latest scroll position has reached the history item.
     ///
     /// While a main-frame navigation has not committed, this is the page the tab still shows
-    /// (`Slot.committed`), never the navigation: `interactionState` then carries the navigation's
-    /// address as WebKit's provisional URL, and a restore loads that address instead of the page.
-    /// When the navigation became a download, the restore downloaded the file again by itself
-    /// (docs/feedback.md, 2026-12-06). Title and form result are the page's until the commit.
+    /// (`Slot.committed`): `interactionState` then carries the navigation's address as WebKit's
+    /// provisional URL, and a restore would load that address (or download that file again) instead
+    /// of the page.
     private func currentState(of slot: Slot, tab: Tab, sessionStorage: Data?) -> TabRestorationState {
         if let pending = slot.pendingRestore { return pending }
         // Under a post frame the tab's address is the post's, whatever its web view does.
@@ -1557,8 +1461,8 @@ public final class WebViewPool {
         )
     }
 
-    /// sessionStorage, or nil after `EngineChoices.webKitReplyTimeout`: a frozen or killed
-    /// WebContent process may never answer.
+    /// Nil after `EngineChoices.webKitReplyTimeout`: a frozen or killed WebContent process may
+    /// never answer.
     private func fetchSessionStorage(_ webView: WKWebView) async -> Data? {
         guard webView.url != nil else { return nil }
         return await withWebKitTimeout(fallback: nil) { done in
@@ -1568,11 +1472,11 @@ public final class WebViewPool {
 
     // MARK: - Saving for relaunch
 
-    /// Saves the tab a second after its last main-frame load or detach, so a burst of loads
-    /// writes once. `interactionState` is UI-process data: reading it wakes nothing.
+    /// Saves the tab a second after its last main-frame load or detach, so a burst of loads writes
+    /// once. `interactionState` is UI-process data: reading it wakes nothing.
     ///
-    /// A tab that is never saved (a private tab) has only its kept page read again, for a close
-    /// or discard during its next navigation (`currentState`).
+    /// A tab that is never saved (a private tab) has only its kept page read again, for a close or
+    /// discard during its next navigation (`currentState`).
     func scheduleSave(_ slot: Slot) {
         guard let tab = slot.tab else { return }
         let saves = tabStates != nil && !tab.isPrivate && !tab.isDetached
@@ -1619,11 +1523,9 @@ public final class WebViewPool {
         }
     }
 
-    /// A navigation that has not committed is never saved (`currentState`). The full save, with
-    /// its sessionStorage read, runs when the navigation ends (`navigationLeftProvisional`). The
-    /// app may be killed before that (it left the screen), so the page the tab still shows is
-    /// written now, unless the file already holds it: a save came due before the page's own save
-    /// (a second after its load) had run.
+    /// A navigation that has not committed is never saved (`currentState`): the full save runs when
+    /// it ends (`navigationLeftProvisional`). The app may be killed before that, so the page the
+    /// tab still shows is written now, unless the file already holds it.
     private func defersSave(
         of slot: Slot, tab: Tab, to tabStates: TabStateStore, fetchingSessionStorage: Bool
     ) -> Bool {
@@ -1638,7 +1540,7 @@ public final class WebViewPool {
     }
 
     /// The page the tab shows, kept for as long as a navigation away from it is provisional. Read
-    /// only while none is: at a commit, and when a navigation ended another way.
+    /// only while none is.
     private func keepCommittedState(of slot: Slot, interactionState: Data? = nil) {
         // No address: no page (a fresh tab, or its process died). The web view's state stands.
         if interactionState == nil { keptStateReads += 1 }
@@ -1647,11 +1549,10 @@ public final class WebViewPool {
         slot.committedIsSaved = false
     }
 
-    /// `pushState`, `replaceState` or a move within the document changed the address: no
-    /// navigation ends, so the kept page is read again by the save this schedules, once after
-    /// the last of a burst (a feed or a map moves many times a second, and each read encodes the
-    /// whole back-forward list on the main thread). Until then the kept page, address and
-    /// history together, is the one before the moves.
+    /// `pushState`, `replaceState` or a move within the document changed the address: no navigation
+    /// ends, so the save this schedules reads the kept page again, once after the last of a burst
+    /// (each read encodes the whole back-forward list on the main thread). Until then the kept page
+    /// is the one before the moves.
     func pageMovedWithinDocument(_ slot: Slot) {
         slot.shownURL = slot.webView.url
         scheduleSave(slot)
@@ -1661,17 +1562,16 @@ public final class WebViewPool {
         slot.isNavigationProvisional = true
         slot.provisionalNavigation = navigation
         slot.startedNavigationCount = slot.tab?.navigationCount ?? 0
-        // The tab's record keeps the page until the commit (`Tab.savedURL`). A tab with no page
-        // yet has nothing to keep.
+        // The tab's record keeps the page until the commit (`Tab.savedURL`).
         if let committed = slot.committed, let tab = slot.tab, !tab.showsPostFrame {
             tab.set(\.uncommittedFrom, .some(committed.url))
         }
     }
 
-    /// The main-frame navigation committed, failed before it committed, was stopped or became a
-    /// download: a save that waited for it runs now, not a second later (the app may have left
-    /// the screen meanwhile). `navigation` nil ends whichever is in flight; the end of one that a
-    /// newer navigation replaced ends nothing.
+    /// The main-frame navigation committed, failed, was stopped or became a download: a save that
+    /// waited for it runs now, not a second later (the app may have left the screen meanwhile).
+    /// `navigation` nil ends whichever is in flight; the end of one that a newer navigation
+    /// replaced ends nothing.
     func navigationLeftProvisional(_ slot: Slot, _ navigation: WKNavigation?) {
         if let navigation, let current = slot.provisionalNavigation, current !== navigation { return }
         slot.isNavigationProvisional = false
@@ -1724,14 +1624,14 @@ public final class WebViewPool {
         return slot
     }
 
-    /// The session cookie keeper of the store a tab of this kind uses; nil for private tabs.
+    /// Nil for private tabs.
     func cookieKeeper(isPrivate: Bool, profile: ProfileID) -> SessionCookieKeeper? {
         guard !isPrivate else { return nil }
         return sessionCookies(websiteDataStore(isPrivate: false, profile: profile))
     }
 
-    /// A new tab's loads wait until the store's saved session cookies are back (a launch, a
-    /// return from the background): its first page must go out signed in.
+    /// A new tab's loads wait until the store's saved session cookies are back: its first page must
+    /// go out signed in.
     private func holdForCookies(_ slot: Slot, keeper: SessionCookieKeeper) {
         guard let ready = keeper.ready else { return }
         slot.waitsForCookies = true
@@ -1744,8 +1644,8 @@ public final class WebViewPool {
     }
 
     /// Runs `work` once the store of `slot`'s tab has its cookies back: at once when no check is
-    /// under way. `work` is told whether the last check found the network process ended (its
-    /// sessionStorage went with it).
+    /// under way. `lost`: the last check found the network process ended (its sessionStorage went
+    /// with it).
     private func afterCookies(of slot: Slot, _ work: @escaping (_ lost: Bool) -> Void) {
         guard let tab = slot.tab, let keeper = cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID) else {
             return work(false)
@@ -1759,8 +1659,8 @@ public final class WebViewPool {
 
     /// Brings a discarded tab back: sessionStorage first (it must be in place before the page
     /// loads), then `interactionState`, which loads the current history item. With
-    /// `readingSavedFile`, the state comes from the tab's file (`makeSavedTab`), read off the main
-    /// thread first; `fallback` (the address) stands in until then and when there is no file.
+    /// `readingSavedFile`, the state comes from the tab's file, read off the main thread first;
+    /// `fallback` (the address) stands in until then and when there is no file.
     private func restore(_ fallback: TabRestorationState, into slot: Slot, readingSavedFile file: TabStateStore? = nil) {
         let signposter = Signposts.signposter
         slot.restoreInterval = signposter.beginInterval(Signposts.tabRestore, id: signposter.makeSignpostID())
@@ -1779,11 +1679,10 @@ public final class WebViewPool {
                 slot.pendingRestore = state
                 slot.lastSessionStorage = state.sessionStorage
                 if case .unreadable = read {
-                    // The file is there but could not be read (an I/O error, not a missing file):
-                    // it still holds the tab's history, scroll and sessionStorage. The tab shows
-                    // its address, and saves stay off (`readsSavedState`) so nothing overwrites
-                    // the file, until the user goes to another page (`savedStateNavigationCommitted`)
-                    // or a later restore reads it.
+                    // The file is there but could not be read (an I/O error): it still holds the
+                    // tab's history. The tab shows its address, and saves stay off
+                    // (`readsSavedState`) so nothing overwrites the file, until the user goes to
+                    // another page (`savedStateNavigationCommitted`) or a later restore reads it.
                     slot.savedStateUnreadable = true
                 } else {
                     slot.tab?.readsSavedState = false
@@ -1797,10 +1696,10 @@ public final class WebViewPool {
             if let tab = slot?.tab, let ready = self?.cookieKeeper(isPrivate: tab.isPrivate, profile: tab.profileID)?.ready {
                 await ready.value
             }
-            // A page that was the result of a form would be sent again: ask first.
-            // Only the shell's explicit yes sends a form again.
-            // A Reload, Back or Forward of the user's waiting behind the restore is their answer, and
-            // the page loads by it (`performUserLoad`): history comes back without loading.
+            // A page that was the result of a form would be sent again: only the shell's explicit
+            // yes does that. A Reload, Back or Forward of the user's waiting behind the restore is
+            // their answer, and the page loads by it (`performUserLoad`): history comes back
+            // without loading.
             var resubmit = !state.isFormResult
             // Kept on the slot until it runs below: a discard meanwhile must keep the slot for it.
             let reloadAsked = slot?.reloadAsked == true
@@ -1810,8 +1709,8 @@ public final class WebViewPool {
             if state.isFormResult, reloadAsked || (slot?.userLoadsWaiting ?? 0) > 0 { resubmit = false }
             if !resubmit, state.interactionState != nil {
                 // The page's process first: with none, WebKit keeps the page's load and makes it
-                // whenever the process starts (measured 2026-12-10: after Don't Send, 40 times in
-                // 40), where nothing can tell it from a load the user asks for later.
+                // whenever the process starts, where nothing can tell it from a load the user asks
+                // for later.
                 await withWebKitTimeout(fallback: (), timeout: self?.heldPageSettleTimeout ?? EngineChoices.heldPageSettleTimeout) { done in
                     webView.evaluateJavaScript("0") { _, _ in done(()) }
                 }
@@ -1830,9 +1729,8 @@ public final class WebViewPool {
     }
 
     private static func apply(_ state: TabRestorationState, to webView: WKWebView, slot: Slot, resubmit: Bool) {
-        // The warm web view's empty warm-up page may still be loading (its WebContent process can
-        // take a second to start): if it commits after the restore, the tab shows a blank page
-        // over its restored history. Stop it first.
+        // The warm web view's empty warm-up page may still be loading: if it commits after the
+        // restore, the tab shows a blank page over its restored history. Stop it first.
         if webView.isLoading { webView.stopLoading() }
         // The user's Send (or a page that sends no form) ends a wait left from before a discard.
         if resubmit {
@@ -1856,8 +1754,8 @@ public final class WebViewPool {
             webView.interactionState = interaction
         }
         // `interactionState` that fails to decode is dropped without an error: load the URL. The
-        // warm web view's empty page, loaded before the restore, leaves an address of its own
-        // (`about:blank`), so what counts is whether history now holds a web page.
+        // warm web view's empty page leaves an address of its own (`about:blank`), so what counts
+        // is whether history now holds a web page.
         if !Self.hasHeldPage(webView) {
             if let url = state.url {
                 webView.load(URLRequest(url: url))
@@ -1867,9 +1765,8 @@ public final class WebViewPool {
         }
     }
 
-    /// Applies the tier limits: attached tabs are live; of the rest, the most recently used keep
-    /// their web view (suspended by WebKit) up to `EngineChoices.maxWebViews` in all, and the
-    /// others are discarded. Busy tabs (media, capture, fullscreen, downloads) are always kept.
+    /// Attached tabs are live; of the rest, the most recently used keep their web view up to
+    /// `EngineChoices.maxWebViews` in all, and the others are discarded. Busy tabs are always kept.
     func enforceTiers() {
         var kept = 0
         var hidden: [Slot] = []
@@ -1942,7 +1839,7 @@ public final class WebViewPool {
         }
     }
 
-    /// Tests: returns once every state file write queued so far has run.
+    /// Tests: every state file write queued so far has run.
     func stateWritesSettled() async {
         await stateWrites?.value
     }
@@ -1960,8 +1857,8 @@ public final class WebViewPool {
         try state.encoded()
     }
 
-    /// A saved tab's file, as read: its state, no file (or one that does not decode: nothing in
-    /// it to keep), or a file that is there but could not be read.
+    /// A saved tab's file, as read: its state, no file (or one that does not decode: nothing in it
+    /// to keep), or a file that is there but could not be read.
     enum SavedStateRead {
         case found(TabRestorationState)
         case none
@@ -1977,9 +1874,8 @@ public final class WebViewPool {
     }
 
     /// A main-frame navigation is being decided in a tab whose saved file could not be read: one
-    /// the user asked for (a load from Plain's chrome, a tapped link or form) gives the file way
-    /// when it commits. A reload, a redirect or a page's own script does not: the page the user
-    /// sees is still the one that stood in for the file.
+    /// the user asked for gives the file way when it commits. A reload, a redirect or a page's own
+    /// script does not: the page the user sees is still the one that stood in for the file.
     func savedStateNavigationDecided(_ slot: Slot, _ action: WKNavigationAction) {
         guard slot.savedStateUnreadable, let tab = slot.tab else { return }
         let userLoad = slot.savedStateUserLoad
@@ -1990,9 +1886,7 @@ public final class WebViewPool {
         if userLoad || tapped { slot.savedStateGivesWay = true }
     }
 
-    /// A page committed in a tab whose saved file could not be read: after a navigation the user
-    /// asked for, it is the tab's page now, so its saves start again (the file's history is no
-    /// longer what the tab shows).
+    /// After a navigation the user asked for, the page is the tab's now, so its saves start again.
     func savedStateNavigationCommitted(_ slot: Slot) {
         guard slot.savedStateUnreadable, slot.savedStateGivesWay, let tab = slot.tab else { return }
         slot.savedStateUnreadable = false
@@ -2000,8 +1894,8 @@ public final class WebViewPool {
         tab.readsSavedState = false
     }
 
-    /// The per-site stores a tab reads and writes: the persistent ones, or for a private tab
-    /// in-memory ones for this private session (reading falls back to the persistent choices).
+    /// The persistent stores, or for a private tab in-memory ones for this private session (reading
+    /// falls back to the persistent choices).
     func siteChoices(for tab: Tab) -> SiteChoices {
         guard tab.isPrivate else {
             return SiteChoices(contentModes: contentModes, pageZooms: pageZooms, permissions: permissionStore, popups: popupStore)
@@ -2017,8 +1911,7 @@ public final class WebViewPool {
         return choices
     }
 
-    /// Dark pages choices in private tabs: they read the regular list and keep their own changes
-    /// for the private session.
+    /// Reads the regular choices and keeps its own changes for the private session.
     private func privatePageAppearance() -> any PageAppearanceStore {
         if let privatePageAppearanceStore { return privatePageAppearanceStore }
         let store = LayeredPageAppearanceStore(base: darkPages)
@@ -2034,8 +1927,7 @@ public final class WebViewPool {
         return store
     }
 
-    /// The website data store a tab's pages use: the private session's, Personal's (`dataStore`)
-    /// or its profile's own.
+    /// The private session's, Personal's (`dataStore`) or the profile's own.
     func websiteDataStore(isPrivate: Bool, profile: ProfileID) -> WKWebsiteDataStore {
         if isPrivate { return privateStore() }
         if profile == Profile.defaultID { return dataStore }
@@ -2045,20 +1937,19 @@ public final class WebViewPool {
         return store
     }
 
-    /// The store `tab`'s pages use.
     public func websiteDataStore(for tab: Tab) -> WKWebsiteDataStore {
         websiteDataStore(isPrivate: tab.isPrivate, profile: tab.profileID)
     }
 
-    /// Points a configuration copied from the base (Personal's store) at another store when the
-    /// web view is private or another profile's.
+    /// Points a configuration copied from the base (Personal's store) at another store when the web
+    /// view is private or another profile's.
     private func useStore(of isPrivate: Bool, profile: ProfileID, in configuration: WKWebViewConfiguration) {
         guard isPrivate || profile != Profile.defaultID else { return }
         configuration.websiteDataStore = websiteDataStore(isPrivate: isPrivate, profile: profile)
     }
 
-    /// A deleted profile's store is let go; the caller closed its tabs first and then removes
-    /// the store's data (`AppWebsiteData.removeProfileData`).
+    /// A deleted profile's store is let go; the caller closed its tabs first and then removes the
+    /// store's data (`AppWebsiteData.removeProfileData`).
     public func forgetProfile(_ profile: ProfileID) {
         profileStores[profile] = nil
         favicons.forget(profile: profile)
@@ -2090,8 +1981,8 @@ public final class WebViewPool {
 
     // MARK: - Site Settings' permissions
 
-    /// The remembered permission answers of the sites tabs show, read when a page commits, so the
-    /// page sheet's Site Settings lists them at once (a menu is built without waiting).
+    /// Answers are read when a page commits, so the page sheet's Site Settings lists them at once
+    /// (a menu is built without waiting).
     private func answersKey(for tab: Tab) -> String? {
         guard let url = tab.url, let site = Self.site(of: url) else { return nil }
         return Self.answersKey(site, isPrivate: tab.isPrivate)
@@ -2103,17 +1994,15 @@ public final class WebViewPool {
 
     private static let privateAnswersPrefix = "private "
 
-    /// What the user answered for the site `tab` shows: nothing for a permission never asked.
+    /// Nothing for a permission never asked.
     public func rememberedPermissions(for tab: Tab) -> [SitePermission: Bool] {
         answersKey(for: tab).flatMap { siteAnswers[$0] } ?? [:]
     }
 
-    /// The permissions the site `tab` shows asked for while iOS had them off for Plain.
     public func permissionsAskedWhileOff(for tab: Tab) -> Set<SitePermission> {
         answersKey(for: tab).flatMap { askedWhileOff[$0] } ?? []
     }
 
-    /// Notes that `site` asked for `features` while they were off for Plain.
     private func noteAskedWhileOff(_ features: [SystemFeature], site: String, isPrivate: Bool) {
         let permissions = SitePermission.allCases.filter { permission in
             permission.systemFeature.map { features.contains($0) } == true
@@ -2121,7 +2010,7 @@ public final class WebViewPool {
         askedWhileOff[Self.answersKey(site, isPrivate: isPrivate), default: []].formUnion(permissions)
     }
 
-    /// The site `url` committed in `tab`: reads its answers (one query, off the main thread).
+    /// The site `url` committed in `tab`: reads its answers off the main thread.
     func loadRememberedPermissions(for tab: Tab, url: URL?) {
         guard let url, let site = Self.site(of: url) else { return }
         let key = Self.answersKey(site, isPrivate: tab.isPrivate)
@@ -2136,8 +2025,7 @@ public final class WebViewPool {
         }
     }
 
-    /// Site Settings changed a permission for the site `tab` shows. A permission taken back
-    /// applies from the next page on (`Tab.reload()` by the caller).
+    /// A permission taken back applies from the next page on (`Tab.reload()` by the caller).
     public func setPermission(_ permission: SitePermission, allowed: Bool, for tab: Tab) {
         guard let url = tab.url, let site = Self.site(of: url) else { return }
         siteAnswers[Self.answersKey(site, isPrivate: tab.isPrivate), default: [:]][permission] = allowed
@@ -2159,8 +2047,8 @@ public final class WebViewPool {
         systemAccess.start()
     }
 
-    /// What iOS allows changed: pages are watched for requests of exactly the features that are
-    /// off now (from their next page on), and the shell updates what it says.
+    /// Pages are watched for requests of exactly the features that are off now, and the shell
+    /// updates what it says.
     private func systemAccessDidChange(_ changed: Set<SystemFeature>) {
         let watched = AccessRequestWatch.watched(by: systemAccess)
         let wasWatching = !accessWatch.isEmpty
@@ -2177,9 +2065,8 @@ public final class WebViewPool {
             }
             for slot in slots.values {
                 slot.setWatchesAccess(!watched.isEmpty)
-                // A user script runs from the next document on: the pages already open are
-                // watched from now (the script leaves what it already wrapped alone).
-                // Their iframes too, each in its own document (a frame gone since fails quietly).
+                // A user script runs from the next document on: the pages already open, and their
+                // iframes, are watched from now (the script leaves what it already wrapped alone).
                 if !watched.isEmpty {
                     slot.webView.evaluateJavaScript(AccessRequestWatch.source, in: nil, in: .page) { _ in }
                     for frame in slot.subframes {
@@ -2191,8 +2078,8 @@ public final class WebViewPool {
         host?.pool(self, systemAccessDidChange: changed)
     }
 
-    /// A page asked for features iOS has off for Plain (`AccessRequestWatch`). WebKit has already
-    /// denied it; the shell says why. Only the tab on screen is heard, as only it may ask.
+    /// WebKit has already denied the request; the shell says why. Only the tab on screen is heard,
+    /// as only it may ask.
     func pageAskedForSwitchedOff(_ features: [SystemFeature], in tab: Tab) {
         let blocked = features.filter { systemAccess.access($0).isBlocked }
         guard !blocked.isEmpty, isAttached(tab), let host, let url = tab.url, let site = Self.site(of: url) else { return }
@@ -2213,12 +2100,10 @@ public final class WebViewPool {
         slots[tab.id]
     }
 
-    /// Every tab that has a web view now.
     func tabsWithWebViews() -> [Tab] {
         slots.values.compactMap(\.tab)
     }
 
-    /// The slots whose page is on screen.
     func attachedSlots() -> [Slot] {
         slots.values.filter { $0.container != nil }
     }
@@ -2226,15 +2111,17 @@ public final class WebViewPool {
     /// `createWebViewWith`: a popup, `window.open` or `target=_blank`. The new web view must use
     /// the configuration WebKit passes in, or `window.opener` breaks. It gets its own controller.
     /// - Parameter byLinkTap: a link the person tapped asked for the new window (`target=_blank`),
-    ///   not a script's `window.open` (`openedByLinkTap`).
+    ///   not a script's `window.open`.
     func openChild(configuration: WKWebViewConfiguration, from opener: Tab, byLinkTap: Bool = false) -> WKWebView? {
-        // Plain's own open of a held-back pop-up passes the page's rate limit (one child, by its gate).
+        // Plain's own open of a held-back pop-up passes the page's rate limit (one child, by its
+        // gate).
         let gate = mayOpenChild(from: opener)
         guard let host, gate.allowed, gate.replaying || popupLimiter.allow(opener.id, at: popupClock()) else { return nil }
         let controller = makeController(isPrivate: opener.isPrivate)
         configuration.userContentController = controller
         let webView = makeWebView(configuration: configuration, controller: controller, isPrivate: opener.isPrivate)
-        // WebKit's configuration carries the opener's data store: a private opener's child is private.
+        // WebKit's configuration carries the opener's data store: a private opener's child is
+        // private.
         let child = Tab(
             id: UUID(), openerID: opener.id, isPrivate: opener.isPrivate, profileID: opener.profileID, pool: self, restoring: nil
         )
@@ -2257,15 +2144,14 @@ public final class WebViewPool {
         return webView
     }
 
-    /// `window.close()`: only a tab a page opened may close itself (a page the user opened from
-    /// the address bar may not, even with one history entry).
+    /// `window.close()`: only a tab a page opened may close itself.
     func childRequestsClose(_ tab: Tab) {
         guard tab.openerID != nil else { return }
         host?.pool(self, tabRequestsClose: tab)
     }
 
     /// A tab a page opened only for a file it sent (a Wallet pass): it never showed a page and
-    /// loads nothing now, so it closes and the shell shows its opener again, as `window.close()`.
+    /// loads nothing now, so it closes as by `window.close()`.
     func closeIfBlankPopup(_ tab: Tab) {
         guard tab.openerID != nil, let webView = slot(for: tab)?.webView,
               webView.backForwardList.currentItem == nil, !webView.isLoading
@@ -2273,13 +2159,12 @@ public final class WebViewPool {
         host?.pool(self, tabRequestsClose: tab)
     }
 
-    /// Dialogs only for the tab on screen, and at most `dialogLimit` per window.
+    /// Only for the tab on screen, and at most `dialogLimit` per window.
     func mayShowDialog(for tab: Tab) -> Bool {
         isAttached(tab) && dialogLimiter.allow(tab.id)
     }
 
-    /// The content mode for a navigation starting now: the site's remembered choice, otherwise
-    /// the pane's size.
+    /// The site's remembered choice, otherwise the pane's size.
     func contentMode(for url: URL, in tab: Tab) -> ContentMode {
         if let site = NavigationRules.siteKey(for: url),
            let mode = siteChoices(for: tab).contentModes.contentMode(forSite: site) {
@@ -2288,8 +2173,8 @@ public final class WebViewPool {
         return NavigationRules.contentMode(forPaneSize: paneSize(of: tab), widePanesGetDesktop: widePanesGetDesktop)
     }
 
-    /// The page under a failed load shows again (`Tab.leaveFailedLoad`): the rules for it, not
-    /// for the destination that failed. Not a navigation, so `mainFrameDecidedAt` stays.
+    /// The page under a failed load shows again: the rules for it, not for the destination that
+    /// failed. Not a navigation, so `mainFrameDecidedAt` stays.
     func reapplyContentRules(for tab: Tab, mainFrameURL: URL) {
         guard let slot = slot(for: tab) else { return }
         contentRules?.apply(to: slot.controller, forMainFrameURL: mainFrameURL, isPrivate: tab.isPrivate)
@@ -2302,25 +2187,25 @@ public final class WebViewPool {
     }
 
     /// A WebContent process ended. iOS kills suspended ones under memory pressure all the time;
-    /// those are not crashes. A hidden tab becomes discarded (its history and scroll are still in
-    /// the UI process) and restores in place on attach. A visible tab reloads now, or when the app
-    /// is active again; only those reloads count toward the crash-loop limit. A visible form result
-    /// does not reload (that would send the form again): from now on it waits for the user's reload
-    /// (`isAwaitingResubmit`), and a reload the user starts before the crash's own comes is theirs.
+    /// those are not crashes. A hidden tab becomes discarded and restores in place on attach. A
+    /// visible tab reloads now, or when the app is active again; only those reloads count toward
+    /// the crash-loop limit. A visible form result does not reload (that would send the form
+    /// again): it waits for the user's reload (`isAwaitingResubmit`), and one the user starts
+    /// before the crash's own comes is theirs.
     func webContentProcessDidTerminate(_ tab: Tab) {
         if let slot = slot(for: tab) { popupsProcessEnded(slot) }
         Signposts.signposter.emitEvent(Signposts.tabCrash)
         guard let slot = slots[tab.id] else { return }
         slot.documentIsGone()
-        // A form's result never reloads on its own (that would send the form again), shown or
-        // kept hidden (busy): it waits for the user's reload.
+        // A form's result never reloads on its own, shown or kept hidden (busy): it waits for the
+        // user's reload.
         if !tab.showsPostFrame, tab.isFormResult || tab.isAwaitingResubmit || slot.holdsForm {
             slot.holdsForm = true
             slot.userFormLoads = 0
             tab.set(\.isAwaitingResubmit, true)
         }
         // This crash's own reload, whenever it comes, must not send the form: not even after the
-        // user's reload has ended the hold. Decided now, for this crash's reload alone.
+        // user's reload has ended the hold.
         let skipsReload = slot.holdsForm
         // The held page's own load, if it was still to come, died with the process: the commands
         // that waited for it run, and a hidden tab with one just started is not discarded under it.
@@ -2348,8 +2233,8 @@ public final class WebViewPool {
         }
     }
 
-    /// The restored page's load has been decided (held, committed, or its process ended):
-    /// the user's commands that waited for it run, and may send a form again.
+    /// The restored page's load has been decided (held, committed, or its process ended): the
+    /// user's commands that waited for it run, and may send a form again.
     func heldPageSettled(_ slot: Slot) {
         guard slot.settlesHeldPage else { return }
         slot.settlesHeldPage = false
@@ -2370,11 +2255,11 @@ public final class WebViewPool {
         }
     }
 
-    /// `restoringSessionStorage`: the network process ended too, and the page's sessionStorage
-    /// with it; the last one saved (as the app left) goes back first.
+    /// `restoringSessionStorage`: the network process ended too, and the page's sessionStorage with
+    /// it; the last one saved goes back first.
     private func reloadAfterCrash(_ slot: Slot, tab: Tab, restoringSessionStorage: Bool = false, skipsReload: Bool) {
-        // A form's result: no reload, it waits for the user's (`webContentProcessDidTerminate`).
-        // Its sessionStorage comes back for that reload, unless the user reloaded already.
+        // A form's result: no reload, it waits for the user's. Its sessionStorage comes back for
+        // that reload, unless the user reloaded already.
         if skipsReload {
             if restoringSessionStorage, tab.isAwaitingResubmit, let session = slot.lastSessionStorage {
                 slot.webView.restoreData(session) { _ in }
@@ -2422,8 +2307,8 @@ public final class WebViewPool {
     /// screen can ask; background requests are denied without being remembered.
     func decide(_ permissions: [SitePermission], site: String, for tab: Tab) async -> Bool {
         // Off for Plain in iOS: no question of Plain's could help. WebKit usually refuses these
-        // before asking (a simulator's stand-in cameras skip that check); either way the page is
-        // refused, nothing is remembered, and the shell says why.
+        // before asking (a simulator's stand-in cameras skip that check). Nothing is remembered,
+        // and the shell says why.
         let blocked = permissions.compactMap(\.systemFeature).filter { systemAccess.access($0).isBlocked }
         if !blocked.isEmpty {
             noteAskedWhileOff(blocked, site: site, isPrivate: tab.isPrivate)
@@ -2452,9 +2337,9 @@ public final class WebViewPool {
         let key = unknown.map(\.rawValue).joined(separator: ",") + " " + site + (tab.isPrivate ? " private \(session)" : "")
         if let pending = pendingPermissionAsks[key] { return await pending.value }
         // Read as the prompt goes up, before any wait: a clear that deletes the stored answers
-        // while it shows (whether the user answered before or after it) leaves the answer
-        // unremembered; the page still gets it this once. The store's mark is checked inside its
-        // write, so a delete that lands before the pool hears of the clear drops it too.
+        // while it shows leaves the answer unremembered; the page still gets it this once. The
+        // store's mark is checked inside its write, so a delete that lands before the pool hears of
+        // the clear drops it too.
         let askedAt = siteSettingsGeneration
         let store = siteChoices(for: tab).permissions
         let mark = store.clearMark()
@@ -2465,8 +2350,7 @@ public final class WebViewPool {
             guard let self, askedAt == siteSettingsGeneration,
                   !tab.isPrivate || session == privateSessionGeneration else { return allowed }
             await store.setAllowed(allowed, unknown, forSite: site, ifNotClearedSince: mark)
-            // A clear that came while it was written takes this answer too, including one whose
-            // delete the store saw before the pool heard of it.
+            // A clear that came while it was written takes this answer too.
             guard askedAt == siteSettingsGeneration, store.clearMark() == mark,
                   !tab.isPrivate || session == privateSessionGeneration else {
                 return allowed
@@ -2495,8 +2379,8 @@ public final class WebViewPool {
                 return
             }
             self.trustExceptions.allow(trust, forHost: hostName)
-            // The same navigation, tried again: a link from outside stays one (the flag is
-            // already off when the user navigated while the question was up).
+            // The same navigation, tried again: a link from outside stays one (the flag is already
+            // off when the user navigated while the question was up).
             let fromOutside = tab.arrivedFromOutside
             tab.load(url)
             if fromOutside { tab.arrivedFromOutside = true }
@@ -2523,10 +2407,8 @@ extension WebViewPool {
         var pendingRestore: TabRestorationState?
         /// The warm web view's empty warm-up page, still loading when the tab took the view. Its
         /// process can take a second or more to start, so it may commit, finish or be cancelled
-        /// well after the tab has the view (a restore waits for session data and cookies before
-        /// it applies its history): none of that is the tab's. Its address (`about:blank`) once
-        /// stood in the bar and its cancel emptied the tab, so a relaunch showed the start screen
-        /// for a moment over the last tab (gate b105). Cleared when it ends.
+        /// well after the tab has the view: none of that is the tab's, or its address
+        /// (`about:blank`) stands in the bar and its cancel empties the tab. Cleared when it ends.
         var warmUpNavigation: WKNavigation?
         /// `navigation` is the warm-up page's: the tab ignores it, and its end clears it.
         func isWarmUp(_ navigation: WKNavigation?, ended: Bool) -> Bool {
@@ -2549,8 +2431,8 @@ extension WebViewPool {
             })
         }
         var isRestoring: Bool { pendingRestore != nil }
-        /// A new tab waiting for its store's session cookies (`holdForCookies`): its commands
-        /// wait with the restore's.
+        /// Waiting for the store's session cookies (`holdForCookies`): commands wait with the
+        /// restore's.
         var waitsForCookies = false
         var needsReload = false
         /// The page is a form's result waiting for the user (a restore answered Don't Send, a
@@ -2562,17 +2444,16 @@ extension WebViewPool {
         var userFormLoads = 0
         /// The load of the page a restore answered Don't Send is still to be decided.
         var settlesHeldPage = false
-        /// That load was not decided by `EngineChoices.heldPageSettleTimeout`
-        /// (`WebViewPool.expireSettling`).
+        /// That load was not decided by `EngineChoices.heldPageSettleTimeout`.
         var settleExpired = false
-        /// The page's process ended on a form's result while the reload it needs waits for the app
-        /// or the tab to be back (`needsReload`): that reload is skipped
-        /// (`WebViewPool.reloadAfterCrash`). Set again by each such crash.
+        /// The page's process ended on a form's result while the reload it needs waits
+        /// (`needsReload`): that reload is skipped. Set again by each such crash.
         var noCrashReload = false
-        /// The user's loads waiting in `afterRestore` (`WebViewPool.performUserLoad`).
+        /// The user's loads waiting in `afterRestore`.
         var userLoadsWaiting = 0
         /// Reload of a discarded tab, whose restore is the reload unless its state shows a form's
-        /// result (read from its file later): then that restore asks nothing and the Reload sends it.
+        /// result (read from its file later): then that restore asks nothing and the Reload sends
+        /// it.
         var reloadAsked = false
         /// Commands run now: no restore, cookie wait or held page settling (before its deadline).
         var isReady: Bool { !isRestoring && !waitsForCookies && !(settlesHeldPage && !settleExpired) }
@@ -2582,26 +2463,26 @@ extension WebViewPool {
             userFormLoads = 0
         }
         var restoreInterval: OSSignpostIntervalState?
-        /// The last sessionStorage read or restored, reused by saves that don't fetch it.
+        /// The last one read or restored, reused by saves that don't fetch it.
         var lastSessionStorage: Data?
         var pendingSave: Task<Void, Never>?
-        /// A main-frame navigation has started and not committed yet. Until it commits it is not
-        /// the tab's page: it may still fail, be stopped or become a download.
+        /// A main-frame navigation has started and not committed yet: until then it is not the
+        /// tab's page.
         var isNavigationProvisional = false
-        /// Which one. WebKit names some navigations with nil (a page from the back/forward
-        /// cache), so the flag above says one is in flight.
+        /// WebKit names some navigations with nil (a page from the back/forward cache), so the flag
+        /// above says one is in flight.
         var provisionalNavigation: WKNavigation?
         /// The person's Stop, until WebKit has ended the load too (`WebViewPool+Stop`).
         var stop = StoppedLoad()
         /// Set when a save was due while a navigation was provisional: whether that save read
         /// sessionStorage. It runs when the navigation ends.
         var skippedSaveFetchesSessionStorage: Bool?
-        /// The page the tab shows, as it was when its navigation ended or it was last saved: what
-        /// is saved in place of the web view's state while a navigation is provisional
-        /// (`currentState`). Nil until the tab has a page.
+        /// The page the tab shows, as it was when its navigation ended or it was last saved: saved
+        /// in place of the web view's state while a navigation is provisional (`currentState`). Nil
+        /// until the tab has a page.
         var committed: (url: URL, interactionState: Data?)?
-        /// The address of the page on screen, its own moves (`pushState`) counted at once: what Stop
-        /// goes back to. `committed` keeps address and history together, so it follows later.
+        /// The address of the page on screen, its own moves (`pushState`) counted at once: what
+        /// Stop goes back to. `committed` keeps address and history together, so it follows later.
         var shownURL: URL?
         /// `Tab.navigationCount` when the last navigation started.
         var startedNavigationCount = 0
@@ -2612,35 +2493,33 @@ extension WebViewPool {
         }
         /// The tab's file holds `committed`.
         var committedIsSaved = false
-        /// `isLoading` too, so a navigation WebKit never reported the end of (a WebContent
-        /// process that died) can't stop the tab's saves for good.
+        /// `isLoading` too, so a navigation WebKit never reported the end of (a WebContent process
+        /// that died) can't stop the tab's saves for good.
         var hasProvisionalNavigation: Bool { isNavigationProvisional && webView.isLoading }
         enum MediaState { case idle, unknown, playing }
-        /// Whether the page's media was playing when last asked (on detach and before a discard).
-        /// Unknown until WebKit answers, and protected meanwhile.
+        /// As last asked (on detach and before a discard). Unknown until WebKit answers, and
+        /// protected meanwhile.
         var media = MediaState.idle
-        /// Set when the current main-frame navigation is a form submission (POST).
+        /// The current main-frame navigation is a form submission (POST).
         var pendingNavigationIsFormSubmission = false
-        /// The tab's saved file could not be read at its restore: its saves stay off until the
-        /// user goes to another page (`savedStateNavigationCommitted`).
+        /// The tab's saved file could not be read at its restore: its saves stay off until the user
+        /// goes to another page (`savedStateNavigationCommitted`).
         var savedStateUnreadable = false
         /// A load from Plain's chrome (`performUserLoad`) is about to start in such a tab.
         var savedStateUserLoad = false
         /// The user asked for the navigation under way: its commit lets saves start again.
         var savedStateGivesWay = false
-        /// Set from the main-frame response: the page being loaded is a PDF.
+        /// From the main-frame response.
         var pendingNavigationIsPDF = false
-        /// Desktop or mobile: the mode in flight and a switch in progress.
+        /// The mode in flight and a switch in progress.
         var contentMode = SlotContentMode()
         /// Real taps, the app prompt's gate and the redirect window (`WebViewPool+AppLinks`).
         var appLinks = SlotAppLinks()
-        /// Post View: the post a navigation went to, and the posts shown as the website.
+        /// The post a navigation went to, and the posts shown as the website.
         var postView = SlotPostView()
-        /// Translate Page on the current document.
         var translation = SlotTranslation()
-        /// AutoFill: the focused form, the offer and what a sent form held (`WebViewPool+AutoFill`).
+        /// The focused form, the offer and what a sent form held (`WebViewPool+AutoFill`).
         var autoFill = SlotAutoFill()
-        /// Pop-ups the page load held back (`WebViewPool+Popups`).
         var popups = SlotPopups()
         /// What each frame's media script last reported, by the frame's own id.
         private var frameMedia: [String: (playing: Bool, audible: Bool, pictureInPicture: Bool)] = [:]
@@ -2672,8 +2551,8 @@ extension WebViewPool {
             pool.installTapWatch(on: self)
         }
 
-        /// Whether the page world's `AccessRequestWatch` handler is on this tab's controller: only
-        /// while a feature a page can ask for is off for Plain.
+        /// Whether `AccessRequestWatch`'s handler is on this tab's controller: only while a feature
+        /// a page can ask for is off for Plain.
         private(set) var watchesAccess = false
 
         func setWatchesAccess(_ watches: Bool) {
@@ -2687,13 +2566,11 @@ extension WebViewPool {
         }
 
         /// The iframes of the current document, as their navigations went by (WebKit has no public
-        /// list of a page's frames), so a script can run in the frames already loaded
-        /// (`systemAccessDidChange`). Emptied when a new main-frame document commits; the most
-        /// recent `subframeLimit` only. A frame that navigated again may be here twice, which
+        /// list of a page's frames), so a script can run in the frames already loaded. Emptied when
+        /// a new main-frame document commits. A frame that navigated again may be here twice, which
         /// costs one extra idempotent run.
         private(set) var subframes: [WKFrameInfo] = []
 
-        /// The most frames kept per document (`FixedChoices.subframesKept`).
         static let subframeLimit = FixedChoices.subframesKept
 
         func noteSubframe(_ frame: WKFrameInfo) {
@@ -2707,35 +2584,33 @@ extension WebViewPool {
 
         static let trackerLog = Logger(subsystem: Signposts.subsystem, category: "privacyReport")
 
-        /// Bumped when a main-frame document commits, so a judgement of the old page's loads
-        /// that lands later is dropped.
+        /// Bumped when a main-frame document commits, so a judgement of the old page's loads that
+        /// lands later is dropped.
         private var trackerDocument = 0
         /// The content rules' counting token when this document committed; nil: not counted.
         private var trackerToken: Int?
-        /// When the last main-frame navigation was allowed (`applyContentRules`), and, from the
-        /// commit, the current document's: a report from a document that began before it is an
-        /// earlier page's, even on the same host.
+        /// When the last main-frame navigation was allowed (`applyContentRules`): a report from a
+        /// document that began before it is an earlier page's, even on the same host.
         var mainFrameDecidedAt = Date.distantPast
         private var documentDecidedAt = Date.distantPast
 
-        /// A new main-frame document: its tracker count starts empty, counted only while the
-        /// blocking lists stay as they are now.
+        /// Its tracker count starts empty, counted only while the blocking lists stay as they are
+        /// now.
         func beginTrackerDocument(rules: (any UserContentRules)?) {
             trackerDocument &+= 1
             trackerToken = rules?.countingToken(for: controller)
             documentDecidedAt = mainFrameDecidedAt
-            // This entry's kept count belongs to the document it was made on: only a return of
-            // that document from the cache may show it again (`restoreTrackers`). A fresh load of
-            // the entry counts anew.
+            // This entry's kept count belongs to the document it was made on: only a return of that
+            // document from the cache may show it again (`restoreTrackers`).
             let item = webView.backForwardList.currentItem
             restorable = item.flatMap { item in keptTrackers.last { $0.item.item === item } }
             keptTrackers.removeAll { $0.item.item == nil || $0.item.item === item }
             tab?.set(\.blockedTrackers, PageTrackers())
         }
 
-        /// The page's script reported failed loads (`UserScripts.blockedLoadsSource`). They are
-        /// judged off the main thread; the trackers among them join the page's count if the page
-        /// and its lists are still the same.
+        /// Failed loads the page's script reported (`UserScripts.blockedLoadsSource`), judged off
+        /// the main thread; the trackers among them join the count if the page and its lists are
+        /// still the same.
         func receiveBlockedLoads(_ loads: [BlockedLoad], documentStart: Date, pageHost: String, pageIsSecure: Bool) {
             // A document starts after its navigation was allowed; a little slack for the clock.
             let rules = tab?.pool?.contentRules
@@ -2765,9 +2640,9 @@ extension WebViewPool {
             }
         }
 
-        /// Each recent back-forward entry's count and the counting token it was made under, so a
-        /// page back from the back-forward cache (which loads nothing again) shows its count again
-        /// (`restoreTrackers`). Memory only, the most recent `FixedChoices.trackerPagesKept`.
+        /// Each recent back-forward entry's count and the token it was made under, so a page back
+        /// from the back-forward cache (which loads nothing again) shows its count again. Memory
+        /// only, the most recent `FixedChoices.trackerPagesKept`.
         private var keptTrackers: [(item: WeakItem, trackers: PageTrackers, token: Int)] = []
         /// The committed entry's kept count, taken out at the commit, for a return from the cache.
         private var restorable: (item: WeakItem, trackers: PageTrackers, token: Int)?
@@ -2786,9 +2661,8 @@ extension WebViewPool {
             }
         }
 
-        /// The page came back from the back-forward cache (its script said so, `pageshow`
-        /// persisted, trusted): its count is the one it had, if it was counted under the lists
-        /// attached now. Nothing is recorded again: those trackers are in the 30 days already.
+        /// The page came back from the back-forward cache (a trusted `pageshow`): its count is the
+        /// one it had, if it was counted under the lists attached now. Nothing is recorded again.
         func restoreTrackers(documentStart: Date) {
             guard documentStart >= documentDecidedAt.addingTimeInterval(-0.02),
                   let tab, let item = webView.backForwardList.currentItem,
@@ -2803,8 +2677,7 @@ extension WebViewPool {
         /// When a finger last went down inside an iframe, in milliseconds since 1970 (the page's
         /// `Date.now()`). A main-frame press older than this is not the one a menu is for.
         var lastSubframePress: Double = 0
-        /// The image under that press, if it was on one: its address and enclosing link, as the
-        /// iframe reported them (`UserScripts.subframePressSource`).
+        /// The image under that press and its enclosing link, as the iframe reported them.
         var lastSubframeImage: (source: String, link: String?)?
 
         func receiveSubframePress(at time: Double, imageSource: String?, link: String?) {
@@ -2814,21 +2687,20 @@ extension WebViewPool {
             }
         }
 
-        /// Bumped whenever media state is reset (new document, crash, teardown), so a WebKit
-        /// playback answer requested before it is dropped instead of overwriting the reset.
+        /// Bumped whenever media state is reset, so a WebKit answer requested before it is dropped
+        /// instead of overwriting the reset.
         private var mediaGeneration = 0
-        /// How many reports the page's scripts have made, and which of them WebKit's last answer
-        /// was asked after: an older answer is about the players before the report.
+        /// How many reports the page's scripts have made: an older WebKit answer is about the
+        /// players before the report.
         private var mediaReports = 0
         private var mediaAnsweredReport = 0
-        /// How often WebKit was asked: only the newest question's answer counts.
+        /// Only the newest question's answer counts.
         private var mediaQuestions = 0
-        /// A player the scripts can't see sounds, as WebKit said while no other played. A muted video that
-        /// starts beside it says nothing about it, nor does a tab leaving the screen: it lasts until WebKit
-        /// says that nothing plays, or a new document.
+        /// A player the scripts can't see sounds, as WebKit said while no other played. It lasts
+        /// until WebKit says that nothing plays, or a new document: a muted video that starts
+        /// beside it says nothing about it, nor does a tab leaving the screen.
         private var hearsUnseenPlayer = false
 
-        /// A frame's media script reported (`UserScripts.mediaSource`).
         func receiveMediaReport(frame id: String, playing: Bool, audible: Bool, pictureInPicture: Bool) {
             mediaReports += 1
             if playing || pictureInPicture {
@@ -2837,19 +2709,17 @@ extension WebViewPool {
                 frameMedia[id] = nil
             }
             publishMedia()
-            // The scripts can't see every player (`new Audio()` never added to the page, media in
-            // a shadow root), so each report also asks WebKit, which knows them all. One IPC per
-            // play or pause.
+            // The scripts can't see every player (`new Audio()` never added to the page, media in a
+            // shadow root), so each report also asks WebKit, which knows them all.
             Task { [weak self] in await self?.refreshMediaPlayback() }
         }
 
         /// The choices revision this page was last told (`WebViewPool.darkPagesRevision`).
         var darkPagesRevision = 0
 
-        /// The page's script reported (`document`: its token; nil when the shell resets the state
-        /// for a new document; `theme`: the way it converts, dark or light; `ground`: the
-        /// converted page's own background). A converted page's own background is the other
-        /// way, so the area past its edges (overscroll) takes the converted color instead.
+        /// `document`: the page's token, nil when the shell resets the state for a new document;
+        /// `theme`: the way it converts; `ground`: the converted page's own background. The area
+        /// past a converted page's edges (overscroll) takes the converted color.
         func receiveDarkPagesState(
             _ state: DarkPagesState, document: String? = nil, theme: PageAppearance = .dark, ground: UIColor? = nil
         ) {
@@ -2866,12 +2736,10 @@ extension WebViewPool {
             refreshStatusGround()
         }
 
-        /// The page's colors changed while it showed: Page Appearance chosen over it or Plain's
-        /// own appearance changed, converting it, lightening it or bringing its own other design
-        /// in, with no reload. WebKit keeps filling the status bar's area from the page as it
-        /// first showed (white over a page gone dark), so until the next document the tab carries
-        /// the page's ground for the shell to draw there (`Tab.statusGround`), following it as it
-        /// changes. A page still loading, or one that never reported, is filled by WebKit itself.
+        /// The page's colors changed while it showed, with no reload. WebKit keeps filling the
+        /// status bar's area from the page as it first showed, so until the next document the tab
+        /// carries the page's ground for the shell to draw there (`Tab.statusGround`). A page still
+        /// loading, or one that never reported, is filled by WebKit itself.
         func appearanceChangedWhileShown() {
             guard let tab, !tab.isLoading, tab.darkPagesDocument != nil else { return }
             isAppearanceChangedWhileShown = true
@@ -2883,9 +2751,9 @@ extension WebViewPool {
             refreshStatusGround()
         }
 
-        /// The pool gave a page that reported an old choice (`reconcileDarkPages`) the current
-        /// one: it changes in place. A page still loading (one back from the back-forward cache
-        /// reports as it comes back) is marked once its load ends, if it is still that document.
+        /// A page that reported an old choice got the current one: it changes in place. A page
+        /// still loading (one back from the back-forward cache reports as it comes back) is marked
+        /// once its load ends, if it is still that document.
         func appearanceChangedOnReport(document: String?) {
             guard let tab, let document, tab.darkPagesDocument == document else { return }
             if tab.isLoading {
@@ -2895,7 +2763,7 @@ extension WebViewPool {
             }
         }
 
-        /// The load ended: a page whose colors changed while it loaded is marked now.
+        /// A page whose colors changed while it loaded is marked now.
         func loadDidEnd() {
             guard let document = changedWhileLoading else { return }
             changedWhileLoading = nil
@@ -2912,8 +2780,8 @@ extension WebViewPool {
             pageGroundWatch = nil
         }
 
-        /// The page's ground as WebKit has it now (the converted color Plain set, or the page's
-        /// own), while its colors changed in place; nil otherwise.
+        /// The page's ground as WebKit has it now, while its colors changed in place; nil
+        /// otherwise.
         private func refreshStatusGround() {
             tab?.set(\.statusGround, isAppearanceChangedWhileShown ? webView.underPageBackgroundColor : nil)
         }
@@ -2921,12 +2789,11 @@ extension WebViewPool {
         private var isAppearanceChangedWhileShown = false
         private var pageGroundWatch: NSKeyValueObservation?
 
-        /// The overscroll area's converted color (`receiveDarkPagesState`), nil while it is the
-        /// page's own.
+        /// The overscroll area's converted color, nil while it is the page's own.
         private var convertedOverscroll: UIColor?
 
-        /// A new main-frame document committed (the old frames are gone) or the process died: nothing that the
-        /// old one said counts any more, nor what it was still asked.
+        /// A new main-frame document committed or the process died: nothing that the old one said
+        /// counts any more, nor what it was still asked.
         func documentIsGone() {
             mediaGeneration += 1
             frameMedia = [:]
@@ -2940,11 +2807,10 @@ extension WebViewPool {
             guard let tab else { return }
             let playing = media == .playing || frameMedia.values.contains { $0.playing }
             tab.set(\.isPlayingMedia, playing)
-            // WebKit's answer can't tell muted playback from sound: it counts as heard only when
-            // no frame's script reports the playing elements (a player outside the document). Only
-            // a fresh answer can make a quiet page a sounding one: right after a muted video
-            // pauses or ends, the old answer still says "playing", and it told the app that a page
-            // had begun to sound.
+            // WebKit's answer can't tell muted playback from sound: it counts as heard only when no
+            // frame's script reports the playing elements. Only a fresh answer can make a quiet
+            // page a sounding one: right after a muted video pauses or ends, the old answer still
+            // says "playing".
             let scriptsSeePlaying = frameMedia.values.contains { $0.playing }
             let maybeUnseen = media == .playing && !scriptsSeePlaying
             if maybeUnseen, mediaAnsweredReport == mediaReports { hearsUnseenPlayer = true }
@@ -2957,13 +2823,13 @@ extension WebViewPool {
         }
 
         /// KVO only where WebKit has no delegate callback: title changes, same-document
-        /// navigations (`pushState` changes URL and history), progress and late mixed content.
+        /// navigations, progress and late mixed content.
         private func observe() {
             observations = [
                 webView.observe(\.url, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated {
-                        // Under a post frame the tab shows the post's address, not what its own
-                        // web view last held.
+                        // Under a post frame the tab shows the post's address, not what its own web
+                        // view last held.
                         guard let self, let tab = self.tab, !tab.showsPostFrame, let url = webView.url else { return }
                         // The warm-up page's own address is not the tab's (`warmUpNavigation`).
                         if self.warmUpNavigation != nil, url.absoluteString == "about:blank" { return }
@@ -2977,11 +2843,10 @@ extension WebViewPool {
                             tab.pool?.pageMovedWithinDocument(self)
                         }
                         self.handler.updateSecurity(of: webView)
-                        // `pushState` never ends a load: its new back-forward item is a visit
-                        // here (`replaceState` keeps the item, so it adds none). A jump to an
-                        // anchor on the same page is not a new page.
-                        // Its item still counts as reported, so a `replaceState` or a reload on it
-                        // adds no visit either.
+                        // `pushState` never ends a load: its new back-forward item is a visit here.
+                        // A jump to an anchor on the same page is no new page, but its item still
+                        // counts as reported, so a `replaceState` or a reload on it adds no visit
+                        // either.
                         if sameDocument, let previous {
                             if Self.differOnlyInFragment(previous, url) {
                                 self.markCurrentItemVisited()
@@ -3051,9 +2916,9 @@ extension WebViewPool {
             tab?.set(\.isCapturingMedia, webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none)
         }
 
-        /// A load ended: report the page once per back-forward item (`Tab.onVisit`). A load that
-        /// failed or stopped before committing ends on the item already reported; no current item
-        /// means nothing ever committed. A restore in flight is not a visit.
+        /// Reports the page once per back-forward item (`Tab.onVisit`). A load that failed or
+        /// stopped before committing ends on the item already reported; no current item means
+        /// nothing ever committed. A restore in flight is not a visit.
         private func reportVisit() {
             guard !isRestoring, let tab, let url = webView.url, let item = webView.backForwardList.currentItem,
                   item !== visitedItem
@@ -3070,7 +2935,7 @@ extension WebViewPool {
             tab.onVisit?(url, webView.title)
         }
 
-        /// The same address up to the `#`: an anchor on the page, not another page.
+        /// An anchor on the page, not another page.
         nonisolated static func differOnlyInFragment(_ a: URL, _ b: URL) -> Bool {
             var left = URLComponents(url: a, resolvingAgainstBaseURL: false)
             var right = URLComponents(url: b, resolvingAgainstBaseURL: false)
@@ -3102,8 +2967,8 @@ extension WebViewPool {
             tab = nil
         }
 
-        /// Media playing (picture in picture included), camera or microphone on, fullscreen, or a
-        /// download from this tab running: never discard it.
+        /// Never discarded: media playing, camera or microphone on, fullscreen, or a download from
+        /// this tab running.
         func isBusy(in pool: WebViewPool) -> Bool {
             media != .idle || !frameMedia.isEmpty
                 || webView.cameraCaptureState != .none || webView.microphoneCaptureState != .none
@@ -3131,7 +2996,7 @@ extension WebViewPool {
             return mediaQuestion
         }
 
-        /// WebKit's answer. One that a newer report or question has overtaken is dropped: it was asked again.
+        /// An answer that a newer report or question has overtaken is dropped: it was asked again.
         /// Without an answer in time (`isAnswer`) an unseen player may still sound.
         func receiveMediaAnswer(_ state: WKMediaPlaybackState, to asked: MediaQuestion, isAnswer: Bool = true) {
             guard asked == mediaQuestion else { return }
@@ -3151,7 +3016,6 @@ extension WebViewPool {
             }
         }
 
-        /// Commands wait on the restore (a load the user asked for meanwhile).
         var hasCommandsWaiting: Bool { !afterRestore.isEmpty }
         /// A command of the user's still to run: one waiting, or a Reload kept for its restore.
         var keepsUserCommand: Bool { hasCommandsWaiting || reloadAsked }
@@ -3170,8 +3034,8 @@ extension WebViewPool {
         }
     }
 
-    /// Receives the media and iframe-press reports. The controller keeps it strongly, so it holds the slot
-    /// weakly; the pool removes it when the web view goes away.
+    /// The controller keeps it strongly, so it holds the slot weakly; the pool removes it when the
+    /// web view goes away.
     final class EngineMessageHandler: NSObject, WKScriptMessageHandler {
         private weak var slot: Slot?
 
@@ -3230,10 +3094,9 @@ extension WebViewPool {
                 }
                 guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any],
                       let raw = body["state"] as? String, let state = DarkPagesState(rawValue: raw) else { return }
-                // A report from a document that already left. A same-site page runs in the same
-                // process, whose messages arrive in order: the old page's before the new one's
-                // commit, which resets the state. A cross-site navigation runs in another process,
-                // so its last words can arrive after the new page committed: dropped here.
+                // A report from a document that already left. A same-site page's messages arrive in
+                // order, before the commit that resets the state; a cross-site navigation runs in
+                // another process, whose last words can arrive after the new page committed.
                 if let host = message.webView?.url?.host(), host != message.frameInfo.securityOrigin.host { return }
                 let ground = (body["ground"] as? [NSNumber]).flatMap { rgb -> UIColor? in
                     guard rgb.count == 3 else { return nil }
@@ -3262,15 +3125,12 @@ extension WebViewPool {
     }
 }
 extension UIScrollView {
-    /// Puts the page between the obscured sides (a phone on its side, where the web view reaches
-    /// the screen's edges and the safe area's sides are obscured insets). `obscuredContentInsets`
-    /// makes WebKit lay the page out for the width between them, but the scroll view's range
-    /// still starts at the web view's edge: the page sat against one edge with both insets'
-    /// worth of empty background on the other (an iPhone 17: the content box from 0, 124 pt
-    /// beside it), and WebKit's viewport, the part between the sides, cut 62 pt off the page
-    /// (688 of its 750). The sides become the scroll view's own horizontal insets, so the
-    /// range starts at the obscured left edge, and the page keeps its place across the change
-    /// (its offset from the range's start). Set with the obscured insets, never per frame.
+    /// Puts the page between the obscured sides (a phone on its side). `obscuredContentInsets`
+    /// makes WebKit lay the page out for the width between them, but the scroll view's range still
+    /// starts at the web view's edge, so the page would sit against one edge with both insets'
+    /// worth of empty background on the other. The sides become the scroll view's own horizontal
+    /// insets, and the page keeps its place across the change. Set with the obscured insets, never
+    /// per frame.
     public func followObscuredSides(of obscured: UIEdgeInsets) {
         let left = max(0, obscured.left - (adjustedContentInset.left - contentInset.left))
         let right = max(0, obscured.right - (adjustedContentInset.right - contentInset.right))

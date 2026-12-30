@@ -5,21 +5,17 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Plain's glyphs: one symbol for each meaning, and one meaning for each symbol
-/// (docs/ui-motion.md, "Glyphs"). A case's raw value is its symbol's name: an SF Symbol, or one of
-/// Plain's own when it starts with `plain.` (Symbols.xcassets). Swift refuses two
-/// cases with the same raw value, so a symbol can never quietly mean two things. The same action
-/// shows the same symbol in a menu, a swipe, a button and a row.
+/// Plain's glyphs: one symbol for each meaning, and one meaning for each symbol (docs/ui-motion.md,
+/// "Glyphs"). A raw value is an SF Symbol's name, or one of Plain's own (`plain.`,
+/// Symbols.xcassets); Swift refuses two cases with the same one.
 ///
-/// Outline for an action (a menu item, a button, a swipe); `.fill` for a state shown on content
-/// (a row's mark, a header's mark). An action and the state it leaves are two cases (`mute` and
-/// `muted`). Symbols that only one screen uses, and the shell's established ones, may stay as
-/// literals; a symbol that a second screen needs comes here first.
+/// Outline for an action; `.fill` for a state shown on content. An action and the state it leaves
+/// are two cases (`mute` and `muted`). A symbol only one screen uses may stay a literal; one a
+/// second screen needs comes here first.
 public enum Glyph: String, CaseIterable, Sendable {
     // MARK: Plain's identity marks (the shell's; listed so nothing else takes them)
 
-    /// Private browsing, an action toward it: Plain's P with its eye closed ("Plain isn't
-    /// looking"). Taken: never Block, never a content blocker, never Hide.
+    /// Private browsing, an action toward it: Plain's P with its eye closed. Never Block or Hide.
     case privateBrowsing = "plain.private"
     /// The reader (Show Reader, the side pane's Reader, the pill's short Reader lead).
     case reader = "doc.plaintext"
@@ -62,7 +58,7 @@ public enum Glyph: String, CaseIterable, Sendable {
     /// Try again, reload a part of a screen.
     case retry = "arrow.clockwise"
     case report = "flag"
-    /// Block a person. `nosign`, not `hand.raised`: that was private browsing until 2026-12-22.
+    /// Block a person.
     case block = "nosign"
     case unblock = "person.crop.circle.badge.checkmark"
     /// Turn a conversation's notifications off for a while (an action).
@@ -118,8 +114,7 @@ public enum Glyph: String, CaseIterable, Sendable {
     case offline = "wifi.slash"
     /// A verified person, beside their name: accent. Means only this.
     case verified = "checkmark.seal.fill"
-    /// A group with an unread mention of the user or reply to them (the list row's mark;
-    /// group mentions).
+    /// A group with an unread mention of the user or reply to them.
     case mention = "at"
     /// The same, as a pinned avatar's corner mark: filled, a state on content.
     case mentioned = "at.circle.fill"
@@ -147,18 +142,16 @@ public enum Glyph: String, CaseIterable, Sendable {
 
     // MARK: Listen to Page
 
-    /// Listen to Page: the page sheet's row (the action) and the pill's glyph while the voice is
-    /// paused (in the ink). Not `speaker.wave.2`: that is the intro's music. Headphones read as
-    /// "listen" with or without them.
+    /// Listen to Page: the page sheet's row, and the pill's glyph while the voice is paused. Not
+    /// `speaker.wave.2`: that is the intro's music.
     case listen = "headphones"
-    /// The pill's Listen glyph while the voice speaks: the same headphones on a filled disc in the
-    /// accent, so playing and paused differ in shape as well as color (dark mode, color blindness).
+    /// The pill's Listen glyph while the voice speaks: differs from paused in shape as well as
+    /// color.
     case listenPlaying = "headphones.circle.fill"
 
     // MARK: AutoFill
 
-    /// A saved address (contact details for forms): the suggestion over the keyboard and
-    /// Settings > AutoFill. Not `passport`: that is the user's Plain profile.
+    /// A saved address. Not `passport`: that is the user's Plain profile.
     case address = "person.text.rectangle"
     /// A saved payment card.
     case card = "creditcard"
@@ -167,8 +160,8 @@ public enum Glyph: String, CaseIterable, Sendable {
 
     // MARK: Notices (moderation notices and appeals)
 
-    /// The Passport's Notices row: a letter from Plain, opened. Not `bell` (notifications) and
-    /// not a warning sign: most entries are answers, reversals or a report's outcome.
+    /// The Passport's Notices row. Not `bell` (notifications), and not a warning sign: most entries
+    /// are answers, reversals or a report's outcome.
     case notices = "envelope.open"
     /// A decision reversed: the comment or the account is back.
     case reversed = "checkmark.circle"
@@ -177,9 +170,8 @@ public enum Glyph: String, CaseIterable, Sendable {
     nonisolated static let ownPrefix = "plain."
 }
 
-/// How big a glyph is drawn, by where it sits (docs/ui-motion.md, "Sizes and weights"). A glyph
-/// beside text follows that text's style, so it grows with Dynamic Type and takes the text's
-/// weight; fixed sizes are only for fixed chrome and plates.
+/// How big a glyph is drawn, by where it sits (docs/ui-motion.md, "Sizes and weights"). Beside text
+/// it follows that text's style; fixed sizes are only for fixed chrome and plates.
 public enum GlyphSize: Sendable {
     /// A sheet header's control (New Message, Back): body, large, semibold.
     case header
@@ -197,8 +189,7 @@ public enum GlyphSize: Sendable {
     /// semibold.
     case plate(diameter: Double)
 
-    /// The plate's glyph as a share of its diameter: between the tab card's × (10 pt on 24) and
-    /// the composer's Send (15 on 30), which read as one family at 45%.
+    /// The plate's glyph as a share of its diameter.
     public static let plateShare = 0.45
 }
 
@@ -251,8 +242,7 @@ extension UIImage {
         self.init(symbol: glyph.rawValue, withConfiguration: size?.configuration)
     }
 
-    /// A symbol by its name, for the places that keep names (a menu item, a row, a help place):
-    /// one of Plain's own (`plain.private`), else the system's.
+    /// A symbol by its name: one of Plain's own (`plain.private`), else the system's.
     public convenience init?(symbol name: String, withConfiguration configuration: UIImage.Configuration? = nil) {
         if name.hasPrefix(Glyph.ownPrefix) {
             self.init(named: name, in: .module, with: configuration)

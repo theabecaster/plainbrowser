@@ -4,14 +4,13 @@ import PerfSignposts
 import UIKit
 import WebKit
 
-/// Print and Save as PDF for a page or the reader's article (docs/research/print-pdf.md).
+/// Print and Save as PDF for a page or the reader's article.
 ///
 /// Both go through WebKit's print formatter, so the page's `@media print` styles apply and the
-/// output is cut into paper-sized pages, as a printer would get them. `createPDF` was not used: it
-/// draws the screen styles as one tall page, which reads badly in every PDF viewer.
+/// output is cut into paper-sized pages. `createPDF` draws the screen styles as one tall page,
+/// which reads badly in every PDF viewer.
 public enum PageExport {
-    /// The paper Plain prints and saves on, chosen by the region: US Letter where it is the
-    /// standard (`FixedChoices.letterPaperRegions`), A4 everywhere else.
+    /// US Letter where it is the standard (`FixedChoices.letterPaperRegions`), A4 everywhere else.
     public static func paperSize(for locale: Locale = .current) -> CGSize {
         let region = locale.region?.identifier ?? ""
         return FixedChoices.letterPaperRegions.contains(region)
@@ -20,7 +19,7 @@ public enum PageExport {
 
     /// Asks lazily loaded pictures to load now and waits for them, at most
     /// `FixedChoices.exportImageWait`: WebKit prints a `loading=lazy` picture that never scrolled
-    /// into view as a blank box. Runs in the engine's world; the page can't see it.
+    /// into view as a blank box.
     public static func loadLazyImages(in webView: WKWebView) async {
         let script = """
             const lazy = [...document.querySelectorAll('img[loading="lazy"]')];
@@ -42,12 +41,12 @@ public enum PageExport {
 
     /// How long each step of the last `pdf(of:)` held the main thread, for the perf test.
     static var lastTimings: (layout: Duration, longestPage: Duration, pages: Int) = (.zero, .zero, 0)
-    /// Whether the last `pdf(of:)` told its caller "long" and committed its cue before drawing.
+    /// Tests: the last `pdf(of:)` told its caller "long" and committed its cue before drawing.
     static var lastCueCommitted = false
 
-    /// Marks the document now in `webView` (a token in the engine's world, invisible to the page)
-    /// and returns the token; `isSameDocument` tells later whether that document is still there.
-    /// A reload, or leaving and coming back, makes a new document without the token.
+    /// Marks the document now in `webView` (a token in the engine's world, invisible to the page);
+    /// `isSameDocument` tells later whether that document is still there. A reload, or leaving and
+    /// coming back, makes a new document without the token.
     public static func markDocument(in webView: WKWebView) async -> String {
         let token = UUID().uuidString
         await withCheckedContinuation { continuation in
@@ -68,16 +67,13 @@ public enum PageExport {
 
     /// The page as a paginated PDF on `paperSize` with `FixedChoices.exportMargin` margins.
     ///
-    /// The print formatter works on the main thread. Laying out the printed pages is one wait on
-    /// the page's process; each page is then drawn on its own turn of the main run loop, so a
-    /// hundred-page document never holds the main thread for more than one page at a time and
-    /// touches, scrolling and the spinner keep going (measured in `PageExportTests`). Call it from
-    /// a menu action, never from a gesture or scroll path.
+    /// The print formatter works on the main thread: laying out is one wait on the page's process,
+    /// then each page is drawn on its own turn of the main run loop. Call it from a menu action,
+    /// never from a gesture or scroll path.
     /// - Parameter isLong: called before drawing a document of more than
-    ///   `FixedChoices.exportProgressPages` pages, so the caller can show that it is working. What
-    ///   it shows is committed to the screen before the first page draws: that first draw is the
-    ///   long hold (it waits on the page's process for the whole document, about 0.3 s for 121
-    ///   pages, while the count takes about 10 ms), and the render server shows the cue through it.
+    ///   `FixedChoices.exportProgressPages` pages. What it shows is committed to the screen before
+    ///   the first page draws: that first draw is the long hold (it waits on the page's process for
+    ///   the whole document).
     public static func pdf(
         of webView: WKWebView, title: String?, paperSize: CGSize = paperSize(), isLong: (() -> Void)? = nil
     ) async -> Data {
@@ -96,9 +92,8 @@ public enum PageExport {
         lastCueCommitted = false
         if pages > FixedChoices.exportProgressPages, let isLong {
             isLong()
-            // A turn of the run loop does not always commit (it may run the next main-queue block
-            // first): the cue's frame and its animation go to the render server now, so they show
-            // while the first page holds the main thread.
+            // A turn of the run loop does not always commit: the cue's frame and its animation go
+            // to the render server now, so they show while the first page holds the main thread.
             CATransaction.flush()
             lastCueCommitted = true
             await nextRunLoopTurn()
@@ -115,8 +110,8 @@ public enum PageExport {
         for page in 0..<pages {
             let pageStart = clock.now
             context.beginPDFPage(nil)
-            // UIKit drawing goes to the current context: pushed only while this page draws, so
-            // nothing else on the main thread can draw into the PDF between pages.
+            // Pushed only while this page draws, so nothing else on the main thread can draw into
+            // the PDF between pages.
             UIGraphicsPushContext(context)
             // Core Graphics' PDF space starts at the bottom; UIKit drawing expects the top.
             context.translateBy(x: 0, y: paper.height)
@@ -125,7 +120,7 @@ public enum PageExport {
             UIGraphicsPopContext()
             context.endPDFPage()
             longest = max(longest, clock.now - pageStart)
-            // A turn of the main run loop, so touches and drawing go on between pages.
+            // Touches and drawing go on between pages.
             await nextRunLoopTurn()
         }
         context.closePDF()
@@ -133,10 +128,9 @@ public enum PageExport {
         return data as Data
     }
 
-    /// Writes a saved PDF where the share sheet can hand it on: a folder of its own under the
-    /// temporary directory, named for the page. Each export removes its folder when its sheet
-    /// closes; folders older than an hour (an export cut short) are swept here. Disk work: call it
-    /// off the main thread.
+    /// Writes a saved PDF for the share sheet, in a folder of its own under the temporary
+    /// directory. Each export removes its folder when its sheet closes; folders older than an hour
+    /// (an export cut short) are swept here. Disk work: call it off the main thread.
     nonisolated public static func writeTemporaryFile(_ data: Data, named name: String) throws -> URL {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appending(path: "PlainPDF", directoryHint: .isDirectory)
@@ -158,8 +152,8 @@ public enum PageExport {
         }
     }
 
-    /// A file name for the page: its title, else its site, else "Page", without characters Files
-    /// and AirDrop reject, at most `FixedChoices.exportFileNameLength` characters, plus `.pdf`.
+    /// The page's title, else its site, else "Page", without characters Files and AirDrop reject,
+    /// at most `FixedChoices.exportFileNameLength` characters, plus `.pdf`.
     public static func fileName(title: String?, url: URL?) -> String {
         let forbidden = CharacterSet(charactersIn: "/\\:?%*|\"<>").union(.controlCharacters).union(.newlines)
         func clean(_ text: String?) -> String? {

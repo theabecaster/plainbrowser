@@ -1,12 +1,10 @@
 #if canImport(UIKit)
 import UIKit
 
-/// Whether what a view belongs to is private. The accent, its steps on glass and paper, a press
-/// and a sheet's cards follow it (`Palette`): Coal's ink on Coal, Lagoon Blue on Paper, so a control
-/// inside a private surface never brings the regular blue along. Set with `setPrivateLook` where
-/// the surface turns private; a view asks for `Palette.accent` as ever. A view that resolves one
-/// of those colors for a layer watches this trait beside light and dark: in the dark app, going
-/// private changes only this one.
+/// Whether what a view belongs to is private: the accent and its steps follow it (`Palette`). Set
+/// with `setPrivateLook` where the surface turns private. A view that resolves one of those colors
+/// for a layer watches this trait beside light and dark: in the dark app, going private changes
+/// only this one.
 public nonisolated struct PrivateLook: UITraitDefinition {
     public static let defaultValue = false
     public static let affectsColorAppearance = true

@@ -32,8 +32,8 @@ public struct Toast {
     /// The message; empty where the button says it all (the switcher's "Reopen Tab").
     public var text: String
     /// The thing `text` names ("notes.zip" in "notes.zip downloaded"): a line of its own where the
-    /// sentence takes more than one, cut in its middle if it must be. `text` is one localized
-    /// sentence, so a language puts the name where its grammar wants it.
+    /// sentence takes more than one. `text` is one localized sentence, so a language puts the name
+    /// where its grammar wants it.
     public var name: String?
     /// Said in place of `text` where that takes more than two lines.
     public var shorter: String?
@@ -43,21 +43,19 @@ public struct Toast {
     /// The haptic of what it reports: plays as it comes on screen (docs/ui-reference.md, "Haptics", 10).
     public var haptic: Haptic?
     public var stay: Stay
-    /// Names what it is about: a toast takes the place of one with the same id, and `remove(_:)`
-    /// finds it.
+    /// A toast takes the place of one with the same id, and `remove(_:)` finds it.
     public var id: String?
     /// What VoiceOver hears, where that is not `text`.
     public var announcement: String?
-    /// Swiped away. Not in `init`: beside `action` it would take the trailing closure.
+    /// Not in `init`: beside `action` it would take the trailing closure.
     public var swiped: (() -> Void)?
-    /// It is no longer what the toast says, whoever ended it. Not in `init` either.
+    /// It is no longer what the toast says, whoever ended it.
     public var ended: (() -> Void)?
-    /// It tells about something else on screen and is in nobody's way: around its button the page is under the finger.
+    /// Around its button the page is under the finger.
     public var takesOnlyItsButton = false
     /// It hangs under a bar at the top, whose host places it there, and grows downward.
     public var hangsUnderBar = false
     public var action: (() -> Void)?
-    /// Tells two toasts with the same words apart.
     let made = ContinuousClock.now
 
     public init(
@@ -78,15 +76,14 @@ public struct Toast {
     }
 
     /// A sentence that also stands in running text, as a toast says it: one sentence has no full
-    /// stop, two keep theirs (docs/ui-reference.md, "The toast"). For fixed wording, not for a line
-    /// that may end with a name.
+    /// stop, two keep theirs. For fixed wording, not for a line that may end with a name.
     public static func line(_ sentence: String) -> String {
         guard sentence.hasSuffix("."), !sentence.dropLast().contains(where: { ".?!".contains($0) }) else { return sentence }
         return String(sentence.dropLast())
     }
 
     /// The lines of `sentence` in `room`: whole where it fits on one; else the words before `name`,
-    /// the name, cut in its middle to fit ("a-very-lo…file.zip"), and the words after it.
+    /// the name, cut in its middle to fit, and the words after it.
     static func lines(name: String, sentence: String, room: CGFloat, width: (String) -> CGFloat) -> [String] {
         guard room > 0, width(sentence) > room, let range = sentence.range(of: name) else { return [sentence] }
         let before = sentence[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
@@ -109,13 +106,12 @@ public struct Toast {
 }
 
 /// Plain's one toast: a capsule of paper over whatever it belongs to. The host gives this view the
-/// room (`fit(in:)`) and the line its bottom stands on; the capsule is as wide as its words, in the
-/// middle of the room, and grows upward (`Toast.hangsUnderBar`: downward). Only the capsule takes touches. Nothing runs at rest.
+/// room (`fit(in:)`) and the line its bottom stands on; the capsule grows upward
+/// (`Toast.hangsUnderBar`: downward). Only the capsule takes touches.
 public final class ToastView: UIView, UIGestureRecognizerDelegate {
     private enum Phase { case hidden, up, leaving }
 
     private let paper = UIView()
-    /// The message and the button: one thing to fade when another toast takes this one's place.
     private let words = UIView()
     private let label = UILabel()
     private let button = ToastButton(type: .system)
@@ -128,20 +124,17 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     /// What this toast itself last set `speaksUntil` to.
     private var spokeUntil: ContinuousClock.Instant?
     private var isMenuOpen = false
-    /// The toast the button was pressed on.
     private var pressed: ContinuousClock.Instant?
     /// A touch can still bring a leaving toast back: its time ran out, nobody sent it away.
     private var canComeBack = false
     /// Its place is free once it is gone: nothing came over it.
     private var givesWay = false
-    /// The old words are on their way out.
     private var isChangingWords = false
     /// The paper is on its way to the new words' shape: its shadow follows it, with no path of its own.
     private var isReshaping = false
     private var changes = 0
     private var isPrivate = false
 
-    /// Runs as a toast starts to show.
     public var willShow: (() -> Void)?
     /// Runs as a toast starts to show and once it is gone, so the host ties the place to the
     /// keyboard only meanwhile.
@@ -156,7 +149,6 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     public var message: String? { isShowing ? toast?.text : nil }
     /// Nothing is on screen, and nothing waits to come back.
     public var isFree: Bool { phase == .hidden && aside.isEmpty }
-    /// Its place is under the bar, not over the page's bottom.
     public var hangsUnderBar: Bool { toast?.hangsUnderBar == true }
     /// It shows one that goes by itself: another that waited lets it finish.
     public var isBusy: Bool { isShowing && !stays(toast) }
@@ -224,8 +216,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Its room: in the middle of `room`, as wide as that less the margins, 420 pt at most. The
-    /// caller adds its bottom.
+    /// Its room, 420 pt at most. The caller adds its bottom.
     public func fit(in room: UILayoutGuide) -> [NSLayoutConstraint] {
         translatesAutoresizingMaskIntoConstraints = false
         let fill = widthAnchor.constraint(equalTo: room.widthAnchor, constant: -Spacing.l * 2)
@@ -242,7 +233,6 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         guard superview !== host else { return host.bringSubviewToFront(self) }
         hide(animated: false)
         removeFromSuperview()
-        // One toast in one place, whoever put the other there.
         for case let other as ToastView in host.subviews { other.hide(animated: false) }
         host.addSubview(self)
         NSLayoutConstraint.activate(fit(in: host.safeAreaLayoutGuide) + [bottomAnchor.constraint(equalTo: bottom, constant: -Spacing.s)])
@@ -284,8 +274,6 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         show(Toast(text, button: title.map { Toast.Button($0) }, menu: menu, haptic: haptic, stay: .timed(duration), action: action))
     }
 
-    /// Shows `toast`, in place of one already up: the old words go, the paper takes its new shape,
-    /// the new words come.
     /// - Parameter animated: false where it arrives with something that moves it (the switcher).
     public func show(_ toast: Toast, animated: Bool = true) {
         Signposts.signposter.emitEvent(Signposts.toast)
@@ -296,11 +284,9 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// Until when a toast, or a message's card at the top, is felt and heard. They may show
-    /// together, but the later one waits for this with its haptic and its announcement; whoever
-    /// speaks sets it (`speech(of:)`).
+    /// together, but the later one waits for this with its haptic and its announcement.
     public static var speaksUntil = ContinuousClock.now
 
-    /// How long `text` takes: a haptic's moment, or VoiceOver reading it.
     public static func speech(of text: String) -> Duration {
         UIAccessibility.isVoiceOverRunning ? .seconds(1 + Double(text.count) * 0.07) : .milliseconds(400)
     }
@@ -364,7 +350,6 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         paper.transform = .identity
     }
 
-    /// Never two texts at once; a third toast meanwhile only changes which words come.
     private func changeWords() {
         guard !isChangingWords else { return }
         isChangingWords = true
@@ -390,7 +375,6 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// The shown toast's words and button.
     private func fill() {
         guard let toast else { return }
         // VoiceOver reads the sentence, not the lines it is drawn on.
@@ -409,7 +393,6 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         setNeedsLayout()
     }
 
-    /// The button's menu: each item also closes the toast; VoiceOver lists them as actions.
     private func setMenu(_ menu: UIMenu?) {
         let items = menu?.children.compactMap { $0 as? UIAction } ?? []
         button.menu = menu.map { menu in
@@ -437,7 +420,6 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         if case .timed? = toast?.stay { false } else { toast != nil }
     }
 
-    /// Gone after its time, from now.
     private func scheduleHide() {
         hideTask?.cancel()
         guard phase == .up, !isMenuOpen, case .timed(let duration)? = toast?.stay else { return }
@@ -471,7 +453,6 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         if toast?.id == id, phase == .up { leave() }
     }
 
-    /// Done with, for good: what waited comes next.
     private func leave() { go(animated: true, comesBack: false, next: true) }
 
     private func go(animated: Bool, comesBack: Bool, next: Bool = false) {
@@ -514,13 +495,12 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: Touches
 
-    /// Only the paper: around it the page is under the finger. As it leaves it still holds its
-    /// place, so a tap meant for it never lands on the page.
+    /// Only the paper. As it leaves it still holds its place, so a tap meant for it never lands on
+    /// the page.
     public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         switch phase {
         case .hidden: false
         case .up: paper.frame.contains(point)
-        // Where it stood, and where it goes.
         case .leaving: paper.frame.union(paper.frame.offsetBy(dx: -paper.transform.tx, dy: -paper.transform.ty)).contains(point)
         }
     }
@@ -532,7 +512,6 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         return isOnButton ? button : toast?.takesOnlyItsButton == true ? nil : self
     }
 
-    /// A finger on it: it waits, or comes back.
     private func hold() {
         hideTask?.cancel()
         guard phase == .leaving, canComeBack else { return }
@@ -576,12 +555,11 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         if !isChangingWords, phase != .hidden { layoutPaper() }
     }
 
-    /// The paper around the words, in the middle of the room, its bottom on this view's.
     private func layoutPaper() {
         guard let toast, bounds.width > 0 else { return }
         let buttonSize = toast.button == nil ? .zero : button.sizeThatFits(bounds.size)
         let buttonWidth = min(ceil(buttonSize.width), bounds.width)
-        // Beside a button at the largest sizes the words had a word a line: it stands under them.
+        // Beside a button at the largest sizes the words get a word a line: they stand over it.
         let stacks = toast.button != nil && !toast.text.isEmpty && traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let isBeside = toast.button != nil && !toast.text.isEmpty && !stacks
         let chrome = Spacing.l + (isBeside ? Spacing.xs * 2 + buttonWidth : Spacing.l)

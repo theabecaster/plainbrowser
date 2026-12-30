@@ -6,17 +6,14 @@ import UIKit
 import WebKit
 
 /// The navigation and UI delegate of one tab's web view. It routes each WebKit callback to the
-/// small piece that decides it: `NavigationRules` (pure policy), the pool (tiers, popups, crash
-/// recovery, permissions), `ServerTrustExceptions`, `DownloadCoordinator` and the shell's
-/// presenters. Split this way after DuckDuckGo's navigation handlers (an idea, no code taken;
-/// see docs/decisions.md).
+/// small piece that decides it. Split this way after DuckDuckGo's navigation handlers (an idea, no
+/// code taken; see docs/decisions.md).
 final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     private weak var tab: Tab?
     private weak var pool: WebViewPool?
     private let signposter = NavigationSignposter()
-    /// The tab's, kept: a download WebKit hands over after the tab went is still private.
+    /// Kept: a download WebKit hands over after the tab went is still private.
     private let isPrivate: Bool
-    /// The private session the tab belongs to (`DownloadCoordinator.privateSession`).
     private let privateSession: Int
 
     init(tab: Tab, pool: WebViewPool) {
@@ -40,13 +37,13 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.download, preferences)
             return
         }
-        // No target frame: a new window. `createWebViewWith` makes the child tab, whose own
-        // handler decides its navigation; this tab's mode and rules must not change.
+        // No target frame: a new window. `createWebViewWith` makes the child tab, whose own handler
+        // decides its navigation; this tab's mode and rules must not change.
         guard let targetFrame = action.targetFrame else {
             pool.noteTappedNavigation(tab, action)
             if NavigationRules.schemeKind(of: url) == .external {
-                // `target=_blank` to another app: WebKit only gets here from a user gesture, and
-                // a real tap makes it tapped (`AppLinkRules.isTapped`).
+                // `target=_blank` to another app: WebKit only gets here from a user gesture, and a
+                // real tap makes it tapped (`AppLinkRules.isTapped`).
                 decisionHandler(.cancel, preferences)
                 pool.openExternally(url, from: tab, isLinkActivation: true, isMainFrame: true)
             } else {
@@ -55,7 +52,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         }
         let isMainFrame = targetFrame.isMainFrame
-        // The page's iframes, so a script can reach the ones already loaded (`Slot.subframes`).
+        // So a script can reach the page's iframes already loaded (`Slot.subframes`).
         if !isMainFrame { pool.slot(for: tab)?.noteSubframe(targetFrame) }
         switch NavigationRules.schemeKind(of: url) {
         case .external:
@@ -77,8 +74,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.allow, preferences)
             return
         }
-        // Plain's own load that ends a stopped one: it is stopped as it starts, so nothing of the
-        // tab's is decided by it but the rules, which go back to the page on screen.
+        // Plain's own load that ends a stopped one: it is stopped as it starts, so it decides
+        // nothing of the tab's but the rules, which go back to the page on screen.
         if let slot = pool.slot(for: tab), slot.stop.isWayOut(action) {
             preferences.preferredHTTPSNavigationPolicy = .keepAsRequested
             pool.applyContentRules(slot, mainFrameURL: url, isPrivate: tab.isPrivate)
@@ -86,10 +83,9 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         }
         pool.slot(for: tab)?.stop.loadDecided(url)
-        // A form's result waiting for the user (a restore answered Don't Send, a page whose process
-        // ended) never sends a form on its own: WebKit loads the history item when the page's
-        // process comes up (measured 2026-12-10: after a Don't Send, 40 times in 40). Only a load
-        // the user asked for goes (`WebViewPool.performUserLoad`), and its redirects with it.
+        // A form's result waiting for the user never sends a form on its own: WebKit loads the
+        // history item when the page's process comes up, even after a Don't Send. Only a load the
+        // user asked for goes (`WebViewPool.performUserLoad`), and its redirects with it.
         if let slot = pool.slot(for: tab), slot.holdsForm,
            action.request.httpMethod == "POST" || action.navigationType == .formResubmitted {
             if slot.userFormLoads > 0 {
@@ -103,8 +99,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
         }
 
-        // A local or custom-port http:// address loads as asked: the HTTPS try can't succeed
-        // there and only left a blank page until it timed out (`keepsHTTPAsRequested`).
+        // The HTTPS try can't succeed there and leaves a blank page until it times out.
         if NavigationRules.keepsHTTPAsRequested(url) {
             preferences.preferredHTTPSNavigationPolicy = .keepAsRequested
         }
@@ -127,8 +122,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             pool.contentModeWillNavigate(slot, mode: mode, isBackForward: action.navigationType == .backForward)
             pool.applyContentRules(slot, mainFrameURL: url, isPrivate: tab.isPrivate)
         }
-        // The page appearance of the site it goes to, before its first style is resolved (a page
-        // of the same site keeps it, so nothing changes under the page leaving).
+        // The page appearance of the site it goes to, before its first style is resolved.
         pool.applyInterfaceStyle(to: webView, site: NavigationRules.siteKey(for: url), isPrivate: tab.isPrivate)
 
         if let slot {
@@ -142,8 +136,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
                ) {
                 slot.appLinks.promptGate.userNavigated()
             }
-            // A redirect hop of a load Plain started from outside is offered to apps first
-            // (docs/research/app-links.md, 4.2). Every other navigation has no window: one nil check.
+            // A redirect hop of a load Plain started from outside is offered to apps first. Every
+            // other navigation has no window.
             if slot.appLinks.window != nil,
                pool.offerRedirectHop(action, url: url, in: slot, tab: tab, decide: { decisionHandler($0, preferences) }) {
                 return
@@ -171,7 +165,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         )
         if response.isForMainFrame, let tab, let pool, let slot = pool.slot(for: tab) {
             // A post of a platform with an official embed: Post View in place of the page. Only
-            // now, after WebKit offered the link to an app (docs/research/post-viewing.md).
+            // now, after WebKit offered the link to an app.
             let post = pool.postViewAnswer(final: response.response.url, in: slot)
             if decision == .allow, response.canShowMIMEType, let post {
                 restorePageStyle(webView)
@@ -199,16 +193,15 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// A main-frame navigation that became a download or was refused: the content rules were set
-    /// for its destination when it started, so the page still on screen gets its own back (a
-    /// file on a site with blocking off, opened from a site with it on, must not leave this page
-    /// unblocked). Its response is the newest main-frame one: no later navigation has set rules.
+    /// for its destination when it started, so the page still on screen gets its own back. Its
+    /// response is the newest main-frame one: no later navigation has set rules.
     private func restorePageRules() {
         guard let tab, let pool, let slot = pool.slot(for: tab), let page = slot.committed?.url else { return }
         pool.reapplyContentRules(for: tab, mainFrameURL: page)
     }
 
-    /// A main-frame navigation that won't commit (stopped, failed, a download): the page still on
-    /// screen gets its own site's scheme back (the decision gave the web view the destination's).
+    /// The same for a navigation that won't commit: the page still on screen gets its own site's
+    /// appearance back.
     private func restorePageStyle(_ webView: WKWebView) {
         guard let tab, let pool else { return }
         pool.applyInterfaceStyle(to: webView, site: NavigationRules.siteKey(for: webView.url ?? tab.url), isPrivate: tab.isPrivate)
@@ -229,7 +222,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     // MARK: - Navigation progress
 
     /// The warm web view's own empty page, not the tab's (`Slot.warmUpNavigation`): its callbacks
-    /// change nothing of the tab's; `ended` for its last one.
+    /// change nothing of the tab's. `ended` for its last one.
     private func isWarmUp(_ navigation: WKNavigation!, ended: Bool = false) -> Bool {
         guard let tab, let slot = pool?.slot(for: tab) else { return false }
         return slot.isWarmUp(navigation, ended: ended)
@@ -276,7 +269,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             pool.contentModeDidCommit(slot)
             slot.pendingNavigationIsPDF = false
             // The old document's frames, and their media, are gone; the new one reports its own
-            // dark pages state.
+            // state.
             slot.documentIsGone()
             slot.forgetSubframes()
             slot.beginTrackerDocument(rules: pool.contentRules)
@@ -300,7 +293,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             pool.scheduleSave(slot)
             pool.contentModeDidFinish(slot, navigation: navigation)
         }
-        // The site's icon, once per site (`FaviconService`): a dictionary lookup otherwise.
+        // Once per site: a dictionary lookup otherwise.
         if let tab, let pool { pool.favicons.pageDidFinish(webView, tab: tab) }
         TestIsolation.note("pageLoaded")
     }
@@ -326,8 +319,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         restorePageStyle(webView)
         let error = error as NSError
         if let tab, let pool, let slot = pool.slot(for: tab) {
-            // A form sent that never committed (failed, or a download) marks no later document. The
-            // late end of the load before it says nothing about the form.
+            // A form sent that never committed marks no later document. The late end of the load
+            // before it says nothing about the form.
             if !slot.hasNewerNavigation(than: navigation) {
                 slot.pendingNavigationIsFormSubmission = false
             }
@@ -344,9 +337,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         if NavigationRules.isSilentError(error) {
             // Stopped (or turned into a download) before it committed: the tab is back on what it
-            // showed, which for a fresh tab is nothing (docs/state-rules.md §7, Stop). The URL
-            // observer ignores nil, so the address is set here. Post View, which took the
-            // place of the page, keeps the post's address.
+            // showed (docs/state-rules.md §7, Stop). The URL observer ignores nil, so the address
+            // is set here. Post View keeps the post's address.
             if tab?.showsPostFrame != true { tab?.set(\.url, webView.url) }
         }
         report(error)

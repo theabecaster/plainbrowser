@@ -144,6 +144,31 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertLessThan(first.frame.minY - field.frame.maxY, 80, "the best suggestion is right under the field")
     }
 
+    /// XCUITest reads the tree VoiceOver does: the page leaves it with the sheet's opening and is
+    /// back after each way out.
+    func testThePageIsOutOfReachWhileTheSheetIsOpen() throws {
+        let app = try launch()
+        let page = app.webViews.staticTexts["Page A"]
+        let pill = app.buttons["addressPill"]
+        XCTAssertEqual((pill.value as? String)?.hasPrefix("Not Secure, http://"), true, "\(pill.value ?? "nil")")
+
+        let field = focus(app)
+        XCTAssertFalse(page.exists, "the page is behind the sheet")
+        XCTAssertTrue(field.isHittable)
+        app.buttons[app.buttons["search.close"].exists ? "search.close" : "search.cancel"].tap()
+        waitForClosed(app)
+
+        _ = focus(app)
+        XCTAssertFalse(page.exists)
+        leaveAppAndReturn(app)
+        // Whether the sheet is still there or went with the app, the page follows it.
+        XCTAssertTrue(waitUntil(timeout: 5) { page.exists != app.otherElements["searchCard"].exists }, "back from the background")
+        if !app.otherElements["searchCard"].exists { _ = focus(app) }
+        XCTAssertFalse(page.exists)
+        field.typeText(server.address("/b") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 15), "a new page is in reach")
+    }
+
     func testSwipeDownDismisses() throws {
         let app = try launch()
         let field = focus(app)

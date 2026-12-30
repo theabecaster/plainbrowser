@@ -389,15 +389,15 @@ extension BrowserViewController {
         return true
     }
 
-    /// What VoiceOver reaches follows what is drawn: the page leaves the accessibility tree under a post, and the post under a pane with
-    /// the whole width. Derived on every layout pass and when the viewer goes, so nothing is left hidden after it.
+    /// What VoiceOver reaches follows what is drawn: the page leaves the accessibility tree under a post, and the post
+    /// wherever the pages do (`updatePagesAccessibility`). Derived on every layout pass and when the viewer goes, so nothing is left hidden after it.
     func updatePostViewerAccessibility() {
         let viewer = viewerUI
         let viewerView = viewer.view
         let beside = viewer.placement == .pageArea && viewer.rules.phase != .closed
             && viewerView?.superview === view && viewerView?.isHidden == false
-        let underPane = beside && sidePaneUI.isRequested && duo.layout?.sidePaneTakesOver == true && !sidePaneUI.revealsPage
-        if let viewerView, viewerView.accessibilityElementsHidden != underPane { viewerView.accessibilityElementsHidden = underPane }
+        let hidden = beside && panes.view.accessibilityElementsHidden
+        if let viewerView, viewerView.accessibilityElementsHidden != hidden { viewerView.accessibilityElementsHidden = hidden }
         for (index, slot) in panes.slots.enumerated() {
             let covered = beside && index == session.tabs.focusedPane
             if slot.clip.accessibilityElementsHidden != covered { slot.clip.accessibilityElementsHidden = covered }

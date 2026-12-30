@@ -1800,10 +1800,9 @@ final class AddressPill: UIView {
         if hostLabel.lineBreakMode != restingTruncation { hostLabel.lineBreakMode = restingTruncation }
         fitHostText()
         // VoiceOver hears a mode as the pill shows it, without the private mark's attachment character: the label already says Private.
-        let mode = lead == .reader || lead == .translated || lead == .postView ? lead?.word : nil
         // The whole host, whichever form the room chose.
         let shown = text.string.replacingOccurrences(of: "\u{FFFC} ", with: "")
-        addressValue = [mode, url?.absoluteString ?? shown].compactMap { $0 }.joined(separator: ", ")
+        addressValue = [lead?.word, url?.absoluteString ?? shown].compactMap { $0 }.joined(separator: ", ")
         onDisplay(url, lead, isPrivateTint)
     }
 

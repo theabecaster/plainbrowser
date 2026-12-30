@@ -524,10 +524,12 @@ extension XCUIApplication {
 
 @MainActor
 extension XCUIElement {
-    /// The pill's value without the tab count the phone bar's ends with ("http://localhost:1234/a,
-    /// 3 tabs").
+    /// The pill's value without "Not Secure" before it and the tab count the phone bar's ends with
+    /// ("Not Secure, http://localhost:1234/a, 3 tabs").
     var addressShown: String? {
-        guard let value = value as? String else { return nil }
+        guard var value = value as? String else { return nil }
+        let warning = "Not Secure, "
+        if value.hasPrefix(warning) { value.removeFirst(warning.count) }
         guard let count = value.range(of: #", \d+ tabs?(, [^,]+)?$"#, options: .regularExpression) else { return value }
         return String(value[..<count.lowerBound])
     }

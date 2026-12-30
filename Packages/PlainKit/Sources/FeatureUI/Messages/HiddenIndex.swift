@@ -1,11 +1,13 @@
 import BrowserCore
 import Foundation
 
-/// What the visit judges of the loaded history, kept per message, so a change costs what it changed and not what is loaded. Its answers must equal the visit's own passes
-/// over the whole history (`HiddenIndexTests`).
+/// What the visit judges of the loaded history, kept per message, so a change costs what it changed
+/// and not what is loaded. Its answers must equal the visit's own passes over the whole history
+/// (`HiddenIndexTests`).
 ///
-/// A history that slid (rows dropped at either end, new ones at the bottom) or changed rows in place is judged row by row, with the replies quoting them. Anything else is
-/// judged whole. The history is never copied here: the conversation applies the patches where it makes its rows.
+/// A history that slid (rows dropped at either end, new ones at the bottom) or changed rows in
+/// place is judged row by row, with the replies quoting them. Anything else is judged whole. The
+/// history is never copied here: the conversation applies the patches where it makes its rows.
 nonisolated struct HiddenIndex {
     struct Outcome: Equatable {
         /// How the rows that show otherwise show, by message.

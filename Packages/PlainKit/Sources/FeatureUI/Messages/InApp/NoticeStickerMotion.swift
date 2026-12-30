@@ -1,14 +1,12 @@
 import Foundation
 import simd
 
-/// Where a sticker is in its life, and the sheet's shape at that moment: pure, one clock in, one
-/// set of uniforms out, so the app and the still frames draw the same. Points, seconds, radians;
-/// y down, z toward the eye.
+/// The sheet's shape at a moment of its life: pure, so the app and the still frames draw the same.
+/// Points, seconds, radians; y down, z toward the eye.
 nonisolated struct NoticeStickerMotion: Sendable {
     enum Phase: Sendable, Equatable {
         /// Pressed on; the time since it came into view.
         case press(Double)
-        /// Stuck, flat.
         case rest
         /// Under a finger moving this way.
         case peel(SIMD2<Float>)
@@ -16,8 +14,7 @@ nonisolated struct NoticeStickerMotion: Sendable {
         case thrown(SIMD2<Float>, speed: Float, Double)
     }
 
-    // The times. It touches with one edge, is smoothed on toward the other, and its last corner
-    // sticks: the first and the last are felt (`NoticeStickerHaptics`).
+    // The first edge touching and the last corner sticking are felt (`NoticeStickerHaptics`).
     static let lands = 0.12
     static let smoothed = 0.36
     static let stuck = 0.45
@@ -148,14 +145,14 @@ nonisolated struct NoticeStickerMotion: Sendable {
         return u
     }
 
-    /// The same sticker in a drawn area of another size, whose top left corner has not moved.
+    /// The area's top left corner has not moved.
     mutating func fit(_ new: SIMD2<Float>) {
         middle += 0.5 * (area - new)
         area = new
     }
 
-    /// Put on as a sticker is: the edge where the words begin goes down first, a line runs from it to
-    /// the far side with the sheet still bent up in front of it, and the last corner follows.
+    /// The edge where the words begin goes down first, a line runs from it to the far side, and the
+    /// last corner follows.
     private func rollOn(_ u: inout NoticeStickerUniforms, _ t: Double, _ way: inout SIMD2<Float>, _ depth: inout Float,
                         _ roll: inout Float, _ most: inout Float, _ at: inout SIMD3<Float>, _ turnZ: inout Float) {
         let come = Float(min(t / Self.lands, 1)), left = 1 - come * come

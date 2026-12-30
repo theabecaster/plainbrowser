@@ -1,19 +1,17 @@
 import Foundation
 import simd
 
-/// How a sticker leaves by itself: a sheet of paper whose glue gives up. A coarse grid of points
-/// with stiffness, weight, damping and glue that breaks under load, solved at a fixed step.
-///
-/// Solved once, off the main thread, while the sticker still lies flat; each frame then only reads
-/// the points. The same seed gives the same leaving.
+/// How a sticker leaves by itself: a grid of points with stiffness, weight, damping and glue that
+/// breaks under load. Solved once at a fixed step, off the main thread, while the sticker lies
+/// flat; each frame only reads the points. The same seed gives the same leaving.
 nonisolated struct NoticeStickerPaper: Sendable {
     static let columns = 33, rows = 7
     static let count = columns * rows
 
     /// It dries for this long, the last part of its stay; then the glue fails.
     static let dries = 1.3
-    /// The area it is drawn on grows for the fall this long before: the screen misses a frame or a few
-    /// then, and here it hardly moves.
+    /// The drawn area grows for the fall this long before: the screen misses a few frames then, and
+    /// here it hardly moves.
     static let roomAhead = 0.2
     private static let frame = 1.0 / 120, steps = 8
 
@@ -23,7 +21,6 @@ nonisolated struct NoticeStickerPaper: Sendable {
     private(set) var middle: [SIMD3<Float>] = []
     private(set) var height: [Float] = []
     private(set) var glue: [Int] = []
-    /// The points as it lies.
     let flat: [SIMD4<Float>]
     /// When its last corner let go, and when it is off the screen, from the start of the drying.
     private(set) var free = 0.0

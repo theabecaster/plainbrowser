@@ -32,9 +32,9 @@ nonisolated enum NoticeStickerMesh {
     static let rows = 40
 }
 
-/// A notice as a sticker: one sheet, bent on the GPU, lit by the intro's light (`PaperMetal`).
-/// One pass: the same sheet twice, first dropped along the light onto the page as its own shadow,
-/// whose edge is as soft as the sheet is high there, then the sheet. No texture is drawn into.
+/// One sheet, bent on the GPU, lit by the intro's light (`PaperMetal`). One pass: the same sheet
+/// twice, first dropped along the light as its own shadow, whose edge is as soft as the sheet is
+/// high there.
 nonisolated let noticeStickerShaderSource = """
 #include <metal_stdlib>
 using namespace metal;

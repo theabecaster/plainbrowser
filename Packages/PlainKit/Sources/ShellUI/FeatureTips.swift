@@ -7,22 +7,19 @@ import PerfSignposts
 import TipKit
 import UIKit
 
-/// The one-time tips that teach a newer gesture to someone who missed it in the intro or forgot it, each at
-/// the moment it helps (docs/state-rules.md, "Teaching gestures"). They share TipKit's store with
-/// `TabsMenuTip`, and at most one tip of any kind shows per launch.
+/// The one-time tips that teach a newer gesture (docs/state-rules.md, "Teaching gestures"). They share TipKit's store with `TabsMenuTip`,
+/// and at most one tip of any kind shows per launch.
 enum FeatureTips {
-    /// A tip showed in this process: no second one until the next launch.
     @MainActor private(set) static var shownThisLaunch = false
 
-    /// Claims this launch's one tip. False when one already showed.
+    /// False when a tip already showed.
     @MainActor static func claimLaunchSlot() -> Bool {
         guard !shownThisLaunch else { return false }
         shownThisLaunch = true
         return true
     }
 
-    /// TipKit's store, once per process (the tabs tip's presenter and these share it). `options`:
-    /// the tests' own store.
+    /// Once per process. `options`: the tests' own store.
     @MainActor static func configureOnce(_ options: [Tips.ConfigurationOption]? = nil) {
         guard !configured, TabsMenuTip.isEnabled else { return }
         configured = true
@@ -39,15 +36,13 @@ enum FeatureTips {
         } catch {
             logger.error("TipKit configure failed: \(String(describing: error), privacy: .public)")
         }
-        // The intro already taught the pinch on this phone.
         if IntroTaught.pinchToSummarize { PinchToSummarizeTip().invalidate(reason: .actionPerformed) }
-        // TipKit works out a tip's eligibility on its own time: a tip read for the first time in a launch is
-        // still pending, so its answer is followed from here.
+        // A tip read for the first time in a launch is still pending, so its answer is followed from here.
         Task { for await shows in PinchToSummarizeTip().shouldDisplayUpdates { pinchTipDue = shows } }
         Task { for await shows in SplitDragTip().shouldDisplayUpdates { splitTipDue = shows } }
     }
 
-    /// TipKit's latest answer for each tip (`shouldDisplayUpdates`).
+    /// TipKit's latest answer (`shouldDisplayUpdates`).
     @MainActor static var pinchTipDue = false
     @MainActor static var splitTipDue = false
 
@@ -56,7 +51,7 @@ enum FeatureTips {
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "tips")
 
     #if DEBUG
-    /// `-PlainShowTip <name>`: the tip a capture forces (pinch or split), else nil.
+    /// `-PlainShowTip <name>`, for captures.
     nonisolated static func forcedTip(_ arguments: [String]) -> String? {
         guard let index = arguments.firstIndex(of: "-PlainShowTip"), index + 1 < arguments.count else { return nil }
         return arguments[index + 1]
@@ -64,9 +59,8 @@ enum FeatureTips {
     #endif
 }
 
-/// Summarize Page chosen from the menu a few times: the pinch does the same from the page.
+/// After Summarize Page was chosen from the menu a few times.
 struct PinchToSummarizeTip: Tip {
-    /// Summarize Page chosen from the page menu.
     static let summarizedFromMenu = Tips.Event(id: "summarizedFromMenu")
 
     var title: Text { Text("Pinch to Summarize") }
@@ -80,7 +74,6 @@ struct PinchToSummarizeTip: Tip {
 
     var options: [any TipOption] { [MaxDisplayCount(1)] }
 
-    /// The pinch summarized a page: the tip's lesson is learned.
     static func pinchUsed() {
         let tip = PinchToSummarizeTip()
         guard TabsMenuTip.isEnabled, tip.status != .invalidated(.actionPerformed) else { return }
@@ -88,8 +81,7 @@ struct PinchToSummarizeTip: Tip {
         tip.invalidate(reason: .actionPerformed)
     }
 
-    /// Summarize Page from the menu: the tip to show in its sheet, when its time has come and no
-    /// other tip showed this launch; then one more step toward it.
+    /// The tip to show in the summary's sheet, when it is due and no other tip showed this launch; then one more step toward it.
     @MainActor static func forMenuSummary() -> PinchToSummarizeTip? {
         guard TabsMenuTip.isEnabled else { return nil }
         FeatureTips.configureOnce()
@@ -102,9 +94,8 @@ struct PinchToSummarizeTip: Tip {
     }
 }
 
-/// Tabs moved by dragging in the strip or the sidebar: dropping one on another makes a split.
+/// After tabs were moved by dragging.
 struct SplitDragTip: Tip {
-    /// A tab dragged to a new place in the strip or the sidebar, where a split can show.
     static let tabDragged = Tips.Event(id: "tabDraggedWhereSplitCanShow")
 
     var title: Text { Text("Drop a Tab on Another") }
@@ -118,7 +109,6 @@ struct SplitDragTip: Tip {
 
     var options: [any TipOption] { [MaxDisplayCount(1)] }
 
-    /// Two tabs became a split by a drag.
     static func splitByDrag() {
         let tip = SplitDragTip()
         guard TabsMenuTip.isEnabled, tip.status != .invalidated(.actionPerformed) else { return }
@@ -127,14 +117,12 @@ struct SplitDragTip: Tip {
     }
 }
 
-/// Shows `SplitDragTip` over the strip or the sidebar right after a tab drag lands there.
 @MainActor final class SplitTipPresenter {
     private weak var popover: UIViewController?
 
-    /// A tab drag landed in `list` (the strip's or the sidebar's view): one more step, and the
-    /// tip if this was the one that made it due.
+    /// One more step, and the tip if this drag made it due.
     func tabDragged(in list: UIView?, browser: BrowserViewController) {
-        // Only where a drop could make a split now: the shown tab has another to join.
+        // Only where a drop could make a split now.
         guard TabsMenuTip.isEnabled, browser.canSplit, let tab = browser.currentTab?.id,
               !browser.combineCandidates(for: tab).isEmpty else { return }
         FeatureTips.configureOnce()
@@ -147,7 +135,7 @@ struct SplitDragTip: Tip {
         popover = controller
         Signposts.signposter.emitEvent(Signposts.tipShow, "splitDrag")
         browser.present(controller, animated: true)
-        // Closed by hand or retired by a split: the popover goes (TipKit leaves that to the app).
+        // TipKit leaves closing the popover to the app.
         watch?.cancel()
         watch = Task { [weak self] in
             for await shows in tip.shouldDisplayUpdates where !shows {

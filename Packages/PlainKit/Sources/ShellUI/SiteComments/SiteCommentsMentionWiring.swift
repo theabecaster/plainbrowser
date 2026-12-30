@@ -4,38 +4,24 @@ import Foundation
 import Messages
 import Observation
 
-/// What a live Site Comments sheet learns from Messages and from the tab it was opened over:
-///
-/// - the friends the field may name, this account, the daily counts and the comments whose Delete Messages is still
-///   repeating, read from `MessagesService` when the sheet asks;
-/// - the page capsule's address: the tab's (the article's with Reader open), set again each time the tab commits a
-///   new one. `SiteCommentsModel.pageChanged` cleans and checks it;
-/// - a change to the friends, the blocks or a DM: the field's people follow and the counts are read again;
-/// - a pending Delete confirmed or refused in the end: the sheet re-reads its loaded window, and a refusal shows
-///   "Couldn't delete.". Each sheet reads these through its own readers, so every open sheet learns each outcome.
-///
-/// One per open sheet; `stop()` when it closes. Nothing is read or sent until something changes.
-/// something changes.
+/// What a live Site Comments sheet learns from Messages and from the tab it was opened over: the people the field may name, the daily
+/// counts, the page's address and the outcome of pending Deletes. One per open sheet, with its own readers, so every open sheet learns each
+/// outcome. Nothing is read or sent until something changes.
 @MainActor final class SiteCommentsMentionWiring {
-    /// The tab's address and whether it is private, read inside observation, which then follows the tab's `url`.
+    /// Read inside observation, which then follows the tab's `url`.
     typealias PageSource = @MainActor () -> (url: URL?, isPrivate: Bool)
 
     private weak var model: SiteCommentsModel?
     private weak var messages: MessagesService?
     private let page: PageSource
     private var isActive = true
-    /// What the field's people were last worked out from.
     private var people: People?
-    /// This sheet's place in Messages' refusals; nil once it stopped.
+    /// This sheet's places in Messages' streams of outcomes; nil once it stopped.
     private var refusalReader: UUID?
-    /// This sheet's place in Messages' confirmed Deletes; nil once it stopped.
     private var confirmReader: UUID?
-    /// This sheet's place in Messages' cancelled pending Deletes; nil once it stopped.
     private var cancelReader: UUID?
-    /// This sheet's place in Messages' completed Remove My Name events; nil once it stopped.
     private var nameRemovalReader: UUID?
 
-    /// When one of these changes, the field's people and the daily counts follow.
     private struct People: Equatable {
         var friends: [Friend]
         var blocked: Set<String>
@@ -91,7 +77,6 @@ import Observation
         endNameRemovals()
     }
 
-    /// The sheet closed: nothing more reaches its model.
     func stop() {
         isActive = false
         endRefusals()
@@ -150,8 +135,7 @@ import Observation
         let now = withObservationTracking { messages.commentsDeleting } onChange: { [weak self] in
             Task { @MainActor in self?.followDeleting() }
         }
-        // Only hides rows while a Delete is pending; outcomes arrive on the confirmation and refusal streams, never
-        // inferred when this set empties.
+        // Only hides rows; outcomes arrive on the confirmation and refusal streams, never inferred when this set empties.
         model.deletingChanged(now)
     }
 
@@ -161,8 +145,7 @@ import Observation
         _ = withObservationTracking { messages.commentDeleteRefusalCount } onChange: { [weak self] in
             Task { @MainActor in self?.followRefusals() }
         }
-        // A sheet that never hid the comment still records the refusal for in-flight reads. Reading takes nothing from
-        // another sheet.
+        // A sheet that never hid the comment records the refusal too, for reads under way.
         for id in messages.readCommentDeleteRefusals(reader) { model.deleteRefused(id) }
     }
 
@@ -172,8 +155,7 @@ import Observation
         _ = withObservationTracking { messages.commentDeleteConfirmCount } onChange: { [weak self] in
             Task { @MainActor in self?.followConfirmations() }
         }
-        // Each open sheet drops the comment provisionally and re-reads its loaded window, even if it missed the
-        // pending-delete set.
+        // Even if this sheet missed the pending Delete.
         for id in messages.readCommentDeleteConfirmations(reader) { model.deleteConfirmed(id) }
     }
 
@@ -183,7 +165,7 @@ import Observation
         _ = withObservationTracking { messages.commentDeleteCancelCount } onChange: { [weak self] in
             Task { @MainActor in self?.followCancellations() }
         }
-        // Clear History discarded pending Deletes: release local hiding and re-read.
+        // Clear History discarded pending Deletes.
         let cancelled = messages.readCommentDeleteCancellations(reader)
         if !cancelled.isEmpty { model.deletesCancelled(cancelled) }
     }
@@ -194,7 +176,6 @@ import Observation
         _ = withObservationTracking { messages.commentNameRemovalCount } onChange: { [weak self] in
             Task { @MainActor in self?.followNameRemovals() }
         }
-        // A Remove My Name from Passport or Messages updates open comment sheets right away.
         for removed in messages.readCommentNameRemovals(reader) {
             model.nameRemoved(from: removed.commentID, account: removed.accountID)
         }

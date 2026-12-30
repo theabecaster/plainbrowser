@@ -2570,7 +2570,7 @@ final class AddressPill: UIView {
 
     // MARK: The search sheet's morph
 
-    /// shown through the morph and gone as it landed, the host jumping into its room).
+    /// The resting pill's width while the search sheet's morph scales the pill to it: the glyphs that yield to the host decide by it.
     private var morphRestWidth: CGFloat?
     /// The resting width during the morph.
     private var yieldWidth: CGFloat { morphRestWidth ?? bounds.width }

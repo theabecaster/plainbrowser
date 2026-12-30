@@ -4,8 +4,7 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// The Messages proofs' list: the run's note, then the proofs. A Debug harness. Results go to the isolated
-/// run's folder.
+/// The Messages proofs' list: a Debug harness. Results go to the isolated run's folder.
 final class ProofHubViewController: UITableViewController {
     private weak var browser: BrowserViewController?
     private let proofs: ProofsController
@@ -60,7 +59,7 @@ final class ProofHubViewController: UITableViewController {
         }
     }
 
-    /// Opens a proof by its id (the launch argument's value), or stays on the list.
+    /// By the launch argument's value.
     func open(_ proof: String) {
         guard let row = rows.firstIndex(where: { $0.id == proof }) else { return }
         select(row)

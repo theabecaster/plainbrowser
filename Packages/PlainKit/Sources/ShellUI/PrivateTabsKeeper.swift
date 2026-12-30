@@ -6,42 +6,38 @@ import Storage
 import UIKit
 import WebEngine
 
-/// Keeps the private tabs for the next launch (docs/decisions.md, "Private tabs come back, locked"): each
-/// private tab with a page, its title and its back/forward history, in `PrivateTabsStore`'s file (complete
+/// Keeps the private tabs for the next launch (docs/decisions.md, "Private tabs come back, locked"), in `PrivateTabsStore`'s file (complete
 /// file protection). Nothing of the sites' data is kept, so pages come back signed out, and no thumbnail.
 ///
-/// The file is read once, after the regular session is in, and is never written before it was read, so a
-/// launch while the device is locked (the file unreadable) never writes over it: it is read again once
-/// protected data is available.
+/// The file is never written before it was read, so a launch while the device is locked never writes over it: it is read again once protected
+/// data is available.
 final class PrivateTabsKeeper {
     private enum ReadState { case unread, reading, read, waitingForUnlock }
 
     private let database: DatabaseProvider
     private var readState = ReadState.unread
-    /// Something changed before the file was read: write once it is.
     private var changedBeforeRead = false
-    /// The save `scheduleSave` holds back a moment (AppTabsLoadTests wait on it).
+    /// `scheduleSave`'s (AppTabsLoadTests wait on it).
     private(set) var pendingSave: Task<Void, Never>?
-    /// The last write handed to the store: each waits for the one before, so an older snapshot never lands after
-    /// a newer one.
+    /// Each write waits for the one before, so an older snapshot never lands after a newer one.
     private(set) var lastWrite: Task<Void, Never>?
-    /// Saved state of restored tabs that have no engine tab yet: taken when one is made.
+    /// Of restored tabs that have no engine tab yet.
     private var restorations: [TabID: TabRestorationState] = [:]
     private var unlockObserver: (any NSObjectProtocol)?
 
-    /// The windows' private tabs with a page, in order, with their history now. Set by `AppTabs`.
+    /// The windows' private tabs with a page, in order. Set by `AppTabs`.
     var snapshot: (_ savedState: (TabID) -> Data?) -> [SavedPrivateWindow] = { _ in [] }
-    /// Puts saved windows' tabs in the store. Set by `AppTabs`.
+    /// Set by `AppTabs`.
     var restore: ([SavedPrivateWindow]) -> Void = { _ in }
 
     init(database: @escaping DatabaseProvider) {
         self.database = database
     }
 
-    /// The read `load` started, for a caller that waits for it (tests).
+    /// For tests.
     private(set) var reading: Task<Void, Never>?
 
-    /// Reads the saved private tabs once (later calls do nothing) and gives them to `restore`.
+    /// Once; later calls do nothing.
     func load() {
         guard readState == .unread else { return }
         readState = .reading
@@ -67,7 +63,7 @@ final class PrivateTabsKeeper {
                     MainActor.assumeIsolated { self?.readAgainAfterUnlock() }
                 }
             }
-            // The device may have unlocked between the read and the observer: read again now.
+            // The device may have unlocked between the read and the observer.
             if UIApplication.shared.isProtectedDataAvailable { readAgainAfterUnlock() }
         case .windows(let windows):
             readState = .read
@@ -95,17 +91,16 @@ final class PrivateTabsKeeper {
         load()
     }
 
-    /// A restored tab no window has made its engine tab for yet (`takeRestoration` not called).
+    /// No window has made the tab's engine tab yet.
     func holdsRestoration(for id: TabID) -> Bool {
         restorations[id] != nil
     }
 
-    /// The saved state of a restored tab, once: its engine tab is being made now.
     func takeRestoration(for id: TabID) -> TabRestorationState? {
         restorations.removeValue(forKey: id)
     }
 
-    /// A private tab changed: written a moment later, so a burst of changes writes once.
+    /// A moment later, so a burst of changes writes once.
     func scheduleSave() {
         guard readState == .read else {
             changedBeforeRead = true
@@ -119,14 +114,12 @@ final class PrivateTabsKeeper {
         }
     }
 
-    /// The saves waiting for the read `load` started (`saveNow`), resumed when it ends.
+    /// Saves waiting for the first read (`saveNow`).
     private var readWaiters: [WaitOnce] = []
-    /// A save is waiting for the file's first read (`saveNow`; AppTabsLoadTests).
     var isSaveWaitingForRead: Bool { !readWaiters.isEmpty }
-    /// Called each time `isSaveWaitingForRead` may have changed (AppTabsLoadTests).
     var onReadWaitersChange: () -> Void = {}
 
-    /// A read is going (`load`); a newer one started by an unlock counts as the same.
+    /// A newer read started by an unlock counts as the same.
     private var isReadInFlight = false
     private var readGeneration = 0
 
@@ -138,12 +131,10 @@ final class PrivateTabsKeeper {
         onReadWaitersChange()
     }
 
-    /// Writes now (the app is going to the background, or the delay passed). While the file's first read is still
-    /// going, waits for it, then writes, so a private tab opened meanwhile is in the file before the app is
-    /// suspended. A caller whose task is cancelled (its background time ran out) stops waiting; after a read the
-    /// read schedules the write itself.
+    /// Writes now. While the file's first read is still going, waits for it, so a private tab opened meanwhile is in the file before the app is
+    /// suspended. A caller whose task is cancelled stops waiting; the read then schedules the write itself.
     func saveNow() async {
-        // A read that found the file locked starts another once protected data is available: that one too.
+        // A read that found the file locked starts another: that one too.
         while readState == .reading, isReadInFlight, !Task.isCancelled {
             let waiter = WaitOnce()
             readWaiters.append(waiter)
@@ -161,15 +152,13 @@ final class PrivateTabsKeeper {
         pendingSave = nil
         // Restored tabs never shown keep the history they came back with.
         let windows = snapshot { [restorations] id in restorations[id]?.interactionState }
-        // Tabs gone from the store need no saved state any more.
         let open = Set(windows.flatMap { $0.tabs.map(\.id) })
         restorations = restorations.filter { open.contains($0.key) }
         let previous = lastWrite
         let write = Task { [database] in
             await previous?.value
             guard let store = await database()?.privateTabs else { return }
-            // A write that fails (the device locked meanwhile) is tried again with the next change or the next
-            // time the app leaves.
+            // A write that fails (the device locked meanwhile) is tried again with the next change or the next time the app leaves.
             await store.write(windows)
         }
         lastWrite = write

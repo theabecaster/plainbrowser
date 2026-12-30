@@ -972,8 +972,8 @@ extension BrowserViewController {
         if messagesShowsInPane {
             var carried: UUID?
             var surfaceLeft = false
-            // (below). That area must be in sight: the pane comes back at its rest width, not the
-            // whole width. Set before the pane is laid out, so nothing waits on the resize.
+            // A post at rest over the chat goes with Messages into the page area beside the pane, which must be in sight: the pane comes
+            // back at its rest width. Set before the pane is laid out, so nothing waits on the resize.
             if isMessagesOpen, postViewerCanMoveBesidePane { sidePaneUI.reconcileForLayout(takesOver: false) }
             // Drawn for the narrow window, or left there by a zoom.
             if let surface = state.surface, state.surfaceTarget || !surface.view.isHidden {
@@ -983,8 +983,8 @@ extension BrowserViewController {
                 carried = conversation
                 acted = true
             }
-            // is still out of sight, so the chat it held before the fold never counts as on
-            // screen, nor is marked read, on its way out.
+            // While the pane's Messages is still out of sight, so the chat it held before the fold never counts as on screen, nor is
+            // marked read, on its way out.
             if isMessagesOpen, surfaceLeft { Self.messagesLand(sidePaneUI.controller?.messages, on: carried) }
             // No pane on screen yet (never made in this window, or hidden).
             if isMessagesOpen, sidePaneUI.controller?.view.isHidden != false {

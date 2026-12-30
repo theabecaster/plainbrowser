@@ -6,30 +6,23 @@ import TabGalleryUI
 import UIKit
 import WebEngine
 
-/// The edge swipe back on a link-opened tab's first page: it closes the tab and returns to its opener, as the Back button
-/// does there (docs/state-rules.md §8, notes). WebKit's own swipe back runs whenever the page has history; this one only
-/// when it has none and the tab has an opener, so the two never compete.
+/// The edge swipe back on a link-opened tab's first page: it closes the tab and returns to its opener, as Back does there (docs/state-rules.md
+/// §8, notes). It runs only when the page has no history and the tab has an opener, so it never competes with WebKit's own. In Reader it closes
+/// the reader, whose web view has no swipe of its own.
 ///
-/// In Reader it is Back's first step too: the reader slides off with the finger and a release past the pop's line closes
-/// it (`readerPanned`). The reader's web view has no swipe of its own.
-///
-/// As the swipe begins the opener goes under the page, live (`beginOpenerUnderlay`), so a commit hands it the pane with
-/// nothing more to move. A summary's source has no tab under it: its page slides over paper and the summary comes back
-/// after.
-/// page slides over paper and the summary comes back after.
+/// As the swipe begins the opener goes under the page, live (`beginOpenerUnderlay`), so a commit has nothing more to move. A summary's source
+/// has no tab under it: its page slides over paper.
 final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     weak var browser: BrowserViewController?
     private let pan = UIScreenEdgePanGestureRecognizer()
-    /// The swipe in progress: the tab it would close and what is under its page.
     private var closing: Tab?
     private var underlay: OpenerUnderlay?
-    /// The page container the swipe moves, kept from its start: the focus may move to another
-    /// pane while it settles, and this one must still come back to rest.
+    /// Kept from the swipe's start: the focus may move to another pane while it settles, and this one must still come back to rest.
     private weak var movedPage: UIView?
-    /// A post tab's zoom back into its card, driven by this swipe (`Messages/`, and the proofs').
+    /// A post tab's zoom back into its card, driven by this swipe.
     private var proofBack: TabGalleryTransition?
 
-    /// Reader's own: a pan from the leading edge's zone (`FixedChoices.readerSwipeEdgeZone`), which answers a slow swipe too.
+    /// From the leading edge's zone (`FixedChoices.readerSwipeEdgeZone`); it answers a slow swipe too.
     private let readerPan = UIPanGestureRecognizer()
 
     func install(on view: UIView, browser: BrowserViewController) {
@@ -39,7 +32,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         readerPan.maximumNumberOfTouches = 1
         readerPan.addTarget(self, action: #selector(panned(_:)))
         view.addGestureRecognizer(readerPan)
-        // The leading edge, as the system's swipe back; the side pane takes the other (`sidePaneEdge`).
+        // The side pane takes the other edge (`sidePaneEdge`).
         pan.edges = Self.leadingEdge(of: view)
         view.registerForTraitChanges([UITraitLayoutDirection.self]) { [weak self] (view: UIView, _) in
             self?.pan.edges = Self.leadingEdge(of: view)
@@ -54,32 +47,29 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         guard let browser, let tab = browser.currentTab, !browser.isEditingAddress, !browser.isShowingGallery,
               browser.presentedViewController == nil, closing == nil, reader == nil,
               !browser.isMessagesSurfaceOpen, !browser.isShowingPostViewer else { return false }
-        // The post viewer over the page area leaves the edge to its own page's Back. Messages over the page owns the edge.
-        // Reader goes first, as Back does, with its own pan.
+        // The post viewer leaves the edge to its own page's Back. Messages over the page owns the edge. Reader goes first, as Back does.
         if browser.isShowingReader {
-            // The zone is checked as the touch comes down (`shouldReceive`); here the direction.
+            // `shouldReceive` checked the zone.
             guard gestureRecognizer === readerPan, let view = readerPan.view else { return false }
             let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
             let velocity = readerPan.velocity(in: view)
             return direction * velocity.x > abs(velocity.y)
         }
         guard gestureRecognizer === pan else { return false }
-        // A source opened from a summary goes back to the summary, as its Back button does.
+        // A source opened from a summary goes back to it.
         var returns = browser.returnsToOpener(tab) || browser.summaryUI.returnTab === tab
         returns = returns || browser.postReturnsToConversation(tab)
         return returns && !tab.canGoBack && !browser.isShowingReader
     }
 
-    /// Reader's pan takes only touches that start in the edge's zone, and the reader page's own gestures wait for it there
-    /// (its scrolling, and the text loupe a slow drag starts): it fails at once unless the finger goes sideways.
+    /// The reader page's own gestures (its scrolling, and the text loupe a slow drag starts) wait for Reader's pan in the edge's zone.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === readerPan else { return true }
         guard let browser, browser.isShowingReader, let view = readerPan.view else { return false }
         let x = touch.location(in: view).x
         let fromEdge = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? view.bounds.width - x : x
         guard fromEdge <= CGFloat(FixedChoices.readerSwipeEdgeZone) else { return false }
-        // A finger held still at the edge is a press, not a swipe: the pan steps aside before a long press is due (0.5 s),
-        // so the page's text selection and link menus still come.
+        // The pan steps aside before a long press is due (0.5 s), so the page's text selection and link menus still come.
         readerTouch += 1
         let token = readerTouch
         DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.readerSwipeHoldLimit) { [weak self] in
@@ -90,7 +80,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         return true
     }
 
-    /// Counts the touches Reader's pan took, so a late step-aside never cancels a newer one.
+    /// So a late step-aside never cancels a newer touch.
     private var readerTouch = 0
 
     func gestureRecognizer(
@@ -112,7 +102,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         if pan.state == .began { movedPage = browser.webContainer }
         guard let page = movedPage else { return }
         let width = max(page.bounds.width, 1)
-        // Travel toward the trailing edge, where the page leaves; on screen it moves by `direction`.
+        // Travel toward the trailing edge, where the page leaves.
         let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
         let travel = max(0, direction * pan.translation(in: view).x)
         switch pan.state {
@@ -129,7 +119,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             let underlay = self.underlay
             let tab = closing
             guard commits, let tab, tab === browser.currentTab else {
-                // Cancelled, or its tab gone from the screen: back from rest, not on along the finger.
+                // Cancelled, or its tab gone from the screen: back from rest.
                 let speed = pan.state == .ended && !commits ? -velocity : 0
                 let back = Motion.releaseVelocity(speed: speed, distance: travel, spring: Motion.tabSwitchSpring)
                 Motion.animate(Motion.even(Motion.tabSwitchSpring, velocity: back), changes: {
@@ -143,7 +133,6 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
                 return
             }
             if underlay == nil { Signposts.signposter.emitEvent(Signposts.navBack, "closes child tab") }
-            // The leaving page clears the edge with its shadow, as Back's pop does.
             let spring = underlay == nil ? Motion.tabSwitchSpring : Motion.backToOpenerSpring
             let pace = Motion.releaseVelocity(speed: velocity, distance: width + 24 - travel, spring: spring)
             Motion.animate(Motion.even(spring, velocity: pace), changes: {
@@ -152,14 +141,13 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             }, completion: Motion.ensured(spring) { [weak self, weak browser, weak tab] in
                 defer { self?.end() }
                 guard let browser else { return }
-                // Otherwise (a page that navigated meanwhile) the page just comes back.
+                // A page that navigated meanwhile just comes back.
                 guard let tab, tab === browser.currentTab, browser.webContainer === page, !tab.canGoBack,
                       !browser.isShowingReader else {
                     page.transform = .identity
                     if let underlay { browser.cancelOpenerUnderlay(underlay) }
                     return
                 }
-                // Back's own path: it closes the tab, then shows the opener or the summary.
                 browser.finishOpenerSwipe(closing: tab, underlay: underlay)
             })
         default:
@@ -173,9 +161,8 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         movedPage = nil
     }
 
-    /// A post tab opened from a card (`Messages/`; the proofs' too): the swipe drives the switcher's zoom back into the card
-    /// instead of the pop. The release commits by the pop's own rule (`FixedChoices.openerSwipeCommit`, the flick speed); a
-    /// page that changed meanwhile goes back to its place instead.
+    /// A post tab opened from a card: the swipe drives the switcher's zoom back into the card, by the pop's commit rule. A page that changed
+    /// meanwhile goes back to its place.
     /// - Returns: whether the swipe was a post tab's.
     private func proofPanned(_ pan: UIPanGestureRecognizer, browser: BrowserViewController, view: UIView) -> Bool {
         if pan.state == .began {
@@ -186,7 +173,6 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             isProofSwipe = true
             closing = tab
             proofBack = browser.postBeginBack(tab)
-            // The zoom could not start (another one runs): Back's own path.
             if proofBack == nil { browser.postBackToConversation(tab, cause: .user) }
             return true
         }
@@ -218,18 +204,14 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         return true
     }
 
-    /// The swipe under way is a post tab's.
     private var isProofSwipe = false
 
     // MARK: Reader
 
-    /// The reader web view the swipe under way moves, and the pop's shadow under it.
     private weak var reader: UIView?
     private var readerShade: UIView?
 
-    /// Reader over the page: the reader follows the finger toward the trailing edge, and a release past the pop's line (or a
-    /// flick) slides it off and closes it as Back does; a short one springs back. A reader that closed or changed meanwhile
-    /// is left alone.
+    /// Reader over the page, by the pop's commit rule. A reader that closed or changed meanwhile is left alone.
     /// - Returns: whether the swipe was Reader's.
     private func readerPanned(_ pan: UIPanGestureRecognizer, browser: BrowserViewController, view: UIView) -> Bool {
         if pan.state == .began {
@@ -281,7 +263,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             Motion.animate(Motion.even(Motion.backToOpenerSpring, velocity: pace), changes: { move(width + 24) }, completion: Motion.ensured(Motion.backToOpenerSpring) { [weak self, weak browser, weak webView] in
                 defer { self?.endReader() }
                 guard let browser, let webView else { return }
-                // Still the same reader: Back's own close, with nothing more to move.
+                // Nothing more to move.
                 if browser.engineUI.reader.webView === webView { browser.closeReader(animated: false) }
                 webView.transform = .identity
             })

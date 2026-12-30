@@ -9,11 +9,8 @@ import Storage
 import UIKit
 import WebEngine
 
-/// The engine side of one browser window, wired once: the web view pool, reader mode and the window's view of the tab
-/// list. The app makes one per scene and hands it to `BrowserViewController`. What all windows share lives in the
-/// app's `AppStores`.
-///
-/// Nothing here touches the disk or WebKit's processes at init. `start()` runs after the first frame.
+/// The engine side of one browser window: the web view pool, reader mode and the window's view of the tab list. What all windows share lives in
+/// `AppStores`. Nothing here touches the disk or WebKit's processes at init; `start()` runs after the first frame.
 public final class BrowserSession {
     public let pool: WebViewPool
     let tabs: EngineTabs
@@ -21,32 +18,26 @@ public final class BrowserSession {
     var blocker: ContentBlocker { stores.blocker }
     let reader = ReaderExtractor()
     let cookieBanners: CookieBanners
-    /// Translate Page's engine (Apple's Translation framework; a stand-in in UI tests).
+    /// A stand-in in UI tests.
     let translator: any PageTranslator
-    /// Browse for Me and Summarize Page: Apple's on-device model and the hidden pages.
     let summaries: SummaryService
-    /// Short forms of titles the tab lists cut (docs/decisions.md, "Short tab titles").
+    /// docs/decisions.md, "Short tab titles".
     let shortTitles: ShortTitles
     private let readerScripts: ReaderPageScripts
-    /// Each profile's history database: the app's, so two windows never open the same files twice.
+    /// The app's, so two windows never open the same files twice.
     public var profileData: ProfileDatabases { stores.profileData }
     private var started = false
     private var siteSettingsObserver: (any NSObjectProtocol)?
-    /// The last private tab closed: the shell drops what it kept for the private session.
+    /// The last private tab closed.
     var privateSessionDidEnd: (() -> Void)?
 
     /// - Parameters:
-    ///   - database: the app's database once it has opened off the main thread.
-    ///   - stores: what every window shares: the tabs, the per-site choices, content blocking.
-    ///   - tabStates: where each tab's history, scroll and sessionStorage are saved for relaunch;
-    ///     nil keeps them in memory only.
-    ///   - windowID: the window this scene showed last time (`UISceneSession.userInfo`), so each
-    ///     scene comes back to its own tabs and panes; nil for a new scene.
-    ///   - isNewWindow: the scene was asked for as a new window: it gets an empty window of its own.
-    ///   - thumbnailDirectory: where tab thumbnails live; nil for Caches/Thumbnails. A test store
-    ///     passes its own, since launch prunes thumbnails no tab in the database names.
-    ///   - profileData: where profiles other than Personal keep their history; nil keeps it in
-    ///     memory.
+    ///   - tabStates: nil keeps each tab's history, scroll and sessionStorage in memory only.
+    ///   - windowID: from `UISceneSession.userInfo`, so each scene comes back to its own tabs; nil for a new scene.
+    ///   - isNewWindow: the scene was asked for as a new window: it starts empty.
+    ///   - thumbnailDirectory: nil for Caches/Thumbnails. A test store passes its own, since launch prunes thumbnails no tab in the database
+    ///     names.
+    ///   - profileData: nil keeps the other profiles' history in memory.
     public init(
         database: @escaping DatabaseProvider, stores: AppStores, tabStates: TabStateStore?, windowID: UUID? = nil,
         isNewWindow: Bool = false, thumbnailDirectory: URL? = nil
@@ -55,7 +46,7 @@ public final class BrowserSession {
         readerScripts = ReaderPageScripts(extractor: reader)
         let cookieBanners = CookieBanners(store: stores.cookieBannerSites)
         self.cookieBanners = cookieBanners
-        // A launch read that failed and went again later: private tabs read the list it brought.
+        // A launch read that failed may work later: private tabs read the list it brought.
         stores.cookieBannerSites.whenLoaded { [weak cookieBanners] in cookieBanners?.storedSitesDidLoad() }
         #if DEBUG
         translator = ProcessInfo.processInfo.arguments.contains("-PlainTestTranslator")
@@ -86,43 +77,38 @@ public final class BrowserSession {
             pool: pool, app: stores.tabs, database: database, tabStates: tabStates, windowID: windowID,
             isNewWindow: isNewWindow
         )
-        // Dark Pages' policy is the app's: a change made in any window reaches this window's pages too.
+        // The choices below are the app's: a change in any window reaches this window's pages too.
         stores.darkPages.observe { [weak pool] in
             guard let pool else { return }
             Task { await pool.darkPagesChoicesDidChange() }
         }
-        // So are hidden items.
         stores.hiddenItems.observe { [weak pool] in pool?.hiddenItemsChoicesDidChange() }
-        // The page's cookie banner choice: the cookie lists follow it.
+        // The cookie lists follow the page's cookie banner choice.
         contentRules.cookieBannersOff = { [cookieBanners] url, isPrivate in
             cookieBanners.isOff(for: url, isPrivate: isPrivate)
         }
         tabs.privateSessionDidEnd = { [cookieBanners, weak self] in
             cookieBanners.endPrivateSession()
-            // The blocker's private choices go with the app's last private tab.
             if let self, !self.tabs.store.tabs.values.contains(where: \.isPrivate) {
                 self.stores.blocker.endPrivateSession()
-                // Private downloads are listed only while the private session lasts.
                 self.stores.downloads.endPrivateSession()
             }
             self?.shortTitles.removePrivate()
             self?.privateSessionDidEnd?()
         }
-        // Clear History and Data: blocking is back on every site, and cookie banners' private choices go too (the
-        // app's store empties the regular ones itself).
+        // Clear History and Data. The app's store empties the regular cookie banner choices itself.
         siteSettingsObserver = onSiteSettingsCleared { [cookieBanners, weak self] in
             self?.stores.blocker.removeAllSiteChoices()
             cookieBanners.endPrivateSession()
             self?.pool.siteSettingsWereCleared()
-            // The Downloads list is history too: its rows go, the files stay in Files.
+            // The files stay in Files.
             self?.stores.downloads.forgetEnded()
-            // Short titles are made from pages' titles: they go with history.
+            // Made from pages' titles.
             self?.shortTitles.removeAll()
         }
     }
 
-    /// Apple's model for short titles. UI tests and captures use the rules only, so a screenshot never depends on the
-    /// Mac's model.
+    /// UI tests and captures use the rules only, so a screenshot never depends on the Mac's model.
     private static func shortTitleWriter() -> (any ShortTitleWriter)? {
         #if DEBUG
         if TestIsolation.mode != .off || ProcessInfo.processInfo.arguments.contains("-PlainTestSummaries") { return nil }
@@ -134,13 +120,11 @@ public final class BrowserSession {
         if let siteSettingsObserver { NotificationCenter.default.removeObserver(siteSettingsObserver) }
     }
 
-    /// The window this scene shows. Keep it with the scene (`UISceneSession.userInfo`) so the next
-    /// launch gives the scene the same tabs; it is final once the saved tabs are in.
+    /// Keep it with the scene (`UISceneSession.userInfo`); it is final once the saved tabs are in.
     public var windowID: UUID { tabs.windowID }
 
-    /// After the first frame: warms the first web view at once, then loads the per-site choices, the reader check, the
-    /// rule lists and the saved tabs off the main thread. Returns the last session's selected tab when there is one and
-    /// the user has not opened a page meanwhile; every other saved tab has no web view until it is opened.
+    /// After the first frame: warms the first web view, then loads everything else off the main thread. Returns the last session's selected tab
+    /// when there is one and the user has not opened a page meanwhile; other saved tabs get a web view when opened.
     func start() async -> Tab? {
         guard !started else { return nil }
         started = true
@@ -149,21 +133,18 @@ public final class BrowserSession {
         async let darkSites = stores.loadSiteChoices()
         async let scripts: Void = prepareReaderCheck()
         async let cookieEngine: Void = cookieBanners.prepare()
-        // A first launch compiles the lists in the background for several seconds, and pages load without them.
+        // A first launch compiles for several seconds, and pages load without the lists.
         stores.prepareBlocker()
-        // The kept Downloads list, read once for the app, beside the session's restore.
         async let downloads: Void = stores.downloads.load()
         let restored = await tabs.restoreSession()
         let anyDarkSites = await darkSites
         _ = await (scripts, cookieEngine, downloads)
         cookieBanners.storedSitesDidLoad()
-        // The stored policy differed from the launch copy: the observers already told every pool.
+        // Every pool was already told of a change from the launch copy.
         _ = anyDarkSites
-        // Files of tabs gone for good, and the data of a profile whose deletion the app could not finish, at
-        // background priority once launch has settled; once per app.
+        // Files of tabs gone for good, and the data of profiles whose deletion the app could not finish. Once per app.
         if stores.claimFilePruning() {
-            // Only after a launch whose read worked: a read that works later (`retrySessionRead`)
-            // finishes its own deletions.
+            // A read that works later (`retrySessionRead`) finishes its own deletions.
             let areProfilesKnown = tabs.areProfilesKnown
             Task(priority: .background) { [tabs, profileData] in
                 await tabs.pruneFiles()
@@ -171,8 +152,7 @@ public final class BrowserSession {
                 await Self.removeDeletedProfilesData(tabs: tabs, profileData: profileData)
             }
         }
-        // A restored page loads only with its rules attached: lookups of compiled lists are quick, and an update
-        // keeps the previous lists attached while it compiles.
+        // A restored page loads only with its rules attached. An update keeps the previous lists attached while it compiles.
         if restored != nil {
             let wait = Signposts.signposter.beginInterval(Signposts.contentBlockingFirstRules)
             await stores.blocker.firstRulesAttached()
@@ -181,22 +161,19 @@ public final class BrowserSession {
         return restored
     }
 
-    /// The reader check, for the pages to come and for those that loaded while it was being read (a link opened at
-    /// launch), which would never report.
+    /// Also asks the pages that loaded while it was being read: they would never report.
     private func prepareReaderCheck() async {
         await readerScripts.prepare()
         for page in pool.liveWebViews { reader.checkLoadedPage(in: page) }
     }
 
-    /// The scene disconnected: its window stays in the app's tabs for when it comes back.
+    /// Its window stays in the app's tabs for when it comes back.
     public func sceneDidDisconnect() {
         tabs.releaseWindow()
     }
 
-    /// Writes the tab list now, with archived tabs past their 30 days cleared, and the private tabs kept for the next
-    /// launch. The pool saves each regular tab's page state on its own. Runs in a background task of its own: the write
-    /// may wait for the saved session's first read (`AppTabs.flush`), longer than the pool's task lasts. When the
-    /// system's time runs out first, the wait stops and the write goes once the read is in.
+    /// Writes the tab list and the private tabs now, in a background task of its own: the write may wait for the saved session's first read
+    /// (`AppTabs.flush`), longer than the pool's task lasts. When the system's time runs out first, the write goes once the read is in.
     public func saveTabs() async {
         let save = Task {
             tabs.pruneArchive()
@@ -208,16 +185,15 @@ public final class BrowserSession {
         await save.value
     }
 
-    /// Back in the foreground: a saved session whose first read failed is read again off the main thread, and the tabs
-    /// opened since launch join it (`AppTabs.retryLoad`). `loaded` runs once a read here brings it in.
+    /// Back in the foreground: a saved session whose first read failed is read again, and tabs opened since launch join it. `loaded` runs once a read
+    /// here brings it in.
     public func retrySessionRead(loaded: @escaping @MainActor () -> Void) {
         Task {
             if await tabs.app.retryLoad() { loaded() }
         }
     }
 
-    /// Deletes the data of profiles gone from the list (a deletion the app could not finish). A profile keeps its data
-    /// while the database still lists it: a relaunch brings it back whole. The live list is read when each cleanup
+    /// A profile keeps its data while the database still lists it: a relaunch brings it back whole. The live list is read when each cleanup
     /// decides, never a snapshot from before.
     static func removeDeletedProfilesData(
         tabs: EngineTabs, profileData: ProfileDatabases,
@@ -229,7 +205,7 @@ public final class BrowserSession {
         await websiteData(keeping())
     }
 
-    /// Whether blocking is on for `url`'s site (in a private tab: the private session's choice).
+    /// In a private tab: the private session's choice.
     func isBlockingEnabled(for url: URL?, isPrivate: Bool = false) -> Bool {
         stores.blocker.isBlockingEnabled(for: url, isPrivate: isPrivate)
     }

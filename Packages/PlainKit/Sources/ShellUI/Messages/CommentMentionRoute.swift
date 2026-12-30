@@ -63,7 +63,6 @@ import UIKit
 /// A sign-out or an account switch after step 1 cancels the route, as do Plain going to the background, the person starting
 /// something else in the window first and a newer tap: it then opens nothing and takes no chat path. The chat path waits
 /// under the same checks.
-/// unchanged.
 @MainActor public final class CommentMentionRoute {
     public struct Environment {
         public enum Account: Equatable, Sendable {
@@ -175,7 +174,6 @@ import UIKit
         taskRun += 1
         let run = taskRun
         // A task cancelled before its first turn still runs its body: such a route does nothing at all.
-        // other-account tap went straight to the chat path).
         let task = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             await work(self)
@@ -491,7 +489,6 @@ import UIKit
     /// `work`'s answer, or false once `limit` has passed (the work goes on, unheard). A route cancelled first starts no work, and
     /// neither does a race already over when the work's task gets its first turn.
     ///
-    /// `start` runs each of the two as a task (a test holds them back to order their turns).
     /// `start` runs each of the two as a task (a test holds them back to order their turns).
     static func within(
         _ limit: Duration, wait: @escaping @MainActor (Duration) async -> Void,

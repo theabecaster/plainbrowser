@@ -5,36 +5,31 @@ import os
 import PerfSignposts
 import UIKit
 
-/// The pull-to-refresh indicator: an arrow that turns as the page is pulled and runs through the brand's colors on the
-/// way, faster the nearer the pull is to reloading. Once the pull is far enough it fills with Lagoon; after release it
-/// spins in that one color until the page's load ends. Reduce Motion: one color, no spin.
+/// The pull-to-refresh arrow. Reduce Motion: one color, no spin.
 ///
-/// The arrow is drawn, not an SF Symbol: `arrow.clockwise`'s image box is not centered on its circle, so a symbol turned
-/// about its view's center wobbles, and the system's Rotate effect runs on a clock, not with a finger.
+/// Drawn, not an SF Symbol: `arrow.clockwise`'s image box is not centered on its circle, so it wobbles as it turns, and the system's Rotate
+/// effect runs on a clock, not with a finger.
 ///
-/// Each scroll callback only looks up a table and sets layer properties with implicit animations off: no color math, no
-/// path built, no allocation.
+/// Each scroll callback only looks up a table and sets layer properties: no color math, no path built, no allocation.
 final class PullIndicator: UIView {
     static let size: CGFloat = 36
-    /// The arrow's box, its circle's radius and stroke, and the gap the open arc leaves (radians).
     private static let arrowBox: CGFloat = 20
     private static let radius: CGFloat = 6.5
     private static let lineWidth: CGFloat = 2.25
     private static let gap: CGFloat = 0.9
-    /// How much of the arc shows at the start of a pull; it closes to its full sweep at the threshold.
+    /// The arc's share at the start of a pull; it closes to its full sweep at the threshold.
     private static let arcStart: CGFloat = 0.12
 
-    /// A private tab's pull runs through the private palette, on a disc of lifted Coal in either appearance.
     var isPrivate = false {
         didSet { if isPrivate != oldValue { setPrivateLook(isPrivate) } }
     }
     private(set) var isRefreshing = false
     private var isArmed = false
-    /// The arrow's color, under the drawn arc and head (its mask).
+    /// Seen through the drawn arc and head (its mask).
     private let arrow = UIView()
     private let arc = CAShapeLayer()
     private let head = CAShapeLayer()
-    /// The table entry last applied, so a callback that lands on the same color does nothing.
+    /// So a callback that lands on the same color does nothing.
     private var lastIndex = -1
     private var refreshInterval: OSSignpostIntervalState?
     private var refreshDeadline: DispatchWorkItem?
@@ -48,7 +43,7 @@ final class PullIndicator: UIView {
         let size = CGSize(width: Self.arrowBox, height: Self.arrowBox)
         let mask = CALayer()
         mask.frame = CGRect(origin: .zero, size: size)
-        // The window's scale replaces this one when the view lands in it.
+        // Replaced by the window's scale when the view lands in it.
         let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 3
         for part in [arc, head] {
             part.frame = mask.bounds
@@ -84,7 +79,6 @@ final class PullIndicator: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The drawn arrow is rasterized at the screen's scale.
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil, traitCollection.displayScale > 0 else { return }
@@ -93,13 +87,12 @@ final class PullIndicator: UIView {
         arrow.layer.mask?.contentsScale = scale
     }
 
-    /// Follows a pull of `distance` points; `threshold` is where it arms.
+    /// Points; `threshold` is where it arms.
     func follow(pull distance: CGFloat, threshold: CGFloat) {
         guard !isRefreshing else { return }
         let fraction = min(max(distance / threshold, 0), 1)
-        // Fully there by 40% of the pull, so the growing arrow reads from early on.
         alpha = min(1, fraction / 0.4)
-        // Halfway down the pulled gap, never above its resting spot. The disc itself never turns.
+        // Halfway down the pulled gap, never above its resting spot.
         let drop = max(0, distance / 2 - Self.size / 2)
         transform = CGAffineTransform(translationX: 0, y: drop)
         setArc(fraction)
@@ -107,7 +100,7 @@ final class PullIndicator: UIView {
         applyCycle(fraction: Double(fraction))
     }
 
-    /// The arc shows `fraction` of its sweep (from `arcStart`), its head at its end.
+    /// `fraction` of its sweep, from `arcStart`.
     private func setArc(_ fraction: CGFloat) {
         let shown = Self.arcStart + (1 - Self.arcStart) * fraction
         CATransaction.begin()
@@ -118,14 +111,13 @@ final class PullIndicator: UIView {
         CATransaction.commit()
     }
 
-    /// The open arc clockwise from just after twelve o'clock to just before it, and a filled arrowhead at its end. Both are
-    /// centered on the box, so any rotation about the center keeps them on the same circle.
+    /// Both are centered on the box, so any rotation about the center keeps them on the same circle.
     private static func paths(in box: CGRect) -> (CGPath, CGPath) {
         let center = CGPoint(x: box.midX, y: box.midY)
         let start = -CGFloat.pi / 2 + gap / 2
         let end = start + 2 * .pi - gap
         let arc = UIBezierPath(arcCenter: center, radius: radius, startAngle: start, endAngle: end, clockwise: true)
-        // The head: a triangle whose base straddles the arc's end, tip ahead along the tangent.
+        // The base straddles the arc's end, the tip ahead along the tangent.
         let tip = CGPoint(x: center.x + radius * cos(end), y: center.y + radius * sin(end))
         let tangent = CGVector(dx: -sin(end), dy: cos(end))
         let normal = CGVector(dx: cos(end), dy: sin(end))
@@ -142,7 +134,6 @@ final class PullIndicator: UIView {
         return (arc.cgPath, head.cgPath)
     }
 
-    /// The arrow's color for a pull `fraction` of the way to the threshold.
     private func applyCycle(fraction: Double) {
         guard !Motion.prefersCrossfade else {
             // One color: the cycle is motion of its own.
@@ -152,7 +143,7 @@ final class PullIndicator: UIView {
         let table = PullTint.table(isPrivate: isPrivate, dark: dark)
         let phase = ColorCycle.phase(fraction: fraction, turns: FixedChoices.pullTintTurns)
         let index = PullTint.cycle(isPrivate: isPrivate, dark: dark).index(atPhase: phase)
-        // Tables differ per palette and appearance: the key folds both in.
+        // Tables differ per palette and appearance.
         let key = index + (isPrivate ? 1000 : 0) + (dark ? 2000 : 0)
         guard key != lastIndex else { return }
         lastIndex = key
@@ -164,12 +155,12 @@ final class PullIndicator: UIView {
         arrow.backgroundColor = color
     }
 
-    /// The color a pull rests on: Lagoon (on paper, a deeper step by day) or the private one (`privatePullRest`).
+    /// On paper, Lagoon is a deeper step by day.
     private static func restColor(isPrivate: Bool) -> UIColor {
         isPrivate ? PullTint.privateRest : Palette.accentOnGlass
     }
 
-    /// Builds this palette's color table ahead of a pull, so the pull's first scroll callback only indexes it.
+    /// So the pull's first scroll callback only indexes the table.
     func prepareColors() {
         guard !Motion.prefersCrossfade else { return }
         _ = PullTint.table(isPrivate: isPrivate, dark: traitCollection.userInterfaceStyle == .dark)
@@ -179,8 +170,7 @@ final class PullIndicator: UIView {
         guard !isRefreshing, armed != isArmed else { return }
         isArmed = armed
         let fill = isPrivate ? PullTint.privateFill : Palette.accent
-        // The disc fills and the arrow turns white in the same frame, with the threshold haptic: a crossfade leaves a frame
-        // of white on white.
+        // In the same frame, with the threshold haptic: a crossfade leaves a frame of white on white.
         UIView.performWithoutAnimation {
             if armed { arrow.backgroundColor = .white }
             backgroundColor = armed ? fill : Palette.surface
@@ -189,8 +179,7 @@ final class PullIndicator: UIView {
         accessibilityValue = armed ? "armed" : nil
     }
 
-    /// Released armed: the arrow spins at its resting spot until `endRefreshing` (the load ended) or
-    /// `FixedChoices.pullSpinnerLongest` has passed.
+    /// Until `endRefreshing`, or `FixedChoices.pullSpinnerLongest`.
     func beginRefreshing() {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -243,26 +232,24 @@ final class PullIndicator: UIView {
     }
 }
 
-/// The pull's color loops: small tables of `CGColor`s, each built once on first use.
 enum PullTint {
     static let stops = Palette.pullCycle
     static let privateStops = Palette.privatePullCycle
     static let privateFill = Palette.privatePullFill
     static let privateRest = Palette.privatePullRest
 
-    /// Lightness bands so every color holds about 3:1 on the indicator's ground: white by day
-    /// (OKLab L at most 0.62), the dark surface by night (at least 0.74).
+    /// OKLab lightness that holds about 3:1 on the indicator's ground: white by day, the dark surface by night.
     private static let dayBand = 0.0...0.62
     private static let nightBand = 0.74...1.0
 
-    /// Built on first use, one palette and appearance at a time (96 samples), never all four loops at once.
+    /// Built on first use, one palette and appearance at a time.
     private static var cycles: [Int: ColorCycle] = [:]
     private static var tables: [Int: [CGColor]] = [:]
 
     static func cycle(isPrivate: Bool, dark: Bool) -> ColorCycle {
         let slot = key(isPrivate, dark)
         if let cycle = cycles[slot] { return cycle }
-        // There and back: coral never blends straight into mint, its opposite, which passes through grey.
+        // Coral never blends straight into mint, its opposite: that passes through grey.
         let stops = pingPong(isPrivate ? privateStops : PullTint.stops).map(srgb)
         let cycle = ColorCycle(stops: stops, lightness: dark ? nightBand : dayBand)
         cycles[slot] = cycle

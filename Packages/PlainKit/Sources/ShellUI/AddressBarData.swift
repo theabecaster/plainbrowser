@@ -241,7 +241,6 @@ public final class LiveAddressBarData: AddressBarData {
     /// 1. At once: local pages with the engine rows already cached. Where that has fewer rows than the previous keystroke
     ///    showed, the previous rows fill the rest for `FixedChoices.suggestionHoldWindow`.
     /// 2. The engine's answer, when it differs. If it is late, the held rows go first, then the answer follows.
-    ///    held rows go first, then the answer follows whenever it arrives.
     public func suggestions(for query: String, update: @escaping ([AddressBarSuggestion]) -> Void) async {
         await suggestions(for: query, isPrivate: isPrivate, update: update)
     }

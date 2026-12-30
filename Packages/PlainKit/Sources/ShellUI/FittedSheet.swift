@@ -3,23 +3,16 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// A bottom sheet sized to its content: one detent at the content's height (never past the screen's room;
-/// the content scrolls beyond it) and the grabber. On a phone on its side it takes at most
-/// `FixedChoices.compactHeightSheetFraction` of the room, so the page shows above it: UIKit draws a sheet
-/// full screen in compact height unless `prefersEdgeAttachedInCompactHeight` is set.
+/// A bottom sheet sized to its content, for every content-sized UIKit sheet. On a phone on its side it takes at most
+/// `FixedChoices.compactHeightSheetFraction` of the room: UIKit draws a sheet full screen in compact height unless
+/// `prefersEdgeAttachedInCompactHeight` is set.
 ///
-/// Upright, a sheet that would fill the room stops `FixedChoices.fittedSheetTopGap` short of its top, so
-/// its handle sits clear of the strip where iOS starts its own pull-down. It also stays below the system's
-/// clock and battery ring where they stand in a side column (the Duo's outer screen): iOS draws them over
-/// the sheet.
-///
-/// Every content-sized UIKit sheet goes through here. Sheets with a `.large` detent grow to the whole
-/// screen by design and keep UIKit's form.
+/// Upright, a sheet that would fill the room stops `FixedChoices.fittedSheetTopGap` short of its top, clear of the strip where iOS
+/// starts its own pull-down, and below the clock and battery where they stand in a side column (iOS draws them over the sheet).
 extension UISheetPresentationController {
     static let fittedIdentifier = Detent.Identifier("fitted")
 
-    /// Sizes the sheet to `height()` (the content's height at the sheet's width, or nil while
-    /// unknown: then the most the screen allows), asked with the most the sheet may have.
+    /// `height` gets the most the sheet may have; nil while unknown: then the most the screen allows.
     func fitContent(_ height: @escaping @MainActor (_ room: CGFloat) -> CGFloat?) {
         prefersGrabberVisible = true
         detents = [.custom(identifier: Self.fittedIdentifier) { [weak self] context in
@@ -34,8 +27,7 @@ extension UISheetPresentationController {
         prefersEdgeAttachedInCompactHeight = true
     }
 
-    /// The most a sheet's detent may be in `window` with its top below what the system draws there. UIKit does
-    /// not watch what a detent reads, so the sheet's controller asks for the detent again when this changes
+    /// UIKit does not watch what a detent reads, so the sheet's controller asks for the detent again when this changes
     /// (`PageSheetController`).
     static func roomBelowSystemItems(in window: UIWindow?) -> CGFloat? {
         guard let window else { return nil }
@@ -45,16 +37,14 @@ extension UISheetPresentationController {
         )
     }
 
-    /// The detent whose sheet starts where the lowest of the system's `regions` in the window's top
-    /// half ends; nil without one. UIKit adds the bottom safe area to a detent and floats the sheet
-    /// `FixedChoices.floatingSheetInset` above the window's edge.
+    /// The detent whose sheet starts where the lowest of the system's `regions` in the window's top half ends; nil without one. UIKit adds
+    /// the bottom safe area to a detent and floats the sheet `FixedChoices.floatingSheetInset` above the window's edge.
     nonisolated static func roomBelowSystemItems(windowHeight: CGFloat, safeBottom: CGFloat, regions: [CGRect]) -> CGFloat? {
         regions.filter { $0.midY < windowHeight / 2 }.map(\.maxY).max().map {
             windowHeight - $0 - safeBottom - FixedChoices.floatingSheetInset
         }
     }
 
-    /// The fitted detent: the content's height, up to the room less what stays clear above it.
     nonisolated static func fittedHeight(
         content: CGFloat?, room: CGFloat, compactHeight: Bool, belowSystemItems: CGFloat? = nil
     ) -> CGFloat {

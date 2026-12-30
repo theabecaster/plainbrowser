@@ -2,10 +2,9 @@
 import BrowserCore
 import UIKit
 
-/// `-PlainFramelessWatch`, isolated runs only: looks at what is drawn in every frame, from the moment a sheet,
-/// another page or another tab comes over a frameless page until half a second after the sheet has gone or the
-/// page has loaded. Notes `framelessBarSeen` once if anything of the bars was there, and `framelessWatched` when
-/// it ran. A test's own looks are too far apart to catch a flash.
+/// `-PlainFramelessWatch`, isolated runs only: looks at every frame drawn while a sheet, another page or another tab comes over a
+/// frameless page. Notes `framelessBarSeen` once if anything of the bars was there, and `framelessWatched` when it ran. A test's own looks
+/// are too far apart to catch a flash.
 @MainActor
 final class FramelessWatch: NSObject {
     private static var running: FramelessWatch?
@@ -13,7 +12,7 @@ final class FramelessWatch: NSObject {
     private var link: CADisplayLink?
     private var seen: String?
     private var frames = 0
-    /// Counts what it was begun for: an end that was on its way when another page or sheet came is not this one's.
+    /// So an end that was on its way when another page or sheet came ends nothing.
     private var occasions = 0
 
     static func begin(over browser: BrowserViewController) {
@@ -56,7 +55,6 @@ final class FramelessWatch: NSObject {
             ?? (browser.prefersStatusBarHidden ? nil : "status items") ?? (browser.navigationController?.isToolbarHidden == false ? "vertical bar" : nil)
     }
 
-    /// Something of `view` is on the screen, from the layers as they are drawn now.
     private func isDrawn(_ view: UIView, in root: UIView) -> Bool {
         guard view.window != nil, let shown = view.layer.presentation(), let screen = root.layer.presentation() else { return false }
         var layer: CALayer? = shown, opacity: Float = 1

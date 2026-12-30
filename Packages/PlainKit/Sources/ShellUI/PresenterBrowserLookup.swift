@@ -1,9 +1,8 @@
 #if canImport(UIKit)
 import UIKit
 
-/// The browser whose window hosts a presenter: a Passport link needs the ticket of the window that
-/// presented the Passport, not whichever window is in front (`AppMessages`). Generic over the
-/// browser type so the order of the checks is tested on plain view controllers.
+/// The browser whose window hosts a presenter: a Passport link needs the ticket of the window that presented the Passport, not
+/// whichever window is in front (`AppMessages`). Generic so the order of the checks is tested on plain view controllers.
 public enum PresenterBrowserLookup {
     /// In order: a browser in `presenter`'s window; one in its window's scene; `sceneBrowser` (its scene
     /// delegate's); else the first browser among `presenter`'s parents and presenters.

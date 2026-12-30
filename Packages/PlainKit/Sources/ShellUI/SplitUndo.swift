@@ -1,7 +1,6 @@
 import Foundation
 
-/// The undo of a change to a split from the list (combine, separate), with its redo: `back` and `forth`
-/// each register the other, under the same name.
+/// `back` and `forth` each register the other, under the same name.
 @MainActor
 enum SplitUndo {
     static func register<Target: AnyObject>(

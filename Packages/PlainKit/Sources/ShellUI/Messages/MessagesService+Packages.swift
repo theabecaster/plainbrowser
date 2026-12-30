@@ -3,8 +3,6 @@ import FeatureUI
 import Foundation
 import Messages
 
-// Where a saved package was mentioned, as the Packages detail reads it: the engine's local index, in the
-// interface's types.
 extension MessagesServiceModel {
     func packageMentions(key: String) async -> [PackageMentionItem] {
         await service.packageMentions(key: key).compactMap { found in

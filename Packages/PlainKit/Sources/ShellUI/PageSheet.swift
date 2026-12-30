@@ -778,7 +778,6 @@ final class PageSheetController: UIViewController {
 
 /// A window that turned narrow: UIKit then shows a popover over the whole window with no handle and nothing outside it to tap,
 /// unless its delegate names another form. Here it becomes the bottom sheet, and the popover again when the window is wide.
-/// again when the window is wide again.
 extension PageSheetController: UIPopoverPresentationControllerDelegate {
     static func fitsPopover(_ traits: UITraitCollection) -> Bool {
         traits.horizontalSizeClass == .regular && traits.verticalSizeClass == .regular

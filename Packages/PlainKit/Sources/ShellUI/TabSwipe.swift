@@ -567,7 +567,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         Haptic.selection.prepare(in: browser.view)
     }
 
-    /// side the finger went.
+    /// `offset`: negative toward the next tab.
     private func track(_ offset: CGFloat) {
         guard let swipe, let browser else { return }
         let side = offset < 0 ? 1 : (offset > 0 ? -1 : swipe.side)

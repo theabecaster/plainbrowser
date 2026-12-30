@@ -8,14 +8,11 @@ import Foundation
 /// does: the work then runs as it lifts.
 @MainActor
 struct QuietMoment {
-    /// A finger is on the window now.
     var fingerIsDown: () -> Bool
-    /// Calls its argument once no finger is on the window.
     var whenFingerLifts: (@escaping () -> Void) -> Void
     var isQuiet: () -> Bool = { MainThreadQuiet.isQuiet(afterTouch: FixedChoices.mainThreadQuietAfterTouch) }
     var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
     var longest: Duration = FixedChoices.mainThreadQuietLongestWait
-    /// How often a moment that is not quiet yet is looked at again.
     var lookAgain: Duration = .milliseconds(100)
 
     func run(_ work: @escaping () -> Void) {

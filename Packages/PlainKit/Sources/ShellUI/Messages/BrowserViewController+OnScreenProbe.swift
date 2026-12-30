@@ -4,9 +4,8 @@ import FeatureUI
 import Messages
 import UIKit
 
-/// `-PlainOnScreenProbe` with `-PlainMessagesFixtures`: a UI test posts "dev.plain.onScreen.arrive" (Darwin)
-/// and a message comes for the chat in front, with its push, judged by the app's own rule. The marker
-/// `onScreenProbe` says what each part holds (`ChatOnScreenTests`).
+/// `-PlainOnScreenProbe` with `-PlainMessagesFixtures`: a UI test posts "dev.plain.onScreen.arrive" (Darwin) and a message comes for the
+/// chat in front, with its push. The marker `onScreenProbe` says what each part holds (`ChatOnScreenTests`).
 extension BrowserViewController {
     func startOnScreenProbeIfAsked() {
         guard TestIsolation.isActive, ProcessInfo.processInfo.arguments.contains("-PlainOnScreenProbe"), OnScreenProbe.browser == nil else { return }
@@ -40,10 +39,10 @@ private enum OnScreenProbe {
         }
     }
 
-    /// The one behind the screens (a run on made-up Messages may have made another before it).
+    /// A run on made-up Messages may have made another before it.
     private static var service: MessagesService? { (browser?.messagesModel as? MessagesServiceModel)?.service }
 
-    /// The chat in front, where Messages shows now; the newest one while none is open.
+    /// Where Messages shows now; the newest chat while none is open.
     private static var chat: UUID? {
         guard let browser else { return nil }
         let place = browser.messagesShowsInPane ? browser.sidePaneUI.controller?.messages : browser.messagesUI.surface

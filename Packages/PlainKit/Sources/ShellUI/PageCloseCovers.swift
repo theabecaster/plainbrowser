@@ -5,10 +5,8 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// Owns the leaving-page snapshots in flight after a tab on screen closes outside the gallery
-/// (docs/ui-motion.md, "Motion tokens", "A tab closing"). Each snapshot is wrapped in an opaque card that rises
-/// and shrinks over the live incoming page, and fades out only over the last `pageCoverFadeShare`. Under Reduce
-/// Motion it is a short plain crossfade. At most two covers stay in flight so rapid closes never stack work.
+/// The snapshots of pages leaving after a tab on screen closes outside the gallery (docs/ui-motion.md, "Motion tokens", "A tab closing").
+/// Each rises and shrinks on an opaque card over the live incoming page. At most two stay in flight, so rapid closes never stack work.
 @MainActor
 final class PageCloseCovers {
     private static let maxInFlight = 2
@@ -16,20 +14,18 @@ final class PageCloseCovers {
     /// Fades only at the end, so the two pages' text never sit at mid-alpha together.
     static let pageCoverFadeShare: Double = 0.28
 
-    /// An open `tab.closeMotion` ("page") signpost interval started before snapshot capture.
+    /// An open `tab.closeMotion` signpost interval, started before the snapshot is taken.
     @MainActor
     final class Pending {
         private var interval: OSSignpostIntervalState?
 
-        /// Whether the interval is still open, exposed for tests.
         var isOpen: Bool { interval != nil }
 
         fileprivate init(interval: OSSignpostIntervalState) {
             self.interval = interval
         }
 
-        /// Ends the interval as skipped when no cover is played. Does nothing the second time, or after
-        /// `play(_:in:pending:)` has taken the interval.
+        /// No cover is played. Does nothing the second time, or after `play(_:in:pending:)` has taken the interval.
         func skip() {
             guard let interval else { return }
             self.interval = nil
@@ -63,17 +59,14 @@ final class PageCloseCovers {
 
     private var entries: [Entry] = []
 
-    /// Covers currently in flight, exposed for tests.
     var count: Int { entries.count }
 
-    /// Begins the signpost interval before taking a snapshot, so the metric covers snapshot capture, tab
-    /// replacement and layout too. Pass the token to `play(_:in:pending:)`, or call `skip()`.
+    /// Call before taking a snapshot, so the metric covers the snapshot, the tab's replacement and layout. Then `play(_:in:pending:)` or `skip()`.
     func begin() -> Pending {
         Pending(interval: Self.beginInterval())
     }
 
-    /// Places `cover` on top of `clip`'s subviews and animates it away. When two covers are already in flight, the
-    /// oldest is removed at once. `pending` (from `begin()`) is used instead of starting a new interval.
+    /// With two covers in flight the oldest is removed at once.
     func play(_ cover: UIView, in clip: UIView, pending: Pending? = nil) {
         while entries.count >= Self.maxInFlight {
             let oldest = entries.removeFirst()
@@ -140,7 +133,6 @@ final class PageCloseCovers {
         }
     }
 
-    /// Removes every cover at once, ending each signpost interval as interrupted.
     func removeAll() {
         guard !entries.isEmpty else { return }
         let active = entries

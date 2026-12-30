@@ -4,21 +4,16 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// The one suggestion to choose a page appearance: a small glass card by the address bar with a title, one sentence
-/// and two worded buttons. It suggests Dark on a light page in dark colors and Light on a dark page in light colors
-/// (`theme`), in the same words.
-///
-/// The shell decides when it shows (`DarkPagesSuggestion`) and hides it the moment its page is not on screen; the
-/// card only lays itself out, times itself out and reports.
+/// The one suggestion to choose a page appearance: Dark on a light page in dark colors, Light on a dark page in light colors (`theme`). The
+/// shell decides when it shows (`DarkPagesSuggestion`) and hides it the moment its page is not on screen.
 final class DarkPagesSuggestionView: UIView {
-    /// How the card went away.
     enum Outcome {
         case turnOn, noThanks, timedOut, hidden
     }
 
     /// Called once per showing, after it starts leaving.
     var onFinish: (Outcome) -> Void = { _ in }
-    /// Called when it has left the screen, after its fade.
+    /// After its fade.
     var onHidden: () -> Void = {}
 
     private let glass = Glass.makeView(shape: .rounded(22), interactive: true, tint: Palette.cardGlassTint)
@@ -34,8 +29,7 @@ final class DarkPagesSuggestionView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        // Past this size the question and its answers would cover the page on the smallest phone, and not fit on
-        // one on its side.
+        // Past this size it would cover the page on the smallest phone, and not fit on one on its side.
         maximumContentSizeCategory = .accessibilityExtraLarge
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
@@ -91,8 +85,7 @@ final class DarkPagesSuggestionView: UIView {
             column.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -Spacing.s),
         ])
 
-        // A swipe that lands on the card is meant for the page: the card goes. At the large text sizes it covers
-        // the page's middle.
+        // A swipe that lands on the card is meant for the page: the card goes.
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(swiped)))
 
         wordsElement = UIAccessibilityElement(accessibilityContainer: self)
@@ -106,18 +99,17 @@ final class DarkPagesSuggestionView: UIView {
         }
     }
 
-    /// The narrowest it is under a top bar, where the pill can be a third of this: the question in two lines, its
-    /// answers whole.
+    /// Under a top bar the pill can be a third of this.
     static let narrowest: CGFloat = 360
 
-    /// At the accessibility sizes the words take the icon's room (beside it they break mid-word).
+    /// At the accessibility sizes the words take the icon's room: beside it they break mid-word.
     private func fitTextSize() {
         icon.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         for button in [noThanks, turnOn] { button.setNeedsUpdateConfiguration() }
         setNeedsLayout()
     }
 
-    /// The buttons stand one over the other where they don't fit whole side by side, at any size.
+    /// Where they don't fit whole side by side, at any size.
     private func stackButtonsIfNeeded() {
         // Two gaps: the spacer before them has one too.
         let open = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
@@ -126,13 +118,12 @@ final class DarkPagesSuggestionView: UIView {
         let axis: NSLayoutConstraint.Axis = stacked ? .vertical : .horizontal
         guard buttons.axis != axis else { return }
         buttons.axis = axis
-        // Stacked, each has the card's whole width: a button that hugs its title keeps the width it was squeezed to
-        // side by side and goes on wrapping.
+        // Stacked, a button that hugs its title keeps the width it was squeezed to side by side and goes on wrapping.
         for button in [noThanks, turnOn] { button.contentHorizontalAlignment = stacked ? .trailing : .center }
         buttonsSpacer.isHidden = stacked
     }
 
-    /// What it suggests: Dark or Light (never Off). Set before `show()`.
+    /// Never Off. Set before `show()`.
     var theme = PageAppearance.dark {
         didSet { if theme != oldValue { applyTheme() } }
     }
@@ -144,7 +135,6 @@ final class DarkPagesSuggestionView: UIView {
             : String(localized: "Show every website dark, even ones made only in light?")
         message.text = question
         turnOn.configuration?.title = light ? String(localized: "Use Light") : String(localized: "Use Dark")
-        // VoiceOver reads the card as one sentence, then its two buttons.
         wordsElement?.accessibilityLabel = String(localized: "Page Appearance. \(question)")
     }
 
@@ -169,25 +159,22 @@ final class DarkPagesSuggestionView: UIView {
         configuration.title = title
         configuration.baseForegroundColor = color
         configuration.contentInsets = .init(top: 0, leading: Spacing.s, bottom: 0, trailing: Spacing.s)
-        // One line, always: a title that may wrap keeps the width of an earlier, narrower layout. Without room
-        // the answers stack.
+        // A title that may wrap keeps the width of an earlier, narrower layout.
         configuration.titleLineBreakMode = .byTruncatingTail
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak button] attributes in
             var attributes = attributes
-            // The button's own size, which the card caps.
             let font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: button?.traitCollection)
             attributes.font = weight == .regular ? font : font.bold()
             return attributes
         }
         button.configuration = configuration
         button.accessibilityIdentifier = id
-        // Under every width the card may be given: the answers never widen it.
+        // The answers never widen the card.
         button.setContentCompressionResistancePriority(.init(650), for: .horizontal)
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
     }
 
-    /// Shows the card and starts its clock (none while VoiceOver runs: it stays until answered or
-    /// the page changes).
+    /// No clock while VoiceOver runs: it stays until answered or the page changes.
     func show() {
         guard !isShowing else { return }
         isShowing = true
@@ -212,7 +199,7 @@ final class DarkPagesSuggestionView: UIView {
     /// Which way it slides in: up from the pill below it, down from the bar above it.
     var slideOffset: CGFloat = 12
 
-    /// Takes the card away without an answer (its page left the screen, something else needs the place).
+    /// Without an answer: its page left the screen, or something else needs the place.
     func hide() {
         finish(.hidden)
     }

@@ -3,10 +3,9 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// The app's side of `Haptic` (DesignSystem can't see BrowserCore): the timing Plain decides, and the UI
-/// tests' haptic log.
+/// The app's side of `Haptic` (DesignSystem can't see BrowserCore).
 public enum HapticSetup {
-    /// The timing from `FixedChoices`. Idempotent: every scene may call it.
+    /// Idempotent: every scene may call it.
     public static func configure() {
         Haptic.configure(timing)
     }
@@ -15,18 +14,16 @@ public enum HapticSetup {
         minimumGap: FixedChoices.hapticMinimumGap, nothingThereGap: FixedChoices.hapticNothingThereGap
     )
 
-    /// The launch argument that turns the log on, in an isolated test run only.
+    /// Works in an isolated test run only.
     public static let logArgument = "-PlainHapticLog"
-    /// The hidden element each window carries with the log: value `"<count> <kind>,<kind>,…"`,
-    /// the last 8 kinds, oldest first. The count lets a test see new events.
+    /// The log's hidden element: value `"<count> <kind>,<kind>,…"`, the last 8 kinds, oldest first. The count lets a test see new events.
     public static let logIdentifier = "plainHapticLog"
 
     private static let logViews = NSHashTable<UIView>.weakObjects()
     private static var log: [String] = []
     private static var count = 0
 
-    /// With `-PlainHapticLog` in an isolated run: records every haptic that passed the gates and shows them on
-    /// a tiny accessibility element in `window`. Nothing otherwise.
+    /// With `-PlainHapticLog` in an isolated run: records every haptic that passed the gates.
     public static func installLog(in window: UIWindow, arguments: [String] = ProcessInfo.processInfo.arguments) {
         guard TestIsolation.isActive, arguments.contains(logArgument) else { return }
         if Haptic.recorder == nil { Haptic.recorder = record }

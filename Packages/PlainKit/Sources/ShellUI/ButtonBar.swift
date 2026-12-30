@@ -548,7 +548,7 @@ final class ButtonBar: UIView {
         button.applyMessagesFace(selected: selected, unread: unread)
     }
 
-    /// so the glyphs stay light on it (as the pill).
+    /// A private tab's Coal is drawn dark, so the glyphs stay light on it.
     func setPrivate(_ isPrivate: Bool) {
         self.isPrivate = isPrivate
         applyLook()
@@ -645,7 +645,7 @@ extension BarButton {
         return button
     }
 
-    /// makes its slot, and the capsule, as much longer).
+    /// iOS 27.2: 38 pt in a slot of 48; a larger view makes its slot, and the capsule, as much longer.
     private static let systemButtonSide: CGFloat = 38
 
     /// The system's bar draws its symbols by the text size, up to Extra Extra Large and no further.

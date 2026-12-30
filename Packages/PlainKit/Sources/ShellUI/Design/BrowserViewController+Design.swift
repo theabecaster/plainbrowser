@@ -1,8 +1,7 @@
 #if canImport(UIKit) && DEBUG
 import UIKit
 
-/// Design prototypes inside Plain Dev (Debug builds only): screens built from Plain's own components on
-/// fake data.
+/// Design prototypes on fake data (Debug builds only).
 ///
 /// - `-PlainDesign safety:<screen>`: Messages' safety screens on the preview engine (`SafetyDesign`).
 /// - `-PlainDesignDelay <s>`: the wait before the screen shows (default 1).
@@ -25,7 +24,6 @@ enum DesignPrototypes {
 }
 
 extension BrowserViewController {
-    /// After launch has settled: shows the screen asked for.
     func startDesignIfRequested() {
         guard let request = DesignPrototypes.request, request.hasPrefix("safety:") else { return }
         let delay = DesignPrototypes.seconds(after: "-PlainDesignDelay", default: 1)

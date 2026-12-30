@@ -2,22 +2,16 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Watches touches on the side pane while the search sheet is open, so one tap on the pane closes the sheet and
-/// reaches the pane's control. Non-text touches close the sheet on touch-down so pane controls checking editing
-/// state can act; touches on an editable text input wait for lift so that input can take first responder without
-/// dropping the keyboard. It never prevents, delays or cancels a touch, and fails at once when the search sheet
-/// is closed.
+/// Watches touches on the side pane while the search sheet is open, so one tap closes the sheet and reaches the pane's control. A touch on
+/// an editable text input waits for the lift, so that input can take the keys without dropping the keyboard. It never prevents, delays or
+/// cancels a touch.
 final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
-    /// True while the search sheet is open and a pane touch should be handled.
     var shouldTrack: () -> Bool = { false }
-    /// Called when the first touch begins on an editable text input in the pane while searching.
     var onTextInputBegin: (UIView) -> Void = { _ in }
-    /// Called when a touch begins on a non-text view in the pane while searching; the watcher does not track further.
+    /// The watcher does not track further.
     var onNonTextBegin: () -> Void = {}
-    /// Called if a tracked text-input touch cancels or resets without recognizing.
     var onCancel: () -> Void = {}
 
-    /// The editable text input this gesture is currently tracking until lift, if any.
     private(set) weak var trackedTextInput: UIView?
     /// A touch on a control is tracked to its lift, and the sheet closes just after the control acts: closing
     /// earlier takes the keyboard away under the finger, the pane lays out again, and a control that moves with it
@@ -28,7 +22,6 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
     private var didRecognize = false
     private var touchCount = 0
 
-    /// The editable `UITextView` or `UITextField` at or enclosing `view`, if any.
     static func editableTextInput(for view: UIView?) -> UIView? {
         var current = view
         while let candidate = current {
@@ -42,12 +35,10 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         return nil
     }
 
-    /// True when `view` is (or lies inside) an editable `UITextView` or `UITextField`.
     static func isTextInput(_ view: UIView?) -> Bool {
         editableTextInput(for: view) != nil
     }
 
-    /// True when `view` is (or lies inside) an enabled `UIControl`.
     static func isControl(_ view: UIView?) -> Bool {
         var current = view
         while let candidate = current {
@@ -84,8 +75,7 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
-    /// Handles a touch-down batch on `views`. True while tracking a touch until its lift; false when the gesture
-    /// should fail.
+    /// True while tracking a touch until its lift; false when the gesture should fail.
     @discardableResult
     func began(on views: [UIView?]) -> Bool {
         let textInput = Self.editableTextInput(in: views)
@@ -129,8 +119,7 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
         touchCount = max(0, touchCount - touches.count)
         guard isTracking, touchCount == 0 else { return }
         if trackingControl {
-            // Gesture recognizers see the lift before the control does, so the sheet closes on the next turn of the
-            // main loop (`onControlLift`).
+            // Recognizers see the lift before the control does: the sheet closes on the main loop's next turn.
             liftControl()
             state = .failed
             return
@@ -153,12 +142,10 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
                 onCancel()
             }
         }
-        // Discrete gesture still in `.possible`: UIKit expects `.failed` there, `.cancelled` only
-        // from an active state.
+        // UIKit expects `.failed` from `.possible`, `.cancelled` only from an active state.
         state = state == .possible ? .failed : .cancelled
     }
 
-    /// The tracked control's touch lifted: the search closes on the next turn of the main loop.
     private func liftControl() {
         trackingControl = false
         isTracking = false
@@ -169,8 +156,7 @@ final class SidePaneTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
     }
 
     #if DEBUG
-    /// The lift of a control touch begun with `began(on:)`, for tests that route a touch without a `UITouch`
-    /// (`-PlainSheetPaneTapAfter`).
+    /// For tests that route a touch without a `UITouch` (`-PlainSheetPaneTapAfter`).
     func debugLiftControl() {
         guard trackingControl else { return }
         liftControl()

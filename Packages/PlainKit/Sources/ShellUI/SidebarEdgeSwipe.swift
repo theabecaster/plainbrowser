@@ -2,10 +2,9 @@
 import BrowserCore
 import UIKit
 
-/// The swipe in from the sidebar's edge shows a hidden sidebar where the page has no history that way.
-/// With history that way the edge is the page's (WebKit's swipe or the opener swipe) and this one does not
-/// begin. Where it begins, WebKit's swipes and the side pane's on the same edge wait for it to fail. The
-/// edge follows the finger 1:1 through the sidebar's own drag (docs/state-rules.md, "The sidebar").
+/// The swipe in from the sidebar's edge shows a hidden sidebar where the page has no history that way; with history the edge is the
+/// page's. Where it begins, WebKit's swipes and the side pane's on the same edge wait for it to fail (docs/state-rules.md, "The
+/// sidebar").
 final class SidebarEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     weak var browser: BrowserViewController?
     let pan = UIScreenEdgePanGestureRecognizer()
@@ -19,7 +18,6 @@ final class SidebarEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         updateEdge()
     }
 
-    /// The screen edge the sidebar sits on now (`sidebarScreenEdge`); none without a sidebar.
     func updateEdge() {
         let edge = browser?.sidebarScreenEdge ?? []
         if pan.edges != edge { pan.edges = edge }
@@ -29,8 +27,7 @@ final class SidebarEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         browser?.sidebarEdgeSwipeMayBegin ?? false
     }
 
-    /// WebKit's own edge swipes and the side pane's on the same edge wait for this one to fail, only while it
-    /// may begin.
+    /// The other edge swipes wait for this one to fail only while it may begin.
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
     ) -> Bool {

@@ -2,9 +2,8 @@ import Foundation
 import Intelligence
 import Messages
 
-/// The countdown card's short text maker: Apple's on-device model where this OS has it, nothing elsewhere
-/// (the card then cuts the text at a word). It lives here because Intelligence and Messages don't know
-/// each other.
+/// Apple's on-device model where this OS has it, nothing elsewhere (the card then cuts the text at a word). It lives here because
+/// Intelligence and Messages don't know each other.
 public enum CountdownShortLabels {
     public static func onDevice() -> (any CountdownLabelShortening)? {
         #if canImport(FoundationModels)

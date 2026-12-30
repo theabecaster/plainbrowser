@@ -2,19 +2,15 @@
 import BrowserCore
 import UIKit
 
-/// The UI tests' record of how the phone bar placed Forward (StateRulesTests). A test cannot look at the bar
-/// while it holds a finger on it, so it reads what happened after the lift. Off in a normal launch.
+/// The UI tests' record of how the phone bar placed Forward (StateRulesTests): a test cannot look at the bar while it holds a finger on
+/// it. Off in a normal launch.
 public enum BarLog {
-    /// The launch argument that turns the log on, in an isolated test run only.
+    /// Works in an isolated test run only.
     static let argument = "-PlainBarLog"
-    /// The hidden element each window carries: value `"<count> <event>,<event>,…"`, the last 8,
-    /// oldest first. Events: `down` (the first finger on the bar), `held` (a change waited for the
-    /// lift), `in`, `out`; the swipe up's first points (`TabSwipe`): `lift` (the page began to
-    /// follow), `swipe` (the swipe took it over), `rest-<why>` (it went back: `lift`, `sideways`,
-    /// `state`, `touch`, `down`, `bump`, `pan`, `hold`); the taught swipe up: `hint`, then `rest-shown`,
-    /// or `hint-touch-<ms into it>` and `rest-touch` when a touch took the page back; `hint-skip-<why>`
-    /// when its moment was not quiet (`SwitcherHintMoment.Skip`, or `touch`), or `hint-skip-state-<why>`
-    /// when the swipe up itself could not start (`TabSwipe.playHint`).
+    /// The hidden element's value: `"<count> <event>,<event>,…"`, the last 8, oldest first. Events: `down` (the first finger on the bar),
+    /// `held` (a change waited for the lift), `in`, `out`; the swipe up's first points (`TabSwipe`): `lift`, `swipe` (the swipe took it over),
+    /// `rest-<why>` (it went back); the taught swipe up: `hint`, then `rest-shown`, or `hint-touch-<ms into it>` and `rest-touch`;
+    /// `hint-skip-<why>` (`SwitcherHintMoment.Skip`, or `touch`), or `hint-skip-state-<why>` (`TabSwipe.playHint`).
     static let identifier = "plainBarLog"
 
     private static let views = NSHashTable<UIView>.weakObjects()
@@ -22,7 +18,6 @@ public enum BarLog {
     private static var count = 0
     private(set) static var isOn = false
 
-    /// With `-PlainBarLog` in an isolated run: a tiny accessibility element in `window`.
     public static func install(in window: UIWindow, arguments: [String] = ProcessInfo.processInfo.arguments) {
         guard TestIsolation.isActive, arguments.contains(argument) else { return }
         isOn = true
@@ -50,9 +45,8 @@ public enum BarLog {
 
     // MARK: Back and Forward as drawn
 
-    /// While the log is on: looks at Back and Forward in every frame as drawn (their presentation layers) while
-    /// both show in the bar's split shape. Back must lead Forward and the two must share a center line; a frame
-    /// that breaks either records `swap` or `misaligned` once, until the two are right again.
+    /// Looks at Back and Forward in every frame as drawn while both show in the bar's split shape: a frame where Back does not lead, or the two
+    /// don't share a center line, records `swap` or `misaligned` once, until they are right again.
     static func watchOrder(of bar: ButtonBar) {
         guard isOn, orderWatch == nil else { return }
         let watch = OrderWatch(bar: bar)
@@ -82,7 +76,7 @@ public enum BarLog {
         }
     }
 
-    /// `swap`, `misaligned` or nil (right, or not both showing) for the bar as drawn now.
+    /// `swap`, `misaligned` or nil.
     static func orderFault(in bar: ButtonBar) -> String? {
         guard bar.isSplit, let window = bar.window?.layer.presentation() ?? bar.window?.layer else { return nil }
         let back = bar.button(.back), forward = bar.button(.forward)

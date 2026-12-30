@@ -21,7 +21,6 @@ import WebEngine
 //   H, U  put that finger down on Done and hold it; lift it.
 //   L  puts a finger on the list's first row once Messages is within 1 pt of its place; M at once (Messages leaving).
 // After each run it waits for the motion to end, writes what it sees, and closes Messages for the next run.
-// writes what it sees, and closes Messages for the next run.
 //
 // The report is an element named `debug.messagesTaps`: its label is `run <n>` while run n is tapping, `settle <n>` during its settle
 // wait, `rest` after it; its value is one line per finished run, then `done`:

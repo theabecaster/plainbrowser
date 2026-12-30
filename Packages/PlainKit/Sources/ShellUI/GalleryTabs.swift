@@ -5,70 +5,60 @@ import TabGalleryUI
 import UIKit
 import WebEngine
 
-/// What the gallery's actions need from the browser screen, since they move what is on screen.
+/// What the gallery's actions need from the browser screen.
 @MainActor
 protocol GalleryHost: AnyObject {
     func galleryOpenTab(_ id: TabID)
-    /// Private is locked: the system asks, and `act` runs after a yes (`unlocksFirst`). False: it is open.
+    /// Private is locked: the system asks, and `act` runs after a yes. False: it is open.
     func unlocksFirst(then act: @escaping @MainActor () -> Void) -> Bool
-    /// Private's ink over the switcher, `change` under it; false where none pours.
     func galleryPours(toPrivate: Bool, _ change: () -> Void) -> Bool
     func galleryCloseTab(_ id: TabID)
-    /// A split card's ×, swipe or Close Split: both tabs as one close.
+    /// Both tabs as one close.
     func galleryCloseSplit(_ id: UUID)
     func separateSplit(_ id: UUID)
     func swapSplit(_ id: UUID)
     func galleryCloseAll(private isPrivate: Bool, profile: ProfileID)
-    /// Close Other Tabs from a card's menu (`closeOtherTabs(besides:offer:source:)`).
     func galleryCloseOthers(keeping id: TabID, confirmed: [TabID])
     func galleryNewTab(private isPrivate: Bool, profile: ProfileID) -> TabID
     func galleryReopen(batch: UUID?) -> TabID?
     var galleryLastClosedBatch: UUID? { get }
-    /// An empty tab's card picture: its mode's resting start screen.
+    /// Its mode's resting start screen.
     func startPictureOnceDrawn(for id: TabID) async -> UIImage?
-    /// The revision of that picture, which moves when the look it shows changes.
+    /// Moves when the look that picture shows changes.
     func startPictureRevision(for id: TabID) -> Int
-    /// Presents `profile`'s archive (the list the gallery shows).
     func galleryShowArchive(of profile: ProfileID)
-    /// Whether the Search Tabs sheet can open (the sheets are ready).
     var galleryCanSearchTabs: Bool { get }
-    /// Presents Search Tabs for the list the gallery shows.
     func galleryShowTabSearch(private isPrivate: Bool, profile: ProfileID)
-    /// Whether `profile`'s archive holds anything and can be shown.
+    /// It holds something and can be shown.
     func galleryCanShowArchive(of profile: ProfileID) -> Bool
     var galleryCanOpenInOtherPane: Bool { get }
-    /// The window is in private mode (`BrowserViewController.showsPrivateMode`).
     var showsPrivateMode: Bool { get }
     func galleryOpenInOtherPane(_ id: TabID)
     func galleryReturnToPage()
     func galleryProfileMenu() -> [UIMenuElement]
-    /// The other devices' tabs of `profile` (iCloud sync), as a deferred menu section.
     func galleryOtherDevicesMenu(profile: ProfileID) -> UIMenuElement
-    /// Whether another device sent tabs of `profile`, as last read (`refreshOtherDevices`).
+    /// As last read (`refreshOtherDevices`).
     func galleryHasOtherDevices(profile: ProfileID) -> Bool
     func galleryNewProfile()
 }
 
-/// The tab gallery's data source over `EngineTabs` (and so BrowserCore's `TabStore`, the one owner of tabs). It holds no
-/// tab state of its own besides which list the gallery shows: a profile's regular tabs, or the private ones.
+/// The tab gallery's data source over `EngineTabs`. It holds no tab state of its own besides which list the gallery shows.
 final class GalleryTabs: TabGalleryDataSource {
     private let engineTabs: EngineTabs
     weak var host: (any GalleryHost)?
-    /// The gallery lists private tabs instead of regular ones.
     private(set) var isShowingPrivateTabs = false
-    /// The profile whose regular tabs the gallery lists. Showing another profile's list changes
-    /// nothing else: opening one of its cards (or a new tab there) makes it the window's.
+    /// Showing another profile's list changes nothing else: opening one of its cards (or a new tab there) makes it the window's.
     private(set) var shownProfile = Profile.defaultID
 
     init(tabs: EngineTabs) {
         engineTabs = tabs
     }
 
-    /// The shown list's cards (docs/state-rules.md, principle 7).
+    /// docs/state-rules.md, principle 7.
     var tabs: [TabGalleryItem] {
         let items = engineTabs.galleryItems(private: isShowingPrivateTabs, profile: shownProfile)
         guard let host else { return items }
-        // An empty tab's card is its look's start picture: it reloads when that look changes.
+        // An empty tab's card reloads when its look changes.
         return items.map { item in
             guard engineTabs.isEmpty(item.id) else { return item }
             var item = item
@@ -80,8 +70,8 @@ final class GalleryTabs: TabGalleryDataSource {
     var selectedTabID: UUID? { engineTabs.selectedID }
     var canReopenClosedTab: Bool { !isShowingPrivateTabs && engineTabs.store.lastClosedBatch(in: shownProfile) != nil }
     var supportsPrivateTabs: Bool { true }
-    /// Only for the window's own mode and profile: a split shows one mode (docs/decisions.md, "Private as a clear mode on
-    /// wide screens") and pairs one profile's tabs.
+    /// Only for the window's own mode and profile: a split shows one mode and pairs one profile's tabs (docs/decisions.md, "Private as a clear mode
+    /// on wide screens").
     var canOpenInOtherPane: Bool {
         guard let host else { return false }
         return host.galleryCanOpenInOtherPane && isShowingPrivateTabs == host.showsPrivateMode
@@ -92,8 +82,7 @@ final class GalleryTabs: TabGalleryDataSource {
         host?.galleryOpenInOtherPane(id)
     }
 
-    /// The shown list's splits where a split can show (a wide window): one card each. Elsewhere a split's two tabs are two
-    /// cards.
+    /// One card each, where a split can show. Elsewhere a split's two tabs are two cards.
     var splits: [TabListSplit] {
         guard let host, host.galleryCanOpenInOtherPane else { return [] }
         let shown = engineTabs.shownSplit?.id
@@ -122,23 +111,22 @@ final class GalleryTabs: TabGalleryDataSource {
     func moveSplit(_ id: UUID, to index: Int) {
         engineTabs.moveSplit(id, to: index)
     }
-    /// Each profile's archive is counted on its own. Private tabs are never archived.
+    /// Each profile's archive on its own. Private tabs are never archived.
     var canShowArchive: Bool {
         !isShowingPrivateTabs && (host?.galleryCanShowArchive(of: shownProfile) ?? false)
     }
 
     func thumbnail(for id: UUID) async -> UIImage? {
-        // An empty tab: its mode's resting start screen, the same one its card grows from.
         if engineTabs.isEmpty(id) { return await host?.startPictureOnceDrawn(for: id) }
         return await engineTabs.pool.thumbnails.thumbnail(for: id)
     }
 
-    /// The site's icon in its own shape; nil until the site has one.
+    /// Nil until the site has one.
     func favicon(for id: UUID) async -> UIImage? {
         await favicon(for: id, pixelSize: FixedChoices.faviconPixelSize)
     }
 
-    /// At `pixelSize`: a card's site icon (a tab with no picture yet) shows it larger.
+    /// A card with no picture yet shows the icon larger.
     func favicon(for id: UUID, pixelSize: Int) async -> UIImage? {
         await siteIcon(for: id, pixelSize: pixelSize)?.image
     }
@@ -152,7 +140,7 @@ final class GalleryTabs: TabGalleryDataSource {
         host?.galleryOpenTab(id)
     }
 
-    /// The batch the gallery's Reopen toast brings back: the one its last close made.
+    /// The batch of the gallery's last close.
     private var offeredBatch: UUID?
 
     func closeTab(_ id: UUID) {
@@ -164,7 +152,7 @@ final class GalleryTabs: TabGalleryDataSource {
         engineTabs.closeOthersTargets(keeping: id)
     }
 
-    /// The Reopen offer is for exactly this batch, and names its count.
+    /// For exactly this batch.
     @discardableResult
     func closeOtherTabs(keeping id: UUID, targets: [UUID]) -> Int {
         let before = engineTabs.lastClosedBatchID
@@ -196,14 +184,13 @@ final class GalleryTabs: TabGalleryDataSource {
         return entries.count == 1 && engineTabs.isFallback(entries[0].id)
     }
 
-    /// The Reopen toast brings back exactly the close it was offered for.
     func reopenOfferedTab() -> UUID? {
         guard let batch = offeredBatch else { return nil }
         offeredBatch = nil
         return host?.galleryReopen(batch: batch)
     }
 
-    /// The shell moved the offer here after switching lists (the last card of the other list).
+    /// The shell moved the offer here after switching lists.
     func offerReopen(_ batch: UUID) {
         offeredBatch = batch
     }
@@ -217,7 +204,7 @@ final class GalleryTabs: TabGalleryDataSource {
         host?.galleryNewTab(private: isShowingPrivateTabs, profile: shownProfile) ?? UUID()
     }
 
-    /// The gallery menu's Reopen Closed Tab: the shown profile's last close.
+    /// The shown profile's last close.
     @discardableResult
     func reopenClosedTab() -> UUID? {
         guard let batch = engineTabs.store.lastClosedBatch(in: shownProfile) else { return nil }
@@ -234,13 +221,11 @@ final class GalleryTabs: TabGalleryDataSource {
 
     func pourList(toPrivate: Bool, _ change: () -> Void) -> Bool { host?.galleryPours(toPrivate: toPrivate, change) ?? false }
 
-    /// The list turned private or regular.
     var onListModeChange: (() -> Void)?
 
-    /// The store's entries, without making engine tabs or gallery items. Counts cards: a split that shows as one card counts
-    /// one.
+    /// Makes no engine tabs or gallery items. A split that shows as one card counts one.
     func cardCount(private isPrivate: Bool) -> Int {
-        // A list holding only its fallback has no tab (principle 1): its side reads none.
+        // A list holding only its fallback has no tab (principle 1).
         if engineTabs.loneFallback(private: isPrivate, profile: shownProfile) != nil { return 0 }
         guard host?.galleryCanOpenInOtherPane == true else {
             return engineTabs.entries(private: isPrivate, profile: shownProfile).count
@@ -251,7 +236,6 @@ final class GalleryTabs: TabGalleryDataSource {
     func setShowingProfile(_ profile: ProfileID) {
         isShowingPrivateTabs = false
         shownProfile = profile
-        // The window's own profile's is kept current.
         engineTabs.refreshArchiveState(of: profile)
     }
 
@@ -267,7 +251,7 @@ final class GalleryTabs: TabGalleryDataSource {
         host?.galleryNewProfile()
     }
 
-    /// Only for the window's own profile's list: a tab opened from it opens in that profile.
+    /// Only for the window's own profile: a tab opened from it opens there.
     func otherDevicesMenuElements() -> [UIMenuElement] {
         guard showsOtherDevices, let host else { return [] }
         return [host.galleryOtherDevicesMenu(profile: shownProfile)]
@@ -279,7 +263,7 @@ final class GalleryTabs: TabGalleryDataSource {
 
     private var showsOtherDevices: Bool { !isShowingPrivateTabs && shownProfile == engineTabs.activeProfile }
 
-    /// With a second profile, an empty list says whose it is and what that means.
+    /// With a second profile, it says whose list is empty.
     var emptyListText: String? {
         guard profileCount > 1, let name = profileTitle else { return nil }
         return String(localized: "Tabs in \(name) show up here, with \(name)'s own logins and history.")
@@ -295,7 +279,7 @@ final class GalleryTabs: TabGalleryDataSource {
         host?.galleryShowTabSearch(private: isShowingPrivateTabs, profile: shownProfile)
     }
 
-    /// The shown profile's tabs archived since the switcher last said so. The count waits while the private list shows.
+    /// Archived since the switcher last said so. The count waits while the private list shows.
     func takeArchiveNotice() -> Int {
         isShowingPrivateTabs ? 0 : engineTabs.store.takeArchiveNotice(for: shownProfile)
     }
@@ -304,12 +288,12 @@ final class GalleryTabs: TabGalleryDataSource {
         host?.galleryReturnToPage()
     }
 
-    /// The other mode's list goes to its own tab, never to the page of the mode on screen.
+    /// Never to the page of the other mode.
     var emptySpaceExit: GalleryEmptySpaceExit {
         guard let host, isShowingPrivateTabs != host.showsPrivateMode else { return .screen }
         let list = engineTabs.entries(private: isShowingPrivateTabs, profile: shownProfile)
         guard let last = list.max(by: { $0.lastActiveAt < $1.lastActiveAt })?.id else { return .nothing }
-        // A split left the screen as one: it comes back with the half that had the focus.
+        // A split left the screen as one: back with the half that had the focus.
         return .tab(engineTabs.split(of: last).map { $0.tabs[$0.focused] } ?? last)
     }
 }

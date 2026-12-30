@@ -3,15 +3,12 @@ import BrowserCore
 import UIKit
 import WebKit
 
-/// The one door every change to the bars' items goes through. A bar item set again while a press is on a bar, or
-/// while one of its menus shows, can take the press or the menu away: the system's bar rebuilds the item's view. So
-/// changes are held meanwhile, the last one of each kind kept, and applied once it ends, on the next turn of the
-/// main queue, after the pressed control has had its touch-up. Never lost, applied once, against the state at that
-/// moment. Off the hold a change runs at once.
-/// leave nothing to do). Off the hold a change runs at once: one Bool read (`isHeld`) decides.
+/// The one door every change to the bars' items goes through. A bar item set again while a press is on a bar, or while one of its menus shows,
+/// can take the press or the menu away: the system's bar rebuilds the item's view. So changes are held meanwhile, the last of each kind, and
+/// applied on the main queue's next turn after it ends, once the pressed control has had its touch-up. Off the hold a change runs at once.
 @MainActor
 final class BarItemGate {
-    /// What changes. The latest change of a key wins.
+    /// The latest change of a key wins.
     enum Key: Hashable {
         case enabled(PageButton), menu(PageButton), value(PageButton), priority(PageButton)
         case buttonVisibility(PageButton), buttonValue(PageButton), buttonMenu(PageButton)
@@ -22,35 +19,32 @@ final class BarItemGate {
     private var pending: [Key: () -> Void] = [:]
     private var order: [Key] = []
     private var touches = 0
-    /// Bumped by every touch: a release scheduled before a newer touch does nothing.
+    /// A release scheduled before a newer touch does nothing.
     private var generation = 0
-    /// Bumped when a hold begins: its limit counts from then (`holdLimit(for:)`).
+    /// Bumped when a hold begins.
     private var hold = 0
     private var menuCheck: Timer?
-    /// Whether one of the bars' menus shows now (`UIContextMenuInteraction.updateVisibleMenu`);
-    /// asked only while held.
+    /// `UIContextMenuInteraction.updateVisibleMenu`; asked only while held.
     var menuIsVisible: () -> Bool = { false } { didSet { menuIsVisibleUnset = false } }
     private(set) var menuIsVisibleUnset = true
-    /// Runs after held changes were applied: layout that depends on them is worked out again.
+    /// For layout that depends on the held changes.
     var onRelease: () -> Void = {}
-    /// The watchers forget their touches (the app left the front).
+    /// The app left the front.
     var resetWatchers: () -> Void = {}
-    /// The longest a hold lasts and how often an open menu is looked at; tests shorten them.
+    /// Tests shorten these.
     var holdLimitSeconds: TimeInterval = FixedChoices.barChangeHoldLimit
     var menuCheckInterval: TimeInterval = 0.3
-    /// How long a cancelled press keeps the hold before the first look for a menu.
+    /// After a cancelled press, before the first look for a menu.
     var menuLiftGraceSeconds: TimeInterval = FixedChoices.barMenuLiftGrace
-    /// Unit tests only: takes the grace's end instead of the clock, for the test to run it.
+    /// Takes the grace's end instead of the clock.
     var liftGraceForTests: ((@escaping @Sendable () -> Void) -> Void)?
 
-    /// Runs `change` now, or keeps it (the last of its key) until the hold ends.
     func apply(_ key: Key, _ change: @escaping () -> Void) {
         guard isHeld else { change(); return }
         if pending.updateValue(change, forKey: key) == nil { order.append(key) }
     }
 
-    /// Sets a value only when it differs from `current`, read when the change is applied, so a held change and its undo
-    /// leave nothing to set.
+    /// `current` is read when the change is applied, so a held change and its undo leave nothing to set.
     func update<V: Equatable>(_ key: Key, current: @escaping () -> V, to desired: V, _ write: @escaping (V) -> Void) {
         if isHeld {
             apply(key) { if current() != desired { write(desired) } }
@@ -59,11 +53,9 @@ final class BarItemGate {
         }
     }
 
-    /// The changes waiting now (tests).
     var pendingCount: Int { pending.count }
 
-    /// Whether `view` is a page's (in a web view): a touch there never holds the bars' changes. Walks up its ancestors,
-    /// once per touch's start.
+    /// A touch in a web view never holds the bars' changes.
     nonisolated static func isOnPage(_ view: UIView) -> Bool {
         var current: UIView? = view
         while let v = current {
@@ -81,8 +73,7 @@ final class BarItemGate {
         let first = !isHeld
         isHeld = true
         menuCheck?.invalidate(); menuCheck = nil
-        // Never held for good: a press or a menu whose end the gate misses lets go `FixedChoices.barChangeHoldLimit`
-        // after the hold began, however many touches came since.
+        // A press or a menu whose end the gate misses lets go after `FixedChoices.barChangeHoldLimit`, however many touches came since.
         if first {
             hold &+= 1
             holdLimit(for: hold)
@@ -92,7 +83,6 @@ final class BarItemGate {
     private func holdLimit(for scheduled: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + holdLimitSeconds) { [weak self] in
             MainActor.assumeIsolated {
-                // A hold that ended already, or a later one with its own limit: nothing to do.
                 guard let self, self.isHeld, self.hold == scheduled else { return }
                 self.touches = 0
                 self.generation &+= 1
@@ -102,9 +92,8 @@ final class BarItemGate {
         }
     }
 
-    /// A finger left the bar. The release waits for the next turn of the main queue, so the pressed control gets its
-    /// touch-up (and a menu its start) first, and lasts while a menu shows. A press the system `cancelled` may be a menu
-    /// starting to lift, which the menu check cannot see yet: the first look waits `menuLiftGraceSeconds`.
+    /// The release waits for the main queue's next turn, so the pressed control gets its touch-up (and a menu its start) first, and lasts while a
+    /// menu shows. A press the system `cancelled` may be a menu starting to lift, which the menu check cannot see yet.
     func touchEnded(cancelled: Bool = false) {
         touches = max(0, touches - 1)
         guard touches == 0 else { return }
@@ -124,7 +113,7 @@ final class BarItemGate {
         }
     }
 
-    /// The app leaves the front: every touch and menu is over.
+    /// Every touch and menu is over.
     func appLeftFront() {
         touches = 0
         generation &+= 1
@@ -134,11 +123,10 @@ final class BarItemGate {
 
     private func releaseWhenNoMenu() {
         menuCheck?.invalidate(); menuCheck = nil
-        // Nothing waits: no menu to look for (the look walks the window).
+        // The look for a menu walks the window.
         guard !order.isEmpty, menuIsVisible() else { return release() }
         let scheduled = generation
         menuCheck = Timer.scheduledTimer(withTimeInterval: menuCheckInterval, repeats: true) { [weak self] timer in
-            // An orphaned timer (the gate is gone) stops itself.
             guard let self else { return timer.invalidate() }
             MainActor.assumeIsolated { self.checkMenu(scheduled) }
         }
@@ -153,7 +141,7 @@ final class BarItemGate {
         release()
     }
 
-    /// Applies the held changes one key at a time, still held: a change that brings newer ones queues them behind.
+    /// Still held while they apply: a change that brings newer ones queues them behind.
     private func release() {
         menuCheck?.invalidate(); menuCheck = nil
         guard isHeld else { return }
@@ -167,16 +155,14 @@ final class BarItemGate {
     }
 }
 
-/// Watches touches on a bar, a finger's or a pointer's: it never recognizes, never cancels or delays a touch, and
-/// lets every other gesture run with it.
+/// Never recognizes, cancels or delays a touch.
 final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
     private let began: () -> Void
-    /// The touches ended: `true` when the system cancelled them (a menu's lift starts so).
+    /// `true` when the system cancelled the touches (a menu's lift starts so).
     private let ended: (Bool) -> Void
-    /// Whether a touch landed on a bar (the window's other touches are not the bars').
     private let onBar: (UITouch) -> Bool
     private var down: Set<ObjectIdentifier> = []
-    /// Every touch it was given, on a bar or not: it fails once the last one is over.
+    /// On a bar or not: it fails once the last one is over.
     private(set) var received: Set<UITouch> = []
 
     init(onBar: @escaping (UITouch) -> Bool, began: @escaping () -> Void, ended: @escaping (Bool) -> Void) {
@@ -191,7 +177,6 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate, T
         delegate = self
     }
 
-    /// The app left the front: no touch is down any more.
     func forget() { down = [] }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -207,9 +192,8 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate, T
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches, cancelled: true) }
 
     private func lift(_ touches: Set<UITouch>, cancelled: Bool) {
-        // By phase too: a touch whose end was never delivered here is over all the same.
+        // By phase too: a touch's end may never be delivered here.
         received = received.filter { !touches.contains($0) && $0.phase != .ended && $0.phase != .cancelled }
-        // Nothing to recognize: back to possible for the next touch.
         defer { if received.isEmpty { state = .failed } }
         guard !down.isEmpty else { return }
         down.subtract(touches.map(ObjectIdentifier.init))
@@ -217,7 +201,7 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate, T
         ended(cancelled)
     }
 
-    /// Touches still down at a reset were taken away without an end: as a cancel.
+    /// Touches still down were taken away without an end: as a cancel.
     override func reset() {
         super.reset()
         received = []

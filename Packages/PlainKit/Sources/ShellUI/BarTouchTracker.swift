@@ -2,15 +2,13 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Knows whether a finger is on the phone bar (the pill or a capsule), so a change of the bar's shape can
-/// wait for the lift: nothing may change width under a touch. It only watches: it never recognizes, never
-/// takes a touch, and no other recognizer can end it early.
+/// Knows whether a finger is on the phone bar, so a change of the bar's shape can wait for the lift. It only watches: it never recognizes
+/// or takes a touch, and no other recognizer can end it early.
 final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
-    /// The views whose touches count.
     var tracked: [UIView] = []
-    /// The last finger lifted (or its touch was cancelled: a menu took it).
+    /// Also when the touch was cancelled (a menu took it).
     var onLift: (() -> Void)?
-    /// The first finger came down, and moved: the swipe up's first points (`TabSwipe.preLift`).
+    /// For the swipe up's first points (`TabSwipe.preLift`).
     var onDown: ((UITouch) -> Void)?
     var onMove: ((UITouch) -> Void)?
     private var touches = Set<UITouch>()
@@ -45,7 +43,7 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, T
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        // One finger only: the swipe up is a one-finger gesture.
+        // The swipe up is a one-finger gesture.
         guard self.touches.count == 1, let touch = touches.first(where: self.touches.contains) else { return }
         onMove?(touch)
     }
@@ -57,9 +55,9 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, T
         let wasDown = isDown
         touches.subtract(ended)
         guard touches.isEmpty else { return }
-        // Nothing to recognize: back to possible for the next touch.
+        // Back to possible for the next touch.
         state = .failed
-        // A finger let go of earlier (`letGo`) lifts unheard: that lift was told already.
+        // A finger let go of earlier (`letGo`) was told already.
         if wasDown { onLift?() }
     }
 

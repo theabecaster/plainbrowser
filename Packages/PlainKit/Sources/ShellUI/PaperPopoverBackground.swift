@@ -3,20 +3,13 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// The page sheet's popover background on a wide screen: the card and its arrow as one paper surface with
-/// one hairline edge, the same hairline the sheet's cards have.
-///
-/// The system's popover draws its arrow and rim as glass, which reads as a grey outline around a Paper card.
-/// Giving it a background color fixes the arrow but leaves no edge over a page of the same paper. So Plain
-/// draws the whole shape, concentric with the cards inside it; UIKit still draws the shadow.
-///
-/// The content draws nothing behind itself in a popover (`PageSheetController`), so there is no seam
-/// between arrow and card.
+/// The page sheet's popover background: the card and its arrow as one paper surface with one hairline edge. The system draws its arrow and
+/// rim as glass, a grey outline around a Paper card; a background color fixes the arrow but leaves no edge over a page of the same paper.
+/// UIKit still draws the shadow. The content draws nothing behind itself in a popover (`PageSheetController`).
 class PaperPopoverBackground: UIPopoverBackgroundView {
-    /// Coal for a private page's sheet (`CoalPopoverBackground`).
     class var isPrivate: Bool { false }
 
-    /// The card's corner: concentric with the sheet's cards (`Radius.large`, inset `Spacing.l`).
+    /// Concentric with the sheet's cards.
     static let cornerRadius = Radius.large + Spacing.l
 
     private let fill = UIView()
@@ -73,8 +66,7 @@ class PaperPopoverBackground: UIPopoverBackgroundView {
         CATransaction.commit()
     }
 
-    /// The arrow's tip in this view: where the popover grows from and shrinks back to
-    /// (`PagePopoverMotion`). Without an arrow, the middle of the top edge.
+    /// Where the popover grows from (`PagePopoverMotion`). Without an arrow, the middle of the top edge.
     var arrowTip: CGPoint {
         switch direction {
         case .down: CGPoint(x: bounds.midX + offset, y: bounds.maxY)
@@ -84,13 +76,11 @@ class PaperPopoverBackground: UIPopoverBackgroundView {
         }
     }
 
-    /// The card and its arrow as one closed shape in `bounds`. The arrow's center sits `offset` from the middle
-    /// of its edge (UIKit's `arrowOffset`), so its tip stays on the button. Near a corner, that corner rounds
-    /// less; closer still, the arrow's side runs straight on into the card's side.
+    /// The arrow's center sits `offset` from the middle of its edge (UIKit's `arrowOffset`). Near a corner, that corner rounds less; closer
+    /// still, the arrow's side runs straight on into the card's side.
     static func outline(in bounds: CGRect, direction: UIPopoverArrowDirection, offset: CGFloat) -> CGPath {
         let vertical = direction == .left || direction == .right
-        // Built for an arrow on the top edge, in a frame where x runs along that edge, then
-        // turned to the real edge.
+        // Built for an arrow on the top edge, then turned to the real edge.
         let along = vertical ? bounds.height : bounds.width
         let across = vertical ? bounds.width : bounds.height
         let shoulder = CGFloat(FixedChoices.pageSheetPopoverArrow.shoulder), tip = CGFloat(FixedChoices.pageSheetPopoverArrow.tip)
@@ -139,7 +129,6 @@ class PaperPopoverBackground: UIPopoverBackgroundView {
     }
 }
 
-/// The same shape in Coal, for the page sheet over a private page.
 final class CoalPopoverBackground: PaperPopoverBackground {
     override class var isPrivate: Bool { true }
 }

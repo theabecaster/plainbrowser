@@ -3,15 +3,13 @@ import BrowserCore
 import Foundation
 import Intelligence
 
-/// The on-device model's availability for a screen that needs it outside a summary run, such as the
-/// first-run intro, which shows before `SummaryService` exists (docs/decisions.md, "Apple Intelligence
+/// The on-device model's availability for a screen that shows before `SummaryService` exists (docs/decisions.md, "Apple Intelligence
 /// availability, shared").
 public enum OnDeviceAI {
-    /// A check that reads the system's answer each time it is called (off the main thread).
+    /// Reads the system's answer each time it is called, off the main thread.
     ///
-    /// Isolated runs get a fixed answer, so nothing depends on the Mac a simulator runs on: the Debug
-    /// override `-PlainAIAvailability` (`AIAvailability.scripted`: one state per call, the last one kept), or
-    /// else an ineligible phone. Each call of this function makes its own script.
+    /// Isolated runs get a fixed answer, so nothing depends on the Mac a simulator runs on: the Debug override `-PlainAIAvailability`
+    /// (`AIAvailability.scripted`: one state per call, the last one kept), or else an ineligible phone.
     public static func availabilityCheck(
         arguments: [String] = ProcessInfo.processInfo.arguments
     ) -> @MainActor () async -> AIAvailability {

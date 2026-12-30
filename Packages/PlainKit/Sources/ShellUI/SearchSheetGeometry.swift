@@ -4,93 +4,79 @@ import Foundation
 
 // Plain values free of UIKit, so `swift test` checks them on macOS.
 
-/// Where the open search sheet sits and how its parts follow one progress value (0 closed: the
-/// resting pill; 1 open).
+/// Where the open search sheet sits and how its parts follow one progress value (0 closed, 1 open).
 enum SearchSheetGeometry {
-    /// The open sheet's top edge as a share of the screen's height.
+    /// A share of the screen's height.
     static var topShare: CGFloat { CGFloat(FixedChoices.searchSheetTopShare) }
     /// Under this height the sheet starts right under the safe area.
     static var shortScreen: CGFloat { CGFloat(FixedChoices.searchSheetShortScreen) }
-    /// The sheet's top never comes closer to the safe area's top than this.
+    /// From the safe area's top.
     static let topMargin: CGFloat = 8
-    /// The field's distance under the sheet's top edge; the handle sits in it.
     static let fieldInset: CGFloat = 16
-    /// The bar's buttons ride up with the sheet and are gone by this progress.
+    /// The bar's buttons are gone by this progress.
     static let barFadeEnd: CGFloat = 0.35
-    /// A release less open than this collapses the sheet.
     static var collapseProgress: CGFloat { CGFloat(FixedChoices.searchSheetCollapseProgress) }
-    /// A flick this fast decides the release.
     static var flickVelocity: CGFloat { CGFloat(FixedChoices.searchSheetFlickVelocity) }
 
-    /// The open sheet's top edge, from the root view's top.
     static func sheetTop(height: CGFloat, safeTop: CGFloat) -> CGFloat {
         let least = safeTop + topMargin
         guard height >= shortScreen else { return least }
         return max(least, (height * topShare).rounded())
     }
 
-    /// The bar's opacity at `progress`.
     static func barAlpha(progress: CGFloat) -> CGFloat {
         1 - min(max(progress / barFadeEnd, 0), 1)
     }
 
-    /// What comes waits this much further than what goes: the render server draws straight lines
-    /// between the curve's points, up to 0.137 apart, and one line must not hold both.
+    /// What comes waits this much further than what goes: the render server draws straight lines between the curve's points, up to 0.137
+    /// apart, and one line must not hold both.
     static let turnGap: CGFloat = 0.14
 
-    /// Cancel's opacity beside a top bar's field: it stands where the bar's buttons were, so it
-    /// comes once they are gone.
+    /// Cancel stands where the bar's buttons were, so it comes once they are gone.
     static func cancelAlpha(progress: CGFloat) -> CGFloat {
         min(max((progress - barFadeEnd - turnGap) / 0.3, 0), 1)
     }
 
-    /// The resting site's name and the open field's text at `progress`: one goes, then the other
-    /// comes.
+    /// The resting site's name goes, then the open field's text comes.
     static func words(progress: CGFloat) -> (host: CGFloat, field: CGFloat) {
         let turn: CGFloat = 0.2
         return (1 - min(max(progress / turn, 0), 1), min(max((progress - turn - turnGap) / 0.25, 0), 1))
     }
 
-    /// The bar's handle and the sheet's at `progress`: the sheet stands just over the bar as it
-    /// leaves, so one hands over to the other and two are never drawn.
+    /// The bar's handle hands over to the sheet's: two are never drawn.
     static func handles(progress: CGFloat) -> (bar: CGFloat, sheet: CGFloat) {
         let turn: CGFloat = 0.15
         return (1 - min(max(progress / turn, 0), 1), min(max((progress - turn - turnGap) / 0.2, 0), 1))
     }
 
-    /// The progress under a finger that has moved `translation` points down from where it took the sheet at
-    /// `start`, over a `travel`-point move. It never passes fully open.
+    /// `translation` is points down from `start`. Never past fully open.
     static func progress(start: CGFloat, translation: CGFloat, travel: CGFloat) -> CGFloat {
         guard travel > 0 else { return start }
         return min(max(start - translation / travel, 0), 1)
     }
 
-    /// Whether a drag released at `progress` with `velocity` (points per second, down positive)
-    /// collapses the sheet.
+    /// `velocity`: points per second, down positive.
     static func collapses(progress: CGFloat, velocity: CGFloat) -> Bool {
         if velocity >= flickVelocity { return true }
         if velocity <= -flickVelocity { return false }
         return progress < collapseProgress
     }
 
-    /// The move that brings the corner of a view laid out at `open` to `rest`'s when `progress` is 0,
-    /// and leaves it alone at 1. Never a scale: the pill draws its glass at the size `scale` gives,
-    /// so its ends stay round (`AddressPill.setMorphScale`).
+    /// The move that brings the corner of a view laid out at `open` to `rest`'s at 0. Never a scale: the pill draws its glass at the size
+    /// `scale` gives, so its ends stay round (`AddressPill.setMorphScale`).
     static func transform(open: CGRect, rest: CGRect, progress: CGFloat) -> CGAffineTransform {
         guard open.width > 0, open.height > 0 else { return .identity }
         let closed = 1 - min(max(progress, 0), 1)
         return CGAffineTransform(translationX: (rest.minX - open.minX) * closed, y: (rest.minY - open.minY) * closed)
     }
 
-    /// How large the pill's glass is drawn at `progress`, as a share of the open field.
     static func scale(open: CGRect, rest: CGRect, progress: CGFloat) -> CGSize {
         guard open.width > 0, open.height > 0 else { return CGSize(width: 1, height: 1) }
         let closed = 1 - min(max(progress, 0), 1)
         return CGSize(width: 1 + (rest.width / open.width - 1) * closed, height: 1 + (rest.height / open.height - 1) * closed)
     }
 
-    /// Whether `point` (in the search sheet's coordinates) lands on the visible side pane
-    /// (`paneFrame`, in the same coordinates), so the sheet's background lets the touch through.
+    /// `point` lands on the visible side pane, so the sheet's background lets the touch through. Both in the sheet's coordinates.
     static func passesToPane(_ point: CGPoint, paneFrame: CGRect?) -> Bool {
         guard let paneFrame, !paneFrame.isEmpty else { return false }
         return paneFrame.contains(point)

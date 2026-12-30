@@ -6,16 +6,14 @@ import MessagesCore
 import UIKit
 import WebEngine
 
-// Comment mentions in the window: a mention row's tap, and a mention card's tap in the chat.
 
 extension BrowserViewController: CommentMentionWindow {
     public var isReadyForCommentMention: Bool {
         Self.isReadyForCommentMention(canOpenMessages: canOpenMessages, restoreDone: session.tabs.isRestoreDone)
     }
 
-    /// Ready once Messages can open and the saved tabs' restore has ended, with them or without (a failed
-    /// read). A window whose restore failed shows its fallback tab, which arriving content takes; tabs read in
-    /// late join the window's (`EngineTabs.sessionLoadedLate`).
+    /// Ready once Messages can open and the saved tabs' restore has ended, with them or without (a failed read). Tabs read in late join the
+    /// window's (`EngineTabs.sessionLoadedLate`).
     nonisolated static func isReadyForCommentMention(canOpenMessages: Bool, restoreDone: Bool) -> Bool {
         canOpenMessages && restoreDone
     }
@@ -25,8 +23,7 @@ extension BrowserViewController: CommentMentionWindow {
         siteCommentsUI.mentionReadyWaiters.append(body)
     }
 
-    /// One of `isReadyForCommentMention`'s parts changed: in the turn the window is ready, before any touch or
-    /// key it handles next, the routes waiting for it take their mark.
+    /// In the turn the window is ready, before any touch or key it handles next, the routes waiting for it take their mark.
     func noteCommentMentionReadiness() {
         guard !siteCommentsUI.mentionReadyWaiters.isEmpty, isReadyForCommentMention else { return }
         let waiters = siteCommentsUI.mentionReadyWaiters
@@ -34,16 +31,13 @@ extension BrowserViewController: CommentMentionWindow {
         for body in waiters { body() }
     }
 
-    /// The tab on screen, the switcher and the address field: what a person starting something else changes.
-    /// Sheets are left out: the window's own (an update intro) may come meanwhile, and every sheet gives way to
+    /// What a person starting something else changes. Sheets are left out: the window's own may come meanwhile, and every sheet gives way to
     /// the route anyway.
     public var commentMentionMark: AnyHashable {
         AnyHashable([currentTab?.id.uuidString ?? "", isShowingGallery ? "gallery" : "", isEditingAddress ? "editing" : ""])
     }
 
-    /// What the person started in this window: a tap, a key or an edit (`PersonActivityWatcher`), a shortcut,
-    /// Back or Forward, the address field or the switcher opened, and a link or form followed in a page (the
-    /// pool's counts). Each only grows, so the sum changes with any of them.
+    /// What the person started in this window. Each count only grows, so the sum changes with any of them.
     public var commentMentionActions: Int {
         siteCommentsUI.personActions &+ session.pool.tappedNavigations &+ session.pool.historyNavigations
     }
@@ -52,7 +46,6 @@ extension BrowserViewController: CommentMentionWindow {
         siteCommentsUI.personActions &+= 1
     }
 
-    /// Watches the window for the person's taps, keys and typing, once it has one.
     func watchPersonActivity() {
         guard siteCommentsUI.activityWatcher == nil, let window = view.window else { return }
         let watcher = PersonActivityWatcher()
@@ -61,9 +54,7 @@ extension BrowserViewController: CommentMentionWindow {
         siteCommentsUI.activityWatcher = watcher
     }
 
-    /// A mention row's tap, checked: whatever covers the window gives way, then the page loads as content
-    /// arriving from outside Plain in a regular tab with no opener (the window's fallback on screen, else a new
-    /// tab; from the private side the window changes mode first), then the thread opens over it at the comment.
+    /// Whatever covers the window gives way, then the page loads in a regular tab with no opener, then the thread opens over it at the comment.
     /// Beside the page Messages stays, stepping out of Full Width when `cause` is still current.
     public func openCommentMention(
         _ target: CommentMentionTarget, check: @escaping @MainActor () -> Bool, otherwise: @escaping @MainActor () -> Void,
@@ -78,7 +69,7 @@ extension BrowserViewController: CommentMentionWindow {
         }
         let open = { [weak self] in
             guard let self else { return }
-            // The check again, in the turn that opens the tab.
+            // In the turn that opens the tab.
             guard check() else { return otherwise() }
             let openContent = {
                 if self.isShowingGallery { self.dismissGalleryFading() }
@@ -109,8 +100,7 @@ extension BrowserViewController: CommentMentionWindow {
         }
     }
 
-    /// A mention row's chat path, as a notification's tap (`openMessagesFromNotification`), with the route's
-    /// check again in the turn that opens the chat, once a sheet has given way.
+    /// As a notification's tap, with the route's check again in the turn that opens the chat.
     public func openCommentMentionChat(conversationID: String?, check: @escaping @MainActor () -> Bool, cause: PaneCause) {
         let deferredCause: PaneCause = switch cause {
         case .user: .late(sidePaneUI.ticket(), door: "commentMention.chat")
@@ -126,9 +116,8 @@ extension BrowserViewController: CommentMentionWindow {
         }
     }
 
-    /// The card in the chat: a mention card opens its kept page only while its chat is, right now, an accepted
-    /// DM whose peer is not blocked; otherwise it still opens the comment at the site's root (`page: nil`). Nil
-    /// for any other card.
+    /// A mention card opens its kept page only while its chat is an accepted DM whose peer is not blocked; otherwise it opens the comment at
+    /// the site's root (`page: nil`). Nil for any other card.
     static func mentionCardTarget(
         _ card: MessageCard, in conversationID: String, service: MessagesService
     ) -> (host: String, comment: UUID, page: URL?)? {

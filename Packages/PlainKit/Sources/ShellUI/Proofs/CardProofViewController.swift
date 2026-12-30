@@ -5,26 +5,23 @@ import Messages
 import PerfSignposts
 import UIKit
 
-/// One card build in the card proof's results.
 nonisolated struct CardProofResult: Codable, Sendable {
     var url: String
     var platform: String
     var round: Int
     var build: CardBuild
-    /// Ready under 1.5 s. Ready is the card with its text; the picture's time is reported beside it
-    /// (`build.pictureMs`) and is no part of the pass.
+    /// The card with its text under 1.5 s. The picture's time (`build.pictureMs`) is no part of the pass.
     var passed: Bool
     var context: ProofContext
 }
 
-/// The card proof's file: every build, and the Facebook check.
 nonisolated struct CardProofRun: Codable, Sendable {
     var results: [CardProofResult]
     var facebook: FacebookCheck?
 }
 
-/// The card build proof: builds the corpus' Instagram, YouTube and X cards one after another, off the main
-/// thread, and shows each with its time, as a conversation draws it. Also asks Facebook's oEmbed without a token.
+/// Builds the corpus' Instagram, YouTube and X cards one after another, off the main thread, and shows each with its time. Also asks
+/// Facebook's oEmbed without a token.
 final class CardProofViewController: UITableViewController {
     private let proofs: ProofsController
     private let builder = CardBuilder()
@@ -35,7 +32,6 @@ final class CardProofViewController: UITableViewController {
     private var facebook: FacebookCheck?
     private var running: Task<Void, Never>?
     private static let budgetMs: Double = 1500
-    /// A public Facebook post for the tokenless oEmbed check.
     private static let facebookPost = URL(string: "https://www.facebook.com/facebook/posts/10153231379946729")!
 
     init(proofs: ProofsController) {
@@ -70,7 +66,7 @@ final class CardProofViewController: UITableViewController {
         images = [:]
         rows = [:]
         tableView.reloadData()
-        // The builder tells of the text card off the main thread: a weak hold it may carry there.
+        // The builder calls back off the main thread.
         let screen = WeakScreen(self)
         running = Task { [weak self, builder, links, proofs] in
             for round in 1...rounds {
@@ -78,7 +74,6 @@ final class CardProofViewController: UITableViewController {
                     guard !Task.isCancelled else { break }
                     let id = UUID()
                     let context = proofs.context()
-                    // The card shows when its text is ready; the picture follows.
                     let build = await builder.build(link.url) { text in
                         Task { @MainActor in screen.value?.show(text, of: link, id: id, round: round, context: context, image: nil) }
                     }
@@ -99,8 +94,8 @@ final class CardProofViewController: UITableViewController {
         }
     }
 
-    /// One build's row: made when the card's text is ready, then given its picture and final times. A text card that
-    /// comes after its own finished build (the hop to the main thread lost the race) is dropped.
+    /// Called when the card's text is ready, then with its picture and final times. A text card that comes after its own finished build is
+    /// dropped.
     private func show(_ build: CardBuild, of link: ProofLink, id: UUID, round: Int, context: ProofContext, image: UIImage?) {
         let final = build.totalMs > 0
         let result = CardProofResult(
@@ -118,10 +113,9 @@ final class CardProofViewController: UITableViewController {
             images[row] = image
             let path = IndexPath(row: row, section: 0)
             if hadPlace == (build.card.imageAspect != nil), let cell = tableView.cellForRow(at: path) as? CardProofCell {
-                // The same height: the picture fades into its place.
                 cell.configure(result, image: image, fadesPicture: true)
             } else {
-                // The picture's place opened or closed (a picture that never came).
+                // The picture's place opened or closed.
                 tableView.reloadRows(at: [path], with: .fade)
             }
         } else {
@@ -156,7 +150,6 @@ final class CardProofViewController: UITableViewController {
     }
 }
 
-/// A weak hold on the screen, for a callback that comes off the main thread and hops back.
 private nonisolated final class WeakScreen: @unchecked Sendable {
     weak var value: CardProofViewController?
     init(_ value: CardProofViewController) { self.value = value }

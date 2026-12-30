@@ -26,7 +26,7 @@ final class DatabaseMemoryRelease {
         for observer in observers { center.removeObserver(observer) }
     }
 
-    /// The release under way, if any, for tests.
+    /// For tests.
     var current: Task<Void, Never>? { running }
 
     private func requested() {

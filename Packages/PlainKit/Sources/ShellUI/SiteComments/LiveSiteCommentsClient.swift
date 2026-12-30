@@ -4,9 +4,7 @@ import FeatureUI
 import Foundation
 import Messages
 
-/// What the sheet's client asks Messages for comment mentions: the post whose answer decides the cards, the Delete
-/// within 2 minutes that takes them back, and Remove My Name. The engine behind `MessagesService` owns each one, so
-/// it survives the sheet.
+/// What the sheet's client asks Messages for comment mentions. The engine behind `MessagesService` owns each one, so it survives the sheet.
 @MainActor protocol SiteCommentMentionsOwner: AnyObject, Sendable {
     func postComment(
         _ draft: CommentMentionDraft, post: @escaping @Sendable () async throws(CommentsError) -> Comment
@@ -17,9 +15,8 @@ import Messages
 
 extension MessagesService: SiteCommentMentionsOwner {}
 
-/// The sheet's client over Messages' `SiteCommentsFeed`, in the sheet's types and failures. Reads carry no account
-/// (the feed's client reads over its own session); writes use Messages' signed-in session. A post that names friends,
-/// a Delete and Remove My Name go through Messages (`mentions`), which owns their cards.
+/// The sheet's client over Messages' `SiteCommentsFeed`. Reads carry no account; writes use Messages' signed-in session. A post that names
+/// friends, a Delete and Remove My Name go through Messages (`mentions`), which owns their cards.
 nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
     let feed: SiteCommentsFeed
     let mentions: any SiteCommentMentionsOwner
@@ -53,8 +50,7 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
         }
     }
 
-    /// A post that names friends: Messages freezes the recipients first, then sends the post with its `mentions`; the
-    /// server's answer decides each card. The stored comment comes back with the mentions the server kept.
+    /// Messages freezes the recipients first; the server's answer decides each card. The comment comes back with the mentions the server kept.
     func post(
         _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
     ) async throws(SiteCommentsPostFailure) -> SiteComment {
@@ -73,8 +69,7 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
         }
     }
 
-    /// Every post from the sheet: Messages sends it only while `account` (the account that tapped Post) is signed in, and
-    /// signs its request only as that account (`MessagesEngine.sending(as:_:)`).
+    /// Sent only while `account` (the one that tapped Post) is signed in, and signed only as that account (`MessagesEngine.sending(as:_:)`).
     func post(
         _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, as account: String?
     ) async throws(SiteCommentsPostFailure) -> SiteComment {
@@ -99,8 +94,7 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
         try await removeMyName(from: comment, as: nil)
     }
 
-    /// Remove My Name as `account`, the account that tapped: Messages sends it only while that
-    /// account is signed in.
+    /// Sent only while `account`, the one that tapped, is signed in.
     func removeMyName(from comment: UUID, as account: String?) async throws(SiteCommentsActionError) {
         do {
             try await mentions.removeMyName(fromComment: comment, as: account)
@@ -113,7 +107,7 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
         await deleteWithinWindow(comment, host: host, tappedAt: tappedAt, as: nil)
     }
 
-    /// The Delete within the window as `account`, the account that tapped Delete.
+    /// `account`: the one that tapped Delete.
     func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date, as account: String?) async -> SiteCommentDeleteOutcome {
         switch await mentions.deleteComment(comment, host: host, tappedAt: tappedAt, as: account) {
         case .outsideWindow: .outsideWindow
@@ -183,8 +177,7 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
         return comment
     }
 
-    /// The server's comment with what this phone knows of it. Its mentions are the ones the server stored: an answer
-    /// without them has none.
+    /// Its mentions are the ones the server stored: an answer without them has none.
     static func comment(_ comment: Comment, isOwn: Bool, isLiked: Bool) -> SiteComment {
         var shown = SiteComment(
             id: comment.id, authorID: comment.authorID, handle: comment.handle, isOwn: isOwn, replyTo: comment.replyToHandle,
@@ -198,7 +191,7 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
         return shown
     }
 
-    /// A page in the sheet's types; `mentionsOn` is the thread's own `"mentions": true`.
+    /// `mentionsOn` is the thread's own `"mentions": true`.
     static func page(_ page: SiteCommentsFeedPage) -> SiteCommentsPage {
         var answer = SiteCommentsPage(
             comments: page.items.map { comment($0) }, next: page.next, isReadOnly: page.isReadOnly, mentionsOn: page.mentionsOn
@@ -217,7 +210,6 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
         }
     }
 
-    /// What an answer said about the thread or the account, if anything.
     static func change(_ error: CommentsError) -> SiteCommentsChange? {
         switch error {
         case .off: .off

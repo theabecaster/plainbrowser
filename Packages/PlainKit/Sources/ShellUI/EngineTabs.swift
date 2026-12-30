@@ -464,7 +464,6 @@ final class EngineTabs {
         store.moveSplit(
             split, in: window, to: index, among: entries(private: entry.isPrivate, profile: entry.profileID).map(\.id)
         )
-        // sidebar show the new order).
         scheduleChange()
     }
 

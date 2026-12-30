@@ -3,12 +3,9 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// The post viewer: a card's post over the chat. Plain's header (Close, where the page is, "Open as Tab", a small menu)
-/// over the page's place. The view owns no web view: `pageContainer` is only where the pool puts one.
+/// The post viewer: a card's post over the chat. It owns no web view: `pageContainer` is only where the pool puts one.
 final class PostViewerView: UIView, UIGestureRecognizerDelegate {
-    /// Where the pool puts the page (`WebViewPool.attach(_:to:)`).
     let pageContainer = UIView()
-    /// A swipe down on the header closes the viewer under the finger.
     let dismissPan = UIPanGestureRecognizer()
 
     var onClose: (() -> Void)?
@@ -27,18 +24,16 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     private let hostLabel = UILabel()
     private let progressBar = ProgressBar.pageLoad()
     private var isLoading = false
-    /// "Open as Tab" with its words, and as its symbol alone where the header is narrow.
+    /// With its words; as its symbol alone where the header is narrow.
     private var tabConfiguration = UIButton.Configuration.plain()
-    /// The post frame's stand-in, with the card's picture, until the page has something to show.
     private var cover: PostFrameView?
 
     static var headerHeight: CGFloat { CGFloat(FixedChoices.postViewerHeaderHeight) }
 
-    /// Where the page starts, in the viewer's own coordinates.
+    /// In the viewer's own coordinates.
     var contentTop: CGFloat { headerTop + Self.headerHeight }
 
-    /// Beside the pane the viewer lies under the top bar: its header's controls start this far from its top edge, and its
-    /// paper fills the space above them, under the bar's glass. Nil: the safe area.
+    /// Beside the pane the viewer lies under the top bar: its header's controls start this far from its top edge. Nil: the safe area.
     var topReserve: CGFloat? {
         didSet { if oldValue != topReserve { setNeedsLayout() } }
     }
@@ -49,7 +44,6 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         super.init(frame: frame)
         backgroundColor = Palette.background
         accessibilityIdentifier = "postViewer"
-        // The chat under the viewer is not read while it shows.
         accessibilityViewIsModal = true
         clipsToBounds = true
 
@@ -128,8 +122,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The header's words: the page's title over its host. A framed post's own header names who posted it, so the viewer's
-    /// says only where it is from.
+    /// The page's title over its host; for a framed post the host alone, since the post's own header names who posted it.
     func setTitle(_ title: String?, url: URL?) {
         var host = url?.host() ?? ""
         if host.hasPrefix("www.") { host.removeFirst(4) }
@@ -141,14 +134,12 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         setNeedsLayout()
     }
 
-    /// Back shows only with a page to go back to (the viewer's page went on from the post).
     func setCanGoBack(_ canGoBack: Bool) {
         guard backButton.isHidden == canGoBack else { return }
         backButton.isHidden = !canGoBack
         setNeedsLayout()
     }
 
-    /// The load's progress along the header's lower edge; gone once the page is in.
     func setProgress(_ value: Double, isLoading: Bool) {
         if isLoading {
             if !self.isLoading { progressBar.begin() }
@@ -159,7 +150,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         self.isLoading = isLoading
     }
 
-    /// Puts `view` over the page's place until the page shows (`dropCover`).
+    /// Until the page shows (`dropCover`).
     func setCover(_ view: PostFrameView?) {
         cover?.removeFromSuperview()
         cover = view
@@ -171,32 +162,29 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         pageContainer.addSubview(view)
     }
 
-    /// The pool put the page in: the cover stays over it.
     func keepCoverOnTop() {
         if let cover { pageContainer.bringSubviewToFront(cover) }
     }
 
-    /// The page has something to show: the cover fades off it.
     func dropCover() {
         guard let cover else { return }
         self.cover = nil
         Motion.animate(Motion.quick, crossfading: pageContainer, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
     }
 
-    /// A picture of the viewer as it opens, for the zoom from the card: the header and the cover, never live.
+    /// For the zoom from the card: the header and the cover, never live.
     static func standIn(url: URL?, cover: PostFrameView, size: CGSize, safeTop: CGFloat) -> UIView {
         let view = PostViewerView(frame: CGRect(origin: .zero, size: size))
         view.standInSafeTop = safeTop
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
-        // A post frame's own header names the post (`setTitle`).
         view.setTitle(nil, url: url)
         view.layoutIfNeeded()
         view.setCover(cover)
         return view
     }
 
-    /// A stand-in is not in a window when it is laid out: it is told the safe area's top.
+    /// A stand-in is not in a window when it is laid out.
     private var standInSafeTop: CGFloat?
 
     override func layoutSubviews() {
@@ -205,7 +193,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         let height = Self.headerHeight
         header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: top + height)
         pageContainer.frame = CGRect(x: 0, y: top + height, width: bounds.width, height: max(0, bounds.height - top - height))
-        // Turned or folded, the cover keeps clear what the post will (a stand-in was told).
+        // Turned or folded, the cover keeps clear what the post will.
         if standInSafeTop == nil { cover?.setObscured(UIEdgeInsets(top: 0, left: 0, bottom: safeAreaInsets.bottom, right: 0)) }
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         func placed(_ rect: CGRect) -> CGRect {
@@ -217,8 +205,8 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         let buttonY = top + (height - target) / 2
         closeButton.frame = placed(CGRect(x: left, y: buttonY, width: target, height: target))
         moreButton.frame = placed(CGRect(x: right - target, y: buttonY, width: target, height: target))
-        // The words keep a third of the row at least. Where "Open as Tab" would leave them less, it shows as its symbol
-        // alone; its spoken label stays. Measured before mirroring, so it is the same right to left.
+        // The words keep a third of the row at least; else "Open as Tab" shows as its symbol alone. Measured before mirroring, so it is the same
+        // right to left.
         backButton.frame = placed(CGRect(x: left + target, y: buttonY, width: target, height: target))
         let textLeft = left + target * (backButton.isHidden ? 1 : 2) + Spacing.xs
         let room = right - target - textLeft
@@ -242,7 +230,7 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
         progressBar.frame = CGRect(x: 0, y: header.bounds.height - 2.5, width: bounds.width, height: 2.5)
     }
 
-    /// Over the chat it takes the touches beside it too (the closed Duo's column): the chat under it is out of reach.
+    /// Takes the touches beside it too (the closed Duo's column): the chat under it is out of reach.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if accessibilityViewIsModal, let superview { return superview.bounds.contains(convert(point, to: superview)) }
         return super.point(inside: point, with: event)
@@ -250,7 +238,6 @@ final class PostViewerView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: UIGestureRecognizerDelegate
 
-    /// Only a downward drag closes: a sideways one is not the viewer's.
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === dismissPan else { return true }
         let velocity = dismissPan.velocity(in: self)

@@ -532,7 +532,7 @@ final class MessagesServiceModel: MessagesUIModel {
         if !gone.isEmpty { releaseOffMain(gone) }
     }
 
-    /// with the thread's read (`MessagesThread.derive`).
+    /// Made off the main actor with the thread's read (`MessagesThread.derive`). `each`: per item, nil where it is not a bubble.
     nonisolated struct Converted: Sendable {
         let messages: [ChatMessage]
         let each: [ChatMessage?]

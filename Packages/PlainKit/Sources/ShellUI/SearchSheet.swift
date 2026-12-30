@@ -543,8 +543,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         }
     }
 
-    /// (copied link, the default-browser ask, recent pages, closed tabs). Every row is laid out in the scroll
-    /// view, so this bounds the work.
+    /// Every row is laid out in the scroll view, so this bounds the work.
     static let maxRows = max(
         FixedChoices.maxAddressBarSuggestions,
         2 + FixedChoices.focusReadingList + FixedChoices.focusRecentPages + FixedChoices.focusClosedTabs

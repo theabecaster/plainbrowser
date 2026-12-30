@@ -4,16 +4,13 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import WebKit
 
-/// Counts what the person starts in a window, so a mention row's tap waiting meanwhile gives way: a tap or a
-/// press anywhere in the window, a sheet included, and a drag outside a page. A page's own scroll, zoom and
-/// edge swipe are reading, not starting something; the pool counts the swipe's Back or Forward. A key going
-/// down (`notePresses`) and an edit the person makes in any field of the window count too. It only watches:
-/// it never recognizes, never takes a touch, and nothing can end it early.
+/// Counts what the person starts in a window, so a mention row's tap waiting meanwhile gives way: a tap or a press anywhere, a drag outside
+/// a page, a key going down and an edit in any field. A page's own scroll, zoom and edge swipe are reading; the pool counts the swipe's
+/// Back or Forward. It only watches: it never recognizes or takes a touch, and nothing can end it early.
 final class PersonActivityWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
     /// A touch that ended this far from where it began is a drag (points).
     static let slop: CGFloat = 10
 
-    /// Called once for each lift, key press or edit that counts.
     var onAction: (() -> Void)?
     private var starts: [ObjectIdentifier: (point: CGPoint, inPage: Bool)] = [:]
 
@@ -29,20 +26,19 @@ final class PersonActivityWatcher: UIGestureRecognizer, UIGestureRecognizerDeleg
         center.addObserver(self, selector: #selector(textChanged(_:)), name: UITextView.textDidChangeNotification, object: nil)
     }
 
-    /// Watches `window`: its touches here, its keys through the window when it is a browser window.
+    /// Its touches here, its keys through the window when it is a browser window.
     func watch(_ window: UIWindow) {
         window.addGestureRecognizer(self)
         (window as? BrowserWindow)?.activityWatcher = self
     }
 
-    /// A key event reached the window (`BrowserWindow.sendEvent`), before anything in it handles it. Only a key
-    /// going down counts: the key that made the tap lifts after it.
+    /// From `BrowserWindow.sendEvent`. Only a key going down counts: the key that made the tap lifts after it.
     func notePresses(_ event: UIPressesEvent) {
         guard event.allPresses.contains(where: { $0.phase == .began }) else { return }
         onAction?()
     }
 
-    /// The person changed a field's text in this window (`OwnTextEdit`: Plain's changes do not count).
+    /// Plain's own changes do not count (`OwnTextEdit`).
     @objc private func textChanged(_ note: NSNotification) {
         guard !OwnTextEdit.isRunning, let window = view, let field = note.object as? UIView, field.window === window else { return }
         onAction?()
@@ -79,7 +75,7 @@ final class PersonActivityWatcher: UIGestureRecognizer, UIGestureRecognizerDeleg
         settle()
     }
 
-    /// Every finger lifted: nothing to recognize, back to possible for the next touch.
+    /// Back to possible for the next touch.
     private func settle() {
         guard starts.isEmpty else { return }
         state = .failed

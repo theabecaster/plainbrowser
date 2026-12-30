@@ -4,18 +4,15 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-// The main actions in the iPad's menu bar (the Command-key overlay elsewhere). Each menu item is a command of the browser's
-// own shortcut table (BrowserCore `KeyShortcut`, `+KeyCommands`), with the same action, key and property list, so a key has
-// one definition and one rule. The menu adds only what has no key there: New Window and Settings (docs/decisions.md, "iPad:
-// the Duo's inner screen").
+// The iPad's menu bar (the Command-key overlay elsewhere). Each item is a command of the browser's own shortcut table (BrowserCore
+// `KeyShortcut`), with the same action, key and property list, so a key has one definition. Only New Window and Settings are the menu's own
+// (docs/decisions.md, "iPad: the Duo's inner screen").
 
-/// The browser's commands for the app's main menu (`UIApplicationDelegate.buildMenu(with:)`).
+/// For `UIApplicationDelegate.buildMenu(with:)`.
 public enum BrowserCommands {
-    /// Adds Plain's commands to the system's menus.
     public static func build(_ builder: any UIMenuBuilder) {
         guard builder.system == .main else { return }
-        // The system's own New, text size and Settings items take keys Plain's items use (⌘N, ⌘+ ⌘−, ⌘,): Plain's replace
-        // them, so a key means one thing.
+        // The system's own New, text size and Settings items take keys Plain's items use (⌘N, ⌘+ ⌘−, ⌘,).
         builder.remove(menu: .newItem)
         builder.remove(menu: .textSize)
         builder.remove(menu: .preferences)
@@ -45,7 +42,7 @@ public enum BrowserCommands {
             builder.insertChild(UIMenu(options: .displayInline, children: tabCommands), atEndOfMenu: .file)
         }
 
-        // Find on Page takes the system's Find menu (⌘F, ⌘G, ⇧⌘G).
+        // In place of the system's Find menu.
         let find: [UIMenuElement] = [command(.find), command(.findNext), command(.findPrevious)]
         var foundFind = false
         builder.replaceChildren(ofMenu: .find) { _ in
@@ -59,7 +56,6 @@ public enum BrowserCommands {
         builder.insertChild(UIMenu(options: .displayInline, children: [
             command(.reload), command(.stop), command(.reader), command(.showAllTabs),
         ]), atStartOfMenu: .view)
-        // The side pane's own keys (`sidePaneKeyCommands`).
         builder.insertChild(UIMenu(options: .displayInline, children: [
             own(String(localized: "Show Side Pane"), "s", [.control, .command], #selector(BrowserViewController.sidePaneKeyToggle)),
             own(String(localized: "Wider Side Pane"), "]", [.control, .command], #selector(BrowserViewController.sidePaneKeyWider)),
@@ -86,7 +82,6 @@ public enum BrowserCommands {
         ]), atEndOfMenu: .application)
     }
 
-    /// The browser's shortcut as a menu item (`ShortcutCommands`).
     private static func command(_ shortcut: KeyShortcut) -> UIKeyCommand {
         let key = shortcut.keys[0]
         let command = UIKeyCommand(
@@ -98,14 +93,13 @@ public enum BrowserCommands {
         return command
     }
 
-    /// A menu item of the menu's own (no shortcut in the browser's table).
     private static func own(_ title: String, _ input: String, _ modifiers: UIKeyModifierFlags, _ action: Selector) -> UIKeyCommand {
         let command = UIKeyCommand(title: title, action: action, input: input, modifierFlags: modifiers)
         command.wantsPriorityOverSystemBehavior = true
         return command
     }
 
-    /// The browser `window` shows: its root, or the first child of its navigation controller.
+    /// Its root, or the first child of its navigation controller.
     static func browser(in window: UIWindow) -> BrowserViewController? {
         let root = window.rootViewController
         return root as? BrowserViewController ?? root?.children.lazy.compactMap { $0 as? BrowserViewController }.first
@@ -113,7 +107,6 @@ public enum BrowserCommands {
 }
 
 extension BrowserViewController {
-    /// Show Side Pane reads Hide Side Pane while the pane is open.
     override public func validate(_ command: UICommand) {
         super.validate(command)
         // Find reads Search Tabs over the switcher.
@@ -127,15 +120,13 @@ extension BrowserViewController {
     }
 }
 
-/// The browser's window. The menu's own items (New Window, Settings) land here, at the end of the responder chain, and act
-/// on this window's browser. So does a shortcut sent while nothing in the window is first responder: it acts in the window
-/// it was sent to.
+/// The end of the responder chain: the menu's own items, and a shortcut sent while nothing in the window is first responder, act on this
+/// window's browser.
 public final class BrowserWindow: UIWindow {
     private var browser: BrowserViewController? { BrowserCommands.browser(in: self) }
     private var noticeCheckScheduled = false
 
-    /// Every modal presentation in this window (sheets, alerts, popovers, system pickers) removes its transition view when
-    /// dismissal finishes, interactive swipes included. O(1) when no notice toast retry is owed.
+    /// Every modal presentation removes its transition view here when its dismissal finishes, interactive swipes included.
     override public func willRemoveSubview(_ subview: UIView) {
         super.willRemoveSubview(subview)
         guard let browser, browser.isNoticeRetryOwed, !noticeCheckScheduled else { return }
@@ -148,37 +139,34 @@ public final class BrowserWindow: UIWindow {
     }
 
     #if DEBUG
-    /// Isolated Debug test runs only: called for each key event that reaches a browser window, so a UI test can tell a key the
+    /// Isolated Debug test runs only, as the two below: called for each key event that reaches a browser window, so a UI test can tell a key the
     /// simulator never delivered from one Plain ignored (docs/decisions.md, "⌘-key UI tests on the Duo simulator").
     public static var keyEventReached: (@MainActor () -> Void)?
-    /// Isolated Debug test runs only: called when a tab switch starts or ends.
+    /// A tab switch starts or ends.
     public static var tabSwitchChanged: (@MainActor (Bool) -> Void)?
-    /// Isolated Debug test runs only: called when a Next Tab / Previous Tab press waits behind a running switch.
+    /// A Next Tab / Previous Tab press waits behind a running switch.
     public static var tabSwitchQueued: (@MainActor () -> Void)?
     #endif
 
     // MARK: The launch's touches and keys (docs/research/update-intro.md §3.1)
 
-    /// Set while an update intro may still come in at launch; nothing below is recorded otherwise.
+    /// While an update intro may still come in at launch; nothing below is recorded otherwise.
     public var watchesLaunchInput = false {
         didSet { if !watchesLaunchInput { liftWaiters = [] } }
     }
-    /// A touch reached this window. The launch splash keeps the touch that ends it.
+    /// The launch splash keeps the touch that ends it.
     public private(set) var hasBeenTouched = false
-    /// A hardware key reached this window.
     public private(set) var hasBeenPressed = false
     public private(set) var isTouching = false
     private var liftWaiters: [() -> Void] = []
-    /// Counts the person's keys in this window (`PersonActivityWatcher.watch`).
     weak var activityWatcher: PersonActivityWatcher?
 
-    /// A finger is on this window now, at any time (`isTouching` is the launch's own, kept only while `watchesLaunchInput`).
+    /// At any time (`isTouching` is the launch's own, kept only while `watchesLaunchInput`).
     public private(set) var fingersDown = false
-    /// The touches on this window now, by kind (`StaleTouches`).
     private var knownTouches = WindowTouches()
     private var fingerLiftWaiters: [() -> Void] = []
 
-    /// An update intro tried again on a return to Plain watches from now: what came before does not count.
+    /// For an update intro tried again on a return to Plain: what came before does not count.
     public func restartLaunchInputWatch() {
         hasBeenTouched = false
         hasBeenPressed = false
@@ -186,14 +174,13 @@ public final class BrowserWindow: UIWindow {
         watchesLaunchInput = true
     }
 
-    /// Calls `body` once no finger is on this window: now, or after the event the last one lifts in. Kept whatever the launch
-    /// does (`QuietMoment`).
+    /// Now, or after the event the last finger lifts in. Kept whatever the launch does.
     public func whenFingersLift(_ body: @escaping () -> Void) {
         guard fingersDown else { return body() }
         fingerLiftWaiters.append(body)
     }
 
-    /// Calls `body` once no finger is on this window: now, or when the last one lifts.
+    /// Now, or when the last finger lifts.
     public func whenTouchesLift(_ body: @escaping () -> Void) {
         guard isTouching else { return body() }
         liftWaiters.append(body)
@@ -203,7 +190,7 @@ public final class BrowserWindow: UIWindow {
         #if DEBUG
         if Self.losesASwipesEnd, losesEnd(of: event) { return }
         #endif
-        // Background work that holds the main thread waits for touches to stop (`MainThreadQuiet`).
+        // Background work that holds the main thread waits for touches to stop.
         if event.type == .touches {
             MainThreadQuiet.lastTouch = CACurrentMediaTime()
             noteTouches(event)
@@ -211,20 +198,19 @@ public final class BrowserWindow: UIWindow {
         }
         if let presses = event as? UIPressesEvent {
             if watchesLaunchInput { hasBeenPressed = true }
-            // For a mention's tap waiting meanwhile, whatever has the keys.
+            // Whatever has the keys.
             activityWatcher?.notePresses(presses)
         }
         #if DEBUG
-        // A hardware key comes as a `UIPressesEvent` whose `type` is not always `.presses`.
+        // Its `type` is not always `.presses`.
         if event is UIPressesEvent, let reached = Self.keyEventReached { reached() }
         #endif
         super.sendEvent(event)
     }
 
     #if DEBUG
-    /// Isolated test runs only (`-PlainTestLoseSwipeEnd`): the end of the first drag one of the
-    /// browser's view's own pans follows (an edge swipe, the side pane's divider, Reader's swipe)
-    /// never reaches the window, as a touch the system loses.
+    /// Isolated test runs only (`-PlainTestLoseSwipeEnd`): the end of the first drag one of the browser's view's own pans follows never reaches
+    /// the window, as a touch the system loses.
     private static var losesASwipesEnd =
         TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainTestLoseSwipeEnd")
 
@@ -245,7 +231,7 @@ public final class BrowserWindow: UIWindow {
         if touches.begins { StaleTouches.touchesBegan(in: event, of: self, known: knownTouches) }
     }
 
-    /// The window is off the screen: no finger is on it, whatever end never came (`StaleTouches`).
+    /// The window is off the screen: no finger is on it.
     func forgetFingers() {
         knownTouches.forget()
         fingersDown = false
@@ -258,7 +244,7 @@ public final class BrowserWindow: UIWindow {
         guard !fingersDown, !fingerLiftWaiters.isEmpty else { return }
         let waiters = fingerLiftWaiters
         fingerLiftWaiters = []
-        // After this event is delivered: the lift's own tap acts first.
+        // The lift's own tap acts first.
         DispatchQueue.main.async { waiters.forEach { $0() } }
     }
 
@@ -272,7 +258,7 @@ public final class BrowserWindow: UIWindow {
         guard !isTouching, !liftWaiters.isEmpty else { return }
         let waiters = liftWaiters
         liftWaiters = []
-        // After this event is delivered: the lift's own tap acts first.
+        // The lift's own tap acts first.
         DispatchQueue.main.async { waiters.forEach { $0() } }
     }
 
@@ -293,7 +279,7 @@ public final class BrowserWindow: UIWindow {
         }
     }
 
-    // Keyboard and menu commands make no haptics (the app-wide haptics plan).
+    // Keyboard and menu commands make no haptics.
     @objc func commandNewWindow() {
         guard let browser else { return }
         Signposts.signposter.emitEvent(Signposts.command, "newWindow")

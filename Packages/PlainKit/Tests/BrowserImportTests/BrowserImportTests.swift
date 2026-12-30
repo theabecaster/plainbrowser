@@ -5,8 +5,7 @@ import Foundation
 import Storage
 import Testing
 
-/// Synthetic exports (no real browsing data): Safari's zip, Chrome and Firefox bookmark files,
-/// Takeout history, damaged and huge input.
+/// Synthetic exports, no real browsing data.
 @Suite struct BrowserImportTests {
     let now = Date()
     private func micros(daysAgo: Double) -> Int64 { Int64((now.timeIntervalSince1970 - daysAgo * 86_400) * 1_000_000) }
@@ -107,7 +106,6 @@ import Testing
     @Test func safariZipGivesFavoritesReadingListAndHistory() async throws {
         let file = try write(try safariZip(), name: "Safari Export.zip")
         let contents = try await ImportReader.read([file], now: now)
-        // The toolbar first, then the rest in file order; the bookmarklet left out.
         #expect(contents.favorites.map(\.title) == ["Bar One", "Menu & More", "Tomato Soup"])
         #expect(contents.favorites[2].url.absoluteString == "https://soup.example/tomato?x=1&y=2")
         #expect(contents.readingList.map(\.title) == ["A Long Read", "Later"])
@@ -280,7 +278,6 @@ import Testing
         #expect(parsed.links[3].url.absoluteString == "https://quoted.example/")
     }
 
-    /// Bug audit W18: a `>` inside a quoted attribute ended the tag early, so the link was lost.
     @Test func netscapeBookmarksKeepsLinkWhoseQuotedAttributeHoldsGreaterThan() throws {
         let html = """
             <!DOCTYPE NETSCAPE-Bookmark-file-1>
@@ -301,7 +298,7 @@ import Testing
         #expect(parsed.links[0].title == "Quoted")
         #expect(parsed.links[0].added == Date(timeIntervalSince1970: 1_700_000_003))
 
-        // A quote that never closes in its tag does not take the next bookmark with it.
+        // The next bookmark survives.
         let broken = """
             <DL><p>
                 <DT><A TITLE="broken>Bad</A>
@@ -400,7 +397,6 @@ import Testing
     }
 }
 
-/// Builds zips for the tests: stored or deflated entries, optional ZIP64 records.
 enum ZipBuilder {
     static func zip(
         _ files: [(name: String, data: Data, deflate: Bool)], flags: UInt16 = 0, zip64: Bool = false,

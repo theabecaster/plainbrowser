@@ -1,8 +1,7 @@
 import Foundation
 import Synchronization
 
-/// Collects an async sequence's values on its own task, for tests that write and then wait for
-/// what a stream sends. Every wait is bounded. One collector for every suite (it replaced three).
+/// Collects an async sequence's values on its own task. Every wait is bounded.
 public final class StreamCollector<Element: Sendable>: Sendable {
     private final class State: Sendable {
         let values = Mutex<[Element]>([])
@@ -27,16 +26,14 @@ public final class StreamCollector<Element: Sendable>: Sendable {
 
     deinit { task.cancel() }
 
-    /// The values so far.
     public var snapshot: [Element] { state.values.withLock { $0 } }
     public var all: [Element] { snapshot }
-    /// The error the sequence ended with, if any.
     public var error: (any Error)? { state.failure.withLock { $0 } }
     public var isFinished: Bool { state.finished.withLock { $0 } }
 
     public func cancel() { task.cancel() }
 
-    /// Waits until `condition` holds on the values, up to `timeout` seconds. Returns the values.
+    /// Waits up to `timeout` seconds. Returns the values.
     @discardableResult
     public func wait(timeout: Double = 5, until condition: ([Element]) -> Bool) async throws -> [Element] {
         let deadline = ContinuousClock.now + .milliseconds(Int(timeout * 1_000))
@@ -46,12 +43,10 @@ public final class StreamCollector<Element: Sendable>: Sendable {
         return snapshot
     }
 
-    /// True once `count` values arrived, false after `timeout`.
     public func has(_ count: Int, timeout: Duration = .seconds(5)) async -> Bool {
         await poll(timeout) { self.snapshot.count >= count }
     }
 
-    /// True once the sequence ended, false after `timeout`.
     public func ended(timeout: Duration = .seconds(5)) async -> Bool {
         await poll(timeout) { self.isFinished }
     }

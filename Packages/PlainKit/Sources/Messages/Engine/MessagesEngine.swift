@@ -7,26 +7,25 @@ import SQLite3
 import Synchronization
 import os
 
-/// What the live engine is built from. Every outside thing is a seam, so tests script them.
+/// Every outside thing is a seam, so tests script them.
 struct MessagesEngineConfiguration: Sendable {
     var server: FixedChoices.MessagesServer
-    /// Plain Team's account on this server (`FixedChoices.plainTeam`): its `team` marks are kept
-    /// and its `team_a` answers handed to the service. Nil: no account is Plain Team.
+    /// Plain Team's account on this server (`FixedChoices.plainTeam`). Nil: no account is Plain
+    /// Team.
     var plainTeam: ID16?
-    /// Plain Team's account key as the app ships it (the trust anchor, design §6.2): its marks and
-    /// answers are kept, and anything is sealed to it, only while its pinned key is this one.
+    /// Plain Team's account key as the app ships it (the trust anchor): its marks and answers are
+    /// kept, and anything is sealed to it, only while its pinned key is this one.
     var plainTeamKey: Data?
     /// Tests point the engine at a local server; nil is the server's own host.
     var baseURL: URL?
-    /// Where this server's files live (`Application Support/<storeName>`); nil keeps everything
-    /// in memory (tests).
+    /// `Application Support/<storeName>`; nil keeps everything in memory (tests).
     var directory: URL?
     /// `Plain-Client`: `ios/<CFBundleVersion>/<protocol version>`.
     var clientHeader: String
     var secrets: any SecretStore
     var transport: any MessagesTransport
-    /// The App Group's files the extensions read (the session file, the trust snapshot), and
-    /// the Darwin notification posted after each snapshot write. Nil: no extensions (tests).
+    /// The App Group's files the extensions read, and the Darwin notification posted after each
+    /// snapshot write. Nil: no extensions (tests).
     var shared: MessagesSharedFiles?
     var trustNotification: String?
     /// The dev server's sign-in secret, in Debug builds and tests only.
@@ -35,137 +34,122 @@ struct MessagesEngineConfiguration: Sendable {
     var now: @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
     /// Waits; tests make it instant.
     var sleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
-    /// Session-owned revocation retry waits (`scheduleRevocationRetry`); nil falls back to `sleep`.
-    /// Tests inject this separately when verifying stream-reconnect and revocation-retry backoff independently.
+    /// Waits of `scheduleRevocationRetry`; nil falls back to `sleep`.
     var revocationSleep: (@Sendable (TimeInterval) async -> Void)? = nil
-    /// A value in 0..<1 for jitter; tests fix it.
+    /// In 0..<1, for jitter.
     var random: @Sendable () -> Double = { Double.random(in: 0..<1) }
-    /// How long setup waits for the account key from iCloud Keychain, and how often it looks
-    /// (`FixedChoices`); tests shorten them.
+    /// How long setup waits for the account key from iCloud Keychain, and how often it looks.
     var accountKeyWait: TimeInterval = FixedChoices.messagesAccountKeyWait
     var accountKeyPoll: TimeInterval = FixedChoices.messagesAccountKeyPoll
-    /// How long setup rests after the server could not be reached before it tries again by
-    /// itself (`FixedChoices`); nil never retries (tests that count requests).
+    /// How long setup rests after the server could not be reached; nil never retries (tests that
+    /// count requests).
     var enrollRetryDelay: TimeInterval? = FixedChoices.messagesEnrollRetryDelay
-    /// How long accepted records wait before they go up to the history log (`FixedChoices`);
-    /// tests shorten it.
+    /// How long accepted records wait before they go up to the history log.
     var historyUploadDelay: TimeInterval = FixedChoices.messagesHistoryUploadDelay
-    /// Typing's own waits (a signal's gap, a bubble's end): real time, apart from `sleep`, whose
-    /// test double jumps the clock. Tests make it a short poll and move the clock themselves.
+    /// Typing's own waits: real time, apart from `sleep`, whose test double jumps the clock.
     var typingWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
-    /// Optional App Group countdowns folder backing `CountdownIntakeJournal` (tests/app wiring;
-    /// `nil` leaves no journal attached until `attachCountdownIntakeJournal(_:)` is called).
+    /// Nil leaves no journal attached until `attachCountdownIntakeJournal(_:)` is called.
     var countdownJournalDirectory: URL? = nil
-    /// Server-time sampler used by this engine (tests inject an isolated instance so unsampled
-    /// clock tests never race with `ServerTime.shared`).
+    /// Tests inject their own, so they never race with `ServerTime.shared`.
     var serverTime: ServerTime = .shared
-    /// How long Sign Out waits for its best-effort pre-erase flush (`FixedChoices`); tests shorten it.
+    /// For its best-effort flush before the erase.
     var signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait
-    /// Shortens a long countdown message for its Live Activity, on this device (the app's
-    /// on-device model). Nil: the card cuts the text at a word.
+    /// Shortens a long countdown message for its Live Activity, on this device. Nil: the card cuts
+    /// the text at a word.
     var countdownLabelShortener: (any CountdownLabelShortening)? = nil
 }
 
-/// A signed prekey an enrollment sent, kept until the answer is known: when the answer was lost
-/// and the server took it, these are the device's prekeys (review M13).
+/// A signed prekey an enrollment sent, kept until the answer is known: when the answer was lost and
+/// the server took it, these are the device's prekeys.
 struct SavedPrekey: Codable, Sendable, Equatable {
     var pk: Data
     var sig: Data
 }
 
-/// What the device remembers about its session, beside the token (which is in the Keychain).
-/// A small file, so the signed-out state costs no database (storage S4.4).
+/// What the device remembers about its session, beside the token (which is in the Keychain). A
+/// small file, so the signed-out state costs no database (storage S4.4).
 struct StoredSession: Codable, Sendable, Equatable {
     var accountID: String
     var handle: String?
     var memberNumber: Int
     var createdAtMs: UInt64
     var method: String
-    /// This device's id once enrollment has been sent; its keys are in the Keychain by then.
+    /// Set once enrollment has been sent; its keys are in the Keychain by then.
     var deviceID: String?
-    /// The enrollment request's idempotency key, kept until the server's answer is known.
+    /// The enrollment's idempotency key, kept until the server's answer is known.
     var enrollmentKey: String?
     var enrolled = false
     var banned = false
     var bannedRule: Int?
-    /// The session ended on the server: "Sign in again to get messages."
     var invalid = false
     var profileName = ""
-    // The account's own profile (protocol §9A). Optional, so session files written before
-    // these fields still read.
-    /// The server's revision this device's profile was last read from or written as; nil before
-    /// the first read.
+    // The account's own profile (protocol §9A). Optional, so older session files still read.
+    /// The server's revision this device's profile was last read from or written as.
     var profileRevision: UInt64?
     /// A name or photo this device holds that the server has not taken yet.
     var profilePending: ProfilePending?
     /// Nothing readable on the server and nothing here: ask for the name once.
     var profileAsk: Bool?
-    /// Why the server ended the session, when it said (auth §7.6): the Sign In Again line.
+    /// When the server said (auth §7.6).
     var ended: MessagesSessionEnd?
-    /// The prekeys of the enrollment request in flight (`enrollmentKey`).
+    /// Of the enrollment request in flight (`enrollmentKey`).
     var enrollmentPrekeys: [SavedPrekey]?
-    /// This phone asked the person what to do without the account key (`.keyMissing`). The ask
-    /// stays across returns to Plain and launches: the short wait before it never runs twice for
-    /// one sign-in (docs/research/new-device-keys.md §3.1).
+    /// This phone asked the person what to do without the account key (`.keyMissing`). Kept across
+    /// launches: the short wait before the ask never runs twice for one sign-in.
     var keyAsked: Bool?
-    /// The list the device that let this one in had accepted (Use Another Device): a head
-    /// signed by the key it brought (`joinCheckpointKey`) must be it or chain from it before
-    /// this phone enrolls under it, however the key came (protocol §6A step 4). It stays for the
-    /// session: a check that fails never drops it, and only a newer scan replaces it.
+    /// The list the device that let this one in had accepted (Use Another Device): a head signed by
+    /// the key it brought (`joinCheckpointKey`) must be it or chain from it before this phone
+    /// enrolls under it, however the key came (protocol §6A step 4). A check that fails never drops
+    /// it, and only a newer scan replaces it.
     var joinCheckpointVersion: UInt64?
     var joinCheckpointHash: String?
     var joinCheckpointKey: String?
     /// Public key (hex) of a scan-joined key whose session met a `session_invalid` or revoked
-    /// stream (design §13 [r22]). Blocks any lookup or later sign-in of the same account from
-    /// reusing that key until a newer scan verifies and saves a fresh checkpoint for it.
+    /// stream: never reused for the account until a newer scan saves a fresh checkpoint for it.
     var joinRevoked: String?
-    /// The id of the session's token (`PendingSignOuts.id`), written with it at sign-in. The file
-    /// and the Keychain item are written apart, and either can fail, so this file names the
-    /// account of that token only: an older build's file (no id) or one left from another
-    /// session names no token's owner (review rx-adv16).
+    /// The id of the session's token (`PendingSignOuts.id`). The file and the Keychain item are
+    /// written apart, and either can fail, so this file names the account of that token only: one
+    /// with no id, or from another session, names no token's owner.
     var tokenID: String?
 
-    /// The session that scanned ended (or met a `session_invalid` or revoked stream), or the
-    /// session is gone without a word: a key a scan brought has nothing left to serve, and
-    /// without its checkpoint no later session of the account takes it up again (it goes as an
-    /// orphan at the next setup), whatever happened to the note that deletes it.
+    /// When the session that scanned ended: a key a scan brought has nothing left to serve, and
+    /// without its checkpoint no later session of the account takes it up again, whatever happened
+    /// to the note that deletes it.
     mutating func dropJoinCheckpoint() {
         joinCheckpointVersion = nil
         joinCheckpointHash = nil
         joinCheckpointKey = nil
     }
 
-    /// A block list sync that could not finish goes again (`MessagesEngine.blocksSyncOwed`).
+    /// `MessagesEngine.blocksSyncOwed`.
     var blocksSyncOwed: Bool?
     /// A new name or photo the conversations are still owed because a write failed
-    /// (`MessagesEngine.resumeProfileAnnounce`). Here, so it outlives the run.
+    /// (`MessagesEngine.resumeProfileAnnounce`).
     var profileAnnounceOwed: ProfileAnnounceOwed?
 }
 
-/// What is left of an announcement of the account's name and photo (`announceProfile`).
+/// Of the account's name and photo (`announceProfile`).
 struct ProfileAnnounceOwed: Codable, Sendable, Equatable {
-    /// The photo was removed: `no_avatar` goes even where this device never sent one.
+    /// `no_avatar` goes even where this device never sent a photo.
     var removed: Bool
-    /// Every conversation is marked as owing the profile: only the ones that still do are left.
-    /// Marking them again would send it twice.
+    /// Every conversation is marked as owing the profile: marking them again would send it twice.
     var marked: Bool
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").
 enum ProfilePending: String, Codable, Sendable {
-    /// The person saved it: written on top of whatever the server has (last writer wins).
+    /// Written on top of whatever the server has (last writer wins).
     case saved
-    /// Kept without a save (Apple's name for a new account, a name from before §9A): it never
-    /// replaces a profile the server has.
+    /// Kept without a save (Apple's name for a new account): it never replaces a profile the server
+    /// has.
     case kept
 }
 
-/// Messages' engine: the store, the network client and the sync loops behind `MessagesService`
-/// (plan §8, "The app"). One actor: every change to the engine's state is serialized here, the
-/// database work runs on the SQLite layer's queues and the network on URLSession's.
+/// The store, the network client and the sync loops behind `MessagesService`. One actor: every
+/// change to the engine's state is serialized here, the database work runs on the SQLite layer's
+/// queues and the network on URLSession's.
 actor MessagesEngine: MessagesBackend {
-    /// Who may open the help log: closed before a signed-out account's files go, open while an
-    /// account is ready (Codex r29).
+    /// Closed before a signed-out account's files go, open while an account is ready.
     nonisolated let teamLogGate: TeamLogGate? = TeamLogGate(open: false)
     static let log = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "messages")
 
@@ -175,8 +159,7 @@ actor MessagesEngine: MessagesBackend {
 
     private static let droppedHistoryRowLogBox = DroppedHistoryRowLogBox()
 
-    /// Test seam: receives the exact line logged when `accountDataLeftovers()` drops an unsendable
-    /// `history_out` row (`parse`, `seal`, or `idMismatch`). Nil in production. // test seam
+    /// Test seam: the line logged by `logDroppedHistoryOutRow`.
     nonisolated static var droppedHistoryRowLog: (@Sendable (String) -> Void)? {
         get { droppedHistoryRowLogBox.hook.withLock { $0 } }
         set { droppedHistoryRowLogBox.hook.withLock { $0 = newValue } }
@@ -188,9 +171,7 @@ actor MessagesEngine: MessagesBackend {
 
     private static let unsendableLeftoversLogBox = UnsendableLeftoversLogBox()
 
-    /// Test seam: receives the exact line logged when `accountDataLeftovers(strict: true)` skips
-    /// unsent history rows because the account key cannot arrive (`key_absent` or `key_replaced`).
-    /// Nil in production. // test seam
+    /// Test seam: the line logged by `logUnsendableLeftovers`.
     nonisolated static var unsendableLeftoversLog: (@Sendable (String) -> Void)? {
         get { unsendableLeftoversLogBox.hook.withLock { $0 } }
         set { unsendableLeftoversLogBox.hook.withLock { $0 = newValue } }
@@ -202,8 +183,7 @@ actor MessagesEngine: MessagesBackend {
 
     private static let droppedForeignLeftoversLogBox = DroppedForeignLeftoversLogBox()
 
-    /// Test seam: receives the exact line logged when a leftovers file belonging to another account
-    /// is dropped. Nil in production. // test seam
+    /// Test seam: the line logged by `logDroppedForeignLeftovers`.
     nonisolated static var droppedForeignLeftoversLog: (@Sendable (String) -> Void)? {
         get { droppedForeignLeftoversLogBox.hook.withLock { $0 } }
         set { droppedForeignLeftoversLogBox.hook.withLock { $0 = newValue } }
@@ -215,8 +195,7 @@ actor MessagesEngine: MessagesBackend {
 
     private static let unprovenOwnerLeftoversLogBox = UnprovenOwnerLeftoversLogBox()
 
-    /// Test seam: receives the exact line logged when `performSignOutOnServer` refuses to send a
-    /// leftovers file because the pending token's account cannot be proven. Nil in production. // test seam
+    /// Test seam: the line logged by `logUnprovenOwnerLeftovers`.
     nonisolated static var unprovenOwnerLeftoversLog: (@Sendable (String) -> Void)? {
         get { unprovenOwnerLeftoversLogBox.hook.withLock { $0 } }
         set { unprovenOwnerLeftoversLogBox.hook.withLock { $0 = newValue } }
@@ -228,9 +207,7 @@ actor MessagesEngine: MessagesBackend {
 
     private static let switchSkippedLeftoversLogBox = SwitchSkippedLeftoversLogBox()
 
-    /// Test seam: receives the exact line logged when a confirmed account switch skips capturing
-    /// leftovers because the Keychain `.session` token cannot be proven to match `session.json`.
-    /// Nil in production. // test seam
+    /// Test seam: the line logged by `logSwitchSkippedLeftoversCapture`.
     nonisolated static var switchSkippedLeftoversLog: (@Sendable (String) -> Void)? {
         get { switchSkippedLeftoversLogBox.hook.withLock { $0 } }
         set { switchSkippedLeftoversLogBox.hook.withLock { $0 = newValue } }
@@ -242,8 +219,7 @@ actor MessagesEngine: MessagesBackend {
 
     private static let ledgerRecoveryLogBox = LedgerRecoveryLogBox()
 
-    /// Test seam: receives the exact line logged by `logLedgerRecovery(file:step:outcome:)`.
-    /// Nil in production. // test seam
+    /// Test seam: the line logged by `logLedgerRecovery(file:step:outcome:)`.
     nonisolated static var ledgerRecoveryLog: (@Sendable (String) -> Void)? {
         get { ledgerRecoveryLogBox.hook.withLock { $0 } }
         set { ledgerRecoveryLogBox.hook.withLock { $0 = newValue } }
@@ -260,17 +236,16 @@ actor MessagesEngine: MessagesBackend {
 
     private static let historyRecordSealerOverrideBox = HistoryRecordSealerOverrideBox()
 
-    /// Test seam: replaces `keys.sealRecord(_:)` inside `accountDataLeftovers()` when set
-    /// (DEBUG builds only). Nil by default. // test seam
+    /// Test seam: replaces `keys.sealRecord(_:)` inside `accountDataLeftovers()` (DEBUG builds
+    /// only).
     nonisolated static var historyRecordSealerOverride: (@Sendable (HistoryRecord) throws -> (id: Data, blob: Data))? {
         get { historyRecordSealerOverrideBox.hook.withLock { $0 } }
         set { historyRecordSealerOverrideBox.hook.withLock { $0 = newValue } }
     }
     #endif
 
-    /// Logs one line for a deterministically unsendable `history_out` row dropped during Sign Out,
-    /// containing only the hex record id and public reason (`parse`, `seal`, or `idMismatch`) and no
-    /// row content (round 14, B4).
+    /// A `history_out` row that can never be sent, dropped during Sign Out. Logs only the hex
+    /// record id and the reason, never row content.
     nonisolated static func logDroppedHistoryOutRow(recordID: Data, reason: String) {
         let recordIDHex = Hex.encode(recordID)
         let line = "messages.signOut dropped unsendable history_out row id=\(recordIDHex) reason=\(reason)"
@@ -278,10 +253,8 @@ actor MessagesEngine: MessagesBackend {
         droppedHistoryRowLog?(line)
     }
 
-    /// Logs one public line when `accountDataLeftovers(strict: true)` proceeds without unsent
-    /// history rows because the account key cannot arrive (`key_absent` or `key_replaced`),
-    /// carrying only the row count (or `unknown` when counting failed) and reason (no ids, no
-    /// content).
+    /// `accountDataLeftovers(strict: true)` goes on without unsent history rows because the account
+    /// key cannot arrive. Logs only the row count and the reason.
     nonisolated static func logUnsendableLeftovers(rows: Int?, reason: String) {
         let countText = rows.map(String.init) ?? "unknown"
         let line = "messages.leftovers unsendable rows=\(countText) reason=\(reason)"
@@ -289,33 +262,31 @@ actor MessagesEngine: MessagesBackend {
         unsendableLeftoversLog?(line)
     }
 
-    /// Logs one public line when a leftovers file belonging to another account is dropped
-    /// (no account ids, no content).
+    /// A leftovers file belonging to another account is dropped. No account ids in the log.
     nonisolated static func logDroppedForeignLeftovers() {
         let line = "messages.leftovers dropped foreign file"
         log.error("messages.leftovers dropped foreign file")
         droppedForeignLeftoversLog?(line)
     }
 
-    /// Logs one public line when a leftovers file is kept unsent because the pending token's
-    /// account cannot be proven (no account ids, no content).
+    /// A leftovers file is kept unsent because the pending token's account cannot be proven. No
+    /// account ids in the log.
     nonisolated static func logUnprovenOwnerLeftovers() {
         let line = "messages.leftovers unproven owner"
         log.error("messages.leftovers unproven owner")
         unprovenOwnerLeftoversLog?(line)
     }
 
-    /// Logs one public line when a confirmed account switch skips capturing leftovers because the
-    /// Keychain `.session` token cannot be proven to match `session.json` (no ids, no content).
+    /// A confirmed account switch skips capturing leftovers because the Keychain `.session` token
+    /// cannot be proven to match `session.json`. No ids in the log.
     nonisolated static func logSwitchSkippedLeftoversCapture(reason: String) {
         let line = "messages.leftovers switch skipped capture reason=\(reason)"
         log.error("messages.leftovers switch skipped capture reason=\(reason, privacy: .public)")
         switchSkippedLeftoversLog?(line)
     }
 
-    /// Logs a failure at `site` (a constant such as "messages.prekeyUpkeep") with only its kind and
-    /// code in public: a database error's text can carry a row's content, so its description is
-    /// private. A database error goes through `WriteFailures`, the one point for failed writes.
+    /// Only the failure's kind and code are public: a database error's text can carry a row's
+    /// content. A database error goes through `WriteFailures`, the one point for failed writes.
     nonisolated static func logFailure(_ site: StaticString, _ error: any Error) {
         if error is DatabaseError {
             WriteFailures.note(site, error)
@@ -335,8 +306,8 @@ actor MessagesEngine: MessagesBackend {
         log.error("\(site, privacy: .public) failed: \(kind, privacy: .public) \(String(describing: error), privacy: .private)")
     }
 
-    /// A server error code fit for a public log: the server's own short constant (`[a-z0-9_]`, at
-    /// most 40 bytes), else "?". Anything else the server sent may echo what was asked.
+    /// The server's own short constant (`[a-z0-9_]`, at most 40 bytes), else "?": anything else the
+    /// server sent may echo what was asked.
     nonisolated static func publicCode(_ code: String?) -> String {
         guard let code, !code.isEmpty, code.utf8.count <= 40,
               code.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) || $0 == "_" || ("0"..."9").contains($0) })
@@ -350,7 +321,6 @@ actor MessagesEngine: MessagesBackend {
     nonisolated let engineID: UUID
     nonisolated let clientHeader: String
     nonisolated let countdownEffectsStore: CountdownAccountEffectsStore
-    /// Durable App Group intake journal attached by the app (`Plain/AppMessages.swift`) or tests.
     var countdownIntakeJournal: CountdownIntakeJournal?
     func attachCountdownIntakeJournal(_ journal: CountdownIntakeJournal?) {
         countdownIntakeJournal = journal
@@ -370,19 +340,17 @@ actor MessagesEngine: MessagesBackend {
 
     var current: AccountSession
     private var generations: UInt64 = 0
-    /// Additional monotonic bumps for in-place countdown session-epoch transitions (ban/unban)
-    /// that do not call `replaceSession`.
+    /// Extra bumps for countdown session-epoch changes (ban, unban) that do not call
+    /// `replaceSession`.
     var countdownEpochBumps: UInt64 = 0
-    /// Monotonic session epoch incremented on every session replacement, erase, ban, or unban.
     var sessionEpoch: Int { Int(truncatingIfNeeded: current.key.generation &+ countdownEpochBumps) }
-    /// Effective session epoch for countdown journal fencing and orphan sweeps.
     var currentBatchEpoch: Int { sessionEpoch }
     @TaskLocal static var bound: SessionKey?
-    /// Explicit, narrow bypass set only by the foreground Sign Out retry (`performPendingSignOutIntent`)
-    /// so its flush and leftovers pass through session-work admission while `signOutQuarantined` is true.
+    /// Set only by the foreground Sign Out retry (`performPendingSignOutIntent`), so its flush and
+    /// leftovers pass while `signOutQuarantined` is true.
     @TaskLocal static var signOutRetry = false
-    /// Scopes `signOutRetry` inside `flushBeforeSignOut` to the active wait window so a flush task
-    /// that outlives the deadline cannot start authenticated requests while quarantined (round 16, item 6).
+    /// The active wait window of `signOutRetry` inside `flushBeforeSignOut`: a flush task that
+    /// outlives the deadline cannot start authenticated requests while quarantined.
     @TaskLocal static var signOutRetryFlushID: UUID?
 
     var allowsSignOutRetry: Bool {
@@ -393,7 +361,7 @@ actor MessagesEngine: MessagesBackend {
         return true
     }
 
-    /// Single structural predicate for `MessagesAPI.refusesToken` (round 16, item 6).
+    /// The one predicate for `MessagesAPI.refusesToken`.
     func refusesAuthenticatedRequest() -> Bool {
         signOutQuarantined && !allowsSignOutRetry
     }
@@ -406,8 +374,8 @@ actor MessagesEngine: MessagesBackend {
     var currentSessionKey: SessionKey { current.key }
     var hasLiveScope: Bool { scope != nil }
 
-    /// Runs `body` bound to the current session and throws `.notSignedIn` if the session retired
-    /// before `body` returned (design §13 [r24]) or is quarantined for a remembered Sign Out.
+    /// Throws `.notSignedIn` when the session retired before `body` returned or is quarantined for
+    /// a remembered Sign Out.
     func withSession<T>(_ body: () async throws -> T) async throws -> T {
         guard !refusesAuthenticatedRequest() else { throw MessagesError.notSignedIn }
         let key = Self.bound ?? current.key
@@ -416,8 +384,7 @@ actor MessagesEngine: MessagesBackend {
         return value
     }
 
-    /// Non-throwing variant of `withSession`: returns `orElse` if the bound session retired
-    /// or is quarantined for a remembered Sign Out.
+    /// As the throwing `withSession`, but returns `orElse`.
     func withSession<T>(orElse fallback: T, _ body: () async -> T) async -> T {
         guard !refusesAuthenticatedRequest() else { return fallback }
         let key = Self.bound ?? current.key
@@ -426,8 +393,6 @@ actor MessagesEngine: MessagesBackend {
         return value
     }
 
-    /// Typed-throws variant of `withSession`: throws `orThrow` if the bound session retired
-    /// or is quarantined for a remembered Sign Out.
     func withSession<T, E: Error>(orThrow retired: E, _ body: () async throws(E) -> T) async throws(E) -> T {
         guard !refusesAuthenticatedRequest() else { throw retired }
         let key = Self.bound ?? current.key
@@ -443,8 +408,8 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
-    /// Runs a session-replacing operation bound to the current key; accepts the successor key
-    /// returned by `body` (design §14 [r36]). Refuses while quarantined unless inside `signOutRetry`.
+    /// For an operation that replaces the session: accepts the successor key `body` returns.
+    /// Refuses while quarantined unless inside `signOutRetry`.
     func withReplacingSession(_ body: () async throws -> SessionKey) async throws {
         guard !refusesAuthenticatedRequest() else { throw MessagesError.notSignedIn }
         let key = Self.bound ?? current.key
@@ -452,17 +417,16 @@ actor MessagesEngine: MessagesBackend {
         guard current.key == successor, current.live else { throw MessagesError.notSignedIn }
     }
 
-    /// Runs `body` bound to `key` when that session is still the current live one; returns at
-    /// once otherwise. Escaping callbacks (progress handlers, timers, delegates) enter through
-    /// this (design §2 [r7]). Refuses while quarantined unless inside `signOutRetry`.
+    /// Runs `body` only when `key` is still the current live session. Escaping callbacks (progress
+    /// handlers, timers, delegates) enter through this. Refuses while quarantined unless inside
+    /// `signOutRetry`.
     func inSession(_ key: SessionKey?, _ body: @Sendable () async -> Void) async {
         guard let key, current.key == key, current.live, !refusesAuthenticatedRequest() else { return }
         await Self.$bound.withValue(key) { await body() }
     }
 
-    /// Replaces `current` atomically with no suspension: builds the successor, runs `carry`,
-    /// retires the old session, installs the successor, emits any listener-visible per-session
-    /// state that changed, and sets `connection = .offline` under the new session key.
+    /// Atomic, with no suspension: builds the successor, runs `carry`, retires the old session,
+    /// installs the successor and emits what listeners see change.
     @discardableResult
     func replaceSession(_ reason: Replacement, carry: (AccountSession, AccountSession) -> Void = { _, _ in }) -> AccountSession {
         let old = current
@@ -528,35 +492,29 @@ actor MessagesEngine: MessagesBackend {
     }
     var revocationSeq: UInt64 { scope?.revocationSeq ?? 0 }
     var revocationState: AccountSession.Revocation { scope?.revocation ?? .none }
-    /// Tests: the session file's writes fail (a full disk), so what must survive one is checked.
+    /// Tests: the session file's writes fail (a full disk).
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
-    /// Tests: fails the next `n` reads of `session.json` (0 = normal reads) so transient
-    /// cold-start read failures are exercised without mutating file permissions (R4-C1/A1).
+    /// Tests: fails the next `n` reads of `session.json`.
     var sessionFileReadFailuresRemaining = 0 // test seam
     func setSessionFileReadFailuresRemaining(_ count: Int) { sessionFileReadFailuresRemaining = count } // test seam
-    /// Tests: removing `session.json` fails, so unfinished delete cleanup is exercised (F5).
+    /// Tests: removing `session.json` fails.
     var sessionFileRemoveFails = false
     func setSessionFileRemoveFails(_ value: Bool) { sessionFileRemoveFails = value }
-    /// Tests: removing store files (`messages.sqlite`, sidecars, `Attachments`) fails, so
-    /// unfinished delete cleanup and store-open gating are exercised (F5, design §13 [r31]).
+    /// Tests: removing store files fails.
     var storeFileRemoveFails = false
     func setStoreFileRemoveFails(_ value: Bool) { storeFileRemoveFails = value }
-    /// Tests: fails the next `n` calls to `openStore` (0 = normal opens) so transient store-open
-    /// recovery during foreground Sign Out retry is exercised (round 16, item 1). // test seam
+    /// Tests: fails the next `n` calls to `openStore`.
     var storeOpenFailuresRemaining = 0 // test seam
     func setStoreOpenFailuresRemaining(_ count: Int) { storeOpenFailuresRemaining = count } // test seam
-    /// Tests: removing `profile-photo.jpg` fails, so cross-account profile-photo clearance and
-    /// adoption blocking are exercised (A5).
+    /// Tests: removing `profile-photo.jpg` fails.
     var profilePhotoRemoveFails = false
     func setProfilePhotoRemoveFails(_ value: Bool) { profilePhotoRemoveFails = value }
     #if DEBUG
-    /// Tests: fails the next `n` reads of the `history.rescan-deletions` flag (0 = normal reads)
-    /// so a failed rescan flag read is exercised. // test seam
+    /// Tests: fails the next `n` reads of the `history.rescan-deletions` flag.
     var historyRescanFlagReadFailuresRemaining = 0 // test seam
     func setHistoryRescanFlagReadFailuresRemaining(_ count: Int) { historyRescanFlagReadFailuresRemaining = count } // test seam
-    /// Tests: holds `.profile` events in `emit(_:)` until released so tests do not depend on
-    /// event-stream delivery timing. // test seam
+    /// Tests: holds `.profile` events in `emit(_:)` until released.
     var profileEventsHeldForTest = false // test seam
     var heldProfileEventsForTest: [MessagesBackendEvent] = [] // test seam
     func setProfileEventsHeldForTest(_ held: Bool) { // test seam
@@ -571,42 +529,39 @@ actor MessagesEngine: MessagesBackend {
         }
     } // test seam
     #endif
-    /// Tests: `signouts.json` writes fail while reads still succeed, so Keychain-only pending
-    /// sign-outs are exercised even when `.listOrphan` cannot write the list.
+    /// Tests: `signouts.json` writes fail while reads still succeed.
     var pendingSignOutsWriteFails = false
     func setPendingSignOutsWriteFails(_ value: Bool) { pendingSignOutsWriteFails = value }
-    /// Tests: writing `pending-folder-erase` fails, so durable marker failure before erase is
-    /// exercised (C4/A4).
+    /// Tests: writing `pending-folder-erase` fails.
     var pendingFolderEraseWriteFails = false
     func setPendingFolderEraseWriteFails(_ value: Bool) { pendingFolderEraseWriteFails = value }
-    /// Tests: reading `pending-folder-erase` throws, so uncertain marker state during stale
-    /// deletion is exercised (A3).
+    /// Tests: reading `pending-folder-erase` throws.
     var pendingFolderEraseReadFails = false
     func setPendingFolderEraseReadFails(_ value: Bool) { pendingFolderEraseReadFails = value }
-    /// Tests: fails the next `n` reads of `pending-folder-erase` (0 = normal reads).
+    /// Tests: fails the next `n` reads of `pending-folder-erase`.
     var pendingFolderEraseReadFailuresRemaining = 0 // test seam
     func setPendingFolderEraseReadFailuresRemaining(_ count: Int) { pendingFolderEraseReadFailuresRemaining = count } // test seam
-    /// Tests: fails the next `n` reads of `pending-deletes.json` (0 = normal reads).
+    /// Tests: fails the next `n` reads of `pending-deletes.json`.
     var pendingDeletesReadFailuresRemaining = 0 // test seam
     func setPendingDeletesReadFailuresRemaining(_ count: Int) { pendingDeletesReadFailuresRemaining = count } // test seam
-    /// Tests: fails the next `n` reads of `profile-photo.jpg` (0 = normal reads).
+    /// Tests: fails the next `n` reads of `profile-photo.jpg`.
     var profilePhotoReadFailuresRemaining = 0 // test seam
     func setProfilePhotoReadFailuresRemaining(_ count: Int) { profilePhotoReadFailuresRemaining = count } // test seam
-    /// Tests: fails the next `n` reads of `forget-local-key` (0 = normal reads).
+    /// Tests: fails the next `n` reads of `forget-local-key`.
     var forgetLocalKeyReadFailuresRemaining = 0 // test seam
     func setForgetLocalKeyReadFailuresRemaining(_ count: Int) { forgetLocalKeyReadFailuresRemaining = count } // test seam
-    /// Tests: fails the next `n` reads of `signout-<id>.json` (0 = normal reads).
+    /// Tests: fails the next `n` reads of `signout-<id>.json`.
     var leftoversReadFailuresRemaining = 0 // test seam
     func setLeftoversReadFailuresRemaining(_ count: Int) { leftoversReadFailuresRemaining = count } // test seam
-    /// Tests: fails the next `n` writes of `signout-<id>.json` (0 = normal writes).
+    /// Tests: fails the next `n` writes of `signout-<id>.json`.
     var leftoversWriteFailuresRemaining = 0 // test seam
     func setLeftoversWriteFailuresRemaining(_ count: Int) { leftoversWriteFailuresRemaining = count } // test seam
-    /// Tests: fails the next `n` modification-date attribute reads in `sweepAttachmentFiles` (0 = normal reads).
+    /// Tests: fails the next `n` modification-date reads in `sweepAttachmentFiles`.
     var fileModDateReadFailuresRemaining = 0 // test seam
     func setFileModDateReadFailuresRemaining(_ count: Int) { fileModDateReadFailuresRemaining = count } // test seam
-    /// Tests: counts `readPendingFolderErase()` calls to verify planner and executor share one read (A3).
+    /// Tests: counts `readPendingFolderErase()` calls (planner and executor share one read).
     var pendingFolderEraseReads = 0
-    /// Tests: counts client/conversation UUID parses at the `sendOutcome` / `storeOutcome` boundary (R3-C7, R4-A3).
+    /// Tests: counts UUID parses at the `sendOutcome` / `storeOutcome` boundary.
     var sendClientIDParsesForTest = 0 // test seam
     var sendConversationIDParsesForTest = 0 // test seam
     var store: SessionStore? {
@@ -638,7 +593,6 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
-    /// Closes and clears the active session's store.
     func closeStore() {
         scope?.store?.close()
         store = nil
@@ -663,20 +617,17 @@ actor MessagesEngine: MessagesBackend {
 
     // Loops.
     var booted = false
-    /// True only once `bootOnce()` has finished opening the store and reconciling the session (A6).
+    /// True only once `bootOnce()` has finished opening the store and reconciling the session.
     private var bootCompleted = false
     private var bootTask: Task<Void, Never>?
     var active = false
-    /// The network costs nothing (`NetworkPath.isFree`): an open chat's large videos may load.
+    /// `NetworkPath.isFree`: an open chat's large videos may load.
     var networkIsFree = false
     /// Goes up each time Plain leaves the screen: work that failed across a leaving was cut short
     /// by iOS, not refused (`retryLater`).
     var timesLeft = 0
-    /// The gallery's background link finder is running (one pass per activation).
     var galleryLinksRunning = false
-    /// The package mention finder's pass is under way (`findPackageMentionsInBackground`).
     var packageMentionsRunning = false
-    /// A drain of gone messages' pins is on its way (`dropGonePins`).
     var gonePinDrainScheduled = false
     var gonePinDrainAgain = false
     var streamTask: Task<Void, Never>? {
@@ -707,27 +658,24 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.outboxWake } else { var scratch: AsyncStream<Void>.Continuation? = nil; yield &scratch }
         }
     }
-    /// Observer registered on `config.serverTime` only while a queued countdown action waits on an
-    /// unsampled clock (§14 G2), waking the outbox off the main thread when the first sample arrives.
+    /// Registered only while a queued countdown action waits on an unsampled clock: the first
+    /// sample wakes the outbox, off the main thread.
     var serverTimeObserverID: UUID?
-    /// Set when a write failure prevented resetting an `.inFlight` countdown action to `.queued`;
-    /// cleared ONLY after a successful `resetInFlightToQueued` write, retried with bounded backoff
-    /// and again at the next activation or store-ready event (F16).
+    /// A write failure prevented resetting an `.inFlight` countdown action to `.queued`. Cleared
+    /// ONLY after a successful `resetInFlightToQueued` write; retried with bounded backoff and at
+    /// the next activation or store-ready event.
     var needsCountdownInFlightReset = false
-    /// Number of consecutive failed `.inFlight -> .queued` reset retries since the last trigger.
     var countdownInFlightResetAttempts = 0
-    /// Bounded-backoff retry task for `needsCountdownInFlightReset`.
+    /// For `needsCountdownInFlightReset`.
     var countdownInFlightResetTask: Task<Void, Never>?
     #if DEBUG
-    /// Invoked after each `attemptCountdownInFlightReset` write attempt (`true` = succeeded,
-    /// `false` = failed) for deterministic write-failure recovery tests (F16).
+    /// Tests: called after each `attemptCountdownInFlightReset` write attempt, with whether it
+    /// succeeded.
     var onCountdownInFlightResetAttempt: (@Sendable (Bool) -> Void)?
-    /// Invoked by `markCountdownTapsLostBestEffortSync`'s async lock-timeout retry loop before
-    /// each retry attempt `(retiringEpoch, attempt)` so tests can deterministically interleave
-    /// re-adoption and new-tap appends during backoff.
+    /// Tests: called before each lock-timeout retry of `markCountdownTapsLostBestEffortSync`, with
+    /// `(retiringEpoch, attempt)`.
     var onCountdownTapRetirementRetry: (@Sendable (Int, Int) async -> Void)?
-    /// Forces the next `n` calls to `markCountdownActionInFlight` to fail as a transient SQLite
-    /// write failure so automatic countdown hold-retry wakes can be pinned.
+    /// Tests: fails the next `n` calls to `markCountdownActionInFlight`.
     var countdownMarkInFlightFailuresRemaining = 0
     #endif
     var flushingReports: Bool {
@@ -751,84 +699,65 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.visibleTask } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
         }
     }
-    /// The conversations on screen now; the last shown is the one the countdowns ask for.
+    /// The last shown is the one the countdowns ask for.
     var visibleConversations: [ID16] { scope?.visibleConversations ?? [] }
     var visibleConversation: ID16? { visibleConversations.last }
     var connection: MessagesConnection = .offline
     var pushToken: (token: Data, sandbox: Bool)?
-    /// The Live Activities push-to-start token as the app last read it (countdowns tier B): nil
-    /// until read, `.clear` while Live Activities are off.
+    /// The Live Activities push-to-start token: nil until read, `.clear` while Live Activities are
+    /// off.
     var activityToken: Wire.PushRegistration.ActivityToken?
-    /// Queue reads in progress: countdown reminders wait for them (§14.8 R2).
     var queueDrains = 0
-    /// The queue was read to its end at least once since launch: before that, a pushed card's
-    /// message may still be on its way (§14 L9).
+    /// Since launch. Before that, a pushed card's message may still be on its way.
     var queueCaughtUpOnce = false
-    /// Queue reads that reached the end, counted.
     var queueDrainsCompleted = 0
-    /// True once the signed-in account has any live countdown work (a countdown fold or event row
-    /// in SQLite, a non-terminal `countdown_action`, local countdown/card state, an unrepaired
-    /// leave cut, a durable effects entry, a journal bucket, a live Live Activity card, or a
-    /// pending/delivered countdown reminder). While `false`, only the countdown effects runner
-    /// (ordinary non-stop triggers `.drained`, `.schedulePass`, `.chatOpen`, `.plainReaction` and
-    /// passive runner lifecycle triggers) and intake-journal access (`drainQueue` skipping
-    /// `allocateCountdownLc` / `recordQueueReadCompletion`, `messages` skipping `journal.entries`,
-    /// and leave/block journal cuts) stay idle; SQLite store reads and writes that keep data
-    /// correct always run. Reset on account change and recomputed from one cheap indexed read at
-    /// store open and session adoption.
+    /// The signed-in account has countdown work: rows, local state, a journal bucket, a card or a
+    /// reminder. While `false`, only the countdown effects runner and intake-journal access stay
+    /// idle; the store reads and writes that keep data correct always run. Reset on account change
+    /// and recomputed from one cheap indexed read at store open and session adoption.
     var countdownWorkLive = false
-    /// Process-wide countdown effects runner (weakly held on the engine actor — no main-thread lock
-    /// and no retain cycle through `EngineCountdownFacts`).
+    /// Weak: no retain cycle through `EngineCountdownFacts`.
     weak var countdownEffectsRunner: CountdownEffectsRunner?
-    /// Countdown messages whose short Live Activity text is being made now ("<sender>/<client>"),
-    /// so one message is shortened once at a time.
+    /// "<sender>/<client>", so one message is shortened once at a time.
     var countdownShortLabelsInFlight: Set<String> = []
     var countdownEffects: CountdownEffectsRunner? { countdownEffectsRunner }
-    /// Ordered countdown triggers buffered while no runner is attached or while attach replay /
-    /// serial delivery is in flight (L2 r1 #15).
+    /// Triggers buffered, in order, while no runner is attached or while a replay or delivery is in
+    /// flight.
     var pendingCountdownEffects: [PendingCountdownEffect] = []
     #if DEBUG
-    /// Hard total cap on `pendingCountdownEffects` before lossless overflow compaction triggers;
-    /// injectable for tests (defaults to `CountdownChoices.maxBufferedEffectsBeforeAttach`).
+    /// Past this, `pendingCountdownEffects` is compacted without loss.
     var countdownEffectsBufferLimit: Int = CountdownChoices.maxBufferedEffectsBeforeAttach
     #endif
-    /// Set when `pendingCountdownEffects` overflows `countdownEffectsBufferLimit`; survives detach
-    /// and runner replacement, and clears only after `handleFullReconcile()` completes on an
-    /// attached runner with no newer overflow (L2 r2 part G follow-up 2).
+    /// `pendingCountdownEffects` overflowed. Survives detach and runner replacement, and clears
+    /// only after `handleFullReconcile()` completes on an attached runner with no newer overflow.
     var needsFullReconcile = false
-    /// Monotonic epoch bumped whenever `needsFullReconcile` is set or a full-reconcile-derivable
-    /// event is dropped in overflow mode, preventing an in-flight reconcile from clearing a newer
-    /// overflow.
+    /// Bumped at each overflow, so an in-flight reconcile never clears a newer one.
     var countdownReconcileEpoch: UInt64 = 0
-    /// Single serial task delivering buffered/replayed countdown triggers in order on the attached
-    /// runner so live events never overtake replay or each other.
+    /// One serial task delivers the triggers in order, so live events never overtake a replay or
+    /// each other.
     var countdownDeliveryTask: Task<Void, Never>?
-    /// Monotonic generation bumped when the attached runner changes so a superseded delivery task
-    /// stops cleanly without disturbing a newer attach.
+    /// Bumped when the attached runner changes, so a superseded delivery task stops without
+    /// disturbing a newer attach.
     var countdownAttachGeneration: UInt64 = 0
-    /// In-flight sign-out fast-path task kicked off by `performEraseLocal` / session end (or
-    /// replayed on attach) so `signOut()`, `deleteAccount()`, and `confirmAccountSwitch()` can
-    /// await `handleSignOut`. Cleared only when the task finishes (if still current), never while
-    /// a sign-out (live or replayed) is still pending in `pendingCountdownEffects` or in flight.
+    /// Lets `signOut()`, `deleteAccount()` and `confirmAccountSwitch()` await `handleSignOut`.
+    /// Cleared only when the task finishes (if still current), never while a sign-out is still
+    /// pending or in flight.
     var lastCountdownSignOutTask: Task<Void, Never>?
-    /// Number of `.signOut` deliveries currently in flight on any runner (including a superseded
-    /// runner that already popped `.signOut` before replacement or detach).
+    /// On any runner, a superseded one that already popped `.signOut` included.
     var countdownSignOutsInFlight = 0
-    /// Monotonic generation identifying the current `lastCountdownSignOutTask` so an earlier task
-    /// finishing never clears a newer task's handle.
+    /// An earlier task finishing never clears a newer task's handle.
     var countdownSignOutTaskGeneration: UInt64 = 0
-    /// Continuation backing the currently active `lastCountdownSignOutTask`; finished only once
-    /// every pending and in-flight sign-out has been applied by a runner (or in `deinit`).
+    /// Backs `lastCountdownSignOutTask`; finished only once a runner applied every pending and
+    /// in-flight sign-out (or in `deinit`).
     var countdownSignOutContinuation: AsyncStream<Void>.Continuation?
-    /// Lock-free counter of non-nil `attachCountdownEffects` hops currently in progress from
-    /// `MessagesService` before entering `attachCountdownEffects(_:fromServiceHop:)` (I1 #2).
+    /// Attaches on their way from `MessagesService`, before they enter
+    /// `attachCountdownEffects(_:fromServiceHop:)`.
     nonisolated let countdownAttachesInProgress = CountdownAttachCounter()
-    /// Callers of `signOut()`, `deleteAccount()`, and `confirmAccountSwitch()` waiting for a
-    /// queued countdown sign-out ONLY while a runner is attached or an attach is in progress (I1 #2).
+    /// Callers waiting for a queued countdown sign-out, ONLY while a runner is attached or an
+    /// attach is in progress.
     var countdownSignOutCallers: [CheckedContinuation<Void, Never>] = []
-    /// Per-account next local order number (`lc`) used when no `CountdownIntakeJournal` is
-    /// attached; seeded monotonically above SQLite's durable `countdown_account_meta`,
-    /// `countdown_action`, `countdown_cut`, `countdown_local`, and `countdown_card_local` values.
+    /// The next `lc` per account when no `CountdownIntakeJournal` is attached; seeded above every
+    /// `lc` in SQLite.
     var countdownNextLcByAccount: [String: Int64] = [:]
     var pushRegistering = false
     var pushRegisterAgain = false
@@ -839,16 +768,16 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.snapshotInputs } else { var scratch: SnapshotInputs? = nil; yield &scratch }
         }
     }
-    /// A snapshot write is under way; another asked meanwhile runs once it ends, so an older
-    /// read never lands after a newer one.
+    /// Another snapshot write asked meanwhile runs once this one ends, so an older read never lands
+    /// after a newer one.
     var snapshotWriting = false
-    /// Plain Team's picture for the extensions: the app icon in use, as a PNG the app hands over
-    /// (`setPlainTeamPicture`). Nil: Plain Team shows whatever its account has, as anyone.
+    /// Plain Team's picture for the extensions: the app icon in use, as a PNG
+    /// (`setPlainTeamPicture`).
     var plainTeamPicture: Data?
     var snapshotAgain = false
-    /// A forced write is owed: the write after the one under way writes whatever it holds.
+    /// The write after the one under way writes whatever it holds.
     var snapshotForced = false
-    /// The session key of the newest snapshot request; each pass runs bound to it (design §9 [r15]).
+    /// Of the newest snapshot request; each pass runs bound to it.
     var snapshotRequestKey: SessionKey?
     var processGate: Task<Void, Never>? {
         get { scope?.processGate }
@@ -960,7 +889,7 @@ actor MessagesEngine: MessagesBackend {
     }
     var pendingAdmissionCount: Int { scope?.pendingAdmissions.count ?? 0 }
     var cancelledPendingAdmissionCount: Int { scope?.pendingAdmissions.cancelledCount ?? 0 }
-    /// An in-memory store's files (tests, previews): a folder of this engine's own, removed with it.
+    /// An in-memory store's files (tests, previews), removed with this engine.
     nonisolated let scratchFolder = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
 
     // Share profile.
@@ -1121,111 +1050,106 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.publishWaiters } else { var scratch: [(target: UInt64, done: CheckedContinuation<Void, Never>)] = []; yield &scratch }
         }
     }
-    /// Tests only: called in each round of `publishAll` before its read (false: the read fails)
-    /// and between its read and its lists going out.
+    /// Tests: called in each round of `publishAll` before its read (false: the read fails) and
+    /// between its read and its lists going out.
     var publishHook: (@Sendable (PublishStage) async -> Bool)?
     func setPublishHook(_ hook: (@Sendable (PublishStage) async -> Bool)?) { publishHook = hook }
-    /// Tests only: called in a sweep between its read of what names the files and its removals.
+    /// Tests: called in a sweep between its read of what names the files and its removals.
     var sweepHook: (@Sendable () async -> Void)?
     func setSweepHook(_ hook: (@Sendable () async -> Void)?) { sweepHook = hook }
-    /// Tests only: called right after an applied message, history delete/unsend, local Delete
-    /// for Me, or remote block transaction commits and publishes `.messagesCommitted`, before
-    /// post-commit async work (Codex round 47, item 1; Codex round 48, item 1; Codex round 49,
-    /// item 4; Codex round 50, item 1).
+    /// Tests: called right after an applied change commits and publishes `.messagesCommitted`,
+    /// before post-commit async work.
     var applyAfterCommit: (@Sendable () async -> Void)?
     func setApplyAfterCommit(_ hook: (@Sendable () async -> Void)?) { applyAfterCommit = hook }
-    /// Tests only: called in `processNow` right before each row is handled.
+    /// Tests: called in `processNow` right before each row is handled.
     var queueRowBeforeHandle: (@Sendable () async -> Void)?
     func setQueueRowBeforeHandle(_ hook: (@Sendable () async -> Void)?) { queueRowBeforeHandle = hook }
-    /// Tests only: called in `applyBody` right after its committing write returns.
+    /// Tests: called in `applyBody` right after its committing write returns.
     var applyAfterWrite: (@Sendable () async -> Void)?
     func setApplyAfterWrite(_ hook: (@Sendable () async -> Void)?) { applyAfterWrite = hook }
     #if DEBUG
-    /// Tests only: called in `removeStoreFiles` right before removing store files on disk (L2 r1 #5).
+    /// Tests: called in `removeStoreFiles` right before the removal.
     var beforeRemoveStoreFiles: (@Sendable () -> Void)?
     func setBeforeRemoveStoreFiles(_ hook: (@Sendable () -> Void)?) { beforeRemoveStoreFiles = hook }
-    /// Tests only: called inside a batched `store.write` transaction in `MessagesEngine+History`
-    /// right before writing `history.cursor` (throwing rolls back the batch transaction).
-    /// Unlike `applyAfterCommit` and `applyAfterWrite`, this does not disable batching.
+    /// Tests: called inside a history batch's transaction right before `history.cursor` is written
+    /// (throwing rolls it back). Unlike `applyAfterCommit` and `applyAfterWrite`, this does not
+    /// disable batching.
     var historyBatchBeforeCommitForTest: (@Sendable () throws -> Void)?
     func setHistoryBatchBeforeCommitForTest(_ hook: (@Sendable () throws -> Void)?) {
         historyBatchBeforeCommitForTest = hook
     }
-    /// Tests only: called inside a batched `store.write` transaction in `MessagesEngine+Receive`
-    /// right before returning (throwing rolls back the batch transaction).
-    /// Unlike `queueRowBeforeHandle`, `applyAfterCommit` and `applyAfterWrite`, this does not
-    /// disable batching.
+    /// Tests: called inside a queue batch's transaction right before returning (throwing rolls it
+    /// back). Unlike `queueRowBeforeHandle`, `applyAfterCommit` and `applyAfterWrite`, this does
+    /// not disable batching.
     var queueBatchBeforeCommitForTest: (@Sendable () throws -> Void)?
     func setQueueBatchBeforeCommitForTest(_ hook: (@Sendable () throws -> Void)?) {
         queueBatchBeforeCommitForTest = hook
     }
-    /// Tests only: called in `MessagesEngine+Receive` after staging a row into a batch, so tests
-    /// can exercise early-exit / abandonment paths without disabling batching.
+    /// Tests: called after a row is staged into a batch, without disabling batching.
     var queueBatchAfterStageForTest: (@Sendable (Int) async -> Void)?
     func setQueueBatchAfterStageForTest(_ hook: (@Sendable (Int) async -> Void)?) {
         queueBatchAfterStageForTest = hook
     }
     #endif
-    /// Tests only: called in `enroll` right after its first store write commits, before the live check.
+    /// Tests: called in `enroll` after its first store write commits, before the live check.
     var enrollAfterStoreWrite: (@Sendable () async -> Void)?
     func setEnrollAfterStoreWrite(_ hook: (@Sendable () async -> Void)?) { enrollAfterStoreWrite = hook }
-    /// Tests only: called in `storeMedia` during the detached staging copy, before the admission write.
+    /// Tests: called in `storeMedia` during the detached staging copy, before the admission write.
     var stagingHook: (@Sendable () async -> Void)?
     func setStagingHook(_ hook: (@Sendable () async -> Void)?) { stagingHook = hook }
-    /// Tests only: called in `storeMedia` synchronously right before submitting its admission DB write.
+    /// Tests: called in `storeMedia` right before submitting its admission write.
     var admissionWriteSubmittedForTest: (@Sendable () -> Void)?
     func setAdmissionWriteSubmittedForTest(_ hook: (@Sendable () -> Void)?) { admissionWriteSubmittedForTest = hook }
-    /// Tests only: called inside the admission DB transaction right before `claimCommit()`.
+    /// Tests: called inside the admission transaction right before `claimCommit()`.
     var admissionWriteBeforeClaimForTest: (@Sendable () -> Void)?
     func setAdmissionWriteBeforeClaimForTest(_ hook: (@Sendable () -> Void)?) { admissionWriteBeforeClaimForTest = hook }
-    /// Tests only: called inside the admission DB transaction right after `claimCommit()` succeeds,
-    /// before moving files or inserting rows.
+    /// Tests: called inside the admission transaction right after `claimCommit()` succeeds, before
+    /// files move or rows are inserted.
     var admissionWriteAfterClaimForTest: (@Sendable () -> Void)?
     func setAdmissionWriteAfterClaimForTest(_ hook: (@Sendable () -> Void)?) { admissionWriteAfterClaimForTest = hook }
-    /// Tests only: called during a send's initial conversation, draft, or store read before writing.
+    /// Tests: called during a send's first reads, before it writes.
     var sendReadHookForTest: (@Sendable (SendReadStage) async -> Void)?
     func setSendReadHookForTest(_ hook: (@Sendable (SendReadStage) async -> Void)?) { sendReadHookForTest = hook }
-    /// Tests only: called synchronously right before Undo Send or local Delete submits its durable DB write.
+    /// Tests: called right before Undo Send or a local Delete submits its write.
     var durableCancelSubmittedForTest: (@Sendable () -> Void)?
     func setDurableCancelSubmittedForTest(_ hook: (@Sendable () -> Void)?) { durableCancelSubmittedForTest = hook }
-    /// Tests only: called in `bootOnce()` after `booted` becomes true and before opening the store.
+    /// Tests: called in `bootOnce()` after `booted` becomes true, before the store opens.
     var bootBeforeStoreOpenHookForTest: (@Sendable () async -> Void)?
     func setBootBeforeStoreOpenHookForTest(_ hook: (@Sendable () async -> Void)?) { bootBeforeStoreOpenHookForTest = hook }
-    /// Tests only: called inside `AttachmentCipher.openFile` after hashing the source and before creating its destination.
+    /// Tests: called in `AttachmentCipher.openFile` after hashing the source, before its
+    /// destination is created.
     var decryptBeforeCreateHook: (@Sendable () -> Void)?
     func setDecryptBeforeCreateHook(_ hook: (@Sendable () -> Void)?) { decryptBeforeCreateHook = hook }
-    /// Tests only: called when a download that reached decryption finishes (after post-decryption handling).
+    /// Tests: called when a download that reached decryption finishes.
     var decryptAfterFinishForTest: (@Sendable () -> Void)?
     func setDecryptAfterFinishForTest(_ hook: (@Sendable () -> Void)?) { decryptAfterFinishForTest = hook }
-    /// Tests only: stands in for `MediaPreparer.prepareVideo` (source, staging folder).
+    /// Tests: stands in for `MediaPreparer.prepareVideo` (source, staging folder).
     var prepareVideoForTest: (@Sendable (URL, URL) async throws -> MediaPreparer.Prepared)? // test seam
     func setPrepareVideoForTest(_ work: (@Sendable (URL, URL) async throws -> MediaPreparer.Prepared)?) { prepareVideoForTest = work } // test seam
-    /// Tests only: called inside `MediaPreparer.preparePhoto` after decoding pixels and before creating its destination.
+    /// Tests: called in `MediaPreparer.preparePhoto` before its destination is created.
     var prepareBeforeCreateHook: (@Sendable () -> Void)? // test seam
     func setPrepareBeforeCreateHook(_ hook: (@Sendable () -> Void)?) { prepareBeforeCreateHook = hook } // test seam
-    /// Tests only: called inside `MediaPreparer.preparePhoto` right after finalizing its destination, before returning.
+    /// Tests: called in `MediaPreparer.preparePhoto` right after its destination is finished.
     var prepareAfterCreateHook: (@Sendable () -> Void)? // test seam
     func setPrepareAfterCreateHook(_ hook: (@Sendable () -> Void)?) { prepareAfterCreateHook = hook } // test seam
-    /// Tests only: called when an upload that reached detached media preparation finishes (after post-prepare handling).
+    /// Tests: called when an upload that reached media preparation finishes.
     var prepareAfterFinishForTest: (@Sendable () -> Void)? // test seam
     func setPrepareAfterFinishForTest(_ hook: (@Sendable () -> Void)?) { prepareAfterFinishForTest = hook } // test seam
-    /// Tests only: called after an upload progress callback finishes its `inSession` check.
+    /// Tests: called after an upload progress callback finishes its `inSession` check.
     var uploadProgressHandledForTest: (@Sendable (Double) async -> Void)?
     func setUploadProgressHandledForTest(_ hook: (@Sendable (Double) async -> Void)?) { uploadProgressHandledForTest = hook }
-    /// Tests only: called during damaged-ledger recovery right before step 3's worst-case local
-    /// data erase, after step 1's history flush and step 2's `.damaged` move. // test seam
+    /// Tests: called during damaged-ledger recovery right before step 3's erase.
     var ledgerRecoveryBeforeEraseForTest: (@Sendable () async -> Void)? // test seam
     func setLedgerRecoveryBeforeEraseForTest(_ hook: (@Sendable () async -> Void)?) { ledgerRecoveryBeforeEraseForTest = hook } // test seam
     #if DEBUG
-    /// Tests only: called during damaged-ledger recovery right after step 2's `.damaged` rename
-    /// (after `ledgerRecoveryBeforeEraseForTest`). Returning `true` aborts recovery immediately
-    /// to simulate a crash after step 2. // test seam
+    /// Tests: called right after recovery step 2's `.damaged` rename. `true` stops there, as a
+    /// crash would.
     var ledgerRecoveryAbortAfterMoveForTest: (@Sendable () async -> Bool)? // test seam
     func setLedgerRecoveryAbortAfterMoveForTest(_ hook: (@Sendable () async -> Bool)?) { ledgerRecoveryAbortAfterMoveForTest = hook } // test seam
-    /// Tests only: every wait a history retry was scheduled with, in order. // test seam
+    /// Tests: every wait a history retry was scheduled with, in order.
     var historyRetryDelaysForTest: [TimeInterval] = [] // test seam
     func historyRetryDelaysRecorded() -> [TimeInterval] { historyRetryDelaysForTest } // test seam
-    /// Tests only: every wait a rate-limited history read was retried after, in order. // test seam
+    /// Tests: every wait a rate-limited history read was retried after, in order.
     var historyReadLimitDelaysForTest: [TimeInterval] = [] // test seam
     func historyReadLimitDelaysRecorded() -> [TimeInterval] { historyReadLimitDelaysForTest } // test seam
     /// Tests only: whether this session stopped its history retries (HistoryRetry). // test seam
@@ -1233,7 +1157,7 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: whether this session's history stop is terminal (HistoryRetry). // test seam
     func historyRetryTerminalForTest() -> Bool { scope?.historyRetry.terminal ?? false } // test seam
     func historyReadPassesForTest() -> UInt64 { scope?.historyReadPasses ?? 0 } // test seam
-    /// Tests only: stops this session's history retries as a busy spell past the last wait would. // test seam
+    /// Tests: stops this session's history retries as a busy spell past the last wait would.
     func stopHistoryRetriesForTest() { // test seam
         guard let s = scope else { return }
         let busy = DatabaseError(resultCode: SQLITE_BUSY)
@@ -1271,18 +1195,17 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.lastSettings } else { var scratch: [String: Any]? = nil; yield &scratch }
         }
     }
-    /// Monotonic unix milliseconds for gallery pins made on this device (`nextGalleryPinMs`).
-    /// Held by the account's session: a pin of another account still finishing after a switch
-    /// reads and moves nothing of this one's.
+    /// Held by the account's session: a pin of another account still finishing after a switch moves
+    /// nothing of this one's.
     var lastGalleryPinMs: UInt64 {
         get { scope?.lastGalleryPinMs ?? 0 }
         set { scope?.lastGalleryPinMs = newValue }
     }
     #if DEBUG
-    /// Test seam: runs in `setGalleryPinned` right after the unpin's local-only lookup. // test seam
+    /// Tests: runs in `setGalleryPinned` right after the unpin's local-only lookup.
     var galleryPinAfterLookupForTest: (@Sendable () async -> Void)? // test seam
     func setGalleryPinAfterLookupForTest(_ work: (@Sendable () async -> Void)?) { galleryPinAfterLookupForTest = work } // test seam
-    /// Test seam: runs in `setGalleryPinned` right before a pin takes its time. // test seam
+    /// Tests: runs in `setGalleryPinned` right before a pin takes its time.
     var galleryPinBeforeClockForTest: (@Sendable () async -> Void)? // test seam
     func setGalleryPinBeforeClockForTest(_ work: (@Sendable () async -> Void)?) { galleryPinBeforeClockForTest = work } // test seam
     #endif
@@ -1386,8 +1309,8 @@ actor MessagesEngine: MessagesBackend {
     }
 
     // Sign-in and enrollment in progress.
-    /// Bumped whenever the vault is emptied (Delete Account, another account signed in): an answer
-    /// that left before never writes into it after (`checkEndedAccount`).
+    /// Bumped whenever the vault is emptied: an answer that left before never writes into it after
+    /// (`checkEndedAccount`).
     var vaultGeneration = 0
     var enrollTask: Task<Void, any Error>? {
         get { scope?.enrollTask }
@@ -1431,10 +1354,10 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.joins } else { var scratch = JoinEngineState(); yield &scratch }
         }
     }
-    /// Why the session ended (`MessagesSessionEnd`), until read or signed in again. Kept here
-    /// too because an account deleted elsewhere leaves no session to keep it in.
+    /// Until read or signed in again. Kept here too because an account deleted elsewhere leaves no
+    /// session to keep it in.
     var endNotice: MessagesSessionEnd?
-    /// The server refused this build (426): it stays so until Plain is updated (a new process).
+    /// 426: it stays so until Plain is updated (a new process).
     var updateRequired = false
     var deletingAccount: Bool {
         get { scope?.deletingAccount ?? false }
@@ -1443,70 +1366,61 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.deletingAccount } else { var scratch = false; yield &scratch }
         }
     }
-    /// The ids of sign-outs the server has not confirmed (their tokens are Keychain items), when
-    /// there is no folder to keep them in (tests).
+    /// Sign-outs the server has not confirmed, when there is no folder (tests).
     var memorySignOuts: [String] = []
-    /// Token ids the server last said are live (200 on `/v1/account/status`), or live signed-out
-    /// tokens whose pending sign-out could not be persisted yet (`AccountLifecycle.State`).
+    /// Tokens the server last said are live, or live signed-out tokens whose pending sign-out could
+    /// not be persisted yet (`AccountLifecycle.State`).
     var liveTokens: Set<ID16> = []
-    /// Accounts whose Delete Account (`deleteEverything` / local file erase) did not finish yet,
-    /// when there is no folder to keep them in (tests).
+    /// When there is no folder (tests).
     var memoryPendingDeletes: [ID16: AccountLifecycle.PendingDelete] = [:]
-    /// Last known pending-delete records, kept synced with disk so `accountState` and boot never
-    /// surface "Sign in again" for a deleted account whose stale `session.json` failed to unlink.
+    /// Kept in step with disk, so `accountState` and boot never show "Sign in again" for a deleted
+    /// account whose stale `session.json` failed to unlink.
     var cachedPendingDeletes: [ID16: AccountLifecycle.PendingDelete] = [:]
-    /// Outstanding non-delete folder erase obligation when there is no folder (tests, C6/A5).
+    /// When there is no folder (tests).
     var memoryPendingFolderErase = false
-    /// Last known non-delete folder erase obligation, kept synced with disk so `accountState` and
-    /// boot never surface an interrupted switch or erase as live or "Sign in again".
+    /// Kept in step with disk, so `accountState` and boot never show an interrupted switch or erase
+    /// as live or "Sign in again".
     var cachedPendingFolderErase = false
-    /// True when reading or decoding `session.json` failed rather than confirming absence (R4-C1/A1).
-    /// While true, local file ownership is unknown: store open and adoption stay blocked, no erase
-    /// is planned, and `reconcileSessionItem()` retries reading `session.json`.
+    /// Reading or decoding `session.json` failed: local file ownership is unknown, so store open
+    /// and adoption stay blocked, no erase is planned, and `reconcileSessionItem()` retries.
     var sessionFileUnreadable = false
-    /// True when the Keychain `.session` read threw rather than returning absent (F2).
-    /// While true, the session's standing is unknown (not ended) and `.sessionItem` is reported
-    /// unreadable to `AccountLifecycle`.
+    /// The Keychain `.session` read threw: the session's standing is unknown (not ended), and
+    /// `AccountLifecycle` hears `.sessionItem` is unreadable.
     var sessionItemUnreadable = false
-    /// True when reading Keychain `.deviceKey` threw during `openEnrolledStore`: standing is
-    /// unknown rather than missing, so enrollment stays blocked and `reconcileSessionItem()`
-    /// retries opening the existing store instead of re-enrolling as a new device.
+    /// Reading Keychain `.deviceKey` threw: unknown rather than missing, so
+    /// `reconcileSessionItem()` retries opening the existing store instead of re-enrolling as a new
+    /// device.
     var deviceKeyUnreadable = false
-    /// True when opening or reading the enrolled store threw a non-mismatch error during
-    /// `openEnrolledStore`: store open stays blocked and retries instead of re-enrolling.
+    /// Opening or reading the enrolled store threw something other than a mismatch: retried instead
+    /// of re-enrolling.
     var storeOpenUnreadable = false
-    /// True when `readPendingDeletes()` threw at boot: delete state is unknown, so boot stays
-    /// blocked in `.loading` and `reconcileSessionItem()` retries before opening or adopting.
+    /// Delete state is unknown, so boot stays in `.loading` and `reconcileSessionItem()` retries
+    /// before opening or adopting.
     var pendingDeletesUnreadable = false
-    /// True when `readPendingFolderErase()` threw at boot: folder-erase state is unknown, so boot
-    /// stays blocked in `.loading` (never `.signedOut`) and `reconcileSessionItem()` retries.
+    /// Folder-erase state is unknown, so boot stays in `.loading` (never `.signedOut`) and
+    /// `reconcileSessionItem()` retries.
     var pendingFolderEraseUnreadable = false
-    /// True when checking local store/attachments/photo presence failed at boot: folder state is
-    /// unknown, so boot stays blocked in `.loading` (never `.signedOut` or ownerless erase) and
-    /// `reconcileSessionItem()` retries (round 12, A5).
+    /// Folder state is unknown, so boot stays in `.loading` (never `.signedOut` or an ownerless
+    /// erase) and `reconcileSessionItem()` retries.
     var localFilesUnreadable = false
-    /// True when reading `signouts.json` or Keychain `.signOutToken` ids failed while checking
-    /// whether a booted session is an interrupted Sign Out: store open and resume wait until the
-    /// pending sign-out state can be read (round 12, A8).
+    /// Whether the booted session is an interrupted Sign Out could not be read: store open and
+    /// resume wait until it can.
     var pendingSignOutsUnreadable = false
-    /// Owner `(accountID, tokenID)` of a remembered explicit Sign Out intent that could not finish
-    /// yet (boot ownership or pending-sign-out reconciliation unresolved, or a `history_out` read
-    /// failure): stored durably in `pending-signout-intent` and cleared only after durable removal
-    /// succeeds (round 6, Q2/Q3; round 14, B1).
+    /// Whose Sign Out is remembered but could not finish yet. Stored durably in
+    /// `pending-signout-intent`, and cleared only after its durable removal succeeds.
     var cachedPendingSignOutIntent: PendingSignOutIntent? = nil
-    /// In-memory mirror of `pending-signout-intent` when there is no folder (tests).
+    /// `pending-signout-intent` when there is no folder (tests).
     var memoryPendingSignOutIntent: PendingSignOutIntent? = nil
-    /// True when a durable removal of `pending-signout-intent` failed and must be retried on the
-    /// next activation or launch reconcile without acting on the stale marker for any session (B1).
+    /// A durable removal of `pending-signout-intent` failed: retried on the next activation or
+    /// launch, without acting on the stale marker for any session.
     var pendingSignOutIntentClearOwed = false
-    /// Monotonic counter incremented whenever `clearPendingSignOutIntent()` runs, so a suspended
-    /// Sign Out attempt never re-arms an intent that was cleared meanwhile (round 14, B2).
+    /// Counts `clearPendingSignOutIntent()`, so a suspended Sign Out attempt never re-arms an
+    /// intent that was cleared meanwhile.
     var pendingSignOutIntentClears: UInt64 = 0
-    /// True when reading or decoding `pending-signout-intent` failed at boot: fail closed in
-    /// `.loading` and retry in `reconcileSessionItem()`.
+    /// Fail closed in `.loading` and retry in `reconcileSessionItem()`.
     var pendingSignOutIntentUnreadable = false
-    /// Outstanding shared-session invalidation steps owed after a remembered Sign Out or erase
-    /// (round 16, item 4). Retried at every activation and launch until all parts succeed.
+    /// Steps still owed after a remembered Sign Out or erase, retried at every activation and
+    /// launch until all succeed.
     struct SharedSignOutInvalidation: Equatable, Sendable {
         var tokenID: ID16?
         var knownGeneration: UInt64?
@@ -1520,44 +1434,34 @@ actor MessagesEngine: MessagesBackend {
     }
 
     var sharedSignOutInvalidation: SharedSignOutInvalidation? = nil
-    /// Active foreground Sign Out retry flushes (`flushBeforeSignOut`) currently within their wait
-    /// window so only live retry flushes pass the API token fence (round 16, item 6).
+    /// `flushBeforeSignOut` runs within their wait window: only these pass the API token fence.
     var activeSignOutRetryFlushes: Set<UUID> = []
-    /// Most recent `flushBeforeSignOut` task, kept so tests can await its completion deterministically.
     var signOutFlushTask: Task<Void, Never>?
-    /// Tests: `publishInitialState` calls currently running. // test seam
+    /// Tests: `publishInitialState` calls running.
     var initialStatePublicationsUnderWay = 0 // test seam
-    /// In-flight completion task for a remembered Sign Out intent so concurrent retries share one
-    /// pass without re-entering `reconcileSessionItem()`.
     var pendingSignOutIntentTask: Task<Void, Never>?
-    /// In-flight `reconcileSessionItem` task so concurrent callers share one reconciliation pass.
     var reconcileTask: Task<Void, Never>?
-    /// The `(account, sessionKey)` last erased by a `deleteAccountKey: true` erase, so
-    /// `deleteAccount()`'s `catch` only treats an out-of-band erasure as its own when it erased
-    /// the exact session that asked (F1).
+    /// Last erased by a `deleteAccountKey: true` erase, so `deleteAccount()`'s `catch` treats an
+    /// erasure as its own only when it erased the exact session that asked.
     var lastDeletedSession: (account: ID16, key: SessionKey)?
-    /// Pending sign-out token ids currently being signed out on the server, so concurrent passes
-    /// never sign out the same token twice.
+    /// So concurrent passes never sign out the same token twice.
     var signingOutIDs: Set<ID16> = []
-    /// FIFO gate serializing local lifecycle transitions on this engine (`AccountLifecycle`).
+    /// Serializes local lifecycle transitions on this engine, FIFO (`AccountLifecycle`).
     let lifecycleGateID = UUID()
     var lifecycleGateHeld = false
     var lifecycleGateWaiters: [CheckedContinuation<Void, Never>] = []
-    /// `forget-joined-key` where there is no folder to keep it in (tests).
+    /// `forget-joined-key` when there is no folder (tests).
     var joinedToForgetInMemory: Set<String> = []
-    /// Recoverable ledger filenames whose deterministic parse failure (`LedgerParseError.damaged`)
-    /// has already been counted during this boot, so each file advances its persisted count at
-    /// most once per boot.
+    /// Files whose damage was already counted this boot: each count advances at most once per boot.
     var ledgerDamageCountedThisBoot: Set<String> = []
-    /// True once reading `ledger-damage-count.json` returned `.unreadable` during this boot;
-    /// prohibits advancing, resetting, or rewriting any count for the remainder of this boot.
+    /// Reading `ledger-damage-count.json` failed this boot: no count is changed or rewritten for
+    /// the rest of it.
     var ledgerDamageCountUnreadableThisBoot = false
-    /// A sign-out's leftovers (`SignOutLeftovers`) by id, when there is no folder (tests).
+    /// `SignOutLeftovers` by id, when there is no folder (tests).
     var memoryLeftovers: [String: Data] = [:]
-    /// Per-account sealed history/forgets kept for the account's next bound session (`later-<hex>.json`)
-    /// when there is no folder (tests).
+    /// `later-<hex>.json` per account, when there is no folder (tests).
     var memoryLaterLeftovers: [String: Data] = [:]
-    /// Live-session leftovers flush in progress, so at most one pass runs at a time.
+    /// At most one pass at a time.
     var flushingSessionLeftovers = false
     var blockChanges: Int {
         get { scope?.blockChanges ?? 0 }
@@ -1587,18 +1491,17 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.blocksSyncAgain } else { var scratch = false; yield &scratch }
         }
     }
-    /// Test seam: runs in `syncBlocks` after its sync ended, before the caller gets the answer.
+    /// Tests: runs in `syncBlocks` after its sync ended, before the caller gets the answer.
     var blocksSyncAfterWait: (@Sendable () async -> Void)?
     func setBlocksSyncAfterWait(_ work: (@Sendable () async -> Void)?) { blocksSyncAfterWait = work }
-    /// A block list sync that could not finish (the network, a failed read or write): it goes
-    /// again at the next connect, and after a rest when this phone's storage failed
-    /// (`blocksRetry`, one at a time), until one finishes. Kept in the session file, not the
-    /// store, so a relaunch keeps it even when the store's reads were failing.
+    /// A block list sync that could not finish goes again at the next connect, and after a rest
+    /// when this phone's storage failed (`blocksRetry`). Kept in the session file, not the store,
+    /// so a relaunch keeps it even when the store's reads were failing.
     var blocksSyncOwed: Bool {
         get { scope?.stored?.blocksSyncOwed == true }
         set {
-            // Written again while the file does not hold it yet: storage that failed the store
-            // may fail the session file too.
+            // Storage that failed the store may fail the session file too: written again while the
+            // file does not hold it yet.
             guard let s = scope, s.stored != nil, (s.stored?.blocksSyncOwed == true) != newValue || !s.blocksOwedSaved else { return }
             s.stored?.blocksSyncOwed = newValue ? true : nil
             s.blocksOwedSaved = saveSession()
@@ -1620,10 +1523,9 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.blocksRetry } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
         }
     }
-    /// The pass over pending sign-outs in progress: passes run one after another, and an
-    /// enrollment waits for it (a reinstall's old entry must read as signed out first).
+    /// Passes run one after another, and an enrollment waits for them (a reinstall's old entry must
+    /// read as signed out first).
     var signOutTask: Task<Void, Never>?
-    /// The server side of the last Sign Out, which runs after the erase.
     var leavingTask: Task<Void, Never>?
     var prekeyUpkeep: Bool {
         get { scope?.prekeyUpkeep ?? false }
@@ -1632,9 +1534,9 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.prekeyUpkeep } else { var scratch = false; yield &scratch }
         }
     }
-    /// "Sign in again" that reached another account: held until the person confirms (M10),
-    /// bound to the `SessionKey` that initiated the sign-in (A7) and uniquely identified so each
-    /// pending switch can be claimed at most once before any suspension (C4/A2).
+    /// "Sign in again" that reached another account: held until the person confirms, bound to the
+    /// session that started the sign-in, with an id so each can be claimed at most once before any
+    /// suspension.
     struct PendingSwitch: Sendable {
         let id: UUID
         let signedIn: AuthWire.SignedIn
@@ -1657,8 +1559,8 @@ actor MessagesEngine: MessagesBackend {
         }
     }
     var pendingSwitch: PendingSwitch?
-    /// `PendingSwitch.id`s currently claimed by an in-flight `confirmAccountSwitch()`, and
-    /// whether a racing `cancelAccountSwitch()` arrived while adoption was in progress (C4/A2).
+    /// Claimed by a `confirmAccountSwitch()` under way, and whether a `cancelAccountSwitch()`
+    /// arrived meanwhile.
     var claimingSwitches: [UUID: (originKey: SessionKey, cancelled: Bool)] = [:]
     var signupTicket: String?
     var passkeyPurposes: [String: AuthPurpose] = [:]
@@ -1711,12 +1613,12 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.requestRecheckOffset } else { var scratch = 0; yield &scratch }
         }
     }
-    /// This phone passed the day from which an accept needs proof (`acceptNeedsProof`): never
-    /// false again after, for any account on it. `Read`: its file was looked for; `Kept`: it is written.
+    /// This phone passed the day from which an accept needs proof (`acceptNeedsProof`): never false
+    /// again after, for any account on it. `Read`: its file was looked for; `Kept`: it is written.
     var acceptLatched = false
     var acceptLatchRead = false
     var acceptLatchKept = false
-    /// `FixedChoices.messagesAcceptProofRequiredFromMs`; tests move it.
+    /// Tests move it.
     var acceptProofFrom = FixedChoices.messagesAcceptProofRequiredFromMs
     var owedAcceptsRunning: Bool {
         get { scope?.owedAcceptsRunning ?? false }
@@ -1795,7 +1697,7 @@ actor MessagesEngine: MessagesBackend {
     /// Tests script the comments server here; nil makes the real calls.
     var commentsRemote: (any CommentMentionsRemote)?
     func setCommentsRemote(_ remote: (any CommentMentionsRemote)?) { commentsRemote = remote }
-    /// The reads' client (no account), made on the first read.
+    /// Carries no account. Made on the first read.
     var commentsReader: CommentsClient?
     var commentPostsInFlight: [String: Int] {
         get { scope?.commentPostsInFlight ?? [:] }
@@ -1825,25 +1727,24 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.commentDeleteRun } else { var scratch = 0; yield &scratch }
         }
     }
-    /// The Clears of comment mentions (`CommentClearFence`): read by the actor before a request
-    /// leaves, and inside a write's own transaction, so neither can come after a Clear began.
+    /// Read by the actor before a request leaves, and inside a write's own transaction, so neither
+    /// can come after a Clear began.
     let commentClearFence = CommentClearFence()
-    /// Moves on as each Clear History and Data begins, before it removes anything.
     var commentClearGeneration: Int { commentClearFence.generation }
-    /// Clears begun and not yet ended: no DELETE leaves while one runs.
+    /// No DELETE leaves while one runs.
     var commentClearsRunning: Int { commentClearFence.running }
-    /// Tests run something after a Remove My Name was answered, before its mark is written.
+    /// Tests: runs after a Remove My Name was answered, before its mark is written.
     var commentRemovalBeforeWrite: (@Sendable () async -> Void)?
     func setCommentRemovalBeforeWrite(_ work: (@Sendable () async -> Void)?) { commentRemovalBeforeWrite = work }
     /// Deletes that wait for the running Clears to end before they claim their row.
     var commentClearWaiters: [CheckedContinuation<Void, Never>] = []
-    /// Tests run something after a Delete's claim committed, before its request may leave.
+    /// Tests: runs after a Delete's claim committed, before its request may leave.
     var commentDeleteAfterClaim: (@Sendable () async -> Void)?
     func setCommentDeleteAfterClaim(_ work: (@Sendable () async -> Void)?) { commentDeleteAfterClaim = work }
-    /// Tests run something after pending retractions are read, before each row's request.
+    /// Tests: runs after pending retractions are read, before each row's request.
     var commentRetractionBeforeRequest: (@Sendable () async -> Void)?
     func setCommentRetractionBeforeRequest(_ work: (@Sendable () async -> Void)?) { commentRetractionBeforeRequest = work }
-    /// Tests hold the boot here, before an enrolled store opens.
+    /// Tests: holds the boot before an enrolled store opens.
     var bootHold: (@Sendable () async -> Void)?
     func setBootHold(_ hold: (@Sendable () async -> Void)?) { bootHold = hold }
     /// Tests: how many Delete taps joined one already under way.
@@ -1869,19 +1770,18 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.commentsDeletingStale } else { var scratch = false; yield &scratch }
         }
     }
-    /// Tests: the next reads of the pending Deletes fail while this answers true.
+    /// Tests: reads of the pending Deletes fail while this answers true.
     var commentsDeletingReadFails: (@Sendable () async -> Bool)?
     func setCommentsDeletingReadFails(_ fails: (@Sendable () async -> Bool)?) { commentsDeletingReadFails = fails }
-    /// Tests: publications begun and not yet ended (emitted or dropped).
+    /// Tests: publications begun and not yet ended.
     var commentsDeletingUnderWay = 0
-    /// Tests run something between a publication's read and its emit.
+    /// Tests: runs between a publication's read and its emit.
     var commentsDeletingAfterRead: (@Sendable () async -> Void)?
     func setCommentsDeletingAfterRead(_ work: (@Sendable () async -> Void)?) { commentsDeletingAfterRead = work }
-    /// Tests: the upkeep's check of what is owed, in place of the store's (a read that fails).
+    /// Tests: stands in for the upkeep's check of what is owed.
     var commentOwedCheck: (@Sendable (MessagesStore) async throws -> Bool)?
     func setCommentOwedCheck(_ check: (@Sendable (MessagesStore) async throws -> Bool)?) { commentOwedCheck = check }
-    /// How often the upkeep runs again while something waits and Plain is online; nil never
-    /// (tests run it by hand).
+    /// While something waits and Plain is online; nil never (tests run it by hand).
     var commentUpkeepEvery: TimeInterval? = FixedChoices.commentMentionUnknownAfter
     func setCommentUpkeepEvery(_ value: TimeInterval?) { commentUpkeepEvery = value }
     var commentUpkeepTask: Task<Void, Never>? {
@@ -1933,7 +1833,7 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.commentLateScanAgain } else { var scratch = false; yield &scratch }
         }
     }
-    /// Tests: runs inside each take-back pass once it has read the cards, before any unsend.
+    /// Tests: runs in each take-back pass once it has read the cards, before any unsend.
     var commentTakeBackAfterRead: (@Sendable () async -> Void)?
     func setCommentTakeBackAfterRead(_ work: (@Sendable () async -> Void)?) { commentTakeBackAfterRead = work }
     var commentUpkeepRunning: Bool {
@@ -1943,10 +1843,10 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.commentUpkeepRunning } else { var scratch = false; yield &scratch }
         }
     }
-    /// Tests run something between a post's answer and its cards' enqueue (a Clear, a Delete).
+    /// Tests: runs between a post's answer and its cards' enqueue.
     var commentMentionBeforeEnqueue: (@Sendable () async -> Void)?
     func setCommentMentionBeforeEnqueue(_ work: (@Sendable () async -> Void)?) { commentMentionBeforeEnqueue = work }
-    /// Tests run something between a post's reservations and its request (a switch of account).
+    /// Tests: runs between a post's reservations and its request.
     var commentMentionAfterFreeze: (@Sendable () async -> Void)?
     func setCommentMentionAfterFreeze(_ work: (@Sendable () async -> Void)?) { commentMentionAfterFreeze = work }
 
@@ -1954,7 +1854,6 @@ actor MessagesEngine: MessagesBackend {
         var events: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
         var quarantine: [UUID: AsyncStream<Bool>.Continuation] = [:]
         var scans: [UUID: AsyncStream<CodeScan>.Continuation] = [:]
-        /// Told the account id of each person who accepts this account's request, live.
         var accepts: [UUID: AsyncStream<String>.Continuation] = [:]
     }
 
@@ -2067,17 +1966,15 @@ actor MessagesEngine: MessagesBackend {
         initialStatePublicationsUnderWay += 1
         defer { initialStatePublicationsUnderWay -= 1 }
         await boot()
-        // Initial subscriber publication goes through the session admission gate: while
-        // quarantined for a remembered Sign Out, emit only the in-progress `.loading` face
-        // with zero account metadata, zero previews/lists, and no trust snapshot (round 15, item 2).
+        // While quarantined for a remembered Sign Out, a new subscriber gets only the `.loading`
+        // face: no account metadata, previews or lists, and no trust snapshot.
         let published = await withSession(orElse: false) {
-            // Pending Deletes before the account: no comment screen reads a thread without them.
+            // Before the account: no comment screen reads a thread without the pending Deletes.
             let deleting = await commentsDeletingForSubscriber()
-            // Re-check bound session and quarantine right after suspension before yielding any
-            // account-bearing event (round 16, item 5).
+            // Asked again right after a suspension, before any account-bearing event.
             guard let s = scope, s.live, !refusesAuthenticatedRequest() else { return false }
             if let deleting { continuation.yield(.commentsDeleting(deleting)) }
-            // A restored account is ready before its first event: the help log opens (Codex r30).
+            // Before the account's first event, so the help log opens.
             if accountState.isReady { teamLogGate?.admit() }
             continuation.yield(.account(accountState))
             continuation.yield(.sessionAccountID(session?.accountID))
@@ -2129,10 +2026,9 @@ actor MessagesEngine: MessagesBackend {
         let targets = listeners.withLock { $0.events }
         for c in targets.values { c.yield(event) }
         if case .account(let state) = event { noteSettingUpForExtensions(state) }
-        // A chat changed (an unsend or a delete among the reasons): the pins of messages gone
-        // leave the account's at once (chat-gallery design §6.3; review round 4).
+        // The pins of messages gone leave the account's at once.
         if case .messagesChanged = event {
-            // One drain at a time; a change during it runs one more (review round 5).
+            // One drain at a time; a change during it runs one more.
             guard !gonePinDrainScheduled else {
                 gonePinDrainAgain = true
                 return
@@ -2148,7 +2044,7 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
-    /// Tests only: counts of registered listener continuations.
+    /// Tests.
     nonisolated func listenerCountsForTest() -> (events: Int, scans: Int, accepts: Int) {
         listeners.withLock { (events: $0.events.count, scans: $0.scans.count, accepts: $0.accepts.count) }
     }
@@ -2213,12 +2109,11 @@ actor MessagesEngine: MessagesBackend {
     // MARK: Session file and boot
 
     private var sessionURL: URL? { config.directory?.appending(path: "session.json") }
-    /// Tests without a folder keep the session here.
+    /// When there is no folder (tests).
     private var memorySession: Data?
 
-    /// Writes the session to disk for the live bound session; never deletes. False when retired
-    /// or when the write failed: a caller that must not go on before the session is on disk (a
-    /// session's end, before its token goes) checks it.
+    /// Never deletes. False when retired or when the write failed: a caller that must not go on
+    /// before the session is on disk (a session's end, before its token goes) checks it.
     @discardableResult
     func saveSession() -> Bool {
         guard let s = scope else { return false }
@@ -2244,9 +2139,8 @@ actor MessagesEngine: MessagesBackend {
         return true
     }
 
-    /// Removes `session.json` and clears `memorySession` only when `current.key == expected`.
-    /// Attempts removal directly (only a missing-file error counts as already removed) and
-    /// verifies absence through `FileRead.stat` (design §5 [r1], §13 [r30], round 12).
+    /// Only when `current.key == expected`. Attempts removal directly, and is true only once the
+    /// file is verified absent.
     @discardableResult
     func removeSessionFile(expected: SessionKey) -> Bool {
         guard current.key == expected else { return false }
@@ -2274,11 +2168,9 @@ actor MessagesEngine: MessagesBackend {
         return true
     }
 
-    /// `PlainTeam`: the help chat's log on this phone (design §10.1) goes with the account.
+    /// `PlainTeam`: the help chat's log on this phone goes with the account.
     static let storeFileNames = ["messages.sqlite", "messages.sqlite-wal", "messages.sqlite-shm", "Attachments", "PlainTeam"]
 
-    /// Result of reading `session.json`, distinguishing verified absence from read/decode failure
-    /// so unreadable ownership evidence is never treated as ownerless local files (R4-C1/A1).
     enum SessionFileRead: Equatable {
         case absent
         case loaded(StoredSession)
@@ -2289,8 +2181,8 @@ actor MessagesEngine: MessagesBackend {
         FileRead.isNoSuchFile(error)
     }
 
-    /// Reads and decodes `session.json` (or `memorySession` when there is no folder), returning
-    /// `.absent` only on verified non-existence (ENOENT / `NSFileReadNoSuchFileError`).
+    /// `.absent` only when the file verifiably does not exist: unreadable ownership evidence is
+    /// never treated as ownerless local files.
     func readSessionFile() -> SessionFileRead {
         if sessionFileReadFailuresRemaining > 0 {
             sessionFileReadFailuresRemaining -= 1
@@ -2321,10 +2213,8 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
-    /// Inspects Messages' folder for `session.json`, store files (`messages.sqlite`, sidecars,
-    /// `Attachments`), and `profile-photo.jpg` via `FileRead.stat` so `AccountLifecycle.owed` and
-    /// `.erase` verify complete folder absence and fail closed on unreadable paths
-    /// (design §13 [r30, r31], A5, R4-C1/A1, round 12).
+    /// So `AccountLifecycle` verifies that the whole folder is absent and fails closed on
+    /// unreadable paths.
     func localFilesState(sessionFileRead: SessionFileRead? = nil) -> AccountLifecycle.LocalFiles {
         let read = sessionFileRead ?? readSessionFile()
         let sessionFilePresent: Bool
@@ -2337,7 +2227,7 @@ actor MessagesEngine: MessagesBackend {
             sessionFilePresent = true
             sessionFileAccount = ID16(uuidString: stored.accountID)
         case .unreadable:
-            // Unreadable or undecodable `session.json` is never treated as verified absent.
+            // Unreadable or undecodable is never verified absent.
             sessionFilePresent = true
             sessionFileAccount = nil
         }
@@ -2377,15 +2267,13 @@ actor MessagesEngine: MessagesBackend {
         )
     }
 
-    /// Reads the session, the token and the keys. No network, no database unless signed in and
-    /// enrolled. Runs once, on the first subscriber (never at launch: the service is made after
-    /// the first frame).
+    /// No network, and no database unless signed in and enrolled. Runs once, on the first
+    /// subscriber (never at launch: the service is made after the first frame).
     func boot() async {
-        // Fast path only after boot has COMPLETED (store open and session reconciliation finished),
-        // never while `bootOnce()` is still in progress (A6).
+        // Only after boot has COMPLETED, never while `bootOnce()` is still in progress.
         guard !bootCompleted else { return }
-        // A second caller waits for the boot in progress (its store opening), never returns
-        // before it: a background launch's first call may be a notification's reply or a send.
+        // A second caller waits for the boot in progress: a background launch's first call may be a
+        // notification's reply or a send.
         if bootTask == nil {
             bootTask = MessagesEngine.$bound.withValue(nil) {
                 LifecycleGateContext.$heldEngines.withValue([]) {
@@ -2465,8 +2353,8 @@ actor MessagesEngine: MessagesBackend {
             cachedPendingSignOutIntent = nil
             pendingSignOutIntentUnreadable = false
         case .legacyUnowned:
-            // Exact legacy 1-byte marker `Data([1])` has no owner: remove it with no other action
-            // (B1), never binding it to the current session (round 15, item 4).
+            // A marker of the single byte 1 has no owner: remove it with no other action, never
+            // binding it to the current session.
             cachedPendingSignOutIntent = nil
             pendingSignOutIntentUnreadable = false
             _ = clearPendingSignOutIntent()
@@ -2481,10 +2369,9 @@ actor MessagesEngine: MessagesBackend {
         case .absent:
             current.stored = nil
             sessionFileUnreadable = false
-            // Treat ownerless Messages files (profile-photo.jpg, store, attachments with verified
-            // absent session file) as an owed folder erase at boot so adoption and store open
-            // verify clearance (C4/A4, R4-C1/A1). If presence checks fail, keep state unknown
-            // rather than classifying as ownerless or clear (round 12, A5).
+            // Messages files with a verified absent session file are an owed folder erase, so
+            // adoption and store open verify clearance. If the presence checks fail, the state
+            // stays unknown.
             let files = localFilesState(sessionFileRead: .absent)
             if files.anyUnreadable {
                 localFilesUnreadable = true
@@ -2495,8 +2382,8 @@ actor MessagesEngine: MessagesBackend {
                 }
             }
         case .unreadable:
-            // Unknown ownership: never classify as ownerless or plan an erase; block store open
-            // and adoption while `reconcileSessionItem()` retries reading `session.json`.
+            // Unknown ownership: never plan an erase; store open and adoption stay blocked while
+            // `reconcileSessionItem()` retries.
             current.stored = nil
             sessionFileUnreadable = true
         }
@@ -2522,13 +2409,11 @@ actor MessagesEngine: MessagesBackend {
         await reconcileSessionItem(duringBoot: true)
     }
 
-    /// Reads `session.json` (when previously unreadable) and Keychain `.session`, reconciling them
-    /// with the loaded session (design §7 F2, R4-C1/A1).
-    /// Used by `bootOnce`, `setActive(true)`, `backgroundRefresh`, and before lifecycle admission.
-    /// A read failure leaves `token` nil and marks `sessionFileUnreadable` / `sessionItemUnreadable`
-    /// without marking `session.invalid`, planning an erase, or dropping the join checkpoint; a
-    /// later successful read clears it and runs the same post-read checks as boot (pending sign-out,
-    /// invalid-session recovery, store open).
+    /// Reconciles `session.json` (when previously unreadable) and Keychain `.session` with the
+    /// loaded session. A read failure leaves `token` nil and marks what was unreadable, without
+    /// marking `session.invalid`, planning an erase, or dropping the join checkpoint; a later
+    /// successful read runs the same checks as boot (pending sign-out, invalid-session recovery,
+    /// store open).
     func reconcileSessionItem(duringBoot: Bool = false, finishPendingSignOut: Bool = false) async {
         if let running = reconcileTask {
             await running.value
@@ -2658,12 +2543,10 @@ actor MessagesEngine: MessagesBackend {
             } ?? false
             endNotice = (pendingDelete || cachedPendingFolderErase || signOutQuarantined) ? nil : stored.ended
         }
-        // A joined key noted to go (a sign-out the app stopped in, or one that met a locked
-        // phone) goes now.
+        // Noted by a sign-out the app stopped in, or one that met a locked phone.
         forgetNotedJoinedKeys()
-        // A session whose account is already a pending deletion awaiting local erasure or whose
-        // folder erase is still owed awaits clearance: never treat it as live or "Sign in again"
-        // (design §13 [r30, r31], C6/A5, C5).
+        // One whose account is a pending deletion, or whose folder erase is still owed, is never
+        // treated as live or "Sign in again".
         let sessionAwaitsDeleteErase = current.stored.flatMap { ID16(uuidString: $0.accountID) }.map {
             if let record = cachedPendingDeletes[$0] { return !(record.scope == .accountOnly && record.localErased) }
             return false
@@ -2688,7 +2571,7 @@ actor MessagesEngine: MessagesBackend {
             )
             return
         }
-        // Read apart from a failure: only a token that is surely gone says the session is over.
+        // Only a token that is surely gone says the session is over, never a failed read.
         let read = Result { try config.secrets.readThreeWay(.session).valueOrAbsent() }
         switch read {
         case .failure:
@@ -2696,9 +2579,8 @@ actor MessagesEngine: MessagesBackend {
         case .success:
             sessionItemUnreadable = false
         }
-        // The launch's sweep (reset-extra-inventory.md): whatever an older build left where the
-        // steps below and later may destroy it is in the vault first. A failure is tried again
-        // by each of those steps, which destroy nothing without it.
+        // Whatever an older build left where the steps below may destroy it is in the vault first.
+        // A failure is tried again by each of those steps, which destroy nothing without it.
         do { try Self.$bound.withValue(current.key) { try sweepTokens() } } catch { Self.logFailure("messages.resetProof", error) }
         guard current.stored != nil else {
             deviceKeyUnreadable = false
@@ -2724,8 +2606,8 @@ actor MessagesEngine: MessagesBackend {
         }
         switch read {
         case .failure:
-            // Keychain could not be read: standing is unknown, not ended (F2). Keep `token` nil
-            // without marking `session.invalid` or dropping the join checkpoint.
+            // Standing is unknown, not ended: `token` stays nil without marking `session.invalid`
+            // or dropping the join checkpoint.
             sessionItemUnreadable = true
             if signOutQuarantined {
                 applySignOutQuarantine(for: current.key)
@@ -2790,12 +2672,13 @@ actor MessagesEngine: MessagesBackend {
                     sweepOrphanLeftoversAtBoot(sessionItemRead: read)
                 }
             }
-            // A Sign Out keeps its token as pending before it erases anything: a session whose token
-            // is pending was being signed out when the app stopped, so the erase finishes now.
+            // A Sign Out keeps its token as pending before it erases anything: a session whose
+            // token is pending was being signed out when the app stopped, so the erase finishes
+            // now.
             if signingOut {
-                // An erase the vault cannot back yet (or whose folder-erase marker could not be
-                // written) erases nothing (review rx-code16, C4/A4): the session counts as ended,
-                // so its token is never used again, and the next start, sign-in or Sign Out finishes.
+                // An erase the vault cannot back yet erases nothing: the session counts as ended,
+                // so its token is never used again, and the next start, sign-in or Sign Out
+                // finishes.
                 let erased = await runLocalLifecycleWithAsyncLockRetry(.signOut)
                 if !erased || current.stored != nil {
                     current.stored?.invalid = true
@@ -2811,9 +2694,8 @@ actor MessagesEngine: MessagesBackend {
             // An ended session's token is never used again (a reset proof may still sit there).
             current.token = current.stored?.invalid == true ? nil : raw.map { Base64URL.encode($0) }
             if current.token == nil {
-                // A session whose token is gone though nothing marked its end (an erase that could
-                // not delete the session's file): its scan's checkpoint goes with it, so a key a scan
-                // brought never serves a later sign-in on its word (review adv24).
+                // The token is gone though nothing marked the session's end: its scan's checkpoint
+                // goes with it, so a key a scan brought never serves a later sign-in on its word.
                 if raw == nil, current.stored?.invalid != true {
                     if let checkpointKey = Self.$bound.withValue(current.key, operation: { currentJoinCheckpointKey() }) {
                         current.stored?.joinRevoked = checkpointKey
@@ -2824,16 +2706,16 @@ actor MessagesEngine: MessagesBackend {
                 }
                 current.stored?.invalid = true
             }
-            // Remove any stale Sign Out intent belonging to another account or retired session (or
-            // an earlier failed removal) with no other action on the current session (round 14, B1).
+            // A stale Sign Out intent of another account or a retired session goes, with no other
+            // action on the current session.
             if pendingSignOutIntentClearOwed
                 || (cachedPendingSignOutIntent != nil && !pendingSignOutIntentMatchesCurrent)
             {
                 _ = clearPendingSignOutIntent()
             }
-            // Quarantined for a remembered Sign Out: invalidate extension access and clear subscriber
-            // state immediately, and do NOT open the store or publish signed-in state here; only
-            // foreground activation's Sign Out retry opens the store under `signOutRetry` (round 15, item 2).
+            // Quarantined for a remembered Sign Out: invalidate extension access and clear
+            // subscriber state at once, and do NOT open the store or publish signed-in state; only
+            // foreground activation's retry opens the store, under `signOutRetry`.
             if signOutQuarantined {
                 applySignOutQuarantine(for: current.key)
                 return
@@ -2867,9 +2749,9 @@ actor MessagesEngine: MessagesBackend {
         )
     }
 
-    /// Opens the store of an enrolled device and checks that it belongs to the keys in the
-    /// Keychain (storage S11 "At every open"). A store without its keys cannot be used: the
-    /// device enrolls again as a new device.
+    /// Opens the store and checks that it belongs to the keys in the Keychain (storage S11 "At
+    /// every open"). A store without its keys cannot be used: the device enrolls again as a new
+    /// device.
     func openEnrolledStore() async {
         let bootKey = current.key
         guard current.store == nil else { return }
@@ -2886,8 +2768,7 @@ actor MessagesEngine: MessagesBackend {
             key = try config.secrets.deviceKey()
             deviceKeyUnreadable = false
         } catch {
-            // Transient Keychain read failure: standing is unknown, not missing. Do not mark
-            // unenrolled or re-enroll; block open and retry on the next start/activation.
+            // Unknown, not missing: do not re-enroll; retry on the next start or activation.
             Self.logFailure("messages.deviceKey", error)
             deviceKeyUnreadable = true
             return
@@ -2936,8 +2817,8 @@ actor MessagesEngine: MessagesBackend {
                 }
             }
             if !signOutQuarantined {
-                // Ensure `.countdownTagKey` exists for already-enrolled installs regardless of Live
-                // Activities settings so notification decoration always has a tag once unlocked (F5).
+                // Made for every enrolled install, whatever the Live Activities setting, so
+                // notification decoration always has a tag once unlocked.
                 let tag = CountdownAccountTag.make(account: account, ensuringIn: config.secrets)
                 await Self.$bound.withValue(bootKey) {
                     await refreshCountdownWorkLive(in: raw, account: account, accountTag: tag)
@@ -2975,8 +2856,8 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
-    /// Closes provisional stores opened during boot, removes mismatched store files and marks the
-    /// session unenrolled (design §13 [r34]). Only runs when `current.key == expected` and live.
+    /// Closes provisional stores, removes the mismatched store files and marks the session
+    /// unenrolled. Only when `current.key == expected` and live.
     func rejectMismatchedStore(expected: SessionKey) async {
         await withLifecycleGateSync {
             guard current.key == expected, current.live else { return }
@@ -2991,8 +2872,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     func openStore(expectedAccount: ID16? = nil) throws -> MessagesStore {
-        // Refuse to open any store in this folder while an account's local erase is still owed
-        // (design §7 F5, §13 [r31], C6/A5).
+        // No store opens in this folder while an account's local erase is still owed.
         if hasPendingFolderErase() {
             throw MessagesError.server(code: "keychain")
         }
@@ -3006,7 +2886,7 @@ actor MessagesEngine: MessagesBackend {
         } else {
             opened = try MessagesStore.inMemory()
         }
-        // Independently reject a database whose `account` row belongs to another account (C6/A5).
+        // Reject a database whose `account` row belongs to another account.
         if let expected = expectedAccount ?? current.stored.flatMap({ ID16(uuidString: $0.accountID) }) {
             let existing: String?
             do {
@@ -3023,7 +2903,7 @@ actor MessagesEngine: MessagesBackend {
         return opened
     }
 
-    /// The store's database is on disk (open or not); fails closed (`true`) when unreadable.
+    /// Open or not; fails closed (`true`) when unreadable.
     func storeFilesExist() -> Bool {
         guard let directory = config.directory else { return false }
         switch FileRead.stat(at: directory.appending(path: "messages.sqlite")) {
@@ -3077,9 +2957,8 @@ actor MessagesEngine: MessagesBackend {
             if sharedSignOutInvalidation != nil, current.stored == nil || signOutQuarantined {
                 retrySharedSignOutInvalidation()
             }
-            // A sign-out the server never heard of, then the start's owed clean-up and ended-token
-            // status checks (review M15, N15, auth §7.8), run in order so the pending retry and
-            // status checks never race on the same token.
+            // In order, so the pending retry and the status checks never race on the same token
+            // (auth §7.8).
             if !signOutQuarantined {
                 MessagesEngine.$bound.withValue(nil) {
                     LifecycleGateContext.$heldEngines.withValue([]) {
@@ -3093,31 +2972,31 @@ actor MessagesEngine: MessagesBackend {
             await withSession(orElse: ()) {
                 if session?.banned == true, token != nil {
                     Task { _ = try? await self.banRule() }
-                    // Messages does not connect while banned, so the connect's comment upkeep never
-                    // runs: each activation (a relaunch's first included) runs it here, and it arms
-                    // its own next run while a Delete is still pending.
+                    // Messages does not connect while banned, so the connect's upkeep never runs:
+                    // each activation runs it here, and it arms its own next run while a Delete is
+                    // still pending.
                     Task { await self.commentMentionsUpkeep() }
                 }
                 // The Share extension heard the server refuse the session: Plain asks it too.
                 Task { await self.checkSessionEndMark() }
-                // The extensions' copy, written again at each return to Plain: the Share sheet lists
-                // from it while Plain is in the background, so it is never older than this run.
+                // The Share sheet lists from the extensions' copy while Plain is in the background,
+                // so it is written at each return to Plain.
                 Task { await self.writeTrustSnapshotIfNeeded(force: true) }
-                // The gallery's addresses, a batch at a time while Plain is in front: a chat's first
-                // Links tab then has little left to read (chat-gallery design §4.1).
+                // A batch at a time while Plain is in front: a chat's first Links tab then has
+                // little left to read.
                 Task(priority: .background) { await self.findGalleryLinksInBackground() }
-                // Where packages were mentioned, the same way (tracking-codes §8.2).
+                // Where packages were mentioned, the same way.
                 Task(priority: .background) { await self.findPackageMentionsInBackground() }
                 Task(priority: .background) { await self.dropGonePins() }
                 await resume()
-                // Back from the background with a conversation still on screen: what came meanwhile
-                // is read, and its signal runs again.
-                // One may leave, or Plain go again, while another is read.
+                // What came meanwhile is read in the conversation on screen, and its signal runs
+                // again. One may leave, or Plain go again, while another is read.
                 for visible in visibleConversations where active && visibleConversations.contains(visible) {
                     await markRead(conversationID: visible.uuidString)
                 }
                 startVisibleSignal()
-                // What iOS cut short while Plain was away goes on now, not at the ladder's next step.
+                // What iOS cut short while Plain was away goes on now, not at the ladder's next
+                // step.
                 kickTransfers()
                 await syncOpenChatLoads()
             }
@@ -3147,18 +3026,16 @@ actor MessagesEngine: MessagesBackend {
             || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
     }
 
-    /// Pre-store boot ownership and pending-sign-out readability state: excludes `deviceKeyUnreadable`
-    /// and `storeOpenUnreadable` so the foreground Sign Out retry can re-attempt `openEnrolledStore()`
-    /// under `signOutRetry` before evaluating the full readable-state predicate (round 16, item 1).
+    /// Excludes `deviceKeyUnreadable` and `storeOpenUnreadable`, so the foreground Sign Out retry
+    /// can try `openEnrolledStore()` again before the full predicate is evaluated.
     var hasUnresolvedSignOutPreStoreState: Bool {
         sessionFileUnreadable || sessionItemUnreadable || pendingDeletesUnreadable
             || pendingFolderEraseUnreadable || localFilesUnreadable
             || pendingSignOutsUnreadable || pendingSignOutIntentUnreadable
     }
 
-    /// True while boot ownership (session file, token, store/device key, markers) or pending
-    /// sign-out reconciliation is unresolved, so explicit Sign Out must defer rather than proceed
-    /// with `held == nil` or skip leftovers (round 6, Q2).
+    /// Boot ownership or the pending sign-outs are not known yet: an explicit Sign Out must defer
+    /// rather than proceed with `held == nil` or skip leftovers.
     var hasUnresolvedSignOutState: Bool {
         hasUnreadableBootState || sessionItemUnreadable
     }
@@ -3177,8 +3054,8 @@ actor MessagesEngine: MessagesBackend {
                 Self.logFailure("messages.enroll", error)
                 handleSessionError(error, token: token)
                 scheduleEnrollRetry(after: error)
-                // The card's line says why setup is not moving (key-recovery-design §2), and
-                // whether a scan can bring the key.
+                // The card's line says why setup is not moving, and whether a scan can bring the
+                // key.
                 if let error = error as? APIError, error.isUnknownOutcome {
                     setSetupProblem(error.status == nil ? .offline : .unreachable)
                 } else {
@@ -3192,17 +3069,16 @@ actor MessagesEngine: MessagesBackend {
         setSetupProblem(nil)
         emit(.joinedKey(holdsJoinedKey()))
         // A device that can scan says so; the codes other devices show now; a late copy of a key
-        // this device replaced is written over (key-recovery-design §4.1, §7.3).
+        // this device replaced is written over.
         Task {
             await self.reportJoinCapable()
             await self.refreshLiveJoins()
             await self.repairSyncedAccountKey()
         }
-        // The account's profile and settings, and history this device holds that the log does not
-        // have yet (docs/messages-account-data.md): at every activation, beside the loops, and
-        // again at every reconnect (`didConnect`), so what another phone changed while this one
-        // was away, and a write that failed, are settled (review N9, sync minors). The settings
-        // go first: a new phone knows the account's trust before its queue meets a contact.
+        // At every activation, beside the loops, and again at every reconnect (`didConnect`), so
+        // what another phone changed and a write that failed are settled
+        // (docs/messages-account-data.md). The settings go first: a new phone knows the account's
+        // trust before its queue meets a contact.
         syncAccountData()
         if needsCountdownInFlightReset {
             _ = await attemptCountdownInFlightReset(
@@ -3214,10 +3090,8 @@ actor MessagesEngine: MessagesBackend {
         startLoops()
     }
 
-    /// Setup that the network stopped (no answer, a 5xx, a rate limit) tries again by itself
-    /// after a rest, for as long as Plain is in front: "Setting up Messages" never sits on a
-    /// request that failed once (docs/research/new-device-keys.md §4.3). A conflict (another
-    /// device published meanwhile) is tried again too; any other refusal is not.
+    /// Setup that the network stopped (no answer, a 5xx, a rate limit) or that met a conflict tries
+    /// again by itself after a rest while Plain is in front; any other refusal does not.
     func scheduleEnrollRetry(after error: any Error) {
         guard let s = scope, s.enrollRetry == nil, let delay = config.enrollRetryDelay, let error = error as? APIError,
               error.isUnknownOutcome || error.status == 429 || error.status == 409
@@ -3239,16 +3113,14 @@ actor MessagesEngine: MessagesBackend {
         await resume()
     }
 
-    /// 401 `session_invalid`, 426 and a ban change the account state, whichever call met them
-    /// (api §14). `used` is the token the failed call carried, when the caller knows it: an
-    /// answer for a session this device no longer holds says nothing about the current one (a
-    /// late error for an old sign-in never ends a new one).
-    /// `asksRule` false: the refusal answered the status call itself, which is not asked again
-    /// from here (review 127-1: a server refusing every status call would be asked without end).
+    /// 401 `session_invalid`, 426 and a ban change the account state, whichever call met them (wire
+    /// §14). `used`: the token the failed call carried: an answer for a session this device no
+    /// longer holds says nothing about the current one. `asksRule` false: the refusal answered the
+    /// status call itself, which would otherwise be asked without end.
     func handleSessionError(_ error: any Error, token used: String? = nil, asksRule: Bool = true) {
         guard let error = error as? APIError, let code = error.code else { return }
         if code == "upgrade_required" {
-            // Kept: later events must not flip the screen back (account minors).
+            // Later events must not flip the screen back.
             guard !updateRequired else { return }
             updateRequired = true
             current.revocationClearedThrough = max(current.revocationClearedThrough, current.revocationSeq)
@@ -3261,22 +3133,20 @@ actor MessagesEngine: MessagesBackend {
             }
             return
         }
-        // Only "this build is too old" holds whatever session the call carried.
-        // Without a token in memory (signed out, already ended, or `.session` unreadable at boot),
-        // no authenticated request for this session could have received a server refusal (A4).
+        // Only "this build is too old" holds whatever session the call carried. Without a token in
+        // memory, no request for this session could have met a server refusal.
         guard let s = scope, let currentToken = s.token else { return }
         if let used, used != currentToken { return }
         switch code {
         case "session_invalid":
             guard s.stored != nil, s.stored?.invalid != true else { return }
             let reason = Self.endReason(error)
-            // A scan-joined phone forgets its joined key on any session end (design §6, §13 [r22]),
-            // synchronously before any further work or token removal.
+            // A scan-joined phone forgets its joined key on any session end, before any further
+            // work or token removal.
             revokeJoinedKey(reason: reason)
             if reason == .accountDeleted {
-                // Deleted from another device (or this one's answer was lost): everything this
-                // device holds for the account goes, the account key too (review M14).
-                // At once, with no suspension: exactly the account this answer was about.
+                // The account was deleted: everything this device holds for it goes, the account
+                // key too. At once, with no suspension: exactly the account this answer was about.
                 let deleting = s.deletingAccount
                 if let account = s.stored.flatMap({ ID16(uuidString: $0.accountID) }) {
                     let askedGeneration = Int(truncatingIfNeeded: s.key.generation)
@@ -3286,9 +3156,9 @@ actor MessagesEngine: MessagesBackend {
                         runLifecycleSyncResult(deleteEvent, notice: deleteNotice)
                     }
                     if outcome.lockTimedOut {
-                        // `.recordPendingDelete` is already durable on disk; retry cooperatively
-                        // via the async lock path so account deletion is never dropped on transient
-                        // countdown lock contention (and next `.start` also finishes it if killed).
+                        // `.recordPendingDelete` is already durable; retry through the async lock
+                        // path, so a held countdown lock never drops the deletion (the next
+                        // `.start` finishes it if killed).
                         MessagesEngine.$bound.withValue(nil) {
                             LifecycleGateContext.$heldEngines.withValue([]) {
                                 _ = Task {
@@ -3300,10 +3170,10 @@ actor MessagesEngine: MessagesBackend {
                 }
                 return
             }
-            // This device's own copy of the key (key-recovery-design §7.3): a replacement elsewhere
-            // made it worthless, and it goes on the server's word (Start Fresh needs only a
-            // session). A key nothing has settled (made here, iCloud Keychain without it) may be
-            // the account's only copy: it stays, as at every end of a session (`eraseLocalNow`).
+            // A replacement elsewhere made this device's copy of the key worthless, and it goes on
+            // the server's word. A key nothing has settled (made here, iCloud Keychain without it)
+            // may be the account's only copy: it stays, as at every end of a session
+            // (`eraseLocalNow`).
             if reason == .replaced, let account = session.flatMap({ ID16(uuidString: $0.accountID) }) {
                 try? config.secrets.dropSettledLocalCopy(account)
             }
@@ -3315,14 +3185,14 @@ actor MessagesEngine: MessagesBackend {
             session?.invalid = true
             session?.ended = reason
             endNotice = reason
-            // The end is on disk before the token goes: a session file that could not be written
-            // still holds the session as it was, and the token kept beside it makes the next
-            // start hear the same answer again and finish this.
+            // The end is on disk before the token goes: if the session file could not be written,
+            // the token kept beside it makes the next start hear the same answer again and finish
+            // this.
             let sessionSaved = saveSession()
-            // The token goes to the vault (auth §7.8) and becomes the check credential (review
-            // N15), planned by `AccountLifecycle` and executed synchronously with no suspension
-            // point: sweep any older check first, keep the check, record the server's answer (`.abort`),
-            // and delete `.session` only once the vault has recorded it and the session file saved.
+            // The token goes to the vault (auth §7.8) and becomes the check credential, with no
+            // suspension point: sweep any older check first, keep the check, record the server's
+            // answer, and delete `.session` only once the vault has recorded it and the session
+            // file is saved.
             if let token, let raw = Base64URL.decode(token), let tokenID = AccountLifecycle.tokenID(of: raw) {
                 let word = Self.word(error, bare: .cannotSay)
                 MessagesEngine.$bound.withValue(nil) {
@@ -3337,7 +3207,7 @@ actor MessagesEngine: MessagesBackend {
                 new.own = old.own
                 new.store = old.store.map { SessionStore(base: $0.base) }
                 new.carryOwedWrites(from: old)
-                // Same account, same store: its pins keep their order (Codex, pin clock r1).
+                // Same account, same store: its pins keep their order.
                 new.lastGalleryPinMs = old.lastGalleryPinMs
             }
             Self.$bound.withValue(ended.key) {
@@ -3346,8 +3216,7 @@ actor MessagesEngine: MessagesBackend {
             }
             notifyCountdownSignOut(accountTag: signOutTag)
         case "account_banned":
-            // A fact newer than any status ask under way, each time the server says it: their
-            // answers say nothing now.
+            // Newer than any status ask under way: their answers say nothing now.
             statusAsks &+= 1
             statusApplied = statusAsks
             s.revocationClearedThrough = max(s.revocationClearedThrough, s.revocationSeq)
@@ -3383,15 +3252,13 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
-    /// The one owner of this device's ended tokens (auth §7.8).
     var vault: ResetProofVault { ResetProofVault(config.secrets) }
 
-    /// What a `session_invalid` answer says of the token it refused (auth §7.8): a proof when
-    /// the server says "proof" for the account it names (`device_replaced`), with when it ended
-    /// the session; "cannot say" when the answer cannot be read, or says "proof" without whose or
-    /// when (review rx-adv6); no proof when it
-    /// gives another reason. A bare answer (no reason) is `bare`: from a request that met the end
-    /// (it could not say), or the server's no when the token itself was asked about.
+    /// What a `session_invalid` answer says of the token it refused (auth §7.8): a proof when the
+    /// server says "proof" with whose and when; "cannot say" when the answer cannot be read, or
+    /// says "proof" without them; no proof when it gives another reason. `bare` stands for an
+    /// answer with no reason: a request that met the end could not say, while the token itself
+    /// asked about is the server's no.
     static func word(_ error: APIError, bare: ResetProofVault.Word) -> ResetProofVault.Word {
         guard case .http(_, _, let body, _) = error else { return bare }
         struct Body: Decodable {
@@ -3412,9 +3279,8 @@ actor MessagesEngine: MessagesBackend {
         return answer.reason == nil ? bare : .no
     }
 
-    /// Throwing three-way variant of `holder(for:)`: throws when `.session` is unreadable
-    /// (`sessionItemUnreadable` or `SecretRead` `.unreadable`), so `.recordAnswer` aborts/defers
-    /// rather than classifying ownership with `item: nil`.
+    /// Throws when `.session` is unreadable, so `.recordAnswer` defers rather than deciding
+    /// ownership with `item: nil`.
     func readHolder(for raw: Data) throws -> ResetProofVault.Holder {
         if sessionItemUnreadable {
             throw SecretStoreError.keychain(-25308)
@@ -3423,14 +3289,13 @@ actor MessagesEngine: MessagesBackend {
         return Self.holder(for: raw, session: session, item: item)
     }
 
-    /// What this phone's files say of `raw` (`ResetProofVault.Holder`). // test-only
+    /// Tests.
     func holder(for raw: Data) -> ResetProofVault.Holder {
         Self.holder(for: raw, session: session, item: try? config.secrets.readThreeWay(.session).valueOrAbsent())
     }
 
-    /// The session's file, whether it names `raw`, and whether it names the token in the
-    /// session's Keychain item (`item`; nil when there is none or the Keychain cannot say): only
-    /// then does it say who is signed in here (inventory row T9).
+    /// `item`: the token in the session's Keychain item, nil when there is none or the Keychain
+    /// cannot say: only a file that names it says who is signed in here.
     static func holder(for raw: Data, session: StoredSession?, item: Data?) -> ResetProofVault.Holder {
         guard let session else { return .none }
         let bound = session.tokenID
@@ -3441,7 +3306,7 @@ actor MessagesEngine: MessagesBackend {
         )
     }
 
-    /// The reason a 401 `session_invalid` carries (auth §7.6), when there is one.
+    /// Auth §7.6.
     static func endReason(_ error: APIError) -> MessagesSessionEnd? {
         guard case .http(_, _, let body, _) = error else { return nil }
         struct Body: Decodable { let reason: String? }
@@ -3470,8 +3335,8 @@ actor MessagesEngine: MessagesBackend {
         setConnection(.offline)
     }
 
-    /// The error a seam method throws, after the session-wide effects. `used`: the token the
-    /// failed call carried, when the caller did not go through `authed` (which checks it).
+    /// After the session-wide effects. `used`: the token the failed call carried, when the caller
+    /// did not go through `authed` (which checks it).
     func surfaced(_ error: any Error, token used: String? = nil, asksRule: Bool = true) -> MessagesError {
         handleSessionError(error, token: used, asksRule: asksRule)
         if let e = error as? MessagesError { return e }
@@ -3479,22 +3344,18 @@ actor MessagesEngine: MessagesBackend {
         return .server(code: "internal")
     }
 
-    /// Runs one authorized call; a session-wide failure changes the account state.
     func authed<T: Sendable>(_ body: @Sendable (String) async throws(APIError) -> T) async throws(APIError) -> T {
         guard let s = scope, let token = s.token else { throw .noLocalToken }
         do { return try await body(token) } catch {
-            // An answer for a session this device no longer holds says nothing about the
-            // current one: it is reported as no answer.
+            // For a session this device no longer holds: reported as no answer.
             guard s.live, s.token == token else { throw .transport }
             handleSessionError(error, token: token)
             throw error
         }
     }
 
-    /// Hands only session-ending / account-wide `APIError` refusals (`session_invalid`, 401,
-    /// `account_banned`, `upgrade_required`) from a best-effort authenticated call to
-    /// `handleSessionError`, bound to the session that sent the request. All other errors are
-    /// ignored (hole 1, C4).
+    /// Hands only session-ending and account-wide refusals from a best-effort call to
+    /// `handleSessionError`, bound to the session that sent the request. Other errors are ignored.
     @discardableResult
     func handleBestEffortSessionError(_ error: any Error, session key: SessionKey, token used: String) -> Bool {
         guard let apiError = error as? APIError else { return false }
@@ -3509,9 +3370,8 @@ actor MessagesEngine: MessagesBackend {
         return true
     }
 
-    /// Runs one best-effort authenticated call bound to the current live session: returns nil on
-    /// any error while still routing `session_invalid` / 401 / `account_banned` / `upgrade_required`
-    /// answers to `handleSessionError` for the session that sent the request (hole 1, C4).
+    /// Nil on any error, still routing session-ending and account-wide refusals to
+    /// `handleSessionError` for the session that sent the request.
     @discardableResult
     func bestEffortAuthed<T: Sendable>(
         token explicitToken: String? = nil,
@@ -3543,10 +3403,9 @@ actor MessagesEngine: MessagesBackend {
         }
     }
 
-    /// Any session's token, bound to this device or not, banned too: the routes that take one
-    /// (Notices, `NeedBanOK`) answer every session of the account. A 401 ends the session here as
-    /// for every call; nothing else does. A transport error comes back as it is, so the caller
-    /// tells no connection (offline) from a timeout on a working one (try again).
+    /// With any session's token, bound to this device or not, banned too (the server's `NeedBanOK`
+    /// routes). A 401 ends the session here as for every call; nothing else does. A transport error
+    /// comes back as it is, so the caller tells no connection from a timeout.
     nonisolated func accountData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard let (key, token) = await anySessionToken() else { throw MessagesError.notSignedIn }
         return try await Self.$bound.withValue(key) {
@@ -3555,7 +3414,7 @@ actor MessagesEngine: MessagesBackend {
             request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
             let data: Data, response: HTTPURLResponse
             do {
-                // Bounded (review 121-1): a body past it throws as it arrives, as a timeout does.
+                // Bounded: a body past the limit throws as it arrives.
                 (data, response) = try await config.transport.data(for: request, limit: FixedChoices.noticesAnswerBytes)
             } catch let error as URLError {
                 throw error
@@ -3593,8 +3452,8 @@ actor MessagesEngine: MessagesBackend {
         return Self.$bound.withValue(key) {
             guard !refusesAuthenticatedRequest() else { return nil }
             guard let s = scope, let stored = s.stored, stored.enrolled, !stored.invalid, let token = s.token else { return nil }
-            // A request bound to a session (comment mentions' post) is signed only as that session,
-            // including when no store exists or after a same-store session replacement (M2).
+            // Signed only as the session it is bound to, also when no store exists or after a
+            // same-store session replacement.
             if let requiredKey = CommentRequestAccount.sessionKey, s.key != requiredKey { return nil }
             if let bound = CommentRequestAccount.store, s.store.map({ ObjectIdentifier($0.base) }) != bound { return nil }
             return (key, token)
@@ -3606,10 +3465,10 @@ actor MessagesEngine: MessagesBackend {
     }
 }
 
-/// Where a round of `publishAll` is (its test hook).
+/// For `publishAll`'s test hook.
 enum PublishStage: Sendable { case beforeRead, afterRead }
 
-/// Which initial read of an outgoing send or store path is running (its test hook).
+/// For its test hook.
 enum SendReadStage: Sendable { case conversation, draft, store }
 
 /// Whether the running task is inside a round of `publishAll`.
@@ -3617,8 +3476,7 @@ enum PublishRound {
     @TaskLocal static var inside = false
 }
 
-/// Lock-free counter of non-nil `attachCountdownEffects` hops in flight from `MessagesService`,
-/// so the main thread takes no lock while `MessagesEngine` knows an attach is in progress (I1 #2).
+/// Lock-free, so the main thread takes no lock while the engine knows an attach is in progress.
 final class CountdownAttachCounter: Sendable {
     private let count = Atomic<Int>(0)
     func increment() { _ = count.wrappingAdd(1, ordering: .acquiringAndReleasing) }
@@ -3626,8 +3484,8 @@ final class CountdownAttachCounter: Sendable {
     var isNonZero: Bool { count.load(ordering: .acquiring) > 0 }
 }
 
-/// Engine gate IDs currently held by the running task, so nested lifecycle runs on the same
-/// engine proceed inside the same turn without deadlocking.
+/// Held by the running task, so nested lifecycle runs on the same engine go on inside the same turn
+/// without deadlocking.
 enum LifecycleGateContext {
     @TaskLocal static var heldEngines: Set<UUID> = []
 }

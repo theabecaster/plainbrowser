@@ -6,24 +6,22 @@ import PerfSignposts
 import UIKit
 import os
 
-/// The mentions of one text field: the suggestions' strip and its query, the pick, the names as
-/// tokens in the text storage, Backspace taking a name whole, the caret never resting inside one, and
-/// the strip's keys and motion. The chat's composer and Site Comments' field both run one.
+/// The mentions of one text field: the suggestions' strip, and the names as tokens in the text
+/// storage, which Backspace takes whole and the caret never rests inside. The chat's composer and
+/// Site Comments' field both run one.
 @MainActor final class MentionFieldController {
-    /// What happens to a name an edit does not keep whole.
     enum Binding {
-        /// The chat's: a name whose words change loses its token and its words stay.
+        /// The chat's: a name whose words change becomes plain text.
         case loose
-        /// Site Comments': a name never goes out as plain text. An edit over part of a name takes the whole
-        /// name; Copy and Cut give `@handle`; a name that still loses its token, a second name for one
-        /// person, and the name of someone no longer eligible become the words `@handle`.
+        /// Site Comments': a name never goes out as plain text. An edit over part of a name takes it whole;
+        /// Copy and Cut give `@handle`; a name that still loses its token, a second name for one person,
+        /// and the name of someone no longer eligible become `@handle`.
         case bound
     }
 
     let textView: ComposerTextView
     let list: ComposerMentionList
     let binding: Binding
-    /// The most names the field holds: `@` offers nobody more.
     let maxTokens: Int
     private let suggestSignpost: StaticString
     private let pickSignpost: StaticString
@@ -34,50 +32,46 @@ import os
     }
     /// `people` is the answer (the group's members are loaded), not a list that has not come yet.
     var peopleKnown = false
-    /// The room the strip may take a share of (`FixedChoices.messagesMentionListShare`).
+    /// The strip takes a share of it (`FixedChoices.messagesMentionListShare`).
     var room: () -> CGFloat = { .greatestFiniteMagnitude }
     var isReadOnly: () -> Bool = { false }
-    /// The words a pick puts in.
     var insertion: (ChatPerson) -> String = MentionSuggestions.insertion
     /// Bound: whether a name's person may still be named here (a friend, not blocked).
     var isEligible: (ChatPerson) -> Bool = { _ in true }
     /// Bound: the words a name that cannot stay becomes.
     var plainWords: (ChatPerson) -> String = { "@" + $0.handle }
-    /// A change by code that the text system did not report: the host runs its own change.
+    /// A change by code that the text system did not report.
     var onChangedByHand: () -> Void = {}
-    /// The names' look can take more or less room: the host fits the field again.
+    /// The names' look can take more or less room.
     var onFit: () -> Void = {}
-    /// A name picked, its token now on its characters. The text system reported the replace
-    /// before the token existed, so a host that reads the tokens on a change hears again here.
+    /// The text system reported the replace before the token existed, so a host that reads the tokens
+    /// on a change hears again here.
     var onPicked: () -> Void = {}
-    /// Shows or hides the strip where the host draws it. Nil: the strip is a view in the host's
-    /// stack, and this controller animates it (`animationHost`).
+    /// Nil: the strip is a view in the host's stack, and this controller animates it (`animationHost`).
     var onListShown: ((Bool) -> Void)?
     /// The view whose superview lays out as the strip opens and closes.
     weak var animationHost: UIView?
-    /// What VoiceOver hears as the strip arrives: how many people it offers. A test listens here.
+    /// How many people the strip offers, as it arrives. A test listens here.
     var announce: (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
 
-    /// Each pick's token (the `.plainMention` value on its characters) and its person and words.
+    /// By the `.plainMention` value on the name's characters.
     var tokens: [String: (person: ChatPerson, name: String)] = [:]
-    /// Names taken out of the field since it was last filled, by token: Undo puts their characters back
-    /// with their token, and they are names again.
+    /// Names taken out since the field was last filled: Undo puts their characters back with their
+    /// token, and they are names again.
     var removedTokens: [String: (person: ChatPerson, name: String)] = [:]
-    /// Bumped by every change of the text or its names: a send waiting for a card compares it.
+    /// A send waiting for a card compares it.
     var revision = 0
     /// The caret before the latest move: an arrow into a name crosses it, a tap goes to its edge.
     var lastCaret = 0
-    /// A Backspace taking a whole name, or a widened edit, is under way: its own replace calls the
-    /// delegate again.
+    /// Its own replace calls the delegate again.
     var deleting = false
     /// Changes the text system reported, so a programmatic replace knows whether it was one.
     var changeCount = 0
     var suggestInterval: OSSignpostIntervalState?
     /// Where the `@` is whose suggestions Escape closed: they stay closed for it.
     var dismissedAt: Int?
-    /// The strip shows (`onListShown` hosts only; the chat's strip says it by `isHidden`).
+    /// `onListShown` hosts only; the chat's strip says it by `isHidden`.
     private var listShownFlag = false
-    /// Bound: names are being put back as `@handle` (each replace reports a change).
     private var replacingLost = false
     /// A `reconcile()` returned early for marked text and still needs to run once composition ends.
     private(set) var reconcileOwed = false
@@ -106,26 +100,23 @@ import os
 
     private var text: String { textView.text ?? "" }
 
-    /// The picked names in the field now, in its UTF-16 units.
     var mentions: [ChatComposerMention] {
         runs().compactMap { token, range in tokens[token].map { ChatComposerMention(person: $0.person.id, range: range) } }
     }
 
-    /// The names in the field with their people, in order.
     var named: [(person: ChatPerson, range: NSRange)] {
         runs().compactMap { token, range in tokens[token].map { ($0.person, range) } }
     }
 
-    /// The field was emptied or filled anew by its host: no names, none to put back.
+    /// Undo then puts none back.
     func forgetTokens() {
         tokens = [:]
         removedTokens = [:]
         reconcileOwed = false
     }
 
-    /// Puts names on the words the field holds now (a draft, a message being edited, a post that
-    /// failed). A name whose words are not at its range comes in as plain text; with `boundaries`
-    /// (the chat), also one not at word boundaries.
+    /// A name whose words are not at its range comes in as plain text; with `boundaries` (the chat),
+    /// also one not at word boundaries.
     func adopt(_ names: [(person: ChatPerson?, id: UUID, range: NSRange)], boundaries: Bool) {
         let content = text
         let ns = content as NSString
@@ -136,8 +127,8 @@ import os
         where m.range.location >= lastEnd && m.range.length > 0 && m.range.location <= ns.length - m.range.length
             && (!boundaries || (MessageMentions.isBoundary(m.range.location, in: content) && MessageMentions.isBoundary(NSMaxRange(m.range), in: content))) {
             lastEnd = NSMaxRange(m.range)
-            // The members may not be loaded yet (a draft at the open): the name stays a unit on
-            // its words, and the service checks membership when it sends.
+            // The members may not be loaded yet (a draft at the open): the service checks membership when it
+            // sends.
             let words = ns.substring(with: m.range)
             let person = m.person ?? ChatPerson(id: m.id, name: words, handle: "")
             let token = UUID().uuidString
@@ -149,7 +140,6 @@ import os
         reconcile(restyle: true)
     }
 
-    /// The runs of `.plainMention` in the field, by token.
     func runs() -> [(token: String, range: NSRange)] {
         var runs: [(String, NSRange)] = []
         let storage = textView.textStorage
@@ -159,12 +149,11 @@ import os
         return runs
     }
 
-    /// After a change, outside marked text: a token whose words are no longer exactly its name, or that
-    /// now covers two runs, becomes plain text (bound: the words `@handle`); the look follows. Attributes
-    /// are written in place, never by setting `attributedText`, so Undo, the selection and marked text
-    /// survive.
-    /// - Parameter restyle: draw the look even when no name changed (a pick, a draft, a text size
-    ///   change). Otherwise a keystroke that leaves every name whole costs no restyle.
+    /// After a change, outside marked text: a token whose words are no longer its name, or that covers
+    /// two runs, becomes plain text (bound: `@handle`). Attributes are written in place, never by
+    /// setting `attributedText`, so Undo, the selection and marked text survive.
+    /// - Parameter restyle: draw the look even when no name changed; otherwise a keystroke that leaves
+    ///   every name whole costs no restyle.
     func reconcile(restyle: Bool = false) {
         if textView.markedTextRange != nil {
             // A friend lost mid-composition becomes `@handle` as soon as composition finishes.
@@ -182,8 +171,7 @@ import os
         var broken = false
         var lost: [(range: NSRange, person: ChatPerson)] = []
         for run in runs {
-            // A token's first run whose words are its name stays; a copy of it (a paste) and a run whose words
-            // changed become plain words. A name taken out and put back whole (Undo) is a name again.
+            // A copy (a paste) becomes plain words. A name taken out and put back whole (Undo) is a name again.
             let info = tokens[run.token] ?? restorable(run.token)
             if !keep.contains(run.token), let info, ns.substring(with: run.range) == info.name,
                binding == .loose || (!keptPeople.contains(info.person.id) && isEligible(info.person)) {
@@ -211,9 +199,8 @@ import os
         if broken || restyle { restyleMentions() }
     }
 
-    /// Bound: each name that could not stay becomes `@handle`, last first so the earlier ranges hold. The
-    /// caret stays where the person was typing: a replace leaves it after the words it put in, so it goes
-    /// back, moved by each change before it.
+    /// Last first, so the earlier ranges hold. A replace leaves the caret after the words it put in, so
+    /// it goes back, moved by each change before it.
     private func replaceLost(_ lost: [(range: NSRange, person: ChatPerson)]) {
         replacingLost = true
         let before = changeCount
@@ -245,9 +232,8 @@ import os
         if changeCount == before { onChangedByHand() }
     }
 
-    /// A name taken out earlier that may be a name again: its person is still offered (a member, not
-    /// blocked; bound: an eligible friend) and the field has room. While the members are not loaded yet
-    /// it stays a name, and the service checks membership when it sends.
+    /// Its person is still offered and the field has room. While the members are not loaded it stays a
+    /// name: the service checks membership when it sends.
     private func restorable(_ token: String) -> (person: ChatPerson, name: String)? {
         guard let info = removedTokens[token], tokens.count < maxTokens else { return nil }
         switch binding {
@@ -259,7 +245,6 @@ import os
         return info
     }
 
-    /// The field's look from its names: plain everywhere, a name's look on each kept run.
     func restyleMentions() {
         let storage = textView.textStorage
         guard textView.markedTextRange == nil, storage.length > 0 else { return }
@@ -276,7 +261,6 @@ import os
         textView.typingAttributes = baseAttributes
     }
 
-    /// Whether any character still wears a name's look (a name just broken).
     private func hadMentionLook() -> Bool {
         var found = false
         let storage = textView.textStorage
@@ -286,11 +270,11 @@ import os
         return found
     }
 
-    /// Backspace at a name's end takes the whole name, one Undo step. Bound: any other edit over part of
-    /// a name takes the whole name.
+    /// Backspace at a name's end takes the whole name, one Undo step. Bound: any edit over part of a
+    /// name does.
     func shouldChange(in range: NSRange, replacementText text: String) -> Bool {
         guard !deleting, textView.markedTextRange == nil else { return true }
-        // The last character of a name, whatever its length in UTF-16 (an emoji is two or more).
+        // A character may be two or more UTF-16 units (an emoji).
         let ns = textView.textStorage.string as NSString
         if text.isEmpty, range.length >= 1, textView.selectedRange.length == 0,
            let run = runs().first(where: { NSMaxRange($0.range) == NSMaxRange(range) && $0.range.location < range.location }),
@@ -305,7 +289,7 @@ import os
         return false
     }
 
-    /// `range` and every name it touches part of (bound): an edit never cuts a name.
+    /// Bound: an edit never cuts a name.
     func widen(_ range: NSRange) -> NSRange {
         var widened = range
         for run in runs() where tokens[run.token] != nil {
@@ -326,8 +310,8 @@ import os
         if changeCount == before { onChangedByHand() }
     }
 
-    /// Bound: what Copy and Cut put on the pasteboard for `range` (widened over every name it
-    /// touches part of), each name as `@handle`, so the field never hands a name out.
+    /// Bound: what Copy and Cut put on the pasteboard, each name as `@handle`, so the field never hands
+    /// a name out.
     func plainCopy(of range: NSRange) -> (range: NSRange, text: String) {
         let widened = widen(range)
         let ns = textView.textStorage.string as NSString
@@ -343,7 +327,7 @@ import os
         return (widened, out)
     }
 
-    /// Bound: Cut, after `plainCopy` wrote the pasteboard: the widened range goes.
+    /// After `plainCopy` wrote the pasteboard.
     func cut(_ range: NSRange) {
         guard let whole = textRange(range) else { return }
         replaceByHand(whole, with: "")
@@ -358,8 +342,7 @@ import os
         if selection.length == 0,
            let run = runs().first(where: { $0.range.location < selection.location && selection.location < NSMaxRange($0.range) }) {
             let caret = selection.location
-            // From an edge (an arrow, whatever the character's length): on to the other edge.
-            // From anywhere else (a tap): the nearer edge.
+            // From an edge (an arrow): on to the other edge. From anywhere else (a tap): the nearer edge.
             let target: Int = if lastCaret == run.range.location {
                 NSMaxRange(run.range)
             } else if lastCaret == NSMaxRange(run.range) {
@@ -384,14 +367,12 @@ import os
 
     // MARK: Suggestions
 
-    /// The people the strip may show for `query`: bound, nobody already named here.
     private func candidates() -> [ChatPerson] {
         guard binding == .bound else { return people }
         let named = Set(tokens.values.map(\.person.id))
         return people.filter { !named.contains($0.id) }
     }
 
-    /// Shows, narrows or hides the suggestions for the `@` the caret sits after.
     func refreshSuggestions() {
         guard !people.isEmpty, !isReadOnly(), textView.isFirstResponder || isListShown,
               textView.selectedRange.length == 0, tokens.count < maxTokens,
@@ -413,7 +394,6 @@ import os
             setList(shown: true)
             announce(MessagesWording.mentionPeople(found.count))
         } else if changed, onListShown == nil {
-            // Fewer or more people: the card's height follows on the same spring.
             animateList { self.animationHost?.superview?.layoutIfNeeded() }
         } else if changed {
             onListShown?(true)
@@ -425,8 +405,7 @@ import os
         setList(shown: false)
     }
 
-    /// The room changed (the sheet's or the conversation's height): a strip on screen takes its
-    /// share of the new room.
+    /// A strip on screen takes its share of the new room.
     func roomChanged() {
         guard isListShown else { return }
         list.maxHeight = listMaxHeight()
@@ -436,9 +415,8 @@ import os
         (room() * CGFloat(FixedChoices.messagesMentionListShare)).rounded(.down)
     }
 
-    /// Height and opacity on `Motion.content`; a crossfade under Reduce Motion. Interruptible: a show
-    /// during a hide starts from what is drawn. A host that draws the strip itself (`onListShown`) moves
-    /// it on the same values.
+    /// A show during a hide starts from what is drawn. A host that draws the strip itself
+    /// (`onListShown`) moves it on the same values.
     private func setList(shown: Bool) {
         if let onListShown {
             listShownFlag = shown
@@ -461,7 +439,6 @@ import os
         if !shown { endSuggestInterval(shown: false) }
     }
 
-    /// The strip is at rest (shown), or it closed before it was.
     func endSuggestInterval(shown: Bool) {
         guard let interval = suggestInterval else { return }
         suggestInterval = nil
@@ -472,8 +449,7 @@ import os
         }
     }
 
-    /// `Motion.content`'s spring, from what is drawn, taking touches while it runs (a quick tap on a row
-    /// still arriving picks it); a crossfade under Reduce Motion.
+    /// Takes touches while it runs: a quick tap on a row still arriving picks it.
     private func animateList(changes: @escaping () -> Void, completion: (() -> Void)? = nil) {
         if Motion.prefersCrossfade, let host = animationHost {
             return Motion.crossfade(host, changes: changes, completion: completion)
@@ -485,7 +461,7 @@ import os
         )
     }
 
-    /// The `@query` becomes the person's name and a space, one Undo step; the caret after it.
+    /// One Undo step; the caret goes after the name and a space.
     func pick(_ person: ChatPerson, how: String) {
         if textView.markedTextRange != nil { textView.unmarkText() }
         guard let query = MentionSuggestions.query(in: text, caret: textView.selectedRange.location, taken: runs().map(\.range)),
@@ -496,8 +472,8 @@ import os
         let token = UUID().uuidString
         let before = changeCount
         textView.replace(range, withText: name + " ")
-        // The token is known only once its characters carry it: a reconcile during the replace
-        // must not see a token with no run.
+        // The token is known only once its characters carry it: a reconcile during the replace must not
+        // see a token with no run.
         let at = NSRange(location: query.range.location, length: (name as NSString).length)
         guard NSMaxRange(at) <= textView.textStorage.length else { return hideSuggestions() }
         tokens[token] = (person, name)
@@ -526,8 +502,7 @@ import os
         return true
     }
 
-    /// Closes the suggestions for the `@` they show for, and they stay closed for it (Escape, a
-    /// photo pasted or dropped meanwhile).
+    /// They stay closed for the `@` they show for.
     func dismissSuggestions() {
         guard isListShown else { return }
         dismissedAt = MentionSuggestions.query(in: text, caret: textView.selectedRange.location, taken: runs().map(\.range))?.range.location

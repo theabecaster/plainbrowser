@@ -6,8 +6,6 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-// Messages' low-frequency screens, in SwiftUI on Plain's paper sheets: a conversation's info and the
-// people picker. Send in Plain is in SendPageView.swift.
 
 struct ChatAvatar: UIViewRepresentable {
     var person: ChatPerson?
@@ -22,24 +20,19 @@ struct ChatAvatar: UIViewRepresentable {
 
 // MARK: - Info
 
-/// A conversation's Info: who it is with, a group's name and members, Mute and Hide Media, then the
-/// chat's gallery, in one list (`ChatInfoViewController`). Report, Block and Leave Group or Delete
-/// Conversation are the bar's ••• menu.
+/// A conversation's Info. Report, Block and Leave Group or Delete Conversation are in the bar's •••
+/// menu.
 struct ChatInfoView: View {
     let model: any MessagesUIModel
     let conversation: UUID
     var onDone: () -> Void
     /// The conversation went away (left, deleted): the sheet closes and the list shows.
     var onGone: () -> Void
-    /// Safety's items for this conversation (Report, and Block for a DM), read each time the
-    /// menu opens so Block follows the person's state.
+    /// Safety's items, read each time the menu opens so Block follows the person's state.
     var moreActions: () -> [UIMenuElement] = { [] }
-    /// Safety's items for a group member's row (Report…, Block).
     var memberActions: (ChatMember) -> [UIMenuElement] = { _ in [] }
-    /// Add People's Add Friends row: Add Friends over the picker.
     var onAddFriend: (() -> Void)?
-    /// Where the first row of the gallery ends, in the window: the sheet opens to there
-    /// (`InfoFold`).
+    /// Where the first row of the gallery ends, in the window (`InfoFold`).
     var onFold: ((CGFloat) -> Void)?
     /// The chat behind the sheet: its visit to hidden messages, Show in Chat, a link's tap.
     var host: (any ChatGalleryHost)?
@@ -70,8 +63,7 @@ struct ChatInfoView: View {
         ChatInfoList(state: state, host: host, onFold: onFold)
             .ignoresSafeArea(.container, edges: .bottom)
             .paperSheet()
-            // No word for the screen: the header below names the chat, and the bar takes the name once it
-            // scrolls away.
+            // The header below names the chat; the bar takes the name once it scrolls away.
             .sheetTitle(state.summary?.title ?? "", shows: state.barShowsName, onDone: {
                 state.rename()
                 onDone()
@@ -118,8 +110,7 @@ struct ChatInfoView: View {
             }
     }
 
-    /// The bar's •••: safety's items (Report, Block), then the chat's one destructive action,
-    /// red and last. Shown while it holds anything.
+    /// Safety's items, then the chat's one destructive action, red and last.
     @ViewBuilder private var moreMenu: some View {
         if let summary = state.summary {
             let leaves = summary.isGroup ? model.capabilities.contains(.groups) : true
@@ -158,7 +149,6 @@ struct ChatInfoView: View {
         }
     }
 
-    /// The actions in a list of menu elements, submenus flattened.
     static func leaves(_ elements: [UIMenuElement]) -> [UIAction] {
         elements.flatMap { element -> [UIAction] in
             if let action = element as? UIAction { return [action] }
@@ -168,7 +158,6 @@ struct ChatInfoView: View {
     }
 }
 
-/// The UIKit list inside Info's sheet.
 struct ChatInfoList: UIViewControllerRepresentable {
     let state: ChatInfoState
     let host: (any ChatGalleryHost)?
@@ -181,28 +170,22 @@ struct ChatInfoList: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: ChatInfoViewController, context: Context) {}
 }
 
-/// The group size the picker stops at.
 nonisolated enum MessagesGroupLimit {
     static let members = 32
 }
 
 // MARK: - People picker
 
-/// What a tap in the people picker does: in New Message one person opens the conversation with them
-/// at once. New Group turns the rows into checkmarks, and Create makes it from two or more people.
-/// Add People picks as many as the group has room for. Pure, so the routing is tested without a
-/// screen.
+/// What a tap in the people picker does. New Message: one person opens the conversation at once.
+/// New Group and Add People: checkmarks. Pure, for the tests.
 nonisolated struct PeoplePicking: Equatable, Sendable {
     enum Mode: Equatable, Sendable {
         case new
-        /// `room`: how many more the group holds.
         case add(excluding: Set<UUID>, room: Int)
     }
 
     enum Outcome: Equatable, Sendable {
-        /// New Message, one person: their conversation opens.
         case open(UUID)
-        /// The person was picked or unpicked.
         case toggled
         /// Full: nothing changed.
         case refused
@@ -211,7 +194,6 @@ nonisolated struct PeoplePicking: Equatable, Sendable {
     var mode: Mode
     /// Groups can be made here (`ChatCapabilities.groups`).
     var allowsGroups: Bool
-    /// New Message's group step is on.
     private(set) var isGroup = false
     private(set) var picked: [UUID] = []
 
@@ -220,14 +202,11 @@ nonisolated struct PeoplePicking: Equatable, Sendable {
         self.allowsGroups = allowsGroups
     }
 
-    /// The checkmarks show: New Group, and Add People.
     var picksSeveral: Bool { mode != .new || isGroup }
 
-    /// New Message offers New Group: groups can be made, and the step is not on yet.
     var offersGroup: Bool { mode == .new && allowsGroups && !isGroup }
 
-    /// How many may be picked: a new group holds the user and 31 more; a group being added to,
-    /// what room it has left.
+    /// A new group holds the user and 31 more.
     var maxPicks: Int {
         switch mode {
         case .new: MessagesGroupLimit.members - 1
@@ -247,8 +226,7 @@ nonisolated struct PeoplePicking: Equatable, Sendable {
         }
     }
 
-    /// Return on the group's name makes the group once Create can; before two people are picked it only
-    /// closes the keyboard.
+    /// Return on the group's name creates it once Create can; before that it only closes the keyboard.
     var returnCreates: Bool { mode == .new && canConfirm }
 
     mutating func tap(_ id: UUID) -> Outcome {
@@ -267,31 +245,23 @@ nonisolated struct PeoplePicking: Equatable, Sendable {
         isGroup = true
     }
 
-    /// Back from New Group to New Message: the picks go with the step.
     mutating func leaveGroup() {
         isGroup = false
         picked = []
     }
 }
 
-/// Picks people: for a new conversation (a tap opens the conversation with that person; New
-/// Group picks several and names them) or to add to a group.
 struct PeoplePickerView: View {
     typealias Mode = PeoplePicking.Mode
 
     let model: any MessagesUIModel
     var mode: Mode = .new
     var onCancel: () -> Void
-    /// The way to someone who is not a friend yet: Add Friends, over this sheet (closing it comes
-    /// back here). Nil where the Passport's flow is not connected.
+    /// Add Friends over this sheet. Nil where the Passport's flow is not connected.
     var onAddFriend: (() -> Void)?
-    /// New Message's "Add @ben" for a typed username that is no friend: Add Friends with it found.
     var onFind: ((String) -> Void)?
-    /// Add People: the people picked.
     var onPick: ([UUID], String?) -> Void = { _, _ in }
-    /// New Message: makes the conversation (one person) or the group (several, with its name), and is
-    /// true once it exists and opens. False: the picks and the name stay for another try, and the
-    /// failure line says why.
+    /// True once the conversation exists and opens. False: the picks and the name stay for another try.
     var onStart: (([UUID], String?) async -> Bool)?
 
     @State private var query = ""
@@ -319,22 +289,20 @@ struct PeoplePickerView: View {
         _picking = State(initialValue: PeoplePicking(mode: mode, allowsGroups: model.capabilities.contains(.groups)))
     }
 
-    /// Who the picker offers: for a group or Add Members, friends and the people asked who have not
-    /// answered yet; for a new conversation with one person, friends and Plain Team while it can be
-    /// reached, so its chat comes back after a delete.
+    /// A group: friends, and people asked who have not answered. One person: friends, and Plain Team
+    /// while it can be reached, so its chat comes back after a delete.
     nonisolated static func offered(
         friends: [ChatPerson], requested: [ChatPerson], plainTeam: ChatPerson?, plainTeamID: UUID?, picksSeveral: Bool
     ) -> [ChatPerson] {
         // Plain Team is a friend while its chat exists: taken out of every list, then offered only as
-        // itself, for a chat with one person, while it can be reached.
+        // itself, for a chat with one person.
         let teamID = plainTeamID ?? plainTeam?.id
         let people = friends.filter { $0.id != teamID }
         if picksSeveral { return people + requested.filter { asked in asked.id != teamID && !people.contains { $0.id == asked.id } } }
         return people + (plainTeam.map { [$0] } ?? [])
     }
 
-    /// Friends, and for a group the people asked who have not answered yet: a group invite reaches them
-    /// as a request.
+    /// A group invite reaches people who have not answered yet as a request.
     private var candidates: [ChatPerson] {
         let excluded: Set<UUID> = if case .add(let excluding, _) = mode { excluding } else { [] }
         let people = Self.offered(
@@ -362,7 +330,7 @@ struct PeoplePickerView: View {
                         .onSubmit { if picking.returnCreates, starting == nil { confirm() } }
                         .accessibilityIdentifier("messages.people.groupName")
                 } footer: {
-                    // One line that stays: what Create waits for, then how many are picked.
+                    // One line that stays, so the list never moves.
                     Text(picking.picked.count < 2 ? MessagesWording.pickTwo : MessagesWording.picked(picking.picked.count))
                         .foregroundStyle(Style.inkSecondary)
                         .contentTransition(.numericText())
@@ -370,7 +338,7 @@ struct PeoplePickerView: View {
                 }
                 .paperRows()
             }
-            // Someone who is not a friend yet, and a group: here too, not only on the empty list.
+            // Here too, not only on the empty list.
             if query.isEmpty, picking.offersGroup || (!picking.isGroup && onAddFriend != nil) {
                 Section {
                     if picking.offersGroup, model.friends.count >= 2 {
@@ -426,7 +394,6 @@ struct PeoplePickerView: View {
         .paperList()
         .sheetTitle(title) {
             if picking.isGroup {
-                // Back to New Message: one tap on a person opens their conversation again.
                 Button {
                     withAnimation(Motion.orCrossfade(Motion.content)) {
                         picking.leaveGroup()
@@ -452,7 +419,7 @@ struct PeoplePickerView: View {
             }
         }
         .onAppear { Signposts.signposter.emitEvent(Signposts.messagesNew, "open") }
-        // Closed while a chat is being made: its wait ends, and nothing shows over another screen.
+        // Closed while a chat is being made: nothing shows over another screen.
         .onDisappear { startTask?.cancel() }
     }
 
@@ -510,7 +477,7 @@ struct PeoplePickerView: View {
             }
         }
         .accessibilityAddTraits(isPicked ? .isSelected : [])
-        // A plain pick opens the conversation: VoiceOver says where the tap goes.
+        // VoiceOver says where the tap goes.
         .accessibilityHint(picking.picksSeveral ? "" : MessagesWording.opensConversation)
         .accessibilityIdentifier("messages.people.row")
         // Full: the people not picked can't be, and look it.
@@ -538,8 +505,7 @@ struct PeoplePickerView: View {
         }
     }
 
-    /// The conversation is made with the sheet still up: a failure keeps the people and the name, and
-    /// its line shows over the sheet.
+    /// The sheet stays up meanwhile, so a failure keeps the people and the name.
     private func start(_ people: [UUID], name: String?, as kind: Starting) {
         guard let onStart else { return onPick(people, name) }
         starting = kind

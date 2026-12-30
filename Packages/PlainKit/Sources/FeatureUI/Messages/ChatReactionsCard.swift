@@ -5,26 +5,18 @@ import os
 import PerfSignposts
 import UIKit
 
-/// Who reacted with what: a card that grows out of the reactions' pill, a row a person. The user's
-/// own row comes first, its emoji marked; a tap on it takes the reaction back. On a countdown the
-/// rows stand under "In", "Late" and "Can't". Many people scroll inside the card. A tap anywhere
-/// else closes it.
-///
-/// With two kinds of emoji or more, a strip pinned at the top filters the list: All, then each emoji,
-/// with their counts, in the list's order. The rows are kept across picks and updates: a person's
-/// picture drawn again would flash.
+/// Who reacted with what, grown out of the reactions' pill. A tap on the user's own row takes the
+/// reaction back; a tap anywhere else closes the card. The rows are kept across filter picks and
+/// updates: a person's picture drawn again would flash.
 final class ChatReactionsCard: UIView {
     var onRemove: (String) -> Void = { _ in }
     var onDismiss: () -> Void = {}
-    /// Someone else's row's menu (Report…, Block): a tap on the row opens it. Nil: their rows
-    /// are words only.
+    /// Someone else's row's menu (Report…, Block). Nil: their rows are words only.
     var menuItems: ((ChatReactors.Row) -> [UIMenuElement])?
     let card = UIView()
-    /// The card's content, clipped to its corners (the card itself keeps its shadow).
     private let content = UIView()
     private let tabs = UIScrollView()
     private let tabStack = UIStackView()
-    /// The strip's selection, under the picked tab.
     private let selection = UIView()
     private let tabRule = UIView()
     private let scroll = UIScrollView()
@@ -34,25 +26,21 @@ final class ChatReactionsCard: UIView {
     /// The filter shown: nil is All.
     private(set) var filter: String?
     private var tabViews: [ChatReactionsTab] = []
-    /// The selection's newest place, read when a Reduce Motion fade lands, so a fade that a later change
-    /// overtook never puts it back.
+    /// Read when a Reduce Motion fade lands, so a fade that a later change overtook never puts the
+    /// selection back.
     private var selectionTarget: CGRect = .zero
     /// Every row of the card, shown or filtered out, by `Row.id`: reused, never made again.
     private var rowViews: [String: ChatReactorRowView] = [:]
-    /// The message's reactions the people were last asked for, and how many asks went: only the newest
-    /// answer shows.
+    /// Only the newest ask's answer shows.
     var watched: [ChatReaction]?
     var asks = 0
-    /// Closed (or given up before it showed): it never shows again.
     private(set) var closed = false
-    /// The container's size when it showed: a change (rotation, a pane, a window) closes the card rather
-    /// than leave it beside a message that moved.
+    /// A change of the container's size closes the card rather than leave it beside a message that
+    /// moved.
     private var shownSize: CGSize?
-    /// Where the card was placed from, in the container: the pill, and the message it sits on.
     private var anchor: CGRect = .zero
     private var message: CGRect = .zero
-    /// Where the card may stand in the container (the history, clear of the header and the
-    /// composer); nil: the container's safe area.
+    /// The history, clear of the header and the composer; nil: the container's safe area.
     private var area: CGRect?
     private var own = false
     /// Where the card stood when it showed, kept for every later placement.
@@ -137,7 +125,6 @@ final class ChatReactionsCard: UIView {
 
     // MARK: Content
 
-    /// The strip's height at the current text size; 0 without a strip.
     private var tabsHeight: CGFloat {
         guard reactors.filters else { return 0 }
         return max(Metrics.tapTarget + ChatMetrics.xs, ceil(ChatReactionsTab.font(traitCollection).lineHeight) + 2 * ChatMetrics.m)
@@ -223,7 +210,6 @@ final class ChatReactionsCard: UIView {
                 stack.addArrangedSubview(view)
             }
         }
-        // Only rows of people still in the card are kept (a filter keeps the others').
         let ids = Set(reactors.rows.map(\.id))
         rowViews = rowViews.filter { ids.contains($0.key) }
         let first = reactors.shown(filter).first
@@ -261,7 +247,6 @@ final class ChatReactionsCard: UIView {
         tabs.scrollRectToVisible(target.insetBy(dx: -ChatMetrics.l, dy: 0), animated: animated)
     }
 
-    /// A tab picked: its rows show (All: every one), the card follows their height.
     func select(_ emoji: String?) {
         guard !closed, emoji != filter, reactors.filters else { return }
         guard emoji == nil || reactors.groups.contains(where: { $0.emoji == emoji }) else { return }
@@ -287,9 +272,7 @@ final class ChatReactionsCard: UIView {
 
     // MARK: Showing
 
-    /// Placed from `pill` (the message's reactions) and `message` (its bubble or photo), both in
-    /// `container`'s coordinates: above the message where there is room, else below the pill, on the
-    /// message's side.
+    /// `pill` and `message` (its bubble or photo) are in `container`'s coordinates.
     func show(from pill: CGRect, message: CGRect, in container: UIView, own: Bool, area: CGRect? = nil) {
         self.area = area
         anchor = pill
@@ -302,7 +285,6 @@ final class ChatReactionsCard: UIView {
         container.addSubview(self)
         place(animated: false)
         shownSize = bounds.size
-        // Grows out of the pill.
         if Motion.prefersCrossfade {
             card.alpha = 0
             UIView.animate(withDuration: Motion.crossfadeDuration) { self.card.alpha = 1 }
@@ -317,8 +299,7 @@ final class ChatReactionsCard: UIView {
         UIAccessibility.post(notification: .screenChanged, argument: stack.arrangedSubviews.first { $0.isAccessibilityElement } ?? stack)
     }
 
-    /// The card's size for a width: its strip and its list, up to `maxHeight` (then the list
-    /// scrolls under the strip).
+    /// Up to `maxHeight`, then the list scrolls under the strip.
     func fittingSize(width: CGFloat, maxHeight: CGFloat) -> CGSize {
         let list = stack.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
@@ -333,16 +314,15 @@ final class ChatReactionsCard: UIView {
         if let area, area.intersects(safe) { safe = safe.intersection(area) }
         let margin = safe.width < Self.width + 2 * ChatMetrics.m ? ChatMetrics.xs : ChatMetrics.m
         let width = min(Self.width, safe.width - 2 * margin)
-        // At least two rows under the strip, but never past the room there is (a keyboard, a short
-        // pane, a large text size): then the list scrolls.
+        // At least two rows under the strip, but never past the room there is.
         let maxHeight = min(max(Metrics.tapTarget * 2 + tabsHeight, min(safe.height * 0.6, 460)), max(Metrics.tapTarget, safe.height - 2 * margin))
         let size = fittingSize(width: width, maxHeight: maxHeight)
         var x = own ? message.maxX - size.width : message.minX
         x = min(max(safe.minX + margin, x), safe.maxX - margin - size.width)
         let above = message.minY - ChatMetrics.s - size.height
         let below = anchor.maxY + ChatMetrics.s
-        // Once shown, the card keeps the side it opened on (a pick that shortens it never makes
-        // it jump over the message); a side with no room any more gives way.
+        // Once shown, the card keeps the side it opened on, so a pick that shortens it never makes it jump
+        // over the message.
         let fitsAbove = above >= safe.minY + margin, fitsBelow = below + size.height <= safe.maxY - margin
         let y: CGFloat
         if fitsAbove, side != .below {
@@ -361,7 +341,6 @@ final class ChatReactionsCard: UIView {
         let frame = CGRect(x: x, y: y, width: size.width, height: size.height)
         let strip = tabsHeight
         let hairline = 1 / max(1, traitCollection.displayScale)
-        // The strip's own layout, outside any animation: its tabs never slide in from nowhere.
         if strip > 0 {
             let tabsSize = tabStack.systemLayoutSizeFitting(
                 CGSize(width: 0, height: strip), withHorizontalFittingPriority: .fittingSizeLevel, verticalFittingPriority: .required
@@ -396,7 +375,6 @@ final class ChatReactionsCard: UIView {
             apply()
         }
         if strip > 0, !animated { styleTabs(animated: false) }
-        // The card grows from the pill's side: its corner nearest the pill.
         guard !animated else { return }
         let pillAbove = anchor.midY < frame.midY
         let origin = CGPoint(
@@ -407,14 +385,12 @@ final class ChatReactionsCard: UIView {
         card.frame = frame
     }
 
-    /// The message's reactions changed while the card is open; nobody left closes it. The filter stays
-    /// while its emoji does.
+    /// Nobody left closes the card. The filter stays while its emoji does.
     func update(_ reactors: ChatReactors) {
         guard !reactors.isEmpty else { return dismiss(animated: superview != nil) }
         guard reactors != self.reactors else { return }
         let focusedView = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView
         let focused = focusedView?.accessibilityIdentifier
-        // A tab in focus: the same emoji's tab after the strip is made again (All for All).
         let focusedTab = (focusedView as? ChatReactionsTab).map { Optional($0.emoji) }
         self.reactors = reactors
         guard superview != nil else { return fill() }
@@ -423,8 +399,7 @@ final class ChatReactionsCard: UIView {
         }
         place(animated: true)
         styleTabs(animated: false)
-        // VoiceOver stays in the card: on the tab it was on, or the user's own row when it was
-        // there, else the first.
+        // VoiceOver stays in the card.
         if let focusedTab, let tab = tabViews.first(where: { $0.emoji == focusedTab }) ?? tabViews.first {
             UIAccessibility.post(notification: .layoutChanged, argument: tab)
         } else if focused != nil {
@@ -502,7 +477,6 @@ final class ChatReactionsTab: UIControl {
         self.picked = picked
         accessibilityTraits = picked ? [.button, .selected] : .button
         guard animated else { return draw() }
-        // The words change in place as the selection arrives.
         UIView.transition(with: label, duration: Motion.selectionLabelIn, options: [.transitionCrossDissolve, .allowUserInteraction]) {
             self.draw()
         }
@@ -520,11 +494,9 @@ final class ChatReactionsTab: UIControl {
     }
 }
 
-/// One person's row in the reactions' card. Made once per person and emoji, and configured again on
-/// every change, so the avatar keeps the picture it shows.
+/// One person's row, configured again on every change, so the avatar keeps the picture it shows.
 final class ChatReactorRowView: UIControl {
     var onRemove: (String) -> Void = { _ in }
-    /// Someone else's row: its menu, opened by a tap (Report…, Block). Nil: none.
     var menuItems: ((ChatReactors.Row) -> [UIMenuElement])?
     private let avatar = ChatAvatarView()
     private let name = UILabel()
@@ -606,8 +578,7 @@ final class ChatReactorRowView: UIControl {
                 return true
             }]
         } else {
-            // Someone else's, named: a tap opens Report… and Block. The counts-only row stands
-            // for people the store cannot name, so it has nobody to report.
+            // The counts-only row stands for people the store cannot name, so it has nobody to report.
             let offersMenu = menuItems != nil && row.person.id != ChatReactors.unnamed
             isUserInteractionEnabled = offersMenu
             accessibilityTraits = offersMenu ? .button : .staticText

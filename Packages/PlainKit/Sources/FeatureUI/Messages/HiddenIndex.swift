@@ -1,20 +1,12 @@
 import BrowserCore
 import Foundation
 
-/// What the visit judges of the loaded history, kept per message, so a change of the history costs
-/// what it changed and not what is loaded. Pure, no UIKit. Its answers equal the visit's own passes
+/// What the visit judges of the loaded history, kept per message, so a change costs what it changed and not what is loaded. Its answers must equal the visit's own passes
 /// over the whole history (`HiddenIndexTests`).
 ///
-/// A history that slid (rows dropped at either end, new ones at the bottom) or changed rows in place
-/// is judged row by row: the rows that changed, and the replies quoting them. Anything else (an older
-/// page, a deletion inside, a show, a Hide, Hide Media, the visit ending) is judged whole: a person's
-/// action or a page, not every message.
-///
-/// The history shown is the model's own plus a `HiddenPatch` for each row that shows otherwise. A row
-/// is judged again only when what hiding reads of it changed, and the history is never copied here:
-/// the conversation applies the patches where it makes its rows.
+/// A history that slid (rows dropped at either end, new ones at the bottom) or changed rows in place is judged row by row, with the replies quoting them. Anything else is
+/// judged whole. The history is never copied here: the conversation applies the patches where it makes its rows.
 nonisolated struct HiddenIndex {
-    /// What `update` hands back.
     struct Outcome: Equatable {
         /// How the rows that show otherwise show, by message.
         var patches: [UUID: HiddenPatch]
@@ -23,21 +15,19 @@ nonisolated struct HiddenIndex {
         var header: HiddenVisit.HeaderAction
         /// Covered now, and not in `lastCovered`: they cover now.
         var newlyCovered: Set<UUID>
-        /// In `lastCovered`, and not covered (or not loaded) now. The screen's covered messages become
-        /// `lastCovered` minus these plus `newlyCovered`: kept by change, never copied whole.
+        /// In `lastCovered`, and not covered (or not loaded) now. The screen updates its covered set by
+        /// this change, never a whole copy.
         var uncovered: Set<UUID>
-        /// Messages a shown row quotes as "Hidden message" now, and not in `lastCoveredQuotes`:
-        /// their quotes cover now (`revoke`'s `quoting`).
+        /// Messages a shown row quotes as "Hidden message" now, and not in `lastCoveredQuotes`.
         var newlyCoveredQuotes: Set<UUID> = []
         /// In `lastCoveredQuotes`, and no shown row quotes them as "Hidden message" now.
         var uncoveredQuotes: Set<UUID> = []
 
-        /// The history as the conversation shows it, given the model's history `raw` this outcome was for.
         func shown(_ raw: [ChatMessage]) -> [ChatMessage] { HiddenPatch.apply(patches, to: raw) }
     }
 
-    /// The parts of the visit a row's judgement reads: any change of them between two histories
-    /// judges the next one whole.
+    /// The parts of the visit a row's judgement reads: any change of them judges the next history
+    /// whole.
     private struct Key: Equatable {
         var shown: Set<UUID>
         /// Own sends of this visit: never covered, so a quote of one never covers either.
@@ -58,8 +48,7 @@ nonisolated struct HiddenIndex {
             self.hidesMedia = hidesMedia
         }
 
-        /// The own sends added since `old`, when that is all that changed: only those rows are judged again.
-        /// Nil for any other change.
+        /// The own sends added since `old`, when that is all that changed. Nil for any other change.
         func sendsAdded(since old: Key) -> Set<UUID>? {
             guard sentHere.count > old.sentHere.count, old.sentHere.isSubset(of: sentHere) else { return nil }
             var same = self
@@ -68,7 +57,6 @@ nonisolated struct HiddenIndex {
         }
     }
 
-    /// How the history moved from the last one to the new one.
     private struct Step {
         /// Rows dropped at the top.
         var dropped = 0
@@ -81,36 +69,31 @@ nonisolated struct HiddenIndex {
     }
 
     private var key: Key?
-    /// The history last handed in, and each message's place in it as `base + index`: dropping rows
-    /// at the top moves `base`, not every entry.
+    /// The last history, and each message's place in it as `base + index`: dropping rows at the top
+    /// moves `base`, not every entry.
     private var kept: [ChatMessage] = []
     private var place: [UUID: Int] = [:]
     private var base = 0
-    /// The model's revision of `kept` (`MessagesUIModel.messageChanges`), when it keeps one: the
-    /// next update asks what changed since it.
+    /// The model's revision of `kept` (`MessagesUIModel.messageChanges`), when it keeps one.
     private(set) var revision: Int?
     #if DEBUG
     /// Tests: every step told its changed rows is checked against the full comparison.
     var checksToldChanges = false
-    /// How many steps took their changed rows from the model, and how many compared every row.
     private(set) var stepsToldForTest = 0
     private(set) var stepsComparedForTest = 0
     #endif
-    /// How the rows that show otherwise than the model has them show (`HiddenVisit.patch`).
+    /// Only rows that show otherwise than the model has them (`HiddenVisit.patch`).
     private var patches: [UUID: HiddenPatch] = [:]
-    /// Loaded messages that are hidden; hidden and shown in this visit; covered (the visit's
-    /// judgement).
+    /// Loaded messages, as the visit judges them.
     private var hidden: Set<UUID> = []
     private var shownHidden: Set<UUID> = []
     private var covered: Set<UUID> = []
-    /// Loaded messages that say something of hiding by themselves: marked, or quoting with the
-    /// quote marked (`HiddenVisit.touches`).
+    /// Loaded messages marked, or quoting a marked one (`HiddenVisit.touches`).
     private var touching: Set<UUID> = []
-    /// Who quotes whom among the loaded messages (the target may not be loaded).
+    /// By the quoted message, which may not be loaded.
     private var quoting: [UUID: Set<UUID>] = [:]
     private var quoteTarget: [UUID: UUID] = [:]
-    /// Of the shown rows, those whose quote reads only "Hidden message", by the quoted message;
-    /// and how many shown rows quote each message so: the conversation's `lastCoveredQuotes`.
+    /// The shown rows whose quote reads only "Hidden message", and how many quote each message so.
     private var coveredQuote: [UUID: UUID] = [:]
     private var coveredQuoteCount: [UUID: Int] = [:]
     /// Quoted messages whose count moved in this update (row by row only).
@@ -118,16 +101,13 @@ nonisolated struct HiddenIndex {
 
     /// - Parameters:
     ///   - raw: the model's history, oldest first.
-    ///   - visit: the conversation's visit; it catches up here (settles marks, covers again what was
-    ///     hidden since, ends, closes).
+    ///   - visit: it catches up here (settles marks, covers again what was hidden since, ends, closes).
     ///   - asking: an ask is under way: the chat does not close under it.
     ///   - storeHidden: the store's hidden messages of the chat (`ChatSummary.hiddenMessageIDs`).
-    ///   - lastCovered: the screen's covered messages as they stand now.
-    ///   - lastCoveredQuotes: the messages the screen's rows quote as "Hidden message" now.
-    ///   - whole: judge the history whole whatever changed (the conversation changed its covered sets
-    ///     itself since the last update, so the index's own changes no longer add up to them).
-    ///   - changes: what the model says changed since `revision` (`messageChanges(in:since:)`): only its
-    ///     rows are compared; nil, or not known, every row is.
+    ///   - whole: the conversation changed its covered sets itself since the last update, so the
+    ///     index's own changes no longer add up to them.
+    ///   - changes: what the model says changed since `revision`: only its rows are compared; nil,
+    ///     every row is.
     mutating func update(
         _ raw: [ChatMessage], visit: inout HiddenVisit, hidesMedia: Bool, asking: Bool, storeHidden: Set<UUID>,
         lastCovered: Set<UUID>, lastCoveredQuotes: Set<UUID> = [], whole forced: Bool = false, changes: MessageChanges? = nil
@@ -137,7 +117,7 @@ nonisolated struct HiddenIndex {
         let told = revision != nil ? changes?.changed : nil
         defer { revision = changes?.revision }
         let now = Key(visit, hidesMedia: hidesMedia)
-        // An own send in a visit changes only how that message is judged: its row and its quoters.
+        // An own send changes only how that message is judged: its row and its quoters.
         let sends: Set<UUID>? = if forced { nil } else if key == now { [] } else { key.flatMap { now.sendsAdded(since: $0) } }
         let step = sends != nil ? self.step(to: raw, told: told) : nil
         if let step { move(step, to: raw) } else { start(raw) }
@@ -147,13 +127,12 @@ nonisolated struct HiddenIndex {
             for id in sends where place[id] != nil && seen.insert(id).inserted { ids.append(id) }
             changedIDs = ids
         }
-        // What the rows say by themselves, whatever the visit.
         if let step {
             for at in step.changed { noteContent(raw[at], id: raw[at].id) }
         } else {
             for message in raw { noteContent(message, id: message.id) }
         }
-        // Nothing hidden here, nothing shown or covered before (most chats): as it is.
+        // Nothing hidden here, nothing shown or covered before (most chats).
         if lastCovered.isEmpty, lastCoveredQuotes.isEmpty, !visit.mayShow, !visit.showsAny,
            !(hidesMedia || !visit.marks.isEmpty || !visit.markedElsewhere.isEmpty || !touching.isEmpty) {
             if let changedIDs {
@@ -161,21 +140,19 @@ nonisolated struct HiddenIndex {
             } else {
                 for message in raw { judgeHiding(message, visit: visit, hidesMedia: hidesMedia) }
             }
-            // Nothing is hidden or quoted hidden: every row shows as the model has it.
             if !patches.isEmpty { patches = [:] }
             if !coveredQuote.isEmpty { coveredQuote = [:] }
             if !coveredQuoteCount.isEmpty { coveredQuoteCount = [:] }
             key = Key(visit, hidesMedia: hidesMedia)
             return Outcome(patches: [:], untouched: true, header: header(visit), newlyCovered: [], uncovered: [])
         }
-        // The visit catches up: with the rows that changed, or with every row.
         let changed = changedIDs.map { ids in ids.map { raw[place[$0]! - base] } } ?? raw
         let generation = visit.generation
         visit.settle(changed)
         let again = visit.coverRehidden(changed, hidesMedia: hidesMedia)
         for message in changed { judgeHiding(message, visit: visit, hidesMedia: hidesMedia) }
         let place = self.place
-        // Looked at only when nothing hidden is loaded: the store's marks are not walked per change.
+        // Only when nothing hidden is loaded: the store's marks are not walked per change.
         if hidden.isEmpty {
             let elsewhere = hidesMedia || storeHidden.contains { place[$0] == nil }
             visit.endIfNothingHidden(anyHidden: false, hiddenElsewhere: elsewhere)
@@ -217,8 +194,8 @@ nonisolated struct HiddenIndex {
 
     // MARK: How the history moved
 
-    /// The history moved from `kept` to `raw` by dropping rows at either end, adding rows at
-    /// the bottom and changing rows in place; nil for anything else.
+    /// Nil when the history did more than drop rows at either end, add rows at the bottom and change
+    /// rows in place.
     private mutating func step(to raw: [ChatMessage], told: Set<UUID>? = nil) -> Step? {
         let old = kept
         guard !old.isEmpty, let first = raw.first, let at = place[first.id] else { return nil }
@@ -254,18 +231,17 @@ nonisolated struct HiddenIndex {
         var added = Set<UUID>()
         for index in overlap..<raw.count {
             let id = raw[index].id
-            // A row still here, or twice: the history was reordered; judged whole.
+            // The history was reordered: judged whole.
             guard place[id] == nil || removed.contains(id), added.insert(id).inserted else { return nil }
             step.changed.append(index)
         }
         return step
     }
 
-    /// The rows of `raw[..<overlap]` the model says may have changed (`told`), each checked to stand
-    /// where it stood (shifted by `start`). Nil, so every row is compared instead, when one does not, when
-    /// a known message is told outside the overlap (it moved), or when a new one is not among the rows
-    /// added at the bottom. Every row not told is the model's same message in the same place
-    /// (`convertNoting` reuses by place).
+    /// The rows of `raw[..<overlap]` the model says may have changed, each checked to stand where it
+    /// stood (shifted by `start`). Nil, so every row is compared instead, when one does not, when a
+    /// known message is told outside the overlap, or when a new one is not among the rows added at the
+    /// bottom. Every row not told is the model's same message in the same place (`convertNoting`).
     private static func toldRows(
         _ told: Set<UUID>, place: [UUID: Int], base: Int, start: Int, _ raw: [ChatMessage], overlap: Int
     ) -> [Int]? {
@@ -285,10 +261,9 @@ nonisolated struct HiddenIndex {
         return rows.sorted()
     }
 
-    /// The rows of `raw[..<overlap]` that changed from `old[start...]`, the same messages in the same
-    /// order (nil when they are not), in what hiding reads of them alone: mark, kind, media, and the
-    /// quote's target, mark and words. After any other change a row's patch applies the same way. Read in
-    /// place, never copied: a message is a large value.
+    /// Compares only what hiding reads of a row: mark, kind, media, and the quote's target, mark and
+    /// words. Nil when the messages are not the same in the same order. Read in place: a message is a
+    /// large value.
     private static func changedRows(_ old: [ChatMessage], from start: Int, _ raw: [ChatMessage], overlap: Int) -> [Int]? {
         old.withUnsafeBufferPointer { old in
             raw.withUnsafeBufferPointer { raw in
@@ -310,7 +285,6 @@ nonisolated struct HiddenIndex {
         }
     }
 
-    /// The kept parts follow `step`: the rows that went leave every set, new ones get a place.
     private mutating func move(_ step: Step, to raw: [ChatMessage]) {
         for id in step.removed { forget(id) }
         base += step.dropped
@@ -325,7 +299,6 @@ nonisolated struct HiddenIndex {
         if old.count > 1 { releaseOffMain(old) }
     }
 
-    /// Starts over from `raw`.
     private mutating func start(_ raw: [ChatMessage]) {
         keep(raw)
         base = 0
@@ -358,7 +331,7 @@ nonisolated struct HiddenIndex {
         if quoting[target]?.isEmpty == true { quoting[target] = nil }
     }
 
-    /// The shown row `id` quotes `target` as "Hidden message" now, or nothing so (nil).
+    /// `target` nil: the row no longer quotes anything as "Hidden message".
     private mutating func noteShownQuote(of id: UUID, _ target: UUID?) {
         let was = coveredQuote[id]
         guard was != target else { return }
@@ -374,7 +347,6 @@ nonisolated struct HiddenIndex {
         }
     }
 
-    /// The message `message`'s row quotes as "Hidden message" when it shows with `patch`.
     private static func coveredQuoteTarget(_ message: ChatMessage, _ patch: HiddenPatch?) -> UUID? {
         guard patch?.covered != true, let quote = message.quote else { return nil }
         return patch?.coversQuote == true || HiddenMessages.isCoveredQuote(quote) ? quote.messageID : nil
@@ -382,7 +354,6 @@ nonisolated struct HiddenIndex {
 
     // MARK: Judging
 
-    /// What `message` says by itself: whom it quotes, and whether it is marked or quotes a marked one.
     private mutating func noteContent(_ message: ChatMessage, id: UUID) {
         unquote(id)
         if let target = message.quote?.messageID {
@@ -392,8 +363,7 @@ nonisolated struct HiddenIndex {
         if message.isHidden || message.quote?.isHidden == true { touching.insert(id) } else { touching.remove(id) }
     }
 
-    /// Whether the visit has `message` hidden, and shown or covered. Covered is the visit's own answer
-    /// (`HiddenVisit.isCovered`), never worked out here.
+    /// Covered is the visit's own answer (`HiddenVisit.isCovered`), never worked out here.
     private mutating func judgeHiding(_ message: ChatMessage, visit: HiddenVisit, hidesMedia: Bool) {
         let id = message.id
         guard visit.isHidden(message, hidesMedia: hidesMedia) else {
@@ -404,12 +374,11 @@ nonisolated struct HiddenIndex {
         }
         hidden.insert(id)
         if visit.isCovered(message, hidesMedia: hidesMedia) { covered.insert(id) } else { covered.remove(id) }
-        // Shown hidden is what this visit showed (`HiddenVisit.showsHidden`): an own send of the
-        // visit is not covered, and not shown hidden either.
+        // An own send of the visit is not covered, and not shown hidden either.
         if visit.shown.contains(id) { shownHidden.insert(id) } else { shownHidden.remove(id) }
     }
 
-    /// Row `id`, at `at` in `raw`, as `HiddenVisit.apply` shows it.
+    /// As `HiddenVisit.apply` shows it.
     private mutating func render(_ raw: [ChatMessage], at: Int, id: UUID, visit: HiddenVisit, hidesMedia: Bool) {
         let covered = self.covered, place = self.place
         let patch = visit.patch(raw[at], hidesMedia: hidesMedia, covered: covered.contains(id), coveredHere: { covered.contains($0) }, loaded: { place[$0] != nil })
@@ -417,18 +386,16 @@ nonisolated struct HiddenIndex {
         noteShownQuote(of: id, Self.coveredQuoteTarget(raw[at], patch))
     }
 
-    /// Every row as `HiddenVisit.apply` shows it.
+    /// As `HiddenVisit.apply` shows it.
     private mutating func judgeAll(_ raw: [ChatMessage], visit: HiddenVisit, hidesMedia: Bool) {
         patches = [:]
         coveredQuote = [:]
         coveredQuoteCount = [:]
-        // Nothing of hiding applies: every row shows as it is.
         guard visit.touches(raw, hidesMedia: hidesMedia) else { return }
         for (at, message) in raw.enumerated() { render(raw, at: at, id: message.id, visit: visit, hidesMedia: hidesMedia) }
     }
 
-    /// The rows that changed, and the replies quoting a row that came, went, changed or covered
-    /// again, shown as `HiddenVisit.apply` shows them. Returns their ids.
+    /// Also the replies quoting a row that came, went, changed or covered again. Returns their ids.
     private mutating func judge(_ raw: [ChatMessage], _ changed: [UUID], removed: [UUID], again: Set<UUID>, visit: HiddenVisit, hidesMedia: Bool) -> [UUID] {
         var ids = changed
         var seen = Set(changed)

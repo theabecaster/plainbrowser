@@ -9,9 +9,9 @@ import PerfSignposts
 import UIKit
 import UniformTypeIdentifiers
 
-/// A decode's live, revocable authorization, created on the main actor when `mayStart` permits it and
-/// checked off the main thread at decoder entry and before returning a result: invalidated on the main
-/// thread whenever the item is covered or leaves the list, so nothing covered is decoded.
+/// A decode's revocable permission, checked off the main thread at decoder entry and before a
+/// result: invalidated on the main thread when the item is covered or leaves the list, so nothing
+/// covered is decoded.
 nonisolated final class DecodeTicket: Sendable {
     private let valid = OSAllocatedUnfairLock(initialState: true)
     init() {}
@@ -21,26 +21,23 @@ nonisolated final class DecodeTicket: Sendable {
     var isCancelled: Bool { !isValid }
 }
 
-/// A conversation's decoded media pictures (bubbles and grid tiles), keyed by item, decoded off the main
-/// thread once however many cells ask: a photo's file at bubble size, a video's first frame, or the
-/// message's tiny stand-in until either lands.
+/// A conversation's decoded media pictures, decoded off the main thread once however many cells
+/// ask. The message's tiny stand-in shows until the picture lands.
 final class ChatMediaPictures {
     private let cache = NSCache<NSString, UIImage>()
-    /// Each decode's ticket, by its key (a stand-in's: "t|" and the item).
+    /// By key (a stand-in's: "t|" and the item).
     private var tickets: [String: DecodeTicket] = [:]
-    /// Every outstanding ticket (stand-ins, tile pictures, and viewer full decodes), by media id.
     private var outstandingTickets: [String: [DecodeTicket]] = [:]
     private var thumbWaiting: [String: [(UIImage?) -> Void]] = [:]
     private let thumbs = NSCache<NSString, UIImage>()
     private var waiting: [String: [(UIImage?) -> Void]] = [:]
-    /// The largest side a picture is decoded at, in pixels: a bubble's, or a gallery tile's.
+    /// In pixels, the largest side.
     private let maxPixels: Int
-    /// At most this many decodes at once (the gallery's fling); nil: no limit (the chat's).
+    /// Decodes at once (the gallery's fling); nil: no limit (the chat's).
     private let limit: Int?
     private var running = 0
-    /// Decodes waiting for a place, oldest first, while `limit` is reached.
+    /// Oldest first, while `limit` is reached.
     private var queued: [(key: String, mediaID: String, start: () -> Void)] = []
-    /// Decodes started, for a test: the gallery decodes nothing while it is covered.
     private(set) var decodesStarted = 0
     #if DEBUG
     nonisolated enum DecodeKindForTest: Sendable { case thumb, load, viewerFull }
@@ -60,8 +57,7 @@ final class ChatMediaPictures {
         var viewerFullHeld: [String: Int] = [:]
     }
 
-    /// Decodes scheduled (`Started`), refused, held, active, delivered, and real decoder entries
-    /// (`DecoderEntries`), by media id and kind, for tests.
+    /// Decodes by stage, by media id and kind, for tests.
     private(set) var thumbDecodesStartedForTest: [String: Int] = [:]
     private(set) var loadDecodesStartedForTest: [String: Int] = [:]
     private(set) var viewerFullDecodesStartedForTest: [String: Int] = [:]
@@ -82,9 +78,8 @@ final class ChatMediaPictures {
     var viewerFullDecodesHeldForTest: [String: Int] { decodeHoldBoxForTest.withLock(\.viewerFullHeld) }
     var onDecodeEventForTest: (() -> Void)?
 
-    /// While true, accepted decodes pause before checking `ticket.isValid` and entering the decoder, so a
-    /// test can revoke coverage past every main-actor check. With `heldMediaIDForTest`, only that media
-    /// id's pause.
+    /// While true, accepted decodes pause before the decoder checks their ticket, so a test can revoke
+    /// them there. With `heldMediaIDForTest`, only that media id's.
     var holdsDecodesForTest: Bool {
         get { decodeHoldBoxForTest.withLock(\.holds) }
         set {
@@ -171,15 +166,14 @@ final class ChatMediaPictures {
         onDecodeEventForTest?()
     }
 
-    /// Whether a cache holds an entry for `item`, whatever `mayStart` says, so tests can check that nothing
-    /// was stored for a covered item.
+    /// Whatever `mayStart` says: nothing may be stored for a covered item.
     func hasRawCachedForTest(_ item: ChatMedia) -> Bool {
         (item.file != nil && cache.object(forKey: Self.key(item) as NSString) != nil)
             || thumbs.object(forKey: item.id as NSString) != nil
     }
     #endif
 
-    /// The decode's signpost: the chat's, or the gallery's (`messages.gallery.decode`).
+    /// The chat's, or the gallery's.
     private let decodeSignpost: StaticString
 
     init(
@@ -192,15 +186,15 @@ final class ChatMediaPictures {
         cache.totalCostLimit = cacheBytes
     }
 
-    /// The key a picture is cached under: the item, whatever its file is called now. An upload moves from
-    /// the picked copy to the prepared one, and both show the same picture.
+    /// By the item, not its file: an upload moves from the picked copy to the prepared one, and both
+    /// show the same picture.
     nonisolated static func key(_ item: ChatMedia) -> String { item.id + "|" }
 
-    /// The item as asked for again while its picture was made: the picked copy goes once the
-    /// prepared one is there, perhaps from under the decode.
+    /// The item as asked for again while its picture was made: the picked copy may go from under the
+    /// decode once the prepared one is there.
     private var asked: [String: ChatMedia] = [:]
 
-    /// A picture shown elsewhere (the composer's tray) stands in for the item until its own is made.
+    /// Until the item's own picture is made.
     func keepStandIn(_ image: UIImage, for mediaID: String) { thumbs.setObject(image, forKey: mediaID as NSString) }
 
     func cached(_ item: ChatMedia) -> UIImage? {
@@ -208,8 +202,7 @@ final class ChatMediaPictures {
         return cache.object(forKey: Self.key(item) as NSString)
     }
 
-    /// A ticket for `mediaID` when `mayStart` permits decoding it, tracked until `releaseTicket(_:for:)` or
-    /// revocation.
+    /// Nil when `mayStart` refuses. Tracked until `releaseTicket(_:for:)` or revocation.
     func authorize(_ mediaID: String) -> DecodeTicket? {
         guard mayStart?(mediaID) ?? true else { return nil }
         let ticket = DecodeTicket()
@@ -217,7 +210,6 @@ final class ChatMediaPictures {
         return ticket
     }
 
-    /// Drops `ticket` from the outstanding table once its decode finishes or is replaced.
     func releaseTicket(_ ticket: DecodeTicket, for mediaID: String) {
         guard var list = outstandingTickets[mediaID] else { return }
         list.removeAll { $0 === ticket }
@@ -228,7 +220,7 @@ final class ChatMediaPictures {
         }
     }
 
-    /// Invalidates every outstanding ticket for `mediaID` and drops its queued and waiting callbacks.
+    /// Its queued and waiting callbacks go too.
     func invalidateTickets(for mediaID: String) {
         if let list = outstandingTickets.removeValue(forKey: mediaID) {
             for ticket in list { ticket.invalidate() }
@@ -247,8 +239,6 @@ final class ChatMediaPictures {
         }
     }
 
-    /// Invalidates every outstanding ticket `mayStart` no longer permits (on visit revisions, model hide
-    /// changes, and gallery removals).
     func invalidateDisallowedTickets() {
         guard let mayStart else { return }
         for mediaID in Array(outstandingTickets.keys) where !mayStart(mediaID) {
@@ -260,7 +250,7 @@ final class ChatMediaPictures {
         let key = item.id as NSString
         let cached = thumbs.object(forKey: key)
         guard cached != nil || item.thumb != nil else { return done(nil) }
-        // Gate (a): ask the live visit before delivering a cached stand-in or scheduling a decode.
+        // Gate (a): before delivering a cached stand-in or scheduling a decode.
         guard mayStart?(item.id) ?? true else {
             #if DEBUG
             thumbDecodesRefusedForTest[item.id, default: 0] += 1
@@ -271,7 +261,7 @@ final class ChatMediaPictures {
         if let cached { return done(cached) }
         guard let data = item.thumb else { return done(nil) }
         let ticketKey = "t|" + item.id
-        // One decode per stand-in however many ask: a second ask waits on the first's ticket.
+        // A second ask waits on the first's ticket.
         if thumbWaiting[ticketKey] != nil {
             thumbWaiting[ticketKey]?.append(done)
             return
@@ -294,7 +284,7 @@ final class ChatMediaPictures {
             defer { self?.noteDecodeActiveForTest(item.id, delta: -1) }
             #endif
             defer { self?.releaseTicket(ticket, for: item.id) }
-            // Gate (b): recheck permission immediately before the detached decode.
+            // Gate (b): right before the detached decode.
             guard let self, self.tickets[ticketKey] === ticket, ticket.isValid else {
                 if let self, !ticket.isValid {
                     #if DEBUG
@@ -341,7 +331,7 @@ final class ChatMediaPictures {
             guard self.tickets[ticketKey] === ticket else { return }
             self.tickets[ticketKey] = nil
             let waiters = self.thumbWaiting.removeValue(forKey: ticketKey) ?? []
-            // Gate (c): recheck permission before caching or delivering the decoded stand-in.
+            // Gate (c): before caching or delivering.
             let allowed = ticket.isValid && (self.mayStart?(item.id) ?? true)
             let shown = allowed ? image : nil
             if let shown {
@@ -362,8 +352,7 @@ final class ChatMediaPictures {
     // CIContext is safe to share across threads (Core Image).
     private nonisolated(unsafe) static let softening = CIContext(options: [.cacheIntermediates: false])
 
-    /// The stand-in, blurred: shown large it reads as a soft picture, never as enlarged blocks. Off the main
-    /// thread.
+    /// Shown large it reads as a soft picture, never as enlarged blocks. Off the main thread.
     nonisolated static func softened(_ image: UIImage) -> UIImage? {
         guard let cg = image.cgImage else { return image }
         let input = CIImage(cgImage: cg)
@@ -373,14 +362,12 @@ final class ChatMediaPictures {
         return UIImage(cgImage: out, scale: image.scale, orientation: image.imageOrientation)
     }
 
-    /// Asked as each decode begins, by media id: false and none starts (the gallery asks its visit, which may
-    /// have covered the item before the gallery heard).
     var mayStart: ((String) -> Bool)?
 
-    /// The item's picture at bubble size; nil when it has no file yet or it is no picture.
+    /// Nil when the item has no file yet or it is no picture.
     func load(_ item: ChatMedia, then done: @escaping (UIImage?) -> Void) {
         guard let file = item.file else { return done(nil) }
-        // Gate (a): ask the live visit before delivering a cached picture or queueing a decode.
+        // Gate (a): before delivering a cached picture or queueing a decode.
         guard mayStart?(item.id) ?? true else {
             #if DEBUG
             loadDecodesRefusedForTest[item.id, default: 0] += 1
@@ -435,7 +422,7 @@ final class ChatMediaPictures {
                 defer { self?.noteDecodeActiveForTest(item.id, delta: -1) }
                 #endif
                 defer { self?.releaseTicket(ticket, for: item.id) }
-                // Nobody waits any more, or the picture may not be made now (covered since it was asked for): none starts.
+                // Nobody waits any more, or the item was covered since: none starts.
                 guard let self else { return }
                 guard self.tickets[key] === ticket, self.waiting[key] != nil, ticket.isValid else {
                     if !ticket.isValid {
@@ -448,7 +435,7 @@ final class ChatMediaPictures {
                     self.startQueued()
                     return
                 }
-                // Gate (b): recheck permission immediately before the detached decode.
+                // Gate (b): right before the detached decode.
                 guard self.mayStart?(item.id) ?? true else {
                     #if DEBUG
                     self.loadDecodesRefusedForTest[item.id, default: 0] += 1
@@ -466,7 +453,7 @@ final class ChatMediaPictures {
                     #if DEBUG
                     await self?.waitIfHeldOffMainForTest(item.id, kind: .load)
                     #endif
-                    // Revoked between Gate (b) and decoder entry (a tile covered or gone): none.
+                    // Revoked between Gate (b) and decoder entry.
                     guard ticket.isValid else { return nil }
                     #if DEBUG
                     self?.recordLoadDecoderEntryForTest(item.id)
@@ -493,7 +480,7 @@ final class ChatMediaPictures {
                 // Cancelled, and asked for again since: the newer decode answers its waiters.
                 guard self.tickets[key] === ticket || self.tickets[key] == nil else { return }
                 if self.tickets[key] === ticket { self.tickets[key] = nil }
-                // Gate (c): cancelled or covered while it ran: keep nothing, deliver nil.
+                // Gate (c): cancelled or covered while it ran.
                 let allowed = ticket.isValid && (self.mayStart?(item.id) ?? true)
                 let delivered = allowed ? image : nil
                 if let delivered, self.waiting[key] != nil {
@@ -509,7 +496,7 @@ final class ChatMediaPictures {
                     #endif
                 }
                 let callbacks = self.waiting.removeValue(forKey: key) ?? []
-                // The file went from under the decode, and the item has another: that one is read.
+                // The file went from under the decode, and the item has another.
                 if allowed, image == nil, let now = self.asked.removeValue(forKey: key), now.file != file {
                     for callback in callbacks { self.load(now, then: callback) }
                     return
@@ -525,8 +512,7 @@ final class ChatMediaPictures {
         }
     }
 
-    /// No one wants `item`'s picture any more (its tile scrolled away, or covered): a queued
-    /// decode is dropped, and one already scheduled or running is neither begun nor kept.
+    /// A queued decode is dropped; one scheduled or running is neither begun nor kept.
     func cancel(_ item: ChatMedia) {
         let key = Self.key(item)
         queued.removeAll { $0.key == key }
@@ -543,7 +529,7 @@ final class ChatMediaPictures {
         thumbWaiting[thumbKey] = nil
     }
 
-    /// Everything stops: nothing queued starts, nothing scheduled begins (a viewer closing).
+    /// Nothing queued starts, nothing scheduled begins (a viewer closing).
     func cancelAll() {
         for list in outstandingTickets.values {
             for ticket in list { ticket.invalidate() }
@@ -558,8 +544,7 @@ final class ChatMediaPictures {
         queued.removeAll()
     }
 
-    /// Drops every decode not yet begun (the gallery covered). Ones under way finish into the cache; their
-    /// tiles are gone from the list.
+    /// Decodes under way finish into the cache.
     func cancelQueued() {
         for entry in queued {
             waiting[entry.key] = nil
@@ -587,8 +572,7 @@ final class ChatMediaPictures {
     }
 }
 
-/// How far a download has come: a thin ring on a dark veil. With no fraction yet a short arc
-/// turns, only while on screen.
+/// With no fraction yet a short arc turns, only while on screen.
 final class ChatProgressRing: UIView {
     private let veil = UIView()
     private let track = CAShapeLayer()
@@ -630,7 +614,7 @@ final class ChatProgressRing: UIView {
         }
     }
 
-    /// `nil` or 0: still starting (a short arc turns). Animates the arc forward only.
+    /// `nil` or 0: still starting. Animates the arc forward only.
     func set(_ fraction: Double?) {
         let value = CGFloat(fraction ?? 0)
         if value <= 0.001 {
@@ -663,14 +647,10 @@ final class ChatProgressRing: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        // Loops only on screen.
         if window == nil { stopSpinning() } else if arc.strokeEnd <= 0.18, arc.strokeStart == 0, !isHidden { set(nil) }
     }
 }
 
-/// One photo or video's picture in a bubble, a stack card or a grid tile: the picture (its
-/// stand-in first), a play plate and the length for a video, and what waits on it (a download to
-/// tap, "No longer available").
 final class ChatMediaTile: UIView {
     private static let playImage = UIImage(glyph: .play)
     private static var captionFonts: [UIContentSizeCategory: UIFont] = [:]
@@ -686,18 +666,17 @@ final class ChatMediaTile: UIView {
     }
 
     let imageView = UIImageView()
-    // Made the first time this tile shows them: most tiles are photos that never do, and making all four
-    // costs during a landing.
+    // Made on first need: most tiles are photos that never show them, and making all four costs during
+    // a landing.
     private var playPlate: UIView?
     private var playGlyph: UIImageView?
     private var duration: PaddedLabel?
     private var badge: PaddedLabel?
-    /// Both captions' font, taken when the tile is made, so the two always match.
+    /// Taken when the tile is made, so both captions always match.
     private let captionFont: UIFont
     private(set) var item: ChatMedia?
     private var shownKey: String?
-    /// A gallery tile: what waits on it is a glyph, not words, and a video says so by its length alone where it
-    /// has one.
+    /// A gallery tile: what waits on it is a glyph, not words.
     var isCompact = false
 
     override init(frame: CGRect) {
@@ -712,7 +691,6 @@ final class ChatMediaTile: UIView {
         isAccessibilityElement = false
     }
 
-    /// The play plate, made on first need, above the picture and under the labels.
     private func ensurePlayPlate() -> UIView {
         if let playPlate { return playPlate }
         let plate = UIView()
@@ -731,7 +709,7 @@ final class ChatMediaTile: UIView {
         return plate
     }
 
-    /// A caption label (the length, or the badge), made on first need; the badge stays on top.
+    /// The badge stays on top.
     private func makeLabel() -> PaddedLabel {
         let label = PaddedLabel()
         label.font = captionFont
@@ -763,18 +741,15 @@ final class ChatMediaTile: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Shows `item`: the decoded picture at once when cached, else its stand-in now and the picture fading in
-    /// when ready.
     func show(_ item: ChatMedia, pictures: ChatMediaPictures, radius: CGFloat) {
         self.item = item
         layer.cornerRadius = radius
         let video = item.kind == .video
-        // Play only where it can play: a video still on the server says how to get it instead, and a gallery tile
-        // on its way shows its ring there.
+        // A video still on the server says how to get it instead, and a gallery tile on its way shows its
+        // ring there.
         let hidesPlay = !video || item.state == .unavailable || item.state == .remote
             || (isCompact && (item.durationSeconds != nil || item.state == .loading))
         if hidesPlay { playPlate?.isHidden = true } else { ensurePlayPlate().isHidden = false }
-        // Gone for good: the stand-in stays, faded, under its line.
         imageView.alpha = item.state == .unavailable ? 0.35 : 1
         if video, let seconds = item.durationSeconds {
             let label = ensureDuration()
@@ -806,10 +781,9 @@ final class ChatMediaTile: UIView {
             pictures.invalidateTickets(for: item.id)
             imageView.image = nil
         }
-        // Another item, or this one with nothing drawn yet (its stand-in's decode was cancelled when the tile
-        // scrolled away): its stand-in is asked for again.
+        // Also when nothing is drawn yet: the stand-in's decode was cancelled when the tile scrolled away.
         if shownKey != key || imageView.image == nil {
-            // Another item: its stand-in replaces the old picture now, never a stale one.
+            // Never a stale picture of another item.
             if shownKey?.hasPrefix(item.id + "|") != true { imageView.image = nil }
             shownKey = key
             pictures.thumb(item) { [weak self] thumb in
@@ -826,18 +800,18 @@ final class ChatMediaTile: UIView {
         }
     }
 
-    /// The length stands at the leading foot (the tray, whose × is at the trailing corner).
+    /// The tray, whose × is at the trailing corner.
     private var lengthLeads = false
-    /// The play plate's side where it is not a share of the tile's (the tray).
+    /// Where it is not a share of the tile's (the tray).
     private var plateSide: CGFloat?
-    /// A low tile of the tray: play at its leading end, clear of the ×, and no length (VoiceOver
-    /// still says it).
+    /// A low tile of the tray: play at its leading end, clear of the ×, and no length (VoiceOver still
+    /// says it).
     var isLow = false {
         didSet { if isLow != oldValue { setNeedsLayout() } }
     }
 
-    /// A photo or a video picked and not sent yet, in the composer's tray: its picture is handed
-    /// over. One still read has no play sign and no length.
+    /// Picked and not sent yet, in the composer's tray. One still being read has no play sign and no
+    /// length.
     func showPicked(_ draft: ChatAttachmentDraft, picture: UIImage?, radius: CGFloat) {
         layer.cornerRadius = radius
         lengthLeads = true
@@ -851,7 +825,6 @@ final class ChatMediaTile: UIView {
         label.text = draft.durationSeconds.map(MessagesWording.duration) ?? MessagesWording.video
     }
 
-    /// A symbol as the badge's text, in its font and color.
     private static func glyphText(_ symbol: String) -> NSAttributedString {
         let attachment = NSTextAttachment()
         attachment.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .bold))?
@@ -886,7 +859,6 @@ final class ChatMediaTile: UIView {
     }
 }
 
-/// A label with room around its text.
 final class PaddedLabel: UILabel {
     var insets = UIEdgeInsets.zero
 
@@ -903,33 +875,29 @@ final class PaddedLabel: UILabel {
     }
 }
 
-/// A message's photos, videos or file, as `ChatMediaLayout` placed them: one picture, a stack of
-/// cards (swiped through in place), a grid, or a file's card. Frames only, no Auto Layout.
+/// A message's photos, videos or file, as `ChatMediaLayout` placed them. Frames only, no Auto
+/// Layout.
 final class ChatMediaView: UIView {
     private var tiles: [ChatMediaTile] = []
-    /// The stack's cards on screen, top first (three at most: the rest are under them).
     private var cards: [ChatMediaTile] = []
     private let ring = ChatProgressRing()
     private let collapseButton = UIView()
     private let collapseGlyph = UIImageView(image: UIImage(glyph: .stack))
     private let countBadge = PaddedLabel()
-    // A file's card.
     private let fileIcon = UIView()
     private let fileGlyph = UIImageView()
     private let fileName = UILabel()
     private let fileDetail = UILabel()
     private let fileRing = ChatProgressRing()
-    /// The × of a photo or video on its way up; a file's is its icon.
+    /// Of a photo or video on its way up; a file's is its icon.
     private let cancelDisc = UIView()
     private let cancelGlyph = UIImageView(image: UIImage(glyph: .close))
-    /// The file's icon is the × now.
     private var fileCancels = false
-    /// The top of what is in sight, in this view: above 0 where the header covers the picture's top.
+    /// In this view: above 0 where the header covers the picture's top.
     private var sightTop: CGFloat = 0
 
     private(set) var layout: ChatMediaLayout?
     private(set) var message: ChatMessage?
-    /// The stack's top card: an index into `message.media`.
     private(set) var stackTop = 0
     private var own = false
 
@@ -981,8 +949,7 @@ final class ChatMediaView: UIView {
         if !sameMessage { sightTop = 0 }
         let previous = sameMessage ? self.layout : nil
         let newTop = message.media.isEmpty ? 0 : stackTop % message.media.count
-        // The same shapes as now: only the pictures and states change, so a move under way
-        // (the stack opening, a card going to the back) is never cut short by a reconfigure.
+        // The same shapes as now: a move under way is never cut short by a reconfigure.
         let place = previous != layout || newTop != self.stackTop
         self.message = message
         self.layout = layout
@@ -1056,7 +1023,6 @@ final class ChatMediaView: UIView {
         for index in items.count..<max(items.count, tiles.count) { tiles[index].isHidden = true }
     }
 
-    /// The stack: the top card straight, the two under it turned a little either way.
     private func showStack(_ message: ChatMessage, layout: ChatMediaLayout, pictures: ChatMediaPictures, animated: Bool, place: Bool = true) {
         let items = message.media
         let count = min(3, items.count)
@@ -1077,7 +1043,6 @@ final class ChatMediaView: UIView {
             view.transform = Self.stackTransform(slot: slot)
         }
         for slot in count..<max(count, cards.count) { cards[slot].isHidden = true }
-        // Top card on top.
         for slot in (0..<count).reversed() { insertSubview(cards[slot], belowSubview: ring) }
         countBadge.text = MessagesWording.itemOf(stackTop + 1, items.count)
         countBadge.sizeToFit()
@@ -1088,8 +1053,7 @@ final class ChatMediaView: UIView {
         bringSubviewToFront(cancelDisc)
     }
 
-    /// The pile opening: each tile leaves the pile's place (its card's turn) for its own in the grid, the cards
-    /// under the top arriving.
+    /// The pile opening: each tile leaves its card's place and turn for its own in the grid.
     private func spread(from stack: ChatMediaLayout, count: Int) {
         guard !Motion.prefersCrossfade, window != nil, let card = stack.tiles.first else { return }
         let targets = tiles.prefix(count).map(\.frame)
@@ -1102,11 +1066,9 @@ final class ChatMediaView: UIView {
             tile.layer.cornerRadius = MessagesDesign.bubbleRadius
             tile.alpha = slot < 3 ? 1 : 0
             if slot == 0 { bringSubviewToFront(tile) }
-            // A tile made for this grid has had no layout yet: its picture would grow from a zero frame inside the
-            // spring, a blank card for the first frames.
+            // A new tile has had no layout: its picture would grow from a zero frame inside the spring.
             tile.layoutIfNeeded()
         }
-        // The × stays over the card it cancels.
         bringSubviewToFront(cancelDisc)
         bringSubviewToFront(collapseButton)
         collapseButton.alpha = 0
@@ -1123,14 +1085,13 @@ final class ChatMediaView: UIView {
         })
     }
 
-    /// The grid closing back into its pile: every tile, with its own crop, moves to its card's place and turn;
-    /// the cards take over in the same frame once it rests, so nothing vanishes or changes crop on the way.
+    /// The grid closing into its pile. The cards take over in the same frame once it rests, so nothing
+    /// vanishes or changes crop on the way.
     private func gather(count: Int) {
         guard let card = layout?.tiles.first else { return }
         let shown = cards.prefix(3).filter { !$0.isHidden }
         for view in shown { view.alpha = 0 }
         clipsToBounds = false
-        // The top card's tile on top, the rest in the pile's order under it.
         for slot in (0..<count).reversed() {
             let index = (stackTop + slot) % count
             guard index < tiles.count else { continue }
@@ -1165,7 +1126,7 @@ final class ChatMediaView: UIView {
         }
     }
 
-    /// The top card follows a finger sideways (`dx` points), the next card rising toward the top.
+    /// `dx` in points; the next card rises toward the top.
     func setStackDrag(_ dx: CGFloat) {
         guard layout?.style == .stack, let top = cards.first else { return }
         let width = max(1, bounds.width)
@@ -1181,8 +1142,8 @@ final class ChatMediaView: UIView {
         countBadge.alpha = 1 - progress
     }
 
-    /// The swipe ended: past the line the top card goes behind the others and the next one is on top; short of
-    /// it the stack settles back. Both leave at the finger's pace (`velocity`, points per second along x).
+    /// Past the line the top card goes behind the others; short of it the stack settles back.
+    /// `velocity`: points per second along x.
     func endStackDrag(commit direction: Int?, velocity: CGFloat = 0, pictures: ChatMediaPictures, onChange: @escaping (Int) -> Void) {
         guard layout?.style == .stack, let message, let layout else { return }
         let dx = cards.first?.transform.tx ?? 0
@@ -1199,9 +1160,7 @@ final class ChatMediaView: UIView {
         let top = cards[0]
         let away = CGFloat(direction) * bounds.width * 0.75
         let reduce = Motion.prefersCrossfade
-        // Out to the side, then behind the others into the back slot.
         if reduce {
-            // Reduce Motion: the next card takes the top in a crossfade, nothing slides.
             Motion.crossfade(self) {
                 self.stackTop = next
                 onChange(next)
@@ -1209,19 +1168,18 @@ final class ChatMediaView: UIView {
             }
             return
         }
-        // Thrown aside on `quick`, a spring that keeps going from where it is if another swipe comes.
+        // A spring that keeps going from where it is if another swipe comes.
         let left = away - dx
         let pace = Motion.releaseVelocity(speed: left < 0 ? -velocity : velocity, distance: abs(left), spring: Motion.quickSpring)
         Motion.animate(Motion.even(Motion.quickSpring, velocity: pace), changes: {
             top.transform = CGAffineTransform(translationX: away, y: 6).rotated(by: CGFloat(direction) * 0.2)
         }, completion: Motion.ensured(Motion.quickSpring) {
-            // The cell was given another message meanwhile (reused): this throw is no longer its.
+            // The cell was reused for another message meanwhile.
             guard self.message?.id == message.id else { return }
             self.stackTop = next
             onChange(next)
             self.showStack(message, layout: layout, pictures: pictures, animated: true)
             guard !reduce else { return }
-            // The new layout is in place; the cards glide from where they were drawn.
             let landing = self.cards.prefix(3).map(\.transform)
             if self.cards.count > 1 { self.cards[0].transform = Self.stackTransform(slot: 1) }
             if let last = self.cards.prefix(3).last { last.transform = CGAffineTransform(translationX: away * 0.5, y: 6) }
@@ -1239,8 +1197,7 @@ final class ChatMediaView: UIView {
         guard let file = message.file else { return }
         let own = message.isOwn
         fileIcon.frame = layout.fileIcon
-        // On the user's own bubble the plate is the bubble's text color, faint: it reads in both appearances (the own
-        // bubble is ink in light, paper in dark).
+        // The own bubble is ink in light, paper in dark: its text color, faint, reads in both.
         fileIcon.backgroundColor = own ? MessagesDesign.ownText.withAlphaComponent(0.16) : Palette.accentOnPaper
         fileGlyph.tintColor = own ? MessagesDesign.ownText : .white
         fileGlyph.frame = fileIcon.bounds
@@ -1260,7 +1217,6 @@ final class ChatMediaView: UIView {
         }
     }
 
-    /// The file's symbol, from its MIME type and its name's extension.
     nonisolated static func symbol(for file: ChatFile) -> String {
         let type = UTType(mimeType: file.mimeType) ?? UTType(filenameExtension: (file.name as NSString).pathExtension)
         guard let type else { return "doc" }
@@ -1277,8 +1233,7 @@ final class ChatMediaView: UIView {
 
     // MARK: Transfers
 
-    /// A file, or the user's own photo loading again on this phone, shows the ring with its fraction (nil hides
-    /// it). What moves under a bar has none (`ChatMessageCell.showSendingBar`).
+    /// Nil hides the ring. What moves under a bar has none (`ChatMessageCell.showSendingBar`).
     func setTransfer(_ fraction: Double?) {
         guard let message, let layout else { return }
         let uploading = message.isOwn && message.delivery == .sending
@@ -1301,8 +1256,8 @@ final class ChatMediaView: UIView {
         bringSubviewToFront(ring)
     }
 
-    /// - Parameter disc: where the × goes, null on a picture too small for it (the menu cancels)
-    ///   and for a file, whose icon is the ×; nil when there is nothing to cancel.
+    /// - Parameter disc: null on a picture too small for it (the menu cancels) and for a file, whose
+    ///   icon is the ×; nil when there is nothing to cancel.
     private func showCancel(_ disc: CGRect?, file: Bool) {
         if fileCancels != (file && disc != nil) {
             fileCancels.toggle()
@@ -1315,8 +1270,7 @@ final class ChatMediaView: UIView {
         if place != nil { bringSubviewToFront(cancelDisc) }
     }
 
-    /// The × keeps to the top of the part of its picture that is in sight, so stopping an upload stays one tap
-    /// where the header covers the picture's top.
+    /// Stopping an upload stays one tap where the header covers the picture's top.
     /// - Parameter top: the header's lower edge, in this view.
     func keepCancelInSight(below top: CGFloat) {
         let top = max(0, top)
@@ -1326,7 +1280,6 @@ final class ChatMediaView: UIView {
         showCancel(cancelPlace, file: false)
     }
 
-    /// The picture whose corner has the ×: the top card, or the first of a grid.
     private var cancelAnchor: CGRect { layout?.tiles.first ?? CGRect(origin: .zero, size: layout?.size ?? .zero) }
 
     private var cancelPlace: CGRect {
@@ -1335,10 +1288,9 @@ final class ChatMediaView: UIView {
         return Self.cancelDisc(in: cancelAnchor, within: block, sightTop: sightTop)
     }
 
-    /// The ×'s disc in the top left corner of `picture`; null where its 44 pt target would reach the middle,
-    /// where a tap plays. With the picture's top out of sight (`sightTop`), it stands as far under that edge
-    /// instead, down to the foot of `block`: never over the play sign on any picture of
-    /// `messagesMediaMinWidth`.
+    /// In the top left corner; null where its 44 pt target would reach the middle, where a tap plays.
+    /// With the picture's top out of sight it stands under that edge instead, down to the foot of
+    /// `block`: never over the play sign on any picture of `messagesMediaMinWidth`.
     nonisolated static func cancelDisc(in picture: CGRect, within block: CGRect? = nil, sightTop: CGFloat = 0) -> CGRect {
         let side = CGFloat(FixedChoices.messagesSendingCancel), inset = CGFloat(8)
         var disc = CGRect(x: picture.minX + inset, y: picture.minY + inset, width: side, height: side)
@@ -1350,7 +1302,6 @@ final class ChatMediaView: UIView {
 
     #if DEBUG
     var cancelForTest: CGRect { cancelDisc.isHidden ? .null : cancelDisc.frame }
-    /// No picture stands over the ×.
     var cancelIsOnTopForTest: Bool {
         guard !cancelDisc.isHidden, let disc = subviews.firstIndex(of: cancelDisc) else { return false }
         return (cards + tiles).allSatisfy { subviews.firstIndex(of: $0).map { $0 < disc } ?? true }
@@ -1383,8 +1334,7 @@ final class ChatMediaView: UIView {
         }
     }
 
-    /// The view showing item `index` now (the viewer zooms from and back to it), nil when it is
-    /// not the one on top of a stack.
+    /// The viewer zooms from and back to it. Nil when it is not the one on top of a stack.
     func view(forItem index: Int) -> UIView? {
         guard let layout else { return nil }
         switch layout.style {
@@ -1401,7 +1351,6 @@ final class ChatMediaView: UIView {
         view.imageView.alpha = 0
     }
 
-    /// What VoiceOver reads for the block.
     var spokenDescription: String {
         guard let message else { return "" }
         if let file = message.file { return "\(MessagesWording.file), \(file.name), \(fileDetail.text ?? "")" }

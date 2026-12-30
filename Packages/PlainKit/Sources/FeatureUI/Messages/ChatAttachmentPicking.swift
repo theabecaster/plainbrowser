@@ -7,27 +7,24 @@ import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The composer's ways in: the system photo picker (out of process, so no photo-library permission),
-/// the camera, Files, and photos and videos pasted or dropped (`take`). Every picked item has its
-/// place in the tray at once (`onPlaces`); it is copied into a folder of Plain's own (the pickers
-/// delete theirs), then given a small picture, its shape and a video's length, off the main thread,
-/// and fills its place (`onRead`).
+/// The composer's ways in: the system photo picker (out of process, so no photo-library
+/// permission), the camera, Files, paste and drop. Each item takes its place in the tray at once,
+/// is copied into Plain's own folder (the pickers delete theirs) and read off the main thread.
 final class ChatAttachmentPicking: NSObject {
-    /// A place for each item, in the order picked, before any of it is read.
+    /// In the order picked, before any item is read.
     var onPlaces: ([ChatAttachmentDraft]) -> Void = { _ in }
-    /// How far an item has come from the library (iCloud), 0 to 1.
+    /// From the library (iCloud), 0 to 1.
     var onProgress: (UUID, Double) -> Void = { _, _ in }
-    /// An item is here, with its picture ready to draw: it fills the place of the same id.
+    /// Fills the place of the same id; the picture is ready to draw.
     var onRead: (ChatAttachmentDraft, UIImage?) -> Void = { _, _ in }
-    /// An item can't be sent: its place goes.
     var onLeftOut: (UUID) -> Void = { _ in }
     /// The picker is off the screen, or there was none.
     var onClosed: () -> Void = {}
-    /// One line saying why an item was left out ("Files up to 100 MB can be sent.").
+    /// One line saying why an item was left out.
     var onRefused: (String) -> Void = { _ in }
 
-    /// Where picked copies wait for the send (`tmp/`, so iOS may clear it; a send copies them
-    /// into the engine's own folder before it returns).
+    /// In `tmp/`, so iOS may clear it; a send copies the files into the engine's own folder before it
+    /// returns.
     nonisolated static var folder: URL { FileManager.default.temporaryDirectory.appending(path: "MessagesPicked", directoryHint: .isDirectory) }
 
     func present(_ source: ComposerAttachSource, limit: Int, from controller: UIViewController) {
@@ -70,23 +67,21 @@ final class ChatAttachmentPicking: NSObject {
 
     // MARK: Making drafts (off the main thread)
 
-    /// One picked item: what is known of it before it is read, and how to read it.
     private struct Pick {
         var kind: ChatAttachmentDraft.Kind
         var name = ""
         var read: @Sendable (PickLoad) async throws(PickRefusal) -> ChatAttachmentDraft
     }
 
-    /// The items on their way in, by their place. One whose place went is not here: what it brings is
-    /// deleted silently.
+    /// By place. What an item whose place went still brings is deleted silently.
     private var loads: [UUID: PickLoad] = [:]
 
     isolated deinit {
         for load in loads.values { load.cancel() }
     }
 
-    /// Every item's place first, then each item as it arrives: a photo never waits for the video
-    /// picked before it.
+    /// Every place first, then each item as it arrives: a photo never waits for the video picked before
+    /// it.
     private func begin(_ picks: [Pick], refused: String? = nil) {
         let places = picks.map { pick in
             let id = UUID()
@@ -147,18 +142,17 @@ final class ChatAttachmentPicking: NSObject {
         if left == 0 { Signposts.signposter.endInterval(Signposts.messagesPick, interval) }
     }
 
-    /// Its place went (its ×, a message that is over): the download stops.
+    /// Its place went: the download stops.
     func cancel(_ id: UUID) {
         loads.removeValue(forKey: id)?.cancel()
     }
 
-    /// Says the picker is gone once it has slid away: a field focused under it stays without its keyboard.
+    /// Called once the picker has slid away: a field focused under it stays without its keyboard.
     private func closed(_ picker: UIViewController) {
         guard let coordinator = picker.transitionCoordinator else { return onClosed() }
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.onClosed() }
     }
 
-    /// Copies that will never be sent go, off the main thread.
     nonisolated static func discard(_ drafts: [ChatAttachmentDraft]) {
         guard !drafts.isEmpty else { return }
         Task.detached(priority: .background) {
@@ -166,22 +160,19 @@ final class ChatAttachmentPicking: NSObject {
         }
     }
 
-    /// A fresh folder for one picked item, under `folder`.
     nonisolated static func newFolder() -> URL? {
         let url = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         return (try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)) == nil ? nil : url
     }
 
-    /// Before this run's first pick: the sweep comes ahead of the pick it runs for.
+    /// Before this run's first pick, so the sweep is ahead of the pick it runs for.
     nonisolated private static let firstPick = Date()
 
-    /// A day old, and from a run that is over: what this run picked may still wait in a tray, in
-    /// any chat or window, however long ago it was.
+    /// A day old and from an earlier run: what this run picked may still wait in a tray.
     nonisolated static func isLeftOver(_ date: Date, now: Date = Date(), firstPick: Date) -> Bool {
         date < firstPick && now.timeIntervalSince(date) > 86_400
     }
 
-    /// Copies from earlier picks that were never sent go.
     nonisolated static func sweepOldCopies() {
         let firstPick = firstPick
         Task.detached(priority: .background) {
@@ -194,7 +185,6 @@ final class ChatAttachmentPicking: NSObject {
         }
     }
 
-    /// Moves or copies `source` into a new folder of its own, keeping its name.
     nonisolated static func keep(_ source: URL, name: String? = nil, move: Bool = false) -> URL? {
         guard let folder = newFolder() else { return nil }
         let target = folder.appending(path: name ?? source.lastPathComponent)
@@ -211,7 +201,7 @@ final class ChatAttachmentPicking: NSObject {
         Int64((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0)
     }
 
-    /// A photo's draft: its shape (upright) and a small picture for the tray and the bubble.
+    /// Its shape is upright.
     nonisolated static func photoDraft(_ file: URL) -> ChatAttachmentDraft? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let options = [
@@ -244,16 +234,14 @@ final class ChatAttachmentPicking: NSObject {
         )
     }
 
-    /// What a file is by its type: a picture, a video, or neither (nothing is read).
     nonisolated static func mediaKind(of file: URL) -> ChatMedia.Kind? {
         guard let type = UTType(filenameExtension: file.pathExtension) else { return nil }
         if type.conforms(to: .movie) { return .video }
         return type.conforms(to: .image) ? .photo : nil
     }
 
-    /// A file as the photo or video it really is, by its content. Nil, so it stays a file: one Plain
-    /// can't show, more than one still picture (an animated GIF, a scan of many pages), or a picture
-    /// whose makings would be lost (RAW, Photoshop).
+    /// By its content. Nil, so it stays a file: one Plain can't show, more than one still picture (an
+    /// animated GIF, a scan of many pages), or a picture whose makings would be lost (RAW, Photoshop).
     nonisolated static func mediaDraft(ofFile file: URL) async -> ChatAttachmentDraft? {
         switch mediaKind(of: file) {
         case .video:
@@ -284,37 +272,34 @@ final class ChatAttachmentPicking: NSObject {
         return CGImageDestinationFinalize(destination) ? out as Data : nil
     }
 
-    /// A video no size could make fit is refused where it is picked, not after minutes of work.
+    /// Refused where it is picked, not after minutes of work.
     nonisolated static func sendable(_ draft: ChatAttachmentDraft) throws(PickRefusal) -> ChatAttachmentDraft {
         guard draft.kind == .video, !VideoFit.canSend(seconds: draft.durationSeconds, bytes: draft.byteSize) else { return draft }
         discard([draft])
         throw PickRefusal(line: MessagesWording.fileTooLarge)
     }
 
-    /// A file the server can never take: refused at the pick, with one line.
+    /// What the server can take.
     nonisolated static func fits(_ bytes: Int64) -> Bool { bytes <= Int64(FixedChoices.messagesVideoMaxBytes) - FixedChoices.messagesSealingRoom }
 }
 
-/// Why an item was left out, in the words shown.
 nonisolated struct PickRefusal: Error, Equatable { var line: String }
 
-/// One item on its way in from the library: how far it has come, and its cancel. Used from the
-/// loader's threads and the main one.
+/// One item on its way in from the library. Used from the loader's threads and the main one.
 nonisolated final class PickLoad: @unchecked Sendable {
     private let lock = NSLock()
     private var progress: Progress?
     private var watch: NSKeyValueObservation?
     private var told = 0.0
     private var cancelled = false
-    /// Set before the load starts.
     var onProgress: (@Sendable (Double) -> Void)?
-    /// Stops what reads it. Set on the main thread, where `cancel` is called too.
+    /// Set on the main thread, where `cancel` is called too.
     var onCancel: (@Sendable () -> Void)?
 
-    /// Its place went: each step of the reading asks before it starts.
+    /// Each step of the reading asks before it starts.
     var isCancelled: Bool { lock.withLock { cancelled } }
 
-    /// Follows the system's own progress, told in steps of a hundredth at least.
+    /// Told in steps of a hundredth at least.
     func follow(_ progress: Progress) {
         let watch = progress.observe(\.fractionCompleted) { [weak self] progress, _ in self?.moved(to: progress.fractionCompleted) }
         let late = lock.withLock {
@@ -351,8 +336,7 @@ nonisolated final class PickLoad: @unchecked Sendable {
 }
 
 extension ChatFile {
-    /// This file as the viewer's photo or video, read off the main thread; nil when Plain can't
-    /// show it (`mediaDraft`).
+    /// Read off the main thread; nil when Plain can't show it (`mediaDraft`).
     nonisolated func shown(in message: UUID) async -> ChatMedia? {
         guard let file else { return nil }
         return await Task.detached(priority: .userInitiated) {
@@ -383,15 +367,13 @@ nonisolated struct ItemProviders: @unchecked Sendable { let list: [NSItemProvide
 private nonisolated struct OneProvider: @unchecked Sendable { let provider: NSItemProvider }
 
 extension ChatAttachmentPicking {
-    /// A photo or a video: what the photo picker hands over, and so what Paste and a drop attach.
-    /// Anything else on the pasteboard is left to the text system.
+    /// What Paste and a drop attach. Anything else on the pasteboard is left to the text system.
     nonisolated static func isMedia(_ provider: NSItemProvider) -> Bool {
         provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) || provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
     }
 
-    /// Photos and videos pasted or dropped on the composer (`source`: "paste" or "drop") go the
-    /// picker's way: a place each, then read. No more than `limit` are taken; the rest are refused
-    /// with the picker's line.
+    /// `source`: "paste" or "drop". No more than `limit` are taken; the rest are refused with the
+    /// picker's line.
     func take(_ providers: [NSItemProvider], limit: Int, source: String) {
         let media = providers.filter(Self.isMedia)
         guard !media.isEmpty else { return }
@@ -411,7 +393,6 @@ extension ChatAttachmentPicking {
         return Pick(kind: isVideo(provider) ? .video : .photo) { (load) async throws(PickRefusal) in try await mediaDraft(from: one.provider, load: load) }
     }
 
-    /// A provider's photo or video as a draft.
     nonisolated static func mediaDraft(from provider: NSItemProvider, load: PickLoad = PickLoad()) async throws(PickRefusal) -> ChatAttachmentDraft {
         let video = isVideo(provider)
         var kept: URL? = await withCheckedContinuation { continuation in
@@ -435,7 +416,7 @@ extension ChatAttachmentPicking {
         func draft(_ file: URL) -> ChatAttachmentDraft? { ChatAttachmentPicking.photoDraft(file) }
     }
 
-    /// A pasted picture that comes as data only (no file): written once, under its own type's name.
+    /// A pasted picture that comes as data only, with no file.
     private nonisolated static func imageData(from provider: NSItemProvider, load: PickLoad) async -> URL? {
         guard let identifier = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true }) else { return nil }
         let data: Data? = await withCheckedContinuation { continuation in
@@ -450,7 +431,7 @@ extension ChatAttachmentPicking {
         return file
     }
 
-    /// The words of what was pasted beside photos (a line of text, a link), for the field.
+    /// The words pasted beside photos, for the field.
     nonisolated static func words(from providers: [NSItemProvider]) async -> String {
         var parts: [String] = []
         for provider in providers {
@@ -486,7 +467,7 @@ extension ChatAttachmentPicking: UIImagePickerControllerDelegate, UINavigationCo
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
         picker.dismiss(animated: true)
         if let movie = info[.mediaURL] as? URL {
-            // The camera's own file goes with the camera: moved now, which copies nothing.
+            // The camera's own file goes with the camera.
             let kept = Self.keep(movie, move: true)
             begin([Pick(kind: .video) { (_) async throws(PickRefusal) in
                 guard let kept else { throw PickRefusal(line: MessagesWording.couldNotRead) }
@@ -498,7 +479,7 @@ extension ChatAttachmentPicking: UIImagePickerControllerDelegate, UINavigationCo
             }])
         } else if let image = info[.originalImage] as? UIImage {
             begin([Pick(kind: .photo) { (_) async throws(PickRefusal) in
-                // Written once as JPEG here (the engine makes the sent size from it).
+                // The engine makes the sent size from it.
                 guard let data = image.jpegData(compressionQuality: 0.92), let folder = Self.newFolder() else {
                     throw PickRefusal(line: MessagesWording.couldNotRead)
                 }
@@ -539,15 +520,14 @@ extension ChatAttachmentPicking: UIDocumentPickerDelegate {
         if let picker { closed(picker) } else { onClosed() }
     }
 
-    /// A picked file as a draft: a photo or a video as what it is, the rest as files. A video is made
-    /// smaller before it goes, so only its source's own limit holds here; everything else must fit as it
-    /// is.
+    /// A video is made smaller before it goes, so only its source's own limit holds here; everything
+    /// else must fit as it is.
     nonisolated static func draft(ofFile url: URL) async throws(PickRefusal) -> ChatAttachmentDraft {
         let bytes = size(of: url)
         guard fits(bytes) || (mediaKind(of: url) == .video && bytes <= FixedChoices.messagesVideoSourceMaxBytes) else {
             throw PickRefusal(line: MessagesWording.fileTooLarge)
         }
-        // A copy the picker made for Plain: moved, not copied again.
+        // The picker's copy is Plain's to move.
         guard let kept = keep(url, move: true) ?? keep(url) else { throw PickRefusal(line: MessagesWording.couldNotRead) }
         if let media = await mediaDraft(ofFile: kept) { return try sendable(media) }
         guard fits(bytes) else {
@@ -558,9 +538,8 @@ extension ChatAttachmentPicking: UIDocumentPickerDelegate {
     }
 
     #if DEBUG
-    /// `-PlainPickFiles`: Files hands over a video (`upright`: an upright one; `photo`: a photo; `all`: a
-    /// photo and a PDF too; `mixed`: five, both videos among them) at once, as a test can't drive the
-    /// system's picker.
+    /// `-PlainPickFiles` (`upright`, `photo`, `all`, `mixed`): Files hands over made-up files at once,
+    /// as a test can't drive the system's picker.
     private static var picksForTests: (() async -> [URL])? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let at = arguments.firstIndex(of: "-PlainPickFiles") else { return nil }

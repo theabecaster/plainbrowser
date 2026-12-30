@@ -4,8 +4,6 @@ import MessagesCore
 import SwiftUI
 import UIKit
 
-/// The link being shared, as a compact header: its symbol on a small plate, then its title (or the
-/// text) and its site.
 final class LinkPreviewView: UIView {
     private let plate = UIView()
     private let symbol = UIImageView()
@@ -74,8 +72,8 @@ final class LinkPreviewView: UIView {
     }
 }
 
-/// Send: the accent plate with the arrow inside the note's field; the wait and the check show in the
-/// same place. A 34 pt circle at the default size, with a touch area of at least 44 pt.
+/// Send, inside the note's field; the wait and the check show in the same place. A 34 pt circle at
+/// the default size, with a touch area of at least 44 pt.
 final class PlateButton: UIButton {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         let grow = { (side: CGFloat) in min(0, (side - Metrics.tapTarget) / 2) }
@@ -83,7 +81,6 @@ final class PlateButton: UIButton {
     }
 }
 
-/// One round picture: a photo, or an initial (or the group glyph) on a wash.
 final class FaceView: UIView {
     private let imageView = UIImageView()
     private let label = UILabel()
@@ -103,7 +100,6 @@ final class FaceView: UIView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    /// The photo when there is one; else the initial, or the group glyph with no initial.
     func show(image: UIImage?, initial: String?, wash: UIColor) {
         backgroundColor = wash
         imageView.image = image
@@ -123,12 +119,10 @@ final class FaceView: UIView {
     }
 }
 
-/// A conversation's picture in the grid: the photo, or the person's initial on their wash; a group
-/// with no photo as two of its people overlapping. Picked: the accent ring and a check on its edge.
+/// A group with no photo shows as two of its people overlapping.
 final class ShareAvatarView: UIView {
     private let back = FaceView()
     private let front = FaceView()
-    /// The paper between the front face and the back one.
     private let cut = UIView()
     private let ring = UIView()
     private let check = UIImageView(image: UIImage(glyph: .checked))
@@ -159,7 +153,6 @@ final class ShareAvatarView: UIView {
 
     override var intrinsicContentSize: CGSize { CGSize(width: Self.side, height: Self.side) }
 
-    /// The avatar files this target's picture reads, so the sheet loads them.
     static func files(of target: ShareTarget) -> [String] {
         ([target.avatar] + target.faces.map(\.avatar)).compactMap { $0 }
     }
@@ -188,8 +181,7 @@ final class ShareAvatarView: UIView {
         UUID(uuidString: id.uuidString).map(ShareGrid.wash(for:)) ?? Palette.iconLetterFill
     }
 
-    /// A selection mark (docs/ui-motion.md): the ring and the check fade in, nothing slides, scales or
-    /// bounces.
+    /// A selection mark (docs/ui-motion.md): nothing slides, scales or bounces.
     func setPicked(_ picked: Bool, animated: Bool) {
         let change = {
             self.ring.alpha = picked ? 1 : 0
@@ -224,7 +216,6 @@ final class ShareAvatarView: UIView {
         check.transform = .identity
         check.sizeToFit()
         let c = check.bounds.size
-        // Its trailing and bottom edges just inside the ring's outer edge.
         check.center = CGPoint(x: picture.maxX + outset - 2 - c.width / 2, y: picture.maxY + outset - 2 - c.height / 2)
         check.transform = checkTransform
         checkGround.frame = CGRect(x: check.center.x - c.width / 2 - 2, y: check.center.y - c.height / 2 - 2, width: c.width + 4, height: c.height + 4)
@@ -232,8 +223,7 @@ final class ShareAvatarView: UIView {
     }
 }
 
-/// The grid's first item: the stack of the notice, the link and the search field, moved into
-/// whichever cell the grid hands out for it.
+/// The grid's first item: the stack moves into whichever cell the grid hands out for it.
 final class TopCell: UICollectionViewCell {
     func hold(_ content: UIView) {
         guard content.superview !== contentView else { return }
@@ -249,8 +239,6 @@ final class TopCell: UICollectionViewCell {
     }
 }
 
-/// One conversation in the grid. VoiceOver reads the name, the username or size, and "Selected"
-/// when picked.
 final class TargetCell: UICollectionViewCell {
     let avatar = ShareAvatarView()
     let name = UILabel()
@@ -325,9 +313,7 @@ final class TargetCell: UICollectionViewCell {
     }
 }
 
-/// One line with its symbol: what the last Send or save could not do, above the link, in the
-/// failure's color. `quiet`: why there is nobody to send to, in the people's place, in the
-/// secondary ink.
+/// One line with its symbol. `quiet`: in the secondary ink, not the failure's color.
 final class NoticeView: UIView {
     private let symbol = UIImageView(image: UIImage(glyph: .notSent))
     let label = UILabel()
@@ -372,7 +358,6 @@ final class NoticeView: UIView {
     }
 }
 
-/// The states with no picker: signed out, nothing to send to, and the outcome.
 final class StatusView: UIView {
     struct Model {
         var symbol: String
@@ -420,7 +405,6 @@ final class StatusView: UIView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    /// The height its symbol, line and button take at this width.
     func fittingHeight(width: CGFloat) -> CGFloat {
         stack.systemLayoutSizeFitting(
             CGSize(width: max(0, width - 2 * Spacing.l), height: UIView.layoutFittingCompressedSize.height),

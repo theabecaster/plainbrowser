@@ -3,12 +3,10 @@ import BrowserCore
 import Foundation
 import PlainShared
 
-// Plain's actions for Shortcuts, Siri, Spotlight and the Action button. Each opens Plain and hands a
-// `PlainCommand` to the scene through `CommandInbox`. They live in the app target because App Intents
-// reads its metadata from the target that declares the types. The controls' action is in
-// PlainWidgets/, compiled into both targets.
+// Plain's actions for Shortcuts, Siri, Spotlight and the Action button. They live in the app target
+// because App Intents reads its metadata from the target that declares the types. The controls'
+// action is in PlainWidgets/, compiled into both targets.
 
-/// Search the web with the engine chosen in Settings (`FixedChoices.intentsUseSettingsEngine`).
 /// The `system.searchInApp` schema lets Siri and Apple Intelligence say "search in Plain".
 @AppIntent(schema: .system.searchInApp)
 struct SearchIntent: ShowInAppSearchResultsIntent {
@@ -26,7 +24,6 @@ struct SearchIntent: ShowInAppSearchResultsIntent {
     }
 }
 
-/// Open a web address. An address without a scheme gets one, as in the address bar.
 struct OpenPageIntent: AppIntent {
     static let title: LocalizedStringResource = "Open URL"
     static let description = IntentDescription("Opens a web page in a new tab.")
@@ -93,8 +90,7 @@ struct ShowTabsIntent: AppIntent {
 
 // MARK: Favorites
 
-/// A favorite, as Shortcuts and Siri see it. Read from the file the app shares with its widgets, so a
-/// query never opens the database.
+/// Read from the file the app shares with its widgets, so a query never opens the database.
 nonisolated struct FavoriteEntity: AppEntity {
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Favorite"
     static let defaultQuery = FavoriteQuery()
@@ -160,9 +156,9 @@ struct OpenFavoriteIntent: OpenIntent {
 
 // MARK: App Shortcuts
 
-/// Ready-made shortcuts for Siri, Shortcuts and Spotlight. Every phrase names the app, as Siri
-/// requires. No phrase takes a favorite's name: a parameter phrase puts one tile per favorite in
-/// Spotlight, and Plain's pages stay out of it (`FixedChoices.spotlightGetsNoPages`).
+/// Every phrase names the app, as Siri requires. No phrase takes a favorite's name: a parameter
+/// phrase puts one tile per favorite in Spotlight, and Plain's pages stay out of it
+/// (`FixedChoices.spotlightGetsNoPages`).
 nonisolated struct PlainShortcuts: AppShortcutsProvider {
     static let shortcutTileColor: ShortcutTileColor = .blue
 

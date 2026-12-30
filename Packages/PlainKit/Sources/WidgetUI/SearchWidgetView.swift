@@ -4,8 +4,7 @@ import PlainShared
 import SwiftUI
 import WidgetKit
 
-/// The search widget's face for every family: paper and a dawn window (Brand/identity.md). In the
-/// tinted and clear Home Screen styles (`.accented`) the same shapes are outlines in the tint.
+/// In the tinted and clear Home Screen styles (`.accented`) the same shapes are outlines in the tint.
 public struct SearchWidgetView: View {
     let entry: SearchEntry
     @Environment(\.widgetFamily) private var family
@@ -33,7 +32,6 @@ public struct SearchWidgetView: View {
 
 // MARK: Home Screen and StandBy
 
-/// Small: the dawn window over a search field. The whole widget opens the search field.
 struct SmallSearch: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -46,8 +44,8 @@ struct SmallSearch: View {
     }
 }
 
-/// Medium: the search field, then the first favorites as tap targets; without favorites, the dawn
-/// window fills the row.
+/// The search field, then the first favorites as tap targets; without favorites, the dawn window
+/// fills the row.
 struct MediumSearch: View {
     let favorites: [SharedFavorite]
     /// PNGs by favorite id (`SearchWidgetContent.icons`).
@@ -112,7 +110,6 @@ struct SearchField: View {
     }
 }
 
-/// A favorite: its site's icon (the monogram while it has none) and its name.
 struct FavoriteDisc: View {
     let favorite: SharedFavorite
     var icon: UIImage?
@@ -122,7 +119,6 @@ struct FavoriteDisc: View {
         VStack(spacing: 5) {
             Group {
                 if let icon {
-                    // Its own colors on paper; the tint's shades in the tinted and clear styles.
                     Image(uiImage: icon)
                         .resizable()
                         .interpolation(.high)
@@ -150,8 +146,8 @@ struct FavoriteDisc: View {
     }
 }
 
-/// The mark's view through the paper ring (Brand/identity.md): a dawn sky, a coral sun rising over
-/// a deep-blue planet, a thin mint atmosphere. Drawn with shapes, so it is crisp at every size.
+/// The mark's view through the paper ring (Brand/identity.md), drawn with shapes, so it is crisp at
+/// every size.
 struct DawnWindow: View {
     @Environment(\.widgetRenderingMode) private var mode
 
@@ -167,8 +163,7 @@ struct DawnWindow: View {
             ZStack {
                 if mode == .fullColor {
                     LinearGradient(colors: BrandArt.dawnSky.map(Color.init), startPoint: .top, endPoint: .bottom)
-                    // The haze along the horizon, then the sun with its corona (`SunArt`). The sun is large
-                    // for its window, so its haze is dimmed to keep the sky blue above the horizon.
+                    // The sun is large for its window, so its haze is dimmed to keep the sky blue above the horizon.
                     let haze = SunArt.hazeRect(center: .zero, radius: sun / 2)
                     Rectangle()
                         .fill(SunArt.swiftUIHaze(BrandArt.sunColors))
@@ -205,7 +200,6 @@ struct DawnWindow: View {
     }
 }
 
-/// Paper (Deep Lagoon when dark), flat: the dawn window carries the color.
 struct WidgetPaper: View {
     var body: some View {
         Color(Palette.background)

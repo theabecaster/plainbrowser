@@ -5,8 +5,8 @@ import Messages
 import PlainShared
 import UIKit
 
-/// Debug-only device probe for countdown Live Activities (`-PlainActivityProbe <phase>`): runs
-/// `SystemActivityKit` with no account, server or Messages state.
+/// Debug-only device probe for countdown Live Activities (`-PlainActivityProbe <phase>`), with no
+/// account, server or Messages state.
 enum CountdownActivityProbe {
     static let argument = "-PlainActivityProbe"
     static let accountTag = "probe"
@@ -78,9 +78,8 @@ enum CountdownActivityProbe {
         }
     }
 
-    /// Changes the records file under the app's record lock (`record.lock`, which every app writer
-    /// takes). A file that exists and cannot be read is left alone (false), so a real card's record is
-    /// never lost.
+    /// Under the app's record lock. A file that exists and cannot be read is left alone (false), so a
+    /// real card's record is never lost.
     private static func updateRecords(_ file: URL, _ change: (inout [String: CountdownActivityRecord]) -> Void) -> Bool {
         guard let lockURL = SystemCountdownRecordStore.defaultLockURL(for: file) else { return false }
         try? FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -100,7 +99,6 @@ enum CountdownActivityProbe {
             guard let decoded = try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data) else { return false }
             records = decoded
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            // Confirmed missing: start empty.
         } catch {
             return false
         }
@@ -120,9 +118,7 @@ enum CountdownActivityProbe {
     }
 
     /// Ends any probe card, then starts cards in one look, each with an App Group record so it draws as a
-    /// real one does. Styles: `answer` (someone's countdown, In chosen), `mine` (one's own, past an hour,
-    /// who is in), `long` (a message cut for the card), `now` (at zero), `two` (two at once: the island
-    /// goes narrow); the rest are in the switch below.
+    /// real one does.
     private static func runShow(style requested: String) async -> String {
         _ = await runEnd()
         // Answers left from an earlier run would make `answers` pass without a tap.
@@ -132,15 +128,13 @@ enum CountdownActivityProbe {
         if let mode = argumentValue("-PlainActivityProbeAnswer"), let file = answerModeFile {
             try? Data(mode.utf8).write(to: file, options: .atomic)
         }
-        // "<style>@<icon>" draws the card in that app icon's colors: the icon goes to the group's
-        // real folder, and `end` puts the app's own back.
+        // "<style>@<icon>" draws the card in that app icon's colors; `end` puts the app's own back.
         let parts = requested.split(separator: "@", maxSplits: 1).map(String.init)
         let style = parts.first ?? requested
         if parts.count == 2, let folder = AppGroup.realContainerURLForProbe {
             let file = folder.appending(path: CountdownCardIconFile.name)
             let backup = folder.appending(path: CountdownCardIconFile.name + ".probe")
-            // The word that was there (or that there was none) is kept once, for `end`; without a kept
-            // copy the probe changes nothing.
+            // The word that was there is kept once, for `end`; without a kept copy the probe changes nothing.
             var kept: Bool
             switch probeRead(backup) {
             case .data: kept = true
@@ -165,10 +159,8 @@ enum CountdownActivityProbe {
         struct Card {
             var label: String; var short: String?; var sender: String?; var mine: Bool; var going: [String]; var answer: String?
             var seconds: Double; var zero: Bool
-            /// The made-up portrait's hue (`FixturePhotos.portrait`); nil: the initial on its wash.
             var photo: CGFloat? = 0.04
             var group: String? = nil
-            /// Without the words (a hidden message, Show Previews Never): no label, sender or face.
             var words = true
         }
         let answer = Card(label: "Rocket League at 9", short: nil, sender: "Ana", mine: false, going: [], answer: "in", seconds: 18 * 60 + 42, zero: false)
@@ -189,23 +181,20 @@ enum CountdownActivityProbe {
             group: "Squad"
         )]
         case "hidden": [Card(label: "", short: nil, sender: nil, mine: false, going: [], answer: nil, seconds: 12 * 60 + 8, zero: false, words: false)]
-        // Running, not answered yet (the answers all quiet).
         case "open": [Card(label: "Rocket League at 9", short: nil, sender: "Ana", mine: false, going: [], answer: nil, seconds: 18 * 60 + 42, zero: false)]
-        // The first countdown this account can answer: its headline says who started it. Every other
-        // look is drawn as after that moment.
+        // The first countdown this account can answer: its headline says who started it.
         case "first": [Card(label: "Rocket League at 9", short: nil, sender: "Ana", mine: false, going: [], answer: nil, seconds: 18 * 60 + 42, zero: false)]
         case "now": [Card(label: "I'm on", short: nil, sender: "Ana", mine: false, going: [], answer: "late", seconds: 1, zero: true)]
-        // Drawn just above a digit boundary, so it ticks across it: 10:08 to 9:5x. The digits must
-        // stay whole at the island's trailing edge.
+        // Just above a digit boundary, so it ticks across it: the digits must stay whole at the island's
+        // trailing edge.
         case "tenmin": [Card(label: "On in 10", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 10 * 60 + 8, zero: false, photo: 0.58)]
         case "hour": [Card(label: "On in an hour", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 3600 + 8, zero: false, photo: 0.58)]
-        // The narrow island's minutes only: 100:08 to 99:5x.
         case "hundredmin": [Card(label: "Later", short: nil, sender: nil, mine: true, going: [], answer: nil, seconds: 100 * 60 + 8, zero: false, photo: 0.58)]
         case "two": [answer, mine]
         default: [answer]
         }
-        // The widget extension reads the group's real folder, which an isolated run's app does not:
-        // the probe adds its own records there and never replaces a real one.
+        // The widget extension reads the group's real folder: the probe adds its own records there and never
+        // replaces a real one.
         guard let file = AppGroup.realContainerURLForProbe?.appending(path: "countdowns.json") else {
             return "phase=show style=\(style) error=noAppGroup done"
         }
@@ -218,7 +207,6 @@ enum CountdownActivityProbe {
         for (index, card) in cards.enumerated() {
             let key = "probe-\(index)-\(UUID().uuidString)"
             let endMs = CountdownActivityMapping.milliseconds(fromUnixSeconds: now + card.seconds)
-            // The code the record writer uses makes the thumbnail.
             var photoID: String?
             if card.words, let hue = card.photo, let jpeg = FixturePhotos.portrait(hue: hue) {
                 let id = "probe\(Int(hue * 100))"
@@ -259,15 +247,13 @@ enum CountdownActivityProbe {
         return "phase=show style=\(requested) started=\(started) live=\(live) done"
     }
 
-    /// Where a probe card's buttons leave their answers (`takeAnswer`), in the group's real folder; `show`
-    /// and `end` remove it.
+    /// Where a probe card's buttons leave their answers, in the group's real folder.
     private static var answersFile: URL? {
         AppGroup.realContainerURLForProbe?.appending(path: "countdown-probe-answers.txt")
     }
 
-    /// How a probe card's answers are taken: "<seconds>:<taken|refused>" from `show`'s
-    /// `-PlainActivityProbeAnswer`. In the group's real folder, because the card's button may run in a
-    /// process launched without the probe's arguments. Absent: taken at once.
+    /// How a probe card's answers are taken: "<seconds>:<taken|refused>". A file, because the card's
+    /// button may run in a process launched without the probe's arguments. Absent: taken at once.
     private static var answerModeFile: URL? {
         AppGroup.realContainerURLForProbe?.appending(path: "countdown-probe-answer-mode.txt")
     }
@@ -316,8 +302,7 @@ enum CountdownActivityProbe {
         for card in probeCards {
             try? await kit.end(cardID: card.id, timestampSeconds: endStamp)
         }
-        // The probe's records go with its cards, and the card's icon word is what it was before the
-        // probe ("-": there was none).
+        // "-": there was none.
         if let folder = AppGroup.realContainerURLForProbe {
             let file = folder.appending(path: CountdownCardIconFile.name)
             let backup = folder.appending(path: CountdownCardIconFile.name + ".probe")
@@ -353,7 +338,6 @@ enum CountdownActivityProbe {
 
     private enum ProbeRead { case data(Data), absent, unreadable }
 
-    /// A file's bytes, or that it is surely not there, or that it cannot be read.
     private static func probeRead(_ url: URL) -> ProbeRead {
         do {
             return .data(try Data(contentsOf: url))

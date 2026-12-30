@@ -4,9 +4,9 @@ import PlainShared
 import SwiftUI
 import WidgetKit
 
-/// One timeline entry: the favorites to show. The app reloads the timeline when favorites change
-/// (`SystemSync`), so there is no refresh schedule, unless the file could not be read: then it is
-/// read again after `SearchWidgetContent.retryAfterFailedRead`.
+/// The app reloads the timeline when favorites change (`SystemSync`), so there is no refresh
+/// schedule, unless the file could not be read: then it is read again after
+/// `SearchWidgetContent.retryAfterFailedRead`.
 public struct SearchEntry: TimelineEntry, Sendable {
     public let date: Date
     public let content: SearchWidgetContent
@@ -21,7 +21,6 @@ public struct SearchEntry: TimelineEntry, Sendable {
 public struct SearchProvider: TimelineProvider {
     private let read: @Sendable () -> SearchWidgetContent
 
-    /// - Parameter read: the favorites now (tests pass a fixed list).
     public init(read: @escaping @Sendable () -> SearchWidgetContent = { SearchWidgetContent(file: .shared) }) {
         self.read = read
     }

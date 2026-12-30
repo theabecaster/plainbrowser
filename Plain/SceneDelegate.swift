@@ -13,15 +13,14 @@ import UIKit
 import WebEngine
 
 /// What every window of the app shares, made once per process: the database (opened off the main
-/// thread as the first scene connects, so launch never waits on disk), the stores (`AppStores`) and
-/// the system sync. Each window keeps its own address bar data and sheets, since each shows its own
-/// profile; a saved setting reaches all of them.
+/// thread as the first scene connects, so launch never waits on disk), the stores and the system
+/// sync. Each window keeps its own address bar data and sheets, since each shows its own profile.
 @MainActor
 final class AppServices {
     static let shared = AppServices()
 
     let options = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
-    /// makeDatabase and seed are @concurrent: the disk work runs on the global executor.
+    /// `makeDatabase` and `seed` are @concurrent: the disk work runs on the global executor.
     private(set) lazy var database: Task<AppDatabase?, Never> = { [options] in
         Task(priority: .userInitiated) {
             await Self.openDatabase(syncs: CloudKitSync.containerIdentifier() != nil) {
@@ -32,7 +31,6 @@ final class AppServices {
         }
     }()
 
-    /// Whoever waits for the database gets it as iCloud sync wants it read (`holdCachedDevices`).
     nonisolated static func openDatabase(syncs: Bool, _ make: @Sendable () async throws -> AppDatabase) async -> AppDatabase? {
         guard let database = try? await make() else { return nil }
         if syncs { CloudKitSync.holdCachedDevices(in: database) }
@@ -49,10 +47,9 @@ final class AppServices {
         }
         return stores
     }()
-    /// The database once open, with the app-wide upkeep started once.
     private var opening: Task<AppDatabase?, Never>?
-    /// The App Group file and widget timelines, following the favorites: one for the app. It also empties
-    /// Spotlight of older builds' favorites, once.
+    /// The App Group file and widget timelines, following the favorites. It also empties Spotlight of
+    /// older builds' favorites, once.
     private(set) var systemSync: SystemSync?
     private var systemSyncTask: Task<Void, Never>?
     /// The favorites the sync follows: the profile of the window the user was in last.
@@ -60,39 +57,31 @@ final class AppServices {
     private weak var followedFavorites: AppDatabase?
     /// Every window's address bar data, so a setting saved in one reaches the others.
     private let addressBars = NSHashTable<LiveAddressBarData>.weakObjects()
-    /// Every window's browser, for what iCloud sync asks of the app (`AppSyncHost`).
     let browsers = NSHashTable<BrowserViewController>.weakObjects()
-    /// iCloud sync (docs/decisions.md, "iCloud sync"): nil until it starts, and for good in a build
-    /// without the iCloud container or in an isolated test run.
+    /// Nil until it starts, and for good in a build without the iCloud container or in an isolated test
+    /// run (docs/decisions.md, "iCloud sync").
     private(set) var cloudSync: CloudKitSync?
     /// Messages' engine: nil until after the first frame (`startMessages`).
     var messages: MessagesService?
     /// A notification's tap waiting for the window and the account (`openFromNotification`).
     var notificationOpen: Task<Void, Never>?
-    /// A mention row's tap waiting for the account, a catch-up and the window (comment mentions).
     var commentMentionRoute: CommentMentionRoute?
-    /// For a `CommentMentionRoute` tap that has no scene id.
     let commentMentionScenes = CommentMentionSceneHistory()
-    /// Pending notification taps from receipt; binds cold-launch taps to the first browser's initial
-    /// side-pane ticket.
+    /// Binds cold-launch taps to the first browser's initial side-pane ticket.
     let notificationTargets = NotificationTargetBinder()
-    /// The account's moderation notices: nil until Messages starts.
+    /// Nil until Messages starts.
     var notices: NoticesCenter?
-    /// Keeps Notices following the account (`watchNoticesAccount`).
     var noticesWatch: NoticesAccountWatch?
-    /// The toast offer under way (`offerOpenToast`), so overlapping triggers run once.
     var noticeOffer: Task<Void, Never>?
     var noticeOfferID = 0
-    /// The windows Messages has met (`connectMessages`), once each.
     let messagesWindows = NSHashTable<BrowserViewController>.weakObjects()
     private lazy var syncHost = AppSyncHost(services: self)
-    /// Read Later and Add to Favorites from the Share extension: nil in a process without the App Group.
-    /// Made by the first import, off the main thread: finding the group's folder waits for a system
-    /// service.
+    /// Nil in a process without the App Group. Made by the first import, off the main thread: finding the
+    /// group's folder waits for a system service.
     private nonisolated static let shareSaves = ShareSaveImport.live
     private var watchingShareSaves = false
 
-    /// The database once it is open; every window waits for the same opening. Nil when it could not open.
+    /// Every window waits for the same opening. Nil when it could not open.
     func openedDatabase() async -> AppDatabase? {
         if let opening { return await opening.value }
         let databaseTask = database
@@ -109,25 +98,23 @@ final class AppServices {
         return await task.value
     }
 
-    /// Keeps a window's address bar settings in step with the others'.
     func register(_ data: LiveAddressBarData) {
         addressBars.add(data)
     }
 
-    /// Binds any pending cold-launch notification tap to the new window's initial side-pane ticket, before
-    /// any user input arrives.
+    /// Binds any pending cold-launch notification tap to the new window's initial side-pane ticket,
+    /// before any user input arrives.
     func register(_ browser: BrowserViewController) {
         browsers.add(browser)
         notificationTargets.registerBrowser(browser)
     }
 
-    /// A window saved `settings`: every other window's address bar uses them too.
     func settingsSaved(_ settings: BrowserSettings, by data: LiveAddressBarData) {
         for other in addressBars.allObjects where other !== data { other.apply(settings) }
     }
 
-    /// The widgets' favorites file and timelines follow the favorites from here on, at background priority
-    /// once launch has settled (`FixedChoices.systemSyncLaunchDelay`). Once per app.
+    /// Once per app, at background priority once launch has settled
+    /// (`FixedChoices.systemSyncLaunchDelay`).
     private func startSystemSync(_ database: AppDatabase) {
         guard systemSync == nil else { return }
         // In an isolated test run: its own folder, and a Spotlight and widgets that do nothing.
@@ -136,10 +123,9 @@ final class AppServices {
         followFavorites(of: profileFavorites ?? database, after: FixedChoices.systemSyncLaunchDelay)
     }
 
-    /// iCloud sync, once per app, `FixedChoices.cloudSyncLaunchDelay` after the database opens and at
-    /// background priority. It starts only when the app has its iCloud container, and syncs only while
-    /// iCloud is on for Plain (the system's switch, the only one). An isolated test run never syncs;
-    /// `-PlainSyncTracking` there turns on the change tracking alone, to measure its cost.
+    /// iCloud sync, once per app, `FixedChoices.cloudSyncLaunchDelay` after the database opens. It syncs
+    /// only while iCloud is on for Plain (the system's switch, the only one). An isolated test run never
+    /// syncs; `-PlainSyncTracking` there turns on the change tracking alone, to measure its cost.
     private func startCloudSync(_ database: AppDatabase) {
         guard cloudSync == nil else { return }
         if TestIsolation.isActive {
@@ -160,8 +146,8 @@ final class AppServices {
         }
     }
 
-    /// The Share extension's saves go to the store once the database is open, at each return to Plain, and
-    /// as soon as the extension says it wrote one.
+    /// Once the database is open, at each return to Plain, and as soon as the extension says it wrote
+    /// one.
     private func startShareSaves() {
         guard !watchingShareSaves else { return }
         watchingShareSaves = true
@@ -175,9 +161,8 @@ final class AppServices {
         importShareSaves(after: FixedChoices.shareSaveImportDelay)
     }
 
-    /// Imports what the Share extension saved into the default profile's database, always
-    /// (docs/decisions.md, "Share sheet: Read Later and Add to Favorites"): the extension cannot say which
-    /// profile. Off the main thread; a window that shows favorites reads them again.
+    /// Always into the default profile (docs/decisions.md, "Share sheet: Read Later and Add to
+    /// Favorites"): the extension cannot say which profile.
     func importShareSaves(after delay: Duration = .zero) {
         guard watchingShareSaves, let opening else { return }
         Task.detached(priority: .utility) { [weak self] in
@@ -213,56 +198,44 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private let services = AppServices.shared
     private var options: LaunchOptions { services.options }
-    /// The engine: pool, the window's tabs and the reader. Made when the scene connects.
     private var session: BrowserSession!
-    /// The window's address bar data: its profile's history and favorites, the app's settings.
     private let addressBarData = LiveAddressBarData()
-    /// Settings, History and the favorites editor. A saved setting goes straight to every window's address
-    /// bar, so the next search uses it.
+    /// A saved setting goes straight to every window's address bar, so the next search uses it.
     private lazy var sheets = FeatureSheets(addressBar: addressBarData)
 
-    /// The first-run intro's window, above the browser's, only while the intro is up.
     private(set) var introWindow: UIWindow?
     /// This scene showed the intro: its music is this scene's to cut.
     private var showedIntro = false
-    /// The browser was built (on launch, or when the intro finished).
     private(set) var browserShown = false
     /// The browser's first screen is up (`onLaunchReady`): from then on only a full screen over it takes
     /// its view out of the window.
     private var browserIsUp = false
     weak var browser: BrowserViewController?
-    /// A queued system command with the window's side-pane ticket from when it was received; nil on a cold
-    /// launch, filled in when the browser becomes interactive.
+    /// A queued system command with the window's side-pane ticket from when it was received; nil on a
+    /// cold launch, filled in when the browser becomes interactive.
     struct PendingCommand {
         let command: PlainCommand
         var ticket: IntentGate.Ticket?
     }
 
-    /// What the system asked for before the browser could do it: links, widget links, App Intents and
-    /// Handoff.
+    /// What the system asked for before the browser could do it.
     var pendingCommands: [PendingCommand] = []
     /// Another browser's data the system brought before the browser was up (`receiveBrowserData`).
     var pendingImportToken: UUID?
-    /// The address bar has the saved search engine.
     private var addressBarReady = false
-    /// "Open in New Window": its page (nil for the start page) and whether it is private. Nil when the
-    /// scene was not made for that.
+    /// "Open in New Window": its page (nil for the start page). Nil when the scene was not made for that.
     var newWindowRequest: (url: URL?, isPrivate: Bool)?
     /// When the scene last went to the background: a long absence opens a fresh search on return.
     private var leftAt: Date?
     private var currentMemory: LaunchMemory?
-    /// The launch splash, until it is gone (a cold launch's first scene only; docs/state-rules.md,
-    /// "Launch splash").
+    /// A cold launch's first scene only (docs/state-rules.md, "Launch splash").
     private var launchSplash: LaunchSplash?
-    /// An update intro's window, above the browser's, only while one is up (`SceneDelegate+UpdateIntro`).
     var updateIntroWindow: UIWindow?
     var updateIntroController: IntroViewController?
-    /// The scene currently marked covered by this scene's update intro window.
     var updateIntroCoveredScene: ObjectIdentifier?
     /// A splash that ended before the scene was active: the update intro hears of it once the scene is.
     var updateIntroEndingWaitsForActive: String?
     var showedUpdateIntro = false
-    /// The scene went to the background: on its return a cut-short update intro tries again.
     var updateIntroReturning = false
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
@@ -278,7 +251,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             SceneState.destroy(session)
             return
         }
-        // Isolated test runs only: a bare UIKit screen instead of the browser.
         if PerfReference.isRequested(ProcessInfo.processInfo.arguments) {
             let window = UIWindow(windowScene: windowScene)
             window.rootViewController = PerfReferenceController {
@@ -309,10 +281,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             UpdateIntroAttempt.shared.commandArrived()
             IntroMusic.commandArrived()
         }
-        // A window an isolated test run asks for is marked, so the user never sees it.
         SceneState.sessionDidConnect(session, isNewWindow: newWindowRequest != nil)
         _ = services.database
-        // Once is enough; it is cheap.
         HapticSetup.configure()
         let arguments = ProcessInfo.processInfo.arguments
         #if DEBUG
@@ -327,15 +297,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if !options.urlContexts.isEmpty { DefaultBrowserStatus.recordLinkFromAnotherApp(options.urlContexts.map(\.url)) }
         // A launch for another browser's data: the browser comes up (no intro) and imports it.
         pendingImportToken = options.userActivities.lazy.compactMap(Self.importToken(in:)).first
-        // App Intents run in this process; their commands come to the window that connected or became
-        // active last.
+        // App Intents run in this process; their commands come to the window that connected or became active
+        // last.
         takeCommandInbox(in: windowScene)
-        // After the intro was seen this is one defaults read. A link from another app (or a widget, a
-        // shortcut) and a new window open at once: the intro waits for the next launch.
+        // A link from another app (or a widget, a shortcut) and a new window open at once: the intro waits
+        // for the next launch.
         let showsIntro = pendingCommands.isEmpty && newWindowRequest == nil && pendingImportToken == nil
             && IntroGate.shouldShow(arguments: arguments)
-        // The launch splash's pictures and shaders start off the main thread now, while the browser
-        // is built. A link from another app and a new window get none.
+        // The splash's pictures and shaders start off the main thread now, while the browser is built.
         launchSplash = LaunchSplash(
             scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil,
             isNewWindow: newWindowRequest != nil, firstRun: showsIntro
@@ -343,7 +312,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         FrameFoldView.waits(for: launchSplash)
         launchSplash?.onEnd = { [weak self] ending in
             self?.launchSplash = nil
-            // The update intro comes in as the splash goes.
             self?.updateIntroSplashEnded(ending.rawValue)
         }
         if showsIntro {
@@ -355,7 +323,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         launchSplash?.show { [weak self] in (self?.introWindow ?? self?.window)?.rootViewController?.view }
     }
 
-    /// The intro in its own window. On finish the browser comes up underneath while it dissolves.
     func showIntro(in windowScene: UIWindowScene) {
         let intro = IntroViewController(aiAvailability: OnDeviceAI.availabilityCheck())
         intro.messagesEngine = messagesEngine
@@ -381,13 +348,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     private func showBrowser(in windowScene: UIWindowScene) {
-        // Once per scene: a link that takes over during the intro's dissolve, and the intro's own
-        // finish, both ask for it.
+        // A link that takes over during the intro's dissolve, and the intro's own finish, both ask for it.
         guard !browserShown else { return }
         browserShown = true
         // Commands from the keyboard reach the browser even while nothing in it is focused.
         let window = BrowserWindow(windowScene: windowScene)
-        // Settings > Appearance from the first frame.
         AppAppearance.prepare(window)
         let savedWindow = Self.savedWindowID(of: windowScene.session)
         // First, so the last tab's picture decodes off the main thread while the browser is built.
@@ -396,8 +361,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             database: { [database = services.database] in await database.value },
             stores: services.stores,
             tabStates: TabStateStore(directory: self.options.tabStateDirectory),
-            // A scene the system made new shows the window whose page the first frame shows; one from
-            // Open in New Window gets an empty window of its own.
+            // A scene the system made new shows the window whose page the first frame shows.
             windowID: savedWindow ?? launch.hint?.windowID, isNewWindow: newWindowRequest != nil,
             thumbnailDirectory: self.options.thumbnailDirectory
         )
@@ -407,8 +371,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         sheets.settingsSaved = { [services, addressBarData] settings in
             services.settingsSaved(settings, by: addressBarData)
         }
-        // `services` is read when a clear runs: the sync starts once the database is open. An
-        // appeal's unsent words go with the clear too.
+        // `services` is read when a clear runs: the sync starts once the database is open.
         sheets.didClearBrowsingData = { [services] in
             await services.systemSync?.browsingDataCleared()
             await MainActor.run { services.notices?.clearDrafts() }
@@ -421,17 +384,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 LaunchFirstFrame.launchEnded = true
                 Signposts.signposter.endInterval(Signposts.launch, launchInterval, "\(launch.opening.name)")
             }
-            // Links that launched the app open once the launch focus is done, so the search field never
-            // comes up over their page. Each meets Messages first (`meetMessages`).
-            // Cold-launch commands take their side-pane ticket now, so a pane the user chooses before
-            // a queued search drains drops only its pane step.
+            // Links that launched the app open once the launch focus is done, so the search field never comes up
+            // over their page. They take their side-pane ticket now, so a pane the user chooses meanwhile drops
+            // only their pane step.
             self?.browserIsUp = true
             self?.stampPendingCommandTickets()
             self?.openNewWindowRequest()
             self?.performPendingCommands()
             self?.performPendingImport()
-            // This runs before the first frame is committed (`viewIsAppearing`): Messages and the update
-            // intro's check wait for it to be on screen.
+            // This runs before the first frame is committed (`viewIsAppearing`): Messages and the update intro's
+            // check wait for it.
             LaunchFirstFrame.afterFirstFrame { [weak self] in
                 self?.meetMessages()
                 self?.updateIntroAfterFirstFrame()
@@ -439,15 +401,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
         // A launch for a link from outside: Messages left in the pane stays closed.
         browser.launchWillOpen(pendingCommands.map(\.command))
-        // The navigation controller gives the page buttons a place in the system's vertical bar
-        // (iPhone Duo). Its navigation bar stays hidden; the toolbar shows only where that bar is
-        // vertical.
-        // Under the launch splash the keyboard waits for the dive. Set before the window shows: the
-        // field takes focus as the view appears.
+        // The navigation controller gives the page buttons a place in the system's vertical bar (iPhone Duo).
+        // Under the launch splash the keyboard waits for the dive. Set before the window shows: the field
+        // takes focus as the view appears.
         if let launchSplash {
             browser.holdLaunchKeyboard()
             launchSplash.onOpening = { [weak browser] in browser?.releaseLaunchKeyboard() }
-            // A second keyboard hold when an update intro might come in as the splash ends.
             beginUpdateIntroAttempt(browser: browser, window: window)
         }
         let navigation = UINavigationController(rootViewController: browser)
@@ -462,15 +421,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         LaunchFirstFrame.endAtNextFrame()
         attachDatabase(to: browser)
         #if DEBUG
-        // `-PlainOpen <url>,<url>` opens pages after launch (`-PlainOpenPrivate` in private tabs),
-        // `-PlainSplit` puts the last one in a split's other pane, `-PlainTabLayout above|left|right`
-        // sets Tab Layout and `-PlainSidebar rail|expanded|hidden` the sidebar's state (neither
-        // saved): Duo states the simulator reaches only through Device Hub.
+        // Debug arguments: `-PlainOpen <url>,<url>` (`-PlainOpenPrivate` in private tabs), `-PlainSplit`,
+        // `-PlainTabLayout above|left|right` and `-PlainSidebar rail|expanded|hidden` (not saved): Duo states
+        // the simulator reaches only through Device Hub.
         let arguments = ProcessInfo.processInfo.arguments
         func value(after flag: String) -> String? {
             arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         }
-        // A window made by Open in New Window shows its own page, not the launch's.
         guard newWindowRequest == nil else { return }
         let pages = value(after: "-PlainOpen")?.split(separator: ",").compactMap { URL(string: String($0)) } ?? []
         if arguments.contains("-PlainPrivate") {
@@ -500,8 +457,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     #if DEBUG
     /// `-PlainWindowSize <width>x<height>` (Debug builds): holds the window at that size in points, where
-    /// the system lets windows resize. The iPad rows of the device matrix use it for a Split View half or
-    /// third and a small Stage Manager window. Ignored where windows are full screen.
+    /// the system lets windows resize (the device matrix's iPad rows).
     private static func debugWindowSize(_ scene: UIWindowScene, arguments: [String]) {
         guard let index = arguments.firstIndex(of: "-PlainWindowSize"), arguments.indices.contains(index + 1) else { return }
         let values = arguments[index + 1].split(separator: "x").compactMap { Double($0) }
@@ -514,8 +470,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     // MARK: Launch and return (docs/state-rules.md, "Launch and return")
 
-    /// What this window remembers for the next launch, in `TestIsolation.defaults`. One per window, so its
-    /// picture writes stay in order.
+    /// One per window, so its picture writes stay in order.
     private func launchMemory(for windowID: UUID?) -> LaunchMemory {
         if let memory = currentMemory, memory.windowID == windowID { return memory }
         let memory = LaunchMemory(directory: options.launchDirectory, windowID: windowID)
@@ -523,10 +478,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         return memory
     }
 
-    /// The first frame's screen: search with no last tab or with a link, widget or intent command to do;
-    /// else the last tab, or a fresh search over it after a long time away. Its picture starts decoding
-    /// now. A scene without a window id takes the page any window left last only when it is the app's one
-    /// scene, and then restores that window, so the picture and the restored tab agree.
+    /// The first frame's screen: search with no last tab or with a command to do; else the last tab, or a
+    /// fresh search over it after a long time away. A scene without a window id takes the page any window
+    /// left last only when it is the app's one scene, and then restores that window, so the picture and
+    /// the restored tab agree.
     private func launchPlan(for windowID: UUID?) -> LaunchPlan {
         let onlyScene = UIApplication.shared.connectedScenes.count <= 1
         let memory = launchMemory(for: windowID)
@@ -558,7 +513,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneWillEnterForeground(_ scene: UIScene) {
         // Pushes from iCloud can be late: a return to Plain looks for other devices' changes.
         services.cloudSync?.fetchSoon()
-        // What was kept from another app's share sheet while Plain was away.
         services.importShareSaves()
         // Locked while away: the locked screen takes the cover's place before the first frame.
         browser?.privateSceneWillEnterForeground()
@@ -569,7 +523,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     // MARK: Links, intents and Handoff
 
-    /// Web links another app opens in Plain (as the default browser), and widget links.
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         // iOS sends another app's web links only to the default browser.
         DefaultBrowserStatus.recordLinkFromAnotherApp(URLContexts.map(\.url))
@@ -582,8 +535,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         receive(Self.commands(urls: [], activities: [userActivity]), in: scene)
     }
 
-    /// The system's import (BrowserKit): the person picked Plain in an import sheet. The import screen
-    /// opens with the data and waits for Import. A cold launch keeps the token until the browser is up.
+    /// The system's import (BrowserKit): the person picked Plain in an import sheet. A cold launch keeps
+    /// the token until the browser is up.
     private static func importToken(in activity: NSUserActivity) -> UUID? {
         guard activity.activityType == BEBrowserDataImportManager.userActivityType else { return nil }
         return activity.userInfo?[BEBrowserDataImportManager.importTokenUserInfoKey] as? UUID
@@ -607,16 +560,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         return true
     }
 
-    /// Does `commands` in the browser. The intro gives way, unseen, and comes back on the next launch.
-    /// The window's side-pane ticket is captured as each command is received.
+    /// The intro gives way, unseen, and comes back on the next launch. The window's side-pane ticket is
+    /// captured as each command is received.
     func receive(_ commands: [PlainCommand], in scene: UIScene) {
         guard !commands.isEmpty else { return }
         // A link always wins: an update intro and the splash give way at once.
         UpdateIntroAttempt.shared.commandArrived()
         launchSplash?.end()
         let ticket = browser?.sidePaneTicket()
-        // Before the browser's first layout (a cold launch's late intent): a pane left on Messages
-        // stays closed for its link too.
+        // Before the browser's first layout (a cold launch's late intent): a pane left on Messages stays
+        // closed for its link.
         browser?.launchWillOpen(commands)
         for command in commands {
             pendingCommands.append(PendingCommand(command: command, ticket: ticket))
@@ -641,8 +594,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         introWindow = nil
     }
 
-    /// Gives commands received before a browser existed the window's side-pane ticket, at the moment the
-    /// browser becomes interactive.
+    /// Gives commands received before a browser existed the window's side-pane ticket, as it becomes
+    /// interactive.
     private func stampPendingCommandTickets() {
         guard let browser, !pendingCommands.isEmpty else { return }
         let ticket = browser.sidePaneTicket()
@@ -698,15 +651,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    /// Messages comes into being (once per process) and meets this window (once per window): after the
-    /// first frame, or sooner when a link opens and might need Site Comments.
+    /// Once per process and once per window: after the first frame, or sooner when a link opens and might
+    /// need Site Comments.
     private func meetMessages() {
         guard let browser else { return }
         services.startMessages()
         services.connectMessages(to: browser)
     }
 
-    /// A window made by "Open in New Window" opens its page, or stays on search when made empty.
     private func openNewWindowRequest() {
         guard let browser, let request = newWindowRequest else { return }
         newWindowRequest = nil
@@ -716,8 +668,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     private static func commands(urls: [URL], activities: [NSUserActivity]) -> [PlainCommand] {
-        // Passport's own-scheme links travel as an open command, so they wait for the browser like
-        // any link.
+        // Passport's own-scheme links travel as an open command, so they wait for the browser like any link.
         urls.compactMap { url in PassportLink.isPassportLink(url) ? .open(url, from: .otherApp) : PlainLink.command(from: url) }
             + activities.compactMap(SystemActivity.command(from:))
     }
@@ -730,7 +681,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Final once the saved tabs are in; written each time so the next launch finds it.
         guard let session else { return }
         SceneState.set(session.windowID.uuidString, forKey: Windows.windowIDKey, in: scene.session)
-        // The page on screen and its picture, for the next launch's first frame.
         browser?.rememberForLaunch(in: launchMemory(for: session.windowID))
     }
 
@@ -742,15 +692,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidEnterBackground(_ scene: UIScene) {
         // This window shows nothing now; another may stay in front (iPad, the Duo's two screens).
         browser?.privateSceneDidLeave()
-        // Also a scene that goes to the background without ever becoming active (a launch the system
-        // made there): its splash never plays.
+        // Also a scene that goes to the background without ever becoming active: its splash never plays.
         launchSplash?.sceneDidLeave()
         if let scene = scene as? UIWindowScene { LaunchSplash.prepareNextStart(in: scene) }
         updateIntroSceneLeft()
         updateIntroSceneEnteredBackground()
-        // While the intro is up the browser is not built: nothing to save.
         guard browserShown else { return }
-        // This device's open tabs and anything waiting go to iCloud now.
         services.cloudSync?.willEnterBackground()
         leftAt = Date()
         let data = addressBarData
@@ -760,8 +707,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         Task { await session.saveTabs() }
     }
 
-    /// The browser hears about the database once the address bar and the sheets have it; searches that
-    /// waited for the saved engine go then.
+    /// The browser hears about the database once the address bar and the sheets have it.
     private func attachDatabase(to browser: BrowserViewController) {
         let services = services
         let data = addressBarData
@@ -780,15 +726,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    /// Searches that waited for the saved engine go now, if the browser is up.
     private func addressBarIsReady() {
         addressBarReady = true
         guard let browser, !pendingCommands.isEmpty else { return }
         if !browser.isOutOfItsWindow { performPendingCommands() } else if browserIsUp { clearFullScreen() }
     }
 
-    /// The system let the scene go (a window closed, or memory): its window stays in the app's tabs, so
-    /// the scene comes back to it; the app delegate closes it if the session is discarded.
+    /// Its window stays in the app's tabs, so the scene comes back to it; the app delegate closes it if
+    /// the session is discarded.
     func sceneDidDisconnect(_ scene: UIScene) {
         services.commentMentionScenes.remove(scene)
         launchSplash?.sceneDidLeave()
@@ -805,19 +750,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 }
 
 /// Ends `launch.firstFrame` at the first display-link callback after the first window became visible.
-/// Once per process.
 @MainActor
 private enum LaunchFirstFrame {
     private static var pending = true
-    /// The `launch` interval ended.
     static var launchEnded = false
-    /// The interval ended: the first frame is on screen.
     private static var ended = false
-    /// Work that waits for the first frame (`afterFirstFrame`).
     private static var waiting: [@MainActor () -> Void] = []
 
-    /// Runs `work` on the main queue's next turn after the first frame (at once when it is already on
-    /// screen), so nothing in it counts in `launch.firstFrame` or delays that frame.
+    /// Runs `work` on the main queue's next turn after the first frame, so nothing in it counts in
+    /// `launch.firstFrame` or delays that frame.
     static func afterFirstFrame(_ work: @escaping @MainActor () -> Void) {
         guard ended else { return waiting.append(work) }
         work()
@@ -848,35 +789,34 @@ private enum LaunchFirstFrame {
 }
 
 /// Where the database lives, and the test-only launch arguments. The isolation arguments
-/// (`TestIsolation`) work in every configuration, so a Release perf run on a real phone uses throwaway
-/// state too. The seeds are Debug only.
+/// (`TestIsolation`) work in every configuration, so a Release perf run on a real phone uses
+/// throwaway state too. The seeds are Debug only.
 nonisolated struct LaunchOptions: Sendable {
     /// `-PlainInMemoryStore`: a fresh, empty database (UI tests).
     let inMemory: Bool
-    /// `-PlainSeedFavorites`: a few favorites. Debug only.
+    /// `-PlainSeedFavorites`.
     var seedFavorites = false
-    /// `-PlainSeedArchive`: a few archived tabs across Today, Yesterday, This Week and Earlier. Debug only.
+    /// `-PlainSeedArchive`: a few archived tabs across Today, Yesterday, This Week and Earlier.
     var seedArchive = false
-    /// `-PlainSeedFullArchive`: `FixedChoices.archivedTabLimit` archived tabs over its 30 days, to measure
-    /// the Archive screen at its largest. Debug only.
+    /// `-PlainSeedFullArchive`: `FixedChoices.archivedTabLimit` archived tabs, to measure the Archive
+    /// screen at its largest.
     var seedFullArchive = false
-    /// `-PlainSeedHistory`: a few visited pages. Debug only.
+    /// `-PlainSeedHistory`.
     var seedHistory = false
-    /// `-PlainFakeOtherDevices`: two other devices with open tabs, as iCloud sync would have fetched them.
-    /// Debug only.
+    /// `-PlainFakeOtherDevices`: two other devices with open tabs, as iCloud sync would have fetched
+    /// them.
     var seedOtherDevices = false
-    /// `-PlainSyncTracking` (isolated runs only): iCloud sync's change tracking without iCloud, so a perf
-    /// run measures what the triggers cost.
+    /// `-PlainSyncTracking` (isolated runs only): change tracking without iCloud, so a perf run measures
+    /// what the triggers cost.
     var syncTracking: Bool { TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainSyncTracking") }
-    /// `-PlainSeedSitePermissions <site> camera=true,location=false`: remembered answers for one site (an
-    /// origin such as `http://localhost:8080`). A local page can't reach WebKit's prompts, which need a
-    /// secure page. Debug only.
+    /// `-PlainSeedSitePermissions <site> camera=true,location=false`: remembered answers for one origin.
+    /// A local page can't reach WebKit's prompts, which need a secure page.
     var seedSitePermissions: (site: String, answers: [(String, Bool)])?
-    /// `-PlainTestStore`: a database and tab state on disk in a temporary folder that survives relaunches;
-    /// `-PlainResetStore` empties it first. The reset only ever touches that temporary folder.
+    /// `-PlainTestStore`: a database and tab state on disk in a temporary folder that survives
+    /// relaunches; `-PlainResetStore` empties it first.
     let resetStore: Bool
     /// `-PlainAwayOffset <seconds>`: the clock of the launch and return rules and the tabs runs this far
-    /// ahead, so UI tests reach "a long time away" and an archive pass without waiting. Debug only.
+    /// ahead. Debug only.
     var awayOffset: TimeInterval = 0
 
     init(arguments: [String]) {
@@ -904,29 +844,24 @@ nonisolated struct LaunchOptions: Sendable {
             ?? URL.applicationSupportDirectory.appending(path: "Plain", directoryHint: .isDirectory)
     }
 
-    /// The database's folder: Application Support/Plain, or a temporary one in an isolated run.
     let directory: URL
 
-    /// Where tabs' history, scroll and sessionStorage are saved for relaunch. A path only: nothing touches
-    /// the disk until the first save.
+    /// A path only: nothing touches the disk until the first save.
     var tabStateDirectory: URL { directory.appending(path: "TabState", directoryHint: .isDirectory) }
 
-    /// Where profiles other than Personal keep their history and favorites; in memory for an in-memory
-    /// run. A path only.
+    /// Where profiles other than Personal keep their data; in memory for an in-memory run.
     var profileData: ProfileDataLocation { ProfileDataLocation(directory: inMemory ? nil : directory) }
 
-    /// The time the launch and return rules use (`-PlainAwayOffset` moves it ahead).
     var now: Date { Date().addingTimeInterval(awayOffset) }
 
-    /// Where each window's launch picture lives: a folder of its own beside the thumbnails, whose pruning
-    /// only looks at the top level.
+    /// A folder of its own beside the thumbnails, whose pruning only looks at the top level.
     var launchDirectory: URL {
         let thumbnails = thumbnailDirectory ?? URL.cachesDirectory.appending(path: "Thumbnails", directoryHint: .isDirectory)
         return thumbnails.appending(path: "Launch", directoryHint: .isDirectory)
     }
 
-    /// Thumbnails next to a test database (nil: the pool's Caches/Thumbnails). Launch prunes thumbnails no
-    /// tab in the database names, so a test store must never share the user's.
+    /// Nil: the pool's Caches/Thumbnails. Launch prunes thumbnails no tab in the database names, so a
+    /// test store must never share the user's.
     var thumbnailDirectory: URL? { TestIsolation.folder("Thumbnails") }
 
     @concurrent func makeDatabase() async throws -> AppDatabase {
@@ -1023,23 +958,20 @@ nonisolated struct LaunchOptions: Sendable {
 }
 
 /// The safety net's app side: in an isolated test run every window carries an invisible accessibility
-/// element (`TestIsolation.markerIdentifier`, value the mode). The UI tests stop at once when it is
-/// missing, so a build that ignored the isolation arguments can't touch the user's data.
-/// Once the database is handed to the address bar and the sheets, the value gains
-/// `TestIsolation.storeReadyValue`, a readiness signal that holds in every layout.
+/// element (`TestIsolation.markerIdentifier`). The UI tests stop at once when it is missing, so a
+/// build that ignored the isolation arguments can't touch the user's data. Its value also says when
+/// the store is ready (`TestIsolation.storeReadyValue`).
 @MainActor
 enum TestIsolationMarker {
     private static let markers = NSHashTable<UIView>.weakObjects()
     private static var storeReady = false
-    /// Key events that reached a browser window (Debug): the value's `keys:N`, so a UI test can tell a key
-    /// the simulator never delivered from one Plain ignored.
+    /// `keys:N`: a UI test can tell a key the simulator never delivered from one Plain ignored.
     private static var keyEvents = 0
-    /// A tab switch is running or queued (Debug): the value's `swiping:1`, so a UI test sends its next key
-    /// after it.
+    /// `swiping:1` while a tab switch is running or queued: a UI test sends its next key after it.
     private static var switching = false
-    /// Next Tab / Previous Tab presses that waited behind a running switch (Debug): `queued:N`.
+    /// `queued:N`: Next Tab / Previous Tab presses that waited behind a running switch.
     private static var queuedPresses = 0
-    /// The moments UI tests wait on, counted (`TestIsolation.note`, Debug): `ev:name=N;...`.
+    /// `ev:name=N;...`: the moments UI tests wait on (`TestIsolation.note`).
     private static var events: [String: Int] = [:]
 
     static func install(in window: UIWindow) {
@@ -1052,11 +984,8 @@ enum TestIsolationMarker {
         marker.accessibilityValue = value
         window.addSubview(marker)
         markers.add(marker)
-        // `-PlainHapticLog`: the haptics the UI tests read (HapticsTests).
         HapticSetup.installLog(in: window)
-        // `-PlainBarLog`: how the phone bar placed Forward, for StateRulesTests.
         BarLog.install(in: window)
-        // `-PlainSoundtrack silent`: what the intro's music did, for IntroTests.
         SoundtrackLog.install(in: window)
         #if DEBUG
         BrowserWindow.keyEventReached = {
@@ -1078,7 +1007,6 @@ enum TestIsolationMarker {
         #endif
     }
 
-    /// The database is attached: every marker, now and later, says so.
     static func storeIsReady() {
         guard TestIsolation.isActive, !storeReady else { return }
         storeReady = true

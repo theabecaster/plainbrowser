@@ -4,24 +4,16 @@ import ObjectiveC
 import UIKit
 
 /// Isolated UI test runs in Debug builds: a UIKit animation state that UIKit frees before it reports
-/// its stop still reports it to XCUITest. Release builds have none of this.
+/// its stop still reports it to XCUITest.
 ///
-/// Why: XCUITest counts `-[UIViewAnimationState animationDidStart:]` against
-/// `animationDidStop:finished:` and acts only when the two match. UIKit sometimes frees a state
-/// without calling its stop, as when XCUITest's `typeText` detaches its hardware keyboard inside the
-/// iPad keyboard's move. The count then never matches again, so every later step waits 60 s for "App
-/// animations complete" (docs/decisions.md, "UI test idle stalls").
+/// XCUITest counts `-[UIViewAnimationState animationDidStart:]` against `animationDidStop:finished:`
+/// and acts only when the two match. UIKit sometimes frees a state without calling its stop, and then
+/// every later step waits 60 s (docs/decisions.md, "UI test idle stalls").
 ///
-/// How: hooks installed before `UIApplicationMain` give every state that starts a small `Ledger` that
-/// counts its open starts.
-/// - `liveOpen` counts starts whose state has neither stopped them nor been freed.
-/// - A freed state with open starts moves them from `liveOpen` to `phantom`: starts XCTest may still
-///   wait for that can never stop.
-/// - Synthetic stops are reported only when `liveOpen == 0` and `phantom > 0`: nothing real animates,
-///   so any count XCTest still holds is phantom. `flush()` calls
-///   `+[XCTAnimationsIdleNotifier animationDidStop]` while `isAnimationInProgress` is true, at most
-///   `phantom` times, checking `liveOpen == 0` before each call, then clears `phantom` (XCTest is idle,
-///   or never counted those starts). A start that arrives mid-flush keeps the unspent ones.
+/// Hooks installed before `UIApplicationMain` give every state that starts a `Ledger` of its open
+/// starts. A freed state's open starts move from `liveOpen` to `phantom`. Synthetic stops are
+/// reported only when `liveOpen == 0` and `phantom > 0`, at most `phantom` times: nothing real
+/// animates then, so any count XCTest still holds is phantom.
 ///
 /// Over-reporting (XCTest acting while a UIKit animation state is open) is never acceptable;
 /// under-reporting only costs a 60 s wait.
@@ -31,14 +23,12 @@ enum TestAnimationIdle {
     private static let startSelector = NSSelectorFromString("animationDidStart:")
     private static let stopSelector = NSSelectorFromString("animationDidStop:finished:")
     nonisolated(unsafe) private static var ledgerKey: UInt8 = 0
-    /// Starts, across all states, that have neither stopped nor been freed.
     private static var liveOpen = 0
-    /// Open starts of freed states: XCTest may still wait for them, and they can never stop.
     private static var phantom = 0
     private static var flushScheduled = false
     private static var installed = false
-    /// Whether the hooks went in before `UIApplicationMain`. Only then has the ledger seen every start; a
-    /// late install suppresses synthetic stops for the whole run.
+    /// Only then has the ledger seen every start; a late install suppresses synthetic stops for the whole
+    /// run.
     private static var installedBeforeLaunch = false
     private static var loggedNotifier = false
 
@@ -48,9 +38,8 @@ enum TestAnimationIdle {
         deinit {
             let open = open
             guard open > 0 else { return }
-            // Always on a later turn of the main queue: a state released inside a wrapped
-            // `animationDidStart:` would otherwise run before XCTest's wrapper, which counts after it
-            // calls through, has counted the start.
+            // On a later turn: a state released inside a wrapped `animationDidStart:` would otherwise run before
+            // XCTest's wrapper has counted the start.
             DispatchQueue.main.async { TestAnimationIdle.didFree(open: open) }
         }
     }
@@ -67,7 +56,6 @@ enum TestAnimationIdle {
         typealias Start = @convention(c) (AnyObject, Selector, CAAnimation?) -> Void
         let originalStart = unsafeBitCast(method_getImplementation(start), to: Start.self)
         let startBlock: @convention(block) (AnyObject, CAAnimation?) -> Void = { object, animation in
-            // UIKit calls both on the main thread.
             nonisolated(unsafe) let stateObject = object
             MainActor.assumeIsolated { didStart(stateObject) }
             originalStart(object, startSelector, animation)
@@ -106,8 +94,6 @@ enum TestAnimationIdle {
         }
     }
 
-    /// Moves a freed state's open starts from `liveOpen` to `phantom`, and schedules a flush if nothing
-    /// else is live.
     private static func didFree(open: Int) {
         liveOpen -= open
         guard installedBeforeLaunch else {
@@ -121,15 +107,14 @@ enum TestAnimationIdle {
         }
     }
 
-    /// Schedules `flush()` on a later turn of the main queue, never inside a stop callback: XCTest's
-    /// wrapper may not have decremented its counter yet.
+    /// On a later turn, never inside a stop callback: XCTest's wrapper may not have decremented its
+    /// counter yet.
     private static func scheduleFlush() {
         guard !flushScheduled, liveOpen == 0, phantom > 0 else { return }
         flushScheduled = true
         DispatchQueue.main.async { TestAnimationIdle.flush() }
     }
 
-    /// Reports the synthetic stops. Suppressed for the whole run if the hooks were late.
     private static func flush() {
         flushScheduled = false
         guard installedBeforeLaunch else {
@@ -169,8 +154,7 @@ enum TestAnimationIdle {
             told += 1
         }
         if liveOpen != 0 {
-            // A start arrived synchronously during a stop callback: keep the unspent phantom stops
-            // so they flush once `liveOpen` returns to 0.
+            // A start arrived during a stop callback: keep the unspent phantom stops for later.
             phantom += budget - told
         }
         if IdleProbe.isRunning {
@@ -182,8 +166,7 @@ enum TestAnimationIdle {
         }
     }
 
-    /// Logs `XCTAnimationsIdleNotifier`'s shape (superclasses, ivars, methods, properties) once per run
-    /// while `-PlainIdleProbe` is active.
+    /// Once per run, while `-PlainIdleProbe` is active.
     private static func logNotifierOnce() {
         guard !loggedNotifier, IdleProbe.isRunning, let cls = NSClassFromString(notifierName) else { return }
         loggedNotifier = true

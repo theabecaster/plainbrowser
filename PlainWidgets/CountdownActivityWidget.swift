@@ -5,16 +5,12 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
-// A countdown on the Lock Screen and in the Dynamic Island: the label and the sender from the
-// app's App Group record (never from a push), a ring and a time that count by themselves, "Now"
-// once Plain or the server says zero passed, and In / Late / Can't for a recipient while it runs.
+// The label and the sender come from the app's App Group record, never from a push. The ring and the
+// time count by themselves.
 //
-// Its look is Plain's paper by day and Deep Lagoon by night (`CountdownCardStyle`), with the chosen
-// icon's gradient (`CountdownCardTheme`) on the outline, the ring, the chosen answer and the
-// island. Graphics are muted while stale or dimmed; text never is, so it stays AA. Every
-// presentation lays out from what the system says it has (`isDynamicIslandLimitedInWidth`), never
-// the device: a narrow island (iPhone Duo's outer screen, landscape, two activities) drops the
-// hours field and shrinks the time before it would be cut.
+// Graphics are muted while stale or dimmed; text never is, so it stays AA. Every presentation lays
+// out from what the system says it has (`isDynamicIslandLimitedInWidth`), never the device: a narrow
+// island drops the hours field and shrinks the time before it would be cut.
 
 struct CountdownActivityWidget: Widget {
     var body: some WidgetConfiguration {
@@ -57,9 +53,8 @@ struct CountdownActivityWidget: Widget {
     }
 }
 
-/// The expanded island's one row under the camera: ring, who and what, the time, and the answers
-/// under them. When the system's height is tight the words give way (the message to one line, then
-/// the headline), never a button.
+/// The expanded island's one row under the camera. When the system's height is tight the words give
+/// way, never a button.
 struct CountdownExpandedView: View {
     let record: CountdownActivityRecord?
     let accountTag: String?
@@ -92,12 +87,11 @@ struct CountdownLook: Sendable {
 
 extension EnvironmentValues {
     @Entry var countdownLook = CountdownLook()
-    /// The answer is held (tapped, waiting): its emoji is a little larger.
+    /// Tapped, waiting.
     @Entry var countdownAnswerHeld = false
 }
 
-/// The card's colors, from `CountdownCardStyle` and the icon's `CountdownCardTheme`. The island is
-/// always black, so it takes the night forms in either appearance.
+/// The island is always black, so it takes the night forms in either appearance.
 enum CountdownColors {
     static func color(_ hex: UInt32, opacity: Double = 1) -> Color {
         Color(
@@ -114,13 +108,11 @@ enum CountdownColors {
         onIsland ? .island : (dark ? .night : .day)
     }
 
-    /// The icon's colors where this view sits.
     static func theme(_ look: CountdownLook, onIsland: Bool, dark: Bool) -> CountdownCardColors {
         CountdownCardTheme.colors(look.icon, on: ground(onIsland: onIsland, dark: dark))
     }
 
-    /// Stops as colors, the muted form when `muted`: for graphics only, never text, which keeps its AA
-    /// ratio in every state.
+    /// The muted form is for graphics only, never text, which keeps its AA ratio in every state.
     static func stops(_ hexes: [UInt32], muted: Bool, onIsland: Bool, dark: Bool, mix: Double = CountdownCardTheme.mutedMix) -> [Color] {
         let ground = ground(onIsland: onIsland, dark: dark)
         return hexes.map { color(muted ? CountdownCardTheme.muted($0, on: ground, mix: mix) : $0) }
@@ -130,8 +122,8 @@ enum CountdownColors {
         stops([hex], muted: muted, onIsland: onIsland, dark: dark)[0]
     }
 
-    /// The ring's stops, muted no further than 3:1 on the ground: the minimal island shows the ring
-    /// alone, so it still carries the time.
+    /// Muted no further than 3:1 on the ground: the minimal island shows the ring alone, so it still
+    /// carries the time.
     static func ringStops(_ hexes: [UInt32], muted: Bool, onIsland: Bool, dark: Bool) -> [Color] {
         let ground = ground(onIsland: onIsland, dark: dark)
         return hexes.map { color(muted ? CountdownCardTheme.mutedGraphic($0, on: ground) : $0) }
@@ -171,8 +163,7 @@ struct CountdownLockView: View {
             }
         }
         .padding(16)
-        // The address bar's focus rim on the shape the system gives the card
-        // (`ContainerRelativeShape`), drawn inside it.
+        // On the shape the system gives the card (`ContainerRelativeShape`), drawn inside it.
         .overlay {
             ContainerRelativeShape()
                 .strokeBorder(LinearGradient(colors: outline, startPoint: .leading, endPoint: .trailing), lineWidth: CountdownCardStyle.outlineLine)
@@ -185,13 +176,11 @@ struct CountdownLockView: View {
     }
 }
 
-/// Who and what: the sender's name ("You" on one's own) with the group's name when both fit; the
-/// message under it; on one's own, who is in, when somebody is. Under Show Previews When Unlocked
-/// every line is private. Without the words, only what is true of every card.
+/// Under Show Previews When Unlocked every line is private. Without the words, only what is true of
+/// every card.
 struct CountdownTitle: View {
     let record: CountdownActivityRecord?
     let onIsland: Bool
-    /// The card can still be answered now (not at "Now"): the first-time headline needs it.
     var answerable = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isLuminanceReduced) private var dimmed
@@ -217,8 +206,7 @@ struct CountdownTitle: View {
                 Text(message)
                     .font(.subheadline)
                     .foregroundStyle(ink.opacity(quiet ? 1 : (dimmed ? 0.65 : 0.75)))
-                    // One line at the accessibility sizes, to stay under the Lock Screen's 160 pt with
-                    // the answers, and while the first-time headline may take two.
+                    // One line at the accessibility sizes, to stay under the Lock Screen's 160 pt with the answers.
                     .lineLimit(typeSize.isAccessibilitySize || intro ? 1 : 2)
                     .truncationMode(.tail)
                     .privacySensitive(sensitive)
@@ -235,7 +223,7 @@ struct CountdownTitle: View {
         .dynamicTypeSize(...(onIsland ? DynamicTypeSize.xxLarge : DynamicTypeSize.accessibility2))
     }
 
-    /// The sender or "You"; without the words "Countdown", or "Your countdown", which is not private.
+    /// Without the words "Countdown", or "Your countdown", which is not private.
     private func headline(intro: Bool) -> String {
         guard let record else { return String(localized: "Countdown") }
         if intro, let sender = record.sender {
@@ -253,8 +241,8 @@ struct CountdownTitle: View {
         return name
     }
 
-    /// The first countdown this account can answer: the headline says who started it, in words, until
-    /// the account has had the moment (`CountdownIntroFile`) or answers.
+    /// The first countdown this account can answer: the headline says who started it, until the account
+    /// has had the moment (`CountdownIntroFile`) or answers.
     private var intro: Bool {
         guard answerable, let record, record.face != nil, !record.isMine, record.canAnswer, record.answer == nil,
               let sender = record.sender, !sender.isEmpty else { return false }
@@ -266,16 +254,14 @@ struct CountdownTitle: View {
         return words
     }
 
-    /// On one's own countdown, who is in; nothing while nobody is.
     private var going: String? {
         guard let record, record.face != nil, record.isMine, !record.goingNames.isEmpty else { return nil }
         return String(localized: "\(record.goingNames.joined(separator: ", ")) in", comment: "The names of the people coming")
     }
 }
 
-/// The time left, counted by the system with no update; "Now" from zero (when Plain or the server
-/// said so, or once the wall-clock end passed at a redraw). Converts server-time `e` using
-/// `record?.offset`; never reads `w`.
+/// The time left, counted by the system with no update; "Now" once Plain or the server said so, or
+/// the end passed at a redraw. Converts server-time `e` using `record?.offset`; never reads `w`.
 struct CountdownTime: View {
     enum Style { case lock, expanded, compact }
 
@@ -307,7 +293,6 @@ struct CountdownTime: View {
         }
     }
 
-    /// Lock Screen, expanded and the ordinary compact island: "18:42", "1:04:43" above an hour.
     private var wide: some View {
         let now = Date()
         let end = state.wallEnd(for: record)
@@ -316,16 +301,14 @@ struct CountdownTime: View {
             if state.z == 1 || end <= now {
                 Text(String(localized: "Now")).foregroundStyle(nowColor)
             } else if style == .lock {
-                // A hidden template of the widest time it can show now ("0:00:00" from an hour,
-                // "00:00" below), monospaced, so the timer text never takes more.
+                // A hidden template of the widest time it can show now, so the timer text never takes more.
                 Text(verbatim: end.timeIntervalSince(now) >= 3600 ? "0:00:00" : "00:00")
                     .hidden()
                     .overlay(alignment: .trailing) {
                         Text(timerInterval: now...end, countsDown: true).foregroundStyle(ink)
                     }
             } else if style == .expanded {
-                // The expanded island: always the longest form's width, so every card's time has the
-                // same size and none is cut; the words take what is left.
+                // Always the longest form's width, so every card's time has the same size and none is cut.
                 Text(verbatim: "0:00:00")
                     .hidden()
                     .overlay(alignment: .trailing) {
@@ -347,13 +330,12 @@ struct CountdownTime: View {
         .frame(maxWidth: maxWidth, alignment: .trailing)
     }
 
-    /// A narrow island: minutes and seconds only, "64:56" up to "240:00". The system's timer text
-    /// always carries seconds and cannot switch format by itself, so an hours form would need redraws.
+    /// Minutes and seconds only: the system's timer text always carries seconds and cannot switch format
+    /// by itself, so an hours form would need redraws.
     private var narrow: some View {
         let now = Date()
         let end = state.wallEnd(for: record)
-        // Drawn large and scaled down to the column, so it is whole at every length. The scale holds
-        // while the system ticks it; a redraw at another digit count may land on another size.
+        // Drawn large and scaled down to the column, so it is whole at every length.
         return Group {
             if state.z == 1 || end <= now {
                 Text(String(localized: "Now")).foregroundStyle(nowColor)
@@ -385,17 +367,16 @@ struct CountdownTime: View {
     }
 }
 
-/// The island's time in the icon's gradient, ticking. A gradient STYLE on a timer text makes iOS
-/// draw it as a still picture, so the gradient is laid under and masked BY the timer text, which
-/// keeps ticking. It is sized by a hidden template of the time shown now, so it spans exactly the
-/// digits. The only place a timer text masks anything
+/// The island's time in the icon's gradient, ticking. A gradient STYLE on a timer text makes iOS draw
+/// it as a still picture, so the gradient is laid under and masked BY the timer text. It is sized by
+/// a hidden template of the time shown now, so it spans exactly the digits
 /// (`CountdownCardThemeTests.noTimerTextTakesAGradient`).
 struct CountdownGradientTime: View {
     let end: Date
     let now: Date
     let showsHours: Bool
-    /// The narrow island centres on the ring's axis; the compact island keeps the time at its trailing
-    /// edge. A card drawn at 10:0x that ticks to 9:5x keeps its digits there.
+    /// The compact island keeps the time at its trailing edge: a card drawn at 10:0x that ticks to 9:5x
+    /// keeps its digits there.
     let centered: Bool
     let stops: [Color]
 
@@ -415,10 +396,8 @@ struct CountdownGradientTime: View {
     }
 }
 
-/// The ring: the share of the span gone, drawn by the system as time passes; full, in the icon's
-/// Now color, at Now. Inside it, the sender's photo (one's own on one's own countdown) or their
-/// initial on their wash. Without the words, the ring alone. Converts server-time `e` using
-/// `record?.offset`; never reads `w`.
+/// The share of the span gone, drawn by the system as time passes, around the sender's face. Without
+/// the words, the ring alone. Converts server-time `e` using `record?.offset`; never reads `w`.
 struct CountdownRing: View {
     enum Size { case lock, expanded, compact }
 
@@ -447,7 +426,6 @@ struct CountdownRing: View {
         let start = state.ringStart(for: record)
         let dark = scheme == .dark
         let theme = CountdownColors.theme(look, onIsland: onIsland, dark: dark)
-        // A stale or dimmed card's ring steps back; not under Increase Contrast.
         let muted = (dimmed || look.stale) && contrast != .increased
         // Increase Contrast: the ring in the chosen answer's stops, 4.5:1 or more on the ground.
         let stops = CountdownColors.ringStops(contrast == .increased ? theme.chosen : theme.ring, muted: muted, onIsland: onIsland, dark: dark)
@@ -458,7 +436,6 @@ struct CountdownRing: View {
                     .strokeBorder(CountdownColors.ringStops([theme.now], muted: muted, onIsland: onIsland, dark: dark)[0], lineWidth: line)
             } else {
                 Circle().strokeBorder(ink.opacity(0.12), lineWidth: line)
-                // The system draws the share as time passes; its shape cuts the gradient.
                 AngularGradient(colors: stops + [stops[0]], center: .center, startAngle: .degrees(-90), endAngle: .degrees(270))
                     .mask {
                         ProgressView(timerInterval: start...end, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
@@ -475,8 +452,8 @@ struct CountdownRing: View {
     }
 }
 
-/// The sender's photo from the card's own account's folder (`CountdownCardPhotos`), or their
-/// initial on their wash. Private under Show Previews When Unlocked.
+/// From the card's own account's folder (`CountdownCardPhotos`). Private under Show Previews When
+/// Unlocked.
 struct CountdownFace: View {
     let face: CountdownCardFace
     let accountTag: String?
@@ -522,14 +499,13 @@ struct CountdownButtons: View {
             ForEach(CountdownCardAnswer.all, id: \.wire) { answer in button(answer) }
         }
         .dynamicTypeSize(...(onIsland ? DynamicTypeSize.xxLarge : DynamicTypeSize.accessibility1))
-        // VoiceOver: one group, "Answer to Ana's countdown".
         .accessibilityElement(children: .contain)
         .accessibilityLabel(groupLabel)
     }
 
     private var groupLabel: String {
-        // A private card never says whose countdown it is, even to VoiceOver: its name is shown only
-        // through the redacting views.
+        // A private card never says whose countdown it is, even to VoiceOver: its name is shown only through
+        // the redacting views.
         let first = record.face?.sensitive == false ? (record.sender?.split(separator: " ").first.map(String.init) ?? "") : ""
         return first.isEmpty
             ? String(localized: "Answer to the countdown", comment: "es: Respuesta a la cuenta atrás")
@@ -538,12 +514,11 @@ struct CountdownButtons: View {
 
     private func button(_ answer: CountdownCardAnswer) -> some View {
         let look = CountdownCardPending.look(of: answer.wire, chosen: record.answer, pending: state?.p, failed: state?.f)
-        // A toggle: iOS draws its new state at once, before the intent reaches Plain, so the tapped
-        // answer shows as waiting from the tap. Plain's own redraw then calms the others.
+        // A toggle: iOS draws its new state at once, before the intent reaches Plain, so the tapped answer
+        // shows as waiting from the tap.
         return Toggle(isOn: look == .pending, intent: CountdownAnswerIntent(key: record.key, answer: answer.wire, accountTag: accountTag, duringWait: state?.p != nil)) {
             HStack(spacing: 5) {
-                // The reaction it makes on the message, never spoken. A refused answer shows the failed
-                // mark in its place for a moment.
+                // A refused answer shows the failed mark in its place for a moment.
                 Group {
                     if look == .failed {
                         Image(systemName: "exclamationmark.circle.fill")
@@ -565,8 +540,7 @@ struct CountdownButtons: View {
     }
 }
 
-/// The card's three answers: "👍 I'm in", "⏳ Late", "👎 Can't", with the emoji the answer's reaction
-/// on the message has. The wire values are the intent's.
+/// The emoji is the answer's reaction on the message. The wire values are the intent's.
 struct CountdownCardAnswer {
     let wire: String
     let emoji: String
@@ -586,8 +560,8 @@ struct CountdownAnswerToggleStyle: ToggleStyle {
     let onIsland: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        // Plain's own wait wins over the toggle's: a second tap while one waits (Plain ignores it)
-        // never changes which answer looks waiting.
+        // Plain's own wait wins over the toggle's: a second tap while one waits never changes which answer
+        // looks waiting.
         let shown: CountdownCardChipLook = switch look {
         case .pending, .calm: look
         default: configuration.isOn ? .pending : look
@@ -599,11 +573,8 @@ struct CountdownAnswerToggleStyle: ToggleStyle {
     }
 }
 
-/// An answer capsule. At touch-down it sinks and its fill deepens at once, before the slower change
-/// to the chosen fill. 36 pt tall, at least 44 pt to the finger.
+/// At touch-down it sinks and its fill deepens at once. 36 pt tall, at least 44 pt to the finger.
 struct CountdownCapsuleStyle: ButtonStyle {
-    /// Chosen, open, quiet (another is chosen: an outline, still one tap), waiting, calm (another
-    /// waits) or refused.
     let look: CountdownCardChipLook
     /// When a waiting answer was tapped: its bar fills from here.
     var since: Double?
@@ -619,7 +590,6 @@ struct CountdownCapsuleStyle: ButtonStyle {
         let dark = onIsland || scheme == .dark
         let ink = CountdownColors.ink(onIsland: onIsland, dark: dark)
         let theme = CountdownColors.theme(cardLook, onIsland: onIsland, dark: dark)
-        // A waiting answer keeps the press's deeper fill while Plain works.
         let pressed = configuration.isPressed || look == .pending
         let coral = CountdownColors.color(CountdownCardStyle.coral)
         let stops = CountdownColors.stops(theme.chosen, muted: dimmed, onIsland: onIsland, dark: dark)
@@ -629,10 +599,8 @@ struct CountdownCapsuleStyle: ButtonStyle {
                 colors: CountdownColors.stops(theme.chosen, muted: false, onIsland: onIsland, dark: dark),
                 startPoint: .leading, endPoint: .trailing
             ))
-            // Refused: a Coral wash under the Coral mark and edge.
             : look == .failed && !dimmed ? AnyShapeStyle(coral.opacity(0.22))
-            // Held: a wash of the chosen gradient under a full-strength edge, so it reads as "in
-            // progress", never as the solid chosen fill.
+            // Held reads as "in progress", never as the solid chosen fill.
             : look == .pending && !dimmed ? AnyShapeStyle(LinearGradient(
                 colors: stops.map { $0.opacity(CountdownCardStyle.heldWash) },
                 startPoint: .leading, endPoint: .trailing
@@ -642,13 +610,11 @@ struct CountdownCapsuleStyle: ButtonStyle {
             .font(.subheadline.weight(look == .pending ? .bold : .semibold))
             // The gradient's own text color: 4.5:1 or more on every stop.
             .foregroundStyle(chosen ? CountdownColors.color(theme.chosenText) : ink.opacity(quiet && look != .calm ? 0.78 : 1))
-            // Calm (another answer waits): the whole answer steps back, its emoji too.
             .opacity(look == .calm ? CountdownCardStyle.calmOpacity : 1)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, minHeight: 36)
-            // Pressed, the chosen fill deepens away from its words (darker under paper text, lighter
-            // under ink), so they only gain contrast.
+            // Pressed, the chosen fill deepens away from its words, so they only gain contrast.
             .background {
                 ZStack {
                     Capsule().fill(fill)
@@ -659,9 +625,8 @@ struct CountdownCapsuleStyle: ButtonStyle {
             .overlay(look == .pending && !dimmed
                 ? Capsule().strokeBorder(LinearGradient(colors: stops, startPoint: .leading, endPoint: .trailing), lineWidth: 1.5)
                 : nil)
-            // Waiting: a thin bar fills along the capsule's foot by itself. A date-relative progress
-            // view is the one thing besides timer text that moves on a Live Activity with no update.
-            // Only Plain's own wait has one: the toggle's instant "on" has no start to fill from.
+            // A date-relative progress view is the one thing besides timer text that moves on a Live Activity
+            // with no update. Only Plain's own wait has one: the toggle's instant "on" has no start to fill from.
             .overlay(alignment: .bottom) {
                 if look == .pending, since != nil {
                     ProgressView(timerInterval: CountdownCardPending.barInterval(since: since), countsDown: false) {
@@ -683,14 +648,12 @@ struct CountdownCapsuleStyle: ButtonStyle {
             .animation(.easeOut(duration: CountdownCardStyle.pressSeconds), value: pressed)
     }
 
-    /// Coral on a refused answer, else the ink's quiet edge.
     private func edge(ink: Color) -> Color {
         if look == .failed { return CountdownColors.color(CountdownCardStyle.coral) }
         return ink.opacity(dimmed ? 0.4 : (look == .calm ? 0.16 : 0.26))
     }
 }
 
-/// An answer's emoji: a little larger while the answer is held.
 struct CountdownAnswerEmoji: View {
     let emoji: String
     @Environment(\.countdownAnswerHeld) private var held

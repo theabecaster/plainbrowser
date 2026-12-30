@@ -5,12 +5,11 @@ import ShellUI
 import Storage
 import UIKit
 
-// Update intros in the app: this scene holds the attempt when its launch splash plays. The rules and
-// the state machine are FeatureUI's (`UpdateIntroRules`, `UpdateIntroAttempt`); this places the
-// window, holds the keyboard and gives focus back.
+// Update intros in the app. The rules and the state machine are FeatureUI's (`UpdateIntroRules`,
+// `UpdateIntroAttempt`); this places the window, holds the keyboard and gives focus back.
 extension SceneDelegate: UpdateIntroHost {
-    /// Before the first frame, from values in memory: when an update intro might show, the browser takes a
-    /// second keyboard hold, which stays until the attempt ends, whatever the launch opens to.
+    /// Before the first frame, from values in memory: the browser takes a second keyboard hold, which
+    /// stays until the attempt ends.
     func beginUpdateIntroAttempt(browser: BrowserViewController, window: BrowserWindow) {
         guard let current = UpdateIntros.current else { return }
         let override = UpdateIntroOverride.from(ProcessInfo.processInfo.arguments)
@@ -23,15 +22,14 @@ extension SceneDelegate: UpdateIntroHost {
             hasSplash: true
         )
         guard might else { return }
-        // An intro whose check answers "not needed" hands the launch to the next one.
         let followers = UpdateIntroRules.followers(
             of: current, declared: UpdateIntros.declared, override: override,
             isSeen: { UpdateIntroGate.isSeen($0, defaults: defaults) }, instanceMightShow: { $0.eligibility.mightShow() }
         )
         guard UpdateIntroAttempt.shared.begin(current, followers: followers, override: override, host: self) else { return }
         browser.holdLaunchKeyboard(.updateIntro)
-        // The check starts now, off the main thread, so its answer is in by the splash's end even on
-        // the slow first launch after an update.
+        // Now, off the main thread, so its answer is in by the splash's end even on the slow first launch
+        // after an update.
         wirePackagesProbe()
         UpdateIntroAttempt.shared.startCheck()
         // What a touch or a key during the splash started decides whether it still shows.
@@ -39,8 +37,7 @@ extension SceneDelegate: UpdateIntroHost {
     }
 
     /// The attempt hears of the splash's end once the scene is active and, when a touch reached the app
-    /// during the splash's fade, once every finger is up and what the touch started has had a moment to
-    /// show.
+    /// during the fade, once every finger is up and what the touch started has had a moment to show.
     func updateIntroSplashEnded(_ ending: String) {
         guard UpdateIntroAttempt.shared.phase == .pending else { return }
         guard ending != "left" else { return UpdateIntroAttempt.shared.splashEnded(ending) }
@@ -69,9 +66,8 @@ extension SceneDelegate: UpdateIntroHost {
         updateIntroSplashEnded(ending)
     }
 
-    /// Plain is back in front with no update intro shown in this process: one whose launch attempt was cut
-    /// short, or that had none, tries again now by a launch's rules. The next cold launch can be days
-    /// away.
+    /// Plain is back in front with no update intro shown in this process: one whose attempt was cut
+    /// short, or that had none, tries again. The next cold launch can be days away.
     private func resumeUpdateIntroAttempt() {
         guard browserShown, browser != nil, let current = UpdateIntros.current,
               window?.windowScene?.activationState == .foregroundActive else { return }
@@ -95,31 +91,26 @@ extension SceneDelegate: UpdateIntroHost {
         (window as? BrowserWindow)?.restartLaunchInputWatch()
     }
 
-    /// Packages' check reads the database the launch already opens: one row, off the main thread, never a
-    /// second opening.
+    /// Reads the database the launch already opens: one row, off the main thread.
     private func wirePackagesProbe() {
         let database = AppServices.shared.database
         PackagesUpdateEligibility.probe = .live(database: { await database.value })
     }
 
-    /// The scene went to the background: its next return may try a cut-short intro again.
     func updateIntroSceneEnteredBackground() {
         updateIntroReturning = true
         UpdateIntroAttempt.shared.sceneEnteredBackground()
     }
 
-    /// The scene left the foreground: a pending attempt waits for the next return to Plain.
     func updateIntroSceneLeft() {
         updateIntroEndingWaitsForActive = nil
         UpdateIntroAttempt.shared.sceneLeft(self)
     }
 
-    /// After the first frame: the check starts off the main thread, and the newest intro this device has
-    /// run is raised whatever happens next.
+    /// The newest intro this device has run is raised whatever happens next.
     func updateIntroAfterFirstFrame() {
         guard let current = UpdateIntros.current else { return }
         UpdateIntroGate.raiseNewest(to: current)
-        // Started with the attempt; this only covers an attempt begun without one.
         UpdateIntroAttempt.shared.startCheck()
     }
 
@@ -127,11 +118,9 @@ extension SceneDelegate: UpdateIntroHost {
 
     func updateIntroBlocker() -> String? {
         guard window?.windowScene?.activationState == .foregroundActive else { return "inactive" }
-        // Never on a launch where onboarding showed: it marks every declared intro, and this holds
-        // even if an attempt began in another scene first.
+        // Onboarding marks every declared intro; this holds even if an attempt began in another scene first.
         if IntroGate.wasSeenThisLaunch { return "onboarded" }
-        // A return to Plain: the launch's input watch is long over. Anything over the browser, or
-        // words being typed, waits for the next return.
+        // A return to Plain: anything over the browser, or words being typed, waits for the next return.
         if UpdateIntroAttempt.shared.isResuming {
             if let browserWindow = window as? BrowserWindow {
                 if browserWindow.hasBeenPressed { return "keys" }
@@ -142,8 +131,8 @@ extension SceneDelegate: UpdateIntroHost {
                   newWindowRequest == nil else { return "busy" }
             return nil
         }
-        // A key reached the app, or a finger is still down: the person is at work. A touch that
-        // lifted counts only for what it started (`busy`).
+        // A key reached the app, or a finger is still down: the person is at work. A touch that lifted counts
+        // only for what it started (`busy`).
         if let browserWindow = window as? BrowserWindow {
             if browserWindow.hasBeenPressed { return "keys" }
             if browserWindow.isTouching || browserWindow.fingersDown { return "touching" }
@@ -169,8 +158,8 @@ extension SceneDelegate: UpdateIntroHost {
 
     func presentUpdateIntro(_ intro: UpdateIntro, slides: [UpdateIntroSlide], generation: Int) {
         (window as? BrowserWindow)?.watchesLaunchInput = false
-        // The keyboard draws above every window: after a late check or on a return to Plain it is
-        // up, and goes down under the intro.
+        // The keyboard draws above every window: after a late check or on a return to Plain it is up, and
+        // goes down under the intro.
         if !UpdateIntroAttempt.shared.holdsKeyboard { browser?.holdKeyboardForLateUpdateIntro() }
         guard let windowScene = window?.windowScene else { return }
         let controller = IntroViewController(update: intro, slides: UpdateIntros.presentedSlides(slides))
@@ -190,7 +179,6 @@ extension SceneDelegate: UpdateIntroHost {
         }
         updateIntroCoveredScene = sceneID
         BrowserViewController.setSceneCover(.updateIntro, in: sceneID, covered: true)
-        // Its music is this scene's to cut if the scene goes.
         showedUpdateIntro = true
     }
 

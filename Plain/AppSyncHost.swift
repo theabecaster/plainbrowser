@@ -5,12 +5,10 @@ import Foundation
 import ShellUI
 import Storage
 
-/// What iCloud sync asks of the app (`SyncHost`), done on the main actor where the owners live:
-/// `TabStore` has the profile list, the browser deletes a profile, `AppStores` has the databases.
+/// What iCloud sync asks of the app (`SyncHost`), done on the main actor where the owners live.
 final class AppSyncHost: SyncHost, @unchecked Sendable {
     // Only touched on the main actor (every method hops there first).
     private weak var services: AppServices?
-    /// "iCloud is full" is said once per launch.
     private var toldFull = false
 
     @MainActor init(services: AppServices) {
@@ -27,8 +25,7 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
         return await saved { $0 == expected }
     }
 
-    /// Whether the tab list on disk names the profiles `check` expects: the engine's state, saved after
-    /// this, must never be ahead of the disk.
+    /// The engine's state, saved after this, must never be ahead of the tab list on disk.
     private func saved(_ check: ([ProfileID: String]) -> Bool) async -> Bool {
         guard let main = await database(for: Profile.defaultID) else { return false }
         await main.tabSession.flush()
@@ -56,7 +53,6 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
         return await profileData.database(for: id)
     }
 
-    /// The switcher's More shows for On Other Devices alone, so each window reads them again.
     func otherDevicesChanged() async {
         await MainActor.run {
             for browser in services?.browsers.allObjects ?? [] { browser.refreshOtherDevices() }
@@ -71,8 +67,8 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
         }
     }
 
-    /// Sync started or stopped: Clear History's wording follows it, and the other devices' tabs, held
-    /// back until the account was known, are read again.
+    /// Clear History's wording follows sync, and the other devices' tabs, held back until the account was
+    /// known, are read again.
     func syncRunning(_ running: Bool) async {
         await MainActor.run {
             CloudSyncStatus.isOn = running

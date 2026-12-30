@@ -8,8 +8,7 @@ import ShellUI
 import UIKit
 import WebEngine
 
-// Messages in the app (docs/architecture.md, "Messages engine"): the one `MessagesService` and
-// everything that hangs off it.
+// Messages in the app (docs/architecture.md, "Messages engine").
 extension AppServices {
     /// A background task's expiration handler, made outside the main actor: iOS does not say which
     /// thread calls it, and a handler written in main-actor code traps off the main thread.
@@ -17,24 +16,19 @@ extension AppServices {
         { work.cancel() }
     }
 
-    /// The app's `MessagesService`, made the first time it is asked for: after the first frame of the
-    /// first browser window, or by the intro's Messages step. Making it reads no disk, Keychain or
-    /// network, and the engine starts off the main thread.
+    /// The app's `MessagesService`, made the first time it is asked for, after the first frame. Making it
+    /// reads no disk, Keychain or network, and the engine starts off the main thread.
     ///
     /// Plain Dev and Debug builds talk to the dev server, the TestFlight and App Store app to production
-    /// (`FixedChoices.MessagesServer`, by bundle id). An isolated test run keeps its account in memory
-    /// and its files in the run's own folder.
+    /// (`FixedChoices.MessagesServer`, by bundle id).
     @discardableResult
     func startMessages() -> MessagesService {
         if let messages { return messages }
-        // A long countdown message gets its short Live Activity text from the on-device model.
         let service = MessagesService.wantsFixtures
             ? MessagesService.preview() : MessagesService.live(countdownLabelShortener: CountdownShortLabels.onDevice())
         messages = service
         MessagesEntry.service = service
-        // Plain Team wears the app icon in use, in a notification too.
         PlainTeamPicture.shared.start(with: service)
-        // One countdown effects runner for the whole process.
         var effectsRunner: CountdownEffectsRunner?
         var activityKit: SystemActivityKit?
         if !TestIsolation.isActive, !MessagesService.wantsFixtures {
@@ -77,9 +71,8 @@ extension AppServices {
         }
         // A sign-in in this process counts for the update intro at once.
         MessagesUpdateEligibility.probe = .live(service: { service })
-        // A mention row's tap: a new tab on the page with Site Comments at the comment, after a
-        // fresh catch-up and the check; else the chat, through the route's own chat path, so its
-        // checks hold until the chat opens.
+        // A mention row's tap: a new tab on the page with Site Comments at the comment, after a fresh
+        // catch-up and the check; else the chat.
         let route = CommentMentionRoute(.live(
             service: service,
             window: { [weak self] sceneID in self?.commentMentionBrowser(sceneID: sceneID) },
@@ -100,7 +93,6 @@ extension AppServices {
                 self.openRequestsFromNotification(service: service, target: target)
             },
             openCommentMention: { [weak self] tap, sceneID in
-                // A newer tap wins over one still waiting.
                 self?.notificationOpen?.cancel()
                 route.take(tap, sceneID: sceneID)
             },
@@ -115,7 +107,7 @@ extension AppServices {
             openSite: { [weak self] host in self?.openSiteFromNotification(host, service: service) },
             siteUpdated: { Task { await SiteClaims.shared(for: service).refresh() } },
             prepareOpen: { [weak self] in
-                // Registered synchronously at receipt, before any async resolution or cold-launch window.
+                // Registered synchronously at receipt, before any wait.
                 let target = self?.notificationTargets.begin(frontBrowser: self?.frontBrowser)
                 return { [weak self] conversation in
                     guard let self, let target else { return }
@@ -132,8 +124,6 @@ extension AppServices {
             effectsRunner: effectsRunner,
             activityKit: activityKit
         )
-        // A push while Plain is in front: the app's own card. A tap goes the way its
-        // notification's does.
         MessagesNotifications.current?.showInApp = { [weak self] notice in
             self?.frontBrowser?.showInAppNotice(notice, hooks: InAppNoticeHooks(
                 open: { MessagesNotifications.current?.open($0, sceneID: $1) },
@@ -141,19 +131,14 @@ extension AppServices {
                 isOnScreen: { service.isVisible($0) }
             ))
         }
-        // Moderation notices: read when Plain becomes active with a session, never at launch.
         let notices = NoticesCenter.live(messages: service)
         self.notices = notices
         PassportHost.shared.notices = notices
         watchNoticesAccount(service: service, notices: notices)
         PassportNotifications.onAuthorized = { MessagesPush.registerIfAuthorized() }
-        // iOS's notification answer, read now and on each return: the Turn On card after a sign-up
-        // and the conversation's line decide from it.
         PassportNotificationsAsk.shared.start()
-        // Signed in or up from the chip's Passport: the originating browser and its side-pane ticket
-        // are captured synchronously when the action starts. Delivery targets `frontBrowser`: with
-        // `.late` when the originating window is still in front, else without the pane step
-        // (`passport.otherWindow`).
+        // The originating browser and its side-pane ticket are captured when the action starts: with another
+        // window in front by the end, the pane step is dropped.
         let prepareMessagesAfterSign: () -> (@MainActor () -> Void) = { [weak self] in
             BrowserViewController.preparePassportSignDelivery(
                 frontBrowser: { [weak self] in self?.frontBrowser },
@@ -162,9 +147,7 @@ extension AppServices {
         }
         PassportHost.shared.prepareSignedIn = prepareMessagesAfterSign
         PassportHost.shared.prepareSignedUp = prepareMessagesAfterSign
-        // A conversation the Passport opens: the originating browser and ticket are captured
-        // synchronously at the person's action. Delivery targets `frontBrowser`, and drops only the
-        // pane step if another window is in front or the originating one closed.
+        // Captured at the person's action, as above.
         PassportHost.shared.prepareOpenConversation = { [weak self] presenter in
             let origin = self?.browser(for: presenter)
             let ticket = origin?.sidePaneTicket()
@@ -177,8 +160,6 @@ extension AppServices {
                 _ = browser.openMessages(conversationID: id, cause: .late(ticket, door: "passport"))
             }
         }
-        // Notices' support line and Rules: a tab in the window in front, the Passport closed. Ticket
-        // and delivery as for a conversation above.
         PassportHost.shared.prepareOpenURL = { [weak self] presenter in
             let origin = self?.browser(for: presenter)
             let ticket = origin?.sidePaneTicket()
@@ -202,8 +183,7 @@ extension AppServices {
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 service.setActive(false)
-                // What is being sent goes on for the short time iOS gives; the rest starts again when
-                // Plain is back.
+                // What is being sent goes on for the short time iOS gives; the rest starts again when Plain is back.
                 let sends = Task { await service.mediaSendsEnd() }
                 let time = BackgroundWork.begin("Plain.sendMedia", onExpire: Self.expiration(cancelling: sends))
                 Task {
@@ -225,8 +205,7 @@ extension AppServices {
         return service
     }
 
-    /// Connects a window to Messages, once the service exists: the Passport behind the chip, Site
-    /// Comments' hooks, and the shell's own connections (`startMessagesIfNeeded`).
+    /// Connects a window to Messages, once the service exists.
     func connectMessages(to browser: BrowserViewController) {
         guard let service = messages, !messagesWindows.contains(browser) else { return }
         messagesWindows.add(browser)
@@ -258,9 +237,8 @@ extension AppServices {
         browser.startMessagesIfNeeded()
     }
 
-    /// A Plain link into Messages (`plainbrowser://chat` or `plainbrowser://messages`, as from a
-    /// countdown card): takes the notification tap's path, so a cold launch waits for the window and the
-    /// account before it opens the chat (scrolled to `messageID`) or the list.
+    /// A Plain link into Messages (`plainbrowser://chat` or `plainbrowser://messages`): takes the
+    /// notification tap's path, so a cold launch waits for the window and the account.
     func openMessagesFromLink(
         conversationID: String?, messageID: String?, accountTag: String? = nil, browser: BrowserViewController, ticket: IntentGate.Ticket
     ) {
@@ -279,12 +257,11 @@ extension AppServices {
     }
 
     /// A notification's tap, or a Messages link from a Live Activity. On a cold launch it waits for the
-    /// window, the account and the conversation, then closes any sheet and shows the chat (scrolled to
-    /// `messageID`), or the list when `conversation` is nil. A wait that runs out opens Messages where it
-    /// can, never nothing.
-    /// The receiving browser and its side-pane ticket are captured when the notification is handled,
-    /// whatever the readiness; only a cold launch with no browser takes the first window that appears.
-    /// The conversation still loads in Messages' model when the pane step is dropped.
+    /// window, the account and the conversation, then closes any sheet and shows the chat, or the list
+    /// when `conversation` is nil. A wait that runs out opens Messages where it can, never nothing.
+    ///
+    /// The receiving browser and its side-pane ticket are captured when the notification is handled; only
+    /// a cold launch with no browser takes the first window that appears.
     private func openFromNotification(
         _ conversation: String?, messageID: String? = nil, service: MessagesService, target: NotificationTargetBinder.PendingTarget,
         sameAccount: (@MainActor () async -> Bool)? = nil
@@ -327,8 +304,8 @@ extension AppServices {
             // Not signed in: Messages' chip takes the person to the Passport.
             let knownID = accountHolds ? matchedConversationID() : nil
             let revealMessageID = knownID != nil ? messageID : nil
-            // Never capture a fresh ticket after the lookup: only the one from receipt, or from the first
-            // browser's registration before user input.
+            // Never a fresh ticket after the lookup: only the one from receipt, or from the first browser's
+            // registration.
             switch target.delivery(
                 for: browser, unboundDoor: "notification.unbound", otherWindowDoor: "notification.otherWindow"
             ) {
@@ -344,8 +321,8 @@ extension AppServices {
         }
     }
 
-    /// A friend request's tap: Messages, then Add Friends over it. On a cold launch it waits for the
-    /// window and the account; signed out, Messages' chip takes the person to the Passport.
+    /// A friend request's tap: Messages, then Add Friends over it, once the window and the account are
+    /// ready.
     private func openRequestsFromNotification(
         service: MessagesService, target: NotificationTargetBinder.PendingTarget
     ) {
@@ -387,8 +364,8 @@ extension AppServices {
     }
 
     #if DEBUG
-    /// `-PlainTestCommentMentionTap` (UI tests): a made-up mention row's tap, at launch (a cold start,
-    /// before any window) or, with `-PlainTestCommentMentionTapLater`, each time the test posts
+    /// `-PlainTestCommentMentionTap` (UI tests): a made-up mention row's tap at launch or, with
+    /// `-PlainTestCommentMentionTapLater`, each time the test posts
     /// `CommentMentionRoute.testTapNotification`.
     func startTestCommentMentionTapIfRequested() {
         guard let test = CommentMentionRoute.testTap else { return }
@@ -412,8 +389,7 @@ extension AppServices {
     }
     #endif
 
-    /// Every browser attached to a connected scene, in candidate form. A retained browser whose scene
-    /// disconnected is never a candidate.
+    /// A retained browser whose scene disconnected is never a candidate.
     private func commentMentionCandidates() -> (
         candidates: [CommentMentionRoute.WindowCandidate<BrowserViewController>],
         connectedSceneIDs: Set<String>
@@ -424,7 +400,6 @@ extension AppServices {
         var candidates: [CommentMentionRoute.WindowCandidate<BrowserViewController>] = []
         var seen: Set<ObjectIdentifier> = []
 
-        // Match each connected scene to its browser by its window's scene, then the scene delegate.
         for scene in scenes {
             guard let browser = all.first(where: { $0.viewIfLoaded?.window?.windowScene === scene })
                 ?? (scene.delegate as? SceneDelegate)?.browser
@@ -442,15 +417,13 @@ extension AppServices {
         return (candidates, connectedSceneIDs)
     }
 
-    /// All browsers attached to connected scenes: `CommentMentionRoute` records at `take` which windows
-    /// already existed.
+    /// `CommentMentionRoute` records at `take` which windows already existed.
     private func commentMentionBrowsers() -> [any CommentMentionWindow] {
         commentMentionCandidates().candidates.map { $0.window as any CommentMentionWindow }
     }
 
-    /// The window a comment-mention tap opens in: the tapped scene's browser, else the most recently
-    /// activated scene's, else the front-window order (key, foregroundActive, first). Nil when a
-    /// connected target scene's browser is not built yet, so the route waits for it.
+    /// The tapped scene's browser, else the most recently activated scene's, else the front-window order.
+    /// Nil when a connected target scene's browser is not built yet, so the route waits for it.
     private func commentMentionBrowser(sceneID: String?) -> BrowserViewController? {
         let (candidates, connectedSceneIDs) = commentMentionCandidates()
         return CommentMentionRoute.pickWindow(
@@ -464,7 +437,6 @@ extension AppServices {
     // MARK: Notices
 
     /// Reads Notices with any session of the account, banned too, and offers the one toast of this open.
-    /// Signed out, they go.
     private func checkNotices(service: MessagesService, activation: Bool = false) {
         guard let notices else { return }
         // A new open allows one toast again; an account change inside an open does not.
@@ -476,10 +448,9 @@ extension AppServices {
         offerOpenToast(force: true)
     }
 
-    /// The one toast-offer path for this open, shared by activation, account changes and a blocked
-    /// offer's retry: reads the list fresh, then asks the window to claim and show the toast. A page-free
-    /// retry (`isRetry`) claims only after a successful read; if the read fails, `retryOwed` stays set for
-    /// a later free moment in this open.
+    /// The one toast-offer path for this open: reads the list fresh, then asks the window to claim and
+    /// show the toast. A page-free retry (`isRetry`) claims only after a successful read; if the read
+    /// fails, `retryOwed` stays set for a later free moment in this open.
     private func offerOpenToast(in browser: BrowserViewController? = nil, force: Bool = false, isRetry: Bool = false) {
         guard let service = messages, let notices, Self.canOfferNotices(for: service) else { return }
         if !force, noticeOffer != nil { return }
@@ -496,8 +467,7 @@ extension AppServices {
         }
     }
 
-    /// Whether Notices may be read and offered now: never in the background (a refresh wake, an inline
-    /// reply), where the next open does it.
+    /// Never in the background (a refresh wake, an inline reply): the next open does it.
     private static func canOfferNotices(for service: MessagesService) -> Bool {
         if noticesFixtures { return true }
         switch service.account {
@@ -508,12 +478,10 @@ extension AppServices {
         }
     }
 
-    /// Notices follow the account's state (a sign-in, a ban met on a call, a sign-out): another account
-    /// never sees this one's entries.
+    /// Notices follow the account's state: another account never sees this one's entries.
     private func watchNoticesAccount(service: MessagesService, notices: NoticesCenter) {
         noticesWatch = NoticesAccountWatch(service: service) { [weak self] before, now in
-            // Only a change of whose account it is, or of banned, reads again. A banned state has no id,
-            // so only two different ids are another account.
+            // A banned state has no id, so only two different ids are another account.
             let ids = (before?.account?.id, now.account?.id)
             let other = ids.0 != nil && ids.1 != nil && ids.0 != ids.1
             let arrived = ids.0 == nil && ids.1 != nil
@@ -533,8 +501,8 @@ extension AppServices {
         #endif
     }
 
-    /// The account update's tap: Notices on the Passport, once the window and the account are ready.
-    /// Without Notices on this server, the Passport alone.
+    /// The account update's tap: Notices on the Passport, or the Passport alone without Notices on this
+    /// server.
     private func openNoticesFromNotification(service: MessagesService) {
         // From the tap on, no toast in this open, even one its later activation claims.
         notices?.notificationTapped(active: UIApplication.shared.applicationState == .active)
@@ -552,7 +520,6 @@ extension AppServices {
                 if Task.isCancelled { return }
             }
             guard self?.frontBrowser != nil, let notices = self?.notices else { return }
-            // This open shows Notices at once: no toast over them, and the list is read again behind.
             switch notices.openFromNotification() {
             case .notices: PassportHost.shared.present(route: .notices)
             case .passport: PassportHost.shared.present()
@@ -560,7 +527,6 @@ extension AppServices {
         }
     }
 
-    /// A site claim's tap: the site's comments, once the window and the account are ready.
     private func openSiteFromNotification(_ host: String, service: MessagesService) {
         notificationOpen?.cancel()
         commentMentionRoute?.cancel()
@@ -587,8 +553,8 @@ extension AppServices {
         }
     }
 
-    /// The window the user is in. Prefers an active scene: on multi-scene iPads a background scene's
-    /// window can still report `isKeyWindow`.
+    /// Prefers an active scene: on multi-scene iPads a background scene's window can still report
+    /// `isKeyWindow`.
     private var frontBrowser: BrowserViewController? {
         let all = browsers.allObjects
         let active = all.filter { $0.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive }
@@ -601,8 +567,7 @@ extension AppServices {
     }
 }
 
-/// Recently activated window scenes, newest first, for a `CommentMentionRoute` tap that carries no
-/// scene id or whose scene has closed.
+/// Recently activated window scenes, newest first.
 @MainActor
 final class CommentMentionSceneHistory {
     private struct Entry {
@@ -612,29 +577,25 @@ final class CommentMentionSceneHistory {
 
     private var entries: [Entry] = []
 
-    /// Records `scene` as the most recently activated and drops scenes already gone.
     func recordActive(_ scene: UIWindowScene) {
         let id = scene.session.persistentIdentifier
         entries.removeAll { $0.scene == nil || $0.scene === scene || $0.id == id }
         entries.insert(Entry(scene: scene, id: id), at: 0)
     }
 
-    /// Drops `scene`, along with scenes already gone.
     func remove(_ scene: UIScene) {
         let id = scene.session.persistentIdentifier
         entries.removeAll { $0.scene == nil || $0.scene === scene || $0.id == id }
     }
 
-    /// Persistent identifiers of the live scenes, newest first.
     func activeSceneIDs() -> [String] {
         entries.removeAll { $0.scene == nil }
         return entries.map(\.id)
     }
 }
 
-/// Background wakes that keep Messages reachable when Plain is not opened for weeks: they refresh
-/// prekeys (without them friends could no longer write) and finish an offline sign-out. No stream, no
-/// queue, no UI.
+/// Background wakes that refresh prekeys (without them friends can't write once Plain stays closed
+/// for weeks) and finish an offline sign-out. No stream, no queue, no UI.
 enum MessagesBackgroundRefresh {
     static var identifier: String { (Bundle.main.bundleIdentifier ?? "dev.abrahamgonzalez.plainbrowser") + ".messages-refresh" }
 
@@ -644,8 +605,7 @@ enum MessagesBackgroundRefresh {
             MainActor.assumeIsolated {
                 schedule()
                 let service = AppServices.shared.startMessages()
-                // What is over goes. A fresh start runs its launch pass already; this one is for a Plain
-                // that was running.
+                // A fresh start runs its launch pass already; this one is for a Plain that was running.
                 CountdownActivities.boundedPass(launch: false)
                 let work = Task { await service.backgroundRefresh() }
                 task.expirationHandler = AppServices.expiration(cancelling: work)
@@ -658,9 +618,9 @@ enum MessagesBackgroundRefresh {
     }
 
     /// The next wake: a day from now, or sooner when a countdown card's record is over before that (the
-    /// wake's pass deletes it, as the privacy policy says). iOS decides when it really runs. Each request
-    /// replaces the last, so every call reads the records, off the main thread.
-    /// `forCards`: asks only when a record is over before the daily wake.
+    /// wake's pass deletes it, as the privacy policy says). Each request replaces the last, so every call
+    /// reads the records, off the main thread. `forCards`: asks only when a record is over before the
+    /// daily wake.
     static func schedule(forCards: Bool = false) {
         let identifier = identifier
         Task.detached(priority: .utility) {
@@ -675,14 +635,12 @@ enum MessagesBackgroundRefresh {
 }
 
 extension SceneDelegate {
-    /// The Messages engine for the intros' Messages step, which signs in and up in place. Started when
-    /// the step first comes.
+    /// The Messages engine for the intros' Messages step, started when the step first comes.
     var messagesEngine: IntroMessagesEngine {
         { AppServices.shared.startMessages() }
     }
 }
 
-/// Calls back when Messages' account state changes, with the state before.
 @MainActor
 final class NoticesAccountWatch {
     private let service: MessagesService

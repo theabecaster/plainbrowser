@@ -2,9 +2,8 @@ import BrowserCore
 import PerfSignposts
 import UIKit
 
-/// The perf reference (`-PlainPerfReference`, isolated test runs only): a bare UIKit screen, one text
-/// field with the address field's input traits and two buttons, measured by the same signposts as
-/// Plain's launch and focus (`PerfTests.testReference*`). It is the floor UIKit and the system keyboard
+/// The perf reference (`-PlainPerfReference`, isolated test runs only): a bare UIKit screen measured
+/// by the same signposts as Plain's launch and focus. It is the floor UIKit and the system keyboard
 /// set on a device.
 enum PerfReference {
     static let argument = "-PlainPerfReference"
@@ -19,8 +18,7 @@ enum PerfReference {
         !arguments.contains(unfocusedArgument)
     }
 
-    /// Nothing, on another queue: the hop a keystroke's database read makes. A real dispatch, so the
-    /// optimizer can't elide it.
+    /// The hop a keystroke's database read makes. A real dispatch, so the optimizer can't elide it.
     nonisolated static func offMain() async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             DispatchQueue.global(qos: .userInitiated).async { done.resume() }
@@ -28,8 +26,7 @@ enum PerfReference {
     }
 }
 
-/// The field takes focus as the view appears, before the first frame, as Plain's search field does;
-/// `onFocused` ends the `launch` interval.
+/// The field takes focus as the view appears, before the first frame, as Plain's search field does.
 final class PerfReferenceController: UIViewController {
     private let field = UITextField()
     private let focus = UIButton(type: .system)
@@ -63,11 +60,9 @@ final class PerfReferenceController: UIViewController {
         focus.setTitle("Focus", for: .normal)
         focus.accessibilityIdentifier = "referenceFocus"
         focus.addAction(UIAction { [weak self] _ in self?.focusTapped() }, for: .primaryActionTriggered)
-        // A keystroke as the address bar handles one, minus its work: from `.editingChanged`, off
-        // the main thread and back, until the main thread takes the result.
+        // A keystroke as the address bar handles one, minus its work: off the main thread and back.
         field.addAction(UIAction { _ in
             let state = Signposts.signposter.beginInterval(Signposts.referenceKeystroke)
-            // On the main actor, as the address bar's task: the end waits for the main thread.
             Task.immediate { @MainActor in
                 await PerfReference.offMain()
                 Signposts.signposter.endInterval(Signposts.referenceKeystroke, state)

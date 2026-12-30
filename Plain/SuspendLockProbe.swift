@@ -4,13 +4,10 @@ import Messages
 import PlainShared
 import UIKit
 
-/// Debug-only device proof for 0xdead10cc (`-PlainSuspendLockProbe assert|raw|bench`,
-/// docs/decisions.md, "No file lock across a suspension"). In the background it holds the App Group's
-/// countdown locks for 8 s each, longer than iOS's grace for an app with no background time.
-/// `assert`: through `SharedFileLock` (the app stays awake until the last lock is let go: no kill).
-/// `raw`: with no assertion (iOS kills the app, 0xdead10cc in its crash logs). `bench`: lock and
-/// unlock timings to `tmp/suspend-bench.txt`, cold (after the linger) and warm, in front and in the
-/// background.
+/// Debug-only device proof for 0xdead10cc (docs/decisions.md, "No file lock across a suspension"): in
+/// the background it holds the App Group's countdown locks for 8 s each, longer than iOS's grace.
+/// `-PlainSuspendLockProbe assert`: through `SharedFileLock` (no kill). `raw`: with no assertion (iOS
+/// kills the app). `bench`: lock and unlock timings to `tmp/suspend-bench.txt`.
 @MainActor
 enum SuspendLockProbe {
     static let argument = "-PlainSuspendLockProbe"

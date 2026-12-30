@@ -4,9 +4,8 @@ import Foundation
 import Messages
 import PlainShared
 
-/// Thin `ActivityKitLike` wrapper over `CountdownActivityKitCore`, which tracks the handles, the
-/// lagging lists and the render metadata. ActivityKit's `events()` streams and watchers stay here in
-/// the app target.
+/// `CountdownActivityKitCore` holds the logic; ActivityKit's `events()` streams and watchers stay
+/// here in the app target.
 actor SystemActivityKit: ActivityKitLike {
     private let core: CountdownActivityKitCore
 

@@ -10,32 +10,30 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// "Plain" in every app's share sheet: sends a link into a Plain chat, or keeps it in Read Later or
-/// Favorites, signed in or not (docs/decisions.md, "Share sheet: a card sized to its content",
-/// "Share sheet: Send sends", "Share sheet: Read Later and Add to Favorites").
+/// Favorites, signed in or not (docs/decisions.md, "Share sheet: a card sized to its content").
 ///
-/// The card is the extension's own: iOS gives a share extension's sheet only its large detent
-/// (Apple, developer forums 694643), so the extension is presented over the full screen and draws
-/// the card, its dim, the swipe down and the tap outside itself.
+/// iOS gives a share extension's sheet only its large detent (Apple, developer forums 694643), so the
+/// extension is presented over the full screen and draws the card, its dim, the swipe down and the
+/// tap outside itself.
 ///
-/// Plain never opens. What could not be sent can go to the app's outbox; a kept link is a record in
-/// the App Group (`ShareSaveInbox`). The extension holds no database and no web view.
+/// Plain never opens: what could not be sent can go to the app's outbox, and a kept link is a record
+/// in the App Group (`ShareSaveInbox`).
 final class ShareViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, UISearchBarDelegate, UITextFieldDelegate {
     private enum Phase: Equatable { case loading, signedOut, ended(MessagesSessionFile.Ended), ready, done }
     /// Signed in and still setting Messages up: the signed-out line says to finish.
     private var isSettingUp = false
 
-    /// The App Group and the shared Keychain; nil when the extension is not signed with them, which
-    /// shows as signed out. A test sets it, with `input`, before the view loads.
+    /// Nil when the extension is not signed with the App Group and the shared Keychain, which shows as
+    /// signed out. A test sets it, with `input`, before the view loads.
     var source: (any ShareSource)? = MessagesSharedEnvironment.current().map {
         ShareSession(environment: $0, secrets: KeychainSecretStore.make(configuration: $0.keychain, process: .appExtension))
     }
-    /// Where Read Later and Add to Favorites go; needs no sign-in. Nil when the extension is not signed
-    /// with the App Group: the two are not offered.
+    /// Needs no sign-in. Nil when the extension is not signed with the App Group: the two are not
+    /// offered.
     var saves: (any ShareSaving)? = ShareSaveInbox.shared
     /// What was shared; nil reads the host app's items.
     var input: HandoffRecord.Content?
-    /// Ends the extension once the card has gone (`leave`): `true` after a send or a save, `false` on
-    /// Cancel.
+    /// Ends the extension once the card has gone: `true` after a send or a save, `false` on Cancel.
     lazy var close: (Bool) -> Void = { [weak self] done in
         if done {
             self?.extensionContext?.completeRequest(returningItems: nil)
@@ -52,13 +50,11 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private(set) var picks = SharePicks<ID16>()
     /// The picks, in pick order, as targets (a pick a search hides still counts).
     private var picked: [ShareTarget] { picks.picked(in: targets) }
-    /// Decoded avatars by file name, held up to `ShareChoices.avatarCacheBytes`: the extension's memory
-    /// is capped, and a face scrolled away is decoded again.
+    /// Bounded: the extension's memory is capped, and a face scrolled away is decoded again.
     private let avatars = NSCache<NSString, UIImage>()
     private var loadingAvatars: Set<String> = []
     private var openInterval: OSSignpostIntervalState?
 
-    /// The host app under the card, a step dimmer; a tap on it is Cancel.
     let dim = UIControl()
     let card = UIView()
     private let grabber = UIView()
@@ -67,11 +63,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     let sendButton = PlateButton(configuration: .filled())
     /// After a send that did not go: Try Again, or Send Later from Plain when another try cannot work.
     let retryButton = UIButton(configuration: .filled())
-    /// "Send Later from Plain", under Try Again, while something was not sent.
     let laterButton = UIButton(configuration: .plain())
-    /// Something was not sent and its record is kept. The sheet offers Try Again (when another try can
-    /// work) and Send Later from Plain; Cancel drops it. The picks and the note are fixed meanwhile:
-    /// they are what the kept records hold.
+    /// Something was not sent and its record is kept. The picks and the note are fixed meanwhile: they
+    /// are what the kept records hold.
     private(set) var notSent: (retry: Bool, later: Bool)?
     private let titleLabel = UILabel()
     private let preview = LinkPreviewView()
@@ -79,35 +73,26 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     let search = UISearchBar()
     /// The grid: section 0 holds the link and the search field, section 1 the conversations.
     private(set) lazy var grid = UICollectionView(frame: .zero, collectionViewLayout: makeLayout())
-    /// "No one matches …" under the search field, while a search finds nobody.
     let noMatch = UILabel()
-    /// The card's foot, above the keyboard: the two saves, or the note and Send once someone is picked,
-    /// or what to do about a send that did not go.
+    /// The card's foot, above the keyboard: the two saves, or the note and Send, or what to do about a
+    /// send that did not go.
     let composer = UIView()
     private let footStack = UIStackView()
-    /// The note's field, with Send inside it.
     let noteRow = UIView()
-    /// How many are picked, on Send's plate from two picks on: a search or a scroll can hide some of
-    /// the picked faces.
+    /// On Send's plate from two picks on: a search or a scroll can hide some of the picked faces.
     let pickCount = UILabel()
     let status = StatusView()
-    /// What the last Send could not do, above the link.
     let notice = NoticeView()
-    /// Under the note when it was cut to fit beside the link or the shared text.
     let noteLine = UILabel()
-    /// Read Later and Add to Favorites, in the foot whenever a web link was shared and nobody is picked.
     let savesRow = UIStackView()
     let readLaterButton = UIButton(configuration: .filled())
     let favoriteButton = UIButton(configuration: .filled())
-    /// Why there is no one to send to, in the people's place.
     let hint = NoticeView(quiet: true)
     private let searchHolder = UIView()
-    /// The card's body: as tall as what it holds, up to the room under the status bar.
     private var bodyHeight: NSLayoutConstraint!
     /// The foot's two layouts: open (its content over the keyboard) or gone.
     private var footOpen: [NSLayoutConstraint] = []
     private var footGone: NSLayoutConstraint!
-    /// The card has risen (or a test laid it out at rest).
     private var arrived = false
 
     override init(nibName: String?, bundle: Bundle?) {
@@ -202,7 +187,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         cancelButton.configuration?.titleLineBreakMode = .byTruncatingTail
         cancelButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         cancelButton.addAction(UIAction { [weak self] _ in self?.dismiss(by: "cancel") }, for: .primaryActionTriggered)
-        // The app's own name ("Plain", "Plain Dev"): which app's card this is.
         titleLabel.text = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Plain"
         titleLabel.font = .preferredFont(forTextStyle: .headline)
         titleLabel.adjustsFontForContentSizeCategory = true
@@ -213,7 +197,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             v.translatesAutoresizingMaskIntoConstraints = false
             header.addSubview(v)
         }
-        // Cancel lines up with the screen's margins.
         let guide = view.layoutMarginsGuide
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: card.topAnchor, constant: Spacing.xs),
@@ -246,10 +229,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         noMatch.numberOfLines = 0
         noMatch.isHidden = true
 
-        // The link and the search field scroll with the faces, so Cancel and Send stay reachable at
-        // large text with the keyboard up.
-        // The search bar draws its field 8 pt inside its own edges: a holder pulls it out, so the
-        // field lines up with the link and the faces.
+        // The link and the search field scroll with the faces, so Cancel and Send stay reachable at large
+        // text with the keyboard up. The search bar draws its field 8 pt inside its own edges: a holder pulls
+        // it out, in line with the faces.
         search.translatesAutoresizingMaskIntoConstraints = false
         searchHolder.addSubview(search)
         NSLayoutConstraint.activate([
@@ -288,9 +270,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
         status.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(status)
-        // As tall as its content (`fitBody`), until the card meets the room's top. Under the foot's
-        // buttons' compression resistance (750): when the room runs out the body gives way and
-        // scrolls, never Try Again or Send.
+        // Under the foot's buttons' compression resistance (750): when the room runs out the body gives way
+        // and scrolls, never Try Again or Send.
         bodyHeight = grid.heightAnchor.constraint(equalToConstant: ShareChoices.bodyAtOpen).withPriority(.defaultHigh - 50)
         NSLayoutConstraint.activate([
             grid.topAnchor.constraint(equalTo: header.bottomAnchor),
@@ -304,9 +285,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         ])
     }
 
-    /// Read Later and Add to Favorites: quiet capsules side by side, one under the other at the
-    /// accessibility sizes. Second to sending, they give the foot to the note and Send once someone is
-    /// picked.
+    /// Second to sending, the saves give the foot to the note and Send once someone is picked.
     private func buildSaves() {
         for (button, place) in [(readLaterButton, ShareSave.Place.readingList), (favoriteButton, .favorites)] {
             var chip = UIButton.Configuration.filled()
@@ -339,22 +318,21 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         savesRow.spacing = Spacing.s
         savesRow.distribution = .fillEqually
         savesRow.isHidden = true
-        // Their words stop growing at the largest standard size, so the people keep the card; a long
-        // press shows each large with its name (the Large Content Viewer).
+        // Their words stop growing at the largest standard size, so the people keep the card; a long press
+        // shows each large.
         savesRow.maximumContentSizeCategory = .extraExtraExtraLarge
         for (button, place) in [(readLaterButton, ShareSave.Place.readingList), (favoriteButton, .favorites)] {
             LargeContent.show(button, title: Self.saveTitle(place), image: button.configuration?.image)
         }
     }
 
-    /// Side by side; one under the other at the accessibility sizes, where "Add to Favorites" would
-    /// break inside a word.
+    /// One under the other at the accessibility sizes, where "Add to Favorites" would break inside a
+    /// word.
     private func layoutSaves() {
         savesRow.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
     }
 
-    /// The card's foot, pinned above the keyboard. Its contents share one place, so nothing above it
-    /// moves when they change.
+    /// Its contents share one place, so nothing above it moves when they change.
     private func buildComposer() {
         composer.translatesAutoresizingMaskIntoConstraints = false
         composer.accessibilityIdentifier = "share.composer"
@@ -365,8 +343,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         composer.addSubview(line)
         buildSaves()
 
-        // The placeholder is the field's only sign that it is a field: the secondary ink, not the
-        // fainter system placeholder.
+        // The placeholder is the field's only sign that it is a field: the secondary ink, not the fainter
+        // system placeholder.
         note.attributedPlaceholder = NSAttributedString(
             string: String(localized: "Add a message…"), attributes: [.foregroundColor: Palette.textSecondary]
         )
@@ -481,7 +459,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             composer.topAnchor.constraint(equalTo: footStack.topAnchor, constant: -Spacing.m),
             footStack.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s),
         ]
-        // No foot: the body runs to the keyboard (or the home indicator).
         footGone = composer.topAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         NSLayoutConstraint.activate(footOpen + [
             composer.topAnchor.constraint(equalTo: grid.bottomAnchor),
@@ -527,8 +504,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// Four faces to a phone's row (five on the widest), two at the accessibility sizes, more on a wide
-    /// card (`ShareGrid.Card`).
     private func makeLayout() -> UICollectionViewLayout {
         UICollectionViewCompositionalLayout { section, environment in
             if section == 0 {
@@ -538,8 +513,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             let accessible = environment.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
             let width = environment.container.effectiveContentSize.width - 2 * Spacing.l
             let columns = ShareGrid.columns(width: width, accessible: accessible, narrowest: ShareGrid.Card.minColumnWidth)
-            // The gap between faces is each item's own inset, half on either side, so the outer faces
-            // sit on the margins less half a gap.
+            // The gap between faces is each item's own inset, so the outer faces sit on the margins less half a
+            // gap.
             let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(columns)), heightDimension: .estimated(96)))
             item.contentInsets = .init(top: 0, leading: Spacing.xs, bottom: 0, trailing: Spacing.xs)
             let row = NSCollectionLayoutGroup.horizontal(
@@ -552,8 +527,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// The notice, the link, the hint, the search field and the no-match line: the grid's first item, so
-    /// it sizes itself at every text size and scrolls with the faces.
+    /// The grid's first item, so it sizes itself at every text size and scrolls with the faces.
     private let top = UIStackView()
 
     override func viewDidLayoutSubviews() {
@@ -563,21 +537,19 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             searchHolder.isHidden = !wantsSearch
             grid.collectionViewLayout.invalidateLayout()
         }
-        // The body's height comes from the grid's laid-out content, which a new height can change: a
-        // few passes settle it here, so the card has its height from its first frame.
+        // The grid's laid-out content gives the body's height, which can change it again: a few passes settle
+        // it here, so the card has its height from its first frame.
         guard fitting < ShareChoices.fitPasses, fitBody() else { return }
         fitting += 1
         view.layoutIfNeeded()
         fitting -= 1
     }
 
-    /// How many layout passes `viewDidLayoutSubviews` is inside of.
     private var fitting = 0
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        // Until its content is laid out the card waits below the screen (`arrive` brings it and the
-        // dim). A slow load does not hold it back: it rises with what it has.
+        // Until its content is laid out the card waits below the screen. A slow load does not hold it back.
         guard !arrived, moves else { return }
         card.transform = CGAffineTransform(translationX: 0, y: view.bounds.height)
         dim.alpha = 0
@@ -587,9 +559,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// The body as tall as what it holds. While the search field is in use the card takes all the room
-    /// it has, so the faces it finds are not squeezed above the keyboard. Returns whether the height
-    /// changed.
+    /// While the search field is in use the card takes all the room it has, so the faces are not squeezed
+    /// above the keyboard. Returns whether the height changed.
     @discardableResult
     private func fitBody() -> Bool {
         guard view.bounds.height > 0 else { return false }
@@ -600,8 +571,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             let width = status.bounds.width > 0 ? status.bounds.width : card.readableContentGuide.layoutFrame.width
             wanted = status.fittingHeight(width: width) + 2 * Spacing.xl
         } else {
-            // The grid is laid out after this view's own pass: lay it out now, or its content's height
-            // is nothing.
+            // The grid is laid out after this view's own pass: until then its content has no height.
             grid.layoutIfNeeded()
             wanted = grid.collectionViewLayout.collectionViewContentSize.height
         }
@@ -612,13 +582,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         return true
     }
 
-    /// The search field is in use: it has the keyboard or a query.
     private var expanded: Bool {
         search.searchTextField.isFirstResponder || !(search.text ?? "").isEmpty
     }
 
-    /// The search field shows once the faces pass `ShareChoices.rowsBeforeSearch`, and while it holds a
-    /// query.
     private var searchWanted: Bool {
         guard hasPicker else { return false }
         if !(search.text ?? "").isEmpty { return true }
@@ -628,8 +595,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         return targets.count > columns * ShareChoices.rowsBeforeSearch
     }
 
-    /// The card rises once its content is laid out, so it arrives at its own height; under Reduce Motion
-    /// it fades in where it rests.
+    /// Under Reduce Motion the card fades in where it rests.
     private func arrive() {
         guard !arrived, !closing else { return }
         arrived = true
@@ -655,7 +621,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// The card goes down (fades under Reduce Motion) with the dim, then the extension ends.
     private func leave(_ done: Bool) {
         closing = true
         view.isUserInteractionEnabled = false
@@ -674,9 +639,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         if Motion.prefersCrossfade {
             UIView.animate(withDuration: Motion.crossfadeDuration, animations: gone) { _ in self.close(done) }
         } else {
-            // A Core Animation spring (the curve of `Motion.surfaceLeave`), not the SwiftUI animation:
-            // that one's completion sometimes never comes, and without it the extension never ends. A
-            // UIKit spring's completion comes when it ends or is cut short.
+            // Not the SwiftUI animation: its completion sometimes never comes, and without it the extension never
+            // ends. A UIKit spring's comes when it ends or is cut short.
             UIView.animate(
                 springDuration: Motion.surfaceLeaveSpring.duration, bounce: Motion.surfaceLeaveSpring.bounce,
                 initialSpringVelocity: 0, delay: 0, options: [.beginFromCurrentState], animations: gone
@@ -684,8 +648,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// The card follows a finger down from its header, 1:1. Let go far enough down
-    /// (`ShareChoices.dragCommit`), or flicked, it goes, as Cancel; otherwise it springs back.
+    /// Let go far enough down (`ShareChoices.dragCommit`), or flicked, the card goes, as Cancel;
+    /// otherwise it springs back.
     @objc private func drag(_ pan: UIPanGestureRecognizer) {
         guard canDismiss else { return }
         let down = max(0, pan.translation(in: view).y)
@@ -709,22 +673,17 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// The outcome shows: Cancel has nothing left to cancel. It keeps its place, so the header does not
-    /// move.
+    /// Cancel has nothing left to cancel. It keeps its place, so the header does not move.
     private func endHeader() {
         cancelButton.isEnabled = false
         UIView.animate(withDuration: view.window == nil ? 0 : Motion.crossfadeDuration) { self.cancelButton.alpha = 0 }
     }
 
-    /// Nothing is under way: Cancel, the dim and the swipe can close the card.
     private var canDismiss: Bool { !sending && !closing && phase != .done }
-    /// Cancel or an outcome has begun to close the card: nothing starts again or brings it back (a late
-    /// load, a second Cancel).
+    /// Nothing starts again or brings the card back (a late load, a second Cancel).
     private var closing = false
-    /// `close` has been asked for: once only.
     private var ended = false
 
-    /// Cancel, a tap above the card, or a swipe down.
     private func dismiss(by how: String) {
         guard canDismiss else { return }
         Signposts.signposter.emitEvent(Signposts.messagesShareDismiss, "\(how)")
@@ -773,13 +732,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         // With no recents nothing takes focus: the empty state says why.
     }
 
-    /// A web link can be kept (Read Later, Add to Favorites), signed in or not.
     private var canSave: Bool { saves != nil && content.url.map(ShareSaveInbox.canHold) == true }
-    /// There is someone to send to: the faces, the search field and Send.
     private var hasPicker: Bool { phase == .ready && !targets.isEmpty && !content.isEmpty }
 
-    /// Why there is nobody to send to, with its symbol; nil with the picker, or when the line above the
-    /// link already says it.
+    /// Nil with the picker, or when the line above the link already says it.
     private var hintLine: (text: String, symbol: String)? {
         switch phase {
         case .signedOut: (isSettingUp ? Self.settingUpLine : Self.signedOutLine, Glyph.passport.rawValue)
@@ -796,12 +752,10 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         // At accessibility text sizes the header holds Cancel only.
         titleLabel.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         layoutSaves()
-        // The outcome is on screen: nothing redraws it.
         if phase == .done { return }
         let picker = hasPicker
         let picked = picked
-        // The faces when there is someone to send to, and the two saves for a link, whatever
-        // Messages' state.
+        // The two saves show for a link whatever Messages' state.
         grid.isHidden = phase == .loading || empty || !(picker || canSave)
         let topBefore = [hint.isHidden, searchHolder.isHidden]
         let line = picker || !canSave ? nil : hintLine
@@ -818,15 +772,12 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         note.isEnabled = !fixed
         for case let cell as TargetCell in grid.visibleCells { cell.setLocked(fixed) }
 
-        // The foot: one job per state, in one place.
         // Saving closes the sheet, so it is never offered while it would drop picks or a send.
         let composing = picker && !picked.isEmpty
         let saveable = canSave && !composing && notSent == nil
         for button in [readLaterButton, favoriteButton] { button.isEnabled = saveable && !sending }
-        // After a send that did not go the note stays, read-only: it is part of what waits. With no
-        // note there is no field: it would be a dead control.
+        // After a send that did not go the note stays, read-only: it is part of what waits.
         let noteShown = composing && !(notSent != nil && (note.text ?? "").isEmpty)
-        // After a send that did not go, Try Again or Send Later from Plain is the main button.
         sendButton.isHidden = notSent != nil
         var send = sendButton.configuration
         send?.showsActivityIndicator = sending && !saving
@@ -848,8 +799,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             self.savesRow.isHidden = !saveable
             self.noteRow.isHidden = !noteShown
             self.retryButton.isHidden = !(composing && self.notSent != nil)
-            // While Try Again sends, Send Later from Plain is hidden in its place: the card keeps its
-            // height.
+            // Hidden in its place: the card keeps its height.
             self.laterButton.isHidden = !(self.notSent?.retry == true && self.notSent?.later == true)
             self.laterButton.isEnabled = !self.sending
             self.laterButton.alpha = self.sending ? 0 : 1
@@ -864,7 +814,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             foot()
         }
         setFootShown(!(savesRow.isHidden && noteRow.isHidden && retryButton.isHidden && laterButton.isHidden))
-        // The states with no link: one line in the middle, and Cancel.
         guard grid.isHidden else { return status.show(nil) }
         switch phase {
         case .loading:
@@ -883,8 +832,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             // Every chat left the list: the failure is the whole story.
             status.show(.init(symbol: "exclamationmark.circle", text: notice.label.text ?? "", action: nil))
         case .ready:
-            // Nobody to list: Plain has not written its list since the person's friends came, or they
-            // have none yet. The line covers both, and never tells someone with friends they have none.
+            // Plain has not written its list yet, or they have no friends yet: the line covers both.
             status.show(.init(symbol: Glyph.messages.rawValue, text: Self.noOneYet, action: nil))
         case .done:
             break
@@ -897,8 +845,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     private func cancel() {
         closing = true
         guard notSent != nil, let source else { return leave(false) }
-        // The sheet closes only once the records are gone: the extension may be ended the moment it
-        // closes, and a record still there would go to Plain.
+        // The sheet closes only once the records are gone: the extension may be ended the moment it closes,
+        // and a record still there would go to Plain.
         view.isUserInteractionEnabled = false
         sendTask = Task { [weak self] in
             await Task.detached(priority: .userInitiated) { source.discardKept() }.value
@@ -922,8 +870,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             // The shared text (and any link in it) stays whole; the note gives way.
             message.text = MessagesNote.join(typed, content.text ?? "").text
         }
-        // Sealed and posted off the main thread. Send is off meanwhile, so a second tap sends
-        // nothing twice.
+        // Send is off meanwhile, so a second tap sends nothing twice.
         sending = true
         view.endEditing(true)
         notice.show(nil)
@@ -932,8 +879,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let targets = self.picked
         let outgoing = message
         sendTask = Task { [weak self] in
-            // Which end stopped the send (signed out, "Sign in again", banned) is read here too,
-            // off the main thread, so the sheet shows it once.
+            // Which end stopped the send is read here too, off the main thread, so the sheet shows it once.
             let (result, state) = await Task.detached(priority: .userInitiated) { () -> (ShareResult, ShareSession.State?) in
                 let result = await source.send(outgoing, to: targets)
                 return (result, result.isSignedOut ? source.state() : nil)
@@ -944,10 +890,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// The outcome of one Send. Every pick sent: the button says so and the sheet closes. The session
-    /// ended: the signed-out state. Otherwise the sheet names what failed and why. A pick whose record
-    /// is kept can be tried again or handed to Plain; one that could not be saved stays picked; a gone
-    /// chat leaves the list; the sent ones are never sent again.
+    /// The outcome of one Send. A pick whose record is kept can be tried again or handed to Plain; one
+    /// that could not be saved stays picked; a gone chat leaves the list; the sent ones are never sent
+    /// again.
     private func show(_ result: ShareResult, state: ShareSession.State? = nil) {
         if result.failed.isEmpty { return sent() }
         if result.isSignedOut {
@@ -969,16 +914,14 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         let gone = Set(result.failed.filter { $0.reason == .conversationGone }.map(\.target.id))
         let kept = result.failed.filter(\.reason.keepsRecord)
         picks = SharePicks(result.failed.filter { $0.reason == .notSaved || $0.reason.keepsRecord }.map(\.target.id))
-        // Another try can work when the cause may pass (no connection, a busy server, a full
-        // phone); a refused request or a key to check only Plain can settle. Send Later is offered
-        // only when every pick still waiting has its record: one that failed before its record was
-        // written would be left behind under "Saved".
+        // Another try can work when the cause may pass; a refused request or a key to check only Plain can
+        // settle. Send Later is offered only when every pick still waiting has its record: one without would
+        // be left behind under "Saved".
         let later = !picks.isEmpty && picks.ids.allSatisfy(result.kept.contains)
         notSent = kept.isEmpty ? nil : (
             retry: !later || result.failed.contains { [.offline, .needsPlain, .notSaved].contains($0.reason) }, later: later
         )
         if picks.isEmpty, !result.sent.isEmpty {
-            // Nothing left to try again.
             return finish(symbol: Glyph.notSent.rawValue, text: text, tinted: false)
         }
         targets.removeAll { gone.contains($0.id) }
@@ -991,12 +934,9 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         UIAccessibility.post(notification: .announcement, argument: text)
     }
 
-    /// Every pick has it: the button that sent turns its wait into a check, and the card goes back to
-    /// the app it came from. Nothing on the card moves.
     private func sent() {
         phase = .done
-        // Try Again's own place shows the check; Send Later from Plain under it steps back without
-        // giving up its room.
+        // Send Later from Plain steps back without giving up its room.
         let button: UIButton = retryButton.isHidden ? sendButton : retryButton
         if !retryButton.isHidden {
             laterButton.isEnabled = false
@@ -1007,7 +947,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         endHeader()
         grid.allowsSelection = false
         note.isEnabled = false
-        // Still the accent fill, no longer a button.
         button.isEnabled = true
         button.isUserInteractionEnabled = false
         button.accessibilityLabel = String(localized: "Sent")
@@ -1036,8 +975,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// "Send Later from Plain": what was not sent goes to Plain's outbox, which sends it the next time
-    /// Plain runs.
+    /// What was not sent goes to Plain's outbox, which sends it the next time Plain runs.
     func sendLater() {
         guard let source, notSent != nil, !sending else { return }
         Signposts.signposter.emitEvent(Signposts.messagesShareLater)
@@ -1047,7 +985,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             let handed = await Task.detached(priority: .userInitiated) { source.sendLater() }.value
             guard let self else { return }
             self.sending = false
-            // Nothing was handed to Plain: the sheet never says it was saved.
             guard handed > 0 else {
                 self.notSent = (retry: true, later: false)
                 return self.render()
@@ -1059,13 +996,11 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     /// The send or save in flight, for a test to wait on.
     private(set) var sendTask: Task<Void, Never>?
-    /// A send or a save is under way: nothing else starts, Cancel waits.
     private var sending = false
-    /// What is under way is a save: Send keeps its title.
     private var saving = false
 
-    /// Read Later or Add to Favorites: the record is written durably, Plain is told, and the sheet
-    /// closes. A record that could not be written leaves nothing, and both stay to try again.
+    /// The record is written durably, Plain is told, and the sheet closes. A record that could not be
+    /// written leaves nothing.
     func save(to place: ShareSave.Place) {
         guard let saves, let url = content.url, canSave, !sending, notSent == nil, picks.isEmpty else { return }
         Signposts.signposter.emitEvent(Signposts.shareSave, "\(place.rawValue)")
@@ -1088,7 +1023,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
             self.sending = false
             self.saving = false
             if let failure {
-                // Nothing of it is left: say so above the link, where the eye is, and keep both.
                 self.notice.show(failure)
                 Haptic.failed.playOutcome(in: self.view)
                 self.grid.scrollToItem(at: IndexPath(item: 0, section: 0), at: .top, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -1101,8 +1035,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// Kept: the button that did it says where the page went and takes the foot's whole width, so the
-    /// words fit on one line. The card keeps its size and closes after `savedHoldMs`.
+    /// The button that did it takes the foot's whole width, so the words fit on one line.
     private func saved(_ place: ShareSave.Place) {
         phase = .done
         notice.show(nil)
@@ -1117,8 +1050,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         button.isUserInteractionEnabled = false
         button.accessibilityTraits.insert(.selected)
         other.isEnabled = false
-        // Side by side, the other goes; one under the other, it fades in its place. The card keeps
-        // its height either way.
+        // Side by side, the other goes; one under the other, it fades in its place, so the card keeps its
+        // height.
         let stacked = savesRow.axis == .vertical
         let change = {
             if stacked { other.alpha = 0 } else { other.isHidden = true }
@@ -1138,8 +1071,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// Says what happened, once, and closes. It never promises a delivery time.
-    /// `hold`: how long it stays (ms), and under VoiceOver; nil: by the length of what it says.
+    /// Says what happened, once, and closes. It never promises a delivery time. `hold`: how long it stays
+    /// (ms), and under VoiceOver.
     private func finish(symbol: String, text: String, tinted: Bool = true, quiet: Bool = false, hold custom: (Int, Int)? = nil) {
         phase = .done
         view.endEditing(true)
@@ -1152,8 +1085,7 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         if view.window != nil {
             Motion.animate(Motion.content, crossfading: card) { self.fitBody(); self.view.layoutIfNeeded() }
         }
-        // The sheet closes on its own, so the outcome is felt as it shows. A choice the person just
-        // made (Send Later) needs no haptic.
+        // A choice the person just made (Send Later) needs no haptic.
         if !quiet { (tinted ? Haptic.success : Haptic.failed).playOutcome(in: view) }
         UIAccessibility.post(notification: .announcement, argument: text)
         Task { [weak self] in
@@ -1169,7 +1101,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     // MARK: Picker
 
-    /// Section 0 is the link and the search field; section 1 the conversations.
     static let targetsSection = 1
 
     func numberOfSections(in collectionView: UICollectionView) -> Int { 2 }
@@ -1200,8 +1131,8 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         name.flatMap { avatars.object(forKey: $0 as NSString) }
     }
 
-    /// Decoded off the main thread, one at a time and straight to the grid's size, so a fast scroll
-    /// never holds more than one photo's bytes at once. A file whose name is not its hash is not shown.
+    /// One at a time and straight to the grid's size, so a fast scroll never holds more than one photo's
+    /// bytes at once. A file whose name is not its hash is not shown.
     private func loadAvatar(_ name: String) {
         guard let source, !loadingAvatars.contains(name) else { return }
         loadingAvatars.insert(name)
@@ -1274,7 +1205,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
 
-    /// The card takes all its room and the link scrolls away, so the field leads.
     func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
         resize()
         guard let holder = search.superview else { return }
@@ -1285,7 +1215,6 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
-    /// Done searching with nothing typed: the card goes back to its content's height.
     func searchBarTextDidEndEditing(_ searchBar: UISearchBar) { resize() }
 
     /// The card takes its body's new height on `Motion.content` (in place under Reduce Motion).
@@ -1301,23 +1230,19 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
 
     static let noteCut = String(localized: "Your note was shortened to fit.")
     static let sendLaterTitle = String(localized: "Send Later from Plain")
-    /// The search field while the picks are fixed: there, and plainly not in use.
     static let fixedAlpha: CGFloat = 0.4
-    /// Signed out of Messages. It says what to do and where: an extension cannot sign in or open Plain.
+    /// It says where: an extension cannot sign in or open Plain.
     static let signedOutLine = String(localized: "Sign in to Messages in Plain to send.")
-    /// Signed in, Messages still setting up on this phone.
     static let settingUpLine = String(localized: "Finish setting up Messages in Plain.")
     /// The mark Plain leaves while the phone is signed in and setting up. Read off the main thread.
     nonisolated static func readSettingUp() -> Bool {
         guard let files = MessagesSharedEnvironment.current()?.files else { return false }
         return FileManager.default.fileExists(atPath: files.settingUp.path)
     }
-    /// The session ended on the server.
     static let signInAgain = String(localized: "Sign in again in Plain to send.")
     static let signInAgainSymbol = "person.crop.circle.badge.exclamationmark"
-    /// Send's plate once every pick has it.
     static let sentSymbol = "checkmark"
-    /// A save that could not be written. Space is named only when the system said it ran out.
+    /// Space is named only when the system said it ran out.
     nonisolated static func notSavedLine(_ error: any Error) -> String {
         let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
             || (error as NSError).domain == NSPOSIXErrorDomain && [Int(ENOSPC), Int(EDQUOT)].contains((error as NSError).code)
@@ -1326,18 +1251,15 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     static func saveTitle(_ place: ShareSave.Place) -> String {
         place == .readingList ? String(localized: "Read Later") : String(localized: "Add to Favorites")
     }
-    /// Where the page went, in the words of the app's own toasts.
     static func savedLine(_ place: ShareSave.Place) -> String {
         place == .readingList ? String(localized: "Added to Reading List") : String(localized: "Added to Favorites")
     }
-    /// Nobody to list: Plain writes the list the extension reads.
     static let noOneYet = String(localized: "Open Plain to load your friends.")
     /// The note was cut once: the line under it stays while the note shows.
     private var noteWasCut = false
 
-    /// What the note may hold beside what it goes with. A link that is not https and a shared text go in
-    /// the same text as the note and are kept whole; an https link goes as its card, and the note has a
-    /// message to itself.
+    /// A link that is not https and a shared text go in the same text as the note and are kept whole; an
+    /// https link goes as its card, and the note has a message to itself.
     var noteRoom: Int {
         if let url = content.url {
             return url.scheme?.lowercased() == "https" ? MessagesRules.maxTextScalars : MessagesNote.room(beside: url.absoluteString)
@@ -1363,18 +1285,15 @@ final class ShareViewController: UIViewController, UICollectionViewDataSource, U
     }
 }
 
-/// What the sheet needs from Messages: `ShareSession` in the extension, a fake in tests.
 protocol ShareSource: Sendable {
     func state() -> ShareSession.State
-    /// Seals and posts to each pick, off the main thread; a pick whose record an earlier try kept is sent
-    /// from that record.
+    /// Off the main thread; a pick whose record an earlier try kept is sent from that record.
     func send(_ content: HandoffRecord.Content, to targets: [ShareTarget]) async -> ShareResult
     /// Hands what was kept to Plain's outbox; returns how many records went.
     func sendLater() -> Int
     /// Drops what was kept: it is never sent.
     func discardKept()
     func avatar(named name: String) -> Data?
-    /// Starts building the shared link's card ahead of Send.
     func warm(_ content: HandoffRecord.Content) async
 }
 
@@ -1387,7 +1306,6 @@ extension ShareSession: ShareSource {
     func warm(_ content: HandoffRecord.Content) async { _ = await prepare(content) }
 }
 
-/// Where Read Later and Add to Favorites write: `ShareSaveInbox` in the extension, a fake in tests.
 protocol ShareSaving: Sendable {
     /// Writes the record durably and tells a running Plain; throws when nothing was written.
     func save(_ save: ShareSave) throws
@@ -1400,66 +1318,49 @@ extension ShareSaveInbox: ShareSaving {
     }
 }
 
-/// The values the Share extension fixes.
 enum ShareChoices {
-    /// How long the check stays on the button before the sheet closes: long enough to register.
     static let sentHoldMs = 900
-    /// The same under VoiceOver: "Sent" is heard whole.
+    /// Long enough to hear "Sent" whole.
     static let sentHoldVoiceOverMs = 2000
-    /// How long an outcome with a sentence to read stays before the sheet closes.
     static let doneHoldMs = 2200
-    /// A send that reached only some picks: two sentences to read.
     static let outcomeHoldMs = 4000
-    /// The same under VoiceOver.
     static let outcomeHoldVoiceOverMs = 9000
-    /// `doneHoldMs` under VoiceOver: the announcement is heard in full.
     static let doneHoldVoiceOverMs = 4500
-    /// "Added to Reading List": read at a glance, longer than "Sent", shorter than a sentence.
     static let savedHoldMs = 1500
     /// A shared text is cut here (the protocol's text limit is 4,000 scalars; a note may join it).
     static let maxTextScalars = 3000
-    /// Decoded faces kept at once: over a hundred at the grid's size (113 KB each), far inside the
-    /// extension's 60 MB budget.
+    /// Far inside the extension's 60 MB budget.
     static let avatarCacheBytes = 16 * 1024 * 1024
     /// Equal inset between Send's plate and the note field's top, bottom and trailing edges.
     static let plateInset: CGFloat = 5
-    /// One-line note field height: `Metrics.tapTarget`, written out because `ShareChoices` is not
-    /// main-actor isolated.
+    /// `Metrics.tapTarget`, written out because `ShareChoices` is not main-actor isolated.
     static let noteMinHeight: CGFloat = 44
     /// Send's plate inside the note's field, concentric with `noteMinHeight`.
     static let plate: CGFloat = noteMinHeight - 2 * plateInset
     /// Note field corner radius, concentric with Send (inner radius = outer radius − inset).
     static let noteRadius: CGFloat = plate / 2 + plateInset
-    /// The hairline Plain's paper sheets draw between rows (here, over the card's foot).
     static let hairline: CGFloat = 0.5
     /// The card's top corners: the radius of Plain's own bottom sheets (`Radius.large * 2`).
     static let cardRadius: CGFloat = 20
-    /// The least of the host app kept in sight above the card, under its status bar, so it reads as a
-    /// sheet.
+    /// The least of the host app kept in sight above the card, so it reads as a sheet.
     static let cardTopGap: CGFloat = 12
     /// The grabber at the card's top edge: the system sheet's size.
     static let grabber = CGSize(width: 36, height: 5)
-    /// The header's height under the grabber: Cancel's 44 pt touch area and a little air.
     static let headerHeight: CGFloat = 48
-    /// The link's symbol plate: the size of a site icon tile in a row.
     static let linkPlate: CGFloat = 36
-    /// The link is a header here, not the content.
     static let titleLines = 2
     /// The body's height before its content is laid out, and its least.
     static let bodyAtOpen: CGFloat = 160
     static let bodyMinimum: CGFloat = 96
     /// The search field shows once the faces pass this many rows: up to it, every face is in sight.
     static let rowsBeforeSearch = 3
-    /// A swipe down on the header closes the card past this share of its height, or faster than
-    /// `dragFlick` (pt/s).
+    /// Past this share of the card's height, or faster than `dragFlick` (pt/s), a swipe down closes it.
     static let dragCommit: CGFloat = 0.28
     static let dragFlick: CGFloat = 500
     /// The card rises with what it has if its content takes longer than this to read.
     static let arriveAtLatestMs = 350
-    /// Layout passes that may follow a new body height: the grid measures the faces a taller body shows,
-    /// which can change its content's height once more.
+    /// The grid measures the faces a taller body shows, which can change its content's height once more.
     static let fitPasses = 3
-    /// The pick count's badge on Send's plate.
     static let countSide: CGFloat = 18
     static let countFont: CGFloat = 11
     static let countRing: CGFloat = 1.5

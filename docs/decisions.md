@@ -124,6 +124,89 @@ A new decision goes under its area, in a few sentences. When it replaces an olde
   - [Frameless: only the page](#frameless-only-the-page)
   - [Frameless: the frame opens](#frameless-the-frame-opens)
   - [Post View runs behind the address bar](#post-view-runs-behind-the-address-bar)
+- [Tabs and the switcher](#tabs-and-the-switcher)
+  - [An empty tab is a tab](#an-empty-tab-is-a-tab)
+  - [New Tab stays; the strip's fade lifts when tabs fit; each split half closes; every list close is ⌘W's](#new-tab-stays-the-strips-fade-lifts-when-tabs-fit-each-split-half-closes-every-list-close-is-ws)
+  - [Always a tab: the fallback empty tab](#always-a-tab-the-fallback-empty-tab)
+  - [No New Tabs nobody opened](#no-new-tabs-nobody-opened)
+  - [New Tab with no tabs, and a start screen that never loses its buttons](#new-tab-with-no-tabs-and-a-start-screen-that-never-loses-its-buttons)
+  - [Switch to Tab closes the empty tab it started from](#switch-to-tab-closes-the-empty-tab-it-started-from)
+  - [One close for every surface; tab undo off in private](#one-close-for-every-surface-tab-undo-off-in-private)
+  - [Close Other Tabs](#close-other-tabs)
+  - [Archive after a week, for everyone](#archive-after-a-week-for-everyone)
+  - [The archive clears itself after 30 days](#the-archive-clears-itself-after-30-days)
+  - [An archived tab leaves the archive once](#an-archived-tab-leaves-the-archive-once)
+  - [Find an open tab](#find-an-open-tab)
+  - [Tab gallery: the app-switcher cascade on a plain scroll view](#tab-gallery-the-app-switcher-cascade-on-a-plain-scroll-view)
+  - [Tab cards follow the finger](#tab-cards-follow-the-finger)
+  - [A close button on every tab card](#a-close-button-on-every-tab-card)
+  - [The switcher has no New Tab card](#the-switcher-has-no-new-tab-card)
+  - [Switcher open and close keep one stacking order](#switcher-open-and-close-keep-one-stacking-order)
+  - [Motion that answers at once: the switcher's zoom, its flick, the rest of the springs](#motion-that-answers-at-once-the-switchers-zoom-its-flick-the-rest-of-the-springs)
+  - [Under a finger the switcher's page is set, not animated; its release is sampled each frame](#under-a-finger-the-switchers-page-is-set-not-animated-its-release-is-sampled-each-frame)
+  - [The switcher opens on the mode on screen](#the-switcher-opens-on-the-mode-on-screen)
+  - [The switcher's bar stands still](#the-switchers-bar-stands-still)
+  - [The switcher's backlog pass](#the-switchers-backlog-pass)
+  - [Empty-tab cards are drawn at rest](#empty-tab-cards-are-drawn-at-rest)
+  - [Never-shown tabs draw their site; the switcher says when tabs were archived](#never-shown-tabs-draw-their-site-the-switcher-says-when-tabs-were-archived)
+  - [A tab opens with its card's own face](#a-tab-opens-with-its-cards-own-face)
+  - [Site icons](#site-icons)
+  - [Site icons in their own shape](#site-icons-in-their-own-shape)
+- [Tab strip, sidebar and private mode's place](#tab-strip-sidebar-and-private-modes-place)
+  - [Tab Layout](#tab-layout)
+  - [The skinny bar and the full sidebar](#the-skinny-bar-and-the-full-sidebar)
+  - [Duo inner screen: the sidebar, in both orientations](#duo-inner-screen-the-sidebar-in-both-orientations)
+  - [The lifted tab](#the-lifted-tab)
+  - [Tab strip polish: one reload per action, "+N" at its edges, tabs as wide as their titles](#tab-strip-polish-one-reload-per-action-n-at-its-edges-tabs-as-wide-as-their-titles)
+  - [The strip and sidebar's last polish: ink, leaving, the cut edge, the landing](#the-strip-and-sidebars-last-polish-ink-leaving-the-cut-edge-the-landing)
+  - [No mode switch on the strip or in the sidebar](#no-mode-switch-on-the-strip-or-in-the-sidebar)
+  - [Sidebar rows: right-to-left, accessibility sizes, the split's gestures](#sidebar-rows-right-to-left-accessibility-sizes-the-splits-gestures)
+- [Splits, panes and the side pane](#splits-panes-and-the-side-pane)
+  - [M3 Duo layouts: panes, side tabs, folds](#m3-duo-layouts-panes-side-tabs-folds)
+  - [A split is one tab entry; closing a half ends it; the tab list stays once shown](#a-split-is-one-tab-entry-closing-a-half-ends-it-the-tab-list-stays-once-shown)
+  - [Splits are list entries; one card in the wide switcher; an empty pane never closes its partner](#splits-are-list-entries-one-card-in-the-wide-switcher-an-empty-pane-never-closes-its-partner)
+  - [A split takes one entry's space everywhere](#a-split-takes-one-entrys-space-everywhere)
+  - [Sidebar: drag a tab onto another to split, pinch apart to separate](#sidebar-drag-a-tab-onto-another-to-split-pinch-apart-to-separate)
+  - [Split polish: focus on reopen, early private splits, the switcher's split card drags](#split-polish-focus-on-reopen-early-private-splits-the-switchers-split-card-drags)
+  - [Split focus: the other pane dims, no border](#split-focus-the-other-pane-dims-no-border)
+  - [Duo inner screen: the side pane](#duo-inner-screen-the-side-pane)
+  - [The side pane's divider: resize, rests, take-over](#the-side-panes-divider-resize-rests-take-over)
+  - [The side pane's picker](#the-side-panes-picker)
+  - [The side pane offers Messages from the first frame](#the-side-pane-offers-messages-from-the-first-frame)
+  - [The side pane's header on the status line](#the-side-panes-header-on-the-status-line)
+  - [The tab switcher has the window to itself: the side pane is put away](#the-tab-switcher-has-the-window-to-itself-the-side-pane-is-put-away)
+- [Windows and profiles](#windows-and-profiles)
+  - [Open in New Window: one tab store, a scene per window](#open-in-new-window-one-tab-store-a-scene-per-window)
+  - [Profiles, no tab groups](#profiles-no-tab-groups)
+  - [The window's profile changes only by an explicit pick](#the-windows-profile-changes-only-by-an-explicit-pick)
+  - [Tabs, windows and the bar: audit fixes](#tabs-windows-and-the-bar-audit-fixes)
+  - [Offers wait for menus](#offers-wait-for-menus)
+- [The address field and search](#the-address-field-and-search)
+  - [Typing loads in the same tab](#typing-loads-in-the-same-tab)
+  - [The page's address in the field](#the-pages-address-in-the-field)
+  - [Search sheet: the pill grows into it](#search-sheet-the-pill-grows-into-it)
+  - [Search sheet: rows scroll, Messages beside the field on an empty tab](#search-sheet-rows-scroll-messages-beside-the-field-on-an-empty-tab)
+  - [The search field's options](#the-search-fields-options)
+  - [Inline completion in the address field](#inline-completion-in-the-address-field)
+  - [Frecency-ordered history index](#frecency-ordered-history-index)
+  - [Open Copied Link's Paste button is whole](#open-copied-links-paste-button-is-whole)
+  - [Safari's gestures and keys](#safaris-gestures-and-keys)
+- [Private browsing](#private-browsing)
+  - [Private mode you can't miss](#private-mode-you-cant-miss)
+  - [Private as a clear mode on wide screens, in Night and Horizon](#private-as-a-clear-mode-on-wide-screens-in-night-and-horizon)
+  - [A dismissal never changes the mode](#a-dismissal-never-changes-the-mode)
+  - [Private rules: Leave Private in More, closing stays private, one Close All question](#private-rules-leave-private-in-more-closing-stays-private-one-close-all-question)
+  - [Private tabs lock when you leave](#private-tabs-lock-when-you-leave)
+  - [Private tabs come back, locked](#private-tabs-come-back-locked)
+  - [Private pours in as ink](#private-pours-in-as-ink)
+  - [Private folds, profiles turn](#private-folds-profiles-turn)
+  - [Private in black paper](#private-in-black-paper)
+  - [Private in Pine, with its own mark](#private-in-pine-with-its-own-mark)
+  - [The private phone bar: one glyph colour, the word kept on pages that are not secure](#the-private-phone-bar-one-glyph-colour-the-word-kept-on-pages-that-are-not-secure)
+- [App icon and brand](#app-icon-and-brand)
+  - [App icon: the Coin mark](#app-icon-the-coin-mark)
+  - [App icons: the Home Screen shows the picker's art](#app-icons-the-home-screen-shows-the-pickers-art)
+  - [The countdown card wears the app icon's colors](#the-countdown-card-wears-the-app-icons-colors)
 
 ## Foundations: shell, storage, build and tests
 
@@ -929,59 +1012,392 @@ A paper frame folds away at the window's edges as the bars leave. One number, 0 
 
 A post scrolls, so its web view reaches the bottom edge with a page's insets. A player does not scroll, so it ends above the bar on black. Instagram's embed is always white, so the ground under it is white too (`EmbedHostPage.isAlwaysWhite`).
 
+## Tabs and the switcher
+
+### An empty tab is a tab
+
+Every tab is listed and counted, an empty one too. It is saved and restored like the others. Three things set it apart, because it holds nothing: its close leaves nothing to reopen, the archive never takes it, and a link or search arriving from outside may load into the one on screen.
+
+### New Tab stays; the strip's fade lifts when tabs fit; each split half closes; every list close is ⌘W's
+
+- A New Tab stays when its field is closed. An untouched New Tab costs one close, as in Safari. Treating that close as a cancel made New Tab three times in a row leave one tab.
+- The strip checks its faded edges again after an animated change ends. A check during the animation still sees the closing tab.
+
+### Always a tab: the fallback empty tab
+
+A window always shows a tab. Closing a list's last tab makes a fallback: an empty tab Plain made, of the same mode and profile (`TabStore.openFallback`). It is marked in memory only. Alone, it looks like "nothing open" (`ControlRules.standsForNoTab`). A reopened tab, New Tab and arriving content take it over instead of adding another.
+
+### No New Tabs nobody opened
+
+Empty tabs used to pile up from three sources, so each has a rule:
+
+- A fallback goes without a trace as soon as another tab of its list shows, whatever way that tab was reached.
+- A window merged into another leaves its fallbacks out.
+- Each archive pass also closes empty tabs not opened for the archive's interval (`closeIdleEmptyTabs`).
+
+### New Tab with no tabs, and a start screen that never loses its buttons
+
+New Tab stays available with no tabs; the first one makes the fallback the person's own. The tab row leaves with the last tab and comes back with the first. The start screen reads the keyboard's place from its layout guide, never from a record of show and hide notifications: one missed hide left the buttons invisible.
+
+### Switch to Tab closes the empty tab it started from
+
+Choosing an open tab from the address rows closes the untouched empty tab it was chosen from. An empty half of a split stays.
+
+### One close for every surface; tab undo off in private
+
+`closeTab(_:offer:)` is the only way to close one tab, from every surface. `offer` says only how the close offers itself back. Two functions drifted apart before. A private close keeps nothing, so tab undo is off in private (`ControlRules.offersTabUndo`).
+
+### Close Other Tabs
+
+It closes the rest of the tab's own list: its mode, its profile, its window. Pinned tabs and the tab's split partner stay. The item names its count, asks once when there is more than one to close, and is undone as one batch (`TabStore.tabsKept(byCloseOthersOn:)`).
+
+### Archive after a week, for everyone
+
+Tabs not opened for a week move to the archive (`FixedChoices.defaultArchiveAfter`). The migration `v21.archiveOneWeek` set everyone to that once, whatever they had chosen. It must never be copied, renamed or renumbered, or choices made since would be lost.
+
+### The archive clears itself after 30 days
+
+Archived tabs are deleted after 30 days; their pages stay in History. The archive holds at most 1,000 tabs, and a pass moves only what fits, so nothing is dropped without a word. The prune runs in the tab writer's chain, in order with every other change. The switcher says once how many tabs a pass archived.
+
+### An archived tab leaves the archive once
+
+`TabStore.restoreArchived` brings a tab back only the first time, because two windows can both list it. The window that holds the tab shows it. Any change to the archive reloads every open list of it (`archiveRevision`).
+
+### Find an open tab
+
+- **In the address bar,** up to two matching open tabs lead the rows. The matching rules are history's own, in memory (`OpenTabSearch`); `OpenTabParityTests` holds the two together. Words are folded off the main thread, never on a keystroke.
+- **In the switcher,** Search Tabs is a sheet from More and ⌘F. A pull-down would fight the cards' own drags.
+- A regular field finds tabs of its profile in every window. A private field finds only this window's private tabs. Return always loads what was typed.
+
+### Tab gallery: the app-switcher cascade on a plain scroll view
+
+The switcher is a row of page-shaped cards, like the system's app switcher. A swipe up closes a card. Wide windows show a grid that pages sideways, with its middle gap on the fold. It is a `UIScrollView` that places a few pooled cards itself, because every card's place depends on the offset and a collection layout would be invalidated on each frame.
+
+A window with the switcher open keeps the page under it, blurred. One gallery is built at idle and kept hidden, so the tap has nothing to build.
+
+### Tab cards follow the finger
+
+`LiftGestureRecognizer` measures from the first touch and chooses the axis after 6 pt. A `UIPanGestureRecognizer` starts late and counts from there, so the card trails the finger. Release runs on a `SpringDriver`, so a card can be caught in flight.
+
+### A close button on every tab card
+
+Each card has a × besides the swipe. It is drawn without a glass view, since one per card would cost every scroll frame.
+
+### The switcher has no New Tab card
+
+New Tab is the "+" in the bar under the cards.
+
+### Switcher open and close keep one stacking order
+
+Cards later than the page's are held above the moving page during the zoom, so nothing changes order when it lands.
+
+### Motion that answers at once: the switcher's zoom, its flick, the rest of the springs
+
+- A zoom from a tap is a Core Animation spring (`Motion.galleryZoomSpring`), so the first frame after the tap already moves. A SwiftUI `Animation` given to `UIView.animate` is stepped on the main thread, a frame or two late.
+- The page's bar and the switcher's bar fade one after the other, never both at once.
+- The cascade decelerates at UIKit's `.fast`. UIKit knows only its two rates; a value in between acts like `.normal`.
+
+### Under a finger the switcher's page is set, not animated; its release is sampled each frame
+
+Under a finger the page takes one pose per touch (`SwitcherSwipe.pose`) with no animation. The release is `SwitcherSettle`: springs on one clock, starting at the finger's speed, set once per frame. The page's bar follows the same progress. UIKit steps a SwiftUI spring at 60 Hz, which showed on a 120 Hz phone.
+
+### The switcher opens on the mode on screen
+
+Private opens on the private list and regular on the regular one, even when that list is empty. Looking at the tabs never changes the mode.
+
+### The switcher's bar stands still
+
+More, the Private | Tabs switch, and "+" with Done each have one place in every state. A control that is left out takes its glass with it. When room is short the counts go first, then the words get smaller. The bar is drawn from the page's first moved frame on, or its glass delays the opening (`setControlsHeld`).
+
+### The switcher's backlog pass
+
+- A zoom turned around mid-way hands the bars over at the turn (`TabGalleryTransition.onReverse`).
+- A grid with more than one page has dots, not a peek of the next page, which would move the middle gap off the fold.
+- Four tabs or fewer on a very wide window show as two columns.
+- A camera below the safe area's top lowers the cascade.
+
+### Empty-tab cards are drawn at rest
+
+Every empty tab of a mode and profile shares one picture, keyed by all it shows (`startPictureKey`): appearance, text size, contrast, shortcuts and more. A new look is a new key, so there is nothing to invalidate. It is drawn at idle from a resting copy of the start screen, never from one with the keyboard up.
+
+### Never-shown tabs draw their site; the switcher says when tabs were archived
+
+A tab with no picture shows its site's icon, title and host on paper. A snapshot of one flat color counts as no picture (`ThumbnailService.isFlat`), because WebKit may be asked before it has drawn.
+
+### A tab opens with its card's own face
+
+`SiteFaceView` draws that card and the zoom from it. Over a page that was asleep it stays until the page's first paint, at most 3 s, or until the first touch. The page loads under it from the start.
+
+### Site icons
+
+Icons are fetched by the app itself, once per site: from the page's own icon links, then `/favicon.ico`. A favicon service would learn every site visited.
+
+- The request carries no cookies and no cache. An https page's icon must be https.
+- They are stored in the profile's own database, and a private tab's only in memory.
+- Decoding and scaling run off the main thread, at the size shown.
+
+### Site icons in their own shape
+
+An icon is drawn bare. Only a one-tone mark that would vanish on its ground gets a small plate in the opposite tone (`SiteIconBacking`). It is decided once from the icon's pixels, because the bar's glass has no fixed color to compare with.
+
+## Tab strip, sidebar and private mode's place
+
+### Tab Layout
+
+Above is the default: a tab strip under the wide top bar. Left and Right give a sidebar. It applies where the window has the wide bar and the page keeps enough width; elsewhere the choice is kept and the switcher is the list.
+
+### The skinny bar and the full sidebar
+
+With a sidebar, the bar keeps the sidebar's toggle, Back, Forward, the pill with Reload, and Messages. New Tab, the Private switch, All Tabs and More live in the sidebar, which is there from the first tab. The screen's edge goes back or forward first, and shows a hidden sidebar only when there is no history that way.
+
+### Duo inner screen: the sidebar, in both orientations
+
+A 52 pt rail of icons and a 260 pt list are one column: rows are laid out once at the full width and clipped. Resizing moves only the edge, and the page gets its new frame once. In portrait the wide list opens as a drawer over the page.
+
+A row reaches under the page, so its `accessibilityActivationPoint` is set to its tile.
+
+### The lifted tab
+
+A tab dragged from a list keeps its plate's shape (`TabDragPreview`) and loses its ×. The lifted view belongs to UIKit; a transform of our own would fight its lift and drop.
+
+### Tab strip polish: one reload per action, "+N" at its edges, tabs as wide as their titles
+
+`reloadTabs` compares with what it last showed and applies nothing when all match, since an action and the shell's own pass both ask. "+N" at a faded edge says how many entries are out of sight. It takes no touches.
+
+Never apply a snapshot inside a collection view's reorder handler: it crashes. The reload runs once the reorder is committed.
+
+### The strip and sidebar's last polish: ink, leaving, the cut edge, the landing
+
+A closing tab keeps its frame, shrinks a little and fades behind its neighbours while they slide over its place, all on one spring.
+
+### No mode switch on the strip or in the sidebar
+
+The switcher's Private | Tabs is the visible mode control on every screen. The sidebar's footer has a Private switch too, because it holds everything else about tabs. The strip has none. Night colors and the word in the pill say which mode it is.
+
+### Sidebar rows: right-to-left, accessibility sizes, the split's gestures
+
+Rows are laid out from the left and each frame is then placed for the writing direction (`SideTabMetrics.placed`). ⇧⌘Z is a browser key like ⌘Z: the system asks only the undo manager of whatever holds the keys, and that is usually the page.
+
+## Splits, panes and the side pane
+
+### M3 Duo layouts: panes, side tabs, folds
+
+- `DuoLayout` decides everything from bounds, size classes and `reservedRegions`, as plain values that are tested on macOS. It runs before every layout pass.
+- A flat split is two plain frames that meet on the crease. `UIArrangementViewController` holds only a partly folded split. In a portrait-shaped area it hides the second view.
+- `PaneSlot` controllers never trade panes, and a web view stays in its slot through a fold, so it is laid out once.
+- There is one address bar. It acts on the focused pane.
+
+### A split is one tab entry; closing a half ends it; the tab list stays once shown
+
+`TabStore` owns which tabs belong together (`splits`) and what is on screen (`panes`), and keeps them in step in one function (`settleSplits`). Choosing another tab leaves the split as one entry. Closing a half leaves the other as a single page, never beside an empty pane.
+
+A page resting at its top stays there when its pane changes width: WebKit lays it out again and leaves it a little off. `PageScrollMark` holds it until the page fits its new width. The hold is tied to that event and not to a timer.
+
+### Splits are list entries; one card in the wide switcher; an empty pane never closes its partner
+
+`TabStore.entries` reads the flat order as entries. The halves of a split always sit together, and nothing goes between them. A split pairs two tabs of one mode and one profile. An empty pane holds an empty tab, which a chosen tab replaces.
+
+### A split takes one entry's space everywhere
+
+One card, one strip tab, one sidebar row, with one ×, which closes both. A wide window counts it as one. The phone shows two tabs, since it has no split.
+
+### Sidebar: drag a tab onto another to split, pinch apart to separate
+
+Resting a dragged tab on the middle half of another for 0.2 s arms a split; between tabs the drag reorders. Two fingers moving apart on the entry separate it. The menus and ⌘Z do the same. The strip follows the same rule with the same values (`SidebarCombine`, `TabStripCombine`).
+
+### Split polish: focus on reopen, early private splits, the switcher's split card drags
+
+A closed tab records whether it was the focused half, so a reopened split keeps its focus. The switcher drags a split as one card.
+
+### Split focus: the other pane dims, no border
+
+A light veil over the page that does not have the focus. Dimming the web view itself would let the ground show through. Increase Contrast and Reduce Transparency get a stronger veil and a thin line around the focused pane.
+
+### Duo inner screen: the side pane
+
+A column beside the page for the reader, find results, history and Messages. It exists only under the wide top bar. The page narrows once as it opens. In a split it takes the second pane's place. It is Plain's own column, because `UIArrangementViewController` must not sit inside a split view controller.
+
+Find walks the visible text in the page's process (`PageFind`), stops at 300 matches, gives the page its thread back in between, and marks matches with the CSS Custom Highlight API, which changes nothing in the page.
+
+### The side pane's divider: resize, rests, take-over
+
+The pane rests at Narrow, Half or Two Thirds, never at a free width. Pulled past the page's minimum it takes the whole width, and pushed past its own it closes. No web view lays out while the divider moves: each side takes its new width once, at the end. The width is remembered per window, not set in Settings.
+
+### The side pane's picker
+
+Plain's own control (`SidePanePicker`). `UISegmentedControl` squeezes a segment's image when room is short. The chosen section's word shows whole or not at all.
+
+### The side pane offers Messages from the first frame
+
+The picker asks whether the app offers Messages (`isOffered`), not whether its model exists yet. A pane restored at launch is built before the model.
+
+### The side pane's header on the status line
+
+The header stands on the bar's row beside the status items when all of it fits there, else under them. It moves as one piece. While the divider moves it changes rows at most once.
+
+### The tab switcher has the window to itself: the side pane is put away
+
+The switcher slides the pane out (`SidePaneStage`) without closing it. State and layout do not change, so no web view lays out. Whether it is put away is read from the switcher and never stored.
+
+## Windows and profiles
+
+### Open in New Window: one tab store, a scene per window
+
+Each window is a scene with its own web view pool. The app has one `TabStore`, one content blocker and one set of per-site choices (`AppStores`), so two windows never write over each other. A tab never moves between windows.
+
+- Nothing is written before the saved session has loaded, and a read that fails writes nothing. A write then would replace the saved tabs.
+- A window closed for good gives its tabs to Reopen Closed Tab. When no window would remain, its tabs stay for the next scene.
+- A test run marks the scenes it makes, and the next normal launch removes them. Only `SceneState` reads and destroys sessions.
+
+### Profiles, no tab groups
+
+A profile has its own tabs, archive, history, favorites and website data store. Settings, per-site choices, downloads and private tabs belong to the app. Two logins to one site is the need people have. Groups are where tabs get lost.
+
+- Personal is the first profile. It uses the default data store and the main database, and it cannot be deleted.
+- Every other profile's history and favorites are in a database of their own, so deleting the folder deletes everything.
+- WebKit will not remove a data store still in use, so the removal is tried again, and once more at the next launch.
+
+### The window's profile changes only by an explicit pick
+
+Only opening something in the switcher's list of another profile changes the window's profile, plus deleting the profile itself. `TabStore.select(_:pane:pickingProfile:)` refuses anything else, so no path needs its own check. A popup or a reopen of another profile stays in its own list.
+
+### Tabs, windows and the bar: audit fixes
+
+- A bar swipe the system cancels never switches tabs. Only a finger let go does.
+- A reopen that lands on another window's screen asks that window to show the tab (`AppTabs.requestShow`).
+- A context menu's lift begins with the system cancelling the press, so the bar waits 0.5 s (`FixedChoices.barMenuLiftGrace`) before it takes the press as over.
+
+### Offers wait for menus
+
+UIKit has no public way to ask whether a menu is open. Plain's menus report their start and end to `MenuPresence`, and an offer such as Page Appearance waits for the end.
+
+## The address field and search
+
+### Typing loads in the same tab
+
+Whatever is typed, pasted, dictated or chosen in the field loads in the tab on screen, as in Safari and Chrome. A new tab per search piled up tabs, and Back closed them without a word. The one exception is the fresh search after four hours away (`FixedChoices.freshSearchAfter`), which opens a tab of its own so the last page stays.
+
+### The page's address in the field
+
+Over a page the field opens with the address selected and Copy inside it. How the first change is made decides what it means (`AddressFieldIntent`): a change over the whole text is a new query, a change to a part is an edit. It reads only the span the change replaces, never the content.
+
+The selection is drawn once the sheet rests, or its handles ride along with the field. A key pressed before that still replaces everything (`pendingSelection`). With an input method that composes, the text is selected at once.
+
+### Search sheet: the pill grows into it
+
+On phones the pill rides up and becomes the field at the top of a card; under a top bar it widens in its row. One progress value drives it, and the open layout is made once, before the first frame. Transforms and opacity do the rest. Ways out: the handle, a swipe down, a tap on the dimmed page, and Cancel under a top bar.
+
+Dictation runs on the phone or is not offered.
+
+### Search sheet: rows scroll, Messages beside the field on an empty tab
+
+Every suggestion is laid out in a scroll view that keeps the keyboard up while it scrolls. A pull down closes the sheet only from the top of the list. Messages has no button of its own beside the field.
+
+### The search field's options
+
+The microphone and Browse for Me live in one view (`FieldOptions`) that stays the field's right view for good. Swapping whole views would rule out moving from one state to the next. It brings Plain's own Clear button, which clears as an edit so undo works.
+
+### Inline completion in the address field
+
+- The completion is drawn after the text, never typed into it. Setting text while the keyboard types loses letters.
+- It comes from the rows shown (`InlineCompletion`), so what Return opens is the row under the field.
+- It completes hosts first, never a search, and in private never from open tabs.
+- It appears only after one character typed at the end, so not after a paste, dictation or a deletion.
+
+### Frecency-ordered history index
+
+The full-text tables use the frecency order as their row id (`historyRanked`, `historyLead`). A keystroke therefore stops after the rows it needs, whatever the size of the history. Triggers keep the order, so no write path knows about it. A large history moves into the index in the background, a batch at a time, and survives a quit in between.
+
+### Open Copied Link's Paste button is whole
+
+`UIPasteControl` reports no size until the system has drawn its label. Its slot therefore wraps it with Auto Layout and never clips it. The system refuses a Paste button that is cut or covered.
+
+### Safari's gestures and keys
+
+- Keyboard shortcuts are one table (`KeyShortcut`), and each asks the rule of the control it stands for.
+- `claimKeyFocusIfFree` gives the keys to the page when nothing holds them, and never takes them from a field or a sheet.
+- The trailing edge goes forward first. The side pane's swipe acts only where there is nowhere forward.
+- The refresh arrow is drawn as a shape, because the system symbol is not centered on its circle and wobbles when it turns.
+
+## Private browsing
+
+### Private mode you can't miss
+
+Private is told by at least two cues that are not color: the mark and the word "Private" in the pill, plus its own dark ground. The glass is told it is dark, or Liquid Glass picks dark text over a white page. The keyboard is dark, and the field predicts nothing. iOS has no flag against learning, so Plain claims nothing about it.
+
+### Private as a clear mode on wide screens, in Night and Horizon
+
+One window has one mode. The strip and the sidebar list only that mode's tabs, and a split holds one mode. The mode is that of the focused pane's tab. Each window has its own. The colors in the title are gone; see "Private in black paper".
+
+### A dismissal never changes the mode
+
+Closing a sheet, a field or the switcher never leaves private. Only a choice does: Leave Private, the Tabs side, a regular tab. Losing the mode unnoticed is the one failure a private mode cannot have. New Tab and ⌘T follow the window's mode.
+
+### Private rules: Leave Private in More, closing stays private, one Close All question
+
+- Leave Private is More's first item on every private tab.
+- Closing the last private tab ends the private session and shows a new empty private tab.
+- Close All closes only the mode and profile on screen, and always asks with the count.
+- A link from another app opens in private when the window is private.
+
+### Private tabs lock when you leave
+
+Private tabs lock when the app goes to the background or no window shows private any more, as in Safari. There is no setting, and a device without a passcode never locks.
+
+- Audible media holds the lock open. A muted video does not (`Tab.isPlayingAudibly`).
+- A cover goes over private windows before the app switcher takes its picture, locked or not.
+- A cold start is never private. The one exception is the New Private Tab shortcut.
+
+### Private tabs come back, locked
+
+Addresses, titles and back lists of private tabs are kept in one file with complete file protection, which can be read only while the device is unlocked. It is not in the database, which background work must read. A launch on a locked device reads it later and never writes over it unread. Site data is never kept, so pages come back signed out.
+
+Face ID asks once each time the locked screen appears. It never asks again by itself after a cancel, because the system's own sheet makes the app inactive and active and would loop.
+
+### Private pours in as ink
+
+The change of mode is one motion: a picture of the old screen over the live new one, with black ink between.
+
+- The new screen is live at once and takes touches.
+- Metal draws only a narrow band at the surface. Everything that must meet it is on Core Animation keyframes read from one clock (`InkFill`), so a busy main thread holds nothing up.
+- Its animations ask for 120 Hz and nothing less. With a lower minimum the system slows the whole display.
+- From inside the app a locked private asks first and pours after a yes (`unlocksFirst`). Nothing private is drawn before that.
+- Where leaving locks private, no picture of the private page is taken.
+- Reduce Motion, Low Power Mode and a hot phone get a crossfade.
+
+### Private folds, profiles turn
+
+Changing profile in the switcher turns both lists a step sideways (`CardsTurn`). Private's own motion is the ink above.
+
+### Private in black paper
+
+The ground is a neutral black (`#121212`) with the paper's grain (`coal` in code). Every step has equal channels, so nothing reads as navy or brown. Steps go up in brightness, since a deeper step cannot be seen on black, and floating glass has an edge line (`Glass.setPrivateEdge`). It differs from a dark page by the grain, the edges, the mark and the word. `InkContrastTests` holds the contrast.
+
+### Private in Pine, with its own mark
+
+Private's mark is Plain's P with a closed eye in its window. It is one symbol asset, drawn by `Brand/tools/gen_private_symbol.swift`, so it follows text size and works in menus. An App Shortcut takes only a system symbol, so there it is `sunglasses`. A view that resolves `Palette.accent` for a layer must watch the private trait (`setPrivateLook`) as well as light and dark. The green of the title is gone.
+
+### The private phone bar: one glyph colour, the word kept on pages that are not secure
+
+Every live glyph on private glass is `Palette.privateGlyph`. On a narrow pill Not Secure shrinks to its symbol before the word "Private" is cut.
+
+## App icon and brand
+
+### App icon: the Coin mark
+
+A cream paper ring around the dawn with one corner folded in, and a P you find second. All icons are generated (`Brand/tools/gen_icon.py`), so every change can be repeated. See `Brand/identity.md`.
+
+### App icons: the Home Screen shows the picker's art
+
+Each icon document has the same art for light and dark. Without a dark fill iOS makes up its own near-black version. The splash and the intro wear the chosen icon's colors (`SplashTheme`), and `AppIconDocumentTests` holds the three together.
+
+### The countdown card wears the app icon's colors
+
+The Lock Screen card takes its outline and ring from the chosen icon (`CountdownCardTheme`). The app writes the icon's name to the App Group for the widget. A card the server started keeps its old colors until its next push, because only the server may move its time stamp.
+
+A timer text styled with a gradient stops ticking on iOS. The gradient is therefore laid under it and masked by the text (`CountdownGradientTime`), and `CountdownCardThemeTests` fails on any other way.
+
 # Not yet reviewed
-
-## App icon: the Coin mark (2026-11-26)
-
-- **Chosen:** a cream paper ring around the dawn, its top-right edge folded in (coral side up),
-  with a short stem that hides a P (`Brand/identity.md`). It replaces the letter-P icon.
-- **Why:** the owner wanted a symbol people recognize, not a letter. The P stays as a detail you
-  find second. The icon is generated (`Brand/tools/gen_icon.py`) so every change is reproducible,
-  and the tinted appearances are tuned so the mark stays crisp on the home screen's tinted styles.
-- **Not kept:** the window, page, Duo, loupe, pinwheel, boat and fold concepts from the review
-  rounds. They were rendered for review only and never committed.
-
-## Tab gallery: the app-switcher cascade on a plain scroll view (2026-11-26)
-
-- **Chosen:** the gallery works like Arc Search's switcher, which copies the iPhone app switcher:
-  one row of page-shaped cards, later tabs on top, the left ones bunched and slightly smaller,
-  swipe a card up to close, tap to zoom in. Numbers and sources: `docs/research/arc-tab-switcher.md`.
-- **Built on a `UIScrollView`, not a `UICollectionViewLayout`.** Every card's position depends on
-  the scroll offset, so a collection layout would have to invalidate on every bounds change and
-  re-apply attributes to every visible cell each frame. Here the scroll view only supplies the
-  physics (deceleration, rubber band, the projected stop rounded to a card), and the gallery
-  places its few visible cards itself from `scrollViewDidScroll`: `center`, `transform`, z order,
-  a title's alpha and a mask width, no layout pass. Cards are pooled views. Main-thread work per
-  120 Hz frame while scrolling 100 tabs: p95 1.6 ms on the simulator.
-- **What it costs:** the gallery does its own reuse, prefetch, hit testing (the top card takes the
-  touch where cards overlap), VoiceOver order and three-finger scroll, and drag-to-reorder with a
-  drop interaction instead of the collection view's. Changes animate with `CardMotion` (one spring
-  per moving value, stepped on one update link), so a scroll or a second close joins a running
-  reflow without a jump; a diffable data source would animate each change on its own.
-- **Regular width keeps a grid, now paged sideways.** Arc has no big-screen layout; the iPad app
-  switcher is a sideways grid. Four columns by two rows in landscape (two by two since the
-  2026-11-27 UX audit, for bigger cards; two by two in portrait), one
-  page per flick, columns even so the middle gap sits on the fold. The same swipe up closes.
-- **The open zoom scales the cards with the page.** At the page end the cards are scaled about the
-  tapped card until it covers the page, so its neighbors slide past the screen edges as it grows,
-  the way the app switcher reads as a zoomed-out view of the apps.
-- **Close by swiping up, not sideways.** Sideways now scrolls. Close also stays in the card menu
-  ("Close Tab — or swipe the card up") and as a VoiceOver action; the card has no X button, as in
-  Arc and the app switcher.
-- **The swipe up from the bar is the home-indicator swipe.** `TabGalleryTransition` gained
-  `track(translation:)` and `release(velocity:)` (additive; `update(progress:)`/`finish(at:)`
-  stay): the page follows the finger in 2D as a card and the transition decides where a release
-  lands, by projection, with the shell's `gallerySwipeCommit`/`galleryFlickSpeed`. The shell's bar
-  swipe hands it the raw translation and velocity, two calls in `TabSwipe`.
-- **A dark, blurred backdrop.** The gallery is a layer over the page (the shell keeps the page
-  under it), so a thin dark blur of the page, dimmed, stands behind the cards, as the app
-  switcher and Arc do. One `UIVisualEffectView` that never moves; the cards scroll above it.
-- **Never an empty switcher.** With no tabs, the tabs button and the swipe up open the search
-  field. An empty tab shows the start screen (`EmptyTabView`: the Stem mark drawn in layers, which
-  spins under a finger; one sentence; Search while the keyboard is down), and the search sheet is
-  clear over it. A new tab's card is the mark on paper. The views live in TabGalleryUI, next to the
-  card that shares the mark; the shell installs the start screen in three lines.
-
 
 ## First-run intro (2026-11-26)
 
@@ -1024,88 +1440,6 @@ A post scrolls, so its web view reaches the bottom edge with a page's insets. A 
   colors on purpose.
 - **Perf cost:** after the intro was seen, one defaults read on the launch path. FeatureUI's
   resource bundle adds four 180 px PNGs (150 KB), read only by the picker.
-
-## M3 Duo layouts: panes, side tabs, folds (2026-11-26)
-
-- **One layout model, from geometry only.** `DuoLayout` (ShellUI, plain values tested on macOS)
-  decides from the root view's page area (safe area: status bar, the system's vertical bar), its
-  size classes and `reservedRegions` (`.division` with `.includeInactive`, `.occlusion`): whether
-  side tabs and a split can show, the sidebar's state and docked width, the pane frames and the
-  chrome's lane. No device, `UIScreen` or orientation checks. It runs before every layout pass.
-- **One pill, over the focused pane.** The plan's "each pane has its own top pill" became the
-  existing bottom pill riding a lane over the focused pane (the brief: keep the existing chrome).
-  The pill, search field, toast and button bar all act on the focused pane; a touch in the other
-  pane focuses it and the pill slides over (`Motion.urlFocus`). The focused pane gets a 2 pt
-  `Palette.accentOnGlass` ring and both panes a 6 pt gutter, only while a split shows.
-- **Split on the crease, panes beside the fold.** Flat, the primary pane's width is set to the
-  crease (when both panes keep 375 pt), so a later book pose barely moves them. Partly folded,
-  `UIArrangementViewController` gets no fixed width and places one pane on each side of the fold
-  itself: with a fixed width that crosses an active fold it hides both panes (seen on the
-  simulator). A split needs two 375 pt panes (`FixedChoices.splitMinimumPaneWidth`), so inner
-  portrait (669 pt) shows one pane.
-- **A flat split is two plain frames, not the arrangement (2026-11-28).** In a portrait-shaped
-  area (the iPad in portrait, 1032 by 1376 pt) `UIArrangementViewController` shows the primary
-  view alone over the whole area and hides the secondary, even with the primary's width fixed to
-  half (`state(for:)`: primary not hidden, secondary hidden; seen on the iPad Pro 13" and mini
-  simulators). Open in Other Pane then left one page on screen. A flat split now sits in a plain
-  host that sets both frames from the layout's primary width; the arrangement only holds a partly
-  folded split, which is what it is for.
-- **Slot `i` shows pane `i`.** The two `PaneSlot` view controllers never trade panes; where only
-  one pane can show (outer screen, inner portrait, no split) the focused pane's slot sits alone in
-  a plain full-size container beside the arrangement: partly folded, the arrangement shrinks a
-  lone view to one side of the fold (or hides it when its width is fixed), and a single page must
-  keep spanning the screen. The web view stays in its slot's container through a fold; only the
-  slot moves between the hosts. The other pane's tab is detached (suspended, a live tier when it
-  comes back) and re-attached on unfold. Swap and Close Pane re-parent web views without a reload.
-- **The other pane keeps the expanded bar's bottom inset**, so a focus switch never relayouts
-  either page; only the focused page's inset follows the collapsing bar.
-- **Tab Layout is Above, Left or Right** (owner feedback, replacing Regular / Side Tabs): a tab
-  strip across the top of the page area, or a sidebar on the left or the right. Left is the
-  default (`FixedChoices.defaultTabLayout`: the inner screen has spare width beside a page and
-  little height, and the system's vertical bar is on the right). Older stored values map on read:
-  "sideTabs" to Left, "regular" to the default. The app switcher (swipe up from the bar, Show All
-  Tabs) stays in every layout; the Tabs button opens it with Above and hides or shows the sidebar
-  with Left and Right.
-- **Tab Layout gates on the page, not the window.** It applies where both size classes are
-  regular and the page is at least 640 pt wide; elsewhere (outer screen, iPhones) the app switcher
-  is the only tab list and the Settings row is disabled with a footer saying why. A sidebar also
-  needs 640 pt left beside its 64 pt rail: on the Duo that is inner landscape (867 pt beside the
-  vertical bar); inner portrait leaves 605 pt, so Left and Right show the strip there and the
-  setting is kept. The strip (48 pt, `FixedChoices.tabStripHeight`) pushes the panes down; a split
-  stays on the crease under it. Expanded (260 pt) would leave 607 pt in inner landscape, so there it floats over the
-  page (with a shadow) while the page keeps the rail's width; it docks where it leaves 640 pt.
-  Rail is the widest state during a split or a book pose.
-- **The sidebar resizes without relayout.** Rows are laid out at the expanded width and clipped
-  by the sidebar; a drag moves only the sidebar's width (pages keep theirs), and the release
-  springs to the nearest state (`SidebarDrag`, `Motion.sidebarSettle`, bounce only after a flick)
-  and then docks once, inside the spring, so each web view gets one new frame.
-- **Right mirrors Left.** The sidebar pins to the trailing edge of the safe area (inside the
-  system's vertical bar), widens toward the page, floats Expanded from the right, and its rows
-  keep the tile first. A drag's direction is flipped, the states and springs are the same.
-- **The strip reads the same data source as the sidebar** (`SideTabsDataSource`): tap to show,
-  long press for Open in Other Pane and Close Tab, drag to reorder within a list, a close button on
-  the focused tab, + at the end (long press: New Private Tab), private tabs after the regular ones,
-  tinted. Fixed 170 pt tabs that scroll sideways, the focused one scrolled into view.
-- **Tiles until site icons are stored.** Rail rows show the site's first letter ("W" for
-  en.wikipedia.org) on a tile; a favicon replaces it when Storage's icons reach the shell.
-- **Fold safety.** `viewWillTransition(to:with:)` fires on fold and unfold (verified on the
-  simulator: 951x669 to 466x678 and back). Inside its animation the layout is decided for the
-  final bounds and laid out once (web views follow their pane by autoresizing, one frame each);
-  page insets wait for the completion. Partly folding has no size change: it reaches the layout
-  through the reserved regions (`updateViewConstraints`). Desktop or mobile is chosen at
-  navigation start, then follows the pane once the fold settles (superseded 2026-11-27, see
-  "Desktop or mobile across the fold"); a tab opened into a pane is attached before it loads, so the choice uses
-  that pane's width.
-- **Per-window state** (superseded 2026-11-27 by "Open in New Window: one tab store, a scene per
-  window"). Each scene keeps its `TabStore` window id and its sidebar state in
-  `UISceneSession.userInfo`; `EngineTabs` acts on that window only. No multi-window UI yet
-  (`UIApplicationSupportsMultipleScenes` is off), so a scene without a saved id, or whose window
-  is gone, takes the first saved window: that is the one scene's tabs. "Open in New Window" will
-  need one app-wide `TabStore` and a new window for an unmatched scene (polish backlog).
-- **Perf cost:** one more view controller (the arrangement) and two pane slots, made once. A
-  split keeps two attached web views (both live; the pool already never discards attached tabs).
-  Layout runs one `DuoLayout` value computation per layout pass and touches constraints only when
-  it changes. The sidebar is built only when side tabs show.
 
 ## Intro styling: paper and a dawn window (2026-11-26)
 
@@ -1499,472 +1833,6 @@ Research: docs/research/bookmarks.md.
   `readingList.show`, `readingList.load` (interval), `readingList.open`, `readingList.edit`,
   `readingList.offlineCopy` (interval).
 
-## Duo inner screen: the side pane (2026-11-27)
-
-Plan, section 6, item 4: a supporting pane (~30%, 250 pt min) with the reader, find results and
-history next to the page. Research: `docs/research/duo-pane-windows.md`.
-
-- **Where:** only where the top bar is (`DuoLayout.sidePaneAvailable`: both size classes regular,
-  page ≥ 640 pt), the Duo's inner screen in both orientations and iPad-size windows. The outer
-  screen and phones keep the full-screen reader, the find bar and the History sheet; a fold to the
-  outer screen hides the pane and an unfold brings it back. Phones in landscape are compact in
-  height, so they never get it (the rule, not an exception).
-- **Its column:** the trailing end of the pages, `FixedChoices.sidePaneFraction` (30%) of their
-  width and at least `sidePaneMinimumWidth` (250 pt): 285 pt in inner landscape (page 666 pt,
-  still desktop width), 250 pt in inner portrait (page 419 pt, wider than the outer screen's 382).
-  It docks: the page narrows once, inside the pane's spring (one new frame per web view, as a
-  fold), and the top bar's lane, the strip and the toast keep to the page. A floating pane was
-  considered for portrait and dropped: 419 pt still reads as a phone page, and a pane over the
-  page hides what it serves.
-- **Why not the system's inspector column:** the shell is a custom container whose panes live in
-  a `UIArrangementViewController`, which must not sit inside a split view controller. The pane
-  follows the inspector's rules by hand (trailing column at regular width, nothing at compact).
-- **The crease:** flat, the crease is only a position and the 30% column sits clear of it.
-  Partly folded (book pose), the page takes the side before the fold and the pane the side after
-  it, so neither crosses it, as a split does; the top bar stays over the page.
-- **With a split:** a split needs two 375 pt panes, and 2 × 375 + 250 is wider than the inner
-  screen. The pane takes the second pane's place (that pane keeps its page out of sight, with no
-  relayout), the first pane is focused and is the page it serves; Swap, Close Pane and Open in
-  Other Pane wait until it closes. The sidebar stays a rail while the pane is open.
-- **With the status row:** the pane runs from the top edge like the page; its header sits on the
-  top bar's row where nothing is in the way, and beside the status items where they are over the
-  column (the Duo's top-trailing clock and battery), ending before them (2026-12-09: "The side
-  pane's header on the status line"; it sat under them until then).
-- **Sections:** Reader (the focused page's article in a reader web view from the pool, the same
-  renderer as Show Reader; a link opens in the page), Find (a list of matches with the words
-  around them; a tap scrolls the page to the match and marks it; Return goes to the next) and
-  History (the History screen without Done; a row opens in the page). A segmented control picks
-  one; the pane remembers the last.
-- **Find runs in the page's process** (`PageFind`, the engine's content world): it walks visible
-  text block by block (a paragraph, a list item, a cell), so a phrase split by inline tags still
-  matches; a visually hidden screen-reader label does not. Matching is case-insensitive by Unicode
-  case folding on the text itself, so offsets never shift. Style and geometry are read only for
-  matches. It keeps a DOM range per match and stops at `FixedChoices.findResultLimit` (300; the
-  count then reads "More than 300 matches"); on a huge page it hands the page's main thread back
-  every `findChunkNodes` (2000) text nodes, and a newer query ends the older one there. The matches are marked with the CSS Custom Highlight API,
-  which draws without changing the page's DOM; the style is a constructed style sheet, which a
-  page's CSP does not block. Typing waits `FixedChoices.findDebounce` (150 ms). The system find
-  bar stays for phones and the reader.
-- **Reader waits in words:** "Looking for an article…" shows until the article is on screen;
-  hiding the pane or the section lets the reader web view go.
-- **Opening and closing:** More's Show / Hide Side Pane (the obvious control), the pane's ×,
-  History and Find on Page (which open it on their section where it can show), a swipe in from the
-  trailing edge (interactive: the pane follows the finger over the page, the page narrows on
-  release) and a swipe toward the edge on the pane. The edge swipe takes the trailing edge from
-  WebKit's swipe forward where the pane can open; the top bar's Forward button stays.
-- **Per window:** open or closed and the section are kept with the scene (`SceneState`).
-- **Perf:** nothing until first use; then one view controller and the shown section, each built
-  once. Opening sets two constants and lays out once; the reader web view exists only while the
-  Reader section shows an article. Find's search is one async call into the page per query.
-  Signposts: `sidePane.open`, `sidePane.close`, `sidePane.section`, `sidePane.find`.
-
-## The side pane's divider: resize, rests, take-over (2026-11-28)
-
-Owner: resize the split between the page and the side pane, "being smart: when the web view is too
-skinny to be useful, just snap the Reader to the full view", like the Duo's split apps and desktop
-windows. Research, the full behavior and the measurements: `docs/research/resizable-pane.md`.
-
-- **Rests, no free widths:** Narrow (30%, at least 250 pt: the opening width), Half and Two Thirds
-  of the pages' span, each only where it leaves the page `sidePanePageMinimumWidth` (375 pt, a split
-  pane's minimum) and sits 64 pt past the rest before it. iPadOS, Android's split screen and
-  Windows all step; a few rests make every width a readable one and let a width survive a
-  rotation: Half asked for in the inner portrait shows Narrow and comes back in landscape. All
-  from the span (bounds and the sidebar), never the device (`SidePaneDividerGeometry`).
-- **Dismiss lines:** the pane at half its minimum (125 pt) closes on release; the page at half its
-  minimum (187.5 pt) hands the pane the whole span ("take over"). AppKit's halfway-to-zero collapse
-  rule, used both ways. A release outward faster than 600 pt/s past the last rest does it without
-  the line (Android); faster than 500 pt/s goes to the next rest; slower, the nearest rest to the
-  release projected 0.18 s ahead (the sidebar's projection).
-- **Take-over keeps the page:** the page's web views keep their frames out of sight
-  (`DuoLayout.sidePaneTakesOver`; the top bar spans the pane), so coming back relayouts nothing.
-  Ways back: drag the handle (22 pt inside the pane's leading edge), the header's Show Page
-  button, the handle's menu, the × or Hide Side Pane (the page gets its full width), and anything
-  that opens the page from the pane (a Reader link, a History row, a Find match). The gallery fades
-  in over it (there is no page on screen to zoom).
-- **What is remembered, per window (`SceneState`):** the width (one for Reader, Find and History:
-  switching never moves the page) and, while open, the take-over. Closing forgets the take-over,
-  so the pane always reopens beside the page. No setting: the width is the user's last drag.
-- **In a split** the pane holds the second pane's place (unchanged): its one rest is the split
-  line, so the split keeps the width the user gave it; it still takes over and closes. **Partly
-  folded** the fold is the divider: no handle.
-- **Performance:** no web view lays out while the divider moves. The pane's column moves (its
-  header follows; its content is frozen at its width, `freezeContent`), the page keeps its frame
-  under the pane or shows its own `underPageBackgroundColor` past its edge, and each side commits
-  once per settle: the growing side as the settle starts (its new part is under the other side),
-  the shrinking one at the rest, in the one layout that also gives the pane its column. While
-  it moves the pane is a card as wide as the pages, laid out once per move (header and content
-  frozen) and slid by a transform, clipped to the pages by a mask: a frame changes no constraint
-  and runs no layout. The bar, the header's place and the page wait for the rest and glide there.
-  (Main thread work per frame on the simulator, `-PlainMeasureDivider`: 3.3 to 4.4 ms p95 with the
-  bar's lane following and a root layout per frame, 1.5 to 2.2 ms with the root's Duo pass
-  skipped, then the card: see docs/research/resizable-pane.md, "Results".) Signposts `sidePane.drag`, `sidePane.settle`,
-  `sidePane.commit`, `sidePane.width`; Debug `-PlainMeasureDivider` logs frame times and the main
-  thread's work per frame, `-PlainDividerLive` resizes the page every frame for comparison.
-- **Haptics and motion:** a tick at each rest passed (not when leaving the rest it started on), the
-  threshold where a line arms, a tick where it disarms, a silent release after either, a tap for a
-  throw that dismisses without arming. Settle: `Motion.sidePaneSettle` (0.32 s, bounce 0; 0.1 after
-  a flick), frame by frame with the release velocity, catchable. Reduce Motion: a crossfade.
-- **Other ways in:** a double tap on the handle returns to Narrow (AppKit's double click restores
-  the ideal width; at Narrow it bumps, nothing there); a long press opens its menu (the rests that
-  fit, Full Width, Hide Side Pane: the gesture's menu equivalent); VoiceOver adjusts it (Narrow, the
-  rests, Full Width; the value says the rest and its share); Control-Command-] and -[ step it and
-  Control-Command-S shows or hides the pane. The pointer turns into a short beam held to the seam
-  and the handle grows. Keys, the pointer and VoiceOver play no haptics.
-- **Touches:** a 44 pt strip on the seam (on the pane only while it has the whole width, clear of
-  a rail's own drag). A pan there begins only sideways (after UIKit's own start distance), so a page or list scrolled near
-  the seam still scrolls; the page's and the pane's own pans that start there wait for it to fail.
-  The pane's swipe toward the edge ignores the strip.
-- **Edge cases** (each with its test or check in the research file's table): rotation and fold
-  mid-drag stop it at the window's width (the transition maps it); the pane's section switching
-  keeps the width; Find's keyboard stays up through a resize; a fullscreen video, a sheet, the
-  gallery and the search sheet keep the divider from starting; private windows behave the same
-  (the width is layout, not history).
-
-## Open in New Window: one tab store, a scene per window (2026-11-27)
-
-Plan, section 6, item 6. The Duo's inner screen takes several windows of one app the iPad way;
-its outer screen takes none, and iPhone has no system New Window button
-(`docs/research/duo-pane-windows.md`).
-
-- **Multiple scenes on** (`UIApplicationSupportsMultipleScenes`). Each window is a scene with its
-  own `BrowserSession` (web view pool, reader, the window's view of the tabs).
-- **App-wide stores** (`AppStores`, made once by the app): one `TabStore` for every window
-  (`AppTabs`), so two scenes never write the tab session over each other; the per-site choices
-  (desktop, zoom, dark pages, cookie banners) and the content blocker, so a choice made in one
-  window holds in the others; the database and each profile's history database, opened once for
-  every window. Each loads once, for the first window that starts. A window's own state stays
-  with its scene: its window id, the sidebar and the side pane (`UISceneSession.userInfo` through
-  `SceneState`), and its address bar data and sheets, since each window shows its own profile
-  ("Profiles, no tab groups"): a setting saved in one window reaches every window's address bar.
-  The system sync is the app's and follows the favorites of the profile of the window the user
-  moved to last. A profile deleted in one window closes its tabs and lets its website data store
-  go in every window.
-- **Which window a scene shows** (`AppTabs.claim`): its saved window; with none, the first
-  window no scene shows when it is the only scene (the app's first window after an update),
-  else a new empty window. A window asked for with Open in New Window or New Window always gets
-  a new empty one, and a saved window another open scene session names waits for that session.
-  A window that connected before the saved session loaded joins its
-  saved window at load, tabs opened meanwhile included. The store has no writer until then, so
-  the load writes those tabs at once, and the save on leaving waits for a load under way: a load
-  that ended after the last change lost them when the app was ended (lane ci-green, 2026-12-10).
-  A read that fails writes nothing (a write would replace the saved session with one that never
-  held its tabs); the session is read again when the app comes back to the foreground or leaves,
-  and this launch's tabs, open and recently closed, join it then and are written. Tabs a person
-  opened never live in memory only past a trip to the background (lead ruling, 2026-12-10).
-  Private tabs come back whole (opener, dates) and go to the window that took their saved one
-  (one whose engine tab a window made stays there), and the private file is written again;
-  empty halves stay as they were; splits keep their identity. Profiles named or deleted meanwhile
-  (here or by iCloud sync) stay so, and a deleted one's data goes once its deletion is written. A save on leaving whose background time runs out stops waiting for a slow write; the write goes
-  on. Windows no open scene names (their scene
-  was discarded while the app was not running) join the first scene's window, so no tab is left
-  unseen.
-- **Web views per window:** each scene keeps its own pool. A tab never moves between windows
-  (Open in New Window opens the link as a new tab there), so no web view crosses pools. Another
-  window's changes to the shared store (archive, reopen, a closed window) reach a window through
-  `AppTabs.didChange`, which drops engine tabs whose tab left the store.
-- **Where a new window can open** (`Windows.canOpenNew`): both size classes regular and the app
-  may have several scenes. The link menu's "Open in New Window" (a private tab's link opens
-  private there) and the tabs menu's "New Window" show only then; a refusal by the system plays
-  the "nothing there" haptic and a toast.
-- **Switching:** iPhone has no Show All Windows. The tabs menu lists the other windows (the page
-  each shows, its tab count), and so does More (Other Windows, a submenu), since a window with one
-  tab hides its Tabs button; a tap brings that window forward
-  (`activateSceneSession(for: .init(session:))`).
-- **Closing:** a window whose scene the system discards (closed for good in the app switcher)
-  gives its tabs to Reopen Closed Tab as one batch, while another window remains. When none
-  would remain (the whole app swiped away), the windows stay and the next scene takes them, so
-  quitting never closes tabs. Reopen Closed Tab prefers the window's own last close, and brings a
-  gone window's tabs back into the window that asked.
-- **Test isolation:** a scene made for Plain's new-window request during an isolated run is
-  marked in its session (the owner's own sessions, which the system reconnects for a test run, are
-  never marked); a normal launch destroys such sessions, so a window a test opened never comes back in the
-  owner's app. Sessions are read and destroyed only in `SceneState`
-  (`scripts/lib/check-isolation.zsh` enforces it).
-- **Settings reach every window:** a saved setting is applied to every window's address bar data
-  (`AppServices.settingsSaved`); each suggestion query carries the asking window's private state.
-- **Signposts:** the process's `launch` interval ends once, with the first window; a later
-  window's first screen is not a launch. `window.open`, `window.switch`.
-- **Not verified on the device:** two windows side by side and a fold with two windows were seen
-  only on the simulator. What the system does with a second window on fold is not published.
-- Supersedes M3's "Per-window state" note (one scene, the first saved window) and the polish
-  backlog's Open in New Window item.
-
-
-## Profiles, no tab groups (2026-11-27)
-
-Research: docs/research/groups-profiles.md.
-
-- **Profiles only.** A profile is its own open tabs, archive, recently closed tabs, history,
-  favorites, typed-input learning, and its own website data store (cookies, logins, caches, site
-  storage). Settings, per-site choices (zoom, Desktop Site, blocking, permissions), downloads and
-  private tabs belong to the app. **No tab groups:** tabs archive themselves after a week by default (a day from 2026-12-09 to 2026-12-23), so the
-  list stays short, and groups are where Safari's iPhone confusion and "lost tabs" come from. Two
-  logins to one site is the need people state, and only a separate store meets it.
-- **Personal is the first profile and keeps everything Plain had** (`Profile.defaultID`, fixed):
-  the default website data store and the main database. It can be renamed, never deleted.
-  Nothing changes for someone who never makes a second profile: no switcher, no extra database
-  opens, the warm web view stays Personal's.
-- **Each other profile's website data store is named by an identifier**
-  (`WKWebsiteDataStore(forIdentifier:)`, iOS 17), the profile's id, made with its first web view
-  (`AppWebsiteData.store(forProfile:)`). A tab's popups and links use its configuration, so they
-  stay in its profile. Link previews, the reader and Copy Image's cookies use the tab's store.
-- **Each other profile's history and favorites live in a database of their own**
-  (`Profiles/<id>/Plain.sqlite`, `ProfileDataLocation`), same schema, opened off the main thread
-  the first time the window shows one of its tabs. Why not a profile column: history is unique
-  by address and its full-text index is synced to it, so a column would mean rebuilding those
-  tables and a filter in every query; a folder per profile makes deletion complete by
-  construction. Tabs, the archive and the profile list stay in the main database (migration
-  `v9.profiles`; every older row is Personal's), so `TabStore` remains the one owner of tabs.
-- **The window's profile is the profile of the tab on screen.** `TabWindow.tabIDs` holds every
-  profile's tabs in order; `tabs(in:profile:)` reads one profile's. Showing a regular tab moves the
-  window to its profile (since 2026-12-01 only a pick in the switcher shows another profile's
-  tab: "The window's profile changes only by an explicit pick"); new tabs, the bar swipe, Close All Tabs, Reopen Closed Tab, the archive
-  and the start screen follow the window's profile. Closing a tab never shows another profile's
-  page in its place. A split may show two profiles side by side (each web view has its own
-  store); a visit is recorded in its own tab's profile. (Since D9, 2026-11-30: a split pairs one
-  profile's tabs only.)
-- **Switched from the tab switcher.** With a second profile, a capsule over the cards names the
-  profile listed ("Work ⌄"); its menu lists the profiles (the shown one checked), New Profile,
-  Rename Profile and Delete Profile. Picking one lists its tabs, like the private toggle: nothing
-  else changes until a card or New Tab is opened there. Until then New Profile is in the gallery's
-  More menu. The switcher's room stays reserved while the private list shows, so the cards never
-  jump. Not in Settings: options live on the thing they act on (docs/ui-reference.md), and
-  Safari's Settings detour is the friction reviewers name.
-- **No surprises:** the start screen says "Start with a search or an address in Work." once
-  there are two profiles; an empty profile list says "Tabs in Work show up here, with Work's own
-  logins and history."; the gallery opens on the window's profile (or, with nothing there, the
-  profile used last). **Delete asks once** and counts what goes: "This deletes 3 open tabs,
-  archived tabs, history, favorites, website logins and site data in Work. This can't be undone."
-  Delete Profile sits alone in the menu's last section. Then its tabs close without a Reopen (their data is gone), its history database and
-  its website data store are deleted after its web views are released. WebKit refuses to remove a
-  store still in use, so the removal is tried again a moment later and, failing that, at the next
-  launch (`removeLeftoverProfileData`); a profile folder left by a crash goes at launch too.
-- **Private tabs stay one mode for every profile**: one list and one in-memory store. The
-  switcher hides over them; deleting a profile leaves them open.
-- **Limits (FixedChoices):** six profiles (the menu fits the Duo's outer screen), names up to 24
-  characters, unique ignoring case.
-- **Test isolation:** an isolated run maps each profile to a fresh store identifier recorded
-  with the run's own store and removed with it (`IsolatedStores`); profile databases live in the
-  run's temporary folder or in memory. `check-isolation.zsh` allows the identifier APIs only in
-  `AppWebsiteData` and checks the mapping.
-- **Widgets, Spotlight and Shortcuts follow the window's profile.** `SystemSync` follows the
-  favorites of the window's profile's database, switching when the window moves to another
-  profile, so the Search widget, Spotlight and "Open <favorite>" offer the favorites you see above
-  the keyboard. (2026-12-18: Spotlight and the "Open <favorite>" phrase no longer show favorites;
-  see "Spotlight: no pages".) Their commands (search, open a link or a favorite) and links from other apps open
-  in the window's profile, as a typed address would. Handoff sends the page on screen, whichever
-  profile it is in; private tabs never.
-- **Perf:** nothing on the launch path for one profile. A second profile's database opens once
-  per launch, off the main thread (`profile.dataOpen`); its store is made with its first web
-  view. Rules cost one extra pass over the window's tabs only while two profiles exist.
-
-## Tab cards follow the finger (2026-11-27)
-
-- **Chosen:** a gallery card is lifted by `LiftGestureRecognizer`, not a `UIPanGestureRecognizer`.
-  It measures the finger from touch-down and decides the axis after 6 pt: within 60° of straight up
-  lifts the card, flatter fails at once so the gallery scrolls (`CardSwipe.isLift`, shared with the
-  scroll view and the empty-space swipe, so exactly one of them takes a move). The card's offset is
-  the finger's travel, set directly each touch event, with the 6–12 pt before the lock paid back over
-  the next 12 pt (no jump on the first frame, exactly under the finger after). Why: the owner found
-  dragging a tab hard, "not like Arc or the iPhone app switcher at all". Measured on the simulator
-  (docs/research/tab-drag-feel.md): before, the card moved only after 70 pt of finger travel and
-  rested at 49 pt under a 90 pt drag (a pan begins after its hysteresis and counts from there, and an
-  `interactiveSpring` trailed it further), and a short flick never moved it. Now it moves after the
-  lock and rests at 90 pt under 90 pt; a short flick closes.
-- **Release:** a flick faster than 500 pt/s up closes (was 800: a light flick fell short), as does a
-  projection (0.99) past 40% of the card's height. A card that stays springs back with the release
-  velocity, and a closing card flies on with it, both frame by frame on a `SpringDriver`, so a
-  finger can catch either mid-flight from where it is on screen. The throw no longer continues a
-  tracking animation (there is none now).
-- **No resisting card.** The owner also asked that a card that cannot be dismissed resist a lift
-  and spring back, with no words; then asked for the New Tab card to go. Gallery items are never
-  pinned (nothing pins a tab), so no card is left that cannot close and the resisting lift was not
-  built. If one comes back: UIScrollView's rubber band toward ~80 pt, a slight shrink, one soft
-  "nothing there" bump, spring back (docs/research/tab-drag-feel.md).
-- **Kept:** horizontal swipes scroll the cards; a tap opens; the long press keeps the menu and the
-  drag to reorder (their interactions stay on the card's body).
-
-## The switcher has no New Tab card (2026-11-27)
-
-- **Chosen:** removed the paper New Tab card that sat beside a lone card (and its grow-in, hold
-  during the zoom, VoiceOver entry and the grid's centered pair). With one tab the card rests
-  centered, in the cascade and in the grid, and New Tab is the "+" in the bar under the cards.
-  Why: the owner, "I don't like the New Tab thing in the tab switcher. Get rid of it; there's
-  already a simple button under all the tabs." The app switcher with one app shows one card.
-- **Kept:** the bar swipe's New Tab card past the last tab (`TabSwipe`): a different gesture
-  outside the switcher, not what the owner named.
-
-## Gallery open and bar swipe speed (2026-11-27)
-
-- **The device gate missed both targets on spring tails, not stalls** (gallery 680 ms, swipe
-  526 ms; breakdown in docs/research/perf-gallery-swipe.md). The gallery's critically damped
-  0.42 s spring needs 0.58–0.66 s to come within half a point; the swipe's 0.35 s / 0.12 spring
-  overshoots 2–3 pt on the Duo's 951 pt inner page and creeps back for ~0.2 s.
-- **Springs retuned, same pace:** the gallery zoom is `.spring(0.42, bounce 0.06)` (damping 0.94:
-  the same first half, the last points sooner, overshoot under 0.2 pt) and the bar swipe
-  `Spring(0.28, bounce 0.08)` (damping 0.92: 95% of the way a touch sooner than before, overshoot
-  under half a point on any width, at rest in ~0.26–0.30 s). Critically damped was tried on paper and is
-  slower to rest. Motion table updated with the reasons.
-- **The settle rule is unchanged.** `gallery.show` and `tab.swipeSettle` still end when the motion
-  is within 0.5 pt of its target and moving less than 0.5 pt a frame; the motion ends sooner, the
-  metric does not end earlier. The gallery's settle watch now samples at 120 Hz.
-- **`gallery.openTab` ends at visual rest too**, and both zooms end their run there: the layers
-  stop at their model values (under half a point away) and the live page, or the gallery's
-  touches, take over then instead of after Core Animation's ~1 s settle (perf program: the
-  interval read ~1,490 ms on the simulator).
-- **The card-to-page landing is one step** (design review): the page's buttons come back as the
-  card starts growing (not after it lands), and the gallery's blurred backdrop fades in and out
-  with the zoom over the third of the way nearest the page, so no dark rail is left beside a
-  landed page.
-- **`gallery.show` starts earlier: at the tap.** The shell begins it in `presentGallery` and hands
-  it to the transition, so getting the gallery ready and the page's snapshot count. Stricter than
-  before (the old start left out building the gallery), and the kept gallery cannot move work
-  outside the metric.
-- **One gallery kept ready.** Built at idle (a second after the tab list changes, in the default
-  run loop mode) as a hidden child laid out at the page's size, cards placed and pictures decoded
-  off the main thread; closing hides it; opening calls `prepareToShow()` (a diff, no new views).
-  Before, every tap built the view controller, blur and cards on the main thread (8–66 ms before
-  the zoom could start) and neighbouring cards' pictures arrived a few frames late. Cost: the
-  gallery's views and its decoded thumbnails (cache-limited) stay in memory; a memory warning drops
-  them. Not built with side tabs (the sidebar is the switcher).
-
-## Tab switcher UX audit fixes (2026-11-27)
-
-From docs/research/ux-audit.md, items 6, 10, 11, 12 (gallery part) and 25.
-- (Replaced 2026-12-23, "The switcher's bar stands still".) **The gallery bar re-centres** when More, Done or "+" leaves (one card; the regular list while
-  a private tab shows). Lead's call over hide-in-place: the empty slot read as a misaligned bar.
-  The change waits for a bar at rest (no scroll, lift or reorder under a finger): the leaving
-  control fades (`Motion.quick`), then the rest glide to the centred row (`Motion.barGlide`,
-  0.3 s, no bounce). Mid-gesture it lands without motion.
-- **The Private toggle shows its state:** on, a filled hand on a light disc (the selected look
-  of a glass bar button); off, the outline hand like its neighbours.
-- **Large text:** the gallery (titles and bar) stops growing at the pill's cap
-  (`maximumContentSizeCategory = .extraExtraExtraLarge`); "Done" truncates past 120 pt; a long
-  press on the bar shows the Large Content Viewer.
-- **Cards run to the screen's edge** except on the side of the system's vertical bar (the Duo's
-  outer screen), found from `traitCollection.verticalBarEdge`. In iPhone landscape the cascade
-  now scrolls past the Dynamic Island's inset like the app switcher.
-- **Duo inner: bigger cards, no white strip.** The grid is two columns there (one each side of the
-  fold) as wide as two rows allow: about 334 pt in landscape, was four 217 pt columns
-  (`TabGalleryChoices.minGridCardWidth` 180 → 300). Thumbnails leave out the strip a floating top
-  bar covers (`WKSnapshotConfiguration.rect` from `obscuredContentInsets.top`), and the page↔card
-  zoom slides that strip out of the card over the way so the landing matches the thumbnail. Cards
-  take the shape of the page below that bar (`pageTopInset`, grid aspect floor 0.62 → 0.55), so
-  the cropped thumbnail fills its card at the same scale the zoom draws it (Codex review).
-- **The selected card's ring is Lagoon** (`Palette.accent`), not coral: coral is kept for the one
-  thing that matters on screen, the progress bar's tip (profiles lane design review).
-
-## Archive after a week by default (2026-11-27)
-
-The owner asked for a week instead of a day. A day archived tabs people still meant to come back to within the week; a week keeps those and still clears the clutter. People who already picked a value in Settings keep it; only the default changes (`FixedChoices.defaultArchiveAfter`).
-
-## Archive after a day by default, again (2026-12-09)
-
-The owner: "change the default clean up for tabs to one day, I like it better." `FixedChoices.defaultArchiveAfter` goes from One Week back to One Day; the 2026-11-27 entry above stays as history. "After 1 Day" was already a choice, so no choice is added. The Intro's "Tabs you leave for a day move to a searchable archive." and the App Store text follow.
-
-- **Everyone gets it (owner, 2026-12-09 night, asked whether testers with One Week saved should move too):** "everyone gets one day". A one-time change at the first launch of this build turns a saved One Week into One Day, and only that: any other saved value (12 hours, One Day, Never) can only be an explicit choice and stays. It runs once per install (`AppDatabase.applyArchiveDayOnce`, called when the shell attaches the database, off the main thread): the new value and a marker row (`archiveDayApplied`) are written in one transaction, so a kill leaves neither or both and the next launch tries again; the marker stays, so someone who picks One Week afterwards keeps it. Nothing is written for a person who never chose: the default (One Day) applies. Settings live in the device's own database and iCloud sync does not carry them (`SyncSchema` has no setting table), so two devices cannot flip the value back and forth; each runs its own change once.
-- **First pass after the update:** one pass at launch archives every tab not opened for a day, except pinned, private, empty, on-screen and media-playing tabs, and the switcher says "N tabs archived · Show" once (the existing notice counts every pass; a test pins it for a pass of 40). Tabs sit in Archived Tabs for 30 days and one tap brings one back.
-- **The 1,000-tab archive limit no longer drops tabs silently:** the archive keeps at most 1,000 tabs (`FixedChoices.archivedTabLimit`) and used to delete its oldest past that, so a big first pass could push out older archived tabs. A pass now moves only what fits (limit minus what the archive holds, counted after the 30-day prune), longest idle first, and leaves the rest open for a later pass. This holds for every pass, not only the first, so a full archive stops taking tabs until its oldest leave after 30 days.
-
-## Archive after a week, for everyone (2026-12-23)
-
-The owner: "Change it to 1 week by default for everyone on 1.1, even if they had changed the default; everyone on the next update gets reset to the default of 1 week; they can still change it in Settings." And: only at that one update; every later one leaves what the user chose, or the default. `FixedChoices.defaultArchiveAfter` is One Week; the choices and their order stay. Nothing in the app announces it (owner: "just silent change"); the release notes have one line.
-
-- **The reset is a migration, `v21.archiveOneWeek`.** It saves One Week as the choice, over any other, Never and 12 Hours too. SQLite commits it with its record in `grdb_migrations`, so it runs once per database and a kill leaves neither. No code checks anything at each start; 1.0's one-time change to One Day (`applyArchiveDayOnce`) is gone. The step must never be copied, renamed or renumbered.
-- **Before the first archive pass.** The database is migrated as it opens, and the shell runs no pass until it has read the settings from it.
-- **When it runs.** Once per database, never again on one that has had it. A backup made after the update carries the record: the choice stays. A backup from 1.0 has not had the step, so it runs once there, and a choice made after that backup is gone with it. A reinstall or a lost database starts new: the default. Plain never rebuilds a damaged database, so no copy keeps the choice and loses the record. TestFlight and the App Store version share one database when one replaces the other: the record stays. A 1.0 put back over 1.1 opens the database (it ignores migrations it does not know) and keeps the record; the step also writes 1.0's mark `archiveDayApplied`, so 1.0 keeps One Week.
-- **Between devices.** Settings stay on the device: iCloud sync has no setting table (`SyncSchema`), so no device can bring an old value to another or undo its choice.
-
-## UX audit leftovers: legibility, landscape, Back to the opener, errors (2026-11-27)
-
-The shell and engine items left from docs/research/ux-audit.md.
-
-- **A paper ground under the floating glass (`ChromeScrim`), not a stronger tint or a band.**
-  The pill's tint was already 88% Paper; Liquid Glass still showed body text almost unblurred
-  under the host and the buttons. The background color (82%; 92% in dark mode, where light text
-  showed through more) fills each glass shape from 1 pt inside its edge, softened over 2 pt, and
-  nothing past it. It sits inside each control behind its glass, so it moves, scales and fades
-  with the control at no per-frame cost (one layer shadow with a fixed path, no offscreen pass).
-  Two design review rounds rejected anything wider (5 pt, then 3 pt past the glass, feathered 8
-  and 6 pt): over a colored footer it read as a cream halo joining the capsules. The page shows
-  in the 6 pt gaps between capsules, so they float apart; a band or a page-colored scrim were the
-  alternatives (a band is what the owner removed at the top).
-- **Compact height is one bottom row.** The top bar's split shape (Back and Forward in a capsule,
-  Tabs, Share and More in another) at the bottom row's ends, with the pill between them in a
-  fixed place. Unlike the top bar's, the leading capsule keeps both slots (Forward hides in
-  place), so it never changes shape inside a mode (state rules, principle 5; design review). Kept at the bottom rather than moved to the top: the thumb stays where it was in
-  portrait, the scroll-chrome rules apply unchanged (`ChromeGeometry` treats it as a bar-less
-  row), and the top inset belongs to the top bar lane. 69 pt of 402 at rest on an iPhone 17
-  (17%, was ~40%).
-- **Back to the opener is a pop.** A snapshot of the closing tab's page slides off toward the
-  trailing edge over the live opener, which comes in from 30% behind (`Motion.backToOpener`,
-  `.spring(0.35, bounce 0)`, a button drives it); Reduce Motion crossfades. The opener is live from
-  the first frame, so the motion never blocks input. The swap's own layout lands before the
-  motion starts, so the pill's text never slides with the pages.
-- **The link preview is sized so the whole menu fits** (`LinkMenuRules.previewSize`): the window
-  less the safe area, the menu's rows at the current text size and its section gaps; at most
-  1.3 times as tall as wide; beside the menu in compact height.
-- **`http://` addresses that HTTPS can't help load as asked** (`NavigationRules
-  .keepsHTTPAsRequested`: IP addresses, `localhost`, `.local` and other private names, one-word
-  intranet hosts, explicit ports other than 80), via the navigation's `WKWebpagePreferences`.
-  Measured on the iPhone 17 simulator: for `http://127.0.0.1:<port>` WebKit already went straight
-  to HTTP (the request reached the server in the same second, before and after the change), so the
-  audit's 5 s blank page was the cold launch and the first web process, not the upgrade. The rule
-  stays for the names WebKit does try to upgrade. The progress bar now creeps toward a third while
-  the engine reports nothing (Safari's cue), so a slow server never looks stuck.
-- **Error sentences come from `LoadFailure`** (BrowserCore, tested on macOS): the error's domain
-  and code, then its underlying error. The audit's "refused connection" was port 9, which WebKit
-  refuses itself (`WebKitErrorDomain` 103); it now says "Plain doesn't open pages on this port."
-  A real refused port says "The site isn't answering."
-- **Lead's calls:** the intro's "Made for iPhone Duo" row shows only where the window can be a
-  foldable's (`IntroRules.showsUnfoldRow`: a vertical bar edge, or both size classes regular;
-  Plain is iPhone-only), never from the device model. An empty private tab's shortcut says
-  "Regular Tab", since it leaves private browsing (later "Leave Private": "Private mode you can't miss").
-- **Sheets' empty states** are `PaperEmptyState`: symbol and sentence in ink secondary, body text.
-
-## The archive clears itself after 30 days (2026-11-27)
-
-The owner worried that week-long archiving would make a mess of the archive. Plain keeps one
-Archive and makes it tidy by itself.
-
-- **Research.** Safari on iPhone: Settings > Safari > Close Tabs is Manually, After One Day, After
-  One Week or After One Month, and those tabs close outright, with no archive in between
-  ([MacRumors](https://www.macrumors.com/how-to/auto-close-old-safari-tabs-in-ios/), secondhand).
-  Arc: idle unpinned tabs archive after 12 hours by default
-  ([Arc help](https://resources.arc.net/hc/en-us/articles/19228855311127), read through search
-  snippets: the page refuses direct fetches), up to 30 days (Digital Trends, Zapier, secondhand),
-  and the archive keeps them until "Clear Archive" is run by hand: no age limit was found. That
-  is the pile the owner pictured. Chrome on Android: a tab not used for 14 days (7, 14 or 21) moves to a separate
-  "Inactive tabs" section, and tabs there close by themselves after 6 months
-  ([Chrome help](https://support.google.com/chrome/answer/2391819)).
-- **One place, not two.** Chrome's inactive section is a second place for the same tabs: people
-  must learn which one a tab went to. Plain's archive already is that place, so it gets the
-  clean-up instead of a sibling.
-- **Archived tabs leave after 30 days** (`FixedChoices.archivedTabLifetime`), in every profile, with
-  their state files. Their pages stay in History, so "where did it go" has an answer. With the
-  week default a tab leaves about five weeks after it was last opened: later than Safari's
-  longest choice (a month, closed outright), and the archive stays a month deep instead of
-  growing for ever as Arc's did. The newest 1,000 (`archivedTabLimit`) stays as the safety net.
-- **Pruning** is a `TabChange` (`pruneArchive(archivedBefore:)`) written in the tab writer's chain,
-  off the main thread and in order with every other change: at launch and each return (with the
-  archive pass, whatever the Archive Tabs setting) and when the app moves to the background. One
-  indexed query; at most the archive's 1,000 rows.
-- **The Archive screen is in sections** by when tabs moved there: Today, Yesterday, This Week
-  (the five days before yesterday, so the three make the last seven days) and Earlier, newest
-  first, like History's days. No "Older": nothing in the archive is older than 30 days. Search
-  stays at the top, and each row is still one tap to restore. With no query it reads the whole
-  archive, so every section is complete; a search shows its best 200. Grouping runs off main.
-- **Footer**, once under the last section, follows the setting: "Tabs you haven't opened in a week
-  move here and leave 30 days later." (12 hours, a day); with Never: "Tabs here leave after 30
-  days." "30 days later" names the start (design review); one sentence, no comma.
-- **Each row's date speaks its section's terms**, as History's times do: a time for Today and
-  Yesterday, the weekday for This Week, the date for Earlier. Relative times ("17 hr. ago") read
-  oddly under "Today", and "yesterday" under Yesterday repeated the header.
-- **Measured** (macOS `swift test`; iPhone 17 simulator on a quiet host): the whole archive (1,000
-  rows) reads in 11.7 ms and groups in 3.5 ms, both off main; a prune of 500 expired tabs with their
-  state files takes 37 ms off main. The Archive's `archive.load` (read and sections, from the
-  sheet's first frame) is 66 ms with 1,000 tabs against 33 ms with 7. Rows are lazy (`List`).
-
 ## Switched-off features: one quiet line at the moment of need (2026-11-27)
 
 Research and the full matrix: docs/research/permissions-states.md. Owner: "handle properly when
@@ -2299,292 +2167,6 @@ launch" and "through the P"'s "no haptic". Code: `SplashPlan` in `FeatureUI/Spla
   launch in the UI tests folded on the GPU. Frame strips: iPhone 17 and the Duo's inner screen,
   light and dark.
 
-## Duo inner screen: the sidebar, in both orientations (2026-11-27)
-
-Owner, on the Duo: "The Duo inner screen sidebars need some love and proper design, and I think we
-can use web favicons instead of URL initials [...] more elegant and premium, with proper
-transition animations. Right now in portrait the sidebar disappears."
-
-- **Looked at:** Safari 27.3's Vertical Tabs (a left strip, icons by default, dragged wider for
-  titles; reviewers: "icon-only tabs are hard to tell apart", `docs/research/safari-duo.md`),
-  iPadOS Safari's sidebar (a list of titled rows with close buttons, a button to show and hide
-  it, costs width) and Arc's (favicon tiles on top, titled rows, the tab on screen a lifted
-  card, New Tab as the first row, the page a card beside it).
-- **Chosen: one column, two widths.** A 52 pt rail of site icons on 32 pt tiles; the same rows
-  at 260 pt show the title and a close button. Top to bottom: New Tab on the top bar's row
-  (Lagoon plus on a tinted tile; a long press offers New Private Tab), the tabs, private tabs
-  under a hand, and Show Titles at the bottom edge, clear of the home indicator. Every tile
-  stands in one column and every label starts on one line, so the rail is the left 52 pt of
-  the wide list and nothing rearranges between them. Paper, a hairline to the page, no glass:
-  the column is docked beside the page, and glass is for what floats (ui-reference).
-- **Three ways to widen, one way each to close and add:** drag the sidebar sideways (it follows
-  the finger, as before), tap Show Titles (Hide Titles when wide), or ask for the tab's menu.
-  Safari's drag alone is not discoverable; the bottom row is the "clear control". Close is the
-  row's button when titles show, the tab's menu and VoiceOver's action in the rail. No pin
-  control: nothing in the app pins a tab yet (state-rules, gap 21), so the rail draws none.
-- **The tab on screen is Lagoon:** a tinted card (`Palette.pressed`) ringed in
-  `Palette.accentOnGlass`, around the tile in the rail and across the row when wide. A split's
-  other pane keeps its quiet outline. The mark's width follows the sidebar's edge, so the clip
-  never cuts it; choosing another tab fades the mark out there and in here (`Motion.quick`),
-  nothing slides.
-- **Portrait keeps the sidebar.** It used to fall back to the strip there: 669 − 52 = 617 pt of
-  page, under the 640 pt side-tabs minimum. The rail now docks down to a 600 pt page
-  (`FixedChoices.sidebarRailMinimumPageWidth`): 617 pt is still a desktop-width page, and Left
-  or Right means the same thing after a rotation, which is what the setting promises. Expanded
-  cannot dock there (409 pt of page), and the top bar cannot shrink beside it (409 pt less the
-  status corner leaves no address), so in portrait it opens as a drawer over the page and the
-  bar's leading end, with a shadow, above the chrome so its rows take the touches
-  (`DuoLayout.expandedSidebarCoversChrome`, `FixedChoices.topBarMinimumLane` 520 pt). A tab
-  picked, a touch on the page or the address field closes it. The page and the bar keep their
-  frames under it. Landscape docks Expanded (691 pt of page). Not chosen: the strip in portrait
-  (the complaint), a floating rail over the page (covers the page's own edge), no Expanded in
-  portrait (titles would need a rotation).
-- **Motion** (rows of the motion table added in docs/plan.md): the widths spring with
-  `Motion.sidebarSettle` (0.35 s, bounce only after a flick) and follow a finger 1:1; the
-  titles fade in over the first half of the way and the mark stretches with the edge, both
-  inside the same spring. Rows are laid out once at 260 pt and clipped, so a resize lays no row
-  out again; the page gets its new frame once, inside the spring. A tab opening or closing is
-  the list's own insert and delete; an icon that arrives after its row fades in over the letter
-  (0.2 s), and one already in memory is there with the row. A rotation or an unfold is the
-  system's bounds change: the rail is in the same place before and after. Reduce Motion: the
-  width change is a crossfade of the whole view, the mark and the icon appear without a fade.
-- **Perf:** rows scrolling in assign a ready bitmap (`SiteIconView`), never read or decode; the
-  drawer changes no frame but its own. Measured on the simulator, 50 tabs at 4000 pt/s in 120 Hz
-  steps: see `docs/perf-log.md` notes and `SideTabsViewTests`.
-
-## Site icons (2026-11-27)
-
-Tabs showed the first letter of their host. They show the site's own icon now, everywhere tabs
-are listed: the sidebar, the strip and the switcher's cards. The favorites above the keyboard
-show theirs too, on their disc, once the site has been visited.
-
-- **Fetched once per site** (`WebEngine/FaviconService`). When a main-frame load finishes, a
-  dictionary lookup decides: a site seen this launch costs nothing. Otherwise the profile's
-  database is asked; an icon stored within 14 days ends it. Else the page is asked once for its
-  `<link rel="icon">` and `apple-touch-icon` links (one `callAsyncJavaScript` in the engine's
-  content world; nothing is injected into pages), the best is downloaded, and `/favicon.ico` is
-  the last try. Best is the smallest that is at least 60 px (20 pt at 3x), then the touch icon,
-  then smaller ones; at most four tries, 768 KB and 8 s each. A site with no icon is asked
-  again after a day. SVG icons are skipped (ImageIO draws none), and an HTTPS page's icon must
-  be HTTPS.
-- **Off the main thread:** the download (an ephemeral `URLSession` with no cookies, no cache
-  and no credentials, so the request says nothing about the person), the scaling to at most
-  96 px and PNG encoding (ImageIO), the database, and every decode. The main thread asks the
-  page and assigns bitmaps. Signposts: `favicon.fetch`, `favicon.decode`.
-- **Decoded at the size shown.** A view asks for its own pixel size (`iconSide × displayScale`);
-  the service decodes with ImageIO's thumbnail path into a bitmap of exactly that size and
-  keeps it in an `NSCache` (4 MB, about 300 icons; dropped on a memory warning). Rows asking
-  for the same icon share one decode.
-- **Stored per profile.** Each profile's icons live in that profile's own database (the
-  `favicon` table every profile database has, keyed by host), so one profile's list of visited
-  sites never shows in another's file, Clear History and Data clears them all, and deleting a
-  profile deletes its icons with its history. Maintenance drops icons not refreshed in 90 days.
-- **Private tabs: memory only**, at most 64 sites, in a cache of their own, gone when the last
-  private tab closes. Nothing of a private tab reaches a database, and a regular tab's row
-  never shows an icon only a private tab fetched.
-- **(Replaced 2026-12-01 by "Site icons in their own shape": no tile.) The tile.** Every tab has the same lifted tile whatever its icon, so a rail of mixed icons
-  keeps one rhythm. The icon's pixels decide the tile once, off the main thread: an opaque icon
-  or a colorful shape sits on the surface color; one dark shape on a clear ground (a black
-  logo) keeps a light tile at night, one light shape a dark tile by day
-  (`SiteIconStyle`, `Palette.iconTileForDarkMark`). The switcher's cards have no tile, so there
-  the shape comes drawn on a light rounded one. Sites without an icon keep their letter, now in
-  New York on the same tile.
-- **Not chosen:** a favicon service on a server (a third party would learn every site), WebKit's
-  private icon database, `LPMetadataProvider` (a second full page load per site), an injected
-  user script on every page (work on every page for something needed once per site).
-- **Not built here:** icons in the widgets (they read a shared file the app writes; polish
-  backlog). A favorite never visited since this build keeps its letter until it is. (Built
-  later: the medium widget shows the icons, `SearchWidgetContent.icons`, `WidgetUI/SearchWidgetView.swift`.)
-
-
-## Duo inner screen: one tab shows no tab list; every tab is its own plate (2026-11-27)
-
-Owner, on the public beta: "if I have one tab, the whole bar shows, and this looks weird [...]
-Arc doesn't do this at all, so we can't copy it." And: "Non-selected tabs on the Duo don't look
-like separate things; they're just part of the whole bar."
-
-- **Looked at:** Safari (iPadOS and macOS, and 27.3's vertical tabs) hides its tab bar with one
-  tab unless told to always show it; Chrome on iPad always shows its strip, one tab stretched
-  across a bar that says nothing; Orion follows Safari; Arc's desktop sidebar always shows, but
-  it is also where the address, the spaces and the pinned sites live, so it is never a list of
-  one thing.
-- **Chosen: the list earns its place from the second tab,** for the strip (already so) and now
-  the sidebar too (`DuoLayout.showsSidebar`). Plain's top bar holds the address and the
-  buttons, so with one tab the sidebar would be a column for one tile and a plus. The page gets
-  the whole width; the Tabs button opens the switcher, as it does for one tab everywhere; New Tab
-  is in the tabs menu, in More, and typing in the address opens one.
-- **Not chosen: keeping a compact New Tab affordance in the rail's place.** A 52 pt column for
-  one button costs the page as much as the rail and reads as a list that failed to load.
-- **The motion makes it read as meant.** The second tab brings the list in from its edge
-  (`animateTabListPresence`): the strip drops from under the bar, the sidebar slides from the
-  side, in the sidebar's own spring (0.35 s, no bounce), and the page takes its new frame once,
-  inside it. The list is built at its resting frame and only its transform and opacity move;
-  leaving, a picture of it goes back the same way while the layout is already the one-tab
-  layout. Reduce Motion: a 0.2 s crossfade. Signpost: `tabList.presence`.
-- **The sidebar's state is kept:** Rail or Expanded (and Hidden by the Tabs button) come back as
-  they were with the second tab.
-- **Plates:** each tab in the strip is a 30 pt plate, 6 pt of glass between two: not on screen,
-  a veil of the card's color with a hairline (`Palette.tabPlate`, `tabPlateEdge`; a private tab
-  on `privateTabPlate`) and a secondary title; on screen, the solid card with the Lagoon ring
-  and a semibold title. Safari's iPad tab bar and Chrome's tab shapes do the same job; the
-  veil keeps Plain's glass showing through, and the hairline keeps the edge over a white page
-  or a black one. The sidebar's titled rows get the same plate, faded in with the titles; in the
-  rail the tile is the shape, and a second box around it would be noise.
-- **The strip brings the tab on screen into view** when a restored session arrives after its
-  first layout (seen on the real inner screen: twenty tabs, the twentieth on screen, the strip
-  resting on the first).
-- **(Replaced 2026-11-30 by "Tabs on the bar": the row spans its lane.) The strip is as wide as its tabs** (owner: "The whole bar should grow with the number of tabs
-  it has when there are two or more"). Each tab rests at 180 pt
-  (`FixedChoices.tabStripRestingItemWidth`), so two tabs are a 422 pt bar, and New Tab rides its
-  end; it reaches the lane at five tabs in landscape and four in portrait, then the tabs share
-  the lane down to 140 pt, then scroll (as before). **From the leading edge, not centered under
-  the address:** centered, every tab would move each time one opens or closes; from the edge a
-  tab keeps its place and only the bar's end moves, as Safari's and Chrome's tab bars do. The
-  bar's width changes in one spring (the sidebar's, 0.35 s, no bounce): one layout pass, the
-  frame interpolated by the system. A stretch by transform was not used: it would bend the
-  capsule's ends and the tabs with it.
-- **The strip starts 10 pt under the status items** (`FixedChoices.tabStripStatusGap`; owner:
-  "The tabs bar should be below the status indicators; right now it's slightly under them").
-  The items end at 69 pt, and their backing reaches about 6 pt further, so at 74 the strip's
-  top edge slid under it. Now 80 pt in both orientations (`TopChromeGeometry.stripTop`: 10 pt
-  under the row the items sit on); the page's first line moves from 112 to 118. A corner that already runs down to the safe area's
-  top keeps the row's 4 pt. Leaving with the bar, the strip keeps 4 pt from the items.
-  `DuoInnerStatusRowTests.theStripStartsBelowTheStatusItemsWithAGap` holds the device's numbers.
-- **Clarity audit, inner screen:** the top bar's trailing capsule holds only the buttons that
-  show, packed toward More (the start screen showed 132 pt of glass around More alone); More
-  never moves, as Back never does in the leading capsule. A pill too narrow for "Not Secure —
-  host" (portrait with the side pane open read "…ure — localhost") shows the warning as its
-  symbol and the host whole. A tab in the rail shows its site's icon; a site without one (a
-  local test page) keeps its letter on the same tile.
-- **Code review, round 3** (Codex): a split is offered only where it fits beside the rail the
-  second tab brings (`DuoLayout.splitAvailable` counts the rail whenever Left or Right is in
-  effect); the Tabs button's rules are read again when the sidebar comes or goes; a tab list on
-  its way out is a picture owned by the shell, ended by the next change, a rotation or a fold,
-  and taken from what is on screen when the change interrupts an entrance; under Reduce Motion
-  the list is there or gone inside one crossfade; the strip's width follows its tabs off screen
-  too; only the top bar packs its trailing capsule (a phone's one bottom row keeps its slots),
-  and only the top bar's pill shortens "Not Secure".
-- **Haptics for the tab lists** (app-wide plan): Show Titles keeps its tick; a drag on the sidebar
-  ticks once as the titles come in and once as they go, with a band between
-  (`FixedChoices.sidebarTitlesTick`: in past 0.6 of the way, out under 0.4) so the edge never
-  chatters; a tab dragged to reorder in the strip or the sidebar ticks at each new place and
-  lands with `.drop`. Neither list applies a snapshot inside the reorder handler (a crash on
-  TestFlight in the strip): the reload runs once the reorder is committed.
-- **Design review, round 2** (Codex, on captures of the real inner screen): a private tab in the
-  strip carries a small hand before its title (the strip has no "Private" header, and the tab
-  on screen is a white card like any other); VoiceOver reads "Private" first. Left for the
-  backlog: a more solid card for the tab on screen, the private strip's glass tint over a
-  saturated page, and a clipped first plate where five tabs overflow in portrait.
-- **Rows are touched on their tile.** A sidebar row is as wide as the titled sidebar and clipped
-  by the rail, so its middle lies under the page: VoiceOver, Switch Control and UI tests
-  activated the page instead (found by `DuoTests` on the real inner screen). Each row's
-  `accessibilityActivationPoint` is its tile's middle.
-- **Measured** (simulator, 50 tabs, 4,000 pt/s in 120 Hz steps, `SideTabsViewTests`): the rail
-  costs 1.0 to 2.2 ms of main-thread work per frame at the 95th percentile and the strip 0.9 to
-  2.0 ms, against the 8.3 ms a 120 Hz frame has; no site icon is read on the main thread while
-  scrolling. The longest single step was 2 to 6 ms on a quiet host and 42 to 64 ms once in a run
-  on a loaded one (the host, not the list: it moved between the rail and the strip from run to
-  run). To confirm on the device with Instruments.
-
-
-## Search sheet: the pill grows into it (2026-11-27)
-
-Owner, on TestFlight: "I don't like the way the address bar expands out. Really look at what Arc
-does. It's not even clear how I dismiss the one you implemented. I like how the bar/text field
-ends up at the top, and I like how the transition grows into the expanded thing. And also the
-options on the text field and the sizing of the text field." The field rests at the bottom as
-before; expanded, it goes to the top. Arc Search's expand was read frame by frame from the owner's
-recording; the spec, the frames, the transition table and the reasons are in
-docs/research/arc-address-expand.md. This supersedes the layout in "Address focus and the page
-sheet" (the field above the keyboard, rows hanging over it, a paper veil): the two intents, the
-rows' content and the copied-link rules there stand.
-
-**What changed.**
-
-- **One sheet, one motion.** A tap grows the pill into a paper card over the dimmed, still sharp
-  page: the pill rides up to the card's top (18.7% down the screen, Arc's place) and is the field;
-  rows run top down under it; the card runs to the bottom edge behind the keyboard. One progress
-  value (0 rest, 1 open) on `SpringDriver` with `Motion.searchSheet` (0.28 s, no bounce: Arc's
-  move measured at 90% in ~170 ms, no overshoot). The open layout is made once, before the first
-  frame; frames set transforms and opacities only. Closing is the same motion backwards, and the
-  resting constraints come back at progress 0, where the motion left the pill.
-- **The field no longer follows the keyboard.** `keyboardLayoutGuide` only bounds the rows now
-  (whole rows only, as before, cut at the keyboard instead of the top).
-- **Rows top down.** Favorites sit between the field and the rows while the field is empty;
-  Browse for Me's row is the first place under the field while typing; the best suggestion is the
-  first row. The paper "plate" behind the rows is gone: the card is the surface.
-- **The veil is a dim.** `FrostView` was 70% paper over the whole page; it is now a light dim
-  (`Palette.sheetScrim`), because the card carries the content and the page above it should stay
-  readable as the place to go back to.
-- **The way out.** The handle at the card's top (tap, or the swipe it marks), an interactive swipe
-  down on the card or the field, a tap on the dimmed page; Cancel beside the field under a top
-  bar. Why the handle and not Cancel on phones: research note §4.
-- **Under a top bar (Duo inner).** The pill stays in the bar's row and widens into the field (up
-  to `FixedChoices.topBarPillMaxWidth`, with Cancel's room kept beside it; the bar's buttons fade,
-  so it need not stay between them); the card grows down from it (a clip whose height follows the
-  progress; its content is pinned to the top and never lays out). Before, the pill left the bar
-  for the keyboard and came back, a jump across the screen.
-- **The motion shows all of itself.** The render server plays it, so the keyboard's start (a stall
-  of several frames on the main thread) never touches it ("The address bar's stutter", 2026-12-22;
-  until then the frames were stepped on the main thread and a late one was capped at 1/30 s).
-- **Hardware keyboard.** Command-L opens the sheet; Escape or Command-period closes it.
-- **Field options.** Microphone (on-device dictation, `FieldDictation`; Speech and the microphone
-  are asked for on the first tap; `NSSpeechRecognitionUsageDescription` added) and Browse for Me
-  (arms Return) in the empty field; the system clear button once typed; Copy as before.
-  `FixedChoices.dictationQuietEnd` = 2 s.
-
-**Considered and not taken.**
-
-- *A Cancel button beside the field on phones.* Clear, but it narrows the field the owner asked to
-  keep at Arc's size, and puts a second control beside the field's own ×.
-- *Animating constraints inside the keyboard's animation (as before).* The keyboard's curve is not
-  Arc's move, it cannot be caught mid-flight, and it lays out every frame.
-- *Masking a full-screen surface from the pill's outline to the card.* A mask over a blur costs an
-  offscreen pass per frame; a translation costs nothing, and the card below the pill's row is
-  hidden by its own opacity ramp for the first frames.
-- *Moving the field on the inner screen.* It is already at the top; moving it anywhere would be
-  the jump the owner objected to.
-- *Server dictation.* Never: speech stays on the phone or the microphone is not offered.
-
-**Costs.** Closing lays the root view out twice more at its start (once resting, once open) to
-read where the pill will rest; both passes run in the same turn and nothing is shown between
-them. The card is a blur under the keyboard for as long as the sheet is open (one more blurred
-surface than before; the paper veil had none).
-
-**Checked (simulators, 2026-11-27).** Captures read for each; the UI tests in
-`PlainUITests/Features/AddressBar/SearchSheetTests.swift`.
-
-- Duo outer (466×678), dark and light: rest, first frames, open, typing, armed, closed, page
-  sheet, edit address. 60 fps strips of the open and the close beside Arc's (research note §5).
-  `SearchSheetTests` 9 of 9, `AddressFocusTests` 6 of 6, and the suggestion, state-rule, summary
-  and feature-sheet tests that touch the sheet.
-- iPhone 17e (390×844), light and dark: portrait, landscape (the sheet starts under the safe
-  area), a rotation while open (lays out again, then closes to the resting pill), Dynamic Type
-  at accessibility XL and at XXXL, Reduce Motion (a crossfade, no movement; 9 of 9).
-- iPhone 18 Pro Max, light and dark: 10 of 10.
-- Duo inner, the real inner screen (Device Hub), dark, with the status corner: landscape
-  stills (the field widens in its row and stops short of the clock, Cancel beside it, the card
-  grows down, the page dimmed on both sides, a tap opens and Cancel closes to the resting bar),
-  `SearchSheetTests` 7 of 10 (the three swipe tests skip: a top bar's sheet has no swipe),
-  split panes and the side pane, portrait, book pose, and a fold while open: inner, closed (the
-  outer screen's sheet with its handle), book pose, open again, rotated, each laid out again,
-  then closed to the resting bar. Also the simulator's resizable window (951×669, 669×951,
-  475×669) driven from the keyboard, light and dark.
-- After the merge with dev's one-row bar for a phone on its side: rest, open, typing and closed
-  on the iPhone 17e in landscape.
-- `urlBar.ready`, simulator, Debug: 501–570 ms after the first run (863 ms cold); the device
-  gate decides.
-
-**Known.** `LaunchTests.testLongAwayOpensSearchOverTheLastTab` reads the first screenshot; on a
-loaded host the launch picture is sometimes not decoded by then (it fades in a moment later, as
-designed) and the test fails. Command-L depends on the browser being in the responder chain; in
-UI test runs it missed two opens right after a page load. XCUITest's Escape never reached the
-field in the simulator, so Escape is unverified there; Command-period closes.
-
-## A close button on every tab card (2026-11-27)
-
-The owner asked for a close button besides the swipe. Each card gets a × in its title row's trailing corner: a 24 pt plate inside a 44 pt target, drawn without a glass view (one per card would cost every scroll frame). It calls the card's existing close hook, so the motion, haptic, signpost and Reopen toast are the swipe's own. It lives in the card's body, outside the masked title row, so the mask never clips it; it sits at the edge of the part of the card that shows, so the focused cascade card (the next card over its trailing 22%) keeps one, and a card covered by more than half hides it. The gallery's scroll view cancels touches on it, so a sideways drag that starts on the × still scrolls.
-
 ## Haptics: abundant yet purposeful (2026-11-27)
 
 The owner asked for haptics "everywhere it makes sense to show the user a confirmation or a
@@ -2626,466 +2208,6 @@ interactions are in docs/research/haptics.md; the rules are in docs/ui-reference
   tests read (HapticsTests), and unit tests use `Haptic.recorder`. The perf gate never passes it,
   so the recorder stays nil there.
 
-## New Tab in the bar, in Share's slot (2026-11-27)
-
-- **Partly reversed 2026-11-29 (owner's choice; below, "The phone bar is one row"):** the "+" stays
-  in the Duo's vertical bar and top bar. The phone bar no longer has it.
-
-Owner: "a quick way to open a new tab instead of having to open the tab switcher. But I don't want
-to overload the interface." Research, options and the Codex review: docs/research/new-tab.md.
-
-- **Chosen: the bar's Share slot is New Tab ("+")** on every layout: Back, Forward, Tabs, New Tab,
-  More (phone bar, landscape row, the Duo's vertical bar, the inner screen's trailing capsule).
-  Share was the bar's one duplicate (the page sheet's last tile). Safari 26's default layout and
-  Chrome keep Share out of the bar; Chrome, Firefox and Brave put "+" in it. The bar stays at five
-  (Hoober: more than four or five items on a phone bar is trouble), with Tabs still in the
-  middle. Cost: Share is two taps (More, Share) instead of one.
-- **Same predicate as Share had** (`ControlRules.newTab`: shown on every page, hidden on Start),
-  so the bar's shape, the start screen's beside-the-pill bar and the vertical bar's packing are
-  unchanged.
-- **Tap: the kind on screen; long press: the other kind.** As the swipe past the last tab, a
-  private page's "+" stays private. No haptic on the tap (the haptics plan's rule 1).
-- **A stray "+" costs nothing.** Closing an untouched New Tab's search sheet by hand (a swipe down, a tap on the
-  page, the grabber, Cancel, Escape) goes back to the page it came from; the empty tab drops
-  (principle 7). Only that close, only with an empty field, only in the same pane, never from the gallery. Any load
-  or other end of editing settles the new tab (`NewTabReturn`, `dismissSearchSheet`, `returnFromUntouchedNewTab`).
-- **One New Tab button:** the strip's "+" on the inner screen is gone (the bar's sits right above
-  it, and with one tab there was no strip, so no "+"); the sidebar's New Tab shows only while the
-  bar has none.
-- **Settings stays in the page sheet.** It never had a bar slot, so moving it frees nothing.
-- **The New Tab card's haptics follow the haptics plan:** `threshold` at 80 pt, a tick back under
-  70 pt, a silent commit; it commits only armed and only on a finger let go (a cancelled touch
-  used to be able to commit an armed card).
-- **Perf:** no launch work (the button is built with the other four), nothing per frame. The tap
-  runs the existing `openNewTab`, so `newTabMs` measures it; the perf test now taps "+".
-
-## Private mode you can't miss (2026-11-27)
-
-Owner, on TestFlight: "It's a bit confusing how to turn off private mode, and it's also hard to
-tell when you are in it and when you're not." And: don't change the design drastically; Arc is
-confusing here too. Research: docs/research/private-mode.md (Safari, Chrome, Firefox, NN/g on
-modes: two visual cues, named modes, a labelled exit).
-
-- **Two cues on the pill, wherever it is** (bottom on phones and the Duo's outer screen, the top
-  bar on the inner screen): the glass turns a deep dusk violet in light and dark alike
-  (`Palette.privateGlassTint`, drawn with the dark style so text and glyphs are light; white text
-  above 10:1), and the private mark (`hand.raised.fill`, `Palette.privateAccent`) leads the host
-  and the field, with the word "Private" before the host on a page ("✋ Private  apple.com";
-  design review: the mark alone asked people to guess; not over the placeholder, which the empty
-  private tab's own screen explains). The buttons' glass and the toast follow. Was a lilac tint
-  that read as Paper in light mode. Violet, not Safari's black: a dark page or the dark app never
-  looks private. The mark and word are the pill's content, like "Not Secure —", not a badge:
-  nothing is added over the page. A long host loses its middle, never the mark.
-- **The glass is told it is dark.** Liquid Glass picks light or dark content from what is
-  behind it, so over a white page it drew dark text and glyphs on the violet. The effect views
-  get `overrideUserInterfaceStyle = .dark`, the pill's text is resolved for dark, and the bar's
-  glyphs are white (dimmed 45% when disabled) while private.
-- **The keyboard** is dark in a private tab, and the field also predicts, rewrites and
-  grammar-checks nothing (it never corrected or spell-checked). iOS has no "don't learn" flag, so
-  Plain claims nothing about learning. Page fields are WebKit's: no public control.
-- **The start screen of an empty private tab** is drawn dark on the private dusk with the
-  night's violet glow, "Private" with the mark as its title over "Plain keeps no history of
-  private tabs." (was "A private tab: Plain keeps no history of it.", which the title now says),
-  and its shortcut back reads **"Leave
-  Private"** (`hand.raised.slash`; was "New Tab", then "Regular Tab" from the shell polish lane, UX audit item 26: it turns this tab regular, and "Regular" is a word no other control says; the identifier stays `start.regularTab`).
-  More's top item reads the same there. The status bar is light over it.
-- **The switcher's control is "Private | Tabs"** (`GalleryModeSwitch`), in the bar where the hand
-  glyph was: two named sides, Private leading as in Safari, each with its count ("Private 2",
-  "Tabs 3"; no number at zero). The shown side sits on a filled capsule: violet for Private, warm
-  light for Tabs, so the mode reads at a glance and the way back is the other word, one tap.
-  Tapping the shown side does nothing. It drops the numbers before the bar would outgrow the
-  screen (Duo outer screen, large text), never the words; its text stops at Extra Large, with the
-  Large Content Viewer past it. Private cards carry the mark in every list.
-- **Close All Private Tabs** is in the switcher's More menu whenever the private list has a card
-  (the regular list keeps its two-card rule), and in the tabs menu on a private page with
-  another private page open. Its confirmation counts them; nothing comes back. Afterwards the
-  switcher moves to the regular list (never an empty switcher; the switch lands on Tabs), and
-  the tabs menu shows the regular tab seen last, else the search field.
-- **The change of mode is one quick material change**, no new motion: the chrome's tint and
-  style change in `Motion.quick`; the switcher's cards, backdrop and switch cross-fade as the
-  private toggle did. Nothing is laid out again on a mode change besides the pill's text and,
-  when a count gains a digit, the switch's width.
-- **Profiles:** private is one mode for every profile, as before. "Tabs" counts the shown
-  profile's tabs; the profile switcher still hides over the private list.
-- **Relaunch:** private tabs are never kept, so the app always comes back out of private.
-  (Superseded 2026-12-02 by "Private tabs lock when you leave": private tabs are kept, locked,
-  and come back locked after a quit; a cold start still never opens in private.)
-- **Not now:** a Face ID lock for private tabs and closing them on leaving the app (Safari,
-  Firefox). (The lock was built 2026-12-02, same entry as above.) Both add a setting or change behaviour the owner didn't ask for
-  (docs/polish-backlog.md).
-- **Design review calls not taken:** "Private | Regular" instead of "Private | Tabs" (Safari's
-  words are Private and Tabs, and "regular" is jargon nobody else in the app says); a private
-  colour for the focused search sheet (it belongs to the search-bar lane; the field there is
-  violet with the mark, over a dark keyboard, and the row above it says private tabs keep no
-  history; in the polish backlog).
-
-## The page's address in the field (2026-11-27)
-
-*Superseded in part by "Typing loads in the same tab" (2026-11-30): a new query, a pasted or
-dictated one, and a row or favorite picked from the field now load in the same tab. The field,
-Copy and the replace-or-edit rule stay.*
-
-Owner: "I don't like how the copy address is still a cell that looks like a suggestion, if we
-keep the bar with text and the copy icon within the text field." Supersedes the field opening
-empty on a page and the page's row under it ("Address focus and the page sheet", door 1 and
-"This page" row). Kept: what a new query opens (a new tab, the page as its opener).
-
-**What it does.** A tap on the pill over a page opens the field with the page's full address,
-all selected, and Copy (`link`) inside the field at its trailing end. The first change decides
-what the field is (`AddressFieldIntent`, BrowserCore, unit-tested):
-
-| The first change | Means | Return |
-|---|---|---|
-| Covers the whole text (typing over the selection, a paste over it, dictation into it), or the field is cleared (the × or deleting everything) | A new query | A new tab whose opener is the page, as before |
-| Covers part of it: the caret was put in the address (a tap into the text, a moved selection) and something changed there | An edit of this page | The same tab |
-| None (the address untouched) | The page's address | Loads it again in the same tab (Safari's Return on an unchanged address) |
-| None, and a row or a favorite is picked | Somewhere new | A new tab, as a typed query (what the empty field did before) |
-
-The rule reads only the span the change replaces (`textField(_:shouldChangeCharactersIn:)`):
-`range` from 0 to the text's length is a replace; anything else is an edit. The selection state
-at the first edit is exactly that span: Plain's opening selection is the whole text, a caret is
-an empty span, the user's own selection is its span. Later, a change over the whole text (select
-all, type) or an empty field counts as clearing: a new query again. Text back to the address
-exactly (an undo) is untouched again, and Copy comes back. Paste over the selection and the
-keyboard's dictation both arrive as a change over the selected span. The field's own microphone
-shows only in the empty field, so its text is always a new query.
-
-- **Copy** shows only while the field holds the untouched address; replaced or cleared, the
-  field's other options (microphone, Browse for Me, ×) follow their rules at once. Copy writes
-  the address the field shows (`copyFieldAddress`; the page may have moved on behind the sheet),
-  the glyph turns into a check for 1.2 s, the success haptic
-  plays and VoiceOver hears "Copied". Another page then offers it as Open Copied Link.
-- **VoiceOver** reads the field's value as the address, with the hint "Type to search in a new
-  tab; edit to change this page" while it is untouched (from the page sheet's Edit: "Edit to
-  change this page; clear it to search in a new tab").
-- **The page sheet's host** opens the same field with the caret at the address's end, not
-  selected (set explicitly, whatever the field kept): the door named Edit edits. Cleared, it is a new query, as anywhere.
-- **No page address, no change:** a new tab, the start screen, a new private tab and the fresh
-  search after four hours away open empty. On the engine's results page the query comes back
-  selected and refines in place, as before.
-- **The motion.** The text is set before the first frame of the spring and does not change or
-  scroll after it. The selection is made at rest (`searchSheetDidSettleOpen`): a selection made
-  in the first frame drew its handles riding up with the field, black mid-motion and blue at
-  rest (frame strip, iPhone 17); hiding it with a clear tint hid the highlight but not the
-  handles. Until then the field's tint is clear (no caret rides along), and the text counts as
-  selected: a keystroke during the open replaces all of it (`pendingSelection`), as it would
-  over the selection.
-  With a keyboard that composes (Japanese, Chinese, Korean) the text is selected at once, so the
-  input method replaces a real selection; a caret the user moves during the open cancels the
-  pending selection.
-
-**Validated against the references.** Safari (iOS 26/27): on a page the field shows the URL
-selected and typing replaces it; Return goes in the same tab, and there is no Copy in the field
-(Copy is in the edit menu). Arc Search: the search sheet opens empty and always opens a new tab;
-its page sheet's address capsule is editable in place with Copy inside it. Plain takes Safari's
-selected address and Arc's Copy-in-the-address and new-tab search, and tells the two apart by
-how the address was changed, so neither intent needs a second door.
-
-**Considered and not taken.**
-
-- *Keep the empty field and move Copy into it.* An empty field has no address to copy; the owner
-  asked for the address in the field.
-- *A pencil or "Edit" button to switch to editing.* A second control for what the caret already
-  says.
-- *Replace means "the text no longer starts like the address".* Guessing from content gets
-  wrong a user who fixes the scheme or the host.
-- *Same tab for everything (Safari).* A stray search would replace the page being read, the
-  reason Plain chose Arc's new tab (owner, 2026-11-27).
-
-**Removed.** `SheetItem.currentPage`, `SearchPick.editAddress` and `.copyAddress`, the row's
-Copy accessory (`focus.copyAddress`) and its check mark, `SearchSheet.confirmCopied`.
-
-## Safari's gestures and keys (2026-11-27)
-
-Owner: "Like Safari, we should support all expected web browser gestures." Inventory, sources and
-before/after: docs/research/gestures.md; the table: docs/ui-reference.md, "Gestures and keys".
-
-- **Keyboard shortcuts are a table in BrowserCore** (`KeyShortcut`), each with its keys, its
-  title and `ControlRules.allows(_:)`, which asks the predicate of the control it stands for
-  (⌘[ is Back's `isEnabled`, ⌘W the tabs menu's Close Tab, ⌘⇧\ Show All Tabs). Tested on macOS.
-  The shell's `keyCommands` are built once; `canPerformAction` asks the rule when a key comes in,
-  so nothing is computed per frame. Over the gallery only the tab keys, ⌘⇧\ and Escape act; under
-  a sheet none.
-- **The keys need a home.** UIKit sends keys from the first responder up, and after a close or
-  with the field gone nothing holds them. `claimKeyFocusIfFree` gives them to the page's web view
-  while a hardware keyboard is attached (`GCKeyboard`), so Space and the arrows scroll as in
-  Safari, else to the browser (`canBecomeFirstResponder`), and never takes them from a field, a
-  page's form or a sheet. It runs on the next turn, after UIKit settles. GameController is
-  Apple's, already on the device; it is read only there.
-- **Undo Close Tab is the system's undo** (`undoManager` on the browser, one level): shake, the
-  three-finger swipe and ⌘Z reopen the last hand close, the same batch as the Reopen toast. The
-  field and a page's form keep their own undo, as they come first in the responder chain.
-- **History on a long press of Back and Forward** (`Tab.historySteps`, `go(to:)`, which refuses a list that changed under the menu):
-  the menu is a deferred element built when it opens, set on the button only while the page has
-  history that way, so the plain tap never changes and the menu is never empty.
-- **Close All N Tabs joins the tabs menu**, as in Safari, confirmed first with the count
-  (`ControlRules.menuCloseAllTabs`, two or more it would close; pinned tabs stay).
-- **The trailing edge is the page's swipe forward first** (`FixedChoices.forwardSwipeBeforeSidePane`).
-  The side pane's edge swipe begins only where forward has nothing to do. Rejected: the pane
-  always winning (a Safari user's forward swipe silently did something else on the inner screen);
-  a two-stage edge (invisible difference); the pane only from More (the swipe in is how the pane
-  feels attached to the edge). Back's edge already reads this way.
-- **Pinch in to the overview, inner screen only** (superseded 2026-12-02: the pinch summarizes the page on every screen), as Safari keeps it to the iPad. A watcher
-  recognizer (no touches cancelled, simultaneous with all) that starts only at the page's
-  smallest zoom and acts at release below 70% (`pinchToOverviewScale`). The page is put back to
-  its size before its card takes the picture.
-- **Pull to refresh's colors** (owner): a loop through `Palette.pullCycle` in OKLab, held in a
-  lightness band per appearance, its phase `turns × fraction²` so it speeds up near the threshold;
-  armed fills with Lagoon (violet in a private tab), released spins in that color until the load
-  ends (at most 1.5 s). Reduce Motion: one color, no spin. Tables built once; a callback is a
-  lookup.
-- **The refresh arrow is drawn, not a symbol** (owner: it "spins weird"): `arrow.clockwise`'s
-  image box isn't centered on its circle, so turning it wobbled, and the system's Rotate effect
-  can't follow a pull. A `CAShapeLayer` arc on a true circle plus an arrowhead layer, as the
-  mask of the colored view: the arc grows with the pull, the spin turns about the circle's own
-  center (docs/research/gestures.md, "The refresh arrow").
-- **Not done:** dragging links out of a page on iPhone-class screens (WebKit keeps its drag
-  interaction off there; turning it on needs SPI), drops onto the strip and rail (the strip
-  lane's), and Safari's sideways card swipe (Plain's cards swipe up, Arc's way, decided
-  earlier).
-
-## App icons: the Home Screen shows the picker's art (2026-11-28)
-
-Owner, on TestFlight (iPhone Duo): "The icon picker is broken: the only icon that is accurate to
-how the UI shows it is the [Night] one. I'd like the actual icons to match the design the app
-shows. Don't change the designs in the app. And also the splash and intro screens should follow
-the selected icon properly."
-
-- **Cause: dark Home Screen renditions iOS made up.** The wiring was right: project.yml compiles
-  all four `.icon` documents, `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES` names the three
-  alternates, and on a light Home Screen every icon is its tile. On a dark Home Screen (the
-  system's dark mode with icons on Automatic, or Dark) iOS draws each icon's dark rendition, and
-  only Dawn's document had dark art. For an Icon Composer document with no dark fill iOS keeps
-  the layers and puts its own near-black field under them: Coral and Paper turned into a black
-  icon with a coral or cream smudge in the top-left corner, Night (already a dark field) looked
-  nearly right, and Dawn showed its designed dark art (Deep Lagoon field, dimmer paper), a
-  different picture from its tile. Hence "only Night is accurate". Seen in ictool's Dark
-  renditions and on the iPhone 17 simulator's Home Screen (`IconCaptureTests`).
-- **Fix: one picture per icon, light and dark.** The tiles are the design (owner: don't change
-  the app's designs), so the icons follow them. `gen_icon.py` now writes every document's dark
-  fill as its default fill and gives no layer a dark image, so the dark rendition is the default
-  one. Dawn's dark art is gone (its three `-dark.svg` files and the generator's dark sky, bloom
-  and field); the default and tinted art of all four are byte for byte what they were, so the
-  previews (`icon_previews.sh`, the Default rendition) did not change. Tinted and clear stay
-  shared and monochrome: iOS draws those in one tint from the shared tinted art whichever icon
-  was picked, so there is no color to match.
-- **The splash and the intro follow.** The splash dropped Dawn's dark world (`SplashTheme.dawnDark`
-  and the `dark:` parameter): every icon's splash is its tile, light and dark. The intro's mark
-  (`StemMarkView`), the default-browser step's mark and the empty-tab card's mark wore Dawn's
-  colors whatever the icon was; they now wear the current icon's (`SplashTheme`, the generator's
-  values, the same the splash uses), and the intro's marks follow a pick on the icon step. With
-  Dawn picked every mark is exactly what it was. Paper's ink ring lost its edge on the intro's
-  dark paper (design review), so an ink ring gets a soft glow of its own cream field around it
-  (`SplashTheme.hasInkRing`); paper rings get none. The intro's own backdrop (the dawn that grows
-  behind the mark, the paper) is the intro's design, not the icon's, and stays.
-- **Guarded against drift.** `AppIconDocumentTests` reads the repository: every choice is a
-  document project.yml compiles under the name the picker sets, with a preview; every
-  document's dark fill is its default fill and no layer has dark art; and each document's
-  field, paper, fold and dawn colors are its `SplashTheme`'s. `SplashTests` holds `SplashTheme`
-  to the generator's file. `IconCaptureTests` (on request, simulator only) photographs the real
-  Home Screen icon, the splash, Settings > App Icon after a relaunch and the intro for each
-  choice, light and dark; it changes the real icon through `-PlainRealAppIcon`, a Debug,
-  simulator-only hook in `AppIcons` that an isolated run otherwise never does.
-- **Rejected:** previews that change with the system's appearance (would change the app's
-  design, and the owner asked for the opposite), and designed dark art for each alternate (four
-  pictures per surface to keep in step for no gain the owner asked for).
-
-## Private as a clear mode on wide screens, in Night and Horizon (2026-11-28)
-
-**Colour and mark superseded 2026-12-22** by "Private in Pine, with its own mark"; the mode's rules below stand.
-
-Owner, on TestFlight: "Private mode on regular phone screens and the Duo outer screen is great and
-clear. However it doesn't go very well for the inner Duo and iPad layouts: it mixes the private
-and regular tabs. It should be more like the outer screen, where it's a clear mode ... as well as
-clear entry and exits from private mode. Also I don't like the purple dark-mode colors ... that
-purple takes away the premium feel and gives AI-slop vibes." Supersedes the violet of "Private
-mode you can't miss" (its cues and rules stay); research added to docs/research/private-mode.md.
-
-- **One window, one mode.** The strip and the sidebar list the shown mode's tabs only (was: the
-  regular tabs, then a private section after them). The mode is the focused pane's tab's; on a
-  split's empty pane it is the other pane's (`showsPrivateMode`). Each window reads its own panes,
-  so two windows can be in different modes. Relaunch is never private (private tabs are never
-  kept), unchanged.
-- **Superseded the same day** (see "No mode switch on the strip or in the sidebar"): the strip's
-  and sidebar's Private | Tabs and their long-press menus are gone; the switcher's is the control.
-- **The switch lives where the list lives,** one tap each way, both sides named with their counts:
-  at the strip's trailing end, the switcher's own control at a tab's height (`GalleryModeSwitch`,
-  `.strip`), so the phone's switcher and the inner screen enter and leave the same way; at the
-  sidebar's head, two rows, Private then Tabs, the shown one on a plate that spans what the column
-  shows (in the rail too), as Safari's iPad sidebar lists Private beside the tab groups. A
-  horizontal two-segment control can't fit a 52 pt rail, and rows are the sidebar's own grammar.
-  Entering takes the private tab seen last, else a new private tab with the field up over the
-  private start screen; closing the field untouched stays private (the mode was asked for, so the
-  "back to the page" return of New Tab does not apply). Leaving takes the regular tab seen last,
-  else a new tab. The mode left keeps its tabs, as on the phone.
-- **Also explicit:** "+" opens the shown mode's kind and its long press the other (unchanged on a
-  page, now also on an empty pane); the sidebar's New Tab row reads New Private Tab while
-  private; a long press on the Private side (strip or sidebar) offers New Private Tab and, with
-  any open, Close All Private Tabs (no confirmation, as in the tabs menu; nothing comes back).
-  Leave Private on the private start screen and Close All in the switcher and tabs menu stay.
-- **A split shows one mode.** A tab of the other kind coming into the focused pane (the switch,
-  New Private Tab, a card of the other list) closes the other pane first; its tab stays open in
-  its list, and the window shows one pane (`endSplitOfOtherMode`). Open in Other Pane is offered
-  only for the window's mode (the gallery's other list doesn't offer it; a call for another
-  mode's tab opens it in the focused pane). An empty pane beside a private page is private: its
-  chrome is Night and typing there opens a private tab. Why not allow a mixed split: the top bar
-  spans both panes and can only be one material, and the list can only show one mode; a mixed
-  split would be the mixing the owner rejected.
-- **The look changes as one material change** (`Motion.quick` for the glass and the column, the
-  lists swap their rows in one 0.18 s crossfade, `Motion.crossfadeMode`): nothing slides, the
-  strip only resizes if its width changes. While private the band, capsules, strip, the whole
-  sidebar column and the search sheet are Night, drawn dark.
-- **Not changed:** the side pane keeps Paper and its History is the regular history, as the History
-  sheet in a private tab; a row opens in the private tab and nothing is recorded. Drag between
-  modes can't happen: each list holds one mode, and drops from outside it are refused.
-
-**Colour: Night and Horizon, replacing the violet.** Research (docs/research/private-mode.md,
-"Colour"): Safari darkens its bar and, on iPad, greys the background; Chrome's Incognito is a
-dark grey scheme; Arc's is a dark bar; the purple ones are Firefox's private windows and Firefox
-Focus (its brand), Brave, and the gradient-violet look the owner calls AI slop. Premium dark UIs
-(Apple's own dark materials, watch faces, camera apps) are neutral graphite with one warm light.
-- `Palette.night` `#1B1A19`: a warm graphite, the mark's night sky with the colour taken out.
-  Neutral, so a private bar never reads as the dark app's Deep Lagoon navy glass; warm, so it sits
-  with Paper. `nightLifted` `#242321` for glass in the dark app, so it separates from a black page.
-  Glass: 0.9 / 0.86 (white text 13:1 / 10:1 over a white page, 17:1 over black); the band a step
-  lighter, 0.8 / 0.74 (the host sits on its capsule at the full tint).
-- `Palette.horizon` `#FFC08E`: the mark's own dawn where it meets the planet (Brand/identity.md,
-  "View sky"). The one warm light on Night: the private mark, the word "Private" on the pill, the
-  filled Private side (with `privateSelectionInk` `#0A2133` on it, 10:1). On the private glass it
-  is 8:1 over a white page, 11:1 over black. Story: private is the night before Plain's dawn.
-- `privateBackground` `#121110` (dark) for what is drawn dark (start screen, gallery, sidebar),
-  `#E9E7E3` (light: Paper in shadow, no hue) behind the status bar in a light app;
-  `privateSheetTint` Night 0.84 (opaque under Increase Contrast); `privateGlow` Horizon at 0.12,
-  a low dawn at the start screen's foot; `privateTabPlate` Night lifted. The pill's Page
-  Appearance glyph is Horizon while Plain changes the page (Lagoon on Paper), the ink for Off;
-  pull to refresh runs through Horizon's warm steps and arms on Night (`privatePullCycle`,
-  `privatePullFill`); the outer screen's floating side panel is Night like the bar.
-- **Design review (Codex, round 1: "the palette is ship-worthy", fix the family):** the
-  switcher's bar is Night over the private list (it was the regular blue-grey glass); the focused
-  field's rim is Horizon in private (`privateFocusRim`), not the mint-to-Lagoon gradient; the
-  sidebar's selected Private row is a 16% Horizon veil with Horizon's glyph and name (a whole row
-  filled in Horizon was too loud for a column), while the strip's and the switcher's small
-  capsules stay filled. Not taken: one symbol only (Browse for Me keeps its binoculars, Leave
-  Private keeps `hand.raised.slash`, the phone's design); a smaller start screen (the phone's
-  design, unchanged); the pale capsule on the outer screen's private page is the system's own
-  vertical bar, which Plain could not tint (its panel behind it is Night; dark since 2026-12-23,
-  private-side-capsule).
-- **Design review round 2: "Ship."** Taken: no hand on each strip tab (the strip lists one mode;
-  the marks cost the titles their room), and a private tab's title off screen is white at 78%
-  (`privateInactiveTitle`). Not taken: the start screen's sentence ("Plain keeps no history of
-  private tabs.") stays the phone's. Code review: round 1, five findings fixed; round 2, three
-  fixed; round 3 clean.
-- **Not colour alone:** Night, the hand mark and the word "Private" before the host, the titled
-  start screen and the named, filled switch side say it together (NN/g: two cues at least). Why
-  not black like Safari: a dark page or the dark app would look private; Night is warmer and
-  lighter than black and comes with the mark and the word. Why not a Lagoon or coral accent:
-  Lagoon is the regular focus and links, coral the one thing that matters on a page; Horizon is
-  the brand's colour no control used yet.
-
-| Edge case (phone and outer screen) | Inner screen and iPad-size windows | Tested |
-|---|---|---|
-| The mode is unmistakable | Night band, capsules, strip, sidebar and search sheet; mark and "Private" in the pill and the collapsed band's host | captures |
-| One tap in, one tap out, both named | Private \| Tabs at the strip's end and the sidebar's head | `PrivateWideTests` strip, sidebar |
-| The list shows one mode | strip and sidebar list the shown mode only | `PrivateWideTests`, `SideTabsViewTests` |
-| Entry with none open | a new private tab, field up over the private start screen; closing it stays private | `testEnteringPrivateFromTheSwitchStaysPrivate` |
-| Exit returns to the tab seen last | the switch's Tabs, also Private brings the private tab back | strip test |
-| New Private Tab from "+" long press | the top bar's "+" (shown mode's kind on tap) | `testNewTabOpensTheShownModeAndItsLongPressTheOther` |
-| Leave Private on the start screen | unchanged; also on an empty split pane beside a private page | captures |
-| Close All Private Tabs | switcher, tabs menu, and the switch's Private side | `testCloseAllPrivateTabsFromTheSwitch` |
-| Last private tab closed | the regular tab seen last (unchanged) | `PrivateModeTests` |
-| Relaunch never private | unchanged (private tabs are never kept) | `PrivateModeTests.testRelaunchIsNeverPrivate` |
-| Per window | each window's mode is its own panes' | by construction |
-| Dark keyboard, no predictions | unchanged, and the search sheet is Night | captures |
-| Status bar light over the private start | unchanged | captures |
-| Wide only: split panes | one mode per split; the other mode ends it; empty pane follows its neighbour | `testASplitEndsWhenTheModeChanges` |
-| Wide only: the side pane | stays Paper; History opens in the private tab, records nothing | by construction |
-| Wide only: drag between modes | impossible: one mode per list, foreign drops refused | by construction |
-| Wide only: strip with 1 vs many tabs | the strip shows from two page tabs of either mode, so one private and one regular show it with the switch; one tab in all: no strip, the Tabs button's switcher is the way (as on the phone) | captures strip-1/2/5 |
-| Wide only: sidebar rail vs expanded | the rows and their plate work at 52 pt and 260 pt; titles and counts fade with the width | captures rail/expanded |
-| Wide only: portrait, landscape, narrower windows | layout from size classes and bounds only; the switch's counts never drop on the strip (it scrolls its tabs instead) | captures |
-
-## Desktop or mobile across the fold (2026-11-27)
-
-**Replaced in part 2026-12-01** by "Duo inner screen: the site Safari gets" (below): on an iPhone,
-the Duo's inner screen included, pages are the mobile site open and closed, as in Safari. The
-switch machinery below still runs where a pane can cross 600 pt (an iPad split or side pane).
-
-Supersedes "Never switched on resize" in "Desktop or mobile is decided at navigation start".
-Research and sources: `docs/research/content-mode.md`.
-
-- **The page on screen follows the fold.** Open, pages are the desktop site; closed, the mobile
-  site; a split half or a narrow side-pane page is mobile. A navigation still takes the mode for
-  its pane when it starts. When a pane's size changes afterwards (fold, unfold, a split or the
-  side pane), the shell tells the pool (`panesWillChange()` at the transition's start,
-  `panesDidChange()` at its completion or after a layout that changed a pane's size), and each
-  page on screen whose wanted mode differs switches `FixedChoices.contentModeSettleDelay`
-  (0.45 s) later. Another change in the meantime starts the wait again, so a fold then a quick
-  unfold does nothing. Dragging the side pane's divider holds the checks from the finger's first move
-  (`panesWillChange()`) and releases them when the divider comes to rest, so a page never reloads
-  under a drag; only the width it rests at counts. A per-site Desktop Site choice always wins, open or closed.
-- **Only when nothing is lost** (`ContentModeRules`): not on a form result, while media plays
-  (or picture in picture, fullscreen, camera or microphone), while a download from the tab runs,
-  with Find open or the page translated, and not when the page reports typed text, a changed
-  choice or checkbox, or focus in a field (one page script, `ContentModeScripts.probe`, run only
-  for a page that needs the other mode; a page that does not answer in
-  `contentModeProbeTimeout`, 1 s, keeps its mode), and not when anyone typed in the document or
-  any of its frames: each frame reports its first `input` event once (added to the iframe-press
-  script, so no new script), which covers what the probe can't read (cross-origin frames, closed
-  shadow roots, an editable area left after typing).
-  Also not on a document another page's script wrote (`window.open('').document.write(...)`,
-  2026-12-27): on an iPad the window opened in the mobile mode, was reloaded for the desktop one, and
-  its text was gone. WebKit gives such a document its writer's address, so it looked like a web page;
-  what tells it is that the window's history does not hold that address (nothing, or the page before).
-  Two rare ones are not told: a window whose page had its writer's own address, and one that calls
-  `replaceState` or `pushState` after it was written.
-  A loading page is checked again when its load ends. A kept page switches on its next
-  navigation. No prompt: the owner asked for no surprises, and a question at every fold is one.
-- **The switch is a reload in place under the page's picture.** The pool (which owns the web
-  view) puts `snapshotView(afterScreenUpdates: false)` over it in its container, reloads (the
-  navigation delegate gives the reload the new mode), and on `didFinish` resets the zoom WebKit
-  restored from the old layout, scrolls the element that was under the top edge (skipping sticky
-  and fixed headers, which stay put) back there (by
-  id, else child-index path with the same text, else the scroll fraction), waits two frames and
-  crossfades for `contentModeCrossfade` (0.2 s). `contentModeCoverLimit` (2.5 s) caps the
-  picture on a slow network; the place is still put back when that page finishes unless the user
-  scrolled meanwhile. Only the reload's own navigation ends a switch: a failed or replaced reload
-  fades the picture without restoring. A reload adds no history entry. Leaving the screen, moving
-  to another pane or closing ends a switch at once; a fold during a switch checks again once it
-  settles. A tab attached right after a fold never shortens the fold's settle time.
-  The top edge is the page's own (2026-12-25): it already lies under what covers the page's top
-  (`obscuredContentInsets`). That cover was added once more, so where it differed between the two
-  widths the page moved by twice the difference: on an iPad with the controls hidden 0 pt wide and
-  53 pt narrow, 106 pt each way.
-- **The place is read at the first notice of a change, before any reflow.** On the Duo an unfold
-  changes the safe area first (the outer screen's page goes from 382 to 466 pt wide and reflows)
-  and announces the resize about 30 ms later, so a place read at `viewWillTransition` was the
-  reflowed page's: the paragraph that had moved under the top edge, 16 paragraphs on in the test
-  page, and the reload put that one back. The shell now tells the pool from
-  `viewSafeAreaInsetsDidChange` and before a layout is applied (`notePaneSizes`,
-  `WebViewPool.panesMayChange()`), in the same turn and before the web view has its new size, so
-  the page answers from the layout the reader saw. One read per change: every later notice of
-  the same change (the resize, its passes) keeps it, until the check that follows has run.
-  Rejected: an anchor kept up to date on every scroll end (a page script and work on each scroll
-  for every page, for a fold that is rare), and reading at the resize's start (too late, above).
-- **`Tab.contentMode` is the mode of the page that shows**, set when a navigation commits (it was
-  set when it started, so a failed or download navigation could flip Desktop Site's checkmark).
-  A page from the back-forward cache keeps the mode it was loaded in: after a back or forward,
-  and in every check, the page's `navigator.platform` (`MacIntel` only in desktop mode, per
-  document) corrects it, so Desktop Site's state and the next check match what is on screen.
-- **Hidden tabs switch lazily**, when they are attached again (`contentModeAttachDelay`, 0.15 s,
-  after the layout that sizes the pane), by the same rules. Nothing runs for tabs off screen.
-- **Responsive pages are not skipped** (`contentModeSkipsResponsivePages`): on an iPhone, WebKit
-  honors the meta viewport in both modes, so the switch matters only for sites that serve by user
-  agent, and that can't be told cheaply.
-- **Perf cost:** nothing at launch, on scroll or during the fold's animation. A settled pane
-  change compares two values per attached tab, after one message per page on screen at its start
-  (the place). A safe area change costs one layout decision (`DuoLayout`, no views touched).
-  Only a page in the wrong mode runs the probe (one IPC) and the reload. Signposts:
-  `contentMode.switch` (interval, reload to crossfade), `contentMode.kept` (event, with the
-  reason), `contentMode.paneChange`, `contentMode.place` and `contentMode.restore` (events). The
-  same steps are in the log (categories `contentMode` and `duo`), with sizes and how the anchor is
-  found, never a page's text, ids or address (a debug build names the anchor's id).
-
 ## Haptics, phases 3 to 5 (2026-11-28)
 
 The rest of the haptics plan (docs/research/haptics.md §7, "Phases 3–5 as landed"), after the
@@ -3114,537 +2236,6 @@ unchanged.
 - **Not done:** the drop of a link or tab from outside onto the strip or sidebar (no such drop
   exists yet) and a `BrowserCommands` file (none; key commands are already silent). Private-mode
   entry and exit keep their haptics for the private-mode lane.
-
-## Frecency-ordered history index (2026-11-28)
-
-Perf pass 3 found the address bar's history query linear in the pages that match: at 100k pages
-the first two or three letters read ~25k index rows to keep 8 (8.3 ms, p95 12.1, off the main
-thread, against a keystroke budget of 8.3 ms end to end). Measurements: docs/research/perf-pass-3.md,
-"7. Bounded suggestion query".
-
-- **The index's rowid is the frecency order.** FTS5 returns matches in rowid order and stops at
-  a `LIMIT`. `historyPlace.searchOrder` is the stored frecency key (time-independent, `Frecency`)
-  quantized to 2^-26 (about 0.06 s of visit time) and shifted 24 bits, the low bits telling
-  apart pages in one quantum; it grows as frecency falls. Two external-content FTS5 tables use
-  it as rowid: `historyRanked` (title, address; prefixes 1–4, as before plus 3 and 4) and
-  `historyLead` (each address's first word, "github" for github.com/…; prefixes 1–8). A
-  keystroke walks them best first and stops after the rows it needs: about as many rows as it
-  shows, at any history size.
-- **The ranking is unchanged, and tested on both indexes.** Two walks keep today's order:
-  addresses that start with the text (the lead walk, `LIKE` on the address), then every other
-  match, each by frecency. A full window also reads the rest of its last row's quantum and sorts
-  by exact frecency, so pages a hair apart keep their order. `SuggestionRankingTests` pins
-  today's results for a fixed history (host first, frecency, typed over linked, titles, variants,
-  deleted and cleared history) and runs every test on the old query too; `SearchIndexTests`
-  compares both indexes on 20k random pages (600 keystrokes, two window sizes) and on the edge
-  cases the reviews found. Private tabs never record visits (`recordsHistory`), now pinned by
-  `PrivateModeTests.testPrivatePagesNeverBecomeSuggestions`.
-- **Triggers own the new column and both indexes**, so no write path changes: insert, visit,
-  title, delete, partial and full clear, pruning. Exactly one update trigger runs per update, so
-  an entry is always removed with the values it was made from. Clearing all history empties the
-  indexes (`delete-all`) so compaction gets their pages back.
-- **Migration v12 is cheap at launch and resumable.** It adds the column, indexes and triggers.
-  Up to `FixedChoices.searchIndexInlineLimit` (2,000) pages move in at once; a larger history
-  moves in the background after launch, `searchIndexBatch` (500) pages per write, each its own
-  transaction, resumed on the next launch if the app quits. Until the last batch the address bar
-  and the History screen read the old index, chosen per read from the read's own snapshot; the
-  last batch drops the old index and its triggers. While both exist, the old index follows only
-  title and address changes (it used to re-index a page on every visit).
-- **Known limits, each never more work than the old query did on every keystroke:** a word of
-  five letters or more in titles and paths (nine or more in a host's first word) merges its
-  terms' doclists first; two words with few pages in common step through both lists; a host's
-  first word with a non-ASCII separator inside it ("a—git") holds a second token the leads'
-  anchored walk steps over; text past a
-  host's first word that almost none of that word's pages continue (`github.io` among thousands
-  of `github.com` pages) falls back to the address index (`historyPlace_on_address`, NOCASE),
-  after `addressWalkScan` × the window; more than `quantumTailScan` pages inside one quantum are
-  effectively tied.
-- **Rejected:** a walk down the frecency b-tree checking each page against FTS (FTS5 has no
-  cheap per-row check; a prefix past the prefix indexes rebuilds its doclist per probe);
-  narrowing the previous keystroke's results (the next letter's best pages need not be among
-  them); a materialized table of every address prefix (tens of rows per page). Stale keystrokes
-  were already cancelled: `queryChanged` cancels the previous task and GRDB interrupts its read
-  (`SearchIndexTests.aStaleKeystrokesReadIsCancelled`).
-
-## Switcher open and close keep one stacking order (2026-11-28)
-
-- **Chosen:** in the cascade, the cards later than the page's (on top of it at rest) are held above
-  the moving page for the run, in a clip view over it, and go back among the others at the end, at
-  the same place on screen each time. They wait beside the full-size page and slide to where they
-  rest on the zoom's spring (on close, the other way). The page itself moves exactly as before. Why:
-  the owner saw cards "jump on top of the previous one" and flicker; frames showed the next card
-  drawn under the moving page and jumping over it on the landing frame, and the reverse on the first
-  frame of a close (docs/research/switcher-open-motion.md).
-- **Kept:** the page's motion and its settle measurement, the zoom (the stack scaled about the
-  card, one spring), Reduce Motion's crossfade over everything, the grid (its cards never overlap,
-  so nothing is held), no haptic on open.
-- **The card stays under the page** (preview, shadow, edge): nothing appears on the landing frame.
-- **Rejected:** the page riding inside the zoomed scroll view, sorted by `zPosition` above its
-  card. The order was right, but its frame, read through the stack's zoom, crossed the settle
-  rule's half point one or two 120 Hz ticks later than the old page's on the same spring
-  (`gallery.show` about 16 ms more on the simulator). Also rejected: a crossfade at the landing (it
-  hides the swap instead of removing it, and a SwiftUI-animation spring interpolates alpha over the
-  whole run, not its end).
-- **Cost:** a center and a scale for the one or two held cards per run step, and moving them
-  between views twice per run; no layout pass. The stand-aside clearance is
-  `FixedChoices.switcherStandAsideClearance`.
-
-## A dismissal never changes the mode (2026-11-28)
-
-Owner (TestFlight): "if I go to private mode, opens new tab but don't have it actually go
-anywhere, when I dismiss the new tab slide up I'm back in regular mode … you could think you are in
-private mode and not be." Edges, layouts and tests: docs/research/private-mode-edges.md.
-
-- **Closing the search sheet never changes the mode.** The untouched New Tab's way back
-  (docs/research/new-tab.md, "A stray '+' costs nothing") is kept only when the page it goes back
-  to is of the new tab's kind (`NewTabRules.keepsWayBack`, `FixedChoices.newTabWayBackCrossesModes`
-  = false). New Private Tab over a regular page, closed untouched, stays on the private start
-  screen, with Leave Private on it; New Tab over a private page stays on the regular start screen.
-  A private "+" over a private page still goes back to that page, and a regular "+" over a regular
-  page as before. This overrules the new-tab lane's "a private '+' cancelled from a regular page
-  goes back to that regular page": asking for the other mode is the explicit act, and nothing may
-  undo it without the user seeing it. The cost is one tap (Leave Private, or Tabs) after a mistaken
-  New Private Tab, on the screen the user lands on.
-- **Leaving private is only ever a destination the user picks:** Leave Private, the Tabs side, a
-  regular card or row, New Tab, Reopen Closed Tab or Archived Tabs, Close All Private Tabs, closing
-  the last private tab, a link or search from another app, or a relaunch (private tabs are never
-  kept).
-- **The switcher's way back to the private start.** The switcher drops an empty tab on the way in
-  (principle 7). When that tab was private, every exit without a choice (the empty space, Escape,
-  Show All Tabs again) brings back a private start screen instead of a regular one, whichever list
-  it shows then. It lasts one presentation and goes when a close empties the private list, so Close
-  All Private Tabs never brings private back.
-- **⌘T follows the window's mode** (`showsPrivateMode`), as the bar's "+" does: in an empty pane
-  beside a private page it opens a private tab instead of ending the private split.
-- **No setting.** A mode the user can lose without noticing is the one failure a private mode can't
-  have (Safari and Chrome keep you in private until you leave it); one default is right for
-  everyone.
-
-## No mode switch on the strip or in the sidebar (2026-11-28)
-
-Owner: "on iPhone Duo inner screen and iPad there's now a private toggle always showing, but I'd
-prefer if that was more discreet. The toggle when the tab switcher comes up is a great place. I
-just think it defeats our app's 'plain' goal." Supersedes the strip's and sidebar's switch in
-"Private as a clear mode on wide screens"; one mode per window, Night and Horizon stay. Edges and
-tests: docs/research/private-mode-edges.md, revision 2.
-
-- **The tab switcher's Private | Tabs is the one visible mode control, on every screen.** The
-  strip's trailing switch, the sidebar's and rail's Private and Tabs rows, their hairline and their
-  long-press menus go (`GalleryModeSwitch` keeps only the switcher's style). iPad uses the
-  inner screen's layout, so the same holds there.
-- **The mode stays obvious without it:** Night chrome (band, strip, sidebar column, status-bar
-  strip), the hand and "Private" in the pill, the private start screen with Leave Private, the
-  sidebar's New Tab row reading New Private Tab.
-- **Quiet ways in and out, no new chrome:** the "+" long press, the tabs menu and More, ⇧⌘N, a
-  link's **Open in Private Tab** (new, `LinkMenuItem.openInPrivateTab`: web links on a regular
-  page, right after Open in New Tab; a private tab with no opener, created private before it
-  loads; the link's live preview still loads in the page's own mode), Leave Private, the
-  switcher's sides, closing the last private tab, Close All Private Tabs (tabs menu, switcher
-  More). On the sidebar layout the switcher is the tabs button's long press → Show All Tabs, a
-  pinch in or ⌘⇧\, since the tabs button shows and hides the sidebar there.
-- **The sidebar shows nothing about the mode** but its Night column: a "Private" header would
-  only label, and the column and the pill already say it.
-- **The lists follow the mode's own count:** the strip and the sidebar list one mode, so they show
-  from that mode's second page tab (`updatePageTabCount` counts `showsPrivateMode`'s page tabs and
-  runs on a change of mode too). One private page beside regular tabs has no list, as one tab
-  never has. A list that comes or goes with a change of mode crossfades in place; only a tab
-  opened or closed within a mode springs it in or out.
-
-## Motion that answers at once: the switcher's zoom, its flick, the rest of the springs (2026-11-28)
-
-- **Chosen:** the gallery zoom (Tabs button, swipe up's release, a card's tap) springs at
-  `spring(0.3, bounce 0.1)`, was 0.42 / 0.06: 90% of the way in ~170 ms (was 242), at rest by
-  ~0.3 s (was ~0.48), the stiffer spring being the faster start the owner asked for ("accelerating
-  faster"). iOS's own card-to-app zoom and Safari's overview-to-page reach 90% in ~150-180 ms in the
-  same capture. Damping 0.9 gives under a point of give on a full-screen travel: a physical
-  landing, no wobble. Perf, simulator Release: `gallery.show` 499 → 333 ms, `gallery.openTab`
-  514 → 347 ms (docs/research/motion-audit.md).
-- **The swipe up follows the finger closer:** the tracking spring is `interactiveSpring(0.06)`, was
-  0.12 (~35 ms behind a moving finger, now ~16), still carrying the finger's velocity into the
-  release spring.
-- **The two bars hand over apart in time** on a button or a tap (the page's bar and the switcher's):
-  the leaving one fades on `spring(0.1)`, gone by ~80 ms, and the arriving one on `spring(0.2)`
-  after 0.12 s, in by about when the page lands. Each opacity has one animation. Under the zoom
-  spring both opacities rode the whole run and both bars read at once for ~100 ms (design review,
-  three rounds). A swipe keeps its finger-mapped fades (the page's bar gone by a third of the way,
-  the switcher's from half way). A zoom into the switcher turned back to the page fades the page's
-  bar back in instead of popping it.
-- **The switcher's flick decelerates at UIKit's `.fast`** (0.99 per ms), was `.normal` (0.998): a
-  medium flick carried three cards and crawled for ~1.5 s more, which the owner called fabricated;
-  the iOS app switcher's flicks are still within ~0.4 s. Snapping stays the system's projected
-  stop rounded to a card in `scrollViewWillEndDragging`, one native deceleration, no second
-  animation. A flick that runs past the first or last card keeps the system's target, so the stack
-  runs into its rubber band and comes back, as iOS does, instead of braking onto the end card. The
-  grid keeps `.normal` (one page per flick). **Rejected:** a rate between the two (0.995):
-  measured exactly as `.normal`, UIKit honors only its two rates; driving the offset with our own
-  spring (loses the system's deceleration, touch-down stop and rubber band for no gain).
-- **Also quicker:** cards closing a gap `Spring(0.3, bounce 0.1)` (was 0.35), Back to the opener
-  `spring(0.3)` (was 0.35), the intro's step change (exit 0.3 s, parts 0.42 s after 0.12 s, was
-  0.38 / 0.52 / 0.16). The card edge on landing starts at 0.16 s for 0.12 s (was 0.24 / 0.14, timed
-  to the old spring). **Kept:** the search sheet (Arc's own, measured), the bar swipe (retuned the
-  day before), toolbar snap and hide, toasts, the splash, Reduce Motion's 0.2 s crossfade; the Duo
-  inner screen's top bar, strip and sidebar are the Duo lane's.
-- **Measured from now on:** `gallery.showFirstFrame` and `gallery.openTabFirstFrame`, the tap to
-  the first frame the page moves, beside the two gallery metrics (unbudgeted). Simulator: 33 ms for
-  the Tabs button (two 60 Hz frames: the tap's 13 ms of work and the render pipeline, the floor) and
-  50 ms for a card (its turn takes ~22 ms, 16 of them attaching the tab's web view in `show`): one
-  frame to win there next (docs/polish-backlog.md).
-
-## The switcher's zoom moves on the first frame after the tap (2026-11-28)
-
-- **Chosen:** a zoom started by a button or a tap (Tabs, a card, Done) runs as a Core Animation
-  spring, `UIView.animate(springDuration: 0.3, bounce: 0.1)` (`Motion.galleryZoomSpring`, the
-  same curve as `galleryZoom`). It starts in the render server at the tap's commit, so the first
-  frame after the tap already shows the page moving. A swipe up's release keeps the SwiftUI
-  spring, which takes the finger's velocity from the tracking spring.
-- **Why:** with the held-card stacking fix and the other lanes of that day, the tap to the page's
-  first moved frame grew to 50-66 ms (Tabs) and 66-84 ms (a card) on the simulator. Signposts
-  split it: the tap's own turn was unchanged (13-17 ms; the hold itself 0-1 ms), the first display
-  tick came ~23 ms after, and then the page held still for two more frames: UIKit's SwiftUI-
-  animation bridge steps the values from the main thread, a frame or two behind the commit.
-  Interleaved A/B on one host, same build otherwise: 33 ms (Tabs, Duo outer and iPhone 17) and
-  33-50 ms (a card), was 50-66 and 66-84; `gallery.show` 333 → 300 ms (Duo), 350 → 317 (iPhone
-  17); `gallery.openTab` ~339 → ~304 ms (docs/research/motion-audit.md, section 7).
-- **The run's end stops both kinds of spring:** `stopSpringsWhereShown()` reads where the view
-  shows, removes the layer's animations (the Core Animation spring) and sets those values with the
-  zero-length animation that replaces a SwiftUI-driven spring.
-- **Held cards keep the gallery's traits:** the clip they ride in over the page is always dark
-  with the gallery's text cap, so moving a card in re-resolves nothing (`applyColors`) and, in
-  light mode, it no longer lost its dark hairline while held.
-- **Rejected:** holding the later cards a turn late on the way in (they lie under the full-size
-  page, so a late hold is invisible): measured no gain, the hold costs under a millisecond.
-
-## The switcher's backlog pass (2026-11-28)
-
-Eighteen items left by the stacking-order and timing lanes (docs/polish-backlog.md). The zoom's
-spring, its held cards and the tap's turn are untouched; A/B below.
-
-- **A zoom turned around hands the bars over at the turn.** `TabGalleryTransition.onReverse`
-  tells the shell when a tap on the moving page turns a run; the page's bar then leaves or
-  returns with the page (`galleryTransitionReversed`), where it used to wait for the landing and
-  then `Motion.galleryChromeArrive`'s 0.12 s. Each animated change of the bar has a generation,
-  so an older hide's end never hides a bar a newer change shows.
-- **The gallery bar's fade-in outlives a quick rest.** A run that comes to rest heading to the
-  switcher leaves the bar's delayed fade to finish (it is heading for the end value already);
-  stopping it there set it to full in one frame. A run cut short still stops everything.
-- **Page dots under the grid.** With more tabs than a page holds, a row of dots sits in the
-  margin between the cards and the bar (no room taken from the cards, nothing moves when a second
-  page appears). Marks, not a control; none in the cascade, whose cards peek from both sides.
-  **Rejected:** a narrow peek of the next page (it moves the middle gap off the Duo's fold).
-- **A sparse wide grid.** A width that fits four columns (a 13-inch iPad in landscape) with four
-  tabs or fewer shows them as two columns, centered, at most 390 pt wide
-  (`FixedChoices.tabGallerySparseCount`, `tabGallerySparseCardWidth`: one and a half thumbnails,
-  still pixel for pixel on a 2x screen). The fifth tab brings four columns back in one crossfade.
-  The Duo's inner screen shows two columns either way and is unchanged.
-- **The cascade starts under a camera.** A sensor region the system reports below the safe
-  area's top (`reservedRegions(kind: .occlusion)`) lowers the cascade's top; the card keeps the
-  page's shape. Regions inside the safe area change nothing, and the grid ignores it.
-- **A covered card's menu brings it to the middle.** The long press eases the stack to the
-  card's resting place on the cards' own spring (`CardMotion.shiftScroll`, 0.3 s, frame by
-  frame), done before the menu shows. **Rejected:** `setContentOffset(animated:)` (UIKit's
-  timing, and it does not run without a screen, so it could not be tested).
-- **A new tab's card watches its window's appearance** (the card's own traits are always dark).
-- **Each profile's archive.** The switcher's Archived Tabs presents the shown profile's archive
-  and shows when that archive holds something (`EngineTabs.hasArchivedTabs(in:)`, counted when
-  the list shows). It used to be offered on the window's profile's list only.
-- **Values.** The gallery's decided values are in `FixedChoices` (minimum grid card, grid aspect
-  bounds, preview cache; its Reopen toast uses `toastDuration`); the appearance crossfade and the
-  held page's overshoot are in `Motion`; `Motion.throwClose` and `throwCloseTiming` are gone.
-- **Signposts.** `gallery.reorder` now also marks "lift" and "cancel"; VoiceOver's page scroll
-  is a `gallery.scroll` interval ("voiceover").
-- **Already done, removed from the backlog:** the moving page leaves at the visual settle (the
-  settle watch ends the run there since the timing lane; a test now pins it). **Obsolete:** a new
-  tab's zoom into the start screen (an empty tab is never a card since state rules principle 7,
-  so no zoom ends on the start screen).
-- **Left to the device** (docs/polish-backlog.md, Device pass): the first step under load, the
-  vertical bar's system fade on a card's open, the covered card's menu and the camera on the Duo.
-- **A/B against dev** (simulator, Release, one host, A and B interleaved twice, medians of 5):
-  tap to first moved frame 33.0 / 33.0 ms (iPhone 17) and 33.2-33.3 / 33.3 ms (Duo outer) for
-  Tabs, 33.1 / 33.1-33.8 ms and 50.0-50.2 / 50.1-50.2 ms for a card; `gallery.show` 316.6-316.7
-  / 316.5-316.7 ms and 299.6-299.8 / 299.6-299.7 ms; `gallery.openTab` 305.3-305.4 / 303.7-304.0
-  ms and 299.1-299.3 / 298.4-298.7 ms. Nothing moved. `gallery.scroll100` work p95 1.6-1.8 ms.
-  Frames (6 and 12 tabs, both screens): no order swap, no pop, the bars never readable together.
-  On the Duo simulator the camera sits in the vertical bar's lane, which the cards' clip already
-  leaves out, so the cascade's top is unchanged there.
-
-## Split focus: the other pane dims, no border (2026-11-29)
-
-Owner: replace the blue border on the focused pane with a subtle dim of the unfocused one, like
-Ghostty's `unfocused-split-opacity`. "Just dim a little bit, too much will defeat the purpose of
-the feature."
-
-- **A veil, not alpha:** a black view over the page inside the pane's clip (`PaneSlot.veil`). The
-  web view keeps its opacity, so nothing behind it shows through and WebKit's layers composite as
-  before. One flat layer per pane; it changes only when the focus does.
-- **Strength:** 0.10 by day (a white page at about 90%), 0.14 in dark mode (the same veil moves
-  a dark page less, and a site that stays white at night still keeps 86%), in `FixedChoices`. The cue has to be seen at a
-  glance and leave the other page as readable as it was.
-- **Motion:** a 0.15 s ease when the focus moves, from the current value, interruptible. No
-  haptic. A split opening or closing sets it at once, inside that change's own layout.
-- **Accessibility:** under Increase Contrast or Reduce Transparency the veil is 0.20 and the
-  focused pane keeps a 1 pt accent hairline (the border's successor there only). The veil takes
-  no touches and is no accessibility element; VoiceOver reads the panes as before.
-- **The whole pane dims, behind the top bar too:** the bar's glass shows the page under it, and a
-  veil that stopped at the bar left a bright strip there while reading with the bar collapsed.
-- **Corners:** the panes stay rounded cards, concentric with the display at the bottom (the
-  corners lane's work is the card's, and the hairline's where it shows). Only the border went.
-- **Rejected:** dimming with the web view's alpha (shows the paper through the page, and an
-  alpha below 1 on a web view costs a group composite); a tint in the accent (reads as a
-  selection, not as "not here").
-
-## The lifted tab (2026-11-29)
-
-Owner (Duo inner and iPad): a tab dragged in the strip "has some weird black backgrounds as I
-drag"; later, "give the dragged tab a look like it's being pinched ... elegant and make sense to
-the user". Reproduced on both: UIKit lifted the whole cell, the 44 pt touch target, as an opaque
-square rectangle (black in dark mode) with the 30 pt plate inside it; the long-press menu lifted
-the same rectangle, white below the plate in the sidebar.
-
-- **Chosen:** `TabDragPreview`, the collection views' own preview hooks
-  (`dragPreviewParametersForItemAt`, `dropPreviewParametersForItemAt`, and the context menu's
-  highlight and dismissal previews) in one file beside the strip and the sidebar. The visible
-  path is the plate (`Radius.large`, the plates' corner; the strip's 30 pt band, the sidebar's
-  mark at the width the sidebar shows), so the system's lift and its shadow follow the tab's
-  shape. The fill is the list's ground, resolved for the cell's traits: Paper or Deep Lagoon, Night
-  in the private strip, the private column's own ground in the sidebar. A tab not on screen is a
-  veil on glass at rest; lifted on a solid fill it reads as an object held above the page, not a
-  see-through plate. The held feel comes from the system: the lift's scale and shadow, the gap
-  the list opens where the tab will land (`insertAtDestinationIndexPath`), a tick per place and
-  the drop haptic, and a settle into the same shape.
-- **No × while held (Codex design review):** `UIDragItem.previewProvider` gives the moving tab a
-  picture of the cell drawn without its × when the drag is asked for (the × hidden for that one
-  drawing only), same shape and fill; the cell on screen keeps its ×, so it is there at rest, in
-  both lifts and in every drop or cancel. Hiding the cell's × in `dragSessionWillBegin` was
-  tried: the moving tab kept it (UIKit holds the picture it took at the lift).
-- **Rejected:** a tilt or squeeze toward the finger. The lifted view belongs to UIKit inside a
-  collection view; a hand-made transform would fight its lift and drop animations (a jump at
-  hand-over) and need its own Reduce Motion path. A clear fill: the inactive plate's veil then
-  showed the page through it mid-drag. A custom `previewProvider` image for the lift itself: a
-  second picture of the tab to keep in step with the cell, for no gain over the cell itself (the
-  held picture above only replaces it once the tab moves).
-
-## A split is one tab entry; closing a half ends it; the tab list stays once shown (2026-11-29)
-
-Owner, on the Duo and the iPad: "when I use the side by side tabs [...] the tabs on top should
-mix into one tab with options to split them and turn them into single view each." "The app
-behaves weird when I close a tab in split mode [...] once I close one of them the one left should
-become a single view, not give me an empty tab on the closed one." "When I close tabs on the Duo
-it closes the tabs bar, that shouldn't be." Plan, model and edge cases:
-docs/research/split-tab-entry.md.
-
-- **Looked at.** Chrome's split view (desktop, 2025) and Arc's keep the two tabs as one tab in
-  the strip, which stays when another tab is chosen and has Separate, Swap and Close for each
-  side in its menu; closing one side leaves the other as a normal tab. Safari on iPad has no
-  pair: its Split View is two windows. Vivaldi tiles tabs but keeps two entries.
-- **Chosen: the pair is a thing the store keeps** (`TabWindow.splits`, next to `panes`). Two tabs
-  on screen are a split; a tab chosen while a split shows takes the whole window and the split
-  stays one entry; a tap on the entry brings it back. Before, a tab chosen in a split replaced
-  the focused pane's page and the pair was gone, and a closed half left its pane to a neighbour
-  or to a start page, the "empty tab on the closed one".
-- **One owner.** `TabStore` owns `panes` (what is on screen) and `splits` (which tabs belong
-  together) and keeps them in step in one function (`settleSplits`); the panes controller owns
-  only the views' arrangement. The lists read entries (`TabListEntries.make`).
-- **Closing a half ends the split,** from anywhere (the entry's menu or close button, Close Tab,
-  ⌘W, the switcher, a page closing itself): the page left takes the window, in one short spring
-  (`beginPaneCollapse`: the page widens from its pane, a picture of the closed pane closes toward
-  its edge; Reduce Motion: the picture fades). No close leaves an empty pane: a tab beside
-  another takes its pane with it, and two start pages side by side are one. A half closed alone
-  reopens as a tab of its own; a split closed whole (Close All Tabs, a closed window) reopens a
-  split.
-- **Where a split is managed:** the entry's menu (Separate Tabs, Swap Sides, Close for each
-  half). The page sheet keeps Swap Panes and Close Pane.
-- **Not chosen: one card in the switcher.** It would need a composed thumbnail and a second zoom
-  path, and the switcher is also the phone's list, where the pair is two tabs. The two cards sit
-  side by side and either brings the split back.
-- **Not chosen: dropping a tab on the entry** to replace a half: the strip's drag is the system
-  reorder session. Open in Other Pane does it.
-- **The tab list stays once shown.** Safari on iPad and macOS hides its tab bar at one tab unless
-  told to always show it (so closing the second tab makes the bar go, the moment the owner
-  objected to); Chrome, Firefox and Edge on iPad always show the strip, one tab alone in it;
-  Arc's sidebar is always there. The owner's earlier word stands for a window that never had two
-  tabs ("if I have one tab, the whole bar shows, and this looks weird", 2026-11-27): no list. But
-  a list that is on screen is where the finger is while closing tabs, so it now stays until the
-  list's last tab closes (`FixedChoices.tabListStaysOnceShown`; `DuoUIState.tabListHeld`, per
-  window and per list, each profile's tabs and the private tabs on their own; not saved: a cold
-  launch with one tab starts without the list). Not
-  chosen: always showing it on wide layouts (the 2026-11-27 objection), or a delay before it
-  leaves (it would still leave under the finger, only later). It does not touch the strip's
-  collapse on scroll: that hides the strip with the bar; this decides whether there is a strip.
-- **Private:** a split is one mode, and each mode's list is held on its own: a private window's
-  list stays after its second private tab, and goes when private browsing ends.
-- **A page at its top stays at its top when its pane changes width, and only the reader's
-  scrolling takes the strip away.** On the Duo's inner screen a split opening left both pages
-  under their rest (logged: rest -118, then -84.5 and -74.67: WebKit lays a page out again for
-  its new width and leaves it near its own top, the obscured inset; `keepPageTopUnderBar` only
-  answers a move to exactly that offset), and the strip, which read every offset as the
-  reader's, hid: the split's entry was gone the moment the split opened. Plain dev before this
-  lane kept the strip (2 of 2 runs, Duo inner, a split opened from the page menu): the lane's
-  pane changes (the panes laid out before the page attaches, store-driven pane changes) give
-  WebKit the resize while a page rests at its top. Two rules at the root,
-  per page scroll view, at its scroll callback (`PageScrollMark`):
-  1. A page resting at its top whose scroll view changes width (its pane or window) is held
-     there until WebKit's relayout for that size has landed (`PageScrollMark.holdsTop`): a move
-     the reader did not make within the chrome's height of its rest goes back to the rest in the
-     same pass, before anything is drawn (`UIScrollView.holdPageTop`). The hold ends with the
-     reader's move (finger, coast, bounce, pinch), a move farther than the chrome (the page's
-     own), or the run loop turn in which the page came to fit its new width (WebKit sets the
-     content size and the offset apart in one update), and never outlives
-     `FixedChoices.pageTopHoldLimit` (a backstop for a page that stops fitting its width; each
-     resize's hold has its own generation, so a late release never ends a newer one). No hold
-     starts without a width change, so
-     a page's own scroll at its top (a smooth scroll, an accordion that scrolls to its heading)
-     is never undone (Codex code review: content size alone does not prove a relayout).
-  2. While held, the strip keeps the share it had: a relayout's move can bring the strip out,
-     never send it under. Outside a hold the share is the offset's, so a page's own scroll still
-     tucks it (Back to a scrolled page, an anchor), as docs/research/strip-collapse.md rule 3
-     says. It is measured from each scroll view's own rest (`-adjustedContentInset.top`), not the
-     bar's geometry, which changes a pass before a page's inset in a fold or with the strip
-     coming.
-  Not chosen: putting the pages back on a timer after a resize (the first version: five passes
-  over two seconds with the strip held meanwhile; it raced pages that reload for a new width,
-  and a timer is no rule).
-
-
-## The switcher opens on the mode on screen (2026-11-29)
-
-Owner: "if I'm in an empty private tab and click the tab switcher it auto exits private and goes to
-the regular tabs. it should stay in private if I'm in private regardless of the amount of actual
-tabs open on private."
-
-- **Chosen:** opening the switcher never changes the mode. It opens on the list of the mode on
-  screen (`GalleryRules.listToOpen`): private stays private, regular stays regular, even when that
-  list is empty once the empty tab is dropped and the other list has tabs. The same both ways: an
-  empty regular tab with only private pages open opens the empty regular list. A split's empty
-  pane has the other pane's mode. With no tab on screen the old fallback stays (the regular list
-  while it has tabs, else the private one). Every way in (the tabs button, the swipe up, Show All
-  Tabs from the tabs menu or the sidebar, ⌘⇧\) goes through `presentGallery`, so one rule covers
-  them all.
-- **The empty list is the existing empty state:** the mark, "Private tabs show up here, and Plain
-  keeps no history of them." and New Private Tab; the Private | Tabs switch under it shows the
-  regular count, one tap to leave. Nothing new was drawn.
-- **The screen under the cards stays private:** dropping the empty private tab used to turn the
-  chrome, the start screen and the status bar regular under the fading switcher. While the
-  switcher's way back to the private start (rule 4 of docs/research/private-mode-edges.md) is
-  live, `showsPrivateMode` stays true with no tab on screen, so the window keeps Night until a
-  choice is made; when the switcher leaves with nothing on screen the chrome follows the mode it
-  lands in.
-- **Supersedes** state rules §6 "List shown first" as written on 2026-11-28 ("never open on an
-  empty list when the other one has tabs"). That rule hid a mode change inside a look at the tabs.
-  Closing the last private card still moves to the regular list (an explicit close, unchanged).
-
-## An empty tab is a tab (2026-11-29)
-
-Owner: "if I am in a new tab and click the app switcher the new tab should show as a new tab in
-the tab switcher and the animation should be propers basically seems like a new empty tab right
-now is not considered an actual tab but it should be it's just empty and also we should be able to
-open many new tabs as we want". ("App switcher" is Plain's tab switcher.)
-
-Supersedes docs/state-rules.md principle 7 as it stood ("Empty tabs are never left behind", from
-the state-rules pass of 2026-11-26: an empty tab was dropped when left, reused by New Tab, never a
-card, a neighbour or one of the `others`), the parts of principle 8 that hid New Tab on Start, and
-the switcher's "way back to the private start" (`NewTabRules.galleryExitShowsPrivateStart`, from
-"The switcher opens on the mode on screen" earlier the same day), which only existed because the
-switcher dropped the empty private tab on the way in.
-
-- **The model.** `TabStore` always kept a tab with no address as a tab; the "never counts" rule
-  lived in the shell (`EngineTabs.pageEntries`, the counts, the drop in `show` and in
-  `presentGallery`, the reuse in New Tab and the gallery's "+", the discard of blank saved tabs at
-  load). All of it is gone: every tab is listed and counted. `EngineTabs.isEmpty` stays, as the
-  rules' `start` (the start screen shows; nothing to reload, share or find).
-- **What still sets an empty tab apart, because it has nothing in it.** Its close joins no recently
-  closed batch (`TabStore.closeTabs`, `recordClosed`): no Reopen toast, no undo; a split with an
-  empty half reopens its page alone. The archive pass leaves it open (archived, it would bring
-  nothing back). And the owner's rule of 2026-11-28 stays: a New Tab whose field closes untouched
-  is a cancel of that New Tab (`returnFromUntouchedNewTab`): the tab it came from comes back and
-  the new one goes with no trace. It now goes back to an empty tab too, not only to a page, since
-  New Tab from Start adds a tab. Opening the switcher ends the field another way, so the new tab
-  stays and is a card.
-- **The card and the motion.** The card is the start screen in miniature: the shell draws the start
-  screen as it leaves the screen, as a page's thumbnail is taken (`startScreenPicture`: the
-  thumbnails' density, the strip a floating bar covers left out; memory only,
-  `ThumbnailService.store`). Everything after that is a page's path: the page container's
-  snapshot zooms into the card with the page's `contentTop`, and card to page grows the card's
-  picture back into the live start screen (`cardPicture`). The owner saw a plain fade from an
-  empty tab before (build 2611291514); there is no fade path for an empty tab now, and Reduce
-  Motion gets the page's crossfade. Before a tab has its
-  own picture (restored at launch) the mode's resting start screen as last drawn stands in, else
-  the card's paper and mark (Night when private). The bar swipe shows the same picture for an
-  empty neighbour, never its blank web view. Considered: a live miniature `EmptyTabView` per card
-  (a view tree per card in the gallery's hot path, and it could not show exactly what the tab
-  showed), and a generic paper-and-mark card for every empty tab (the start screen's sentence and
-  buttons would vanish as the zoom lands: a jump).
-- **A lone empty tab has its card.** The lead's default was the Tabs button "with an empty tab plus
-  any other tab"; it changed to "with any tab", so one empty tab alone also shows Tabs and its one
-  card, for one reason: the owner's rule of 2026-11-27 for one page tab ("Not having a tabs button
-  when there's only one tab is weird too") applies to any tab once an empty tab is a tab, and the
-  swipe up keeps one predicate with it (principle 3). Only with no tab at all (first run, all
-  closed) is there no switcher; there the start screen's Search is the new tab, so no "+" either.
-- **Kept: Leave Private on an empty private tab.** It replaces the empty private tab with an empty
-  regular one (the private one goes with no trace): a one-tap way out of private from its start
-  screen that leaves no private tab behind and adds none. New Private Tab, which adds one, is in
-  the tabs menu, the page sheet's New Tab chip (the kind on screen) and the private list's "+".
-- **Kept: loading into the empty tab on screen.** A link from another app, a search from a widget,
-  links dropped on the strip load into an empty tab of the same kind on screen, as typing in it
-  would; that is not New Tab.
-- **Persistence.** Empty regular tabs are saved and restored; an empty last tab comes back on
-  screen. Private tabs are never kept, as before.
-- **Cost.** Drawing the start screen when an empty tab leaves the screen or the switcher opens over
-  it: one `drawHierarchy` of a few views at about 2x on the main thread (docs/perf-log.md, empty-tab
-  lane). Stale until the next draw after a change of appearance, as page thumbnails are.
-  (Superseded the same day by "Empty-tab cards are drawn at rest".)
-
-## Empty-tab cards are drawn at rest (2026-11-29)
-
-Follows "An empty tab is a tab" (same day), closing its four known gaps (docs/polish-backlog.md):
-⌘⇧\ did nothing over a New Tab's open field; a card drawn under the open field showed the
-keyboard-up start screen until an idle draw; start pictures went stale after a change of
-appearance, text size, profile name or shortcuts; and after a relaunch the first card-to-page grow
-swapped the card's paper and mark for the live start screen at its start.
-
-- **One picture per look, drawn at rest.** Every empty tab of a mode and profile shows the same
-  card, keyed by everything it shows (`startPictureKey`: mode, appearance, text size, contrast,
-  bold text, Reduce Transparency, size, safe area, the strip left out at the top, the sentence
-  with the profile's name, the shortcuts). A private tab's look takes the window's profile, as its
-  live screen does (private tabs belong to none). A tab keeps no picture of its own. The live start
-  screen draws its look's picture when it leaves the screen at rest or the switcher opens over it
-  at rest (`drawHierarchy`, as before), so the zoom lands on exactly what moved. Any other time
-  (under the open field, after a relaunch, after a change of look) a resting copy draws it:
-  `EmptyTabView(resting:)`, never in the window, laid out with the keyboard down inside the live
-  screen's safe area, and drawn with `CALayer.render(in:)`. Measured on the iPhone 17 simulator
-  against the live screen: the same picture (masks, shadows, gradients and the paper pattern
-  render), about 14 ms at full size; `drawHierarchy(afterScreenUpdates: true)` off screen gave the
-  same picture in 35 to 62 ms. Considered: drawing the live screen at idle (the old prewarm,
-  racing the first open), and laying the live screen out at rest for a moment to draw it (a frame
-  of the wrong layout on screen).
-- **No invalidation to forget.** A card's revision is a hash of its look's key (and of a fresh live
-  draw), so a new look is a new revision: the card asks again and gets a fresh picture. Pictures
-  for looks no tab of any profile has any more are dropped. A trait change, Reduce Transparency,
-  a tab change or a profile rename
-  schedules an idle pass (`FixedChoices.startPictureIdleDelay`, the spare gallery's second, in the
-  default run loop mode, never under a transition or a bar swipe) that draws the missing pictures
-  and reloads the kept gallery, so the switcher's open and a card's tap do not draw. The page on
-  screen also takes a fresh thumbnail after a change of appearance, text size, contrast or bold
-  text; other pages' wait for their next visit (a page off screen may have no web view to draw).
-- **A picture on unfinished paper is not kept (2026-12-27).** Paper is flat until its tile is made off
-  the main thread, so a card drawn in that moment kept a flat ground. `startPictureKey` now says when
-  the tile was missing (`Paper.awaitsTile`), and the next use draws anew; one being drawn aside as the
-  tile comes is drawn again at once. With the tile there from the start nothing more is drawn. The
-  paper imprints go by `startLookKey`, the look alone: they make their own paper.
-- **⌘⇧\ over the open field.** The key follows Show All Tabs' predicate alone, the field open or
-  not, as in Safari (`ControlRules.allows`). The field closes at once (`closeFieldForSwitcher`:
-  no shrink of its own, the frost gone with it) and the page zooms into its card as from rest; a
-  New Tab's resting picture is what zooms, so the card it lands on is what moved. Opening the
-  switcher is an end of editing other than the user's close, so a New Tab stays (as before).
-  Other sheets and alerts still take every key (`presentedViewController`); the search sheet is
-  not a presented controller, so it never was what refused the key (the editing rule was).
-- **Off the main thread since 2026-12-24** ("Return, and the start screen's card" below): at idle only
-  the resting copy's layout is the main thread's, about 10 ms; the 70 ms of pixels are not.
-- **Cost.** One off-screen draw per new look (regular and private at most), at idle. Nothing added
-  to the switcher's open; the live draw when an empty tab leaves the screen is as before. Known and
-  kept: a switcher opened within the idle second after a look change (a rotation, a theme flip)
-  draws the missing picture before its zoom (one draw, about 14 ms on the simulator). The
-  alternative, the old look's picture as a stand-in, would show the wrong size or colors on the
-  card the zoom lands on.
 
 ## The default-browser card on the start screen (2026-11-30)
 
@@ -3679,287 +2270,6 @@ swapped the card's paper and mark for the live start screen at its start.
   continues under the system's vertical bar (`VerticalBarGround.setStartWash`, the same
   colors and stops from `EmptyTabView.glowColors`), over the start screen's height, instead of
   ending in a hard line at the page's edge; it goes with the start screen (a page, the switcher).
-
-## Tab strip polish: one reload per action, "+N" at its edges, tabs as wide as their titles (2026-11-30, strip lane)
-
-- **One reload per action.** A tap, close or menu action reached the strip twice: its own
-  handler reloads, then the shell's tabs-changed pass (`tabsDidChange`) reloads again with
-  nothing new. `TabStripViewController.reloadTabs` now compares the entries' order, the entries,
-  the focused and other pane's tab and the mode with what it last showed and applies nothing
-  when all match (signpost `tabList.reload`, `strip` or `strip.skip`; Debug builds show
-  "reloads <applied> of <asked>" on the strip's view for `StripCaptureTests`). After a drag the
-  shown order is the dragged one, so a move the store refuses is put back. Rejected: removing
-  the strip's own reloads (the strip would then rely on the shell reporting every action it
-  takes) and coalescing reloads to the next turn (a tap would show its focus a
-  frame late).
-- **"+N" at an edge the tabs continue past.** With many tabs the fade alone did not say there
-  were more. A small count in primary ink (caption 2, semibold, monospaced digits) on a small
-  chip of the card color with the plates' hairline edge sits just inside
-  the faded edge (bare digits read as a smudge on the faded tab's tile): how many tabs are out of view that way, a tab the edge cuts included and a split
-  counting two. The edge is clear under the chip before its fade starts, so the cut tab's tile never
-  shows beside it (design review). It fades in and out with `Motion.quick`; it takes no touches (a touch there goes
-  to the tab under it) and VoiceOver does not read it (the strip scrolls for VoiceOver). Rejected:
-  a scroll indicator (it shows only while scrolling), a chevron button (a control that duplicates
-  a swipe), and a page count (pages are not how the strip scrolls).
-- **(Replaced 2026-11-30 by "Tabs on the bar": equal shares of the row.) Tabs as wide as their titles, up to the widest.** While the strip is narrower than its lane
-  (it grows with its tabs), every tab was 180 pt, so a wide window cut titles at about 18
-  characters with room to spare. The resting width is now the widest any tab's title needs
-  (semibold footnote, the tile and the close button's room), from 180 pt up to the widest a tab
-  may be (280 pt, `FixedChoices.tabStripItemWidth`). All tabs keep one width, so the strip's
-  whole-tab snapping stays. Titles are measured once each (a cache by title, cleared when the
-  text size changes). Past the lane nothing changes: the tabs share it down to 140 pt, then
-  scroll.
-- **The width budget's gaps** were already one per pair (`preferredWidth`: tabs − 1 gaps, the
-  private lane, 2026-11-28); the backlog item was stale.
-- **One edge token for the tab lists' plates** (`TabPlateEdge` in DesignSystem: 0.5 pt hairline,
-  1 pt for the other pane's tab, 1.5 pt for the tab on screen), used by `TabStripCell`,
-  `SplitStripCell`, `SideTabCell` and `SplitSideCell`, which each had their own numbers.
-- **The gallery's bar has the shell's paper ground.** Over the Duo's inner landscape grid the
-  cards' titles and close buttons showed through its clear glass. `ChromeScrim` (the soft glow
-  under the shell's bar and pill) moved to DesignSystem, its values passed in from
-  `FixedChoices.chromeGlow*`, and `GalleryBottomBar` draws one under its capsule (Night's ground
-  over the private list).
-
-## New Tab stays; the strip's fade lifts when tabs fit; each split half closes; every list close is ⌘W's (2026-11-30, tabfix lane)
-
-Owner, testing build 2611302134 on the Duo: "if i tap new tab button in a new tab out of the
-switcher it acts funny check all scenarios so it works properly everywhere"; "single tab in the duo
-inner tab the tab bar looks weird like a weird gradient on the single tab bar"; "I cant even close
-the other pane, only one is closable". The tab audit lane (lead, same day) found the same New Tab
-root and the uneven closes.
-
-- **A New Tab stays when its field closes (owner decision D1, 2026-11-30: "It stays").** Replaces
-  the rule of 2026-11-28 that an untouched New Tab's close was its cancel (the tab it came from
-  came back and the new one went, `returnFromUntouchedNewTab`, `NewTabReturn`,
-  `NewTabRules.keepsWayBack`, `FixedChoices.newTabWayBackCrossesModes`; all removed). Since "An
-  empty tab is a tab" (2026-11-29) that cancel could go back to an empty tab: New Tab on an empty
-  tab from the switcher, closed untouched, removed itself and put the user back on the first one,
-  and New Tab three times in a row left one tab. Now closing the field only closes the field, from
-  every place and on every screen (docs/state-rules.md, "New Tab: where it lands, and what closing
-  its field does"). A stray New Tab costs one close, as in Safari. The mode never changes on a
-  close, as before: there is no way back to cross modes. Considered first in this lane: keeping
-  the cancel only for a New Tab opened from a page (the audit's proposal), and chaining a second
-  New Tab onto the first's way back; the owner chose the simplest rule.
-- **The strip's fade followed a layout that was already gone.** `TabStripViewController` fades an
-  edge while tabs continue past it, checked on layout and on scroll. A close (or a cancelled New
-  Tab) shrinks the strip while the closing tab is still animating out, so the last check still
-  saw it and set the trailing fade; nothing checked again once the tabs settled. With one tab left
-  the plate faded out toward its end and its close button sat under the clear part: the "weird
-  gradient". The diffable apply's completion now checks the edges too (beside the "+N" counts,
-  which already did). Debug builds report the faded edges in the strip's value
-  (`StripEdgeTests`). Rejected: never fading with one tab (a special case; the same stale fade
-  showed with two tabs after a cancelled New Tab, on the empty tab's strip tab).
-- **Each half of a split's entry has its close.** The strip's capsule and the sidebar's row had
-  one close button, on the focused half, so the other pane could only be closed from the entry's
-  menu or by focusing it first. Each half now has its own; the unfocused half's at
-  `FixedChoices.splitEntryUnfocusedCloseAlpha` (0.75, a step above its title's 0.55, which read as
-  disabled in the design review) (a strip entry off
-  screen still has none, as a tab off screen; the sidebar's rows always have theirs). The
-  sidebar's two targets keep to their own half of the row. `TabDragHeldCell.closeControls` lists
-  both, so a held split is drawn without them.
-- **The strip's and the sidebar's close is ⌘W's.** They used the switcher's close
-  (`galleryCloseTab`): no Reopen toast, the very last tab left no tab and no search field, and the
-  last private tab did not fall back to the regular tab seen last. They now take `closeTab(_:
-  offerReopen: true)` (`sideTabsClose`), the path of ⌘W and the tabs menu, so every surface lands
-  the same way. The switcher keeps its own close, which offers its own Reopen in its own bar.
-
-## Typing loads in the same tab (2026-11-30, type-in-place lane)
-
-Owner, D4 of docs/research/tab-model-2026-11-30.md: "Same tab". Typing over a page's address
-loads in the tab on screen, as in Safari and Chrome. Until now it opened a new tab whose Back
-returned to the page (Arc Search's way, "The page's address in the field", 2026-11-27); tabs piled
-up from ordinary navigation and Back silently closed them (F4).
-
-- **Every way into the field, one rule:** typed, pasted, dictated, cleared then typed, a
-  suggestion row, a favorite or Open Copied Link picked from the field; on the phone bar, the
-  Duo's outer and inner screens and iPad; regular and private. `tabForSubmittedAddress` returns
-  the tab on screen. `AddressFieldIntent` still tells a replace from an edit, but only for Copy,
-  the VoiceOver hint and the signpost; `opensNewTab` and `goingSomewhereNew` are gone.
-- **Kept:** the results page's query refines in the same tab (as before); New Tab's empty field
-  searches in that new tab (it is the tab on screen); the fresh search after four hours away
-  still opens a new tab, the one named exception (the tab model's principle 4), so the page the
-  user came back to stays as it was.
-- **Browse for Me and search results, by the same rule:** Browse for Me's Search Instead searches
-  in the tab on screen, as a typed search does (it opened a new tab with the page as opener);
-  from the fresh search after time away it opens a new tab over the page, as that field does. A
-  summary's source still opens in a new tab with the summary kept behind it: it is a link the
-  summary opens, not a query, and Back on its first page brings the summary back.
-- **The VoiceOver hint** on the untouched address: "Type to search or go to another address;
-  edit to change this one" (was "Type to search in a new tab; edit to change this page"); from the
-  page sheet's host, "Edit to change this page's address".
-- **The phone's ways to a new tab** stay without a "+" in the bar (owner): the page sheet's first
-  tab chip (New Tab first on a phone), the first item of the long press on Tabs, the card past the
-  last tab, the switcher's "+" and ⌘T. The pill is no longer one of them. The bar's room against
-  a "+" is the trade-off the D4 note leaves to the device (polish backlog, Device pass).
-
-## Never-shown tabs draw their site; the switcher says when tabs were archived (2026-11-30, cards-archive lane)
-
-Lanes 9 and 11 of docs/research/tab-model-2026-11-30.md (F10, D5 = B).
-
-- **A tab never shown draws its site on paper.** A tab with a page and no picture yet (opened in
-  the background, or restored and not shown since launch, with no stored thumbnail) showed a dark
-  slab with a small icon: two such cards could not be told apart. Its card now has the empty-tab
-  card's paper in its mode's look (the window's appearance, Night for private) with the site icon
-  (else the site's letter on the strip's tile), the page's title in New York (up to three lines,
-  the host alone before a title) and the host under it. It is drawn with the card's own views at
-  configure time, so it costs no image, no decode and no disk; a stored thumbnail still comes
-  first, read and decoded off the main thread as before. Text sizes follow the card's width, not
-  Dynamic Type: the card is a picture of a page, and the title row above it carries the title at
-  the reader's size.
-- **One icon decode per card.** The card asks for the site icon once at the site card's size
-  (32 pt, `TabGalleryMetrics.siteIconSide`) and the title row's 20 pt icon shows the same image,
-  so the switcher still decodes one icon per card (`TabGalleryDataSource.favicon(for:pixelSize:)`).
-- **Idle tabs keep moving to the archive after a week (D5 = B), and the switcher says so once.**
-  Each pass adds its tabs to their profile's count in `TabStore` (in memory; a relaunch never
-  repeats it). The switcher takes the shown profile's count as it opens and shows "N tabs
-  archived · Show" in the Reopen toast's capsule and place, arriving with the bar; a pass that
-  ends while the switcher is up shows it at once. Taking clears it, which is what makes it once
-  per pass. Show opens Archived Tabs. Rejected: a sheet or alert (a modal for something already
-  done and undoable), a badge on More (says nothing about what happened), a toast over the page
-  (the archive is only one tap away from the switcher).
-- **The tabs' clock follows `-PlainAwayOffset`** in debug builds, so a UI test reaches an archive
-  pass by relaunching a week ahead.
-
-## The private phone bar: one glyph colour, the word kept on pages that are not secure (2026-12-01, privbar lane)
-
-A Codex design review of the iPhone phone bar in a private tab found three things; checked on
-origin/dev first (SE, 17 on its side, 17 dark, 17 with Increase Contrast).
-
-- **Reload in the pill: `Palette.privateGlyph`, semibold.** It was already pure white on Night
-  (measured on the captures), but drawn medium at the body size beside the bar's 19 pt medium
-  glyphs, so its stroke was thinner and read dimmer, most on Night. Now one token,
-  `Palette.privateGlyph` (white), for every live glyph on the private glass (the bar's buttons
-  and Reload/Stop), set with a colour transformer so neither the glass nor the button's own
-  states can dim it, and Reload is semibold at the body size on every look, so its stroke matches
-  the row's. Light and dark Plain, with and without Increase Contrast.
-- **"Private" kept whole on a page that is not secure.** The narrow pill's private fit
-  (`fitPrivateHost`) skipped pages that are not secure: those fell to the label's own middle cut,
-  which cut the word ("Priva….1.nip.io", "Pr…lhost"). Now they take the same fit: "Not Secure —"
-  in words while all of it fits, else its triangle, which stays whole ahead of the host's head
-  cut, as the word does; the word gives way below the ten-character floor as before. The Page
-  Appearance glyph's yield measures the same short form. Measured, never by device.
-- **Forward on the private phone bar: not a bug.** The review's capture was a private page opened
-  at launch with no history, so there was nowhere forward. `placeForward` and
-  `ControlRules.forwardHeld` take nothing from private; a UI test now proves Forward joins Back in
-  a private tab once there is somewhere forward
-  (`PrivateModeTests.testPrivateForwardJoinsBackWhenThereIsSomewhereForward`).
-- **Matrix rows added:** `se-land`, `mini-land`, `17-contrast`, `17-dark-contrast`
-  (`scripts/matrix.sh`; the motion column takes `contrast` for Increase Contrast).
-
-## One close for every surface; tab undo off in private (2026-12-01, one-close lane)
-
-docs/research/tab-model-2026-11-30.md, F3, F13, principles 3 and 8, lane 2.
-
-- **One function.** `closeTab(_:offer:)` is the close of one tab from every surface: × on a card,
-  the strip and the sidebar, a card swiped away, ⌘W, the menus, Back on a link-opened tab's first
-  page and a page's `window.close()`. The switcher's `galleryCloseTab` now calls it, so a card
-  closed there lands as a row closed in the sidebar. `offer` only picks how the close offers
-  itself back: the shell's Reopen toast (by hand), none (Back and `window.close()`, which are
-  navigation), or the switcher's own toast. Rejected: keeping a second close for the switcher
-  (that is how the two drifted apart: F3).
-- **Undo from every close.** Every close that made a batch registers ⌘Z and shake for exactly
-  that batch, Back and `window.close()` included (before, they reached only Reopen Closed Tab).
-- **Next only for the tab on screen.** A tab closed off screen changes nothing on screen besides
-  its own pane (unchanged in the store; now stated, and the switcher's path has the same rule).
-- **Tab undo is off in private** (`ControlRules.offersTabUndo`): Reopen Closed Tab leaves the
-  menus and the start screen, ⌘Z and shake do nothing, and a Reopen toast from an earlier regular
-  close bumps instead of reopening. A private close keeps nothing, and bringing back a regular
-  tab would leave private as a side effect (principle 5).
-
-## Always a tab: the fallback empty tab (2026-12-01, always-a-tab lane)
-
-docs/research/tab-model-2026-11-30.md, F2, principle 1, section 4 (`fallback`), lane 3.
-
-- **A window always shows a tab.** Closing a list's last tab (any surface, Close All, a deleted
-  profile), a launch with no tabs and a relaunch with nothing to show all end on the list's
-  fallback: an empty tab of the same mode and profile that Plain made
-  (`TabStore.openFallback`, `fallbackTabIDs`). Before, the pane was nil: a start screen that was
-  no tab (no card, not counted, no Done in the switcher).
-- **The fallback is marked, in memory only.** Reopen (toast, ⌘Z, menus, the switcher) and content
-  arriving from outside (a link from another app, a widget, a system search, a dropped link, a
-  new window's page) fill it while it is on screen (`fillingFallback`,
-  `tabForArrivingContent`); an empty tab the user opened is never filled (F11: before, a dropped
-  link reused any empty tab and a system search any regular one). It stops being one once
-  something loads in it or another tab of its list shows. A relaunch restores it as an ordinary
-  empty tab; a lone empty tab at launch is marked again, since it stands where "no tab" stood.
-- **Alone, it looks like "nothing open".** `ControlRules.standsForNoTab`: a lone fallback shows no
-  Tabs slot, no "+", no New Tab card and no Close Tab, as the start screen with no tab did, since
-  each would only make another empty tab. So first run and "everything closed" look as before;
-  only the model changed. Rejected: showing the full bar on a lone fallback (Tabs opening a
-  switcher with one New Tab card, "+" adding a second empty tab: controls that do nothing useful,
-  state rules principle 1).
-- **New Tab on the fallback is the fallback.** New Tab of its mode (⌘T, a widget, the
-  switcher's "+") takes the fallback on screen as the user's tab instead of adding a second empty
-  one; New Tab of the other mode replaces it, and it goes with no trace (as Leave Private drops an
-  empty private tab). So first run, then ⌘T, is still one tab, and a private tab from the start
-  screen leaves no regular empty tab behind.
-- **The search field still opens after the last close**, over the fallback, as it did over "no
-  tab". The switcher leaves for it the same way when its list holds only the fallback
-  (`listHoldsOnlyFallback`).
-- **Relaunch after private** shows the regular tab seen last (else the fallback), through the
-  launch's search frost, instead of a start screen in front of restored tabs.
-
-## Private rules: Leave Private in More, closing stays private, one Close All question (2026-12-01, private-exit lane)
-
-docs/research/tab-model-2026-11-30.md, F8, F9, F17, owner answers D2, D3, D8, D10, D11, lane 6.
-
-- **D2 = B: no Private label.** More's first item reads Leave Private on every private tab, a page
-  too (`ControlRules.moreNewTabOpensPrivate` is now just "not private"), so the way out is one
-  visible tap from any private tab on any screen (F8). Leave Private keeps the landing the owner
-  approved for the start screen's shortcut (2026-11-29): an empty regular tab with its field
-  (the regular fallback when it is the tab seen last, so leaving twice adds nothing), the empty
-  private tab left goes with no trace, and a private page stays in the private list untouched.
-  Rejected: landing on the regular tab seen last (the audit's section 5): one item would then
-  land two ways, and the owner-approved shortcut already opens a regular New Tab.
-- **D3 = A: the last private close stays private.** Closing the last private tab (any surface)
-  ends the private session, then the private list's fallback shows: a fresh empty private tab in
-  a new session, with its field. Leaving is only by choice (Leave Private, the switcher's Tabs
-  side, New Tab).
-- **D8 = A and the owner's scope rule: one Close All.** The tabs menu offers Close All N Tabs on a
-  regular tab and Close All N Private Tabs on a private one; both ask, with the same words as the
-  switcher's More (`CloseAllWording`: "Close All 5 Tabs", "Close All 3 Private Tabs", "Close 1
-  Tab" with one). Before, the tabs menu's Close All Private Tabs did not ask and then left
-  private (F9). Close All closes only the mode and the profile on screen; D10 = A: in private,
-  every private tab of the window (private has no profile), the session ends, and the window
-  stays private on its fallback.
-- **D11 = B: a link from another app in a private window** (and a system search) opens in a new
-  private tab, or the private fallback on screen, and the window stays private. Before, the
-  window switched to regular for it.
-- **F17 (an empty pane takes the other mode by closing its partner) waits for lane 7.** Keeping
-  the partner means parking a split with an empty half, which today is not an entry (no split
-  entry has an empty half until the split-entries model, section 4). Today's behaviour is kept:
-  the partner's tab stays open in its list, only its pane goes.
-
-## Site icons in their own shape (2026-12-01, above lane)
-
-Owner, 2026-12-01: "in tab on top mode some of the favicons have a dark box around them, we
-should just clip at the favicon shape. research how others do it and improve our design".
-
-- **Why the box:** every icon sat on a lifted tile (`SiteIconView`, 22 pt around a 16 pt icon in
-  the strip). The tile was `Palette.surface`, which is dark in dark appearance and in a private
-  list (drawn dark), so every transparent icon showed in a dark square there; a white mark
-  (`SiteIconStyle.lightGlyph`) got a Deep Lagoon tile in both appearances, so it was boxed dark
-  by day too. The switcher's cards drew a light plate into every transparent icon's pixels.
-- **How others do it:** Safari and Chrome draw a tab's icon bare. Safari puts a white tile only
-  behind an icon that fails its contrast check in dark mode (paco.me, "Safari favicon showing
-  white background"); Chrome recolors a low-contrast icon on themed pages
-  (`chrome/browser/favicon/favicon_utils.cc`, `ThemeFavicon`) and draws a letter on a colored
-  tile when a site has none. Firefox has no rule yet (bug 1094357). Arc not documented.
-- **Chosen, one rule in one view** (`SiteIconView`, used by the strip, the sidebar, the split
-  entries and now the switcher's cards, header and site card): the icon in its own shape, no
-  tile. A full square keeps soft corners (`FixedChoices.siteIconCornerShare`) and a hairline at
-  its own edge. Only a one-tone mark that would vanish on its ground gets a small plate in the
-  opposite tone, 2 pt around the mark (`SiteIconBacking`, `FixedChoices.siteIconPlateMargin`): a
-  dark mark in dark appearance or a private list, a light mark by day. The ground is the view's
-  appearance, so the always-dark switcher header and the paper of a never-shown card each get
-  the right one. A site without an icon shows its letter on a faint plate
-  (`Palette.iconLetterFill`), New Tab and private symbols stand alone.
-- **Plain's choice over Safari's:** the plate is decided from the icon's pixels once, off the main
-  thread (`SiteIconStyle`, as before), not by a contrast ratio against the bar: the bar is glass
-  over the page, so its color is not known per frame, and the one-tone classes are the icons that
-  vanish. Not chosen: recoloring marks (it changes brands), a plate behind every icon (the box).
-- The switcher no longer asks for "plated" icons; `FaviconService` lost that path. Cards get the
-  icon's style beside the image (`TabGalleryDataSource.siteIcon`).
 
 ## Downloads list: kept, findable, files only when finished (2026-12-01, downloads lane)
 
@@ -4006,539 +2316,6 @@ page) and fixed at the root.
   a PDF shows as a page and Save PDF to Files saves it; `<a download>`, `blob:` and `data:` links
   save under their own names; Download File in the link menu; downloads from a split pane; a
   download goes on while the app is away (`beginBackgroundTask`).
-
-## The skinny bar and the full sidebar (2026-12-01, sidebar lane)
-
-Owner, 2026-12-01: "we need to improve the sidebar design of the address bar, the sidebar is empty
-and the address bar pretty much takes up the same space as in tab on top mode. in left or right
-tabs mode the side menus can be used for all tab management so remove that from the main address
-bar. The address bar should become skinnier leave back and forward and reload on the address bar
-but settings (dots), new tab and tab switcher can be removed. swiping from the side the tabs pane
-is on should show it. and there should be a toggle that shows on the address bar to toggle it too
-same as the tab switcher does now, also private mode can be toggled from the side menu where the
-tabs are." Design reviewed by Codex in two rounds before building.
-
-- **The skinny bar** (`ControlRules.usesSkinnyBar`: the top bar with Left or Right in effect): the
-  sidebar's toggle, Back, Forward, the pill with Reload. Tabs, "+" and More leave the bar. The
-  toggle is the tabs slot with the sidebar's glyph (`sidebar.leading` before Back for Left,
-  `sidebar.trailing` after the pill for Right; both mirror with the layout), so D6 B holds: a tap
-  hides the sidebar or brings it back at the width it last rested at, clamped to what fits; its
-  long press is still the tabs menu; its identifier is still `tabs`. Height and collapse are every
-  top bar's: the band is the status row's and cannot be shorter than the items it shares, so
-  "skinnier" is three 44 pt slots fewer, not a shorter band.
-- **The compact pill** (owner, 2026-12-01, through the lead: "the address bar and text field become
-  more compact, not just the space where the address bar lives"): on the skinny bar the pill's
-  glass is 36 pt (`FixedChoices.compactPillHeight`, iPadOS Safari's compact field) centered in
-  the row's 44 pt frame, which stays the touch target; host and field use the subheadline style
-  (Dynamic Type still scales it); the host's ends are 12 pt (`compactPillEndInset`, inside the
-  18 pt radius's straight run); Reload is the small scale of the subheadline glyph. The focused
-  field keeps the same metrics where it opens in the bar. One switch, `AddressPill.setCompact`,
-  set with the toggle's face. Known gap: the private host fit still measures at the body size.
-- **The page menu** goes to the sidebar footer's More (the same sheet, pointing from the row),
-  and the pill's long press keeps it. Rejected: an "…" inside the pill (Codex round 1: the owner
-  asked for the dots gone from the bar, and the pill is the bar).
-- **The sidebar is the bar's tab half.** New Tab on its first row (always: the bar has no "+",
-  principle 8 holds); a footer under a hairline: **Private** (a switch, on while private: a filled
-  hand on a Horizon tile, `.selected` for VoiceOver), **All Tabs** (the switcher; its long press
-  the tabs menu, where Reopen, Archived, New Window and Close All are), **More** (the page sheet,
-  Settings inside), then Show Titles where Expanded can rest. A footer action closes a drawer
-  first. Rejected: Settings and a tabs menu as rows of their own (Codex: five rows crowd the rail).
-- **The Private switch** does what the switcher's other side does (tab model §5, "Private ⇄
-  regular"): the other mode's entry seen last, else a new empty tab of it with the field up;
-  nothing in the mode left changes. It supersedes "No mode switch on the strip or in the sidebar"
-  (2026-11-28) for the sidebar only; the strip keeps none (D2 B).
-- **From the first tab** (`FixedChoices.sidebarShowsWithOneTab`): New Tab lives in the sidebar,
-  so a one-tab window needs it, and it never comes or goes as tabs open and close (as D7 A for
-  the row). Supersedes the second-tab rule for the sidebar (2026-11-27, 2026-11-29).
-- **The edge swipe** (`SidebarEdgeSwipe`): history first. Owner, asked whether Back or the
-  sidebar wins the left edge while the sidebar is hidden: "Go back". So with the sidebar hidden
-  its screen edge (leading for Left, trailing for Right, mirrored in right-to-left) goes back (or
-  to the opener on a child's first page) or forward whenever the page has history that way,
-  exactly as without the sidebar; only where that way is empty does the same swipe show the
-  sidebar, following the finger through the sidebar's own drag (Hidden, Rail, Expanded) and its
-  spring. Kept the reveal rather than the toggle alone: it only ever takes a swipe that would do
-  nothing, the side pane's trailing-edge rule works the same way, and the toggle stays the
-  always-there way. Where it begins, the side pane's swipe on that edge waits for it to fail. A
-  swipe on the sidebar toward its edge hides it. Built first (same day) with the sidebar winning
-  its edge whenever hidden; replaced by the owner's answer. Signpost `sidebar.footer` ("edge
-  swipe", "all tabs", "more"); the switch is `private.mode` ("sidebar in", "sidebar out").
-- **Kept from round 2 as polish:** All Tabs stays a row (More is the page sheet, which has no
-  switcher); footer rows keep 44 pt and truncate titles on one line at the largest text sizes, as
-  the tab rows do.
-
-## Close Other Tabs (2026-12-01, tab-menus lane)
-
-docs/research/tab-model-2026-11-30.md, F16, principles 2, 3, 7 and 8, lane 10 (F7 was settled by
-D6 and the sidebar redesign; pinning stays out).
-
-- **Where:** a tab's long-press menu on every surface (the tabs menu, a switcher card, a strip
-  tab, a sidebar row, a split entry; the sidebar footer's All Tabs long press is the tabs menu),
-  and ⌥⌘W, Safari's key, also in the File menu. It shows only while the tab's own list has a tab
-  it would close (`ControlRules.menuCloseOtherTabs`, `closableOthers`; the list surfaces ask
-  `closeOthersCount(keeping:)`), so a one-tab list never offers it.
-- **What it closes:** the rest of the tab's list in its window: its mode, and for a regular tab
-  its profile (`TabStore.otherTabs(closedByCloseOthersOn:)`). Never the other mode, another
-  profile or another window. Pinned tabs stay, as for Close All (`closeAllKeepsPinnedTabs`).
-- **A split keeps its partner.** Close Other Tabs on a split's half (or its entry) keeps both
-  halves: the split is one thing to the user (principle 6), and closing the half beside the one
-  chosen would close a pane the user did not pick out (principle 2). The rule lives in one helper,
-  `TabStore.tabsKept(byCloseOthersOn:)`, which the split-entries model can widen to "the entry's
-  tabs" without touching any caller.
-- **The tab on screen** changes only when it closed: then the kept tab takes the window, with its
-  split (a card or row chosen off screen). Otherwise nothing on screen moves.
-- **Asking:** with more than one to close it asks once, in Close All's style: the menu item and
-  the sheet's one button both read "Close 7 Other Tabs" ("Close 3 Other Private Tabs" in
-  private, `CloseOthersWording`), from the control it came from (`CloseOthersPrompt`). One other
-  tab goes at once ("Close 1 Other Tab"): a single close never asks. The haptic comes with the
-  destructive choice.
-- **Undo:** one batch, one undo (⌘Z, shake), one offer: the shell's toast "Tabs closed · Reopen 7
-  Tabs", the switcher's own Reopen "Reopen 7 Tabs" (`ReopenToast` now names a batch's count).
-  Private leaves no batch: no toast, no undo (tab undo is off in private).
-- **Order:** last section, destructive: Close Tab (a split entry: its two Closes), Close Other
-  Tabs, then Close All on the tabs menu, so the menus read from the smallest close to the
-  largest, as Safari's.
-- **One function:** `BrowserViewController.closeOtherTabs(besides:offer:source:)`, the batch
-  sibling of `closeTab(_:offer:)` (same field, page and undo rules), and `EngineTabs.closeOthers`
-  over the store. Signpost `tab.closeOthers` (with its surface: menu, key, card, list).
-- Rejected: "Close Other Tabs" without a count (Close All names its count; the count says what a
-  tap costs before the question); asking for one tab (a single close never asks); closing a split
-  partner (a pane the user did not pick out).
-
-## Sidebar, start screen and downloads polish (2026-12-01, polish lane)
-
-From the polish backlog (sidebar, start and downloads lanes' reviews).
-
-- **The compact pill's private text follows the host's size.** The private mark and the word
-  Private were drawn at the body size (the word at the headline style) whatever the pill, so on
-  the skinny bar's subheadline pill the word stood a size larger than the host and took its room.
-  Both now take the host's style (`AddressPill.hostStyle`: subheadline on the compact pill, the
-  word its semibold), and `setCompact` redraws the text and the field's mark at the new size.
-  Closes the sidebar entry's known gap.
-- **Footer rows at accessibility sizes.** The rows' titles already stopped at the largest
-  standard size on one line; their glyphs did not, and at the accessibility sizes ran out of the
-  32 pt tile. The glyph now stops with the title (`maximumContentSizeCategory`), as a tab's row;
-  the Large Content Viewer shows both big on a long press.
-- **Right's first row stays under the status items.** Left's New Tab sits on the bar's row
-  because the status items are in the other corner. On Right they stand over the sidebar's own
-  column, and the 52 pt rail lies wholly under them, so its row can't rise there; aligning both
-  would mean an empty band above Left's. Left to the owner (polish backlog, "Needs the owner").
-- **The private start screen meets the Duo outer column through a full ramp.** Its Night (drawn
-  dark) and the column's lifted Night veil met in a hard vertical line. The column now takes the
-  start screen's Night as the color beside it, as it takes a page's edge color, and its seam
-  starts at all of it (`FixedChoices.verticalBarStartSeamBleed` = 1, a page's stays 0.12) and
-  eases into the column over the seam's 16 pt. A flat ground reads as one surface turning into
-  the column, not as the shadow a strong bleed made beside a page.
-- **A firmer placeholder on dark glass** (`Palette.placeholderInk`): Paper at 76% (the
-  `inkSecondary` step) in the dark app and in private, the system's secondary label by day. The
-  system's 60% read faint on the dark pill. Private's field placeholder (white at 60%) takes it
-  too, so the resting pill and the open field say it in one ink.
-- **Show in Files on the rows' columns.** Its folder and words sit in the file rows' 32 pt symbol
-  column and 12 pt gap (`DownloadRowLayout`), not `Label`'s own spacing, which started both a
-  little left of the rows.
-- **Download toasts break between the name and the outcome** (`ShellToast.show(name:outcome:)`):
-  one line where it fits; else the file's name on the first line, cut in its middle if it must be
-  (its extension kept), and "downloaded" or "didn't download" on the second, never a break inside
-  either. VoiceOver hears the one sentence.
-- **Right-to-left on the Duo's inner screen** (found by the new RTL test): the top bar kept its
-  status-corner clearance on the leading and trailing sides, but the corner is a place on the
-  screen, so in right-to-left the bar ran under the clock and the sidebar's toggle sat beneath
-  the status items, out of reach. The clearance now holds the screen's left and right sides, and
-  the sidebar's first row goes on the bar's row by the sidebar's screen side. The sidebar's rows
-  themselves don't mirror yet (polish backlog).
-
-## Splits are list entries; one card in the wide switcher; an empty pane never closes its partner (2026-12-01, split lane)
-
-docs/research/tab-model-2026-11-30.md, F5, F17, section 4, section 6.1, lanes 7 and 8, owner answer D9.
-
-- **Entries, read from the store.** `TabStore.entries(in:private:profile:)` reads a list as
-  entries: a tab, or a split with its id and its own focus (`WindowEntry`). The store keeps its
-  flat order with a split's halves seated together (`seat`), so the entries are that order read
-  once and need no list of their own; the session format is unchanged (splits were saved with id
-  and focus since `v13.tabSplits`). Rejected: an `[Entry]` list in `TabWindow` (every open, move,
-  close and reopen rewritten for the same behaviour, and a schema change).
-- **A split's empty pane is an empty tab** (section 4: a pane is never nil). Open in Other Pane
-  with nothing to keep the first pane leaves an empty tab there, of its partner's mode and
-  profile. It is an empty half (`TabStore.emptyHalfTabIDs`, memory only, restored for a split on
-  screen at launch): a tab chosen while it has the focus takes its place and it goes with no
-  trace, as a chosen tab filled the empty pane before; something typed into it makes it the
-  user's. Sessions saved with a nil pane beside a page come back with the empty tab, so a split
-  the owner had open survives the update.
-- **One profile per split (D9 = A).** `canPair` refuses two profiles: Open in Other Pane on another
-  profile's tab shows it alone, the switcher offers Open in Other Pane only on the window's own
-  profile, and a split of two profiles saved before separates on load (the focused tab stays).
-- **F17: an empty pane never closes its partner.** A tab of the other mode shown from a split's
-  empty half shows alone; the split stays an entry of its own mode, both halves open. Replaces
-  `endSplitOfOtherMode` ("A split shows one mode", 2026-11-28), which closed the partner's pane.
-- **One card in the wide switcher (F5).** A split is one card, two units wide: its two pages at a
-  4 pt seam (`FixedChoices.switcherSplitSeam`), in one row (a hole is left rather than break it),
-  one × reading Close Split, its swipe closing the split, its menu Separate Tabs, Swap Sides,
-  Close each half, Close Split. Close Split is one close (one batch: Reopen, its toast and ⌘Z
-  bring the split back). The zoom between page and card runs over both panes at once: the split
-  shrinks whole into its card and grows whole from it, instead of the focused half alone (the
-  doc's "focused half zooms, the other fades in"; one picture is simpler and reads as one card).
-  Built from the two tab cards the switcher already draws, side by side, so thumbnails, swipe and
-  close motion stay the cards' own. Replaces "Not chosen: one card in the switcher" (2026-11-29).
-  Phones and the outer screen keep two cards (principle 6).
-- **Close Other Tabs keeps the entry** (tab-menus lane's rule, widened here): `TabStore.tabsKept`
-  is the entry's tabs, so both halves of a split stay, an empty half too; the switcher's split card
-  offers it in its menu (`FixedChoices.closeOthersKeepsSplitPartner` stays true).
-- **Close Split everywhere a split is one entry:** the strip's and the sidebar's split menus have
-  it too, through the same batch close (one Reopen, with the toast).
-- **A blank snapshot is no picture.** A page that leaves the screen before WebKit draws it
-  snapshots as its bare background (white or the theme's): a blank slab of a card, and a black
-  half on a split card. Reproduced the same on dev (Duo inner, light and dark). A snapshot of one
-  flat color (`ThumbnailService.isFlat`, a 32 × 32 reduction off the main thread,
-  `EngineChoices.blankThumbnailTolerance`) is dropped, and the card draws the tab's site as for a
-  tab never shown (F10). With a split on screen the switcher also takes a fresh picture of the
-  other pane as it opens, so both halves show their pages as they are. Rejected: waiting for
-  WebKit's first paint before every snapshot (no public signal; the flat check catches every
-  cause, a crashed page too).
-- **Perf, an A/B against dev** (`SplitPerfTests`, iPad Pro 13-inch simulator, Debug, 20 tabs with
-  3 splits, 5 iterations, 3 interleaved rounds): `gallery.show` 0.452 / 0.453 / 0.452 s against
-  dev's 0.453 / 0.452 / 0.452; `gallery.openTab` 0.442 / 0.444 / 0.441 s against 0.444 / 0.442 /
-  0.438. No change.
-- **Left for later:** a split card does not drag (Separate Tabs first).
-
-## A split takes one entry's space everywhere (2026-12-01, split lane)
-
-Owner, 2026-12-01: "One card wide, same scale"; then "the tab bar tabs should also only take one
-tab space on the bar on top and the side view tabs should also only take the same space as a
-single tab". Supersedes the two-unit split card and the two-tab-wide, two-row-tall entries above
-(and "Each half of a split's entry has its close", 2026-11-30).
-
-- **Switcher:** a split is one card, one card wide: its two panes side by side at the 4 pt seam,
-  each drawn at the scale of a whole page on any other card (`TabGalleryMetrics.splitHalfWidth`;
-  each half's picture is decoded for its own shape, never cropped to a whole card's). One outline,
-  one × (Close Split), the same menu, the zoom over both panes (the split's area is the page's,
-  so the zoom lands on the card's shape). A split's halves share one slot; no holes.
-- **Strip:** a split is one tab's width: the two sites' icons side by side, joined
-  (`SplitIcons`, the split's mark), then the focused half's title; on screen one × (Close Split). A
-  tap shows the split with the half used last focused. It drags as one entry (it already moved
-  whole). "+N" counts entries.
-- **Sidebar:** one row, as tall as any row, built the same way; one × (Close Split). Each half
-  still closes from the row's menu (Close "<title>" for each).
-- **Counts:** state-rules did not say how a split counts. Chosen: entries. Where a split shows as
-  one (a wide window) the switcher's "Tabs 5" and the strip's "+N" count it once, as the user
-  sees one thing; phones count its two tabs, which are two cards there. Close All and Close
-  Other Tabs still name the tabs they close.
-- **Left for later:** the switcher's split card does not drag (Separate Tabs first).
-
-## The window's profile changes only by an explicit pick (2026-12-01, profile lane)
-
-F14 of docs/research/tab-model-2026-11-30.md ("Showing a Work tab makes the window Work") and the
-owner's D9 = A (a split pairs one profile's tabs). Supersedes "Showing a regular tab moves the
-window to its profile" in "Profiles, no tab groups" (2026-11-27).
-
-- **The rule.** The window's profile changes only when the user acts in the switcher's list of
-  another profile, after picking it in the capsule: opening a card, New Tab or an archived tab
-  of that list. A Reopen there (the toast, More, ⌘Z while that list is up) brings the card back
-  to that list without changing the window; opening it is the pick (owner, 2026-12-01). Deleting the window's profile
-  moves it to Personal. Nothing else changes it. The regular tab in the focused pane is always of
-  the window's profile, so the page, New Tab, the swipe, ⌘1–9 and Close All never disagree.
-- **Enforced at the root, not per path.** `TabStore.select(_:pane:pickingProfile:)` refuses a
-  regular tab of another profile unless `pickingProfile`; `TabStore.open` opens a tab of another
-  profile in the background unless the caller named that profile (a late popup of a page the
-  window left); `reopenClosed(_:fallbackWindow:profile:inBackground:)` brings back only a batch holding a
-  tab of the profile asked for (the window's, or the switcher's listed one; a closed window's
-  batch may hold several) and shows its tabs only in a window of their profile, never with
-  `inBackground` (the switcher's Reopen in another profile's list); `split(_:showing:)` opens no split with a tab that can't pair (D9). The shell's
-  `show(_:pickingProfile:)` refuses the same, so `currentTab` and the store never part
-  (`profile.kept` signpost). Only `galleryOpenTab` passes the pick.
-- **Why refuse, not ask or switch.** Only the switcher lists another profile's tabs; the strip,
-  the sidebar, ⌘1–9 and the swipe list the window's. So a tab of another profile reaches the
-  screen only by the switcher (the pick) or by an undo, a popup or a split entry, where the user
-  never chose a profile. An alert there would ask a question the user did not raise.
-- **A closed card of another profile** (owner, 2026-12-01: "Stay on empty list"). Closing the
-  last card of Work's list (a card, a split card or Close All) while the window is Personal keeps
-  the switcher on Work's now-empty list: its usual empty state ("Tabs in Work show up here…" and
-  New Tab), the capsule to go back, and Work's own Reopen toast (`staysOnEmptyList`). Before, the
-  switcher left for Personal's page and offered a Reopen there that moved the window to Work.
-  Reopen (the toast, More, ⌘Z while the list is up) brings the card back to Work's list, unseen;
-  the window stays Personal until the card is opened. Outside the switcher, ⌘Z and shake never
-  bring that close back (the "nothing there" haptic); it waits in Work's Reopen Closed Tab.
-- **Cold launch by a link** (owner, 2026-12-01: "Keep Personal"). The link's tab is made before
-  the saved tabs are read, in the profile known then (Personal), and its page starts loading. When
-  the saved window was Work, the window takes the page's profile at load (`TabStore.init`), so New
-  Tab opens beside it in the same profile; before, the page was Personal and New Tab opened in
-  Work. Holding the link until the saved profile is known was declined: it costs launch time on
-  every cold link.
-
-| Path | Before | After |
-|---|---|---|
-| Switcher card or New Tab in the window's list | shows it | same |
-| Switcher card, New Tab or archived tab in another profile's list (capsule picked) | window takes that profile | same: the pick |
-| The last card of another profile's list closed in the switcher | left for the page, with a Reopen there that moved the window | stays on that list's empty state with its own Reopen; the card comes back there, unseen |
-| Strip, sidebar, ⌘1–9, bar swipe | the window's profile's tabs only | same; the store refuses any other |
-| Typed address or search | loads in the tab on screen | same |
-| Reopen Closed Tab (menu, ⌘⇧T), Reopen toast, ⌘Z, shake | the batch's tabs showed, whatever their profile: a close made in another profile's list moved the window there | only the window's profile's batches; in the switcher, the listed profile's, back to its list unseen; another's stays on its stack |
-| Reopen of a batch whose window changed profile since | showed there and moved that window | back in its list there, not shown |
-| A page's popup after the window left its profile | took the screen and moved the window | opens in the background, in its own profile |
-| Link from another app, Handoff, widget, Shortcut, Spotlight, a new window's page | new tab of the window's mode and profile | same |
-| Cold launch by a link, saved window of another profile | page Personal, window Work | window takes the page's profile |
-| Relaunch | the saved window profile | same; never apart from the page shown |
-| Archived Tabs of the window's profile | restores and shows | same |
-| History, Favorites, Reading List | the window's profile's | same |
-| Close All, Close Other Tabs | the listed or the tab's profile only | same |
-| Delete a profile | windows on it move to Personal | same |
-| Open in Other Pane (card, strip, sidebar, page menu), drop on a pane, a link's Open in Other Pane, with another profile's tab | the switcher's card menu hid it; otherwise the tab showed alone and moved the window | never offered, a drop is not taken, a call does nothing (D9) |
-
-- **Tests:** `ProfileStoreTests` (`theWindowsProfileChangesOnlyByAnExplicitPick`,
-  `reopenNeverMovesAWindowToAnotherProfile`, `aLoadedWindowTakesItsPagesProfile`,
-  `aTabOfAnotherProfileNeverOpensASplit`); `ProfilesTests.testTheWindowsProfileChangesOnlyByAnExplicitPick`
-  (the pick; Work's last card closed: the empty list, the capsule and Work's Reopen; ⌘Z outside;
-  a link from another app; Work's Reopen Closed Tab, then its card as the pick). D9's card menu stays covered by the store tests: a
-  card's long press holds XCUITest's idle wait for a minute on the iPad.
-
-## Sidebar: drag a tab onto another to split, pinch apart to separate (2026-12-02, dragsplit lane)
-
-Owner, 2026-12-02: "the sidebar mode should allow me to hover a tab over another one and make
-them one split session as well as some other gesture to split them back into individuals. plan it
-out research it and implement it with reviews from codex and iterations to make sure this comes
-out well and matches our UX with haptics and proper motion animations".
-
-Research: Arc makes a split by dragging a sidebar tab into the window and separates from the
-entry's menu (Option-click, Separate All Tabs); Chrome's split view is made by a drag to the
-window's edge or the tab menu and undone by "Separate split view"; iOS Reminders draws the line
-UIKit gives us: onto a list's middle makes a group (`.insertIntoDestinationIndexPath`), between
-two lists reorders (`.insertAtDestinationIndexPath`), chosen per update from the finger's place.
-iPadOS folders arm on a dwell.
-
-- **Combine:** a tab's row dragged onto the middle half of another tab's row
-  (`FixedChoices.sidebarCombineBand`) and rested there 0.2 s (`sidebarCombineDwell`) arms it: the
-  row takes the on-screen Lagoon edge and its tile steps into the left half of a split's joined
-  icons beside a dashed slot, a preview of the row it becomes (a tick). The rows hold still while
-  the finger is onto a row, and it stays onto it until it leaves the whole row, so the edge of the
-  band never flickers. On release the row's tab keeps its place as the left pane, the dragged one
-  joins as the right, focused (Open in Other Pane's order: the tab the user carried is the one in
-  hand), and the split shows; the lifted row lands in the slot (a drop). The page on screen
-  narrows to its pane while the other slides in from its edge (`Motion.reflow`, the mirror of the
-  collapse); otherwise the panes cross-fade. Between rows the drag reorders, as before. Refused,
-  with UIKit's no-drop badge and one bump: a split's row, or a split dragged onto a row. Another
-  mode or profile can't be in the list (D9 also holds in `TabStore.pair`). A drop before the row
-  arms changes nothing. ⌘Z or a shake separates them again.
-- **Separate:** a pinch apart on a split's row. A drag of one half out was rejected: the rail's row
-  is only the joined icons (46 of 52 pt), so a press can't tell a half from the split, which
-  already drags as one. A swipe was rejected: the sidebar's own horizontal drag resizes and hides
-  it. The right icon follows the fingers toward the row below and arms at 28 pt of spread
-  (`sidebarSeparateTravel`, points not scale, with the 10 pt hysteresis; a trackpad's pinch, which
-  has only a scale, at 1.35): a firm tap in, a tick back, a silent release (haptics rule 3). The
-  rows then part in place, the left half keeping the row. The menu's Separate Tabs stays; ⌘Z
-  rejoins them.
-- **VoiceOver:** a tab's row has "Split with…" (an action sheet of the tabs it can pair with,
-  where a split can show); a split's row keeps Separate Tabs and Swap Sides.
-- **The strip (tabs on the bar):** the same gestures, below. A touch menu item "Split with" was
-  not added: a row's Open in Other Pane already pairs it with the page on screen.
-
-## Strip: drag a tab onto another to split, pinch apart to separate (2026-12-02, stripsplit lane)
-
-The sidebar's split gestures (the entry above, same owner quote) brought to the strip, with the
-same rule (`SidebarCombine`), values and haptics, so the two lists behave alike.
-
-- **Combine:** the sidebar's rule turned horizontal (`TabStripCombine`). A tab dragged onto the
-  middle half of another tab (`sidebarCombineBand`, about 70 pt of a 140 pt tab) and rested there
-  0.2 s (`sidebarCombineDwell`) arms it: the tab takes the on-screen plate's Lagoon ring and its
-  tile steps into the left half of a split entry's joined icons beside a dashed slot (a tick).
-  The tabs hold still while the finger is onto one. On release the tab keeps its place as the
-  left pane, the dragged one joins as the right, focused (`TabStore.pair` through the same
-  `combine` as the sidebar), the lifted tab flies into the slot and the split's entry takes the
-  tab's place in one cross-fade (no narrow-and-grow), while the dragged tab's place closes; a
-  drop. The quarter the finger comes in by holds the tab still too
-  (in a horizontal row the reorder's insert point is the tab's own index, so the tab jumped
-  past the finger before it reached the middle); the far quarter reorders past it, so a sweep
-  across the row still reorders, at each tab's far side as UIKit's lists swap at the middle. Refused, with the no-drop
-  badge and one bump: a split's entry, or a split dragged onto a tab. A drop before it arms
-  changes nothing. ⌘Z separates them again.
-- **The strip scrolling under a drag:** its edge scroll can move another tab under a resting
-  finger; the dwell then checks the finger is still on the tab it started on, and arms nothing
-  otherwise.
-- **Separate:** a pinch apart on a split's entry, as the sidebar's row. It fits: two fingers never
-  start the reorder's lift (one finger held) or the menu (a still press), and the strip's scroll
-  and drag turn off while the pinch runs. The two icons part with the fingers and the title steps
-  back; 28 pt of spread arms it (a firm tap; a tick back; a silent release). The left tab then
-  takes the entry's place in a cross-fade and the right one comes in beside it, as a tab opened
-  does. The menu's Separate Tabs does the same in place. ⌘Z rejoins them.
-- **VoiceOver:** no Split With in the strip yet; a tab's menu has Open in Other Pane.
-- **A parked split's icons** (design review, 2026-12-01: flat on the band they read as two
-  badges): a small plate under the two icons, the sidebar's split row plate in miniature (the
-  tab plate's veil and hairline, 3 pt past the icons, concentric corners). On screen the entry's
-  own plate holds them and the small one steps out, so the row keeps one plate (state rules).
-
-## Private tabs lock when you leave (2026-12-02)
-
-Owner: "support for private mode we should hide the web view content when in the app switcher
-and require touch id or face id respectively (watch the copy on devices as each is available)
-to open the private mode once there's at least one tab in it or whatever safari does now. also a
-cold start never starts in private tabs ever". Research: docs/research/private-lock.md.
-
-- **Safari's default, no setting** (`FixedChoices.privateTabsLock`): Safari has a toggle ("Require
-  Face ID to Unlock Private Browsing"), on by default. Plain keeps the default and drops the
-  toggle: few turn it off, and a device with no passcode never locks anyway.
-- **When it locks** (`PrivateLock`, one for the app, as private tabs are): the app goes to the
-  background, or no window shows private any more (Safari's "switch away from Private
-  Browsing"). Only while a private tab has a page (Safari: a window with no page loaded stays
-  open) and the device can ask (`canEvaluatePolicy(.deviceOwnerAuthentication)`). Not copied:
-  Safari's unstated "may not lock immediately" delay.
-- **Media holds the lock, as Safari** (owner, 2026-12-02: "Match Safari";
-  `FixedChoices.privateLockWaitsForMedia`): while a private tab plays audio or video (picture in
-  picture and AirPlay too), leaving does not lock. Once nothing plays, the next return (before
-  its first frame) or the next leave locks. The app-switcher cover stays on regardless: Plain's
-  cover is about the snapshot, not the lock, and Safari's snapshot with media playing is a
-  device-pass check.
-- **The app switcher:** every window that shows private puts up a cover as its scene resigns
-  active, locked or not (`FixedChoices.privateCoverInSwitcher`): the private Night (drawn dark in
-  both appearances) with the private mark, the private start screen's look and its low glow, so
-  the switcher shows a quiet private card, not a blank. It sits on the window, over sheets and
-  the switcher. Regular windows are untouched.
-- **The locked screen** (`PrivateShield`) is the cover with Safari's title, "Private Browsing is
-  Locked", a Horizon button named for what will ask (`PrivateLockRules.unlockTitle`, read on the
-  device when the lock closes: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic
-  ID", or "Unlock" when nothing is enrolled, locked out or Face ID is denied to Plain), and Leave
-  Private. Unlock uses `.deviceOwnerAuthentication`, so a failed biometric falls back to the
-  passcode. The screen fades out on success (`Motion.privateUncover`); no haptic for the result
-  on screen, `failed` for a failure, none for a cancel. The field cannot open under it.
-- **Leave Private and New Private Tab while locked:** Leave Private needs no unlock (Safari's
-  swipe to the regular tabs). A new private tab opens behind the locked screen: one lock for all
-  private tabs. (Since 2026-12-26 only from outside the app; inside it the system asks first: "Private pours in
-  as ink".)
-- **Cold start is never private:** the launch picture skips private pages, so a relaunch, a
-  link, the widget, Handoff, Spotlight, scene restoration and a fold during launch all land in
-  regular tabs. **The one stated exception** (owner, 2026-12-02: "Keep it"): the New Private Tab
-  shortcut (App Intent) still opens an empty private tab when it launches the app. Until
-  2026-12-03 private tabs were never written down; they now come back locked ("Private tabs come
-  back, locked", below).
-- **`NSFaceIDUsageDescription`:** "Face ID unlocks your private tabs after you leave Plain, so
-  nobody else can see them." A standard key, not one App Review rejects.
-
-## Private tabs come back, locked (2026-12-03, privpolish lane)
-
-Owner, 2026-12-03: "when I close the app all private mode tabs are gone for good. while I want
-to maintain always opening to regular tab mode, privat tabs should be maintained and only
-accessed through the auth (face id or touch id)"; "auth screen should auto show the face id or
-touch id system prompt"; "when I close a private tab and there's more private tabs it asks me for
-auth even though I never left the app"; "the app sometimes will not ask me for auth to go to
-private tab if I come to foreground from background". Owner's choices (asked by the lead):
-Safari's lock triggers stay; "Tabs only"; locked screen "Buttons low".
-
-- **Tabs only** (`FixedChoices.privateTabsSurviveRelaunch`, `PrivateTabsKeeper`,
-  `Storage/PrivateTabs.swift`): each private tab with a page keeps its address, title and
-  back/forward history (`interactionState`), per window and in order. The sites' data never
-  touches the disk: the private website data store stays non-persistent, so pages come back
-  signed out, as after Safari quits. A private split comes back as a split, its sides and its
-  focused half kept, as regular splits do (owner, 2026-12-03); one whose other half had no page
-  comes back as the tab alone. No thumbnail, no sessionStorage, no closed-tab batch, no history,
-  Spotlight or Handoff, as before.
-- **Where:** one file, `PrivateTabs.plist` in the tab states' folder, not the database. It is
-  written with complete file protection (`NSFileProtectionComplete`): the system encrypts it with
-  a key that exists only while the device is unlocked. The database keeps the system's default
-  (readable after the first unlock), which background work on regular tabs needs; the private
-  tabs need none, so they get the strongest class. No encryption of our own: a key we kept would
-  sit in the keychain under a weaker class than the file's. A launch while the device is locked
-  cannot read the file: it is read again at `protectedDataDidBecomeAvailable` and is never
-  written over before it was read.
-- **When:** a second after a private tab changes (`FixedChoices.privateTabsSaveDelay`) and at
-  once as the app goes to the background. Read once per launch after the regular session, off its
-  critical path: nothing on screen waits for it.
-- **Gone from disk** when no private tab has a page: the last one closing, Close All Private
-  Tabs, Leave Private from an empty private tab. **Clear History and Data leaves it**, as it
-  leaves the private session on screen (`siteSettingsWereCleared`: "the private session itself
-  goes on"): the file is the private tabs, not history; closing them is how they go.
-- **Locked on the way back:** a launch is regular; the restored tabs lock at once when the device
-  can lock (a passcode is set; without one they come back open, as Safari's: nothing to lock
-  with). The New Private Tab shortcut's new tab opens behind the same lock.
-- **Face ID asks by itself** (`FixedChoices.privateUnlockAsksByItself`): banking and password
-  apps ask as their locked screen appears; Safari waits for a tap on Unlock. The owner asked for
-  the first. Once per appearance of the locked screen, in the window that is active and in front,
-  after the turn that put it up (the screen is drawn first); a cancel or failure never asks again
-  by itself, so the system sheet's own resign and become active can never loop: the button is the
-  retry. The next ask comes with the next appearance (the app leaves and returns, or the window
-  leaves private and comes back). Never for the app-switcher cover. Signpost `privateLock`
-  "auto ask".
-- **The lock follows the settled mode:** a window that stops showing private locks the tabs only
-  if no window shows private at the end of that turn. Closing a private tab clears the page
-  before the next private tab shows, in the same turn; it used to lock the rest (item 4).
-- **Only heard media holds the lock:** a muted autoplay video (news sites) counted as playing,
-  so leaving never locked and on return it played again (item 5). Now only playback that is not
-  muted (volume above zero) or a video in picture in picture holds it (`Tab.isPlayingAudibly`,
-  `UserScripts.mediaSource` hears `volumechange`). WebKit's own playback answer can't tell muted
-  from heard; it counts as heard only when the scripts see nothing playing (a player outside the
-  document, `new Audio()`).
-- **Locked screen, "Buttons low"** (`PrivateShield`): the mark in a soft Horizon disc with a
-  glow, "Private Browsing is Locked" and the hidden-tab count ("3 tabs hidden") in the upper
-  middle (`FixedChoices.privateLockMarkHeight`); a wide Unlock capsule and Leave Private low, in
-  thumb reach, over the private start screen's dawn. One centered column, 360 pt at most
-  (`privateLockColumnWidth`). The cover is the disc alone in the same place, so cover to locked
-  never jumps. It fades in when the user moves to private while locked, and out on unlock
-  (`Motion.privateUncover`).
-
-## Sidebar rows: right-to-left, accessibility sizes, the split's gestures (2026-12-02, sidebarrows lane)
-
-- **Right-to-left: the rows mirror.** Each row is laid out from its left end, as before, and every
-  frame is then placed for the writing direction (`SideTabMetrics.placed`, `sideRowPlaced`): in
-  right-to-left the sidebar stands on the right and the rail shows the rows' right end, so the
-  tile (a split's joined icons, the footer's glyphs) stands there, the title to its left and the
-  × at the far end. The combine's slot, the lift's plate, the haptic's point and the Split
-  With popover follow. A split's two icons keep the panes' order (left pane first), as the panes.
-  Rejected: forcing the sidebar left-to-right (its titles would read from the wrong side).
-- **The ×** stops growing at the largest standard size, with the title, on a tab's row and a
-  split's (`SideTabMetrics.capCloseGlyph`: the glyph's font is read at the smaller of the text
-  size and `.extraExtraExtraLarge`). The view's `maximumContentSizeCategory` did not reach the
-  button's symbol in the captures, so the size is clamped where the glyph is made.
-- **A split's icons in the rail:** 18 pt tiles with 14 pt icons, the strip's joined size (were 22
-  and 16): the pair stands 3 pt inside the rail's plate, so the plate reads as the row's.
-- **The pinch's armed look:** past the line, a dashed Lagoon outline of the row's plate parts onto
-  the row below, where the right tab's row will be (the combine's slot language). A fade, so
-  Reduce Motion keeps it.
-- **Undo and redo:** Undo Split Tabs and Undo Separate Tabs register their redo, and each redo its
-  undo again, under the same name (`SplitUndo`). A redone combine shows the split again; a redone
-  separate parts it with the panes' motion. The split is found by its tab, since each pairing
-  makes a new split.
-- **⇧⌘Z is the browser's own key, as ⌘Z is (2026-12-22, split-redo).** It was left to the system,
-  which asks only the undo manager of whatever holds the keys. With a hardware keyboard that is the
-  page, whose own manager is empty, so ⇧⌘Z did nothing after ⌘Z; a shake offered no redo either
-  while a page held the keys. Now `KeyShortcut.redoTabChange` (not in the ⌘ overlay) and the
-  browser's shake alert ask `TabUndoOffer`; a page's form with typing to undo or redo still comes
-  first. Redo Separate Tabs parts only the pair it was made for. And a tab dropped while its row's menu is still up left the keys with no one (neither the
-  page nor the browser can take them under a menu): `claimKeyFocusIfFree` asks again once the menu
-  has gone.
-- **The Page Appearance offer waits for menus.** A menu reports its opening and end
-  (`MenuPresence`: the sidebar's row menus and its own rows' menus); an offer whose moment comes
-  while one is open waits for it to end, then gets its whole moment again. UIKit has no public
-  "a menu is open"; other surfaces' menus can report the same way.
-- **⌘Z after a drag-combine (follow-up, same day).** It was never the undo: in the simulator the
-  "combine" was not a drop. XCUITest's synthetic drag keeps the lifted row's menu up, under the
-  row, and a drag that ends downward lets go on its Open in Other Pane, which also pairs the two,
-  with no undo (a Debug probe saw `openInOtherPane` and no `combineTabs`). The sidebar drag tests
-  now drag upward (C onto A), away from the menu, so they make the split by the drop; the undo
-  and redo UI test is back. A menu now reports its end after its dismissal finishes, so a wait
-  for it (the Page Appearance offer) never runs while it is still on screen.
-- **Open in Other Pane is undoable (lead, 2026-12-02).** From a sidebar row's, a strip tab's or a
-  switcher card's menu, when it starts a split, it registers the same Split Tabs undo as a combine
-  (`openInOtherPaneFromMenu`): ⌘Z parts the two and brings back the page that was on screen, ⇧⌘Z
-  pairs them again as they were. Over a split already on screen it only changes the other pane's
-  page and registers nothing.
-
-## Switcher site cards, the archive footer and the tabs menu's hints (2026-12-02, cards lane)
-
-- **A never-shown card's words keep to what shows of it.** In the cascade the screen's edge cuts
-  the card resting right of the focus, so its site card's title ran under the edge ("Plain Test B"
-  lost its "B"). The icon, title and host now keep to the shown part's column
-  (`TabGalleryMetrics.siteColumnShare`: the next card's shown share at rest, at least 0.45 of the
-  card), and the title wraps inside it. The grid shows the whole card and keeps the full width.
-  Rejected: a smaller title (it stops reading as a page's title) and per-frame relayout while
-  scrolling (text layout on every frame).
-- **The dark card's edge** is the paper's light tone (`Palette.cardEdge`, #FFF6E6 at 24%, 1 pt),
-  not the system separator, which vanished between a Deep Lagoon site card and the switcher's
-  ground on the iPad grid. Same width, no heavier shadow; a split card's ring takes it too.
-- **Archive footer:** "Tabs you haven't opened in a week move here and are deleted after 30
-  days." ("Tabs here are deleted after 30 days." with Never). "Leave 30 days later" didn't say
-  what leaving means; "deleted" does, in one sentence.
-- **Tabs menu hints** are one line each on a phone: "Or swipe the bar right", "Or swipe the bar
-  left", "Or swipe up on the bar". Next to the tabs button "the bar" can only mean the address
-  bar, so "address" added only width; the three wrapped hints made the menu three lines taller.
-- **The close question's button stays the system's.** Close All's action sheet is the system's
-  glass popover; over a white page in private, its dark glass reads gray and the destructive red
-  (system red's dark variant) reads pale on it. A tint doesn't reach a destructive action, and a
-  custom sheet would trade the system's look for one control. Left as the system draws it.
 
 ## Summaries: every failure in Plain's words, pinch to summarize, tips for updaters (2026-12-02)
 
@@ -4609,75 +2386,6 @@ browser. Fixed with `UIApplication.isDefault(.webBrowser)` (docs/research/notes.
 - **The intro** leaves out its offer when the answer is already "default", or drops it when the
   answer comes in before that step is on screen (never from under the user).
 - **Plain Dev** (no entitlement) keeps the prompts off and never asks.
-
-## Split polish: focus on reopen, early private splits, the switcher's split card drags (2026-12-03, splitpolish lane)
-
-- **A reopened split keeps its own focus.** A closed tab now records whether it was its split's
-  focused half (`ClosedTab.splitFocused`, column `closedTab.splitFocused`, migration
-  `v15.closedSplitFocus`). Reopening a batch rebuilds each split with that half focused, and a
-  half that shows brings its split with the focused half focused. Before, the batch only had the
-  window's focus, which a parked split never holds, so it came back on its left half. Rows
-  written before read false and fall back to the window's focus, then the left half.
-- **Private tabs opened before the saved session loads keep their splits.** The load put them
-  back one by one and dropped their splits (the store read from disk never holds private tabs).
-  `TabStore.adoptPrivateTabs(of:from:into:)` now puts them back in the background, pairs each
-  private split once both halves are in, and shows the private tab that was on screen (its split
-  with it). A private tab no longer takes the screen from the regular tab the user was on.
-- **The switcher's split card drags as one**, by either half, as the strip and the sidebar move
-  a split whole: same lift, slots, auto-scroll and haptics as a single card. The drag carries the
-  left half and the right one rides along; the cards make room for one card; the drop moves both
-  tabs together (`TabStore.moveSplit`). The lift is one picture of both pages (a drag preview is
-  one view), each half's rounded page its visible shape, and the drop lands between them.
-  Rejected: a lift of the touched half only (it would read as pulling the split apart). The
-  picture is drawn from the cards' layers at the lift: a screen snapshot came out black under
-  the menu. A drag whose card changes under it (separated elsewhere, a fold to the cascade) is
-  cancelled (Codex review). A move from the switcher now tells the other lists at once
-  (`EngineTabs.move`/`moveSplit` schedule a change), so the strip and the sidebar show the new
-  order when the switcher closes; before, they kept the old one until the next change.
-- **Close Pane collapses like the entry's Close.** The page sheet's Close Pane runs
-  `beginPaneCollapse`: the page left widens from its pane while a picture of the closed pane
-  closes toward its edge.
-- **The switcher's menus report to `MenuPresence`**: a card's menu (the gallery's context menu
-  delegate) and the More and profile buttons (`MenuReportingButton`), so the Page Appearance offer
-  waits for them as it does for the sidebar's.
-- **UI tests: the switcher's card lift is off with `-PlainUITestNoMenuDrag`**, as the strip's and
-  the sidebar's have been since 2026-11-29, so a test that only opens a card's menu does not wait
-  60 s for idle under it. The strip and entry stall the split-entry lane logged was that same
-  cause, closed by the 2026-11-29 switch: `SplitEntryTests` passes it, and only its drag test
-  (which needs the lift) goes without. Users keep every drag.
-
-## The strip and sidebar's last polish: ink, leaving, the cut edge, the landing (2026-12-03, stripfix lane)
-
-Eight backlog items from the strip-on-band, stripsplit, tab-menus and split-entry reviews.
-
-- **Ink.** A flat tab's title in the strip is the label's ink at 0.62 (light) and 0.78 (dark),
-  one step over the system's secondary ink (0.6); dark matches Night's inactive title, so both
-  modes scan alike (`FixedChoices.tabStripFlatTitleInk`). The hairlines that tell flat tabs
-  apart (between two flat tabs, around a parked split's joined icons in the strip, around a
-  parked split's row in the sidebar) are the plate edge's color at 0.2 and 0.24 instead of 0.12
-  and 0.14 (`tabListHairlineInk`). A plate's own edge is unchanged.
-- **A tab closed shrinks and fades behind its neighbours (2026-12-14; owner: "the tab close motion
-  is just a fade it doesn't feel right").** Replaced the earlier 0.1 s content pre-fade
-  (`Motion.tabContentLeave`) while narrowing the width to zero. Now the closing tab keeps its frame
-  size and position, scales to `Motion.closeScale` (0.9) and fades to zero at `zIndex = -1` while
-  its neighbours slide over its place on one `Motion.contentSpring` Core Animation spring (no
-  pre-fade). Under Reduce Motion the closing tab keeps identity transform (alpha 0 only) and the
-  strip update runs as a 0.2 s cross-dissolve (`Motion.crossfade`). An entry another takes the
-  place of still cross-fades.
-- **The cut edge.** Each icon fades on its own as it nears a faded edge, gone before it reaches
-  the clear room under the "+N" chip and whole a fade's length (40 pt) past it. Rejected: a wider
-  clear room for the chip, which cut more of the row for every tab, not just the icon.
-- **The combine's landing.** When the target arms, the held tab's preview becomes its site icon
-  alone (the drag item's `previewProvider` swapped; UIKit morphs the lifted picture into it),
-  and back to the whole tab if the finger leaves. The drop then flies only the icon into the
-  split's right icon, at that icon's size. Tried first: fading the plate and title of the
-  preview during the drop flight. It did nothing, since UIKit flies a picture of the preview,
-  not the view (30 fps strip). The sidebar's held rows are unchanged.
-- **The strip's menus report to `MenuPresence`,** as the sidebar's do, so the Page Appearance
-  offer waits for them.
-- **A split's unfocused half in dark** steps back to 0.78, not 0.55
-  (`splitEntryUnfocusedAlphaDark`): over a dark plate a dimmed tile's letter faded out, and the
-  rail has no title to name the half.
 
 ## Summaries: text answers so news isn't refused; every failure avoided or recovered first (2026-12-03, sumfix lane)
 
@@ -4788,81 +2496,6 @@ iPads the button hung at the bottom under 250 pt of empty paper.
   keeps its toggle's state (it used to show the cluttered page under an "on" toggle when rebuilt);
   VoiceOver gets a layout change. VoiceOver reads Skip and the step count, the headline, the demo,
   then the buttons.
-
-## Find an open tab (2026-12-03, tabfind lane)
-
-Lead's audit: no way to find an open tab. Tabs live a week and spread over profiles and windows;
-Safari, Chrome and Firefox offer open tabs while typing, and Safari and Chrome search the tab
-overview. Research and sources: the lane's plan (Safari's "Switch to Tab" group since iOS 13 and its
-pull-down tab search; Chrome iOS's switch-to-tab button and tab-grid search mode; Firefox's
-"Switch to tab" suggestions; Arc Search searches only its archive).
-
-- **Address bar: "Switch to Tab" rows.** While typing, up to two open tabs that match
-  (`FixedChoices.maxTabSuggestions`) lead the rows, nearest the field: exact address, then
-  addresses that start with the text, then words, each by most recently used. They take page rows'
-  places, so the page rows and tabs stay four together and a page row with a tab's address goes
-  (a page in one place only). A tap shows the tab as a strip tap would (`sideTabsSelect`), with no
-  new motion; nothing new opens. Not before typing: the focused rows are unchanged.
-- **Same matching as history** (`OpenTabSearch`, BrowserCore): `HistoryQuery`'s rules in memory
-  (scheme and `www.` dropped, one letter matches an address's first word, longer text every word
-  as a prefix phrase in the title or the address, FTS5 `unicode61` words: case folded, accents dropped from Latin letters and from separate combining marks, as SQLite does; Greek or Cyrillic letters keep theirs).
-  `OpenTabParityTests` runs the history query's own pattern on an FTS5 table over the same pages
-  and checks the two agree. A tab's words are folded once and again only when its title or address
-  changes (`OpenTabSearch.Index`), so a keystroke reads the store and compares words:
-  under 2 ms for 500 tabs on a Mac in Debug once folded; the folding (about 10 ms for 500 tabs) runs off the main thread as the field takes focus (`warmOpenTabSearch`). Tabs never touch the database (private tabs never could).
-- **Which tabs.** A regular field: the window's profile's regular tabs in every window of that
-  profile; another window's row says "Switch to Window" and a tap brings that window forward with
-  the tab shown (`AppTabs.requestShow` → that window's `showRequestedTab`, which closes its field,
-  switcher or sheet first; a disconnected scene gets the store's selection and opens on it). A
-  private field: this window's private tabs only (another window's would switch that window to
-  private with no pick). Never another profile's tab: profiles keep their pages apart and the
-  window's profile changes only by a pick in the switcher ("The window's profile changes only by
-  an explicit pick"). Never an empty tab, never a tab on screen in this window. Every pick checks
-  again and bumps when the tab closed or moved meanwhile.
-- **An address typed exactly as an open tab's:** its Switch to Tab row is first; Return still
-  loads what was typed in the tab on screen. Safari, Chrome and Firefox never take Return over: a
-  second copy is then the user's choice, one row away from not making it.
-- **Switcher: Search Tabs, a sheet from More (and ⌘F).** Not a permanent bar (Safari hides its
-  field, Chrome puts it behind a button) and not a pull-down: the cascade scrolls sideways and its
-  cards lift on a vertical drag, so a pull would fight two gestures, and nothing is added to the
-  switcher's open motion or its perf budget. The sheet is Plain's form sheet (History's and Archived
-  Tabs' paper, header and search row), the field focused with the keyboard up, results live: the
-  list's open tabs that match ("Open Tabs", "Private Tabs"), then its profile's archive
-  (`ProfileArchive`, the archive's FTS search, after `historySearchDelay`). A tap closes the sheet
-  and the card zooms into its page as a tap on it would (the explicit pick of that list's
-  profile); an archived tab comes back into the list first (Archived Tabs' restore). The rule:
-  `GalleryRules.searchTabs`, a second card or (regular) an archived tab. Private searches private
-  tabs only and never the archive.
-- **Rejected:** filtering the cards in place (Safari): archived tabs have no cards, and a filtered
-  cascade loses its order and stacking motion mid-search. A magnifier in the switcher's bar: a
-  fifth control on the phone's capsule, crowding the Private | Tabs switch whose counts already
-  drop on narrow screens (an owner pick). Tabs of other profiles in the address bar (would show
-  Work's pages in Personal and move the window without a pick).
-- **A keystroke never folds** (lead, 2026-12-03): it compares words already folded
-  (`matches(foldsMissing: false)`). Words fold off the main thread as the field or the sheet
-  opens and whenever a tab opens, closes or changes its title or address in any window
-  (`AppTabs.pageChanged`, coalesced per window); the rows follow as soon as the matches differ.
-- **⌘F is named for where it acts:** "Search Tabs" in the ⌘ overlay and the menu bar while the
-  switcher is up, "Find on Page" elsewhere (`KeyShortcut.title(overSwitcher:)`).
-- **Motion, all reused:** switch rows are ordinary suggestion rows (their fade and moves); a
-  switch is a strip tap's tab change; Search Tabs is a system form sheet. A pick there slides
-  the sheet away at once and starts the card's zoom (`Motion.galleryZoom`) as the sheet clears,
-  0.28 s after the tap (`Motion.sheetToZoomHandoff`): starting both together put the page's bar
-  under the leaving sheet (design review), waiting for the sheet's completion left ~0.2 s with
-  nothing moving (frame strips). A pending pick lapses if the switcher closed or another sheet
-  came up meanwhile. No new haptic: a pick's result is on screen.
-- **Private:** over the private list Search Tabs is Night, drawn dark, with the private mark in
-  its field (`sheetIsNight`), as the private search sheet; every other sheet is unchanged.
-- **Perf (simulator A/B vs origin/dev, iPhone 17, Debug, 6 interleaved rounds of 5 on a loaded
-  test Mac 1):** keystroke to local rows with twelve open tabs, three matching: median 7.2 ms before,
-  6.8 ms after (p90 9.9 / 12.5, one noisy round); Tabs button to the switcher at rest: median
-  316.5 / 316.6 ms. Nothing is added to launch or the switcher's open.
-- **Signposts:** `tabSearch.match` (inside `search.suggestions`), `tabSearch.switch`,
-  `tabSearch.open`, `tabSearch.load`, `tabSearch.pick`.
-- **Tests:** `OpenTabSearchTests`, `OpenTabParityTests`, `TabSearchModelTests`,
-  `ControlRulesTests.gallerySearchTabsNeedsSomethingToFind`; UI `TabSearchTests` (switch from the
-  address bar without a new tab, private and regular apart, Search Tabs opens an open tab, finds and
-  restores an archived one, private side).
 
 ## Import from another browser (2026-12-03)
 
@@ -7069,74 +4702,6 @@ user." Research: `docs/research/messages-key-change.md`.
   delivery's line, used for every left-out send); preview text in the list row (the owner asked
   for a symbol, not words); renaming Check Code (the brief's name).
 
-## Messages: key changes, hold only verified friends (2026-12-06, r2-trust-policy lane)
-
-- **Owner (2026-12-06):** "Hold only verified friends." A friend's new key (a new phone without
-  the account key, a reset, a reinstall) waits for the user only when someone on the account
-  verified that friend (scanned or matched their code). Everyone else's goes on by itself, as in
-  Signal and WhatsApp (`docs/research/messages-key-change.md`). Protocol §6 "Who waits".
-- **Verified friend:** as before ("Messages: the Accept row"): the card with Accept and Check
-  Code, held messages, "Not delivered to …", the DM composer's waiting line, the list's key mark.
-- **Unverified friend:** the new key is taken at once as an unverified Accept. Held and left-out
-  messages go. Each shared conversation gets one **quiet notice**, no card: a centered line with a
-  key, "Leo's key changed.", under it "Usually a new phone. Check their code if you want to be
-  sure.", and **Check Code** as a plain link (a 44 pt target). VoiceOver reads the two lines as one
-  with Check Code as its action. A device change on the same key reads "Leo's devices changed." /
-  "Usually a restored phone." with no Check Code (no code settles it).
-- **No list mark for the quiet notice (decided):** the list's key mark means "something here
-  waits for you". Nothing waits, and a mark that asks nothing would teach people to ignore the one
-  that does. Signal and WhatsApp show nothing in the list either. The composer stays "Message".
-- **Verified, where:** this device's pin (`verified`), or the account's settings record marking any
-  key of theirs verified. A mark for an earlier key still counts, so a phone that missed a step
-  never lets a later key through.
-- **Verifying later:** Check Code on the quiet notice opens the scanner; a match marks the friend
-  verified on the account, and their next change waits.
-- **Every device the same:** the choice goes in the settings record's `trust` entry. An automatic
-  one is written `{key, verified: false, auto: true}` and never replaces an entry someone verified
-  (`SettingsOp.trustAuto`). A key the record already names is taken with that choice on the other
-  devices (the quiet notice when it was automatic, "You accepted Leo's new key." when a person
-  accepted). A device that took a key while another verified the friend holds it again when it
-  reads the record. At start, a change held before this policy (or held while the record said
-  verified) is looked at again with the record.
-- **Accepted trade-off (owner):** a dishonest server can swap an unverified friend's key and this
-  device follows it without asking; the quiet notice is the only sign. Verified friends are
-  protected as before. Recorded in protocol §6.
-- **N13 (new phone, reinstall):** a first contact compares the key with the record. A verified
-  earlier key: the pin goes back to that key's last list and the new one waits (`changed`); an
-  unverified one: it goes on with the quiet notice (once a shared conversation is on the phone).
-  The server's chain from version 1 decides which key is earlier (`GET .../devices/history`),
-  only when it verifies link by link; without it, a verified friend's pin waits for the person.
-- **N14 (hostile server, 409 and gap):** commits fetched outside the queue that move a chain this
-  device holds are checked against the actor's current list only, never while the actor is
-  `changed`. Historic keys stay for bootstrap. A 409 whose commits fail that waits for the queue,
-  which judges each at its place, then sends again. A gap whose commit comes from a removed device
-  makes the group "Can't verify this group."; one whose actor is `changed` waits for the Accept.
-  Accepted limit: a phone offline past 30 days whose gap holds a commit from a device removed
-  since shows "Can't verify this group.".
-- **N12:** a held group change never ages out while any held change of its conversation waits on
-  a `changed` actor; the Accept restarts its 30 days.
-- **Codex code round (hostile server), taken:** a first contact whose account verified another
-  key is decided before the pin is saved (the new key is never usable, not even while the chain
-  is fetched); the server's chain is read only when it verifies link by link from version 1, and
-  a verified friend's pin is held for review when there is none (refused, broken, reordered);
-  each comparison is cached with its verified mark; a held change remembers the friend was
-  verified (`Candidate.wasVerified`, in the stored pin), so a relaunch without the record keeps it
-  held; a pin held for review signs nothing for a conversation's bootstrap; N12 keeps every held
-  change of a conversation whose current member waits on an Accept, and the Accept restarts the
-  clock of all of them. **Refuted:** findings 7 to 13 (unsend after no answer, notification
-  replies, Read for live messages, the stream handle, the last ack, the visible signal, muted
-  mentions) were package 2's code, read as reverted because `origin/messages` moved during the
-  review; r2-not-lost owns and landed them.
-- **Codex design round (captures: iPhone 17 and the Duo's inner pane, light and dark), no
-  blocking finding.** Kept: the quiet notice is calmer than the card, legible in both themes,
-  and no list mark is right when nothing waits. **Not taken:** "security code" for "key" (the
-  owner's own words for this notice, and the card keeps placement's "identity", as decided in "the
-  Accept row"); tighter spacing (the 44 pt Check Code target sets it); a narrower text column on
-  the Duo (the pane is already under `messagesKeyChangeMaxWidth`).
-- **Security minors:** the notification extension removes rows by the unsend's signed
-  `target_seq`, not the push's plain `s`. A card picture is read no further than the sealed size
-  its card states (`MessagesTransport.data(for:limit:)`: the length header, then the byte past it).
-
 ## Messages: when Plain asks for notifications (2026-12-06, notif-permission lane)
 
 - **Owner (2026-12-06):** "the notifications permission is kind of hidden." Research:
@@ -8355,36 +5920,6 @@ look (docs/state-rules.md, the share sheet and Send in Plain rows):
 - **Not chosen:** closing the pane (the thread is what the user came from), or a toast saying a
   tab opened (motion says it).
 
-## The side pane's picker (2026-12-07)
-
-- **Asked:** "in the duo the right side pane the tab switcher titles looks squished in portrait"
-  and "the animation in that tab switcher to transition is pretty messed up".
-- **Cause:** a `UISegmentedControl` with image segments and
-  `apportionsSegmentWidthsByContent`, stretched to the header's width: short of room it squeezed
-  the selected segment's word-and-glyph image into a glyph-sized slot and drew its thumb around
-  the glyph. Four segments at 44 pt don't fit the pane at its narrowest (157 pt beside Expand and
-  Close), so this happened at every Narrow pane in portrait. Swapping the selected segment's image
-  also snapped widths with no motion of its own.
-- **Chosen:** Plain's own control (`SidePanePicker`), its frames from a plain-value layout
-  (`SidePanePickerLayout`, tested on macOS). The selected segment wraps its glyph and word with
-  even padding; the others keep the glyph in a 44 pt segment. The word shows only where it fits
-  whole; otherwise it is left out, and at the narrowest the glyphs share the room equally,
-  about 37 pt each, never narrower than the glyph (the system's control packs the same way). A change runs one spring
-  (`Motion.selection`, was `segmentChange`; 0.32 s, no bounce) for the pill's slide and resize and every segment's
-  width and glyph position; the old word fades in 0.06 s, the new one fades in 0.18 s from 0.1 s in,
-  once the pill is most of the way there (riding the spring, it showed on the track ahead of the
-  pill); segments clip, so a word is cut by its shrinking segment, never narrowed. A tap
-  mid-flight retargets from where everything is, and the words' fades still running stop where
-  they are (a delayed fade-in never brings back a word whose segment is shrinking). The content crossfades 0.2 s with it. Reduce
-  Motion: a crossfade. Signpost `sidePane.picker` (tap to rest). The Messages segment wears the
-  unread dot while it is not the section on screen.
-- **Design review (Codex, 2026-12-07), not taken:** a second header row so the narrowest pane's
-  segments reach 44 pt wide (the segments keep the header's 44 pt height and share 157 pt at
-  37 pt each, as the system's segmented control packs; a second row costs every pane height);
-  the section's name in the content when the word can't show (VoiceOver names every segment, and
-  a long press shows it large); dropping More's dot where the pill's glyph shows (the owner's
-  pick; one line to change).
-
 ## The live group test, and group requests on the scripted server (2026-12-07, fix-live-groups)
 
 - **Cause.** `LiveRoundTripTests.groupLifecycle` failed at "Ben reads it" against the local Go
@@ -8747,32 +6282,6 @@ yet. Start one in Plain, then share this again." He is signed in, with friends a
   is written after a sign-out. The distribution-signed export of the app, `.share` and
   `.notifications` carries `group.dev.abrahamgonzalez.plainbrowser` and the `.shared` Keychain
   group, matching their Info.plists.
-
-## The side pane offers Messages from the first frame (2026-12-07, fix-pane-messages)
-
-- **Problem:** TestFlight 2612070846, the Duo's inner screen, signed in: no Messages segment in
-  the side pane's picker. `SidePaneSection.shown` asked whether Messages' model existed, once, when
-  the picker was built. The model needs the app's service, made after the first frame; a pane left
-  open is restored with the window before that, so it was built with Reader, Find and History only
-  and kept them for the whole run (the controller lives as long as its window). The pill's glyph,
-  the start screen's shortcut and More's dot already read `MessagesEntry.isOffered` (set before any
-  window) and had no such race. Captures and UI tests missed it: the design fixtures make the model
-  on first ask.
-- **Chosen:** the picker offers Messages wherever the app does (`isOffered`, or a model already
-  here), so the segment is in place from the first frame and nothing pops in. Picking it in the
-  moment before the service exists makes the service, as the pill's tap does. A Messages section
-  shown before the service (the pane restored on Messages) is empty for that moment and fills with
-  a crossfade when the service arrives. Where a picker was still built without Messages (a host
-  that does not offer it up front), `SidePaneController.messagesDidArrive` adds the segment when
-  the service comes: the others and the pill move on `Motion.selection` while the new segment
-  fades in where it lands (Reduce Motion: a crossfade). Every window is told on each connection
-  (`startMessagesIfNeeded`); with nothing new it does nothing. Launch waits for nothing.
-
-- **Review (Codex, 2026-12-07): no blocking findings.** P2 (the tests never checked that Messages'
-  content fills) fixed: `SidePaneMessagesLaunchTests` now relaunches on Messages and waits for its
-  list. P3 left: in right-to-left, a segment added by `messagesDidArrive` while the track also
-  changes width moves with the track during its fade. The app never takes that path (the segment
-  is there from the first frame wherever Messages is offered).
 
 ## Swipe back everywhere Back is (2026-12-07, swipe-back)
 
@@ -9996,150 +7505,6 @@ The problem to solve: private content in a chat is not on show when the chat ope
 someone can see the screen; seeing it takes the device owner; nothing changes by default.
 Rules: docs/state-rules.md, "Messages: hidden messages"; wording and motion: docs/ui-reference.md.
 
-## Under a finger the switcher's page is set, not animated; its release is sampled each frame (2026-12-08, tab-gallery-feel)
-
-- **Found:** the owner said the swipe up into the switcher "feels like an Android app". On an
-  iPhone 14 Pro the finger's page changed in every other 120 Hz frame (58 Hz in a half-second
-  swipe), 18 ms behind the finger, and its release ran at 60 Hz too. No hitch: the render server
-  drew every frame. Numbers and method: `docs/research/tab-gallery-feel.md`.
-- **Cause:** each gesture update started `UIView.animate(Motion.tracking)`, and the release ran
-  `UIView.animate(Motion.galleryZoom)`. UIKit steps a spring given as a SwiftUI `Animation`
-  itself, on the main thread, at 60 Hz for about a run's first second on that phone. A tap's zoom,
-  a Core Animation spring, changed in every frame.
-- **Chosen:** under a finger nothing animates. `track` and `update` set one pose
-  (`SwitcherSwipe.pose`, a pure function of the finger). The release is `SwitcherSettle`: three
-  springs on one clock (`Motion.galleryZoomSpring`, unchanged), starting at the finger's pace, set
-  once a frame from the transition's display link (80-120 Hz) for the time the frame will show.
-  The page's bar follows the same progress (`onProgress`), so each property has one owner. The
-  mapping's two bends are gone (`SwitcherSwipe.resist` starts at the finger's pace). The
-  recognizer's start travel (about 10 pt) is dropped as the pan begins, so the page starts from
-  rest; the finger travels that much more to the same commit line. A finger at rest for 0.1 s
-  (`paceAge`) hands on no pace. A button or a tap keeps the Core Animation spring. Reduce Motion
-  is unchanged. `Motion.tracking` is removed.
-- **Rejected:** `UIViewPropertyAnimator` or `CASpringAnimation` for the release (the offset and
-  the progress each need their own start pace, a turn-around needs the pace on screen, and the
-  bar must follow the same value: one sampled pose gives all three with no presentation reads);
-  a shorter tracking spring (still stepped at 60 Hz); a display link of our own for the finger
-  (touches already arrive once a frame).
-- **Open:** every other `Motion.animate(Animation)` in the app uses the same bridge. Only this
-  gesture was measured.
-- **Two ways in, one cover.** Hide, in any message's menu, marks that message (text, photo,
-  video, file, link). Hide Media, in the chat's Info under Mute, hides every photo, video, file
-  and link of that chat, those already there and those to come; text stays readable. A message
-  is hidden when it is marked, or when its chat hides media and it carries one of those. The
-  chat option is about media only: a chat whose every new message is covered cannot be read,
-  and the case is pictures arriving.
-- **One fixed cover.** A covered message collapses to a small bubble of one size, whatever it
-  holds: a cover sized to the content would give away a text's length, a photo's shape, a
-  stack's count. No thumbnail and no blur (a blur keeps shape and color). Who sent it, when, and
-  its delivery line stay: they are the conversation's, not the content's.
-- **Show one, or all, until you leave.** A tap shows that message; the visit's first show asks
-  (`.deviceOwnerAuthentication`: Face ID, Touch ID, Optic ID, then the passcode), later taps in
-  the same visit don't, so two prompts never come in a row (owner: "unlocking this in a thread
-  will unlock every locked item in the thread until we leave"). Show All, in a cover's menu,
-  shows every hidden message the chat holds now. What arrives later comes covered, a tap away:
-  showing what nobody has seen yet, while someone may be watching, was never asked for (Codex
-  design round 0). While the visit may show without asking, the header's Hide Again button
-  says so (words since design review 1: the cover's glyph there read as a state); a tap covers everything and ends it. A chat left with no hidden message ends it too,
-  so the permission never outlives its control. Each chat screen holds its own visit; an answer
-  that comes after its visit ended is dropped. The first tap shows only what was tapped: that is
-  what the person asked to see, and Show All is a menu item away.
-- **Unhide and turning Hide Media off always ask**, even inside a visit that asked: they undo the
-  hiding for good, on every device. Hide and Hide Media on never ask: covering is always safe.
-- **Covering is instant.** The cover is opaque from its first frame and only its shape animates;
-  content never fades out under it (a fade leaves readable frames). Reduce Motion covers in one
-  frame.
-- **A visit ends** when the chat screen leaves (Back, another chat, Messages closing, the pane
-  closing), when its window goes to the background (the device locking too) or at Hide Again
-  (`FixedChoices.messagesHiddenCoverOnLeave`). Then the viewer, Quick Look, the system's video
-  player (picture in picture is off for hidden items) and a post viewer opened from a hidden card
-  close at once. No grace period (`messagesHiddenGraceSeconds` = 0): the case is a phone handed
-  over or seen over a shoulder, a few seconds is enough. As the app stops being active while the
-  visit may show, a cover goes over the window at once so the app switcher's snapshot never shows
-  it (`messagesHiddenCoverInSwitcher`, as `privateCoverInSwitcher`); it fades on return. A return
-  without a background (Control Center, a call's banner, the Face ID sheet itself) keeps the visit,
-  as the private lock does.
-- **No passcode on the device:** the cover is a privacy screen and a tap shows; nothing asks.
-  Hence "Hide", never "Lock". Codex proposed keeping covers shut until a passcode is set; that
-  would lock the owner out of his own messages on a phone that anyone holding can already open,
-  and the private lock does the same (nothing locks without a passcode).
-- **Why the chat option is media only.** Codex proposed Off / Media / All Messages. A chat whose
-  every message is covered cannot be read, and the case is pictures arriving; text the person
-  wants private is a long press away. One option, one switch.
-- **One ask for the app.** The private lock's LocalAuthentication code moves to `DeviceOwner`
-  (FeatureUI), used by `PrivateLock` and by hidden messages, with each one's reason line. Its Debug
-  flags (`-PlainPrivateLock`, `-PlainPrivateLockAnswer`) drive both, so UI tests run either
-  without a real face. A grant is never shared: the private lock's unlock shows no hidden
-  message, and a visit's ask unlocks no private tab. `NSFaceIDUsageDescription` adds them to the
-  line it already had: "Face ID unlocks your private tabs after you leave Plain, shows your hidden
-  messages, and confirms it's you before a saved card is filled or shown."
-- **Nothing hidden leaks around the cover.** The covered message reaches the views as a copy with
-  no content (`HiddenMessages.covered`), so a menu, VoiceOver, Copy, the viewer or a quote cannot
-  read what is not there. A reply or an edit of it under way ends when it covers. The engine marks
-  quotes whose target is hidden (`ReplyQuote.isHidden`), loaded or not; such a quote reads
-  "Hidden message" until its target is shown. The chat list's line and its search use "Hidden
-  message" or the kind with no count ("Photo", "Video", "File", "Link"). A covered message has no
-  tapback, reply swipe, Copy, Save, Edit or Report; a cover's tap always means show, whatever the
-  message's state (a failed one's Retry is in its menu). Notifications of a Hide Media chat say
-  the kind only and attach no picture; every row is judged again just before it shows, so one made
-  before Hide Media went on falls back to "New message" (Codex code round 1); an unsend there, or
-  in a chat with any marked message, removes its row without rebuilding it from the sender's
-  previous message. Report leaves hidden messages out, as choices and as nearby context: the
-  sheet would show what the cover hides, and a report is a deliberate act that can wait for an
-  Unhide (round 1). Hide Media and Hide take effect on every screen in the tap's frame, ahead of
-  the store's write, and a row covers in place before a long chat's new layout is measured
-  (round 2). That state lives in `MessagesService` (`hiddenAhead`, `hidesMediaAhead`), so the
-  conversation, the list, its search and Report all read it; a reader that cannot tell which
-  message a pending Hide touches holds back (an empty list line, a quote of a message not loaded)
-  until the published list (received after the tap, its line for that message hidden) and the
-  chat's open thread (read again after the write) both show it, never on time alone; a hide the
-  store did not take stays covered for as long as the app runs, and an unhide it did not take
-  falls back to the store at once (round 4, round 5: fail closed). A quote is judged by its target as
-  it is now whenever the target is loaded. The notification extension's snapshot
-  carries each chat's hidden message ids, so a push is judged by its own message (round 3). New messages carry no mark, and reaction rows never quote ("your message").
-  Delivered rows of a chat go when it is read. A row that shows what its chat hides now goes too,
-  by one rule and no clock: each row the extension shows carries what it was made with (its
-  message id, media or not, made as "Hidden message" or kind-only, rebuilt or not), and every
-  sweep judges it against what the chat hides at that moment (`NotificationRows.reveals`, the
-  same rule as the extension's last check before a row shows). Sweeps run when Plain sees a
-  chat's hiding change (at the tap, then again when the published list shows it, which comes
-  after the extension's snapshot is written), each time Plain becomes active, and at every run
-  of the extension. Plain also sweeps after each snapshot the engine writes (the Darwin
-  notification it posts), so a write that ends after the list was published is seen to. The
-  extension's sweep also takes message rows of a chat its snapshot leaves out (past the size
-  limit, where it shows nothing). A snapshot that cannot be built or written (the store's read,
-  this account's own key data, the file key, the write) takes the file on disk away, whatever
-  changed: the extension, signed in with no snapshot, removes every delivered row that shows a
-  message and shows "New message" for the push, until the next write (rounds 9 and 10). A row without that record (an older build's) goes from any
-  chat that hides something. This replaced a sweep protocol with a stored confirmation time, a retry timer and a
-  60-second window, where each review round found a new race (code rounds 6 to 8). What it
-  cannot close, accepted (lead, 2026-12-08): a row whose last check read the snapshot just
-  before the write and that iOS delivers just after the app's sweep stays until the next sweep
-  (the next push, Plain's next return or the next hiding change). Nothing runs at that moment
-  without a timer: iOS tells no process when another delivers a row, except Plain in the
-  foreground, where rows never show.
-  A value set ahead ends only by the change that set it (a token per change,
-  never the value), and a mark counts as published once the list's marks hold it (round 6). A Hide Again over a reply shown with its
-  quote covers the quote in that frame too (round 5).
-  A covered cell decodes nothing (no thumbnail, no picture), so it is cheaper than a shown one.
-  What the user copied or saved outside Plain while it was shown stays there.
-- **Follows the account, no wire change.** Hide Media and the marks are two members of the sealed
-  settings record (protocol §9B): `hide_media` (chat ids) and `hidden` (chat id to message ids),
-  written as operations like pins. Builds before this one keep members they don't know, so a
-  phone on an older build leaves them alone, but it shows those messages: hiding holds on phones
-  with this build. The server sees only the sealed record. At most `messagesHiddenSyncedMarks`
-  (500: about 40 KB even with every mark in another chat, under the record's 64 KiB) marks go
-  into the record; past that a mark stays on this phone only and is never dropped, also when
-  another phone filled the record first (the written hide that the record lacks is kept as this
-  phone's own before it leaves the pending list, round 1). The sender is
-  never told. Notifications read Hide Media and whether a chat has marks from the extension's
-  snapshot (`hides_media`, `has_hidden`, a local file rewritten when they change). A pending
-  operation list written by this build is unreadable to an older build (a downgrade loses
-  unsynced choices), as for every operation added since phase 1.
-- **Left out on purpose:** a per-message exception inside a Hide Media chat (turn it off, then
-  Hide what matters); covering one shown message alone (Hide Again covers all, in one place); an
-  intro or tip (owner: "no update intro needed").
-
 ## Messages: group photos (2026-12-09, group-photo lane)
 
 Owner: "I should be able to give group chats a profile pic; any member should be able to change
@@ -10543,67 +7908,6 @@ research it and use the same method." The research, with dated sources and what 
 - Proof: `build/shell-fixes-proof/home-screen/`. Tests: `HomeScreenItemTests` (unit), and
   `HomeScreenTests` (UI, simulator only, as it changes the Home Screen).
 
-## Inline completion in the address field (2026-12-09, inline-completion lane)
-
-Typing "git" draws "hub.com" selected after the caret, as Safari, Chrome, Firefox, Edge and Brave
-do; Return goes to github.com. No setting.
-
-- **Drawn, never typed.** The field's text stays exactly what the user typed; the rest is a label
-  right after it in the selection's colors, with the caret hidden (`AddressField`). Setting the
-  text while the keyboard types is what lost letters in 2026-11-27's attempt, and marked text
-  would fight a real input method, so neither is used. Return, Right Arrow, End and Tab read the
-  completion from memory; only Right Arrow, End and Tab make it text (the caret at its end).
-- **From the rows, so the two agree.** `InlineCompletion.make` takes the address bar's own rows:
-  the top page row (the top hit: favorites, then the reading list, then frecency, with the site
-  root while the text is a host) or, when no page row starts like the text, the first open tab
-  that does. Its row moves nearest the field (a tab row too), so what Return opens is the row
-  under the field and the text in it. Return loads it in the same tab, like any typed address
-  ("Return still loads what was typed"), and teaches the typed text that page as a picked row does.
-  The drawn text and the page agree letter for letter: a scheme or `www.` the user typed must be
-  the page's, and past the host the typed letters must match the page's case (only the host
-  ignores case), so Return, Right Arrow then Return, and the row open one page.
-- **Hosts first.** While the text is still a host only a site's root completes; a path completes
-  only once the typed text reaches past the host. A text that is already a row's whole address
-  completes nothing. A deep page picked before for this text (adaptive history) stays the top row
-  and nothing is completed, rather than the field and the row disagreeing.
-- **Never a search, never private.** Never into a query string, never to a results page of the
-  catalog's engines, the one in use or the user's own custom engine even while another is chosen
-  (`completionEngines`, `isResultsPage` by the template up to `%s`, or by its host's fixed
-  parts when the query sits in the host; a custom template the user replaced is forgotten with
-  it), never from
-  the engine's suggestions (only page rows count), never for text with a space. A private field
-  completes from history and favorites but never from its open tabs: a page seen only in a
-  private tab is never completed (private tabs write no history).
-- **Only right after a keystroke at the end.** One character inserted at the end of the text, or
-  over a selection that ran to the end (the first letter over the page's selected address). Not
-  after Paste (the edit menu, the shortcuts bar, ⌘V), dictation (`textInputMode` "dictation"), a
-  deletion or Plain changing the text. UIKit does not say where a change comes from: the keyboard
-  reaches the delegate through the field editor, not the field's `insertText` (tried, measured in
-  the UI tests). So the one-character rule is the guard that holds: a paste, drop or dictated
-  phrase of two or more characters never completes. A one-character paste whose item arrives
-  later can complete; Backspace takes it away, as after typing. Accepted.
-  Nothing while an input method has marked text (Japanese, Chinese, Korean): those
-  keystrokes are the method's.
-  A character typed along the completion narrows it at once, before its rows arrive, so it
-  never blinks. One Backspace takes it away; the same text is not completed again until the
-  user types another character. Escape and Forward Delete take it away too (a second Escape
-  closes the field). A caret moved, a selection made or Browse for Me armed takes it away.
-- **Where it can't be drawn, it isn't there.** Text laid out from the other end (right-to-left
-  scripts, a right-aligned field) or scrolled, or with no room after it, gets no completion: the
-  top row still offers the page. Right-to-left letters are refused up front too. A completion
-  that stops fitting (the window narrowed, the text scrolled) goes at once, and Return and
-  Backspace never act on one that can't be seen.
-- **VoiceOver** hears the whole address once per new completion, at low priority, after the
-  letter it echoes; narrowing says nothing new.
-- **Perf.** The completion is a few string comparisons on rows already in memory, inside
-  `search.suggestions`; the label is laid out in the same pass as the rows.
-- **From the first letter** (`FixedChoices.inlineCompletionMinLength`, 1), as the others do.
-- **Left out:** Firefox's completion of a deep adaptive page and Chrome's "typed before" filter;
-  completing to the next path segment only; a tap on the drawn text to take it (a tap at the end
-  keeps it; Right Arrow and Return take it). UI tests that typed a strict prefix of a page they
-  had just visited ("/a" after "/article") now use another page, as a person would hit Backspace.
-
-
 ## The page sheet, simplified (2026-12-09, more-menu)
 
 Owner, 2026-12-09: "I think the menu when I press the three dots is getting a bit complicated;
@@ -10861,33 +8165,6 @@ Comments and it opens Messages or Passport appropriately to request them as a fr
   `CommentPersonCaptureTests` (PlainUITests, on `-PlainTestComments loaded` with
   `-PlainPassport comments`: the scripted reader Robin and one commenter per state).
 
-## Open Copied Link's Paste button is whole (2026-12-09)
-
-- **The bug:** on the owner's Duo the copied link's row ended in "a weird cut out piece of a
-  circle". It was the system Paste button (`UIPasteControl`), shown when another app copied the
-  link. `UIPasteControl` reports no size (0 x 0) when it is made and gets one (66 x 34 pt at the
-  default text size) once the system has drawn its label. The row set its slot's width once, at
-  creation, from that empty size (0 + 8 pt) and clipped the slot, so 4 pt of the capsule's right
-  cap showed and the rest, with the word Paste, was cut away. Every phone and text size had it;
-  captures never did, because isolated runs hide the Paste button (their pasteboard is private).
-- **Chosen:** the slot wraps the button with Auto Layout (4 pt each side), so the size the system
-  reports, whenever it reports it, is the slot's; the button keeps its whole width (required
-  compression resistance) and the title truncates beside it; the row grows if the button is
-  taller than it; the slot is not clipped (the system also refuses a Paste button that is cut or
-  covered). The button stops growing at the largest non-accessibility text size
-  (`maximumContentSizeCategory`, the rule the page row's Copy button had): at AX3 it was 130 pt
-  wide and left the title "Open Co…"; the title keeps that room, and a tap on it opens the link
-  too. Nothing else changed: the Paste button still pastes with no alert, a tap on the row
-  still reads the pasteboard after the system asks, a link Plain copied still shows its address
-  and no button.
-- **Tests:** `CopiedLinkRowTests` stands in for the system's late size and checks the button is
-  whole, inside its slot and the row, and clear of the text, at five row widths and four sizes,
-  and that a reused row gives the slot back. `FocusCaptureTests.testCaptureCopiedLink` captures
-  the row (alone, first above recents, over a page, typing, a long known link) with
-  `-PlainFixtureForeignLink` (Debug builds in the simulator only), which shows the Paste button in
-  isolated runs, and checks the pixels of both of the capsule's ends against the paper. There the
-  button is drawn but takes no touch, and an isolated run refuses any paste, so a test never reads
-  the general pasteboard.
 ## Settings: no explanatory footers (2026-12-09, autofill-quiet)
 
 Owner, on the Duo, about Settings > AutoFill: "too wordy… it's info the user isn't even asking
@@ -11213,76 +8490,6 @@ better style; don't change the rest of the buttons."
   `passportDelete`, the progress (now beside the words, so they never move) and the failure line
   (now under the words, centered). Sign Out and every other control are as they were. The banned
   Passport's buttons are untouched.
-
-## The side pane's header on the status line (2026-12-09, side-pane-top lane)
-
-Owner, on the Duo's inner screen in landscape with the pane open at Half: "the side pane top bar
-wastes too much space; it should be on the same line as the address bar on top and have the
-phone status icons work with our design". The header (picker, Full Width, ×) sat under the status
-items wherever they were over the pane's column (decision "Duo inner screen: the side pane",
-"With the status row"), so the pane gave a whole row (48 pt) to paper beside the clock, level
-with the page's tab strip, and its content started at 126 pt instead of 78.
-
-- **Cause.** `sidePaneHeaderTop` put the header at `max(rowBottom, corner.maxY) + 4` whenever the
-  status corner (`StatusCorner`, read from the status items' own occlusion region: x 807–951 of
-  951 in landscape, 525–669 of 669 upright, y 0–82) overlapped the column. The corner is not a
-  safe-area band across the width: the system keeps it to the top-trailing 124 pt (the items at
-  x 831–924, y 27–69), and the top bar already shares that row with it.
-- **The rule** (`SidePaneHeaderPlacement`, plain values, `SidePaneHeaderPlacementTests`):
-  1. Nothing over the column (iPad, a right-to-left pane at the left edge): the bar's row, as before.
-  2. The status items over the column's trailing end and room beside them for the whole header,
-     the picker's four glyphs at full size plus Full Width and × (`SidePaneController.headerRoom`,
-     274 pt with the margin): the header on the bar's row, ending
-     `FixedChoices.sidePaneStatusItemsGap` (16 pt) before the items. Landscape Half (476 pt,
-     335 pt beside the items) and wider beside the page.
-  3. Otherwise the whole header under the items, as before: landscape Narrow (285 pt) and
-     upright (250 pt). 4. The bar over the column (the whole width, a drag past the page's
-     minimum): under the bar's row, as before.
-- **One row, never split.** A first build put Full Width and × alone beside the clock at Narrow
-  and upright with the picker on the row under them. The design review (Codex, 2026-12-09)
-  called it broken: no height came back, the two buttons read as part of the system's cluster
-  and lost the picker they belong with. The header moves as one piece or not at all.
-- **16 pt from the clock, not the bar's 8:** the bar's More ends a row of the bar's own buttons;
-  the pane's × right beside the time read as one of the system's items. The close symbol sits
-  about 30 pt from the time.
-- **Why expand and × stay at the trailing end** rather than moving to the pane's leading side:
-  they keep the place they have at every width and on every screen (iPad, upright, Narrow), the
-  seam's handle and its menu stay alone at the leading edge (the handle's menu has the same Full
-  Width and Hide Side Pane, so two sets there would read as one control), and the picker keeps
-  starting on the pane's margin. Rejected: hiding the status items while the pane is open (the
-  time and battery matter more than 48 pt), and a pull-down for the sections at Narrow (one tap
-  more to a place, against "the pane's places, one tap apart").
-- **Cost:** at Half the header is 320 pt instead of 459, so "Messages", the longest word, no
-  longer fits beside the other glyphs and its segment shows the glyph alone, selected (the
-  picker's rule: a word shows whole or not at all). Reader, Find and History keep their word.
-  Narrow and upright are as before: the cost of a row there is the price of a whole header.
-- **The status items' ground** is the pane's paper (the pane runs from the top edge, over the
-  bar's band): nothing new is drawn behind them. Their style now follows that paper wherever the
-  open pane covers their corner, the whole width and a moving divider included
-  (`SidePaneUIState.holdsStatusItems`): over a private start screen the window asked for light
-  items, which vanished on Paper in light mode. Left as they were (Codex round 3, not fixed in
-  this lane): during the pane's closing slide and an interactive edge-swipe open the style
-  follows the pane's resting state, so for those 0.3 s a private start screen's light items can
-  sit on the sliding paper; and an iPad's full-width status bar over a pane with the whole width
-  is unchanged (no corner is read there).
-- **Motion.** Opening, closing and rotating decide the row for the resting column, so the header
-  never changes rows while the pane slides. While the divider moves (a drag, a settle from the
-  menu, a double tap or a key) a header on the status line leaves it the moment it no longer
-  fits (gliding on `Motion.quick`), and a header under the items stays there until the pane
-  rests, then rises with the rest's own layout (`Motion.sidePaneArm`): one move per drag, never
-  back and forth at the line. The content holds its top while the divider moves, as before.
-  Reduce Motion: the settle is a crossfade and the change happens inside it.
-- **Simulator vs device.** Device Hub's Duo simulator reports the same status region and draws the
-  items at the same place as the owner's screenshot (calibrated in "Duo inner screen: the bar in
-  the status row"), so the captures place the header as the device will. What a simulator can't
-  show: the real time's width (a wider "12:00" stays inside the 20 pt padding), the silent-mode
-  bell above the time (the owner's screenshot has one; it sits over the time, not to its left)
-  and the battery ring's colors. Device check: the inner screen in landscape with the pane at
-  Half on Messages (header on the address bar's row, × clear of the time), then Narrow and
-  upright (header under the items, as before).
-- **Left as it was:** at the accessibility text sizes Full Width's arrows and × nearly touch
-  (their targets overlap by `sidePaneHeaderButtonOverlap`, the symbols grow to XXXL); the same
-  before this change.
 
 ## Sign-up caps for the App Store launch: 500 a day, 5,000 in total (2026-12-09, signup-caps)
 
@@ -13512,39 +10719,6 @@ and performant bad message scrolling shows bad quality right off the bat."
   clock skew or cache purges (found across review rounds on this lane).
 - **Cost:** dead `Device` records stay in iCloud, a few KB each, and are never shown.
 
-## Search sheet: rows scroll, Messages beside the field on an empty tab (owner, 2026-12-13)
-
-Replaces the "whole rows only" rule on the search sheet:
-
-- **Chosen (scrolling rows):** the rows sit in a vertical `UIScrollView` (`SearchRowsScrollView`,
-  `keyboardDismissMode = .none` so the rows scroll above the keyboard while the keyboard stays,
-  `delaysContentTouches = false`, cancelling touches on `SuggestionRow` controls) filling `content`
-  from its top, with the favorites strip and Browse for Me row as the list's first items inside the
-  scroll content above `rowsStack` so they scroll with the suggestions (owner, 2026-12-13, second
-  note) and every suggestion (up to `maxRows`) is laid out and reachable. Favorites and Browse for
-  Me appear and disappear in place with `Motion.suggestionFade` (crossfading under Reduce Motion;
-  header height changes swap places on one frame without sliding). Pull-down-to-close (`.sheet`
-  only) begins from anywhere in the list (including favorites and Browse for Me) only at the top of
-  the list (with both `rowsScroll` and the favorites strip's horizontal pan requiring `pan` to fail,
-  so sideways drags still scroll favorites), leaving rows fade in the scroll view's content
-  coordinates, and `contentOffset` resets to the top only when the first suggestion's identity
-  changes (without animation on keystrokes). Scrolling emits `Signposts.suggestionsScroll` once per
-  drag begin. On a keystroke the header change waits for the new list so both change in one
-  crossfade; a change no list follows (the on-device model coming or going) applies at once. Browse
-  for Me's reserved place was dropped (owner, 2026-12-13, third note): keeping its height after the
-  row faded out left a blank top row above the suggestions, so it now holds space only while shown
-  and closes up like a regular suggestion row leaving.
-- **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
-  suggestions while typing and could not reach the rest.
-- **No Messages beside the field (owner, 2026-12-22; reverses his 2026-12-13 choice):** the 44 pt
-  `search.messages` button the sheet showed on an empty tab is gone, with its rule and layout.
-  Someone typing an address has not asked to send or read a message, so Messages is one more bar
-  button: it dims, leaves and returns with its neighbours, on every screen. Under the keyboard it
-  is out of reach until the field closes. The one thing that still set it apart there was its
-  higher overflow priority in the system's vertical bar (the keyboard shortens that bar, so
-  Messages stayed while neighbours overflowed): it now applies only while Messages fills the
-  window.
-
 ## Composer: Send concentric with the field (owner, 2026-12-13)
 
 - **Chosen:** radius = Send radius + inset, circular corners (`.circular`), 40 pt one-line field
@@ -13711,22 +10885,6 @@ sent with that account's next bound session here, never with another account's t
 switch is never refused for them (owner, 2026-12-14). A switch whose store is closed (a relaunch
 after a failed enrolment) opens it for the capture only; a store it cannot open or attribute is
 erased without capture, so the switch is never refused (owner, 2026-12-14).
-
-## Switch to Tab closes the empty tab it started from (2026-12-14)
-
-- **Chosen:** picking a "Switch to Tab" row in this window from an untouched empty tab closes that
-  empty tab with no trace (no Reopen) once the target tab is selected (`switchToOpenTab` →
-  `dropEmptyTab`). A tab with content stays as it was, and an empty half of a split stays with its
-  split (`TabStore.show` either replaces an untouched empty half with the chosen tab or keeps the
-  split as a pair off screen). `EngineTabs.select` also schedules a tab-list notification when the
-  store's selection moves, so the strip, sidebar and switcher update their selection even when no
-  tab was added or closed.
-- **Why:** owner report (2026-12-14). Someone who opens a New Tab, types an address, and taps
-  Switch to Tab only used that empty tab to reach the open one; leaving it behind cluttered the
-  strip with an unused New Tab and (before `EngineTabs.select` notified the lists) left that empty
-  tab looking selected. Matches Safari and records the explicit exception to "Leaving an empty tab
-  keeps it" in `docs/state-rules.md` principle 7.
-
 
 ## No off switches for Plain Team (lead ruling, 2026-12-15, team-friend-design; the owner may overrule)
 
@@ -14116,57 +11274,6 @@ keeps the old card past zero next to the new one's pushed card until the old end
 15 min). Plain ends it at its next run. Tests: `CountdownReplaceInPlaceTests` (after zero, 6 tests)
 and `server/internal/flowtest/countdown_after_zero_flow_test.go` (7 flow tests).
 
-## The countdown card wears the app icon's colors (owner, 2026-12-15, countdown-card-colors)
-
-- **Order:** "the new countdown live activity ui is great however if like to lean more into the
-  style of the address bar I like the outline and would like the color gradient to apply to the
-  countdown matching the users chosen icon style. apply it and use those colors through the states
-  of the live activity everything else is great". Layout, type, photo, words and buttons stay.
-- **What:** the Lock Screen card gets the address bar's focus rim as its outline (2 pt, left to
-  right, `ContainerRelativeShape`, so it follows the card's own corners). One gradient per icon,
-  from its art (`CountdownCardTheme`, each value with its reason): Dawn Shallows Mint to Lagoon
-  (the rim itself), Night its teal rim light to violet, Coral peach through coral to its plum
-  corner, Paper its ink to the coral of its fold. It draws the ring's filled part (the track stays
-  a faint ink), the chosen answer's fill and the compact island's ring and time. Now (ring and
-  word, Lock Screen and island) takes the icon's fold, the page's curled corner, so it is never
-  just another running color (lead ruling 2026-12-15): coral for Dawn, Night and Paper (#EC4A57,
-  the fold's free edge, on paper; #FF6E5E on the dark grounds), Coral's blue fold for Coral
-  (#2973FF on paper, #A9C8FF on the dark grounds, both from its curl). Stale and always-on dim
-  mute the graphics (the ring up to 45% toward the card but never below 3:1, since the minimal
-  island shows it alone; the outline 25% so it stays closed); text (Now, the island's time, the chosen answer's words) is never muted and keeps AA.
-  The island keeps the system's edge: `keylineTint` in one color of the gradient.
-- **Readability:** each icon has a day form (the paper card) and a night form (the Deep Lagoon
-  card and the island). Every ring stop is 3:1 on its ground, Now 3:1 (large) and 4.5:1 on the
-  island, the chosen answer's words 4.5:1 on every stop of its fill; the outline is decorative.
-  Increase Contrast and Reduce Transparency both draw the second lines in full ink; Increase
-  Contrast also draws the ring in the answer's deeper stops and never mutes it. Under Reduce Transparency
-  a dimmed card's ground stays solid. At touch-down the
-  chosen answer's fill deepens away from its words, behind them, so they only gain contrast. Checked by `CountdownCardThemeTests`.
-- **How the card knows the icon:** the app writes one word (`card-icon` in the App Group) at
-  launch and after a change (`AppIcons.didChange`); a missing or unknown word is Dawn. When the
-  word changed, `CountdownEffectsRunner.redrawLiveCards()` redraws each card Plain started once,
-  with its own content and stamp (an unchanged content at the same stamp redraws a local card,
-  chat-timer-plan C14). A card the server started keeps its old colors until its next push: its
-  stamps are the server's, and ActivityKit does not draw an update at the same stamp on it
-  (measured 2026-12-15, docs/research/notes.md, "A countdown card while Plain is closed"); moving
-  its stamp would break the timestamp rules. No push, no timer, nothing added to the card's state.
-- **Not chosen:** a newer stamp or an extra push to recolor a server-started card at once (the
-  server owns those stamps; a push costs the hourly budget for a color); one gradient for every
-  icon (the owner asked for the icon's); a setting (the
-  card follows the icon by itself); the gradient on the island's keyline (the edge is the
-  system's); ended cards in a muted form (cards end with immediate dismissal, so none stays up).
-- **The island's time ticks in the gradient (2026-12-16, fix-island-time-frozen, then island-time-gradient):**
-  a timer text styled with a gradient is drawn by iOS as a still picture: from b84 to b88 the
-  island's time showed the time left at its last render while the ring ran (test iPhone: 1:59
-  shown with 1:40 left; builds before the gradient ticked). b88 shipped it in one solid stop. From
-  b89 the gradient is laid under and masked BY the timer text (`CountdownGradientTime`), which iOS
-  keeps ticking as it does the ring's progress view (test iPhone: 1:54, 1:45, 1:35 in 20 s; after an
-  in-place move 3:55, 3:45, 3:35). It spans the digits: sized by a hidden template of the time
-  shown (`CountdownCardTheme.timeTemplate`). VoiceOver reads the timer text
-  (`accessibilityRepresentation`). `CountdownCardThemeTests` fails on a gradient style or a
-  drawing/compositing group on any timer text in `PlainWidgets`, and on a timer text masking
-  anywhere but `CountdownGradientTime`; `phone-smoke.sh` steps T and TD fail when the time stands.
-
 ## Plain Team ends 0 on a stop it was asked for (2026-12-15, team-friend-fix2)
 
 Railway stops a service with SIGTERM at every redeploy. The bot ended 1 ("stopped by a signal"), so Litestream, its parent (`deploy/start.sh`, `replicate -exec`), ended with "cannot wait for exec process: exit status 1" and skipped its final sync, and Railway reported a crash (dev, 19:15 and 20:11). Now a stop by SIGTERM or SIGINT waits, at most 20 s, for the bot's loops to end (an answer or a mail under way stops at its next step: a stopped or late call writes no answer and leaves its question as it was, which the next start drops, its few seconds long gone, while the phone answers from its own help; a mail cut short goes in the next digest as "May have been sent already"; a cold article-vector build ends with its spend settled), closes the state and ends 0; Litestream 0.3.13 then closes its database with a final sync and ends 0 too. Railway waits 40 s between SIGTERM and SIGKILL (`drainingSeconds` in `deploy/railway.json`; its default is 0) so the drain and Litestream's sync fit. A stop whose work does not end in time, a failure that came with the signal, a worker's failed save the receive loop did not see, and every real failure stay 1 (Railway's ON_FAILURE restarts them); the halted state stays 2. The server's watchdog sees the bot's restart gap as before. Tests: `team_stop_test.go` (idle, during an answer, during a mail, the other codes).
@@ -14233,23 +11340,6 @@ A feature newer than the person's build has no article in that build's help, so 
   flat-design-long-exposure, mobile-tutorials); WhatsApp Events, Google Calendar and Slack button
   styles. Pictures and the blind test: build/countdown-answers-clear-proof/.
 
-## A card's picture is tried again in the run (owner, 2026-12-16, fix-card-picture-retry)
-
-A link card whose picture failed to arrive kept its stand-in until Plain started again: one try per
-run (`resumeCardImages`). A person on a train saw cards without pictures for the rest of the trip.
-
-- **Passing failures** (no network, a timeout, a 5xx, a 429) are tried again after about 2 s, 15 s
-  and 60 s (`FixedChoices.messagesCardPictureRetryDelays`, each moved up to 20 % either way); a
-  429's Retry-After is waited out in full, never shortened by the jitter, and holds across a
-  connect. After the last, the picture is tried once more at the next connect (the network or Plain
-  back), at most once a minute however often the stream reconnects.
-- **Final answers** are never tried again in the run: 404, 410, 403, a picture bigger than its card
-  said, one that does not decode or fails its check.
-- **One owner per picture:** its retries are its own (an edit's new picture starts over); they end
-  at sign-out, and an unsent or hidden message's picture is never fetched again; nothing waits in
-  the background. Same address, same request: no privacy change.
-- **Not changed:** chat photos and files already retry (`next_attempt_at`, a wake timer); friends'
-  and groups' photos are tried again at a connect, at most every `messagesProfilePhotoCheck`.
 ## Plain Team's cloud answer waits 9 s (lead, 2026-12-16, b91)
 
 The app now waits 9 s for the cloud's answer before it shows the phone's own (`FixedChoices.teamCloudAnswerWait`, 6 s before), and a question expires 8 s after it is sent (`teamQuestionLifetime`, 5 s before). The typing dots show all along. The reason: a question whose moderation runs out gets a second try beside the model, and its reply waits for that verdict and for its own moderation, with a second try too; in the old 4.5 s that cost answers right after a bot start and on a slow provider. The bot takes its deadline from the question (and at most 7.5 s after it starts on it, 8 s after the server queued it), so an older app keeps its own 5 s expiry and is answered as before.
@@ -14289,15 +11379,6 @@ delete would be the one thing the person could not wipe. The same chat comes bac
 Message (Plain Team is always offered there while it can be reached), empty, with no welcome
 dots (its welcome came once); while Plain Team is blocked it answers on the phone, as offline,
 and offers nothing that would send.
-
-## The production AI gate splits the help: the answer hash, and a record per release note (lead, 2026-12-16, team-friend-fix4)
-
-Every TestFlight cut changed `help-dev.json` (its release note), so the gate shut until a new smoke and a 40-minute retrieval run were recorded, even when no article changed. Now:
-- The smoke and retrieval records name the **answer hash**: `help-dev.json` without its `releases`. A changed article, place, control, phrase, fixed line, prompt, model or retrieval mode shuts the gate as before; a test proves each, and that a release line alone does not.
-- The notes get `last-notes.json` from `plain-team-eval -suite notes -record-notes`: the release rows only, written only when all pass, the bot's trace shows this checkout's answer hash and notes, and every note line passes the checks' place test against its own build's help. It holds each build's note hash.
-- Production tells only the notes the record holds at the current answer hash. A note without a record is left out of every answer (the bot says nothing about it, and the start log names the builds), never told unchecked; the gate stays open.
-- Retrieval stays honest: the index is built from the articles only (`Help.prepare`), so the notes never change what it finds.
-- The first place test found note 2612152226 telling people to "tap In", a control no help names (the button is "I'm in" now); the line now says "before you answer yourself".
 
 ## The gate's records name the bot's answer code too (lead, 2026-12-16, team-friend-fix3)
 
@@ -14523,15 +11604,6 @@ Phase 2 of `docs/research/team-app-knowledge-plan.md`, with the owner's decision
 - **The dev bot's eval cap is $10 a month** (owner, 2026-12-18; `DefaultEvalMonthlyUSD`, was
   $5, spent this month): the record set at the new hashes (smoke, retrieval, notes) has to run
   before January. The per-run cap stays $1.50. The variable can only lower it.
-
-## No New Tabs nobody opened (2026-12-18, fix-phantom-new-tabs)
-
-Owner (TestFlight, iPhone Duo, iCloud sync on): "very often I open the browser and there's a bunch of new tabs all over ... I'm not missing tabs, just new tabs everywhere, or maybe I am missing them. Could it be the auto archive thing?"
-
-- **Cause 1, the fallback left behind.** The empty tab Plain makes where a list's last tab closed (or at launch with none) became an ordinary empty tab once any other tab of its list showed. New Tab, arriving content and Reopen took it over, but every other way to a tab did not: a link in Messages or a post, an archived tab, a link from another app (app links), a Site Comments link, a summary's source. Each left one New Tab behind, written down and restored at every launch. Now `TabStore.show` removes it with no trace (no batch: it held nothing) once it is off screen. One with a load waiting, a page its engine tab already holds (`holdsContent`: the address reaches the store a turn later) or still in the other pane stays. A window whose tab on screen left the store by another window's change shows the store's choice (`settlePanesWithStore`). `PhantomTabTests` (first three) failed before the fix.
-- **Cause 2, a gone window's empty tabs.** A window whose scene is gone for good joins the first scene's window (`AppTabs.adoptOrphans`, "Open in New Window" above): on the Duo's inner screen, a New Window opened empty brought its empty tab into the first window. `mergeWindow` now leaves the window's fallbacks out; every other tab comes along, an empty one the user opened too, and a split's empty half stays with its split. Fallbacks are memory only, so a window merged at a later launch brings its empty tab along; cause 3's pass takes it after the archive interval. `mergingAWindowLeavesItsEmptyTabsBehind`, guard `mergingAWindowKeepsTheUsersOwnEmptyTabs`.
-- **Cause 3, empty tabs never left.** The archive pass left every empty tab open ("archived, it would bring nothing back"), so empty tabs from any source, older builds included, stayed for good while the pages around them went to the archive. Every other tab went to the archive after a day, so these were most of what was left. `closeIdleEmptyTabs` runs with each archive pass, with the archive's rules (never pinned, private, on screen, in use, a load waiting, or a split's half) and the archive's interval: an empty tab not opened for that long closes with no trace. With After Never nothing closes. `theArchivePassClosesIdleEmptyTabs`. This narrows "An empty tab is a tab" (2026-11-29) only after the archive interval: a New Tab still stays, is a card and comes back at launch.
-- **Checked, not a cause:** iCloud sync never writes the tab list (only each device's own tabs record, shown under On Other Devices in menus; opening one needs a tap); the archive pass removes nothing but idle pages, which return only by a tap in Archived Tabs; App Intents, widgets and controls queue commands in memory only (`CommandInbox`), never replayed at a later launch; the share extension saves to Read Later and Favorites, never to tabs; Handoff and Spotlight open a tab only when the system hands Plain an activity. Tabs the user did open but may not remember: a search typed into the field over a page, and the fresh search after four hours away (`FixedChoices.freshSearchAfter`), each open a new tab by design, and each link from another app opens one.
 
 ## A countdown card shows the answer tapped on it (2026-12-18, fix-liveactivity-chosen)
 
@@ -15120,53 +12192,6 @@ From the pre-submission bug audit (`build/bug-audit-proof/findings.md`, D3, D6, 
 - **Not in this lane:** Delete or Undo pressed before a new send reaches the engine (needs
   `MessagesService.swift` or `AccountSession.swift`), and Retry still offered on a refused message
   (`ConversationViewController.swift`, r38 a).
-## Tabs, windows and the bar: audit fixes (2026-12-20, fix-tabs-windows)
-
-From the pre-submission bug audit (W6, W7, W14, M1, M2) and investigate-flakes (PrivateModeTests).
-
-- **Nothing goes between a split's two halves.** A child of a split's left half goes after the
-  whole split (then after its siblings), so the split stays one entry and one switcher card.
-- **Only a finger let go switches tabs.** A bar swipe the system cancels (a call, Control Center,
-  another gesture) springs back, past half the width too, as the New Tab card already did.
-- **A closed window's batch belongs to every profile it holds.** Reopen Closed Tab in any of
-  those profiles finds it, and shows a tab of the profile asked for.
-- **A list's untouched fallback is no tab of another profile's.** Tabs never offers a list that
-  opens on nothing.
-- **A reopen that lands a tab on another window's screen asks that window to show it**
-  (`AppTabs.requestShow`), so its screen follows the store.
-- **The archive's changes reach every window.** The store counts each change to the archive
-  (`TabStore.archiveRevision`); a window told the store changed elsewhere counts its archive again
-  only when that number moved.
-- **The launch hint is decoded once per value.** The first frame decodes it (it needs it at once);
-  later reads of the same bytes, and the hint a window wrote itself, never decode again.
-- **Search Tabs counts cards.** One split card is one card.
-- **A cancelled press on a bar keeps the bar's changes held for the menu's lift.** A context menu's
-  lift starts with the system cancelling the press, and the menu reports itself visible only once
-  lifted; the gate waits `FixedChoices.barMenuLiftGrace` (0.5 s) before it first looks for a menu.
-  A finger lifted still lets go on the next turn. W14d followed in tabs-archive-followup (below).
-
-## An archived tab leaves the archive once (2026-12-20, tabs-archive-followup)
-
-W14d of the bug audit and the top finding of fix-tabs-windows' Codex review.
-
-- **The store decides, once.** `TabStore.restoreArchived` brings a tab back only the first time.
-  Asked again (two windows' lists read before either restored it), it changes nothing: the tab
-  stays in the window that has it, and only the asking window's own selection may move. A tab
-  deleted from the archive, or restored and closed since, comes back as nothing (nil); so does a
-  row a prune or a clear took (by the row's `archivedAt`) and one of a deleted profile. The store
-  remembers which tabs left the archive in this run (restored or deleted, until archived again)
-  and the latest prune cutoff and clear; a relaunch reads the archive anew.
-- **The window that holds the tab shows it.** `EngineTabs.restoreArchived` answers `.here(tab)`,
-  `.elsewhere` (the other window is asked to show it, `AppTabs.requestShow`; this one closes its
-  sheet) or `.gone` (the row went; the nothing-there haptic). A window never makes an engine tab
-  for another window's tab.
-- **Open lists follow the archive.** Any change to the archive (`archiveRevision` moved, here or in
-  another window: a restore, a delete, a pass, a prune, a profile deleted) reads an open Archived
-  Tabs list and Search Tabs' archived results again (`EngineTabs.onArchiveChange`), so neither
-  offers a row that left it. A prune tells the other windows on its own (`AppTabs.archiveDidChange`),
-  without reloading their tab lists. An older archive read that lands after a newer one is dropped.
-
-
 ## Messages, Site Comments and Packages screens: audit fixes (2026-12-20, fix-messages-ui)
 
 From the pre-submission bug audit (W1, W2, W10, W12, M11) and fix-messages-engine's leftovers.
@@ -15672,53 +12697,6 @@ gesture that lost its end once Plain is left and opened again. It is not known t
   after launch has it on that visit. In a field at rest it fades in at once. Only while the field is
   empty; the field's own size does not change.
 
-## The search field's options (2026-12-22)
-
-Owner: "the circle clips the icon", again on the next build "still too small"; with the microphone
-"the browse for me thing disappears", and turning it on does not feel connected.
-
-- **One circle does it all.** Turning an option on is a circle that grows out of the glyph from the
-  finger; inside it the glyph is filled, outside it the outline stands, and at rest it is the disc. Turning it off runs
-  the same circle back. Before, the glyph, the disc and the color each changed on their own.
-- **40 pt, the most two neighbours allow** (44 pt targets; 36 in the lower field of a top bar), and glyphs of 0.41 of it: the binoculars
-  keep more than 5 pt on every side at every text size. The microphone has the same disc.
-- **Both stay while dictation listens.** They answer two questions: how the words come, and what
-  Return does with them. The narrowest phone keeps more than 120 pt for the words.
-- **One view for good** (`FieldOptions`) as the field's right view, instead of views swapped whole:
-  only so can a change move. That takes Plain's own Clear button; it clears as an edit, so undo
-  brings the text back.
-- **A longer text keeps the room it has** until it is edited or the field changes width: more room
-  would move all of it in one frame.
-
-## The tab switcher has the window to itself: the side pane is put away (owner, 2026-12-22; switcher-no-pane)
-
-Owner: "side pane shouldnt be open when tab switcher is on too, talking about ipad and duo unfolded
-views". The switcher opened under a pane beside the page, so the pane covered part of the cards.
-
-- **Put away, not closed.** The pane, its divider and their dimming sit on one view
-  (`SidePaneStage`). The switcher moves that view past the pane's edge and hides it at rest. The
-  pane's state, layout and saved value do not change, so it comes back as it was, and the page
-  keeps its frame: no web view lays out for the switcher.
-- **One owner.** Whether the pane is put away is read from the switcher (`isSidePanePutAway`),
-  never stored.
-- **One motion.** The pane takes the switcher's own progress (`setChromeGalleryProgress`,
-  `setChromeHiddenForGallery`), so a finger, a tap, a turn-around and Reduce Motion all follow.
-  The page zooms from its true frame, under the pane.
-- **Full Width** keeps the rule of 2026-12-18: the switcher fades in over the pane and back to it.
-  The pane stays drawn under the blur, as the page does elsewhere, and takes no touch or key.
-- **Messages asked for from outside** (a notification, a link) leaves the switcher first.
-- **The sidebar** was already under the switcher, as the page is. One that a narrower window turns
-  into a drawer meanwhile no longer rises over the switcher; it opens as the switcher leaves.
-- **An even ground.** The page keeps its narrower frame, so in dark the blur showed a dark strip
-  where the pane and the sidebar had stood, as if they were still there. With either beside the
-  page, the page's own color fills the window under the blur (`placeSwitcherGround`).
-- **A fold under the switcher** keeps the pane's article and matches until the switcher leaves, so
-  an unfold brings them back; if the pane has no room then, it lets go of them as on any fold.
-- **A split** is unchanged: both pages zoom as one card. With the pane over its second page, that
-  page draws nothing, so its card's picture stands in for it under the leaving pane.
-- Rejected: closing and reopening the pane (two relayouts of the page, and its section, draft and
-  scroll place to restore), and laying the cards out in the width beside the pane.
-
 ## A video in a chat plays, from the first moment (2026-12-22, files-video)
 
 Owner: "I just shared a video in plain and it doesn't play within our app", with "two X's on the top
@@ -15745,96 +12723,6 @@ that it's still sending".
   clock corner takes one side of it); the title stays between the buttons where it would touch them.
   The title has the buttons' plate, and the top bar stops growing at one text size, with the large
   content viewer past it.
-
-## New Tab with no tabs, and a start screen that never loses its buttons (2026-12-22)
-
-Owner, on the unfolded Duo: "when I close all tabs in regular mode, there's no way to add more empty
-tabs if I wanted to", and a private start screen whose buttons came back only after he left the app.
-States, causes and Safari: docs/research/tabs-private-flow.md.
-
-- **New Tab stays with no tabs,** in both modes: the bar's "+", and More's chip on the phone bar. "No
-  tabs" itself stays (2026-12-07). The first New Tab makes the empty tab on screen the user's, so the
-  row or the count shows it; the next adds one. This reverses the "+" part of "Always a tab".
-- **No tabs, no row.** The tab row goes with the last tab and returns with the first, on the spring
-  the sidebar uses, the start screen moving with it. Until now its empty 44 pt stayed. D7 A holds:
-  with one tab the row shows.
-- **Under the wide top bar the start screen's column is centred** in the room between the bar and the
-  home indicator. It sat 26 pt higher, for a reserve nothing used.
-- **Taking the fallback is a change of the tabs** (`EngineTabs.takeFallback`), announced as any other.
-- **The start screen reads where the keyboard is** (its layout guide) and keeps no record of the
-  keyboard's notifications: one show with no hide left Search and the shortcuts clear until the next
-  keyboard.
-- **Tabs keeps its place in the wide top bar with nothing open** (the lead's call; it narrows the
-  owner's rule of 2026-11-26, which stays for the phone and the Duo's outer screen). It opens the
-  switcher on its empty list. A commit of its own, so it can be taken out alone.
-
-## Private in Pine, with its own mark (2026-12-22, private-look)
-
-**Colours superseded 2026-12-26** by "Private in black paper"; the mark, the places and the rules below stand.
-
-Owner: "im not a big fan of the private orange color ... that brown is ugly, but something more fitting
-that does the job and has a more paper like feel to it, that shows still it's in private", "look at
-what we were trying to solve when we changed it so we dont undo it", "the logo for private is pretty
-slop too, make our own that makes sense with the use". Supersedes the colours and the hand of "Private
-as a clear mode on wide screens, in Night and Horizon" (2026-11-28); that entry's mode rules stand.
-
-- **What stays solved.** Private is unmistakable on every screen, the unfolded Duo and iPad above all.
-  No purple. Never mistaken for the dark app (navy) or a dark page (so not black). Never by colour
-  alone: the mark, the word "Private" and the named, filled switch side say it too.
-- **Pine: green paper, pale mint ink** (`Palette.pine` and its steps, values in Brand/identity.md). On
-  white the old graphite turned brown beside its orange. Green is the one dark colour the app did not
-  use: the dark app is navy, sites are black or grey, violet is other browsers' private mode. It is
-  green alone, so the focus rim ends in leaf green, not the regular rim's blue.
-- **One family, light enough to be green** (lead, 2026-12-22): the first Pine was so dark that the bar,
-  the sidebar and the start screen read as black. The band, the sidebar, the start screen, the lock, the
-  switcher and the page sheet are one ground; the address capsule is a step deeper; a card and the tab
-  on screen a step lighter. Measured on screen: ground (23,54,46), capsule on the Duo (24,46,40), the
-  tab on screen (33,72,61). The band's tint is solid: at 0.94 a white page washed it to (34,64,57) beside
-  the sidebar. The switcher's private side is paper too: a tinted blur over a white page
-  read as grey fog. The closed Duo's side bar keeps its translucent veil (owner), at 96% in private
-  (was 90%, which a white page washed to (46,74,67)).
-- **No blue inside private.** The loading line runs leaf green to mint with a white tip. `Palette.accent` and its steps, a press, a card and a filled button's words
-  follow a trait (`PrivateLook`, set with `setPrivateLook` where a surface turns private): mint on Pine,
-  Lagoon on Paper. A view that resolves one of them for a layer watches the trait too: in the dark app
-  going private changes neither light nor dark, and the ring round a new private tab stayed blue. What
-  dims the page behind the search sheet and the drawer is Pine's shade too, not navy. A control moved into
-  private is right without a line of its own. The system keyboard's blue key stays.
-- **The button capsule in the closed Duo's side bar stays the system's pale glass** with black glyphs, as
-  it was in the old private look. The system keeps that bar outside Plain's views; the dark style set on the
-  navigation toolbar that owns the buttons changed nothing (tried 2026-12-23, pictures). White glyphs
-  alone would be unreadable on it. The dark style on the whole window was not tried: pages and the app's
-  own sheets would turn dark with it.
-- **A toast in private is the lifted Pine of a card**, with a mint button: on Pine itself it would have only
-  its edge to stand out on the start screen and in the switcher.
-- **The page sheet over a private page is Pine**, sheet and popover, so the dark app shows no navy there.
-  Settings, History and the other sheets stay regular: they are the app's, not the tab's.
-- **Contrast** (`InkContrastTests.testPineKeepsItsContrastOverAnyPage`), over a white and a black page,
-  light and dark app, with and without Increase Contrast: words and live glyphs (pure white: the glass
-  dims any other light glyph by a fifth under Increase Contrast) 10:1 or more, the mark
-  and "Private" 8:1 or more, a glyph that cannot act 4:1 or more.
-- **Paper.** What is solid in private carries the grain the regular paper has: a third tile
-  (`PaperTexture.Sheet.pine`, 256 KB, made off the main thread the first time private shows), drawn by
-  Core Animation as a pattern colour, nothing per frame. Flat under Increase Contrast and Reduce
-  Transparency. The bars and the search sheet stay glass and blur, as in regular; nothing is added over
-  a page.
-- **The mark: Plain's P with a closed eye in its window.** Plain isn't looking. The outline is the way
-  in, the filled one says private is on, and the eye opens to leave. The lid is two thirds of the bowl
-  with three short, thin lashes, at every size: without lashes it read as a smile, with thick ones as a
-  moustache at 13 pt; a slash over the closed eye was noise at 17 pt. The hand meant "stop" and was
-  every app's.
-- **The private start screen's big mark is the private one**: the paper P and its coral fold, Pine and the
-  closed eye in its window, no sunrise, and the title is the word alone. Before, three Ps stood under
-  each other. The empty private list and a private New Tab card show the same mark (`MarkView.isPrivate`:
-  layers built once per size, as the dawn's).
-- **One symbol asset** (`Symbols.xcassets` in DesignSystem, drawn by
-  `Brand/tools/gen_private_symbol.swift`): nine weights in three scales, so it sits on the baseline,
-  grows with Dynamic Type and works in menus and controls. Names that start with `plain.` load from it
-  (`UIImage(symbol:)`, `Glyph`). The widget extension carries it too, since the system draws a control's
-  symbol from there. An App Shortcut takes only a system symbol by name, so Shortcuts and Spotlight show
-  `sunglasses` (`eye.slash` is Hide in Plain).
-- **Under the switcher too.** With the side pane or the sidebar beside the page, the switcher lays the
-  page's own color under itself (switcher-no-pane). Over a private tab that color is Pine: a private
-  page is most often white, and the white showed where the pane stood while the switcher came and went.
 
 ## Messages: one path for a friend's key (2026-12-22, messages-trust-serial lane)
 
@@ -15905,25 +12793,6 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
 - **A window's return counts by its scene,** also while a fold has the chat in no window.
 - Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 
-## A tab opens with its card's own face (2026-12-23, switcher-card-face)
-
-A card with no picture shows the site's icon, title and host. Picked, it turned into an empty white
-sheet for the zoom, and a tab that had been asleep stayed white until its page drew.
-
-- **One face.** `SiteFaceView` draws it for the card and for the zoom, so the two cannot differ.
-- **Held until the page draws.** Over a page that was asleep, the face stays after the landing and
-  leaves at the page's first paint (`CardFaceHold`, built on the launch picture's `PictureHold`).
-  The page loads under it from the first moment: the face delays nothing.
-- **Never in the way.** The face goes at the first touch, and after `FixedChoices.cardFaceMaxHold`
-  for a page that never paints.
-- **The backdrop leaves late.** A tap set the backdrop's end value inside the zoom's spring, so the
-  page showed through as a gray second copy. It has its own token now
-  (`Motion.galleryBackdropLeave`).
-- Rejected: a snapshot of the card, which blurs when it grows to the page's size.
-- **A split's halves each hold their own** (2026-12-24, lost-doors): until then a split of two
-  sleeping pages landed blank. Each half's face leaves at its own page's paint, and stays while the
-  other half takes the focus.
-
 ## One circle for every button that turns on (2026-12-22, on-circle)
 
 Owner: "I really like the animation on the mic and browse for me buttons when you enable them. the
@@ -15950,131 +12819,6 @@ would look good in it too"; then "all of these animations should get proper hapt
   At full size, 0.26 s in, it would feel late. Dictate and Browse for Me gave up the ones they played
   on the tap. Not `close` for off: that one says a tab or a pane is gone. Nothing for the pointer,
   for keys, or when the state changes by itself.
-
-## Private folds, profiles turn (2026-12-22, mode-motion)
-
-Superseded for private on 2026-12-26 by "Private pours in as ink": the fold, its tokens and its tests are
-gone. The privacy rules below and the profiles' turn stand.
-
-Owner, choosing from three filmed prototypes (Fold, Leaf, Horizon): Fold for private, in and out;
-Horizon's sideways turn for profiles.
-
-- **Fold (`PaperFold`).** The regular page is a sheet of paper. It folds away from the mark's corner
-  along a straight crease, private under it; leaving, it folds back from where it went. A straight
-  crease needs no mesh: the flap is the mirror of the paper it left (Brand/identity.md), so the
-  whole motion is a render-server picture in clipped, shifted layers. Core Animation runs it; a busy
-  main thread holds no frame. No Metal, and nothing is kept after it: the flap's grain (a
-  256 KB tile, about 1.5 ms off the main thread) is made for each fold and goes with it.
-- **The page's underside is Pine** (`Palette.pineUnderside`), with the paper's grain, a soft light
-  along the bend, and one thin line of Pine's ink at the edge.
-- **The bars change colour in one step** as the edge passes their middle, with nothing fading. An
-  ease through the two materials was a muddy tan, and two lists' titles lay over each other. The tab
-  row lists the new mode's tabs, and the address bar's data takes the new mode, from the first frame,
-  so no title or tap is the mode left's. The pill's address waits for the colours: address, private
-  mark and colour change in one frame, so a private address never stands without its mark. A field
-  that opens brings them all with it.
-- **There and back.** One number says where a change is. A second change reads it off the screen and
-  starts there, with its own picture; the first one's is gone, so there are never two pages.
-- **Privacy.** Leaving locks the private tabs where the lock is on (a passcode is set, nothing
-  private plays, no other window shows private: `PrivateLock.closesOnLeaving`). Then the page is gone
-  with the tap, and the sheet folds back over bare private ground; the crossfade fades that ground
-  too. With the lock off the page's picture stays until the paper covers it: it is what the user was
-  looking at. No fold and no crossfade under the private shield or for 0.5 s after it
-  (`isUnderPrivateShield`). A picture is dropped when the shield comes up or the lock closes, the app
-  leaves the front, the window changes size, or the switcher opens.
-- **Profiles (`CardsTurn`).** Both lists lie on one wheel that turns a step sideways, by the menu's
-  order. The system's edge effect at the top of the cards is hidden: nothing scrolls under it, and
-  it drew a grey line across the turning picture.
-- **The switcher's Private | Tabs keeps its crossfade.** Its cards are many small pages; one sheet
-  folding over them says something else, and a fold per card is not simple.
-- **Fallback.** Reduce Motion, Low Power Mode and a phone at `serious` heat keep the crossfade.
-- **Felt (owner, 2026-12-22).** The fold plays two taps, a `HapticFigure` on its own moments: soft then
-  crisp on the way in, crisp then soft on the way out. The times are read from the motion's curve and
-  from the frame it starts on, never kept as numbers of their own. The profiles' turn moves the tick it
-  had on the tap to its middle. These answer a touch, so they are UI haptics: the system's generators
-  play them, readied as the press or the menu begins, and System Haptics rules them. Core Haptics
-  (`HapticCue`) stays with the splash and the intro: Apple documents no effect of that switch on it.
-  Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
-  for is dropped.
-
-## Private pours in as ink (owner, 2026-12-26, private-fill)
-
-Owner: "replacing the fold with an effect where the private colors fill up the screen like a liquid filling
-a cup ... when private is left then it does the inverse and the fluid flushes down to reveal regular mode";
-"performant GPU graphics and motion so it feels 3D and premium"; "subtle yet realistic shadows and
-reflections if needed, don't overdo it, do it just right". Of the fold: "I just didn't like how the fold
-came out." Supersedes "Private folds"; there is no switch between the two.
-
-- **The whole window.** The live screen is in the new mode at once and takes every touch. Over it lies one
-  picture of the screen left, taken by the render server, and the ink. Coming, the picture stands above the
-  surface and what is black in private (the bars, the search sheet, the start screen) clears out of the ink
-  below it. A page does not: it stays under whole ink until the window is full, then the ink thins over all of
-  it at once (`FixedChoices.inkThins`), whatever of the page is there by then. Clearing a page from the surface
-  down read as smoke over a white one. Going, the regular screen is above the surface from the
-  first frame and the picture darkens to ink at once. So no bar changes in a step of its own any more, and
-  the held pictures of the bars are gone. The keyboard, a sheet and a menu on their way out are other windows
-  or containers, over the ink. Where search opens with the change, the start screen shows only its ground
-  until the ink is gone: its mark on the way into the paper ghosted through.
-- **It starts before the tap's work.** A change of mode takes the main thread some 60 ms. The picture is taken
-  first and the ink goes to the screen with it (`InkFillView.play(holds:)`), before anything of the new mode is
-  made. A pour rises over it with whole ink below its surface; a drain's picture dims evenly to
-  half, and its surface waits at the top. Then the new screen is there (`screenIsReady`), and the same motion goes
-  on. A drain's surface never starts before its picture is whole ink (0.08 s in all), the switcher's too: over a
-  light page the band at the window's top showed as a black bar. Half and no more while the work goes on: where it
-  took long (the closed Duo in a simulator, 2 s), a picture gone to ink at once left a black screen standing. The
-  rest of the darkening and the surface's way are one commit with the new screen, so nothing after it waits for the
-  main thread. The darkening ends, and the band shows, at the very time the surface starts, both counted from the
-  surface's start and not from when the code gets to them: a slow commit left the picture half dark under the band
-  (2026-12-28). Where leaving locks private there is no picture to dim, and the ink starts with the new screen. On the test iPhone a
-  pour's first ink came 18 to 44 ms sooner than the fold's first frame, and the new screen itself 3 to 15 ms later
-  than the fold's (the window's picture takes about 10 ms, and the bars change at once). 5 of the last 120 changes had
-  one late frame (docs/perf-log.md). Accepted by the lead. The switcher waits
-  for its new cards instead: they take 35 ms, and started before them 10 of 24 changes there had a late frame.
-- **Who draws what.** The surface and its light are one Metal pass over a band of 114 points
-  (`InkFillRenderer`); the picture's edge, the ink under it and the band itself hang on one set of Core
-  Animation keyframes (`InkFillView`). Metal content reaches the screen a frame off UIKit's, so nothing
-  that must meet is split between them: the picture ends 36 points inside solid ink, and a late Metal frame
-  only holds a ripple still. No page is copied into a texture. The render server runs the way, so a busy
-  main thread holds no frame.
-- **The surface** is a height for every x: two sines and a lean, worked out in the shader with their slope,
-  so the edge is exact without samples (the idea is GPU Gems 1, chapter 1; no code is taken). Waves are in
-  points: a wide window shows more of them, not bigger ones. They travel sideways with the surface's own
-  way, are nearly flat at the foot, highest midway and calm at the top. A simulation of water was not used:
-  it has no end known beforehand, cannot be turned round, and nobody could tell in half a second.
-- **The light** is black lacquer's, at the surface only: a thin rim brighter where the crest turns to the top
-  left (Schlick's Fresnel, simplified), a very soft highlight, and one shade on the page above, gone in 24
-  points. It comes with the pour and goes as it settles. A far edge behind the crest was tried and dropped:
-  it read as a second cut-out sheet. Nothing reflects the page.
-- **120 Hz and nothing less** (`InkFillRenderer.frameRates`), for the ink's own link and animations only. With
-  80 allowed, the system took the whole display down to 80 Hz as the keyboard came, one 25 ms gap and then 12.5 ms
-  frames: 24 of 24 changes that open search on the test iPhone, against 0 of 16 with the new request. It goes with
-  the view. A 60 Hz screen runs at its own rate.
-  The search sheet, its field's border and the launch splash ask the same since 2026-12-27
-  (`SpringDriver.fullFrameRateRange`; numbers in docs/perf-log.md, "Speed pass, part one").
-- **One clock.** `InkFill.Move` is a cubic with the speed it has at its start, on the media clock. The
-  picture, the surface, the status clock and the haptics are all read from it. A second change starts a new
-  one at the same place and speed on the same view; turned back before a frame was drawn, nothing moves.
-- **The clock and battery** turn once at most, as the surface passes them. What they turn to is said
-  outright: the system's own choice follows the ink, there and back.
-- **The switcher's Private | Tabs pours too** (it crossfaded under the fold). Its cards are pages: ink lies on
-  them as on a page, and they come up evenly.
-- **Locked private: the prompt, then the ink** (owner, 2026-12-26: "private mode touch/faceid prompt skips the
-  fill up transition, the animation should happen after the prompt"). The mode used to change at once to the
-  locked screen, whose own fade took the ink's place. Now each way in from inside the app starts with one
-  question (`unlocksFirst`): where private is locked the system asks over the regular screen, and only a yes, with
-  the window active again, opens private and does what was asked. Private stays locked until that moment, so
-  nothing private is made or drawn before it, and a yes that comes too late opens nothing. The waiting is the
-  lock's (`PrivateLock.unlock(ifStill:)`), not each door's. A lock that sound had held open is tried again at
-  the same question. The film of it (`testCaptureTheAskThenTheInk`) answers the system's own prompt in the simulator. New Private Tab from outside the app keeps the locked
-  screen: there is no screen the person was on.
-- **Privacy** is as it was under "Private folds": where leaving locks private, no picture of it is made
-  part of the ink, and only bare ink drains.
-- **Felt:** a soft tap at the foot, a lighter one at the top; the other way round on the way out.
-- **What it keeps.** One pipeline, with no texture and no buffer (`InkFillKit`), made off the main thread at
-  a quiet moment after launch or as a press that may change the mode begins, stored in the pipeline archive,
-  and let go on a memory warning and in the background. Until it is there the mode crossfades. The view, its thread, drawables and
-  picture live only as long as the motion.
-- **Fallback.** Reduce Motion, Low Power Mode and a phone at `serious` heat keep the crossfade.
 
 ## The start screen, pressed into the paper (owner, 2026-12-23, start-relief)
 
@@ -16224,31 +12968,6 @@ in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `Star
   needs no renderer; the GPU renderer takes over at the landing or before the fold, as it did.
 - **Not done:** the field opening out of cream paper (the lead's first plan; the owner: nothing fills
   in), any other part of the start screen in the opening (owner: "Don't add any components").
-
-## The switcher's bar stands still (2026-12-23, switcher-bar-still)
-
-Private | Tabs moved sideways whenever More, "+" or Done came or went, because the row was centered
-again each time. Chosen by the lead from drawings of three layouts.
-
-- **Three pieces of glass, today's order:** More at the leading end, Private | Tabs on the bar's
-  middle, "+" and Done at the trailing end. Every control has one place in every state. One that is
-  left out goes with its glass, so no piece has a hole; "+" keeps its own place when Done is gone.
-- **Done is a check mark,** the system's symbol for it. As a word it left no room for the switch on
-  the middle of an iPhone 17. VoiceOver and a long press still say "Done".
-- **"+" stays on the right.** Beside More it would have left Done its word, and moved the most used
-  button of the bar away from the thumb.
-- **A count moves nothing.** Each side of the switch has room for two digits, whatever it shows. From
-  100 tabs a side is one digit wider.
-- **Less room:** the counts go first, then the words are smaller. Where the switch has no room on the
-  middle even so (Spanish on the narrowest phones, a phone zoomed to 320 pt), it stands beside the
-  middle, at one place in every state.
-- **The same on every screen.** The open Duo's and the iPad's switcher had the same moving row.
-- The three pieces are one glass container, drawn as one surface.
-- **The page moves first.** Three pieces of glass cost more to bring on screen than one: the opening
-  ended a frame later. The bar is clear as the zoom starts, so it is drawn from the page's first moved
-  frame on (`setControlsHeld`).
-- **8 pt between two pieces, at least,** and glyphs no larger than the page's bar draws them (21 pt).
-- Tests: `GalleryBarTextFitTests`; pictures of every state: `SwitcherBarCaptureTests`.
 
 ## Sending a photo or a video, smooth from Send to Delivered (2026-12-22, media-send-feel, part A)
 
@@ -16522,90 +13241,6 @@ play. Lead's decisions on the design; the logic is in `docs/research/intro-sound
 - **Replaces** the music glyph hidden under other audio, the second in which Plain's own audio changes
   were ignored (measured: iOS does not report them as other audio), the clock that ran with no sound,
   and the haptic music's own conditions (entries of 2026-12-05 and 2026-12-17).
-
-## Private in black paper (2026-12-26, private-black)
-
-Owner: "looking at the green private mode I think I prefer to replace it with black, but add the paper
-texture to it too, simply replace that green with just black textured with the paper texture we have
-everywhere else". Supersedes the colours of "Private in Pine, with its own mark" (2026-12-22). Places,
-shapes, motion, words, the mark and the contrast floors there stand. In code Pine is now `coal`.
-
-- **Black, neutral, and paper.** The ground is `#121212` with the paper's grain. Every step of the family has
-  equal channels (`InkContrastTests.testEverythingPrivateIsNeutral`), the grain too, so nothing reads as
-  navy, brown or green.
-- **Why the reason against black still holds up.** The old entry said "not black", because private must never
-  be mistaken for a dark page. It is told from one by what a page does not have: the paper's grain, lifted
-  steps with an edge, the mark, the word "Private" and the filled switch side. From the dark app, which is
-  navy, it is told by having no hue at all.
-- **Steps go up, not down.** On Pine the address capsule was a step deeper. On black that cannot be seen: the
-  capsule is lifted (`#212121`), a card, the tab on screen and a toast one more (`#2C2C2C`), with the hairlines
-  they already had.
-- **Floating glass has an edge line of its own in private** (`Glass.setPrivateEdge`). Dark glass hardly
-  shows a lighter tint (`#212121` drew 17, `#3A3A3A` 18.5), so a white veil of 6.5 % lifts it to the step, and a
-  hairline of paper white at 24 % draws its edge: the bar is one object on a black page and on the ground. On a
-  white page it is still black and the line is lost in the capsule's own dark edge. One still layer per capsule.
-  The Duo's top band has a veil of 7 %: its glass drew pure black, a hole beside the paper.
-  The switcher's capsules take the lighter tint (`#3A3A3A`) under the veil: on paper the bar's own came out at 18.
-- **The ink is a pale paper white** (`#ECECEC`): the mark, "Private", the filled side and buttons, with black
-  words on them. Text and hairlines inside private take a neutral white too: the dark app's cream turned
-  brown on black. A destructive or unread red stays red.
-- **The grain is stronger than night paper's,** in light fibres: one level is seen less on black. Same tile, same
-  path: 256 KB, made once off the main thread, nothing per frame, flat under Increase Contrast and Reduce
-  Transparency.
-- **Light carries the folds.** A shadow cannot be seen on black, so the sheet's underside (`#565656` to
-  `#303030`), its edge line and the lit walls of the pressed-in mark are what show the form. The frameless
-  frame's sheen on Coal goes a little to white: black times any light stays black.
-- **The pull's disc is lifted Coal in the light app too,** and a grey two steps up once armed, so the change
-  shows without a colour.
-- **The Duo's side bar has the grain too.** It was a flat fill in private; Paper's side bar always had it.
-- **No old green can come back from a cache:** private pictures live in memory or in files without a name, and
-  the splash's cache holds no private colour.
-
-## The lost page (2026-12-26, lost-page)
-
-Owner: a small game while a page can't be reached, played by "a paper plane from that paper", with the
-whole error page as its world and the sentence as its start screen. "should be a simple game. Nothing to
-save on it, every run is a new run."
-
-- **An error page first.** The sentence, Reload and Play Instead stand at the same time as before. The world comes up behind them once its pictures are made off the main thread.
-- **Where.** Only where the page could not be reached and waiting is all there is to do
-  (`LoadFailure.isUnreachable`): offline, not found, refused, not answering, timed out. Never where there is a
-  warning to read, a choice to make or a switch to turn on, nor on a crashed page.
-- **One rule.** A tap kicks the plane up, it falls faster and faster by itself, and torn strips of paper have a
-  gap to pass. The first four gaps are the widest. Nothing is stored: no best score, no setting.
-- **The plane is one folded sheet seen from the side.** Its outline, crease and coral corner are calculated from
-  the folds of a real dart (`LostPageArt.Fold`); a pose turns or bends that sheet and never redraws it.
-- **The buttons say what they do** (owner, 2026-12-26, after playing it: "the try again is confusing I thought It
-  meant the game. it should say reload and then add a play instead button as secondary stye that is the way to
-  start the game"). Reload is the main button of every page that did not load, with a game or without, and the
-  row that loads the address again on "Did you mean". Play
-  Instead under it is the only way to start; after a lost round it says Play Again. A tap elsewhere on the resting
-  page does nothing. "You can still play." is gone: the button says it. For 0.4 s after a lost round nothing
-  answers: the last tap was meant for the plane.
-- **The flight has weight** (owner, the same day: "the game physics aren't right"). It floated: a slow, low climb,
-  then an even glide. Now a tap is a kick at one speed however fast the fall (its top after 0.29 s, 8.5 % of the
-  world's height), the fall speeds up to a real top speed, the nose snaps up, holds, then follows the speed into a
-  dive. A hit is a small knock and a straight drop while the world stands still. The numbers, why each was chosen and
-  the simulated players: docs/research/lost-page-flight.md.
-- **The same feel on every screen.** The world is as many units high everywhere, so a kick is the same share of
-  what is seen; plane, strips and gaps are drawn larger on a large page. Only a phone on its side has a lower
-  world, with smaller kicks. This replaces one size of plane everywhere.
-- **The touch is the paper's.** The outline lies 1 to 4 units inside the drawn plane at every pose and turns with
-  it. The first one stood out above the back of the plane, so a round could end in clear air.
-- **The sentence is part of the world:** it goes by with the ground, and is back the moment the round is lost.
-- **Back online in a run** the page does not load by itself: a quiet line says so, and the button is Open Page
-  once the round is over. With nobody flying it still loads at once.
-- **The first strip stands clear of the words** (40 pt past the widest line, or at the page's edge), never under
-  them, and is reached 1.5 s after take-off at the earliest. A wide page has several strips in view at once:
-  they slide in from the top edge and from behind the ground, nearest first, and never fade into the open sky.
-- **The hill drifts at a tenth of the ground's speed** (`FixedChoices.lostPageHillSpeed`), the sun stays. Each hill
-  ends under the ground's edge, so no seam shows where the next one begins. With Reduce Motion it stands still.
-- **Layers, not a game engine.** Measured on a Mac without a screen: the first frame took 0.5 to 0.7 ms with
-  Core Animation, 19 to 23 ms with Canvas, 42 to 94 ms with SpriteKit. A handful of layers show prepared
-  pictures (about 8 MB on a phone, gone with the error page); one display link lives only while the plane is in
-  the air, so the resting page draws nothing.
-- **A run waits** under a menu, a sheet, the switcher, the reader, the address field, a fold, or another app; the
-  next tap goes on. Another tab ends it: back on this tab the sentence and its buttons are what is needed.
 
 ## Launch splash: one sheet of paper (owner, 2026-12-26, logo-fold)
 

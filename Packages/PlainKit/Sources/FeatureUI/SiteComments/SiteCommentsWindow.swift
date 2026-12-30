@@ -1,17 +1,15 @@
 #if os(iOS)
 import Foundation
 
-/// Off-main-actor window fetch, assembly and diff for `SiteCommentsModel` (window re-read, lead
-/// decision). Kept `nonisolated` so paging loops, filtering, deduplication and diffing stay off
-/// the main thread under `FeatureUI`'s default MainActor isolation.
+/// Fetches, assembles and diffs the loaded window for `SiteCommentsModel`. `nonisolated`, so it stays off
+/// the main thread under FeatureUI's default main actor isolation.
 nonisolated enum SiteCommentsWindow {
     struct CardTarget: Equatable, Sendable {
         var id: UUID
         var marks: Bool
     }
 
-    /// A comment posted in this sheet (pending or confirmed) kept locally until a window read
-    /// contains it or shows its parent gone (Codex round 55, items 1–3).
+    /// A comment posted in this sheet, kept until a window read contains it or shows its parent gone.
     struct OwnPost: Sendable {
         var comment: SiteComment
         var parent: SiteComment?
@@ -19,7 +17,7 @@ nonisolated enum SiteCommentsWindow {
         var parentID: UUID? { parent?.id }
     }
 
-    /// Tracks a card-pinned root and reply separately so paging resolves each independently (Codex round 55, item 4).
+    /// A card's root and reply, tracked apart so paging resolves each on its own.
     struct CardPin: Equatable, Sendable {
         var rootID: UUID?
         var replyID: UUID?
@@ -85,7 +83,6 @@ nonisolated enum SiteCommentsWindow {
         case none
         case found(UUID)
         case pendingDelete(UUID)
-        /// The site's owner hid it, or the comment it answers.
         case hidden(UUID)
         case gone
     }
@@ -112,7 +109,7 @@ nonisolated enum SiteCommentsWindow {
         var isClaimed = false
         var hiddenCount = 0
 
-        /// True once this read already contains `post` or proves its parent gone (Codex round 55, items 1–3).
+        /// This read contains `post` or proves its parent gone.
         func dropsOwnPost(_ post: OwnPost) -> Bool {
             readIDs.contains(post.comment.id)
                 || post.parentID.map { goneParents.contains($0) || (topNext == nil && !readRootIDs.contains($0)) } == true
@@ -137,8 +134,8 @@ nonisolated enum SiteCommentsWindow {
         var snapshotParents: Set<UUID> = []
     }
 
-    /// Reads the loaded top-level pages, every expanded reply list through its loaded cursor, and
-    /// the card navigation target (if outside the loaded pages) off the main actor.
+    /// Reads the loaded top-level pages, every expanded reply list through its loaded cursor, and the card's
+    /// target if it is outside them.
     static func fetch(_ plan: Plan, client: any SiteCommentsClient) async -> FetchResult {
         var (topComments, topPages, cursor, lastTop) = ([SiteComment](), 0, Optional<String>.none, Optional<SiteCommentsPage>.none)
         var (seenTop, lastTopPageIDs, lastPageHadVisible, emptyLeft) = (Set<UUID>(), Set<UUID>(), false, 5)
@@ -166,8 +163,7 @@ nonisolated enum SiteCommentsWindow {
             guard let next = page.next, next != cursor else { break }
             if plan.topExhausted { cursor = next; continue }
             if topPages >= targetTopPages {
-                // Judge visibility on the newly requested page so paging does not stall behind a
-                // blocked page after a nonempty earlier page (Codex round 53, item 5).
+                // Judge the page just read, so a blocked page after a visible one does not stall paging.
                 if !pageHasVisible, emptyLeft > 0 { emptyLeft -= 1; cursor = next; continue }
                 break
             }
@@ -258,8 +254,7 @@ nonisolated enum SiteCommentsWindow {
             guard let next = page.next, next != cursor else { break }
             if plan.exhausted { cursor = next; continue }
             if pages >= plan.pages {
-                // Judge visibility on the newly requested reply page so paging continues past
-                // empty blocked pages while demand remains (Codex round 53, item 5).
+                // As above: judge the page just read.
                 if !pageHasVisible, emptyLeft > 0 { emptyLeft -= 1; cursor = next; continue }
                 break
             }
@@ -268,7 +263,7 @@ nonisolated enum SiteCommentsWindow {
         return .success(RawReplies(comments: comments, pages: pages, next: last?.next))
     }
 
-    /// Assembles and diffs the sheet's threads off the main actor (window re-read, lead decision).
+    /// Assembles and diffs the sheet's threads.
     static func build(
         raw: Raw, plan: Plan, context: PageContext, previous: [SiteCommentThread]
     ) async -> Built {
@@ -336,8 +331,7 @@ nonisolated enum SiteCommentsWindow {
         )
     }
 
-    /// The hidden list: a comment that is not hidden, over the replies to it that are. They are
-    /// all it shows (the rest are in the thread), open from the start. Nil: none.
+    /// The hidden list: a comment that is not hidden, over its hidden replies alone. Nil: none.
     private static func applyHiddenReplies(
         _ hidden: [SiteComment]?, to thread: inout SiteCommentThread, context: PageContext
     ) -> PageResult? {
@@ -350,8 +344,7 @@ nonisolated enum SiteCommentsWindow {
         return result
     }
 
-    /// Preserves the sheet's current expand/collapse choices and any local own posts when applying
-    /// a freshly built window onto the main actor.
+    /// Keeps the sheet's expand and collapse choices and own posts as a built window is applied.
     static func finalizeWindow(
         _ built: Built, current: [SiteCommentThread], currentSnapshotParents: Set<UUID> = [], context: PageContext
     ) -> (threads: [SiteCommentThread], present: Set<UUID>, snapshotParents: Set<UUID>) {
@@ -435,10 +428,9 @@ nonisolated enum SiteCommentsWindow {
         replies.insert(comment, at: at)
     }
 
-    /// Inserts local own posts (pending or confirmed) absent from the read. Own replies show only
-    /// under a parent thread the sheet has loaded and expanded (or the card-pinned reply's parent),
-    /// and append a parent snapshot only when that parent was already showing replies before leaving
-    /// the loaded top-level window (Codex round 55, items 1–3; tier 1, ea8127d8d).
+    /// Inserts own posts absent from the read. Own replies show only under a loaded and expanded parent (or
+    /// the card-pinned reply's), and a parent snapshot is appended only if it was showing replies before it
+    /// left the window.
     static func insertOwnPosts(
         into threads: inout [SiteCommentThread], seenIDs: inout Set<UUID>,
         hiddenByDelete: inout Set<UUID>, forceExpanded: inout Set<UUID>, snapshotParentIDs: inout Set<UUID>,
@@ -459,8 +451,7 @@ nonisolated enum SiteCommentsWindow {
                 let isCardPinnedParent = cardPin.replyID.map { replyID in
                     threads[index].replies.contains { $0.id == replyID }
                 } == true
-                // Never add replies to an unloaded or collapsed parent; keep the local copy until a
-                // read contains it or shows its parent gone (tier 1, ea8127d8d).
+                // Never add replies to an unloaded or collapsed parent; keep the local copy instead.
                 guard (threads[index].didLoadReplies && threads[index].isExpanded)
                     || isCardPinnedParent
                     || snapshotParentIDs.contains(parent.id)
@@ -489,8 +480,7 @@ nonisolated enum SiteCommentsWindow {
         }
     }
 
-    /// Applies fetched reply pages onto a thread in server order, merging any card-pinned reply
-    /// into its server position and keeping local own replies last (Codex round 55, items 1–2).
+    /// Applies reply pages in server order: a card-pinned reply takes its place, own replies stay last.
     @discardableResult
     static func applyReplies(
         _ rawReplies: RawReplies, to thread: inout SiteCommentThread, replacing: Bool = true,
@@ -536,8 +526,8 @@ nonisolated enum SiteCommentsWindow {
         return PageResult(addedVisible: addedVisible, hiddenByDelete: hiddenByDelete, presentIDs: seenIDs, pinnedResolved: pinnedResolved, serverIDs: serverIDs)
     }
 
-    /// Applies a top-level page onto the sheet's threads, moving any card-pinned root or local
-    /// parent snapshot into its server position once paging reaches it (Codex round 55, items 3–4).
+    /// Applies a top-level page: a card-pinned root or parent snapshot takes its place once paging reaches
+    /// it.
     static func applyTopPage(
         _ page: SiteCommentsPage, to threads: inout [SiteCommentThread], replacing: Bool,
         pinnedRootID: UUID?, snapshotParentIDs: Set<UUID> = [], context: PageContext
@@ -612,8 +602,7 @@ nonisolated enum SiteCommentsWindow {
         comment.state != .deleted && (comment.authorID.map { blocked.contains($0.lowercased()) } ?? false)
     }
 
-    /// Whether two `SiteCommentsAccount` values represent the same signed-in identity or state
-    /// (ignoring non-identity fields like `hasConversations` or a ban rule; Codex round 53, item 1).
+    /// The same signed-in identity or state, ignoring `hasConversations` and a ban's rule.
     static func sameAccountIdentity(_ lhs: SiteCommentsAccount, _ rhs: SiteCommentsAccount) -> Bool {
         switch (lhs, rhs) {
         case (.signedIn(let a, _), .signedIn(let b, _)): a.lowercased() == b.lowercased()

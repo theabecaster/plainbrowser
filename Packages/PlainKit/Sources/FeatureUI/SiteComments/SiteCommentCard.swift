@@ -3,11 +3,8 @@ import BrowserCore
 import DesignSystem
 import SwiftUI
 
-/// A comment sent into a Messages chat (docs/research/site-comments.md, section 9): the host's
-/// first letter on Plain's site tile and the host, the author, then the text, up to 3 lines. The
-/// post card's paper, corner, hairline and insets (`PostCardView`), so the two cards read as one
-/// family in a conversation. No favicon (nothing is fetched), no like count. A tap opens the host
-/// with the Site Comments sheet over it, at this comment.
+/// A comment sent into a Messages chat, in the post card's paper, corner and insets (`PostCardView`).
+/// No favicon: nothing is fetched.
 public struct SiteCommentCard: View {
     let host: String
     let handle: String
@@ -21,8 +18,7 @@ public struct SiteCommentCard: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            // What kind of card this is, as the post card names its platform: beside the host
-            // where both fit on a line, else under it, the host on up to two lines.
+            // Beside the host where both fit on a line, else under it.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Spacing.xs + Spacing.xxs) {
                     tile
@@ -71,13 +67,10 @@ public struct SiteCommentCard: View {
             .lineLimit(1)
     }
 
-    /// The post card's corner.
     static let radius: CGFloat = 18
-    /// The tile: the tab lists' letter plate at the card's header size.
     static let tileSide: CGFloat = 20
 
-    /// The host's first letter in New York on the faint plate the tab lists give a site without
-    /// an icon (`SiteIconView`).
+    /// The host's first letter, as the tab lists give a site without an icon (`SiteIconView`).
     private var tile: some View {
         Text(host.first.map { String($0).uppercased() } ?? "")
             .font(.system(size: (Self.tileSide * 0.74).rounded(), weight: .semibold, design: .serif))

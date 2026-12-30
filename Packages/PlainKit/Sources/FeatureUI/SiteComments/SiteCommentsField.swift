@@ -6,11 +6,9 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// Site Comments' field (docs/research/comment-mentions-design.md §1.6, §5 "The field becomes
-/// UIKit"): a text view whose friends' names are tokens in its text storage, run by the same
-/// `MentionFieldController` as the chat's composer, with the comments' binding: a name never goes
-/// out as plain text. Owned by the sheet's model; the composer shows it (`SiteCommentsFieldView`)
-/// with the strip above it (`SiteCommentsMentionStrip`).
+/// Site Comments' field: a text view whose friends' names are tokens in its text storage, run by the
+/// chat composer's `MentionFieldController`. A name never goes out as plain text. The sheet's model
+/// owns it.
 @MainActor final class SiteCommentsField: NSObject, UITextViewDelegate {
     let textView = ComposerTextView()
     let strip = ComposerMentionList()
@@ -24,31 +22,24 @@ import UIKit
     /// The friends a name may still stand for (eligible: an active DM, not blocked), by the
     /// person id the tokens carry.
     private(set) var friends: [UUID: CommentFriend] = [:]
-    /// Each friend's latest handle, kept after they leave `friends` (the daily limit at Post, a
-    /// block, an unfriend): a name that becomes plain words shows the handle they have now, not
-    /// the one they had when picked.
+    /// Each friend's latest handle, kept after they leave `friends`: a name that becomes plain words shows
+    /// the handle they have now, not the one they had when picked.
     private var latestHandles: [UUID: String] = [:]
-    /// Each named person's tokens as picked, by the words each shows: the name a post sends with
-    /// them (nil when it shows `@handle` or the name fails the sendable rules). A profile change
-    /// while composing never changes what a token sends (design §1.6); the handle is the current
-    /// one. Every pick is kept, so an Undo back to an earlier token of the same person (picked
-    /// before a name change) still sends the name it shows.
+    /// Each named person's tokens as picked, by the words each shows: the name a post sends with them (nil
+    /// when it shows `@handle` or fails the name rules). A profile change while composing never changes
+    /// what a token sends. Every pick is kept, so an Undo back to an earlier token still sends its name.
     private var picked: [UUID: [String: (name: String?, sent: String?)]] = [:]
     /// The sheet's height: the strip takes a share of it (`FixedChoices.messagesMentionListShare`).
     var room: CGFloat = 600 {
         didSet { if room != oldValue { mentions.roomChanged() } }
     }
-    /// The strip's height the sheet was last told (0: closed).
     private var reportedStripHeight: CGFloat = 0
 
     /// The text changed (typed, pasted, a pick, a name turned into `@handle`).
     var onChange: (String) -> Void = { _ in }
     var onFocus: (Bool) -> Void = { _ in }
-    /// Return on a hardware keyboard, with no strip to pick from: Post.
     var onReturn: () -> Void = {}
-    /// The strip opens or closes, or its height changes.
     var onStrip: (_ shown: Bool, _ height: CGFloat) -> Void = { _, _ in }
-    /// The text's height may have changed.
     var onSize: () -> Void = {}
 
     override init() {
@@ -82,7 +73,7 @@ import UIKit
 
         strip.accessibilityIdentifier = "siteComments.mention.list"
         strip.onPick = { [weak self] person in self?.mentions.pick(person, how: "tap") }
-        // The same rows at a new text size or a new share of the sheet: the container follows.
+        // A new text size or share of the sheet: the container follows.
         strip.onHeight = { [weak self] in
             guard let self, self.mentions.isListShown else { return }
             self.reportStrip(shown: true)
@@ -93,7 +84,6 @@ import UIKit
         strip.isHidden = true
     }
 
-    /// Puts the strip in its container, for an open: a closed strip is out of it (`onListShown`).
     private func attachStrip() {
         guard strip.superview !== stripContainer else { return }
         stripContainer.addSubview(strip)
@@ -102,8 +92,7 @@ import UIKit
             strip.leadingAnchor.constraint(equalTo: stripContainer.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: stripContainer.trailingAnchor),
         ])
-        // Its width at once: the strip measures its rows at its own width (a text size change),
-        // and the open measures right after this.
+        // Its width at once: the strip measures its rows at its own width, and the open measures right after.
         stripContainer.layoutIfNeeded()
     }
 
@@ -125,7 +114,7 @@ import UIKit
             "@" + (self?.friends[person.id]?.handle ?? self?.latestHandles[person.id] ?? person.handle)
         }
         controller.onChangedByHand = { [weak self] in self?.changed() }
-        // The model counts and checks the draft by its tokens (the counter, the page capsule).
+        // The model counts and checks the draft by its tokens.
         controller.onPicked = { [weak self] in
             guard let self else { return }
             onChange(text)
@@ -133,11 +122,9 @@ import UIKit
         controller.onFit = { [weak self] in self?.onSize() }
         controller.onListShown = { [weak self] shown in
             guard let self else { return }
-            // A closed strip keeps its rows at no height; VoiceOver must not reach them. The rows
-            // hide at once, as the chat's strip does (its `isHidden` goes with the close), and
-            // the container lists no element. SwiftUI's host still read the rows of a hidden
-            // strip in its container (the 2026-12-11 matrix's accessibility tree), so once the
-            // close has played the strip leaves the container, and an open puts it back first.
+            // A closed strip keeps its rows at no height, and SwiftUI's host still gives VoiceOver the rows of a
+            // hidden strip in its container. So the strip leaves the container once the close has played, and an
+            // open puts it back first.
             self.stripCloses += 1
             if shown { self.attachStrip() }
             self.stripContainer.isOpen = shown
@@ -155,7 +142,6 @@ import UIKit
         return controller
     }
 
-    /// Tells the sheet the strip's height, the container's: only when it changed.
     private func reportStrip(shown: Bool) {
         let height = shown ? stripHeight() : 0
         guard height != reportedStripHeight else { return }
@@ -163,7 +149,6 @@ import UIKit
         onStrip(shown, height)
     }
 
-    /// The strip's height for the rows it shows, at the width it has.
     func stripHeight() -> CGFloat {
         let width = stripContainer.bounds.width > 0 ? stripContainer.bounds.width : textView.bounds.width
         return strip.fittedHeight(width: width)
@@ -171,8 +156,8 @@ import UIKit
 
     // MARK: Who can be named
 
-    /// The friends a name may stand for, and the ones `@` offers now (below the daily limit).
-    /// A name whose person is no longer eligible becomes `@handle` at once (design §1.6).
+    /// The friends a name may stand for, and the ones `@` offers now (below the daily limit). A name whose
+    /// person is no longer eligible becomes `@handle` at once.
     func setFriends(eligible: [CommentFriend], offered: [CommentFriend]) {
         var byID: [UUID: CommentFriend] = [:]
         for friend in eligible { if let id = UUID(uuidString: friend.accountID) { byID[id] = friend } }
@@ -183,7 +168,6 @@ import UIKit
         mentions.reconcile()
     }
 
-    /// A friend as the strip's row shows them: the name, `@username` under it.
     static func person(_ friend: CommentFriend) -> ChatPerson? {
         guard let id = UUID(uuidString: friend.accountID) else { return nil }
         return ChatPerson(id: id, name: ShownName.of(name: friend.name, handle: friend.handle), handle: friend.handle)
@@ -193,7 +177,6 @@ import UIKit
 
     var text: String { textView.text ?? "" }
 
-    /// The text and its names, as the model puts them in (a draft, a post that failed).
     func setText(_ text: String, tokens: [CommentToken] = []) {
         guard text != self.text || !tokens.isEmpty || !mentions.tokens.isEmpty else { return }
         mentions.forgetTokens()
@@ -217,9 +200,7 @@ import UIKit
         onSize()
     }
 
-    /// The names in the field now, each with the friend it stands for: their current handle,
-    /// and the name the token shows and sends as it was picked (design §1.6), never a name the
-    /// friend set since.
+    /// The names in the field now: each friend's current handle, and the name the token was picked with.
     var tokens: [CommentToken] {
         let ns = text as NSString
         return mentions.named.compactMap { named -> CommentToken? in
@@ -243,9 +224,8 @@ import UIKit
         if textView.markedTextRange != nil {
             textView.unmarkText()
         }
-        // Always reconcile before reading so a friend lost during IME composition whose marked
-        // range already cleared without a text-change callback becomes `@handle` (independent
-        // round 44, item 1).
+        // Reconcile first: a friend lost during IME composition, whose marked range cleared without a
+        // text-change callback, must become `@handle`.
         mentions.reconcile()
         return (text, tokens)
     }
@@ -258,8 +238,7 @@ import UIKit
         return mentions.plainCopy(of: NSRange(location: 0, length: length)).text
     }
 
-    /// Names whose people can no longer be told (the daily limit, read again at Post) become
-    /// `@handle` before the words freeze.
+    /// Names whose people can no longer be told (the daily limit, read again at Post) become `@handle`.
     func unname(_ accounts: Set<String>) {
         guard !accounts.isEmpty else { return }
         friends = friends.filter { !accounts.contains($0.value.accountID) }
@@ -310,11 +289,9 @@ import UIKit
     }
 }
 
-/// The field in the composer: as tall as its text, up to `maxHeight`, past it it scrolls.
 struct SiteCommentsFieldView: UIViewRepresentable {
     let field: SiteCommentsField
     let maxHeight: CGFloat
-    /// Read so a new request reaches `updateUIView`.
     let focusRequests: Int
     let isEditable: Bool
     /// True once per request to put the caret in the field.
@@ -347,8 +324,7 @@ struct SiteCommentsFieldView: UIViewRepresentable {
     }
 }
 
-/// The strip above the field: the chat's rows, in the chat's card.
-/// The strip's container: no accessibility element while the strip is closed, whatever reads it.
+/// The strip's container: no accessibility element while the strip is closed.
 final class MentionStripContainer: UIView {
     var isOpen = false
 

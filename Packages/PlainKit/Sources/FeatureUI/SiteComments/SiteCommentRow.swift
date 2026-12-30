@@ -3,9 +3,7 @@ import BrowserCore
 import DesignSystem
 import SwiftUI
 
-/// One comment or reply: who and when, the text, then its action line. Flat on the sheet's paper:
-/// a thread is for reading, so a comment has no card, avatar or badge of its own. The username is
-/// a button: it opens the person (`SiteCommentAuthorTap`).
+/// One comment or reply: who and when, the text, then its action line.
 ///
 /// ```
 /// @ana  4h
@@ -13,10 +11,7 @@ import SwiftUI
 /// 2 Replies                         Reply   ♡ 12   ···
 /// ```
 ///
-/// The action line is one 44 pt row: the sub-thread's button at its leading end (a root with
-/// replies), Reply, the heart and the menu at its trailing end, quiet until they say something
-/// (the heart takes the accent once liked). At the accessibility sizes the sub-thread's button
-/// gets its own line.
+/// At the accessibility sizes the sub-thread's button gets its own line.
 struct SiteCommentRow: View {
     let comment: SiteComment
     let model: SiteCommentsModel
@@ -26,7 +21,6 @@ struct SiteCommentRow: View {
     /// after the rows, and a row of the lazy list did not always see them come.
     let isManaged: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// Bumped by a like: the heart's one pop.
     @State private var likes = 0
     /// The comment the sheet opened at: its ground holds the accent, in and out on its own
     /// motion (`SiteCommentsMotion.tintIn`, `tintOut`), so a row the scroll brings in fades in too.
@@ -52,7 +46,6 @@ struct SiteCommentRow: View {
         .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth), alignment: .leading)
         .frame(maxWidth: .infinity)
         .opacity(comment.isPending ? FixedChoices.commentPendingOpacity : 1)
-        // Opened from a card in Messages: the comment's ground holds the accent, then lets go.
         .background(Style.accent.opacity(tinted ? FixedChoices.commentSharedTintOpacity : 0))
         .contentShape(Rectangle())
         // One piece when the list moves it: the heart and the menu keep their place in the row.
@@ -60,12 +53,10 @@ struct SiteCommentRow: View {
         .contextMenu { if hasMenu { menuItems } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(model.openedAt == comment.id ? "siteComment.openedAt" : "siteComment")
-        // As it shows: on screen already, or brought there by the scroll.
         .task(id: isHighlighted) { arrived() }
     }
 
-    /// The comment the sheet opened at, as it shows (design lead, 2026-12-10): VoiceOver moves to
-    /// it, so it is the first thing read, and its tint comes in fast; when the hold ends it fades.
+    /// The comment the sheet opened at shows: VoiceOver moves to it, and its tint comes in, holds and fades.
     private func arrived() {
         if isHighlighted { isFocusTarget = true }
         guard tinted != isHighlighted else { return }
@@ -74,8 +65,7 @@ struct SiteCommentRow: View {
 
     // MARK: Who, when and the text
 
-    /// Two VoiceOver elements: the username ("@ana, commenter", a button where it opens the
-    /// person), then "4 hours ago, <text>, 12 likes, 2 replies" with the menu's items as its
+    /// Two VoiceOver elements: the username, then the age, text and counts with the menu's items as its
     /// actions.
     private var words: some View {
         VStack(alignment: .leading, spacing: Spacing.xxs) {
@@ -99,7 +89,6 @@ struct SiteCommentRow: View {
                     .tint(Style.accent)
                     .fixedSize(horizontal: false, vertical: true)
                     .environment(\.openURL, OpenURLAction { url in
-                        // A mention opens its person; any other address is a link.
                         if let account = SiteCommentText.mentionAccount(url) {
                             if let mention = drawableMentions.first(where: { $0.accountID == account }) { model.openMention(mention, in: comment) }
                         } else {
@@ -119,10 +108,9 @@ struct SiteCommentRow: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Each mention, its own VoiceOver element after the text (design §5): its name, a button
-    /// where a tap opens the person. The elements share one frame, the text's, so the frame
-    /// gives them no order: each takes a sort priority by its place in the text, inside a
-    /// container of their own.
+    /// Each mention, its own VoiceOver element after the text. The elements share the text's frame, which
+    /// gives them no order: each takes a sort priority by its place in the text, inside a container of
+    /// their own.
     private func mentionElements(mentions list: [SiteCommentMention]) -> some View {
         ZStack {
             ForEach(Array(list.enumerated()), id: \.offset) { index, mention in
@@ -141,8 +129,6 @@ struct SiteCommentRow: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Each link, by where it goes ("Open nytimes.com"; two to one site by more than that), then
-    /// the menu's items.
     @ViewBuilder private func textActions(links: [CommentLinks.Link]) -> some View {
         ForEach(Array(zip(links, SiteCommentText.spokenNames(links)).enumerated()), id: \.offset) { _, item in
             Button(String(localized: "Open \(item.1)")) { model.openLink(item.0.url, in: comment) }
@@ -150,9 +136,8 @@ struct SiteCommentRow: View {
         if hasMenu { menuItems }
     }
 
-    /// The username and the age on one line; stacked from the first accessibility size. The
-    /// line is a 44 pt target where the username opens the person: the row's top margin is part
-    /// of it, so the text keeps its place under the username.
+    /// The username and the age on one line; stacked from the first accessibility size. The row's top
+    /// margin is part of the username's 44 pt target.
     @ViewBuilder private var meta: some View {
         let age = Text(comment.isPending ? SiteCommentsWording.posting : SiteCommentsWording.age(of: comment.created, now: model.currentDate))
             .font(.footnote).foregroundStyle(Style.inkSecondary).monospacedDigit()
@@ -175,7 +160,6 @@ struct SiteCommentRow: View {
         .padding(.top, typeSize.isAccessibilitySize ? Spacing.m : 0)
     }
 
-    /// The owner's pin, before the username.
     private var pin: some View {
         Image(systemName: "pin.fill")
             .font(.footnote)
@@ -185,8 +169,6 @@ struct SiteCommentRow: View {
             .accessibilityLabel(SiteCommentsWording.pinned)
     }
 
-    /// "@ana": a button where a tap opens the person (their card, one's own Passport, or the
-    /// sign-in first), else the words alone.
     @ViewBuilder private var author: some View {
         let tap = model.authorTap(comment)
         let label = Text("@\(comment.handle ?? "")").font(.footnote.weight(.semibold)).foregroundStyle(Style.ink).lineLimit(1)
@@ -242,8 +224,6 @@ struct SiteCommentRow: View {
         model.canReply(comment) || model.showsHeart(comment) || hasMenu
     }
 
-    /// "2 Replies", and "Hide Replies" in the same place once open: the text swaps, nothing else
-    /// moves (no chevron).
     private var repliesButton: some View {
         let isExpanded = thread?.isExpanded ?? false
         let count = thread?.root.replyCount ?? 0
@@ -257,7 +237,6 @@ struct SiteCommentRow: View {
         .accessibilityIdentifier("siteComment.replies")
     }
 
-    /// The heart and its count (hidden at 0). Liked: filled, in the accent, with one small pop.
     private var heart: some View {
         Button { model.toggleLike(comment) } label: {
             HStack(spacing: Spacing.xs) {
@@ -285,8 +264,6 @@ struct SiteCommentRow: View {
         .accessibilityIdentifier("siteComment.like")
     }
 
-    /// The heart's pop: up to this size in `likePopRise`, then back on `Motion.cardReturn`'s
-    /// spring (0.32 s, bounce 0.12): the finger's tap answered, no more.
     static let likePop = 1.22
     static let likePopRise = 0.08
 
@@ -311,7 +288,6 @@ struct SiteCommentRow: View {
         if comment.state == .visible { commonItems }
     }
 
-    /// The site's owner's: Hide or Unhide, Pin or Unpin. Nobody else has them.
     @ViewBuilder private var ownerItems: some View {
         if model.canHide(comment) {
             Button { model.setHidden(true, comment) } label: { Label(SiteCommentsWording.hide, systemImage: "eye.slash") }
@@ -342,7 +318,7 @@ struct SiteCommentRow: View {
                 } label: { Label(AddFriendsWording.addHandle(handle), glyph: .addFriend) }
             }
         }
-        // One's own name in someone's comment (design §1.4): removed for good, no confirmation.
+        // Removed for good, no confirmation.
         if model.canRemoveMyName(comment) {
             Button { model.removeMyName(from: comment) } label: {
                 Label(SiteCommentsWording.removeMyName, systemImage: SiteCommentsWording.removeMyNameGlyph)
@@ -362,11 +338,9 @@ struct SiteCommentRow: View {
     }
 }
 
-/// The username's button: the words as they are, at the foot of a target 44 pt tall and at
-/// least 44 wide that takes the row's top margin above them (a tap there was nobody's), so the
-/// text keeps its place right under the username. A short name's target reaches past it, over the
-/// age, and takes no room of its own: the gap to the age is the same after every name. Dimmed while pressed, as the row's other
-/// controls are.
+/// The username's button: a target 44 pt tall and at least 44 wide that takes the row's top margin, so
+/// the text keeps its place right under the username. A short name's target reaches over the age and
+/// takes no room of its own.
 struct SiteCommentAuthorStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -377,8 +351,8 @@ struct SiteCommentAuthorStyle: ButtonStyle {
     }
 }
 
-/// A view's own frame, at least `minimum` wide from its leading edge (a shape is mirrored with the
-/// layout right to left). Not on the main actor, as `Shape` asks.
+/// A view's own frame, at least `minimum` wide from its leading edge (mirrored right to left).
+/// Nonisolated, as `Shape` asks.
 private nonisolated struct TapWidth: Shape {
     let minimum: CGFloat
 
@@ -387,14 +361,11 @@ private nonisolated struct TapWidth: Shape {
     }
 }
 
-/// A comment's action (Reply, the heart, the menu, the sub-thread's button): footnote, semibold,
-/// quiet unless told otherwise, a 44 pt target, dimmed while pressed as the sheet header's
-/// controls are.
 struct SiteCommentActionStyle: ButtonStyle {
     var color = Style.inkSecondary
     var alignment = Alignment.center
-    /// A control at the row's edge (the menu, the sub-thread's button): its glyph or word lines up
-    /// with the text's margin, and the target reaches past it.
+    /// A control at the row's edge: its glyph or word lines up with the text's margin, and the target
+    /// reaches past it.
     static let edgeWidth: CGFloat = 32
 
     func makeBody(configuration: Configuration) -> some View {

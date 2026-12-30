@@ -7,6 +7,7 @@ import Testing
 extension MessagesEngine {
     /// As after a relaunch: every pin is read from the store again.
     fileprivate func forgetPinsForTest() { scope?.trust = TrustCache() }
+    fileprivate func forgetChainForTest(_ conversation: ID16) { chains[conversation] = nil }
 }
 
 /// Whose key signs a commit row (messages-protocol.md §10 rules 1, 2 and 4): the actor's list is
@@ -198,6 +199,38 @@ extension MessagesEngine {
         try await store.write { db in try db.execute(sql: "ALTER TABLE away RENAME TO contact_list") }
         #expect(await pair.ben.engine.drainQueue())
         #expect(await pair.ben.engine.chain(of: group)?.receiveState.version == 1)
+        await pair.stop()
+    }
+
+    /// The group's chain cannot be built again while its maker's pin cannot be read: another
+    /// member's message waits.
+    @Test func aMessageWaitsForAPinTheStoreCannotRead() async throws {
+        let pair = try await Pair.make()
+        let clock = pair.clock
+        let cat = await TestDevice.make(transport: pair.server, baseURL: Pair.base, secret: "x", sleep: pair.sleep, now: { clock.now })
+        try await cat.signUp(name: "cat", handle: "cat")
+        await cat.engine.setActive(true)
+        let id = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID, await cat.accountID])
+        let group = try #require(ID16(uuidString: id)), catID = try await own(cat).account
+        for d in [pair.ben, cat] {
+            try await eventually("the group") { await d.engine.chain(of: group) != nil }
+            if await d.probe.requests.contains(where: { $0.id == id }) { try await d.engine.accept(requestID: id) }
+        }
+        try await pair.ben.engine.closeForTest()
+        #expect(await pair.ben.engine.drainQueue())
+        _ = await cat.send("hello", in: id)
+        try await eventually("sent") { await cat.item("hello", in: id)?.delivery ?? .sending >= .sent }
+        await pair.ben.engine.forgetPinsForTest()
+        await pair.ben.engine.forgetChainForTest(group)
+        #expect(await pair.ben.engine.pin(of: catID) != nil)
+        let store = try #require(await pair.ben.engine.store)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE contact_list RENAME TO away") }
+        #expect(await pair.ben.engine.drainQueue() == false)
+        try await store.write { db in try db.execute(sql: "ALTER TABLE away RENAME TO contact_list") }
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(await pair.ben.said(in: id) == ["hello"])
+        await cat.engine.setActive(false)
+        await cat.probe.stop()
         await pair.stop()
     }
 }

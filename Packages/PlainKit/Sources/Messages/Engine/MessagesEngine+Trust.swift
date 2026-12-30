@@ -471,7 +471,7 @@ extension MessagesEngine {
             return (row.seq, commit, row.received)
         }
         guard let first = commits.first else { return nil }
-        await loadPins(commits.map(\.commit.commit.actorAccount))
+        try await requirePins(commits.map(\.commit.commit.actorAccount))
         await learnEarlierDevices(commits.map { ($0.commit.commit.actorAccount, $0.commit.commit.actorDevice) })
         var chain: MembershipChain?
         if first.commit.commit.kind == .dm {

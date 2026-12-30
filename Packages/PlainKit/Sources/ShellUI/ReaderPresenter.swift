@@ -6,40 +6,33 @@ import UIKit
 import WebEngine
 import WebKit
 
-/// The reader view: a web view the pool makes for the `plain-reader:` page, shown over the tab's
-/// page in the same container, so Back or Hide Reader returns to the page exactly as it was.
-///
-/// Only reader pages load in it. A tapped link closes the reader and opens in the tab
-/// (`onOpenLink`); anything else is cancelled. Each presenter (one per pane) has its own slot in
-/// the pool, which owns the web view; the slot is released when the reader closes.
+/// The reader view: a pool web view for the `plain-reader:` page, shown over the tab's page in the same container, so Back or Hide Reader
+/// returns to the page exactly as it was. Only reader pages load in it: a tapped link closes the reader and opens in the tab
+/// (`onOpenLink`); anything else is cancelled. Each presenter (one per pane) has its own slot in the pool.
 final class ReaderPresenter: NSObject, WKNavigationDelegate {
     private(set) var webView: WKWebView?
     private var handler: ReaderSchemeHandler?
-    /// This pane's place for the reader web view in the pool.
     private let slot = WebViewPool.AuxiliarySlot()
     private weak var pool: WebViewPool?
-    /// A link in the article was tapped: open it in the tab.
     var onOpenLink: (URL) -> Void = { _ in }
-    /// The reader page is on screen.
     var onShown: () -> Void = {}
     private var insets: (obscured: UIEdgeInsets, minimum: UIEdgeInsets, maximum: UIEdgeInsets)?
 
     var isShowing: Bool { webView != nil }
-    /// The address of the article on screen (Site Comments' page capsule sends it with Reader
-    /// open); nil once the reader closes.
+    /// For Site Comments' page capsule; nil once the reader closes.
     private(set) var articleURL: URL?
 
     isolated deinit {
         pool?.releaseAuxiliaryWebView(in: slot)
     }
 
-    /// Makes the reader web view (once per opening) and puts it, still clear, over the page.
+    /// Once per opening; the web view goes, still clear, over the page.
     func prepare(
         pool: WebViewPool, isPrivate: Bool, profile: ProfileID, in container: UIView, scrollDelegate: any UIScrollViewDelegate
     ) {
         guard webView == nil else { return }
         var schemeHandler: ReaderSchemeHandler?
-        // The article (and its images) loads with the tab's own store: private, or its profile's.
+        // The tab's own store: private, or its profile's.
         let webView = pool.auxiliaryWebView(in: slot, isPrivate: isPrivate, profile: profile) { configuration in
             schemeHandler = ReaderSchemeHandler.install(in: configuration)
         }
@@ -63,7 +56,6 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
         if let insets { setInsets(obscured: insets.obscured, minimumViewport: insets.minimum, maximumViewport: insets.maximum) }
     }
 
-    /// Renders `article` and loads it; the view fades in when the page has loaded.
     func show(_ article: ReaderArticle) async throws {
         guard let webView, let handler else { return }
         articleURL = article.url
@@ -77,7 +69,7 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
         handler = nil
         webView.navigationDelegate = nil
         webView.scrollView.delegate = nil
-        // The pool lets go of it now (and stops its load); it leaves the screen after the fade.
+        // It leaves the screen after the fade.
         pool?.releaseAuxiliaryWebView(in: slot)
         pool = nil
         let remove = { webView.removeFromSuperview() }
@@ -85,7 +77,6 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
         Motion.animate(Motion.urlFocus, changes: { webView.alpha = 0 }, completion: Motion.ensured(Motion.urlFocusSpring, remove))
     }
 
-    /// The top of the obscured insets alone (`followBandWithPages`).
     func setObscuredTop(_ top: CGFloat) {
         insets?.obscured.top = top
         guard let webView, webView.obscuredContentInsets.top != top else { return }

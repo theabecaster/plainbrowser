@@ -3,9 +3,8 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// Where the system's vertical bar stands, by the window's size: the screen it was last seen on. A Duo folded
-/// while frameless comes to a screen whose bar Plain holds off, and the system does not say then that there is
-/// one. Kept on the device, since Plain may have started on the other screen.
+/// Where the system's vertical bar stands, by the window's size: a Duo folded while frameless comes to a screen whose bar Plain holds off, and
+/// the system does not say then that there is one. Kept on the device, since Plain may have started on the other screen.
 @MainActor
 enum FramelessColumns {
     private static let key = "framelessColumns"
@@ -22,39 +21,32 @@ enum FramelessColumns {
     }
 }
 
-/// The pictures that make one movement of the vertical bar's column going and coming (the closed
-/// Duo). The system draws that bar outside Plain's views and only turns it on or off, and the page
-/// takes its new width in one step. So a picture of the column slides out to the window's edge, or in
-/// from it, and the page as it was stays over the page until its lines are where the reader had them.
+/// The pictures that make one movement of the vertical bar's column going and coming (the closed Duo): the system only turns that bar on or off,
+/// and the page takes its new width in one step. So a picture of the column slides, and the page as it was stays over the page until its lines
+/// are where the reader had them.
 ///
-/// They take no touch: a finger anywhere on them takes them away before UIKit picks its view, and
-/// lands on what is under them.
+/// A finger anywhere on them takes them away before UIKit picks its view, and lands on what is under them.
 final class FramelessCovers {
-    /// The window's size they were made for.
     let size: CGSize
-    /// The page as it was, over the page.
+    /// As it was.
     private let page: Cover?
-    /// Over the column, in the window: above the system's bar.
+    /// In the window: above the system's bar.
     private let column: Cover
-    /// The column's picture, and how far it goes to be off the screen.
     private let bar: UIView
     private let away: CGFloat
-    /// What was beside the page before the column came back.
     private let margin: UIView?
     private let entering: Bool
     private var fades = false
     private var isPageReady = false
     private var observer: (any NSObjectProtocol)?
-    /// Nothing of it is on screen any more: the owner lets go of the pictures.
     var onGone: (() -> Void)?
 
     /// Call it before anything changes: it takes what is on screen. Nil where there is nothing to take.
     ///
     /// - Parameters:
-    ///   - columnFrame: the column, in `root`; empty where only the page is covered.
+    ///   - columnFrame: in `root`; empty where only the page is covered.
     ///   - barPicture: for the way back, the column's picture from the way in, or its empty ground.
-    ///   - page: the page's view, where the page stays the same one.
-    ///   - pageColor: the page's own ground, for what its picture does not cover.
+    ///   - page: where the page stays the same one.
     ///   - turnsRound: the way in is still under way, its pictures on screen.
     init?(
         entering: Bool, root: UIView, over below: UIView, columnFrame: CGRect, barPicture: @autoclosure () -> UIView, page pageView: UIView?,
@@ -83,7 +75,7 @@ final class FramelessCovers {
         if entering || columnFrame.isEmpty {
             margin = nil
         } else {
-            // Over the system's bar, which is there at once; the paper's top and bottom sides show past it.
+            // Over the system's bar, which is there at once.
             let ground = UIView(frame: column.bounds.insetBy(dx: 0, dy: CGFloat(FixedChoices.framelessFoldWidths.upperBound)))
             ground.clipsToBounds = true
             column.addSubview(ground)
@@ -111,7 +103,7 @@ final class FramelessCovers {
 
     isolated deinit { takeDown() }
 
-    /// The column at `progress`, 0 the bars, 1 frameless.
+    /// 0 the bars, 1 frameless.
     func apply(_ progress: CGFloat) {
         guard !fades else { return }
         bar.transform = CGAffineTransform(translationX: away * progress, y: 0)
@@ -135,8 +127,7 @@ final class FramelessCovers {
         }, completion: Motion.ensured(within: Motion.crossfadeDuration) { [weak self] in self?.leaves(page) })
     }
 
-    /// The way is over: the system's own bar shows where its picture was. A button may have changed
-    /// since the picture was taken, so it goes in a fade.
+    /// A button may have changed since the picture was taken, so it goes in a fade.
     func columnRests() {
         guard column.superview != nil else { return }
         guard !entering else { return leaves(column) }
@@ -151,7 +142,6 @@ final class FramelessCovers {
         if !isShowing { remove() }
     }
 
-    /// All of it, now.
     func remove() {
         takeDown()
         onGone?()
@@ -164,10 +154,9 @@ final class FramelessCovers {
         column.removeFromSuperview()
     }
 
-    /// Some of it is on screen.
     var isShowing: Bool { page?.superview != nil || column.superview != nil }
 
-    /// The column as it was on the way in, for the way back.
+    /// For the way back.
     var barPicture: UIView { bar }
 
     private final class Cover: UIView {

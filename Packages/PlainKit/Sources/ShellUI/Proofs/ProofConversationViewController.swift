@@ -13,23 +13,19 @@ nonisolated struct ProofMessage: Hashable, Sendable {
     let card: PostCard?
 }
 
-/// Where a post's tab returns to: the typed opener of a tab opened from a card
-/// (docs/research/messages.md §4, "A child tab"). Kept by the proof in a side table keyed by tab
-/// id (`ProofZoomState`) until Messages has its own storage.
+/// Where a post's tab returns to. Kept in a side table keyed by tab id (`ProofZoomState`).
 nonisolated struct ProofOpener: Codable, Hashable, Sendable {
     let conversationID: UUID
     let messageID: UUID
 }
 
-/// The zoom proof's saved state: survives relaunch, so Back on a restored post tab still finds
-/// its card.
+/// Survives relaunch, so Back on a restored post tab still finds its card.
 nonisolated struct ProofZoomState: Codable, Sendable {
     var openers: [UUID: ProofOpener] = [:]
     var deleted: Set<UUID> = []
 }
 
-/// How one card-to-tab or tab-to-card zoom ended, for the unattended verdict on the zoom cases
-/// (`zoom-<case>-<stamp>.json`).
+/// How one card zoom ended, for the unattended verdict (`zoom-<case>-<stamp>.json`).
 nonisolated struct ProofZoomEvent: Codable, Sendable {
     /// `open` (card to tab) or `back` (tab to card).
     var kind: String
@@ -39,28 +35,21 @@ nonisolated struct ProofZoomEvent: Codable, Sendable {
     var fades: Bool
     /// Back only: the opener's message still exists in the conversation.
     var cardKnown: Bool
-    /// Where it ended, the card is on screen (in the conversation's visible part).
     var cardOnScreen: Bool
-    /// Back only: how far the card's picture moved between the zoom's start (where the page was
-    /// sent) and its end, in points. Over a point, the page landed beside its card.
+    /// Back only: how far the card's picture moved during the zoom, in points. Over a point, the page landed beside its card.
     var cardShift: Double? = nil
     var ms: Double
     var caseName: String
     var date: Date
 }
 
-/// The mock conversation of the card-to-tab zoom proof (docs/research/messages-proofs.md):
-/// text bubbles and post cards on paper. Tapping a card opens its post in a new tab that grows
-/// out of the card with the switcher's own zoom (`TabGalleryTransition`, through
-/// `CardZoomSource`); Back zooms the tab back into the card. Debug only.
+/// The mock conversation of the card-to-tab zoom proof. Tapping a card opens its post in a new tab that grows out of the
+/// card with the switcher's own zoom (`TabGalleryTransition`, through `CardZoomSource`). Debug only.
 final class ProofConversationViewController: UIViewController, UICollectionViewDelegate {
     static let conversationID = UUID(uuidString: "6D657373-6167-4573-8000-000000000001")!
 
-    /// A card was tapped.
     var onOpen: ((ProofMessage) -> Void)?
-    /// Close: back to the browser.
     var onClose: (() -> Void)?
-    /// A message was deleted.
     var onDelete: ((UUID) -> Void)?
 
     private(set) var messages: [ProofMessage]
@@ -102,7 +91,6 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
             collectionView.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: id)
         }
 
-        // The header: the person's name, and Close on glass (the conversation's only control).
         titleLabel.text = "Ana"
         titleLabel.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: 17, weight: .semibold))
         titleLabel.adjustsFontForContentSizeCategory = true
@@ -121,8 +109,6 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
         header.addSubview(glass)
         header.addSubview(titleLabel)
         view.addSubview(header)
-        // The header sits on paper of its own, so messages scrolled under it never show through
-        // the name; the system's soft edge blends the list into it.
         Paper.apply(to: headerGround)
         headerGround.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(headerGround, belowSubview: header)
@@ -163,7 +149,6 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // The list scrolls under the header.
         let top = headerGround.frame.maxY + Spacing.xs - view.safeAreaInsets.top
         if collectionView.contentInset.top != top { collectionView.contentInset.top = top }
     }
@@ -181,7 +166,6 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
         messages.first { $0.id == id }
     }
 
-    /// Deletes a message, as a sender's unsend or the user's Delete would.
     func delete(_ id: UUID) {
         guard messages.contains(where: { $0.id == id }) else { return }
         Signposts.signposter.emitEvent(Signposts.proofDeleteMessage)
@@ -190,15 +174,12 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
         onDelete?(id)
     }
 
-    /// Scrolls to the newest message (the conversation opens at its end).
     func scrollToEnd() {
         guard let last = messages.indices.last else { return }
         view.layoutIfNeeded()
         collectionView.scrollToItem(at: IndexPath(item: last, section: 0), at: .bottom, animated: false)
     }
 
-    /// The cards' pictures, drawn off the main thread (stand-ins for the images a real card
-    /// carries), then put in place.
     private func renderImages() {
         let cards = messages.compactMap { message in message.card.map { (message.id, $0) } }
         let palettes = ProofArt.palettes()
@@ -271,8 +252,7 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
         return UICollectionViewCompositionalLayout(section: section)
     }
 
-    /// The card's view for `id` when its cell is on screen. Looked up by the message, never kept:
-    /// a recycled cell is always the right one.
+    /// Looked up by the message, never kept: a recycled cell is always the right one.
     fileprivate func cardView(for id: UUID) -> PostCardView? {
         guard let indexPath = dataSource.indexPath(for: id),
               let cell = collectionView.cellForItem(at: indexPath) as? ProofMessageCell else { return nil }
@@ -285,17 +265,14 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
 extension ProofConversationViewController: CardZoomSource {
     var transitionView: UIView { view }
 
-    /// Back reopens the conversation at the message: where the user left it when the card is
-    /// still mostly on screen there (the page lands exactly where it was tapped), else scrolled
-    /// to it.
+    /// Back reopens the conversation where the user left it when the card is still mostly on screen there, else scrolled to it.
     func prepareForTransition(to id: UUID, revealFully: Bool) {
         loadViewIfNeeded()
         view.layoutIfNeeded()
         guard revealFully, let indexPath = dataSource.indexPath(for: id) else { return }
         let visible = collectionView.bounds.inset(by: collectionView.adjustedContentInset)
         let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame ?? .null
-        // At least half of the card clear of the header: else it comes into view first, so the
-        // page never lands under the header.
+        // Less than half of the card clear of the header: it comes into view first.
         let shown = visible.intersection(frame)
         if shown.isNull || shown.height < frame.height / 2 {
             collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
@@ -320,29 +297,24 @@ extension ProofConversationViewController: CardZoomSource {
         }
     }
 
-    /// The card's picture has no edge of its own.
     func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?) { (0, nil) }
     func setTransitionEdgeHidden(for id: UUID?) {}
 
-    /// The list zooms as one surface with the card, as the switcher's cards do; the header's
-    /// controls fade. Its paper ground stays, so the zoomed list never runs under the status bar.
+    /// The list zooms as one surface with the card. Its paper ground stays, so the list never runs under the status bar.
     var transitionContent: [UIView] { [collectionView, header] }
 
     func setTransitionLock(_ locked: Bool) {
         collectionView.isScrollEnabled = !locked
     }
 
-    /// The conversation has no title rows over its cards, no backdrop and no card shadow.
     func setHeaderFade(_ fade: CGFloat) {}
     func setBackdropFade(_ fade: CGFloat) {}
     func setTransitionShadowFade(_ fade: CGFloat, for id: UUID) {}
     func endTransitionShadowFade(for id: UUID) {}
     func stopTransitionFades() {}
 
-    /// Its header and composer are on screen already, or cost nothing to draw.
     func setControlsHeld(_ held: Bool) {}
 
-    /// Cards never overlap here.
     var transitionStacksCards: Bool { false }
     var transitionHost: UIView { collectionView }
     var transitionCardWidth: CGFloat { ProofMessageCell.cardWidth(in: view.bounds.width) }
@@ -442,8 +414,6 @@ extension ProofConversationViewController {
         UUID(uuidString: String(format: "6D657373-6167-4573-9000-%012d", index))!
     }
 
-    /// Forty messages, a dozen of them cards of every shape: posts, reels, a Short, a TikTok, an
-    /// X post and a card nothing could be read for.
     static func mockMessages() -> [ProofMessage] {
         let cards: [PostCard] = [
             PostCard(url: URL(string: "https://www.instagram.com/p/CUyGAcRJBLx/")!, platform: .instagram,
@@ -486,10 +456,7 @@ extension ProofConversationViewController {
     }
 }
 
-/// Stand-in pictures for the mock cards: a soft gradient in Plain's colors, drawn off the main
-/// thread. Real cards carry the post's image.
 nonisolated enum ProofArt {
-    /// Plain's mark colors, read on the main actor.
     @MainActor
     static func palettes() -> [[CGColor]] {
         [
@@ -515,7 +482,6 @@ nonisolated enum ProofArt {
             guard let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: [0, 0.6, 1])
             else { return }
             cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
-            // A soft light, so pictures differ at a glance.
             let light = UIColor.white.withAlphaComponent(0.18).cgColor
             cg.setFillColor(light)
             let radius = size.width * 0.35

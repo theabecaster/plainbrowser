@@ -8,15 +8,11 @@ import UIKit
 import WebEngine
 import WebKit
 
-/// What the side pane shows next to the page (docs/plan.md, section 6, item 4).
 enum SidePaneSection: String, CaseIterable {
     case reader, find, history, messages
 
-    /// The sections the pane offers: Messages wherever the app has it, from the first frame
-    /// (`MessagesEntry.isOffered`, set before any window, while the service comes a moment
-    /// later), or once its model is here (the fixtures, a host that never offers it up front).
-    /// TestFlight 2612070846: the pane open at a cold launch was built before the service and
-    /// never offered Messages.
+    /// The sections the pane offers. Messages is there from the first frame wherever the app has it (`MessagesEntry.isOffered`): a pane
+    /// open at a cold launch is built before the service exists.
     static var shown: [SidePaneSection] {
         shown(messages: MessagesEntry.isOffered || MessagesEntry.model != nil)
     }
@@ -44,56 +40,42 @@ enum SidePaneSection: String, CaseIterable {
     }
 }
 
-/// The side pane: a column beside the page on a wide screen (the Duo's inner screen) with the
-/// page's article, Find's list of matches, or History, picked from a segmented control at its top.
-/// It acts on the focused page: a link in the article or a History row opens there, a match scrolls
-/// it. Its column comes from `DuoLayout.sidePaneColumn`; the browser places and slides it
-/// (`+SidePane`). Each section is built the first time it shows.
+/// The side pane: a column beside the page on a wide screen. It acts on the focused page. Its column comes from
+/// `DuoLayout.sidePaneColumn`; the browser places and slides it (`+SidePane`). Each section is built the first time it shows.
 final class SidePaneController: UIViewController {
     weak var browser: BrowserViewController?
     private(set) var section: SidePaneSection = .reader
-    /// The sections to offer now (`SidePaneSection.shown`; a test gives its own).
+    /// `SidePaneSection.shown`; a test gives its own.
     private let offered: @MainActor () -> [SidePaneSection]
     private(set) lazy var picker = SidePanePicker(sections: offered())
     private let closeButton = UIButton(type: .system)
-    /// Full Width / Show Page: the visible way to the pane taking the whole width and back, beside
-    /// the divider's drag (docs/ui-reference.md: a gesture is never the only way).
+    /// Full Width / Show Page: a gesture is never the only way (docs/ui-reference.md).
     private let expandButton = UIButton(type: .system)
     private let header = UIView()
     private let content = UIView()
     private let separator = UIView()
-    /// Coal under an iPad's status bar in private (`setStatusGround`).
     private let statusGround = UIView()
     private lazy var statusGroundHeight = statusGround.heightAnchor.constraint(equalToConstant: 0)
     private var sections: [SidePaneSection: UIViewController & SidePaneContent] = [:]
-    /// The header's top: on the top bar's row, or under it or the status items (set by the
-    /// browser, `setHeaderPlacement`).
     private var headerTop: NSLayoutConstraint!
-    /// Where the header sits against the status items now (`SidePaneHeaderPlacement`).
     private(set) var headerArrangement = SidePaneHeaderPlacement.Arrangement.barRow
-    /// The header's trailing inset from the column's edge: `SidePaneMetrics.headerTrailing`, or
-    /// clear of the status items where the header shares their row.
+    /// `SidePaneMetrics.headerTrailing`, or clear of the status items where the header shares their row.
     private var headerTrailingInset = SidePaneMetrics.headerTrailing
-    /// The pane's width in view while the divider moves (`setVisibleWidthWhileMoving`).
     private var movingWidth: CGFloat?
-    /// The content's trailing edge, swapped for a fixed width while the divider moves
-    /// (`freezeContent`), so Reader, Find and History lay out once per settle, not per frame.
+    /// Swapped for a fixed width while the divider moves (`freezeContent`), so the sections lay out once per settle, not per frame.
     private var contentTrailing: NSLayoutConstraint!
     private var contentWidth: NSLayoutConstraint!
-    /// The header's trailing edge, swapped for its width while the divider moves: the pane is then
-    /// a card the width of the pages, slid by a transform, and nothing in it lays out per frame.
+    /// Swapped for its width while the divider moves.
     private var headerTrailing: NSLayoutConstraint!
     private var headerWidth: NSLayoutConstraint!
-    /// The content's top: under the header at rest; held where it is while the divider moves (the
-    /// header may step under the top bar mid-drag), so the content's height never changes then.
+    /// Under the header at rest; held where it is while the divider moves, so the content's height never changes then.
     private var contentUnderHeader: NSLayoutConstraint!
     private var contentTop: NSLayoutConstraint!
     private var expandShown: NSLayoutConstraint!
-    /// The expand button reads Show Page (a plain button: a selected system button draws a plate).
+    /// The expand button reads Show Page (a selected system button draws a plate).
     private var showsTakeOver = false
     private var expandHidden: NSLayoutConstraint!
-    /// The header's and the content's leading edges: in from the column's edge by the fold's
-    /// width where the pane's paper runs across the fold to the page (`setLeadingInset`).
+    /// In from the column's edge by the fold's width where the pane's paper runs across the fold to the page (`setLeadingInset`).
     private var headerLeading: NSLayoutConstraint!
     private var contentLeading: NSLayoutConstraint!
     private var leadingInset: CGFloat = 0
@@ -111,8 +93,6 @@ final class SidePaneController: UIViewController {
         Paper.apply(to: view)
         view.accessibilityIdentifier = "sidePane"
         view.clipsToBounds = true
-        // The selected segment carries its word beside its glyph, the others the glyph alone
-        // (clarity audit 26); the picker moves on one spring (`SidePanePicker`).
         picker.onSelect = { [weak self] index in
             guard let self, picker.sections.indices.contains(index) else { return }
             browser?.showSidePaneSection(picker.sections[index], cause: .user)
@@ -120,12 +100,10 @@ final class SidePaneController: UIViewController {
         picker.setUnread(MessagesUnreadWatch.unread)
         closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(weight: .semibold)), for: .normal)
         closeButton.tintColor = .secondaryLabel
-        // At the largest text sizes the symbols stop growing (their 44 pt targets stay), so they
-        // never crowd the picker (design review, 2026-12-07).
+        // At the largest text sizes the symbols stop growing, so they never crowd the picker.
         closeButton.maximumContentSizeCategory = .extraExtraExtraLarge
         expandButton.maximumContentSizeCategory = .extraExtraExtraLarge
         closeButton.accessibilityLabel = String(localized: "Hide Side Pane")
-        // Large on a long press at those sizes (the expand button's face: `setExpandLook`).
         LargeContent.show(closeButton, title: String(localized: "Hide Side Pane"), image: UIImage(systemName: "xmark"))
         LargeContent.show(expandButton, title: nil, image: nil)
         closeButton.accessibilityIdentifier = "sidePane.close"
@@ -145,8 +123,7 @@ final class SidePaneController: UIViewController {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
-        // The header over the content, on the pane's paper: while the divider moves the content
-        // holds its top and the header may step down under the top bar, over it.
+        // Over the content: while the divider moves the header may step down over it.
         Paper.apply(to: header)
         view.bringSubviewToFront(header)
         for subview in [picker, expandButton, closeButton] as [UIView] {
@@ -169,16 +146,13 @@ final class SidePaneController: UIViewController {
 
             headerTop,
             headerLeading,
-            // Never narrower than the pane at its minimum: a divider dragged past it clips the header
-            // instead of breaking its constraints.
+            // A divider dragged past the pane's minimum clips the header instead of breaking its constraints.
             header.widthAnchor.constraint(greaterThanOrEqualToConstant: SidePaneMetrics.minimumHeaderWidth),
             header.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
             picker.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             picker.topAnchor.constraint(equalTo: header.topAnchor),
             picker.bottomAnchor.constraint(equalTo: header.bottomAnchor),
-            // The two 44 pt targets overlap by `buttonOverlap`, so their symbols sit as one group
-            // at the trailing edge and the picker gets the room (at Narrow the picker was packed
-            // tight beside a wide gap).
+            // The two 44 pt targets overlap by `buttonOverlap`, so the picker gets the room.
             expandButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: SidePaneMetrics.buttonOverlap),
             expandButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             expandButton.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
@@ -206,8 +180,7 @@ final class SidePaneController: UIViewController {
         expandHidden.isActive = true
     }
 
-    /// The divider is moving: the content keeps its width (clipped by the column, or with paper
-    /// beside it) until `unfreezeContent`, so no section lays out per frame. The header follows.
+    /// The divider is moving: the content keeps its width until `unfreezeContent`, so no section lays out per frame.
     func freezeContent() {
         loadViewIfNeeded()
         guard !contentWidth.isActive else { return }
@@ -222,17 +195,14 @@ final class SidePaneController: UIViewController {
         headerWidth.isActive = true
     }
 
-    /// While frozen, the content takes `width` now (a settle that widens the pane: one layout pass,
-    /// at the start, and the column uncovers it as it moves).
+    /// A settle that widens the pane: one layout pass, at the start, and the column uncovers it as it moves.
     func setFrozenContentWidth(_ width: CGFloat) {
         guard isViewLoaded, contentWidth.isActive, contentWidth.constant != width else { return }
         contentWidth.constant = width
     }
 
-    /// While the divider moves, `width` of the pane is in view: the header takes it, so expand and
-    /// close stay at the pane's trailing edge and the picker grows and shrinks with the column
-    /// (it kept its old size while the pane widened, and the buttons slid off the edge while it
-    /// narrowed). Only the header's three controls lay out per frame; the content stays frozen.
+    /// While the divider moves the header takes the `width` in view, so its buttons stay at the pane's trailing edge. Only its three
+    /// controls lay out per frame.
     func setVisibleWidthWhileMoving(_ width: CGFloat) {
         guard isViewLoaded, headerWidth.isActive else { return }
         movingWidth = width
@@ -240,8 +210,7 @@ final class SidePaneController: UIViewController {
         if headerWidth.constant != header { headerWidth.constant = header }
     }
 
-    /// The pane's paper starts `inset` before its controls: partly folded, it runs from the
-    /// page's edge across the fold, and the header and the content keep to their side of it.
+    /// Partly folded, the pane's paper runs from the page's edge across the fold, and the header and the content keep to their side.
     func setLeadingInset(_ inset: CGFloat) {
         loadViewIfNeeded()
         guard leadingInset != inset else { return }
@@ -250,7 +219,6 @@ final class SidePaneController: UIViewController {
         leadingInset = inset
     }
 
-    /// The content takes the column again: under the header, to its trailing edge.
     func unfreezeContent() {
         guard isViewLoaded, contentWidth.isActive else { return }
         contentWidth.isActive = false
@@ -262,11 +230,10 @@ final class SidePaneController: UIViewController {
         movingWidth = nil
     }
 
-    /// The content's width now (frozen or not).
+    /// Frozen or not.
     var contentWidthNow: CGFloat { content.bounds.width }
 
-    /// The expand button shows where the divider can move (not partly folded); it reads Full
-    /// Width beside the page and Show Page while the pane has the whole width.
+    /// `available`: the divider can move (not partly folded).
     func setTakeOver(available: Bool, active: Bool) {
         loadViewIfNeeded()
         if expandButton.isHidden == available {
@@ -279,7 +246,6 @@ final class SidePaneController: UIViewController {
 
     private func setExpandLook(takesOver: Bool) {
         showsTakeOver = takesOver
-        // Show Page names where it goes (the split back), Full Width how it grows.
         let symbol = takesOver ? "rectangle.split.2x1" : "arrow.up.left.and.arrow.down.right"
         let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(weight: .semibold))
         expandButton.setImage(image, for: .normal)
@@ -287,11 +253,8 @@ final class SidePaneController: UIViewController {
         LargeContent.set(expandButton, title: expandButton.accessibilityLabel, image: UIImage(systemName: symbol))
     }
 
-    /// The header's width from the column's leading edge with the picker's glyphs at full size
-    /// and both buttons: what it needs beside the status items to share their row
-    /// (`SidePaneHeaderPlacement.make`). Both buttons count even while expand is hidden (partly
-    /// folded), so the arrangement never hangs on the order the two are set. Partly folded, the
-    /// paper's run across the fold (`leadingInset`) lies before the column, not in it.
+    /// What the header needs beside the status items to share their row (`SidePaneHeaderPlacement.make`). Both buttons count even while
+    /// expand is hidden, so the arrangement never hangs on the order the two are set.
     var headerRoom: CGFloat {
         loadViewIfNeeded()
         let buttons = 2 * Metrics.tapTarget - SidePaneMetrics.buttonOverlap
@@ -299,9 +262,7 @@ final class SidePaneController: UIViewController {
             + max(SidePaneMetrics.minimumHeaderWidth, picker.glyphsWidth - SidePaneMetrics.pickerIntoButton + buttons)
     }
 
-    /// Places the header: its top, and on the status items' row its end clear of them.
-    /// `animated` (the divider moving): a change of row glides on `Motion.quick` instead of
-    /// stepping in one frame; otherwise it follows the layout it is part of.
+    /// `animated` (the divider moving): a change of row glides instead of stepping in one frame.
     func setHeaderPlacement(_ placement: SidePaneHeaderPlacement, animated: Bool = false) {
         loadViewIfNeeded()
         let changed = placement.arrangement != headerArrangement
@@ -313,23 +274,19 @@ final class SidePaneController: UIViewController {
         if headerTrailingInset != trailingInset {
             headerTrailingInset = trailingInset
             headerTrailing.constant = -trailingInset
-            // While the divider moves the header's width is its own: it takes the new inset now,
-            // so the change lays out (and glides) to the header's real end.
+            // The header's width is its own while the divider moves, so the new inset must be laid out now.
             if let movingWidth { setVisibleWidthWhileMoving(movingWidth) }
         }
         guard changed, animated, view.window != nil, !Motion.prefersCrossfade else { return }
         UIView.animate(Motion.quick) { self.view.layoutIfNeeded() }
     }
 
-    /// The hairline at the leading edge shows only where the pane meets the page; across the
-    /// fold's gap (book pose) the paper runs on without a seam.
     func setSeparatorHidden(_ hidden: Bool) {
         loadViewIfNeeded()
         if separator.isHidden != hidden { separator.isHidden = hidden }
     }
 
-    /// The top band's Coal runs on over the pane, as high as the status bar
-    /// (`BrowserViewController.updateSidePaneStatusGround`).
+    /// The top band's Coal runs on over the pane, as high as the status bar.
     func setStatusGround(height: CGFloat, shown: Bool) {
         loadViewIfNeeded()
         if statusGroundHeight.constant != height { statusGroundHeight.constant = height }
@@ -337,16 +294,13 @@ final class SidePaneController: UIViewController {
         if statusGround.alpha != alpha { statusGround.alpha = alpha }
     }
 
-    /// Messages' unread count on its segment (a red dot while it is not the section on screen).
     func setMessagesUnread(_ unread: MessagesUnread) {
         guard isViewLoaded else { return }
         picker.setUnread(unread)
     }
 
-    /// Messages' service arrived (after the first frame): a picker built before it gains the
-    /// Messages segment, on the picker's spring while it is on screen, and a Messages section
-    /// built before it gets its content. Cheap when nothing changed: every window is told on
-    /// each connection.
+    /// Messages' service arrived (after the first frame): the picker gains its segment, and a Messages section built before it gets its
+    /// content. Cheap when nothing changed.
     func messagesDidArrive() {
         guard isViewLoaded else { return }
         let shown = offered()
@@ -357,19 +311,16 @@ final class SidePaneController: UIViewController {
         (sections[.messages] as? SidePaneMessages)?.attachIfNeeded()
     }
 
-    /// The section the window asked for (`sidePaneUI.section`). What shows is `section`: the same,
-    /// except Reader where it cannot work for the page, which shows its stand-in instead
-    /// (`BrowserViewController.sidePaneReaderStandIn`) and dims its segment. The ask is kept, so
-    /// the page's article arriving brings Reader back, and nothing remembers the stand-in.
+    /// The section the window asked for. What shows is `section`: the same, except Reader where it cannot work for the page, which shows
+    /// a stand-in and dims its segment. The ask is kept, so the page's article arriving brings Reader back.
     private(set) var asked: SidePaneSection = .reader
 
-    /// Shows `section` (or Reader's stand-in, see `asked`), building it the first time.
+    /// Builds the section the first time.
     func show(_ section: SidePaneSection) {
         asked = section
         showWhatWorks()
     }
 
-    /// Reader's segment and what shows follow whether Reader can work for the page now.
     private func showWhatWorks() {
         loadViewIfNeeded()
         let unusable = browser?.sidePaneReaderUnusable ?? false
@@ -380,8 +331,6 @@ final class SidePaneController: UIViewController {
     }
 
     private func display(_ section: SidePaneSection) {
-        // On screen, the picker moves on its spring and the content crossfades with it; opening
-        // on a section, both are simply there.
         let animated = view.window != nil && !view.isHidden && section != self.section
         picker.select(picker.sections.firstIndex(of: section) ?? 0, animated: animated)
         let previous = sections[self.section]
@@ -400,8 +349,6 @@ final class SidePaneController: UIViewController {
             controller.view.isHidden = false
         }
         if animated, previous !== controller {
-            // A quiet crossfade of the content, started with the picker's spring (Reduce Motion:
-            // the same crossfade, the picker's own too).
             Motion.crossfade(content, changes: swap)
         } else {
             swap()
@@ -409,10 +356,8 @@ final class SidePaneController: UIViewController {
         controller.sectionDidShow()
     }
 
-    /// The focused page changed (another tab, a new address, a load finished): the shown section
-    /// follows it.
     func pageDidChange() {
-        // Also off screen: what a section holds never outlives its page's mode.
+        // What a section holds never outlives its page's mode, on screen or not.
         (sections[.reader] as? SidePaneReader)?.dropArticleOfOtherMode()
         (sections[.find] as? SidePaneFind)?.dropPrivateQuery()
         guard isViewLoaded, view.window != nil else { return }
@@ -422,17 +367,14 @@ final class SidePaneController: UIViewController {
         if section == before { sections[section]?.pageDidChange() }
     }
 
-    /// The pane is leaving the screen: Find's marks come off the page, the keyboard goes.
-    /// Folded under the switcher, the article and the matches wait: the window may unfold again
-    /// before the switcher leaves, which decides (`removeGallery`). Messages follows the layout.
+    /// The pane is leaving the screen. Folded under the switcher, the article and the matches wait: the window may unfold again before
+    /// the switcher leaves, which decides (`removeGallery`).
     func paneWillHide(underSwitcher: Bool = false) {
         for (section, controller) in sections where !underSwitcher || section == .messages { controller.paneWillHide() }
     }
 
     #if DEBUG
-    /// `-PlainPaneWalk <seconds>`, Debug builds: the picker walks Reader, History, Messages, Find
-    /// as taps would (1.2 s apart), then two taps 0.1 s apart (History, then Reader mid-flight),
-    /// for a screen recording of its motion.
+    /// `-PlainPaneWalk <seconds>`, Debug builds: the picker walks its sections as taps would, for a screen recording.
     func debugWalkPicker() async {
         for section in [SidePaneSection.reader, .history, .messages, .find] {
             picker.debugTap(section)
@@ -443,24 +385,20 @@ final class SidePaneController: UIViewController {
         picker.debugTap(.reader)
     }
 
-    /// Types `query` into Find (captures).
     func debugFind(_ query: String) {
         (sections[.find] as? SidePaneFind)?.debugSearch(query)
     }
     #endif
 
-    /// Find is on screen with matches: ⌘G and ⌘⇧G step through them.
     var findHasMatches: Bool {
         section == .find && (sections[.find] as? SidePaneFind)?.hasMatches == true
     }
 
-    /// The next or previous of Find's matches (⌘G, ⌘⇧G).
     func findStep(by delta: Int) {
         guard section == .find else { return }
         _ = (sections[.find] as? SidePaneFind)?.step(by: delta)
     }
 
-    /// The first responder in the pane (Find's field), for moving focus in.
     func focusSection() {
         sections[section]?.focus()
     }
@@ -474,9 +412,8 @@ final class SidePaneController: UIViewController {
         }
     }
 
-    /// Builds the hidden Messages section without changing `section` or showing the side pane, so
-    /// a deferred conversation open whose pane step is dropped can open its conversation in the
-    /// wide layout's controller directly.
+    /// Builds the hidden Messages section without showing the side pane, so a deferred conversation open whose pane step is dropped can
+    /// open its conversation there directly.
     func prepareMessages() -> MessagesViewController? {
         loadViewIfNeeded()
         let controller = sections[.messages] ?? makeSection(.messages)
@@ -493,13 +430,11 @@ final class SidePaneController: UIViewController {
         return messages
     }
 
-    /// Messages in the pane, once its section has been shown.
     var messages: MessagesViewController? {
         (sections[.messages] as? SidePaneMessages)?.messages
     }
 }
 
-/// The side pane's measures as points (`FixedChoices`, "B4: the side pane's measures").
 enum SidePaneMetrics {
     static let margin = CGFloat(FixedChoices.sidePaneMargin)
     static let headerTrailing = CGFloat(FixedChoices.sidePaneHeaderTrailing)
@@ -512,10 +447,8 @@ enum SidePaneMetrics {
     static let fieldSymbolGap = CGFloat(FixedChoices.sidePaneFieldSymbolGap)
 }
 
-/// One section of the side pane.
 @MainActor
 protocol SidePaneContent: AnyObject {
-    /// The section came on screen (picked, or the pane opened on it).
     func sectionDidShow()
     func pageDidChange()
     func paneWillHide()
@@ -529,8 +462,7 @@ extension SidePaneContent {
 
 // MARK: - Reader
 
-/// The focused page's article beside it, in its own reader web view from the pool (the same
-/// renderer as Show Reader). A tapped link opens in the page. Pages with no article say so.
+/// The focused page's article beside it, in its own reader web view from the pool. A tapped link opens in the page.
 final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDelegate {
     private weak var browser: BrowserViewController?
     let presenter = ReaderPresenter()
@@ -538,7 +470,6 @@ final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDeleg
     private var task: Task<Void, Never>?
     /// The page the article on screen came from.
     private var shownPage: (webView: WKWebView, url: URL?)?
-    /// The mode of the article on screen, or on its way.
     var articleIsPrivate = false
 
     init(browser: BrowserViewController?) {
@@ -566,15 +497,13 @@ final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDeleg
             message.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Spacing.l),
         ])
         presenter.onOpenLink = { [weak self] url in self?.browser?.openFromSidePane(url, cause: .user) }
-        // The message stays until the article is on screen, so the pane is never blank paper.
         presenter.onShown = { [weak self] in self?.message.isHidden = true }
     }
 
     func sectionDidShow() { refresh() }
     func pageDidChange() { refresh() }
 
-    /// Shows the focused page's article once the page has said it has one; a page still loading
-    /// keeps what shows until it has.
+    /// A page still loading keeps what shows until it has said whether it has an article.
     private func refresh() {
         guard let browser else { return }
         guard let tab = browser.currentTab, tab.url != nil,
@@ -612,13 +541,12 @@ final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDeleg
         }
     }
 
-    /// "Looking for an article…" while the page's check or the article is on its way.
     private func showWaiting() {
         message.text = String(localized: "Looking for an article…")
         message.isHidden = false
     }
 
-    /// An article never outlives its page's mode, also while another section shows.
+    /// Also while another section shows.
     func dropArticleOfOtherMode() {
         if let tab = browser?.currentTab, tab.isPrivate != articleIsPrivate { clearArticle() }
     }
@@ -635,30 +563,26 @@ final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDeleg
         message.isHidden = false
     }
 
-    /// Off screen, the reader web view (and the page it read) goes; showing again reads anew.
     func paneWillHide() { clearArticle() }
 }
 
 // MARK: - Find
 
-/// Find on Page as a list: every match with the words around it; a tap scrolls the page to it
-/// and marks it. The field searches as you type (`FixedChoices.findDebounce`), and again when the
-/// page changes. Marks come off when the pane closes or the section changes.
+/// Find on Page as a list; a tap scrolls the page to the match and marks it. It searches as you type (`FixedChoices.findDebounce`),
+/// and again when the page changes.
 final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSource, UITableViewDelegate,
     UITextFieldDelegate {
     private weak var browser: BrowserViewController?
-    /// The field as History's is in the pane: a card-colored capsule, 36 pt high, a magnifying
-    /// glass and the text (the system's search field differed from it in height, shape and fill).
+    /// As History's field in the pane; the system's search field differs from it in height, shape and fill.
     private let fieldCapsule = UIView()
     private let field = UITextField()
     private let count = UILabel()
     private let table = UITableView(frame: .zero, style: .plain)
     private var result = PageFindResult.none
     private var task: Task<Void, Never>?
-    /// The page the matches belong to.
     private weak var searchedPage: WKWebView?
     private var current: Int?
-    /// The query the shown results are for: a Return before a newer search lands stays silent.
+    /// The query the shown results are for.
     private var shownQuery: String?
     /// The query was typed, or last searched, on a private page.
     private var queryIsPrivate = false
@@ -741,7 +665,7 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
         if searchedPage !== pageWebView { search() }
     }
 
-    /// A private page's query and matches go with private: a regular page starts with none.
+    /// A regular page starts with none.
     func dropPrivateQuery() {
         guard queryIsPrivate, let tab = browser?.currentTab, !tab.isPrivate else { return }
         task?.cancel()
@@ -752,7 +676,6 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
     }
 
     func pageDidChange() {
-        // A new page (another tab, or this one navigated) gets the same query.
         guard let page = pageWebView, page !== searchedPage || browser?.currentTab?.isLoading == false else { return }
         search()
     }
@@ -761,7 +684,6 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
         field.becomeFirstResponder()
     }
 
-    /// A tap anywhere on the capsule (its symbol, its padding) starts typing.
     @objc private func capsuleTapped() {
         field.becomeFirstResponder()
     }
@@ -774,11 +696,9 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
         search()
     }
 
-    /// How many matches are listed, and the page they are of.
     var matchesForTests: (count: Int, page: WKWebView?) { (result.matches.count, searchedPage) }
     #endif
 
-    /// The marks come off the page; the list is searched again when Find shows next.
     func paneWillHide() {
         task?.cancel()
         if let searchedPage { PageFind.clear(in: searchedPage) }
@@ -786,7 +706,6 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
         field.resignFirstResponder()
     }
 
-    /// The focused page's web view, or the reader over it while that shows.
     private var pageWebView: WKWebView? {
         guard let browser, let tab = browser.currentTab else { return nil }
         return browser.engineUI.reader.webView ?? browser.session.pool.webView(for: tab)
@@ -848,8 +767,7 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
         }
     }
 
-    /// Return goes to the next match. Past the last it wraps to the first with a tick; with no
-    /// matches for what is typed it bumps (docs/ui-reference.md, "Haptics"). A search still on its
+    /// Return goes to the next match, wrapping past the last; no matches bump (docs/ui-reference.md, "Haptics"). A search still on its
     /// way stays silent.
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         let query = field.text ?? ""
@@ -864,10 +782,9 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
         return false
     }
 
-    /// There are matches to step through (⌘G and ⌘⇧G, as Return).
     var hasMatches: Bool { !result.matches.isEmpty }
 
-    /// The next (1) or previous (-1) match, wrapping around. False with no matches.
+    /// 1 or -1, wrapping around. False with no matches.
     func step(by delta: Int) -> Bool {
         let count = result.matches.count
         guard count > 0 else { return false }
@@ -878,7 +795,6 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
 
     private func reveal(_ index: Int) {
         guard let page = searchedPage else { return }
-        // A match is on the page: with the whole width, the page comes back beside the pane.
         browser?.givePageItsRoom(for: .pane, cause: .user)
         current = index
         table.selectRow(at: IndexPath(row: index, section: 0), animated: true, scrollPosition: .middle)
@@ -928,8 +844,7 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
 
 // MARK: - History
 
-/// History beside the page (the History sheet's screen without its Done button): a row opens in
-/// the page, and the pane stays.
+/// History beside the page: a row opens in the page, and the pane stays.
 final class SidePaneHistory: UIViewController, SidePaneContent {
     private weak var browser: BrowserViewController?
     private var host: UIViewController?
@@ -951,7 +866,6 @@ final class SidePaneHistory: UIViewController, SidePaneContent {
 
     func sectionDidShow() { buildIfNeeded() }
 
-    /// The window moved to another profile's tab: its history shows instead.
     func pageDidChange() { buildIfNeeded() }
 
     private func buildIfNeeded() {

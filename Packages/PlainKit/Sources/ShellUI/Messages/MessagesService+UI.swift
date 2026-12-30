@@ -8,47 +8,31 @@ import Observation
 import PerfSignposts
 import UniformTypeIdentifiers
 
-/// `MessagesService` as the Messages interface reads it (`FeatureUI.MessagesUIModel`): the one
-/// place the interface's types meet the engine's. Ids are lowercase UUID strings on the engine's
-/// side and `UUID`s on the interface's. What the engine does not have yet is kept here, on the
-/// device, or left out through `capabilities`:
-///
-/// - pins and "marked unread" belong to the account (the engine keeps them in its settings
-///   record, so every device shows the same);
-/// - a group's members are read from the engine when its conversation or info shows, and kept
-///   here for the screens' synchronous reads.
+/// `MessagesService` as the Messages interface reads it (`FeatureUI.MessagesUIModel`): the one place the interface's types meet the
+/// engine's. Ids are lowercase UUID strings on the engine's side and `UUID`s on the interface's. A group's members are kept here for the
+/// screens' synchronous reads.
 @Observable
 final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored let service: MessagesService
-    /// The conversations whose history is on screen (or was read): the engine keeps a thread
-    /// alive only while something holds it.
+    /// The engine keeps a thread alive only while something holds it.
     @ObservationIgnored private var threads: [UUID: MessagesThread] = [:]
-    /// Each thread's last window and its bubbles' messages: a screen asks again on every change of
-    /// the model (someone typing, another chat's message), and the window is the same array then,
-    /// so its messages are not made again (chat-send-scroll lane: 4 ms at 3,000, Debug).
-    /// Also each item's message in the items' order (nil: not a bubble), so a window that slid or
-    /// changed converts only the items that are new or changed: they are matched by place, from
-    /// where the last window's first item went, with no hashing (chat-send-scroll lane: a message
-    /// that comes in costs the main thread what it changed, not the 3,000 messages read).
+    /// Each thread's last window and its bubbles' messages: a screen asks again on every change of the model, and the messages of an
+    /// unchanged window are not made again. Also each item's message in the items' order (nil: not a bubble), so a window that slid or
+    /// changed converts only the items that are new or changed, matched by place with no hashing.
     @ObservationIgnored private var converted: [UUID: Kept] = [:]
-    /// A window's conversion kept for the next read, with the newest join or leave line in it
-    /// (`members(of:)`) and the latest end of any running countdown in it, found with the
-    /// conversion: off the main actor for a read.
+    /// A window's conversion kept for the next read, with its newest join or leave line and the latest end of any running countdown in it.
     private typealias Kept = (
         items: [MessageItem], messages: [ChatMessage], each: [ChatMessage?], anyHidden: Bool?, memberChange: String?, runningCountdown: RunningInWindow?,
-        /// The off-main conversion this window was (nil: made here): `Converted.changed(since:)`.
+        /// Nil: made here, not off the main actor.
         window: Converted.Window?
     )
-    /// Whether the history last returned holds a hidden message or quote, when known from the read
-    /// (`holdsHidden(in:)`).
+    /// Whether the history last returned holds a hidden message or quote, when known from the read.
     @ObservationIgnored private var hiddenHint: [UUID: Bool] = [:]
-    /// Each conversation's history as `messages(in:)` returned it: a revision per new window, the
-    /// ids that may have changed at each (nil: not known), and whether the last return was the
-    /// window as converted (no marks ahead, no Plain Team changes): `messageChanges(in:since:)`.
+    /// Each conversation's history as `messages(in:)` returned it: a revision per new window, the ids that may have changed at each (nil:
+    /// not known), and whether the last return was the window as converted: `messageChanges(in:since:)`.
     @ObservationIgnored private var messageLog: [UUID: MessageLog] = [:]
     private struct MessageLog {
         var revision = 0
-        /// The revision before this one, and what may have changed from it to this one.
         var previous: Int?
         var changed: [UUID]?
         var plain = false
@@ -57,72 +41,55 @@ final class MessagesServiceModel: MessagesUIModel {
     @ObservationIgnored private var nextRevision = 0
     @ObservationIgnored private let builder = CardBuilder()
     @ObservationIgnored let defaults: UserDefaults
-    /// Members by group, as last read from the engine.
     private var memberLists: [UUID: [ChatMember]] = [:]
     @ObservationIgnored private var memberLoads: Set<UUID> = []
     @ObservationIgnored private var drafts: [UUID: String] = [:]
-    /// Wall-clock end of any non-void countdown currently running in each chat (any sender,
-    /// including this device's own provisional send; owner, 2026-12-14).
+    /// Wall-clock end of any non-void countdown currently running in each chat (any sender, this device's own provisional send included).
     private var runningCountdowns: [UUID: RunningInWindow] = [:]
-    /// Chats whose `runningCountdowns` is the store's answer for the chat as it is now (none
-    /// running included): only until it lands does the loaded window's end stand in.
+    /// Chats whose `runningCountdowns` is the store's answer (none running included): only until it lands does the loaded window's end
+    /// stand in.
     private var countdownStateSettled: Set<UUID> = []
-    /// Moves when a running countdown's expiry timer fires, waking composer observers.
+    /// Moves when a running countdown ends, waking composer observers.
     private var countdownClockTick = 0
-    /// Per-chat `messageChangeCount` as of the last countdown-state refresh.
     @ObservationIgnored private var countdownRefreshChanges: [UUID: Int] = [:]
-    /// Monotonic per-chat generation so an older store read never overwrites a newer optimistic send.
+    /// So an older store read never overwrites a newer optimistic send.
     @ObservationIgnored private var countdownStateGeneration: [UUID: Int] = [:]
-    /// One-shot per-chat timers that re-evaluate `countdownStart(in:)` once a running countdown ends.
+    /// One-shot timers that re-evaluate `countdownStart(in:)` once a running countdown ends.
     @ObservationIgnored private var countdownEndTimers: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var countdownEndTimerDates: [UUID: Date] = [:]
-    /// Last expired `runningCountdowns` end we already kicked a store refresh for.
+    /// The last expired end a store refresh was started for.
     @ObservationIgnored private var countdownExpiredRefreshed: [UUID: Date] = [:]
-    /// The wall clock the countdown start state reads, and the wait of its end timer. Tests move
-    /// both themselves: a countdown that ends "in a quarter second" ended before a loaded Mac
-    /// looked (FLAKY in the merge gate of 2026-12-15).
+    /// The wall clock the countdown start state reads, and the wait of its end timer. Tests move both.
     @ObservationIgnored var countdownNow: @MainActor () -> Date = { Date() }
     @ObservationIgnored var countdownWait: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     @ObservationIgnored private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
     private(set) var failure: ChatFailure?
-    /// Plain Team's help chats by conversation and the account they belong to (design §2), made
-    /// the first time one opens.
+    /// Plain Team's help chats by conversation and the account they belong to, made the first time one opens.
     @ObservationIgnored var teamChats: [UUID: (account: String, chat: TeamChat)] = [:]
-    /// Plain Team's help chats held here whose log holds anything (a question asked after a
-    /// delete): the list reads this, observed, so the row comes with the first question in a list
-    /// already open (owner, TestFlight 2026-12-17), not at the next redraw.
+    /// Plain Team's help chats held here whose log holds anything: the list reads this, observed, so the row comes with the first question
+    /// in a list already open.
     var teamAsked: Set<UUID> = []
-    /// The newest words of each help chat's log: its questions and answers are not messages, so the
-    /// engine's row does not know them. Kept in step while the chat is held; before it is opened in
-    /// this run, read from the log once, when the list comes on screen (`listAppears`).
+    /// The newest words of each help chat's log, which the engine's row does not know. Before a chat is opened in this run they are read
+    /// from the log once (`listAppears`).
     var teamLatest: [UUID: TeamLatestLine] = [:]
-    /// The chats whose log was read for the list, and the read that counts (a delete ends it).
     @ObservationIgnored var teamLatestReads: [UUID: UUID] = [:]
-    /// Whose logs were read for the list.
     @ObservationIgnored var teamLatestAccount: String?
     @ObservationIgnored var listHasShown = false
-    /// Help chats the list started, so a chat started again after a delete lists after a relaunch
-    /// with what its log holds, unopened (one start per chat and run).
+    /// Help chats the list started, so a chat started again after a delete lists after a relaunch, unopened (one start per chat and run).
     @ObservationIgnored var teamStartedForList: Set<UUID> = []
-    /// Moves when an empty Plain Team chat has waited long enough for its hello, so a list already
-    /// open draws its row (`emptyTeamChatShows`).
+    /// Moves when an empty Plain Team chat has waited long enough for its hello, so an open list draws its row (`emptyTeamChatShows`).
     var teamEmptyRowTick = 0
-    /// The wait for that by chat, the chats whose wait is over (whatever the clock says), and the
-    /// clock it reads (tests move it).
+    /// The wait for that by chat, the chats whose wait is over, and the clock it reads (tests move it).
     @ObservationIgnored var teamEmptyRowWaits: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var teamEmptyRowsDue: Set<UUID> = []
     @ObservationIgnored var teamEmptyRowNow: @MainActor () -> Date = { Date() }
-    /// How Plain Team's cloud answers did lately, for every help chat of this run.
     @ObservationIgnored let teamCloudHealth = TeamCloudHealth()
-    /// The welcome in each language this build's help has it in, read once off the main thread
-    /// (`welcomeLines`): empty until then, and the welcome shows as it came.
+    /// The welcome by language, read once off the main thread: empty until then, and the welcome shows as it came.
     private(set) var teamWelcomes: [String: String] = [:]
-    /// The app's language for Plain Team's welcome, as its chat reads it (`Locale.preferredLanguages`).
     @ObservationIgnored var teamLanguage: String = Locale.preferredLanguages.first.map { String($0.prefix(2)) } ?? "en"
 
     #if DEBUG
-    /// Per-adapter counts and main-thread times of message-list reads and whole-history walks
-    /// (`ConversationStateCostTests`).
+    /// For `ConversationStateCostTests`.
     struct ReadsForTests: Equatable {
         var sameLast = 0
         var derived = 0
@@ -146,17 +113,15 @@ final class MessagesServiceModel: MessagesUIModel {
     }
     #endif
 
-    /// Where pins lived before they belonged to the account: moved to the account once.
+    /// Pins belong to the account; ones kept here before are moved to it once.
     private static let pinnedKey = "messages.pinned"
 
     init(service: MessagesService, defaults: UserDefaults = TestIsolation.defaults) {
         self.service = service
         self.defaults = defaults
-        // Plain Team's help chats end with their account: sign-out, a deleted account, another
-        // account (design §10.1), not only when a chat is next opened.
+        // Plain Team's help chats end with their account, not only when a chat is next opened.
         service.onAccountChange = { [weak self] state in
             guard let self else { return }
-            // Another account's Plain Team trust is read again when New Message asks.
             self.lastTeamTrustAsk = nil
             let account = state.account?.id.lowercased()
             if !state.isReady || self.teamLatestAccount.map({ $0 != account }) == true || self.teamChats.values.contains(where: { $0.account != account }) {
@@ -164,13 +129,11 @@ final class MessagesServiceModel: MessagesUIModel {
                 self.teamLatestAccount = nil
             }
         }
-        // Deleted on another phone: the help chat held here ends, as it does for a delete here
-        // (the service erases its log).
+        // Deleted on another phone: the help chat held here ends too (the service erases its log).
         service.onTeamChatCleared = { [weak self] leases in self?.closeTeamChats(leases: leases) }
         service.onTeamEvidenceExpiry = { [weak self] in
             for held in self?.teamChats.values.map(\.chat) ?? [] { held.expireEvidence() }
         }
-        // The chat's own Report… lists the answers its help chat shows (team-report).
         service.shownTeamAnswers = { [weak self] conversation in
             guard let self, let id = UUID(uuidString: conversation), let chat = self.team(in: id) else { return [] }
             await chat.whenLoaded()
@@ -182,22 +145,18 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// The help's welcome lines, by language; a build without help has none.
     nonisolated static func welcomeLines() -> [String: String] {
         TeamHelpResource.data().flatMap(HelpBundle.decode)?.welcomes ?? [:]
     }
 
-    /// Plain Team's welcome in the app's language (owner, 2026-12-16): a build that has Plain
-    /// Team's anchor shows its own help's welcome for a message the trusted Plain Team account
-    /// marked `welcome`, in place of the body's English; English, anything else, an untrusted
-    /// sender or a language the help lacks show the text as it came.
+    /// Plain Team's welcome in the app's language, for a message the trusted Plain Team account marked `welcome`. Anything else shows the
+    /// text as it came.
     nonisolated static func shownWelcome(_ text: String, isWelcome: Bool, trusted: Bool, language: String, welcomes: [String: String]) -> String {
         guard isWelcome, trusted, language != "en", let line = welcomes[language] else { return text }
         return line
     }
 
-    /// Pins this device kept before they belonged to the account go to the account, once it is
-    /// ready to take them.
+    /// Once the account is ready to take them.
     private func movePinsToAccount() {
         guard service.account.isReady, let old = defaults.stringArray(forKey: Self.pinnedKey) else { return }
         defaults.removeObject(forKey: Self.pinnedKey)
@@ -213,11 +172,9 @@ final class MessagesServiceModel: MessagesUIModel {
         return ChatPerson(id: account.flatMap { UUID(uuidString: $0.id) } ?? Self.nobody, name: name, handle: handle)
     }
 
-    /// Whether Plain Team's row shows in the list (lead, 2026-12-16): once its trust is known, so
-    /// its chat never opens with anything left to pop in, and with its first message.
-    /// A chat holding only questions asked here (after a delete, opened from New Message) shows.
-    /// `keptEmpty`: an empty chat nobody deleted, whose hello is not on its way (after Start Fresh
-    /// on a new device; team-report, 2026-12-29); only while Plain Team is trusted and not blocked.
+    /// Whether Plain Team's row shows in the list: once its trust is known, so its chat never opens with anything left to pop in, and with
+    /// its first message or a question asked here. `keptEmpty`: an empty chat nobody deleted, whose hello is not on its way; only while
+    /// Plain Team is trusted and not blocked.
     nonisolated static func showsPlainTeamRow(hasMessage: Bool, trust: Bool?, askedHere: Bool, keptEmpty: Bool = false) -> Bool {
         trust != nil && (hasMessage || askedHere || (keptEmpty && trust == true))
     }
@@ -226,8 +183,6 @@ final class MessagesServiceModel: MessagesUIModel {
         movePinsToAccount()
         return service.conversations.compactMap { summary in
             guard let id = UUID(uuidString: summary.id) else { return nil }
-            // Plain Team's row comes with its first message, and once its trust is known: its chat
-            // never opens with anything left to pop in (lead, 2026-12-16).
             let delivery = summary.previewIsOwn ? summary.previewDelivery : nil
             let preview = summary.preview ?? ""
             var row = ChatSummary(
@@ -242,14 +197,12 @@ final class MessagesServiceModel: MessagesUIModel {
             row.pinOrder = summary.pinOrder
             row.hidesMedia = service.hidesMediaAhead[summary.id.lowercased()] ?? summary.hidesMedia
             row.isHelpChat = summary.kind == .dm && summary.peer.map { service.isPlainTeam($0.id) } == true
-            // Plain Team's row waits for its trust and its first message; the chat itself stays
-            // reachable (New Message, a link), so only the list leaves it out.
+            // Only the list leaves it out: the chat stays reachable (New Message, a link).
             if row.isHelpChat {
                 row.preview = Self.shownWelcome(
                     row.preview, isWelcome: !summary.previewIsOwn && summary.previewTeamKind == .welcome,
                     trusted: service.plainTeamTrust == true, language: teamLanguage, welcomes: teamWelcomes
                 )
-                // Never deleted here, so what its log holds is this chat's own.
                 let kept = summary.preview == nil && !summary.wasCleared
                 let blocked = summary.peer.map { service.blockedAccountIDs.contains($0.id) } ?? false
                 row.hidesFromList = !Self.showsPlainTeamRow(
@@ -258,8 +211,7 @@ final class MessagesServiceModel: MessagesUIModel {
                     keptEmpty: kept && !blocked && emptyTeamChatShows(id, since: summary.lastActivity)
                 )
                 if summary.preview == nil, summary.wasCleared { startTeamChatForList(id) } else if listHasShown { readTeamLatest(id) }
-                // The newest of the chat, wherever it is kept. With no message left (a delete) only
-                // what the chat held now has counts, never a log read before the delete.
+                // With no message left (a delete) only what the chat held now has counts, never a log read before the delete.
                 if let latest = teamLatest[id], summary.preview == nil ? kept || teamAsked.contains(id) : latest.date > summary.lastActivity {
                     row.preview = latest.isOwn ? String(localized: "You: \(latest.text)") : latest.text
                     row.date = latest.date
@@ -267,8 +219,8 @@ final class MessagesServiceModel: MessagesUIModel {
                     row.hasFailed = false
                 }
             }
-            // With the Hide and Unhide made on this phone that the store has not taken yet, so the
-            // chat's other window (its gallery) agrees with this one at once (Codex round 52).
+            // With the Hide and Unhide made on this phone that the store has not taken yet, so the chat's other window agrees at
+            // once.
             var marked = Set(summary.hiddenMessageIDs.compactMap { UUID(uuidString: $0) })
             let chat = summary.id.lowercased()
             for (id, ahead) in service.hiddenAhead where ahead.conversationID == chat {
@@ -276,13 +228,11 @@ final class MessagesServiceModel: MessagesUIModel {
                 if ahead.hidden { marked.insert(message) } else { marked.remove(message) }
             }
             row.hiddenMessageIDs = marked
-            // A Hide set here that the line may not know of yet: no line until it does, rather
-            // than the words the Hide was for (its search reads the same).
+            // A Hide set here that the line may not know of yet: no line rather than the words the Hide was for.
             if service.hidesAhead(in: summary.id, published: summary.hidesMedia) { row.preview = "" }
             row.isWaitingForAccept = summary.kind != .group && summary.isWaitingForAccept
             if summary.isReadOnly, summary.draft != nil {
-                // A chat that became read-only keeps no draft (review N11): the row never says
-                // "Draft" where nothing can be sent, and the saved text goes, once.
+                // A chat that became read-only keeps no draft: the row never says "Draft" where nothing can be sent.
                 row.draft = nil
                 dropDraft(of: id)
             } else if !summary.isReadOnly, !droppingDrafts.isEmpty {
@@ -299,13 +249,12 @@ final class MessagesServiceModel: MessagesUIModel {
                 UUID(uuidString: c.messageID).map { ChatRowCountdown(messageID: $0, start: c.start, end: c.end) }
             }
             row.hasUnreadMention = summary.kind == .group && summary.unreadMentions > 0
-            // Live, from the engine: nobody shows as typing in a chat nothing can be sent in.
             if !summary.isReadOnly, let typing = service.typing[summary.id] { row.typing = typing.map(Self.person) }
             return row
         }
     }
 
-    /// Read-only chats whose saved draft is being cleared (one write each).
+    /// One write each.
     @ObservationIgnored private var droppingDrafts: Set<UUID> = []
 
     private func dropDraft(of conversation: UUID) {
@@ -317,12 +266,9 @@ final class MessagesServiceModel: MessagesUIModel {
 
     var friends: [ChatPerson] { service.friends.filter { !$0.isBlocked }.map(Self.person) }
 
-    /// Plain Team while this build's anchor is set and its pinned key is the shipped one; not
-    /// while it is blocked (a block is undone from its chat or Settings, not by a new chat).
+    /// Plain Team while this build's anchor is set and its pinned key is the shipped one; not while it is blocked.
     var plainTeamPerson: ChatPerson? {
-        // Not read yet this run (its chat was deleted before, so no list asked): read off the
-        // main thread, again at most every few seconds while it stays unknown (a store that could
-        // not be read); New Message offers it when the answer comes.
+        // Not read yet this run: read off the main thread, again at most every few seconds while it stays unknown.
         if service.plainTeamAnchor != nil, service.plainTeamTrust == nil,
            lastTeamTrustAsk.map({ Date().timeIntervalSince($0) > 5 }) ?? true {
             lastTeamTrustAsk = Date()
@@ -345,8 +291,7 @@ final class MessagesServiceModel: MessagesUIModel {
     var requestCount: Int { service.requests.filter { $0.direction == .incoming }.count }
 
     var connection: ChatConnection {
-        // "Connecting" is quiet: only a connection that is gone is said, and why: no network
-        // here, cellular off for Plain, or a network that does not reach Messages' server.
+        // "Connecting" is quiet: only a connection that is gone is said, and why.
         guard service.connection == .offline, service.account.isReady, isActive else { return .online }
         switch network.state {
         case .online: return .unreachable
@@ -355,7 +300,6 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// A new phone still setting up says so on the list (review N4).
     var setup: ChatSetup? {
         guard case .settingUp = service.account else { return nil }
         return switch service.setupStep {
@@ -373,21 +317,18 @@ final class MessagesServiceModel: MessagesUIModel {
         if service.account.isReady { service.refreshLiveJoins() } else { service.refreshJoinAvailability() }
     }
 
-    /// Whether this phone has a network at all, for the line above: the app's one watcher.
     @ObservationIgnored private let network = NetworkPath.shared
 
-    /// Set by the shell with the app's state: before the first `setActive(true)` the stream is
-    /// off by design, and that is no reason to say "You're offline."
+    /// Set by the shell with the app's state: before the first `setActive(true)` the stream is off by design, which is no reason to say
+    /// "You're offline."
     var isActive = false
 
     let capabilities: ChatCapabilities = .all
 
     func clearFailure() { failure = nil }
 
-    /// Remove My Name from an incoming mention card (comment mentions, design §1.4): Messages
-    /// sends `DELETE /v1/comments/{id}/mention` and, on the server's yes, marks the card, so its
-    /// menu no longer offers it. False on any failure: the menu says so and keeps the item.
-    /// `me`'s account, or the session's while banned (`account` names none then).
+    /// Remove My Name from an incoming mention card. Messages sends `DELETE /v1/comments/{id}/mention` and, on the server's yes, marks the
+    /// card. False on any failure. The account is `me`'s, or the session's while banned (`account` names none then).
     var removalAccount: UUID {
         service.sessionAccountID.flatMap { UUID(uuidString: $0) } ?? me.id
     }
@@ -407,8 +348,7 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool {
         do {
-            // `account` is the tap's (`me.id`, read in the menu action's own turn): Messages
-            // sends the request only while it is still the one signed in.
+            // `account` is the tap's: Messages sends the request only while it is still the one signed in.
             try await service.removeMyName(fromComment: comment, as: account.uuidString.lowercased())
             return true
         } catch {
@@ -416,12 +356,10 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// The conversations on screen: their threads are never let go here.
     @ObservationIgnored private var visible: Set<UUID> = []
 
-    /// Which screens show each conversation now (two windows may show one): the service hears
-    /// invisible (and stopped typing) only when the last leaves. By name, never a number: a screen
-    /// that says something twice counts once.
+    /// Which screens show each conversation now: the service hears invisible (and stopped typing) only when the last leaves. By name, never
+    /// a number: a screen that says something twice counts once.
     @ObservationIgnored private(set) var screensShowing: [UUID: Set<UUID>] = [:]
 
     func setVisible(_ visible: Bool, conversation: UUID, screen: UUID) {
@@ -430,20 +368,17 @@ final class MessagesServiceModel: MessagesUIModel {
         screensShowing[conversation] = screens.isEmpty ? nil : screens
         if !screens.isEmpty { self.visible.insert(conversation) } else { self.visible.remove(conversation) }
         if visible {
-            // Each time, not only for the first screen: the person opened it, so it is read,
-            // whatever another screen left behind (owner, 2026-12-23: a chat opened many times
-            // stayed unread). Nothing to mark costs one small read off the main thread.
+            // Each time, not only for the first screen: the person opened it, so it is read, whatever another screen left behind.
             service.setVisible(true, conversationID: Self.string(conversation))
             guard before.isEmpty else { return }
             loadMembers(of: conversation)
             refreshCountdownStartState(for: conversation)
         } else if !before.isEmpty, screens.isEmpty {
             service.setVisible(false, conversationID: Self.string(conversation))
-            // Off screen, nothing is being written here (the engine ends it too).
             service.setTyping(false, conversationID: Self.string(conversation))
             countdownEndTimers.removeValue(forKey: conversation)?.cancel()
             countdownEndTimerDates.removeValue(forKey: conversation)
-            // A store read still on its way for this chat must not set the timer again offscreen.
+            // A store read still on its way must not set the timer again offscreen.
             countdownStateGeneration[conversation, default: 0] += 1
         }
     }
@@ -455,22 +390,19 @@ final class MessagesServiceModel: MessagesUIModel {
     private func thread(_ conversation: UUID) -> MessagesThread {
         if let thread = threads[conversation] { return thread }
         let thread = service.thread(for: Self.string(conversation))
-        // Each read's bubbles' messages are made off the main actor, from the last read's.
+        // Made off the main actor, from the last read's.
         thread.derive = { items, last in Self.derive(items, last: last) }
-        // A few are kept: the one on screen, and the ones a post tab's Back returns to. One a
-        // send is being watched in stays (`holdThreads`).
+        // A few are kept: the one on screen, and the ones a post tab's Back returns to.
         if threads.count >= 4, let other = threads.keys.first(where: { held[$0] == nil }) { threads[other] = nil }
         threads[conversation] = thread
         return thread
     }
 
-    /// Conversations whose threads stay while something watches them, by how many watch.
+    /// By how many watch.
     @ObservationIgnored private var held: [UUID: Int] = [:]
 
-    /// Send in Plain to many chats watches each new message until it has left: its thread stays
-    /// loaded meanwhile. With more chats than the few kept, each read used to make a thread that
-    /// had not loaded yet, so every message looked unsent (review §4, 5 or more chats ended on
-    /// "Waiting to send").
+    /// Send in Plain to many chats watches each new message until it has left: its thread stays loaded meanwhile, else a message in a chat
+    /// past the few kept looks unsent.
     func holdThreads(_ conversations: [UUID]) {
         for id in conversations {
             held[id, default: 0] += 1
@@ -483,7 +415,7 @@ final class MessagesServiceModel: MessagesUIModel {
             guard let count = held[id] else { continue }
             held[id] = count > 1 ? count - 1 : nil
         }
-        // Back to the few kept: a send to many chats leaves no threads behind.
+        // Back to the few kept.
         for id in conversations where threads.count > 4 && held[id] == nil && !visible.contains(id) { threads[id] = nil }
     }
 
@@ -492,8 +424,7 @@ final class MessagesServiceModel: MessagesUIModel {
         let items = thread.messages
         var messages: [ChatMessage]
         let anyHidden: Bool?
-        // By storage, never by walking the items: the same array as last time, or the one the
-        // read made its messages for off the main actor, is found in a step.
+        // By storage, never by walking the items.
         if let last = converted[conversation], sameStorage(last.items, items) {
             #if DEBUG
             readsForTests.sameLast += 1
@@ -506,16 +437,13 @@ final class MessagesServiceModel: MessagesUIModel {
             #endif
             messages = made.messages
             anyHidden = made.anyHidden
-            // Made from the window last kept here, directly or through windows made off the main
-            // actor since that never showed (a send's bubble, then the store's answer, between
-            // two reads): the ids made anew on the way are what changed since.
+            // Through windows made off the main actor that never showed too: the ids made anew on the way are what changed since.
             noteWindow(in: conversation, changed: converted[conversation]?.window.flatMap { made.changed(since: $0) })
             keepConverted(
                 (items, made.messages, made.each, made.anyHidden, made.memberChange, made.runningCountdown, made.window), for: conversation
             )
         } else {
-            // Changed here on the main actor (a send's bubble before the store has it, the cut
-            // back to one page): made here, from the last.
+            // Changed here on the main actor (a send's bubble, the cut back to one page).
             #if DEBUG
             let started = ContinuousClock.now
             #endif
@@ -532,28 +460,23 @@ final class MessagesServiceModel: MessagesUIModel {
             readsForTests.convertMs += Self.ms(ContinuousClock.now - started)
             #endif
         }
-        // Plain Team's chat: its labels always; its cards and places while its key is the shipped
-        // one; not shipped, it ends with the changed-key notice.
+        // Its labels always; its cards and places while its key is the shipped one; else it ends with the changed-key notice.
         if team(in: conversation) != nil {
             messages = plainTeamMessages(messages, items: items)
             if let peer = service.conversations.first(where: { $0.id == Self.string(conversation) })?.peer,
                let notice = untrustedNotice(in: messages, plainTeam: Self.person(peer)) {
-                // Once, at the bottom, where the chat opens and the person writes; higher up,
-                // "Not verified" says it (lead, 2026-12-16).
+                // Once, at the bottom, where the chat opens and the person writes.
                 messages.append(notice)
             }
         }
         let chat = Self.string(conversation)
-        // Only this conversation's marks: a Hide waiting in another chat never sends this one's
-        // whole history through the copy below (Codex review on c18035c3d).
+        // Only this conversation's: a Hide waiting in another chat never sends this one's whole history through the copy below.
         let marks = service.hiddenAhead.filter { $0.value.conversationID == chat }
-        // Hide Media set here, until every publication has it: a quote of a message outside the
-        // loaded window holds back, as its target can't be judged (the conversation judges the
-        // loaded ones, `HiddenVisit.apply`).
+        // Hide Media set here, until every publication has it: a quote of a message outside the loaded window holds back, as its
+        // target can't be judged.
         let quotesAhead = service.hidesMediaAhead[chat] == true
         hiddenHint[conversation] = marks.isEmpty && !quotesAhead ? anyHidden : nil
-        // What changed is known only for the window as converted. A switch between the window as
-        // converted and one changed after (marks ahead, Plain Team) is a new revision, not known.
+        // What changed is known only for the window as converted.
         let plain = marks.isEmpty && !quotesAhead && team(in: conversation) == nil
         if messageLog[conversation]?.plain != plain {
             noteWindow(in: conversation, changed: nil)
@@ -580,9 +503,6 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
 
-    /// The conversion kept for the next read. The one it replaces, and those of threads no longer
-    /// kept, are as long as their histories: they are let go off the main actor, so a message
-    /// coming in never frees a history's worth of messages on it (Codex review on 3ed2fb811).
     /// A new window for `conversation`: its revision, and what may have changed since the last.
     private func noteWindow(in conversation: UUID, changed: [UUID]?) {
         var log = messageLog[conversation] ?? MessageLog()
@@ -596,9 +516,8 @@ final class MessagesServiceModel: MessagesUIModel {
     func messageChanges(in conversation: UUID, since: Int?) -> MessageChanges {
         guard let log = messageLog[conversation], log.plain, log.revision > 0 else { return MessageChanges(revision: nil, changed: nil) }
         if since == log.revision { return MessageChanges(revision: log.revision, changed: []) }
-        // One window on from the caller's only: across two or more, the reuse was worked out
-        // against windows the caller never saw, and what changed by place no longer adds up
-        // (Codex on 60d2b9d46: [A…E], [D, E], [A, E, C]).
+        // Across two or more windows the reuse was worked out against windows the caller never saw, and what changed by place no
+        // longer adds up.
         guard let since, since == log.previous, let changed = log.changed else { return MessageChanges(revision: log.revision, changed: nil) }
         return MessageChanges(revision: log.revision, changed: Set(changed))
     }
@@ -613,22 +532,17 @@ final class MessagesServiceModel: MessagesUIModel {
         if !gone.isEmpty { releaseOffMain(gone) }
     }
 
-    /// A window's bubbles' messages, and each item's (nil: not a bubble), made off the main actor
-    /// with the thread's read (`MessagesThread.derive`).
+    /// Made off the main actor with the thread's read (`MessagesThread.derive`). `each`: per item, nil where it is not a bubble.
     nonisolated struct Converted: Sendable {
         let messages: [ChatMessage]
         let each: [ChatMessage?]
-        /// A hidden message or a hidden quote among them (`HiddenVisit.touches`).
         let anyHidden: Bool
-        /// The newest join or leave line's id (`members(of:)`).
         let memberChange: String?
-        /// The `.running` countdown in this window with the latest end (`countdownStart(in:)`).
+        /// The one with the latest end.
         let runningCountdown: RunningInWindow?
-        /// This conversion's identity: a step names the window it was made from by it, not by
-        /// holding that window's history-long items (freed wherever the step goes).
+        /// This conversion's identity: a step names the window it was made from by it, without holding that window's items.
         let window = Window()
-        /// The conversions this one was made from, oldest first, each with the ids of the messages
-        /// made anew from it (nil: none reused): what may have changed since (`messageChanges`).
+        /// The conversions this one was made from, oldest first, each with the ids of the messages made anew from it (nil: none reused).
         var steps: [Step] = []
 
         nonisolated final class Window: Sendable {}
@@ -638,12 +552,11 @@ final class MessagesServiceModel: MessagesUIModel {
             let fresh: [UUID]?
         }
 
-        /// The windows a conversion goes back through: the screen reads after each one or two
-        /// (a send's bubble, then the store's answer), so a few cover it.
+        /// The screen reads after each one or two (a send's bubble, then the store's answer), so a few cover it.
         static let stepsKept = 3
 
-        /// The ids that may differ from the messages of conversion `base`, when this window was
-        /// made from it through the kept steps; nil when not, or a step reused nothing.
+        /// The ids that may differ from the messages of conversion `base`; nil when this window was not made from it through the kept steps, or a
+        /// step reused nothing.
         func changed(since base: Window) -> [UUID]? {
             guard let start = steps.lastIndex(where: { $0.base === base }) else { return nil }
             var changed = [UUID]()
@@ -655,25 +568,20 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// A countdown running in a chat as the composer needs it: its end on this phone's clock,
-    /// whether it is this account's own (a new one replaces it, owner 2026-12-15), and whose.
+    /// A countdown running in a chat as the composer needs it: its end on this phone's clock, whether it is this account's own, and whose.
     nonisolated struct RunningInWindow: Equatable, Sendable {
         let end: Date
         let isMine: Bool
-        /// The sender's name as the window has it (empty from the store: looked up by `sender`).
         let name: String
-        /// The sender's account.
         var sender: UUID?
     }
 
-    /// Latest wall-clock end of any `.running` countdown in a window.
+    /// Wall clock.
     nonisolated static func runningCountdownEnd(in messages: [ChatMessage]) -> Date? { runningCountdown(in: messages)?.end }
 
-    /// The `.running` countdown in a window with the latest end.
     nonisolated static func runningCountdown(in messages: [ChatMessage]) -> RunningInWindow? {
         var latest: RunningInWindow?
         for m in messages {
-            // A send the server refused never started a countdown anywhere.
             guard let c = m.countdown, c.phase == .running, m.delivery != .failed else { continue }
             if latest.map({ c.end > $0.end }) ?? true {
                 latest = RunningInWindow(end: c.end, isMine: c.isMine, name: m.sender.name, sender: m.sender.id)
@@ -682,7 +590,6 @@ final class MessagesServiceModel: MessagesUIModel {
         return latest
     }
 
-    /// The newest join or leave line in a window, from its end.
     nonisolated static func memberChange(_ items: [MessageItem]) -> String? {
         items.last { item in
             if case .notice(let notice) = item.content {
@@ -707,23 +614,18 @@ final class MessagesServiceModel: MessagesUIModel {
         )
     }
 
-    /// Each item's message, the last window's reused where its item is the same in the same place
-    /// (the window slid by however many left at the top, or grew above or below).
+    /// Each item's message, the last window's reused where its item is the same in the same place.
     nonisolated static func convert(_ items: [MessageItem], reusing last: (items: [MessageItem], each: [ChatMessage?])?) -> [ChatMessage?] {
         convertNoting(items, reusing: last).each
     }
 
-    /// `convert`, and the ids of the messages it made anew rather than reused (nil when there was
-    /// nothing to reuse): every other message is the last window's, unchanged.
+    /// `convert`, and the ids of the messages it made anew (nil when there was nothing to reuse).
     nonisolated static func convertNoting(
         _ items: [MessageItem], reusing last: (items: [MessageItem], each: [ChatMessage?])?
     ) -> (each: [ChatMessage?], fresh: [UUID]?) {
         guard let last, let first = items.first else { return (items.map(message), last == nil ? nil : []) }
-        // Where the new first item stood in the last window (it slid by that many), or where the
-        // last first item stands now (pages came in above).
-        // Where it would stand if the window was cut back to its newest messages (the cut to one
-        // page) is looked at first, in a step: the cut is converted on the main actor, and a
-        // search from the top would walk the pages let go (class A of the chat-send-scroll lane).
+        // Where the new first item stood in the last window, or where the last first item stands now (pages came in above). A window
+        // cut back to its newest messages is looked at first, in a step: the cut is converted on the main actor.
         var shift = 0
         let cut = last.items.count - items.count
         if cut > 0, last.items[cut].id == first.id {
@@ -746,9 +648,7 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func hasEarlier(in conversation: UUID) -> Bool { thread(conversation).hasEarlier }
     func loadEarlier(in conversation: UUID) async { await thread(conversation).loadEarlier() }
-    /// The thread is shared by every screen on the conversation, on screen or not: one at its
-    /// newest message never cuts the pages another shows (`MessagesThread` leases; Codex reviews
-    /// on c18035c3d and 7e097947e).
+    /// The thread is shared by every screen on the conversation: one at its newest message never cuts the pages another shows.
     func dropEarlier(in conversation: UUID, screen: UUID) {
         threads[conversation]?.dropEarlier(lease: screen)
     }
@@ -762,17 +662,12 @@ final class MessagesServiceModel: MessagesUIModel {
     }
     func holdsHidden(in conversation: UUID) -> Bool? { hiddenHint[conversation] }
 
-    /// What was last read. The list is read again whenever the group's row changed since (a
-    /// join, a leave, a swap of one member for another at the same size, an admin change, a
-    /// rename: each moves the row), so the info sheet follows in a moment (review §4: a swap kept
-    /// the old names).
+    /// What was last read. The list is read again whenever the group's row changed since.
     func members(of conversation: UUID) -> [ChatMember] {
         let cached = memberLists[conversation]
         let row = service.conversations.first { $0.id == Self.string(conversation) }
-        // The newest join or leave line of the history on screen: a swap of one member for
-        // another leaves the row's size alone, but adds these lines. Found with the window's
-        // conversion (off the main actor for a read), so a message coming in never walks a long
-        // history here (Codex review on d01f5bc30).
+        // A swap of one member for another leaves the row's size alone, but adds these lines. Found with the window's conversion, so a
+        // message coming in never walks a long history here.
         let change: String?
         if let items = threads[conversation]?.messages {
             if let kept = converted[conversation], sameStorage(kept.items, items) {
@@ -798,7 +693,6 @@ final class MessagesServiceModel: MessagesUIModel {
         return cached ?? []
     }
 
-    /// What a group's row says about its members: when it changes, the list is read again.
     private struct MemberMark: Equatable {
         var count: Int
         var isAdmin: Bool
@@ -820,7 +714,7 @@ final class MessagesServiceModel: MessagesUIModel {
 
     private func loadMembers(of conversation: UUID) {
         guard service.conversations.first(where: { $0.id == Self.string(conversation) })?.kind == .group else { return }
-        // A change while a read is out: one more read after it, so the list ends on the latest.
+        // A change while a read is out: one more read after it.
         guard memberLoads.insert(conversation).inserted else {
             memberRereads.insert(conversation)
             return
@@ -840,9 +734,8 @@ final class MessagesServiceModel: MessagesUIModel {
 
     @ObservationIgnored private var memberRereads: Set<UUID> = []
 
-    /// The draft as this process last set it, else as the engine last published it: a write
-    /// reaches the published list a moment later, and a conversation opening in that moment (the
-    /// Duo folding moves it to another screen) must not get the older text.
+    /// The draft as this process last set it, else as the engine last published it: a write reaches the published list a moment later, and
+    /// a conversation opening in that moment must not get the older text.
     func draft(in conversation: UUID) -> String {
         if let mine = drafts[conversation] { return mine }
         return service.conversations.first { $0.id == Self.string(conversation) }?.draft ?? ""
@@ -868,7 +761,7 @@ final class MessagesServiceModel: MessagesUIModel {
 
     @discardableResult
     func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, in conversation: UUID) -> UUID {
-        // The thread exists before the send, so the bubble is in it at once.
+        // So the bubble is in the thread at once.
         _ = thread(conversation)
         let outgoing = OutgoingMessage(
             text: text,
@@ -899,8 +792,7 @@ final class MessagesServiceModel: MessagesUIModel {
             countdown: OutgoingCountdown(durationS: countdown, words: CountdownWording.duration(countdown), emptyText: CountdownWording.emptyText(countdown))
         )
         let id = service.send(outgoing, in: Self.string(conversation))
-        // This provisional one is the chat's running countdown at once (own: a next one replaces
-        // it, owner 2026-12-15); the engine's acked server end refines it once stored.
+        // The chat's running countdown at once; the server's end refines it once stored.
         let optimisticEnd = countdownNow().addingTimeInterval(TimeInterval(countdown))
         countdownStateGeneration[conversation, default: 0] += 1
         runningCountdowns[conversation] = RunningInWindow(end: optimisticEnd, isMine: true, name: me.name, sender: me.id)
@@ -909,8 +801,7 @@ final class MessagesServiceModel: MessagesUIModel {
         return UUID(uuidString: id) ?? UUID()
     }
 
-    /// Refreshes this chat's countdown start state (whether a non-void countdown is running now by
-    /// server time, and whose) off the main thread.
+    /// By server time, off the main thread.
     private func refreshCountdownStartState(for conversation: UUID) {
         let chat = Self.string(conversation)
         countdownRefreshChanges[conversation] = service.messageChangeCount(for: chat)
@@ -934,8 +825,7 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// Re-evaluates `countdownStart(in:)` right when a running countdown expires, so Hold Send
-    /// and `+ › Countdown` return without waiting for another message.
+    /// Re-evaluates `countdownStart(in:)` when a running countdown ends, so a new one can start without waiting for another message.
     private func scheduleCountdownEndTimer(for conversation: UUID, end: Date?) {
         countdownEndTimers.removeValue(forKey: conversation)?.cancel()
         countdownEndTimerDates.removeValue(forKey: conversation)
@@ -956,9 +846,8 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// The first name to show for `sender`'s countdown in `conversation`: from the chat's members,
-    /// else the loaded window's countdown by the same account, else a one-to-one chat's title;
-    /// empty when none is known yet (the line then shows the time alone).
+    /// From the chat's members, else the loaded window's countdown by the same account, else a one-to-one chat's title; empty when none is
+    /// known yet (the line then shows the time alone).
     private func countdownSenderName(_ sender: UUID?, in conversation: UUID, window: RunningInWindow?) -> String {
         guard let sender else { return "" }
         if let member = memberLists[conversation]?.first(where: { $0.person.id == sender }) { return member.person.name }
@@ -968,13 +857,8 @@ final class MessagesServiceModel: MessagesUIModel {
         return ""
     }
 
-    /// Whether a new countdown can start in `conversation`, and if not, why (owner, 2026-12-15:
-    /// "you should be able to replace your own countdowns but not others in a group chat. no need
-    /// for a fancy workflow simply greyed out or a notice will work when another person has
-    /// already set a countdown"): one chat runs one countdown at a time by server time (any
-    /// sender, including this device's own provisional send; owner, 2026-12-14). This account's
-    /// own running one does not block: a new one replaces it. Someone else's does, until it ends.
-    /// No hourly or daily cap (owner, 2026-12-15).
+    /// Whether a new countdown can start in `conversation`, and if not, why: one chat runs one countdown at a time by server time. This
+    /// account's own running one does not block: a new one replaces it.
     func countdownStart(in conversation: UUID) -> CountdownStart {
         _ = countdownClockTick
         let now = countdownNow()
@@ -983,16 +867,12 @@ final class MessagesServiceModel: MessagesUIModel {
         if countdownRefreshChanges[conversation] != changeCount {
             refreshCountdownStartState(for: conversation)
         }
-        // Check both the store-backed running countdown (covers off-page countdowns and optimistic
-        // own sends) and the loaded thread's latest derived window (instant when a peer's
-        // countdown arrives before the store refresh completes).
+        // The store covers off-page countdowns and optimistic own sends; the loaded window is instant when a peer's countdown arrives.
         let derived = (threads[conversation]?.derived?.output as? Converted)?.runningCountdown
             ?? converted[conversation]?.runningCountdown
         let stored = runningCountdowns[conversation]
-        // The store's answer, by the exact server offset, decides once it is in; the loaded
-        // window's (display clock, 2 s tolerance) only covers the moment before that read lands.
-        // Before it lands, someone else's in the window wins over the user's own stored one: a
-        // peer's start that just came in dims Countdown at once (the server would skip a new one).
+        // The store's answer decides once it is in; the loaded window's (display clock, 2 s tolerance) only covers the moment before.
+        // Until then someone else's in the window wins over the user's own stored one: the server would skip a new one.
         let active: RunningInWindow?
         if countdownStateSettled.contains(conversation) {
             active = stored
@@ -1045,8 +925,8 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// Photos and videos go as one message (the text its caption); each document as its own
-    /// message, the text with the first one when there are no photos.
+    /// Photos and videos go as one message (the text its caption); each document as its own, the text with the first one when there are no
+    /// photos.
     @discardableResult
     func send(text: String, mentions: [ChatComposerMention], attachments: [ChatAttachmentDraft], replyingTo: UUID?, in conversation: UUID) -> [UUID] {
         _ = thread(conversation)
@@ -1116,8 +996,8 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// By its ids (an older gallery item is not in the loaded thread): the durable path, its
-    /// deletion record going to the account's other phones (offline, at the next upload).
+    /// By its ids (an older gallery item is not in the loaded thread). The deletion goes to the account's other phones, offline at the next
+    /// upload.
     func deleteForMe(_ message: UUID, in conversation: UUID, as account: UUID) async -> Bool {
         await service.deleteForMe(
             messageID: Self.string(message), conversationID: Self.string(conversation), account: account.uuidString.lowercased()
@@ -1145,7 +1025,6 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func unsend(_ message: UUID, in conversation: UUID) {
         guard let item = item(message, in: conversation) else {
-            // Not in the loaded thread (the gallery's older items): by its ids.
             let id = Self.string(message), chat = Self.string(conversation)
             run {
                 try await self.service.unsend(messageID: id, conversationID: chat)
@@ -1159,7 +1038,6 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// Runs an action that may be refused, and says so once when it is.
     private func run(_ action: @escaping @MainActor () async throws -> Void) {
         Task { [weak self] in
             do {
@@ -1211,9 +1089,8 @@ final class MessagesServiceModel: MessagesUIModel {
     func delete(_ conversation: UUID) {
         threads[conversation] = nil
         drafts[conversation] = nil
-        // Plain Team's help log goes with its chat (design §7.4), opened this launch or not,
-        // through its owner. The engine's delete also owes the erase, so one that fails here is
-        // tried again by the service, and the log is not read meanwhile.
+        // Plain Team's help log goes with its chat. The engine's delete also owes the erase, so one that fails here is tried again by
+        // the service, and the log is not read meanwhile.
         let held = teamChats.removeValue(forKey: conversation)
         held?.chat.close()
         noteTeamAsked(false, in: conversation)
@@ -1228,17 +1105,14 @@ final class MessagesServiceModel: MessagesUIModel {
         run { try await self.service.deleteConversation(Self.string(conversation)) }
     }
 
-    /// The DM with one person (the one this device has, or a new one), or a new group.
     func startConversation(with people: [UUID], name: String?) async -> UUID? {
         do {
             if people.count > 1 {
                 let id = try await service.createGroup(name: name ?? "", memberAccountIDs: people.map(Self.string))
                 return UUID(uuidString: id)
             }
-            // Plain Team, offered by New Message while it can be reached: its DM, made again after a
-            // delete (the server keeps the sign-up friendship).
+            // Plain Team: its DM, made again after a delete (the server keeps the sign-up friendship).
             if people.count == 1, people[0] == plainTeamID {
-                // Only while it can still be reached when the tap lands (Codex, 2026-12-16).
                 guard let team = plainTeamPerson else {
                     failure = .other
                     return nil
@@ -1248,7 +1122,6 @@ final class MessagesServiceModel: MessagesUIModel {
                 return await listed(UUID(uuidString: try await service.openConversation(with: friend)))
             }
             guard let first = people.first, let friend = service.friends.first(where: { UUID(uuidString: $0.id) == first }) else {
-                // Never silent: the sheet that asked says it did not go through.
                 failure = .other
                 return nil
             }
@@ -1260,17 +1133,14 @@ final class MessagesServiceModel: MessagesUIModel {
         }
     }
 
-    /// How long a DM just made may take to reach the list before the start says it did not go
-    /// through (tests shorten it).
+    /// Tests shorten it.
     @ObservationIgnored var newChatListWait: Duration = .seconds(5)
 
-    /// A DM just made is opened only once the list has it (the screen opens what the list knows):
-    /// the engine answers with its id before the list's next publish. Waits for that publish; if
-    /// it never comes, the sheet says it did not go through (the usual failure line), never a
-    /// silent nothing (live run, 2026-12-16: Plain Team's chat made again did not open).
+    /// A DM just made is opened only once the list has it: the engine answers with its id before the list's next publish. If that never
+    /// comes, the sheet says it did not go through.
     private func listed(_ id: UUID?) async -> UUID? {
         guard let id else { return nil }
-        // The service's own list, not the model's rows: a look costs a scan of ids, nothing made.
+        // The service's own list, not the model's rows: a look makes nothing.
         let key = Self.string(id)
         func has() -> Bool { service.conversations.contains { $0.id.lowercased() == key } }
         let deadline = ContinuousClock.now + newChatListWait
@@ -1280,7 +1150,7 @@ final class MessagesServiceModel: MessagesUIModel {
         while !has(), ContinuousClock.now < deadline {
             do { try await Task.sleep(for: .milliseconds(50)) } catch { return nil }
         }
-        // The sheet closed meanwhile: nothing to open, and no line over another screen.
+        // The sheet closed meanwhile.
         if Task.isCancelled { return nil }
         guard has() else {
             failure = .other
@@ -1290,7 +1160,6 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     #if DEBUG
-    /// How many starts waited for the list (tests: the start is waiting, not answered early).
     @ObservationIgnored private(set) var debugWaitsForList = 0
     #endif
 
@@ -1332,11 +1201,9 @@ final class MessagesServiceModel: MessagesUIModel {
         run { try await self.service.acceptKeyChange(of: Self.string(person), changeID: changeID) }
     }
 
-    /// The engine's own message and person, for safety's sheets (Report, Block).
     func engineMessage(_ message: UUID, in conversation: UUID) -> MessageItem? { item(message, in: conversation) }
 
-    /// What Report… on `message` is about: the engine's message, or the answer of Plain Team's its
-    /// chat shows from the help log.
+    /// The engine's message, or the answer of Plain Team's its chat shows from the help log.
     func reportItem(_ message: UUID, in conversation: UUID) -> MessageItem? {
         if let item = engineMessage(message, in: conversation) { return item }
         let id = Self.string(message)
@@ -1349,8 +1216,7 @@ final class MessagesServiceModel: MessagesUIModel {
         service.conversations.first { $0.id == Self.string(conversation) }?.peer
     }
 
-    /// Someone met in `conversation` (a group's member, a reactor) as safety's sheets take them: a
-    /// report of them reads that conversation; Block or Unblock follows the block list now.
+    /// A report of them reads that conversation; Block or Unblock follows the block list now.
     func enginePerson(_ person: ChatPerson, in conversation: UUID) -> Friend {
         let id = Self.string(person.id)
         let blocked = service.blockedAccountIDs.contains { $0.lowercased() == id }
@@ -1358,7 +1224,7 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard? {
-        // A card carries only an https page (protocol §9 `card`): any other link stays text.
+        // A card carries only an https page (docs/messages-protocol.md §9 `card`): any other link stays text.
         guard url.scheme?.lowercased() == "https", LinkFetchRules.isAllowed(url) else { return nil }
         let build = await builder.build(url) { build in
             guard !build.card.isFallback else { return }
@@ -1427,7 +1293,7 @@ final class MessagesServiceModel: MessagesUIModel {
                 nudgeHandles: c.nudgeHandles
             )
         }
-        // A countdown's +5 or cancel: a centered line, as every new build draws it (chat-timer-plan §5.1).
+        // A countdown's +5 or cancel: a centered line.
         if let change = item.countdownChange {
             message.kind = .notice
             let who = item.sender.isMe ? String(localized: "You") : sender.name
@@ -1446,7 +1312,7 @@ final class MessagesServiceModel: MessagesUIModel {
             message.text = text
         case .card(let card, let text):
             message.text = text ?? ""
-            // The platform comes from Plain's recognizer, never from the message.
+            // From Plain's recognizer, never from the message.
             let link = SocialLink(card.url)
             message.card = PostCard(
                 url: card.url, platform: link?.platform, authorName: card.authorName, handle: card.handle ?? link?.handle,
@@ -1455,10 +1321,8 @@ final class MessagesServiceModel: MessagesUIModel {
             )
             message.cardImageFile = card.imageFile
             message.cardThumb = card.imageThumb
-            // A mention card: the engine set `commentMention` only where the recipient rules hold
-            // (comment mentions, design §2.1: a DM, accepted, not a request, the sender not
-            // blocked; a `url` naming a comment; `mention` an object). Its menu then offers Remove
-            // My Name until it went through.
+            // The engine set `commentMention` only where the recipient rules hold. The menu then offers Remove My Name until it went
+            // through.
             if let mention = card.commentMention, let named = SiteCommentLink.target(of: card.url) {
                 message.commentMention = ChatCommentMention(comment: named.comment, nameRemoved: mention.nameRemoved)
             }
@@ -1498,7 +1362,7 @@ final class MessagesServiceModel: MessagesUIModel {
 
     nonisolated static func state(_ state: MessageAttachment.State) -> ChatMedia.State {
         switch state {
-        // The user's own item on its way shows its own file; the ring says how far it is.
+        // The user's own item on its way shows its own file.
         case .ready, .uploading: .ready
         case .remote: .remote
         case .loading: .loading
@@ -1514,8 +1378,7 @@ final class MessagesServiceModel: MessagesUIModel {
         )
     }
 
-    /// A group's notice row as one sentence: who did what, "you" for this account
-    /// (`MessageItem.Notice.line(by:)`, which the report sheet shares).
+    /// "You" for this account; the report sheet shares the line.
     nonisolated static func noticeText(_ notice: MessageItem.Notice, by actor: MessageItem.Sender) -> String {
         notice.line(by: actor)
     }

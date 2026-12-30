@@ -2,12 +2,7 @@
 import DesignSystem
 import UIKit
 
-/// Browse for Me in the search sheet: the first item in the suggestion list while typing a search
-/// (docs/state-rules.md §6). A tap reads the top results for what is typed and writes a summary on
-/// the phone.
-///
-/// Shown with its place while the text would search, and gone with no leftover space otherwise,
-/// fading in and out like a regular suggestion row.
+/// Browse for Me in the search sheet while typing a search (docs/state-rules.md §6). It takes no space while the text would not search.
 final class BrowseForMeRow: UIControl {
     private let icon = UIImageView()
     private let title = UILabel()
@@ -24,8 +19,7 @@ final class BrowseForMeRow: UIControl {
         icon.image = UIImage(systemName: "binoculars")
         icon.tintColor = Palette.accentOnPaper
         icon.contentMode = .center
-        // The symbol stops growing where its 24 pt column still holds it; past that it was cut at
-        // the sheet's edge and ran into the words, which keep growing.
+        // Past this the symbol is cut at the sheet's edge and runs into the words.
         icon.maximumContentSizeCategory = .extraExtraExtraLarge
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
         title.text = String(localized: "Browse for Me")
@@ -61,7 +55,6 @@ final class BrowseForMeRow: UIControl {
             text.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: SearchSheet.rowTextInset),
             text.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -SearchSheet.rowTextInset),
             text.centerYAnchor.constraint(equalTo: centerYAnchor),
-            // The line that sets it apart from the suggestions under it.
             hairline.bottomAnchor.constraint(equalTo: bottomAnchor),
             hairline.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.m),
             hairline.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.m),
@@ -82,7 +75,7 @@ final class BrowseForMeRow: UIControl {
         didSet { backgroundColor = isHighlighted ? Palette.pressed : nil }
     }
 
-    /// Sets the query, interactivity and accessibility state without animating alpha.
+    /// Without animating alpha.
     func setQuery(_ query: String?) {
         self.query = query
         accessibilityValue = query

@@ -4,72 +4,51 @@ import DesignSystem
 import UIKit
 import WebEngine
 
-// `-PlainMessagesTaps "2@0;3@50;5@120;3@60d90;1@0l600"`, Debug builds: the bar's Messages button pressed by
-// the app itself, each run `count@gap` (gap in ms; 0: all in one turn of the run loop), for the
-// rapid-tap tests (owner, 2026-12-09: "if I press the message button fast I can end up having no
-// message tab open [while] the button shows open"). After its taps a run may go on: `d<ms>` asks
-// for the page back that long later, as Messages' Done and its pane's close button do; `l<ms>`
-// taps a link in the chat (the address after `-PlainMessagesTapsLink`), as a bubble sends it;
-// `c<ms>` sends that address as a Site Comments link does (`openLink(from: .comments)`: iOS is asked first).
-// `m<ms>` taps a comment mention card in the chat, as `messagesOpenPost` opens one: Site Comments over a new tab on that address (the card's page).
-// `n<ms>` and `b<ms>` open that address from a link's menu, in a new tab or in the background;
-// `s<ms>` swipes Messages away (the pane's divider to the edge; Done over the window).
-// `t<ms>` taps the button once more. `w<ms>` steps the pane's divider one width (wider, or
-// narrower at the widest), a settle no finger holds. `h<ms>` switches the side pane to History,
-// as its section picker does (leaving Messages). `F<ms>` (beside the page only) waits until the
-// pane is at rest, toggles Full Width (`toggleSidePaneTakeOver`), and waits for the settle to end
-// (does not change `want`). `D<ms>` taps Done where it is drawn (the surface still
-// rising: through its shield, as a finger's touch is routed). `H<ms>` puts that finger down on
-// Done and holds it; `U<ms>` lifts it (across Messages coming to rest). `L<ms>` puts a finger on
-// the list's first row once Messages is within 1 pt of its place (its spring may still run);
-// `M<ms>` does so at once (Messages leaving). Both report where the window sent it in `done`.
-// XCUITest waits for the app to be idle before every tap, so it cannot tap inside a running
-// transition at a chosen gap; the script can. After each run it waits for the motion to end,
-// writes what it sees, and closes Messages for the next run.
+// `-PlainMessagesTaps "2@0;3@50;5@120;3@60d90;1@0l600"`, Debug builds: the bar's Messages button pressed by the app itself, each run
+// `count@gap` (gap in ms; 0: all in one turn of the run loop), for the rapid-tap tests. XCUITest waits for the app to be idle before
+// every tap, so it cannot tap inside a running transition. After its taps a run may go on with steps, each that many ms later:
+//   d  asks for the page back, as Messages' Done and its pane's close button do.
+//   l  taps a link in the chat (the address after `-PlainMessagesTapsLink`).
+//   c  sends that address as a Site Comments link does (iOS is asked first).
+//   m  taps a comment mention card in the chat, for that address.
+//   n, b  open that address from a link's menu, in a new tab or in the background.
+//   s  swipes Messages away (the pane's divider to the edge; Done over the window).
+//   t  taps the button once more.
+//   w  steps the pane's divider one width (wider, or narrower at the widest).
+//   h  switches the side pane to History.
+//   F  (beside the page only) waits for the pane to rest, toggles Full Width, waits for the settle. Does not change `want`.
+//   D  taps Done where it is drawn (the surface still rising: through its shield).
+//   H, U  put that finger down on Done and hold it; lift it.
+//   L  puts a finger on the list's first row once Messages is within 1 pt of its place; M at once (Messages leaving).
+// After each run it waits for the motion to end, writes what it sees, and closes Messages for the next run.
 //
-// The report is an element named `debug.messagesTaps`: its label is `run <n>` while run n is
-// tapping (a test rotates or leaves the app then), `settle <n>` during its settle wait, and
-// `rest` after the run; its value is one line per finished run:
-// `count@gap want=1 button=1 owner=1 shown=1 page=0 mid=ok view=…`, then `done`.
+// The report is an element named `debug.messagesTaps`: its label is `run <n>` while run n is tapping, `settle <n>` during its settle
+// wait, `rest` after it; its value is one line per finished run, then `done`:
 //   want:   what the run's last intent asked for.
 //   button: the bar's Messages button shows as selected.
 //   owner:  the window's state says Messages is open (`isMessagesOpen`).
-//   shown:  Messages' view is where it belongs: not hidden, opaque, taking touches, at rest, the
-//           surface over the whole window to the point, the pane wholly inside it.
+//   shown:  Messages' view is where it belongs: opaque, taking touches, at rest, wholly in place.
 //   page:   a touch on the page reaches the page.
-//   tabs:   how many regular tabs are open (a link opens one).
-//   form:   where Messages shows here (`pane` beside the page, `surface` over the window).
+//   tabs:   how many regular tabs are open.
+//   form:   `pane` beside the page, `surface` over the window.
 //   chrome: the page's bar is on screen, opaque and in its place.
 //   gone:   nothing of Messages is left on screen or still moving.
 //   mid:    `ok` unless, at any frame of the run, the button's face and the state differed.
-//   done:   what the last `D`, `H` or `U` did: `fired` (the shield took the touch where Done
-//           rests and fired nothing, and fired Done where it is drawn), `firedInPlace` (Reduce
-//           Motion), `held`, `firedAfterRest` (a held press lifted after Messages came to rest
-//           still fired Done), `rest` (beside the page: Done's own action), or the step that
-//           failed (`early`, `missed`, `routed`, `atRest`, `noDone`, `lost`).
-//   pops:   frames at which a view of Messages jumped, or came into or went out of sight in
-//           place (a flash, a pane hidden mid-slide), as drawn (`DebugDrawnMotion`), from
-//           before the run's first tap. `popAt`: the first one.
-//   cut:    1 when the scene entered the background or the window's bounds size changed between
-//           the run's first tap and the start of its settle wait, else 0.
-//   away:   1 when a side pane slide was still in flight as the scene came back from the
-//           background (it comes back already over and lands in one frame), 0 when none, `-` if
-//           the scene never came back during the run.
-//   w:      1 when every `w` moved the divider and it was still settling when the next step
-//           began, 0 when not, `-` if the run has no `w`.
-//   full:   1 when the pane had the whole width at the report, 0 when not, `-` if the run has
-//           no `F`.
-//   section: the pane's section at the report (`reader`, `find`, `history`, `messages`), or `-`
-//           when closed.
-//   links:  `<started>/<answered>` link checks started and answered by `openWebLink` during the
-//           run (settle waits up to 10 s for started checks to answer).
-//   frames: the run's frames on the main thread, how many came later than one and a half frame
-//           times, and the longest wait in ms (the toggle's hitches, as the simulator shows them).
+//   done:   what the last `D`, `H` or `U` did: `fired`, `firedInPlace` (Reduce Motion), `held`, `firedAfterRest`, `rest` (beside the
+//           page: Done's own action), or the step that failed (`early`, `missed`, `routed`, `atRest`, `noDone`, `lost`).
+//   pops:   frames at which a view of Messages jumped, or came into or went out of sight in place, as drawn (`DebugDrawnMotion`).
+//           `popAt`: the first one.
+//   cut:    1 when the scene entered the background or the window changed size between the first tap and the settle wait.
+//   away:   1 when a side pane slide was still in flight as the scene came back from the background, `-` if it never did.
+//   w:      1 when every `w` moved the divider and it was still settling when the next step began, `-` without a `w`.
+//   full:   1 when the pane had the whole width at the report, `-` without an `F`.
+//   section: the pane's section at the report, or `-` when closed.
+//   links:  `<started>/<answered>` link checks by `openWebLink` during the run.
+//   frames: the run's frames on the main thread, how many came later than one and a half frame times, and the longest wait in ms.
 //   uncommitted: surface samples skipped while `plain.messagesSurface.offset` was still uncommitted (`beginTime == 0`).
 extension BrowserViewController {
     public func debugMessagesTaps(_ script: String?) {
         guard let script, !script.isEmpty else { return }
-        // "3@60d40l200": 3 taps 60 ms apart, Done 40 ms later, a link 200 ms after that.
         let runs: [(name: String, count: Int, gap: Int, then: [(op: Character, after: Int)])] = script.split(separator: ";").compactMap { run in
             let parts = run.split(separator: "@")
             guard parts.count == 2, let count = Int(parts[0]) else { return nil }
@@ -100,10 +79,8 @@ extension BrowserViewController {
         report.alpha = 0.02
         view.addSubview(report)
         Task { [weak self] in
-            // Once the test's page is on screen and at rest, with Messages ready. The runs never
-            // start without it: a simulator idle stall can hold the test's typing for minutes
-            // (iPad keyboard, 2026-12-12), and runs with no page read as a page that takes no
-            // touches. Not ready by the tests' own allowance: the report says so and nothing runs.
+            // Once the test's page is on screen and at rest, with Messages ready: runs with no page read as a page that takes
+            // no touches. Not ready by the tests' own allowance: the report says so and nothing runs.
             for _ in 0..<6000 where self?.debugReadyForTaps == false {
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -112,9 +89,8 @@ extension BrowserViewController {
                 return
             }
             try? await Task.sleep(for: .seconds(2))
-            // `-PlainMessagesTapsSpeed <share>`: the motion slowed for the frame strips from here on,
-            // not from launch, so the test's page and the start screen's search came up at full speed
-            // (slowed from launch under Reduce Motion, the search's field never reached the test).
+            // `-PlainMessagesTapsSpeed <share>`: the motion slowed for the frame strips from here on, not from launch, so the
+            // test's page and the start screen's search come up at full speed.
             if let speed = Self.debugNumber("-PlainMessagesTapsSpeed"), let self {
                 SpringDriver.debugTimeScale = speed
                 view.window?.layer.speed = Float(speed)
@@ -137,7 +113,6 @@ extension BrowserViewController {
                 var startSize = view.bounds.size
                 let linksStartedBefore = messagesUI.debugLinkCheckStarts
                 let linksAnsweredBefore = messagesUI.debugLinkCheckAnswers
-                // Each of Messages' views, as drawn: never a jump, never in or out of sight in place.
                 let surfaceMotion = DebugDrawnMotion(name: "surface")
                 let paneMotion = DebugDrawnMotion(name: "pane")
                 messagesUI.debugFades = DebugFadeCheck()
@@ -150,12 +125,9 @@ extension BrowserViewController {
                     if let begin = messagesUI.surface?.view.layer.animation(forKey: "opacity")?.beginTime {
                         messagesUI.debugFades?.began(at: begin)
                     }
-                    // The open ran outside an update (the script's Task, or late work) after the
-                    // last commit and was still uncommitted when the next update sampled it: the
-                    // surface read unhidden with its offset hold at beginTime 0, at rest, a state
-                    // the render server never draws (testALinkAnsweredLateLeavesMessagesAsLastAsked,
-                    // pops=2 surface:in d402, 2026-12-14). Not flushed: that would change the timing
-                    // being measured (Codex).
+                    // The open ran outside an update after the last commit and was still uncommitted when the next update
+                    // sampled it: a state the render server never draws. Not flushed: that would change the timing being
+                    // measured.
                     if messagesUI.surface?.view.layer.animation(forKey: "plain.messagesSurface.offset")?.beginTime == 0 {
                         uncommitted += 1
                     } else {
@@ -170,7 +142,7 @@ extension BrowserViewController {
                     let pane = sidePaneUI.controller?.section == .messages ? debugDrawn(paneView, in: root) : nil
                     paneMotion.add(time, pane, fade: debugFade(paneView), travel: debugPaneTravel, frame: frame)
                 }
-                // History before the first tap: what was drawn as the run began.
+                // What was drawn as the run began.
                 for _ in 0..<50 where watch.frames < 3 {
                     try? await Task.sleep(for: .milliseconds(10))
                 }
@@ -197,15 +169,10 @@ extension BrowserViewController {
                         want = false
                         if messagesShowsInPane { closeSidePane(animated: true, cause: .user) } else { hideMessagesSurface(animated: true, cause: .user) }
                     } else if step.op == "l", let link {
-                        // A link tapped in the chat on screen, as its bubble sends it. Messages
-                        // closed, there is no chat to tap in.
                         let chat = messagesShowsInPane ? sidePaneUI.controller?.messages : messagesUI.surface
                         if isMessagesOpen { chat?.onOpenLink?(link) }
-                        // Over the page it gives the page back; beside it, it stays.
                         if !messagesShowsInPane { want = false }
                     } else if step.op == "m", let link {
-                        // A mention card tapped in the chat on screen, as `messagesOpenPost` opens one:
-                        // the page gets its room, then the thread opens over a new tab on the card's page.
                         // The host is the scripted thread's (`-PlainTestCommentsHost`), else the link's.
                         if isMessagesOpen {
                             let arguments = ProcessInfo.processInfo.arguments
@@ -217,14 +184,11 @@ extension BrowserViewController {
                         }
                         if !messagesShowsInPane { want = false }
                     } else if step.op == "c", let link {
-                        // A link sent as Site Comments sends it: asks iOS first, then opens a tab.
                         let ticket = sidePaneUI.ticket()
                         Task { await self.openLink(link, from: .comments, cause: .late(ticket, door: "debug.commentsLink")) }
                     } else if step.op == "s" {
-                        // A swipe that sends Messages away: the pane's divider flung to the edge,
-                        // as a drag does, through the divider's own gate (refused while the pane
-                        // still moves: then nothing changes). Over the window Messages has no
-                        // swipe of its own: Done.
+                        // Through the divider's own gate: refused while the pane still moves, and nothing changes. Over the
+                        // window Messages has no swipe of its own: Done.
                         if messagesShowsInPane {
                             if sidePaneDividerMayAct, isMessagesOpen, let divider = sidePaneUI.divider {
                                 divider.move(to: .close, cause: .user)
@@ -235,14 +199,12 @@ extension BrowserViewController {
                             hideMessagesSurface(animated: true, cause: .user)
                         }
                     } else if step.op == "n" || step.op == "b", let link, let tab = currentTab {
-                        // A link's menu (in the post viewer over a chat): Open in New Tab gives
-                        // the page back over it; Open in Background keeps Messages.
+                        // Open in New Tab gives the page back over Messages; Open in Background keeps it.
                         let opened = isMessagesOpen
                         self.tab(tab, open: link, placement: step.op == "n" ? .newTab : .backgroundTab)
                         if step.op == "n", opened, !messagesShowsInPane { want = false }
                     } else if step.op == "w" {
-                        // Beside the page, the divider one width wider, as a key or VoiceOver
-                        // steps it (a settle no finger holds). Nothing over the window.
+                        // Nothing over the window.
                         sawW = true
                         let moved = messagesShowsInPane && (sidePaneUI.divider.map { $0.step(wider: true, cause: .user) || $0.step(wider: false, cause: .user) } ?? false)
                         if moved {
@@ -251,16 +213,13 @@ extension BrowserViewController {
                             wSettling = false
                         }
                     } else if step.op == "h" {
-                        // Beside the page, the pane switches to History, as its section picker does
-                        // (`showSidePaneSection` -> `SidePaneUIState.set`). Nothing over the window.
+                        // Nothing over the window.
                         if messagesShowsInPane, sidePaneUI.isRequested {
                             showSidePaneSection(.history, cause: .user)
                             want = false
                         }
                     } else if step.op == "F" {
-                        // Beside the page, wait until the pane is at rest, then take the whole
-                        // width (`toggleSidePaneTakeOver`) and wait for the settle to end. Does
-                        // not change `want`. Nothing over the window.
+                        // Nothing over the window.
                         sawF = true
                         if messagesShowsInPane {
                             for _ in 0..<120 where sidePaneUI.isAnimating || !sidePaneUI.isRequested
@@ -273,14 +232,11 @@ extension BrowserViewController {
                             }
                         }
                     } else if step.op == "D" {
-                        // Done tapped where it is drawn, while Messages still rises over the
-                        // window: through the shield's own hit, as a finger's touch goes. At
-                        // rest (or beside the page) Done's own action.
+                        // While Messages still rises: through the shield's own hit, as a finger's touch goes. At rest, or
+                        // beside the page, Done's own action.
                         if !messagesShowsInPane, messagesUI.surfaceShield.superview != nil {
-                            // A finger taps Done only once it is on screen: after a slow frame the
-                            // rise may not have drawn yet at the step's time (tier 1, 2026-12-10:
-                            // D40 found Done still below the window, `routed`). Frame by frame, a
-                            // second at most; the step's time is a floor, as `U`'s is.
+                            // After a slow frame the rise may not have drawn yet at the step's time, so that time is a floor:
+                            // frame by frame, a second at most.
                             for _ in 0..<120 where !messagesUI.surfaceShield.debugDoneIsOnScreen() {
                                 try? await Task.sleep(for: .milliseconds(8))
                             }
@@ -291,16 +247,13 @@ extension BrowserViewController {
                         }
                         want = isMessagesOpen
                     } else if step.op == "H" {
-                        // A finger down on Done where it is drawn while Messages rises, held
-                        // (`U` lifts it). Beside the page: nothing.
                         if messagesShowsInPane {
                             done = "pane"
                         } else {
                             done = messagesUI.surfaceShield.superview != nil ? messagesUI.surfaceShield.debugPressDone() : "noShield"
                         }
                     } else if step.op == "U" {
-                        // The held finger lifts, once the arrival is over (its time is a floor: a
-                        // slow frame stretches the motion). Beside the page Done closes the pane.
+                        // Once the arrival is over: the step's time is a floor, as a slow frame stretches the motion.
                         for _ in 0..<100 where messagesUI.surfaceDriver.isRunning {
                             try? await Task.sleep(for: .milliseconds(50))
                         }
@@ -312,10 +265,8 @@ extension BrowserViewController {
                         }
                         want = isMessagesOpen
                     } else if step.op == "L" {
-                        // A finger on the list's first row where it is drawn, once Messages is
-                        // within 1 pt of its place over the window, while its spring may still run:
-                        // `list` when the row takes it, `shield` when the arrival's shield does.
-                        // "Late" when the spring had already stopped (nothing was proven).
+                        // `list` when the row takes it, `shield` when the arrival's shield does. "Late" when the spring had
+                        // already stopped (nothing was proven).
                         if messagesShowsInPane {
                             done = "pane"
                         } else {
@@ -326,9 +277,8 @@ extension BrowserViewController {
                             done = debugTouchOnFirstRow() + (running ? "" : "Late")
                         }
                     } else if step.op == "M" {
-                        // A finger on the list's first row where it rests, now (Messages leaving):
-                        // `list` when the list takes it, which it never may while it moves away.
-                        // "Late" when nothing moved any more (nothing was proven).
+                        // `list` when the list takes it, which it never may while it moves away. "Late" when nothing moved any
+                        // more (nothing was proven).
                         if messagesShowsInPane {
                             done = "pane"
                         } else {
@@ -336,8 +286,6 @@ extension BrowserViewController {
                             done = debugTouchOnFirstRow() + (moving ? "" : "Late")
                         }
                     } else if step.op == "t" {
-                        // One more tap on the button, mid-way through what the steps before began
-                        // (a divider's close still settling, Messages still leaving).
                         // The button asks for the opposite of what the state says now.
                         want = !isMessagesOpen
                         debugTapMessagesButton()
@@ -350,7 +298,6 @@ extension BrowserViewController {
                 // Long enough for the slowest spring to settle, at the strips' slowed speed too.
                 let pace = max(SpringDriver.debugTimeScale, 0.05)
                 try? await Task.sleep(for: .seconds(2 / pace))
-                // Wait (up to 10 s) until every link check started in this run has answered.
                 let linksDeadline = ContinuousClock.now + .seconds(10)
                 var waitedForLinks = false
                 while (messagesUI.debugLinkCheckAnswers - linksAnsweredBefore) < (messagesUI.debugLinkCheckStarts - linksStartedBefore),
@@ -391,9 +338,8 @@ extension BrowserViewController {
         }
     }
 
-    /// Where a finger on the list's first row lands, routed by the window as a touch is: `list`
-    /// (that row), `shield` (the arrival's shield), `inside` (something else of Messages), `page`
-    /// (the page under it), `other` (anything else), or `noRow`.
+    /// Where a finger on the list's first row lands, routed by the window as a touch is: `list` (that row), `shield` (the arrival's
+    /// shield), `inside` (something else of Messages), `page`, `other`, or `noRow`.
     private func debugTouchOnFirstRow() -> String {
         guard let window = view.window, let surface = messagesUI.surface?.view,
               let row = Self.debugFirst(in: surface, identifier: "messages.row") else { return "noRow" }
@@ -417,24 +363,20 @@ extension BrowserViewController {
         return usesVerticalBar ? barItems[.messages] != nil : buttonBar.button(.messages).window != nil
     }
 
-    /// The tap as the control sends it: the button's own action, the system bar item's own.
     private func debugTapMessagesButton() {
         debugMessagesButton.sendActions(for: .primaryActionTriggered)
     }
 
-    /// The bar's button on screen: the vertical bar's, or Plain's own bar's.
     private var debugMessagesButton: UIButton {
         (usesVerticalBar ? barItems[.messages]?.customView as? UIButton : nil) ?? buttonBar.button(.messages)
     }
 
-    /// What the button shows.
     private var debugMessagesButtonSelected: Bool {
         debugMessagesButton.accessibilityTraits.contains(.selected)
     }
 
-    /// What is on screen: Messages' view where it belongs, whole, at rest and taking touches.
-    /// The surface (where no pane can show): over the whole window, to the point. The pane: all
-    /// of it inside the window, and no surface left over the page.
+    /// Messages' view where it belongs, whole, at rest and taking touches: the surface over the whole window, to the point, or the pane
+    /// inside the window with no surface left over the page.
     private var debugMessagesShown: Bool {
         func there(_ candidate: UIView?) -> CGRect? {
             guard let candidate, candidate.window != nil else { return nil }
@@ -462,27 +404,25 @@ extension BrowserViewController {
             && !sidePaneUI.isAnimating
     }
 
-    /// Nothing of Messages is left: its views hidden, nothing still moving.
     private var debugMessagesGone: Bool {
         let surface = messagesUI.surface?.view
         guard surface?.isHidden != false, !messagesUI.surfaceDriver.isRunning, surface?.layer.animation(forKey: "opacity") == nil,
               messagesUI.surfaceShield.superview == nil else {
             return false
         }
-        // The pane: hidden in either form (over the window it must not show Messages either).
+        // Over the window the pane must not show Messages either.
         let pane = sidePaneUI.controller
         guard pane?.section != .messages || pane?.view.isHidden != false else { return false }
         return !messagesShowsInPane || !sidePaneUI.isAnimating
     }
 
-    /// The page's bar is there: on screen, opaque and in its place.
     private var debugChromeShown: Bool {
         let drawn = chromeGlass.layer.presentation() ?? chromeGlass.layer
         return !chromeGlass.isHidden && chromeGlass.alpha > 0.99 && drawn.opacity > 0.99
             && chromeGlass.transform.isIdentity && drawn.affineTransform().isIdentity && chromeGlass.isUserInteractionEnabled
     }
 
-    /// Where Messages' view is, for a failed run's line: `hidden`, its opacity and its offset.
+    /// For a failed run's line.
     private var debugMessagesViewState: String {
         let pane = sidePaneUI.controller?.section == .messages ? sidePaneUI.controller?.view : nil
         guard let candidate = messagesUI.surface?.view ?? pane else { return "none" }
@@ -491,15 +431,9 @@ extension BrowserViewController {
         return "\(candidate.isHidden ? "hidden" : "there"),a\(candidate.alpha),t\(Int(t.tx)):\(Int(t.ty)),at\(Int(candidate.frame.minX)):\(Int(candidate.frame.minY))"
     }
 
-    /// How much of Messages is on screen at this frame, 0 to 1, as drawn (presentation layers):
-    /// the share of the surface or the pane inside the window, times its opacity. The pane counts
-    /// only while it shows Messages.
-    /// `candidate` as drawn this frame, in the root's presentation coordinates: its frame
-    /// within its mask (the divider slides the pane as a card as wide as the pages, masked to
-    /// its column), and its opacity down the chain. Nil when it is not drawn: hidden, or never
-    /// committed (no presentation). Read from the presentation tree only: the model is what the
-    /// next frame will draw, and a tap read before the frame commits once counted a pane being
-    /// unhidden as fully drawn.
+    /// `candidate` as drawn this frame, in the root's presentation coordinates: its frame within its mask (the divider slides the pane as
+    /// a card as wide as the pages, masked to its column), and its opacity down the chain. Nil when it is hidden or was never committed.
+    /// Read from the presentation tree only: the model is what the next frame will draw.
     private func debugDrawn(_ candidate: UIView?, in root: CALayer?) -> DebugDrawnMotion.Sample? {
         guard let candidate, candidate.window != nil, let root else { return nil }
         var opacity: CGFloat = 1
@@ -511,7 +445,7 @@ extension BrowserViewController {
         while let current = walk, current !== view.superview {
             guard let drawn = current.layer.presentation(), !drawn.isHidden else { return nil }
             opacity *= CGFloat(drawn.opacity)
-            // For a pop's trace: which animations move the chain (depth:key).
+            // For a pop's trace: the animations that move the chain (depth:key).
             for key in current.layer.animationKeys() ?? [] {
                 moved.append("\(depth):\(key.suffix(14))")
                 if !opacityAnimated, let animation = current.layer.animation(forKey: key), Self.debugAnimatesOpacity(animation) {
@@ -536,8 +470,6 @@ extension BrowserViewController {
         )
     }
 
-    /// True when `animation` can change a layer's opacity: an opacity property animation,
-    /// a group containing one, or any transition.
     private static func debugAnimatesOpacity(_ animation: CAAnimation) -> Bool {
         if animation is CATransition { return true }
         if let property = animation as? CAPropertyAnimation { return property.keyPath == "opacity" }
@@ -547,8 +479,8 @@ extension BrowserViewController {
         return false
     }
 
-    /// The crossfade `candidate` is drawn inside, hidden or not: a container's fade transition of
-    /// at least 0.15 s on its chain (Reduce Motion's form of a move), as one id per fade. Nil when none.
+    /// The crossfade `candidate` is drawn inside, hidden or not: a container's fade transition of at least 0.15 s on its chain (Reduce
+    /// Motion's form of a move), as one id per fade.
     private func debugFade(_ candidate: UIView?) -> String? {
         var walk = candidate
         while let current = walk, current !== view.superview {
@@ -563,8 +495,7 @@ extension BrowserViewController {
         return nil
     }
 
-    /// The farthest the pane's spring can carry it: the divider's span while the divider moves
-    /// it, else its slide from the edge (its column, the fold it crosses, a margin).
+    /// The farthest the pane's spring can carry it: the divider's span while the divider moves it, else its slide from the edge.
     private var debugPaneTravel: CGFloat {
         if let span = sidePaneUI.divider?.activeSpan { return span.upperBound - span.lowerBound }
         guard let column = sidePaneColumnIfOpened() else { return view.bounds.width }
@@ -580,10 +511,9 @@ extension BrowserViewController {
     }
 }
 
-/// When a sample's frame was made. The movers on the main thread made it inside its UI update,
-/// between the update's start (or its model time, if earlier: SpringDriver steps on it) and its
-/// commit; Core Animation computes a presentation for the moment it is read, at the start of the
-/// next update.
+/// When a sample's frame was made. The movers on the main thread made it inside its UI update, between the update's start (or its
+/// model time, if earlier: SpringDriver steps on it) and its commit; Core Animation computes a presentation for the moment it is
+/// read, at the start of the next update.
 private struct DebugFrameTime {
     var began: CFTimeInterval
     var model: CFTimeInterval
@@ -591,9 +521,7 @@ private struct DebugFrameTime {
     var read: CFTimeInterval
     var earliest: CFTimeInterval { min(began, model) }
 
-    /// How far apart two frames were made, whichever mover made them: on the main thread between
-    /// the earlier's commit and this one's start at least, and the earlier's start and this one's
-    /// commit at most; by Core Animation, the reads' interval.
+    /// The least and the most time between two frames, whichever mover made them.
     func since(_ earlier: DebugFrameTime) -> (short: CGFloat, long: CGFloat) {
         let reads = CGFloat(read - earlier.read)
         let long = max(CGFloat(committed - earlier.earliest), reads, 0.001)
@@ -602,12 +530,10 @@ private struct DebugFrameTime {
     }
 }
 
-/// Calls `each` once per UI update with a presentation sample of the frame the update before
-/// committed, taken at the start of this update before any of its movers run, with that update's
-/// start, model time and commit time. (Sampled right after its own commit, an animation added in
-/// that update has not begun: the surface's per-frame hold read as no offset at all.) A
-/// presentation is Core Animation's close approximation of what is on screen, not a capture of
-/// the frame: the timing bounds above are what make the checks conservative.
+/// Calls `each` once per UI update with a presentation sample of the frame the update before committed, taken before any of this
+/// update's movers run, with that update's start, model time and commit time. (Right after its own commit, an animation added in
+/// that update has not begun.) A presentation is an approximation of what is on screen; the timing bounds above keep the checks
+/// conservative.
 @MainActor
 private final class DebugFrameWatch: NSObject {
     private var link: UIUpdateLink?
@@ -656,8 +582,6 @@ private final class DebugFrameWatch: NSObject {
     }
 }
 
-/// Records whether the run's window scene entered the background while the run was tapping, and
-/// calls `onReturn` when it comes back to the foreground.
 @MainActor
 private final class DebugBackgroundObserver: NSObject {
     private(set) var entered = false
@@ -690,61 +614,39 @@ private final class DebugBackgroundObserver: NSObject {
     }
 }
 
-/// One of Messages' views, frame by frame as drawn: a pop is a frame where it jumps, or comes into
-/// or goes out of sight in place.
+/// One of Messages' views, frame by frame as drawn: a pop is a frame where it jumps, or comes into or goes out of sight in place.
 ///
-/// Its geometry is each edge of its frame within its mask, held inside the window: off screen an
-/// edge rests on the window's edge, so the history runs on through leaving and entering the window
-/// (a view thrown off screen, or one that comes in and jumps, is a frame like any other), and what
-/// lies past the window's edge (the divider's card once its mask comes off) changes nothing.
+/// Its geometry is each edge of its frame within its mask, held inside the window, so the history runs on through leaving and
+/// entering the window, and what lies past the window's edge changes nothing.
 ///
-/// The springs that move Messages (`Motion`: 0.32 s at the fastest, ω = 2π / 0.32, no bounce or
-/// 0.1 when flicked) bound each pair of frames, for a travel L (the window's height for the
-/// surface; the pane's slide or the divider's span for the pane). Each frame is sampled once, at
-/// the start of the UI update after the one that made it (`DebugFrameTime`): two frames lie
-/// between `short` and `long` apart (`DebugFrameTime.since`), a spread of about twice an update's
-/// own work (a few milliseconds when updates run on time, more when one stalls).
-/// Each check takes the timing in that spread that is kindest to the motion, so a spring is never
-/// flagged for when in its update it was moved or read.
-/// A spring's speed grows by at most ω²·L a second (its damping only slows it), and its
-/// acceleration is at most ω²·L + 2ω·v:
-/// - Speed: no edge faster than ω·L over `long` (from rest a spring peaks near 0.37·ω·L).
-/// - Acceleration: the range of an edge's average speed over a frame (its move over `long` to
-///   its move over `short`) lies within (ω²·L + 2ω·v') · 1.1 · (long₁ + long₂) / 2 of the frame
-///   before's range, plus 2 pt of rounding over each, where v' is the top of the earlier range
-///   plus what ω²·L adds over both. On time, at 60 Hz, a frame that departs from a spring by δ
-///   points is caught when δ is above about 0.3·L from rest (≈ 90 pt for a 300 pt pane, 200 pt for
-///   a 670 pt surface), less at 120 Hz (≈ 0.05·L), with updates whose own work is short against
-///   the frame; a pop the size of the view's travel is caught.
-///   Motion inside the bound every frame is what a spring can do, and is not told apart from one:
-///   the frame strips are the eye's check below that.
-/// - Unhidden or added: it shows no deeper than a spring from rest reaches over `long`
-///   (½·ω²·L·long² · 1.1 + 2 pt), unless still near transparent (a fade starts at 0); and its
-///   next frame's speed starts from at most what a spring from rest reaches in that time.
-/// - Hidden or removed: only where none of it shows, or as transparent as a fade at 12 a second
-///   could have left it.
-/// - Opacity, as drawn: a coarse backstop only (`DebugOpacityBackstop`); the fades are checked
-///   as the app asks for them (`DebugFadeCheck`).
-/// - A crossfade of a container on its chain (Reduce Motion's form of a move, at least 0.15 s),
-///   found whether the view shows or not: the step into the update where a new one begins is
-///   drawn as the dissolve, so it is not a pop, and the history starts again there. The frames
-///   under the fade are its end state (its changes are made at once), and every step after that
-///   one, the first after the fade included, is checked as usual.
-/// A change of the window's bounds (rotation, a resize) starts the history again.
+/// The springs that move Messages (`Motion`: 0.32 s at the fastest, ω = 2π / 0.32, no bounce or 0.1 when flicked) bound each pair of
+/// frames, for a travel L (the window's height for the surface; the pane's slide or the divider's span for the pane). Two frames lie
+/// between `short` and `long` apart (`DebugFrameTime.since`). Each check takes the timing in that spread that is kindest to the
+/// motion, so a spring is never flagged for when in its update it was moved or read.
+/// - Speed: no edge faster than ω·L over `long`.
+/// - Acceleration: at most ω²·L + 2ω·v. The range of an edge's average speed over a frame (its move over `long` to its move over
+///   `short`) lies within (ω²·L + 2ω·v') · 1.1 · (long₁ + long₂) / 2 of the frame before's range, plus 2 pt of rounding over each,
+///   where v' is the top of the earlier range plus what ω²·L adds over both. Motion inside the bound is not told apart from a
+///   spring's.
+/// - Unhidden or added: it shows no deeper than a spring from rest reaches over `long` (½·ω²·L·long² · 1.1 + 2 pt), unless still near
+///   transparent; and its next frame's speed starts from at most what a spring from rest reaches in that time.
+/// - Hidden or removed: only where none of it shows, or as transparent as a fade at 12 a second could have left it.
+/// - Opacity, as drawn: a coarse backstop only (`DebugOpacityBackstop`); the fades are checked as the app asks for them
+///   (`DebugFadeCheck`).
+/// - A crossfade of a container on its chain (Reduce Motion's form of a move): the step into the update where a new one begins is
+///   drawn as the dissolve, so it is not a pop, and the history starts again there. Every step after it is checked as usual.
+/// A change of the window's bounds starts the history again.
 @MainActor
 private final class DebugDrawnMotion {
     struct Sample {
         var rect: CGRect
         var opacity: CGFloat
         var root: CGRect
-        /// The animations on its chain, for a pop's trace.
         var moved = ""
-        /// Some layer on its chain carries an animation that can change opacity.
         var opacityAnimated = false
-        /// Id of the first opacity-changing animation on the chain (key plus beginTime), or nil.
+        /// The first opacity-changing animation on the chain (key plus beginTime).
         var opacityAnimation: String?
-        /// How far into sight it is: the smaller side of what shows inside the window, 0 when
-        /// nothing wider and taller than 2 pt does.
+        /// The smaller side of what shows inside the window, 0 when nothing wider and taller than 2 pt does.
         var depth: CGFloat {
             let inside = rect.intersection(root)
             return !inside.isNull && inside.width > 2 && inside.height > 2 ? min(inside.width, inside.height) : 0
@@ -761,19 +663,15 @@ private final class DebugDrawnMotion {
 
     let name: String
     private(set) var pops = 0
-    /// Frames it moved in whose timing spread was too wide to judge closely (`short` under half of
-    /// `long`): reported, so a loaded run says how much of it was resolved.
+    /// Frames it moved in whose timing spread was too wide to judge closely (`short` under half of `long`).
     private(set) var wide = 0
-    /// The first pop: what, at which frame, and the numbers.
     private(set) var first = "-"
     private var last: (time: DebugFrameTime, sample: Sample?)?
-    /// The crossfade the last frame was drawn inside, if any.
     private var lastFade: String?
-    /// The last frames, for the first pop's trace: its model time (ms) and its update's length to
-    /// the read, edges, opacity, the animations on its chain.
+    /// The last frames, for the first pop's trace.
     private var recent: [String] = []
-    /// The edges' moves between the last two frames and the interval's `long` and `short`; or,
-    /// the frame after it came into sight, the most a spring from rest could have reached.
+    /// The edges' moves between the last two frames and the interval's `long` and `short`; or, the frame after it came into sight, the
+    /// most a spring from rest could have reached.
     private var speed: (moved: [CGFloat], long: CGFloat, short: CGFloat)?
     private var speedFromRest: (bound: CGFloat, long: CGFloat)?
     private var opacityBackstop = DebugOpacityBackstop()
@@ -787,7 +685,6 @@ private final class DebugDrawnMotion {
         self.name = name
     }
 
-    /// - Parameter fade: the crossfade it is drawn inside this frame (`debugFade`), if any.
     func add(_ time: DebugFrameTime, _ sample: Sample?, fade: String?, travel: CGFloat, frame: Int) {
         let previous = last
         last = (time, sample)
@@ -803,9 +700,8 @@ private final class DebugDrawnMotion {
         if recent.count > 5 { recent.removeFirst() }
         guard let previous else { return }
         if fadeBegan {
-            // A crossfade began with this update: the change it carries (shown, hidden, moved at
-            // once) is drawn as the dissolve, so this one step is not a pop. The frames under the
-            // fade show where it ends, and the first after it is checked against them.
+            // A crossfade began with this update: the change it carries is drawn as the dissolve, so this one step is not a pop. The
+            // frames under the fade show where it ends.
             speed = nil
             speedFromRest = nil
             opacityBackstop.reset()
@@ -814,7 +710,6 @@ private final class DebugDrawnMotion {
             opacityEdges.reset()
             return
         }
-        // How far apart the two frames were made: at most `long`, at least `short`.
         let (short, long) = time.since(previous.time)
         let omega = Self.omega, slack = Self.slack, pull = omega * omega * travel
         switch (previous.sample, sample) {
@@ -885,7 +780,6 @@ private final class DebugDrawnMotion {
                     pop("fast,f\(frame),e\(index),\(Int(move / long)),max\(Int(cap))")
                     break
                 }
-                // This frame's average speed: between its move over `long` and over `short`.
                 let nowRange = Self.range(move / long, move / short)
                 let wasRange: (low: CGFloat, high: CGFloat), earlier: CGFloat
                 if let speed {
@@ -924,13 +818,9 @@ private final class DebugDrawnMotion {
     private static func text(_ value: CGFloat) -> String { String(format: "%.2f", value) }
 }
 
-/// The coarse check on opacity as drawn, a backstop only: no change larger than 0.75 between
-/// samples at most 50 ms apart (a fade at the 12-a-second limit moves at most 0.6 in that time,
-/// Reduce Motion's 0.43). Samples further apart are not compared: a slow or dropped update is no
-/// pop (Codex r75). What the app asks of the opacity is checked as asked (`DebugFadeCheck`); a
-/// sample read a frame late is no pop here (17-motion probe, 2026-12-11: .63, .64, .86).
-/// Samples are dated by when they were read (a frame read late shows the opacity at its read,
-/// 17-motion 2026-12-12: 0.28 then 0.96 read 100 ms later).
+/// The coarse check on opacity as drawn: no change larger than 0.75 between samples at most 50 ms apart (a fade at the 12-a-second
+/// limit moves at most 0.6 in that time). Samples further apart are not compared: a slow or dropped update is no pop. Samples are
+/// dated by when they were read.
 struct DebugOpacityBackstop {
     static let most: CGFloat = 0.75
     static let window: CFTimeInterval = 0.05
@@ -940,7 +830,7 @@ struct DebugOpacityBackstop {
 
     mutating func reset() { samples = [] }
 
-    /// Adds a frame's opacity, drawn at `time`; true when it is a pop.
+    /// True when it is a pop.
     mutating func add(_ opacity: CGFloat, at time: CFTimeInterval) -> Bool {
         samples.removeAll { time - $0.time > Self.window + 0.001 }
         defer { samples.append((opacity, time)) }
@@ -948,12 +838,8 @@ struct DebugOpacityBackstop {
     }
 }
 
-/// Opacity with no opacity animation on the chain must stay steady: any step over 0.02 between two
-/// un-animated frames is a snap, regardless of read timing.
-/// - Catches flashes during an ordinary spring (e.g. 1 -> 0.5 -> 1) below the backstop's 0.75 (Codex SR31).
-/// - Catches discrete snaps even when a read stall expires the read-dated backstop (Codex r78).
-/// - Reserves the relaxed backstop for actual opacity animations, pairing with `DebugFadeCheck`'s post-background check (Codex r78).
-/// - When an opacity animation disappears, a step over 12/s * interval + 0.02 is a snap (premature fade end, Codex r79).
+/// Opacity with no opacity animation on the chain must stay steady: any step over 0.02 between two un-animated frames is a snap,
+/// whatever the read timing. When an opacity animation disappears, a step over 12/s * interval + 0.02 is a snap (a fade ended early).
 struct DebugSteadyOpacity {
     static let most: CGFloat = 0.02
     private var last: (opacity: CGFloat, animated: Bool, time: CFTimeInterval)?
@@ -962,7 +848,7 @@ struct DebugSteadyOpacity {
 
     mutating func reset() { last = nil }
 
-    /// Adds a frame's opacity, whether an opacity animation was on the chain, and its read time; true when it is a snap.
+    /// True when it is a snap.
     mutating func add(_ opacity: CGFloat, animated: Bool, at time: CFTimeInterval) -> Bool {
         defer { last = (opacity, animated, time) }
         guard let last, !animated else { return false }
@@ -972,10 +858,8 @@ struct DebugSteadyOpacity {
     }
 }
 
-/// Opacity must not reverse direction mid-fade (or while un-animated): while the opacity animation
-/// id stays the same (including `nil`), once opacity moves by more than 0.01 it sets a direction,
-/// and any later move against that direction by more than 0.03 from the extreme reached since is a
-/// pop. A new animation id resets the check.
+/// While the opacity animation id stays the same (including `nil`), a move of more than 0.01 sets a direction, and any later move
+/// against it by more than 0.03 from the extreme reached since is a pop. A new animation id resets the check.
 struct DebugOpacityReversal {
     static let step: CGFloat = 0.01
     static let reversal: CGFloat = 0.03
@@ -985,7 +869,7 @@ struct DebugOpacityReversal {
 
     mutating func reset() { state = nil }
 
-    /// Adds a frame's drawn opacity and opacity-animation id; true when it reverses.
+    /// True when it reverses.
     mutating func add(_ opacity: CGFloat, animation: String?) -> Bool {
         guard var current = state, current.animation == animation else {
             state = (animation, opacity, 0, opacity)
@@ -1030,10 +914,8 @@ struct DebugOpacityReversal {
     }
 }
 
-/// Opacity across an opacity-animation boundary (none->A, A->B, A->none) must stay continuous:
-/// whenever `opacityAnimation` changes between two samples, the new opacity must be within
-/// `12 * max(readInterval, 1/60) + 0.02` of the previous sample, else it pops (second round 33:
-/// catches a flash masked by back-to-back opacity animations).
+/// Whenever `opacityAnimation` changes between two samples, the new opacity must be within `12 * max(readInterval, 1/60) + 0.02` of the
+/// previous sample, else it pops: a flash masked by back-to-back opacity animations.
 struct DebugOpacityEdges {
     static let slack: CGFloat = 0.02
     private var last: (opacity: CGFloat, animation: String?, time: CFTimeInterval)?
@@ -1042,8 +924,7 @@ struct DebugOpacityEdges {
 
     mutating func reset() { last = nil }
 
-    /// Adds a frame's drawn opacity, opacity-animation id, and read time; true when an animation-id
-    /// boundary jumps past the allowed rate.
+    /// True when an animation-id boundary jumps past the allowed rate.
     mutating func add(_ opacity: CGFloat, animation: String?, at time: CFTimeInterval) -> Bool {
         defer { last = (opacity, animation, time) }
         guard let last, animation != last.animation else { return false }
@@ -1052,31 +933,23 @@ struct DebugOpacityEdges {
     }
 }
 
-/// What the app asked of the surface's opacity (Reduce Motion's fade), checked as asked, not as
-/// sampled: each fade's from and to values, duration and timing, and the state it was asked for.
+/// What the app asked of the surface's opacity (Reduce Motion's fade), checked as asked, not as sampled.
 /// - `fast`: the fade's curve at its steepest moves faster than 12 a second.
-/// - `against`: it heads away from what the state wants, when asked or, while it is the surface's
-///   last move, at any two frames running.
-/// - `jump`: a fade that turns another around starts away from where the one before had the
-///   opacity at that time (more than one frame at the limit), in the layer's own time, from when
-///   Core Animation began it (its `beginTime` once committed, read the next frame: Codex r75). One
-///   replaced before it began never moved: it is where it started. A limit: a fade replaced after
-///   it began but before a frame read its begin is taken as never begun (Codex r76, non-blocking).
-/// - `drawn`: while a committed fade runs (`[start, start + duration + 1/60]`), the drawn opacity
-///   left the fade's curve by more than 0.25 (a fade cut short or a mid-fade dip; at most once per
-///   fade: Codex r79, second round 32).
-/// A fade asked while the app is in the background (`seen` false) is not judged for `jump` and
-/// starts no timeline: what is drawn once the app is back is judged frame by frame
-/// (testLeavingTheAppMidWay on 17-motion, 2026-12-12: four `jump,from1.00,was0.00`).
+/// - `against`: it heads away from what the state wants, when asked or, while it is the surface's last move, at any two frames
+///   running.
+/// - `jump`: a fade that turns another around starts away from where the one before had the opacity at that time, in the layer's own
+///   time. One replaced before it began never moved. A limit: a fade replaced after it began but before a frame read its begin is
+///   taken as never begun.
+/// - `drawn`: while a committed fade runs, the drawn opacity left the fade's curve by more than 0.25; at most once per fade.
+/// A fade asked while the app is in the background (`seen` false) is not judged for `jump` and starts no timeline.
 struct DebugFadeCheck {
     struct Fade {
-        /// When Core Animation began it, in the layer's time (a slowed window keeps its pace);
-        /// nil until it is committed (`began(at:)`).
+        /// When Core Animation began it, in the layer's time; nil until it is committed (`began(at:)`).
         var start: CFTimeInterval?
         var from: CGFloat
         var to: CGFloat
         var duration: CFTimeInterval
-        /// Its timing's control points; nil: linear.
+        /// Nil: linear.
         var timing: (CGPoint, CGPoint)?
     }
 
@@ -1084,24 +957,21 @@ struct DebugFadeCheck {
     private(set) var issues: [String] = []
     private(set) var unseen = 0
     private var last: Fade?
-    /// The last fade is the surface's last move (no draw without a fade came after it).
+    /// No draw without a fade came after the last fade.
     private var current = false
     private var previousCurrent = false
     private var againstFrames = 0
-    /// Whether a `drawn` issue was already recorded for the current fade.
     private var flaggedDrawn = false
-    /// The last opacity drawn on screen for the surface, in the layer's time.
+    /// In the layer's time.
     private var lastDrawn: (opacity: CGFloat, time: CFTimeInterval)?
 
-    /// The surface was drawn again for a change: what follows (a fade, or none) is its move now.
     mutating func rendered() {
         previousCurrent = current
         current = false
     }
 
-    /// What the surface drew on a frame, in the layer's time: re-establishes continuity for the
-    /// first fade after the background when no fade timeline is left (Codex r78), and checks an
-    /// active committed fade against its own curve (Codex r79, second round 32).
+    /// What the surface drew on a frame, in the layer's time: re-establishes continuity for the first fade after the background, and checks
+    /// an active committed fade against its own curve.
     mutating func drawn(_ opacity: CGFloat, at time: CFTimeInterval) {
         lastDrawn = (opacity, time)
         guard current, !flaggedDrawn, let last, let start = last.start,
@@ -1113,7 +983,7 @@ struct DebugFadeCheck {
         }
     }
 
-    /// A fade asked for at `now` (the layer's time), its `start` nil until it begins.
+    /// `now` is the layer's time.
     mutating func requested(_ fade: Fade, at now: CFTimeInterval, wanted: Bool, seen: Bool) {
         let end: CGFloat = wanted ? 1 : 0
         if fade.to != end { issues.append("against,to\(Self.text(fade.to)),want\(wanted ? 1 : 0)") }
@@ -1145,21 +1015,18 @@ struct DebugFadeCheck {
         flaggedDrawn = false
     }
 
-    /// The surface's opacity animation as committed: its `beginTime` (0 until it is) dates the
-    /// last fade asked for.
+    /// The animation's `beginTime` as committed (0 until it is) dates the last fade asked for.
     mutating func began(at beginTime: CFTimeInterval) {
         guard beginTime > 0, current, last?.start == nil else { return }
         last?.start = beginTime
     }
 
-    /// One frame: what the state wants of the surface now.
     mutating func frame(wanted: Bool) {
         guard current, let last else { return }
         againstFrames = last.to != (wanted ? 1 : 0) ? againstFrames + 1 : 0
         if againstFrames == 2 { issues.append("against,frames,to\(Self.text(last.to)),want\(wanted ? 1 : 0)") }
     }
 
-    /// The opacity the fade asks for at `time` (its layer's time).
     static func value(of fade: Fade, at time: CFTimeInterval) -> CGFloat {
         guard let start = fade.start else { return fade.from }
         guard fade.duration > 0 else { return fade.to }
@@ -1167,7 +1034,6 @@ struct DebugFadeCheck {
         return fade.from + (fade.to - fade.from) * progress(at: x, fade.timing)
     }
 
-    /// The curve's progress at the share `x` of its time.
     static func progress(at x: CGFloat, _ timing: (CGPoint, CGPoint)?) -> CGFloat {
         guard let (p1, p2) = timing else { return x }
         var low: CGFloat = 0, high: CGFloat = 1
@@ -1178,8 +1044,7 @@ struct DebugFadeCheck {
         return bezier((low + high) / 2, p1.y, p2.y)
     }
 
-    /// The curve's steepest slope (progress over the share of time): 1 when linear, about 1.72
-    /// for ease in and out.
+    /// The curve's steepest slope (progress over the share of time): 1 when linear.
     static func steepest(_ timing: (CGPoint, CGPoint)?) -> CGFloat {
         guard let (p1, p2) = timing else { return 1 }
         var most: CGFloat = 0
@@ -1192,7 +1057,6 @@ struct DebugFadeCheck {
         return most
     }
 
-    /// The timing's control points.
     static func points(_ timing: CAMediaTimingFunction?) -> (CGPoint, CGPoint)? {
         guard let timing else { return nil }
         var one: [Float] = [0, 0], two: [Float] = [0, 0]

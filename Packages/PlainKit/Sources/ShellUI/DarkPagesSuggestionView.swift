@@ -4,24 +4,16 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// The one suggestion to choose a page appearance (docs/research/dark-pages-optin.md, "The
-/// suggestion"): a small glass card by the address bar, above the pill at the bottom and under it
-/// in the top bar. It asks a question with two answers, so it has a title, one sentence and two
-/// worded buttons, like a TipKit tip, rather than the one-line toast. It never blocks the page.
-/// It suggests Dark on a light page in dark colors and Light on a dark page in light colors
-/// (`theme`), in the same words.
-///
-/// The shell decides when it shows (`DarkPagesSuggestion`) and hides it the moment its page is no
-/// longer the one on screen; the card only lays itself out, times itself out and reports.
+/// The one suggestion to choose a page appearance: Dark on a light page in dark colors, Light on a dark page in light colors (`theme`). The
+/// shell decides when it shows (`DarkPagesSuggestion`) and hides it the moment its page is not on screen.
 final class DarkPagesSuggestionView: UIView {
-    /// How the card went away.
     enum Outcome {
         case turnOn, noThanks, timedOut, hidden
     }
 
     /// Called once per showing, after it starts leaving.
     var onFinish: (Outcome) -> Void = { _ in }
-    /// Called when it has left the screen, after its fade.
+    /// After its fade.
     var onHidden: () -> Void = {}
 
     private let glass = Glass.makeView(shape: .rounded(22), interactive: true, tint: Palette.cardGlassTint)
@@ -37,8 +29,7 @@ final class DarkPagesSuggestionView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        // Past this size the question and its answers would cover the page on the smallest phone,
-        // and not fit at all on one on its side; the card never blocks the page.
+        // Past this size it would cover the page on the smallest phone, and not fit on one on its side.
         maximumContentSizeCategory = .accessibilityExtraLarge
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
@@ -59,11 +50,9 @@ final class DarkPagesSuggestionView: UIView {
         title.numberOfLines = 0
         message.font = .preferredFont(forTextStyle: .subheadline)
         message.adjustsFontForContentSizeCategory = true
-        // The ink, not the secondary grey: on glass the grey read as disabled. The title's weight
-        // carries the hierarchy.
+        // The ink, not the secondary grey, which reads as disabled on glass.
         message.textColor = Palette.textPrimary
         message.numberOfLines = 0
-        // The words wrap in the width the card is given; they never ask for a wider one.
         for label in [title, message] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
 
         configure(noThanks, title: String(localized: "No Thanks"), color: Palette.textPrimary, weight: .regular, id: "darkPagesSuggestion.noThanks")
@@ -96,9 +85,7 @@ final class DarkPagesSuggestionView: UIView {
             column.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -Spacing.s),
         ])
 
-        // A swipe that lands on the card is meant for the page: the card goes, as it does when the
-        // bar collapses. At the large text sizes it covers the page's middle, and it kept every
-        // swipe there, so the page stood still under it.
+        // A swipe that lands on the card is meant for the page: the card goes.
         addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(swiped)))
 
         wordsElement = UIAccessibilityElement(accessibilityContainer: self)
@@ -112,18 +99,17 @@ final class DarkPagesSuggestionView: UIView {
         }
     }
 
-    /// The narrowest it is under a top bar, where the pill can be a third of this (beside a side
-    /// pane on the open Duo, upright): the question in two lines, its answers whole.
+    /// Under a top bar the pill can be a third of this.
     static let narrowest: CGFloat = 360
 
-    /// At the accessibility sizes the words take the icon's room (beside it they broke mid-word).
+    /// At the accessibility sizes the words take the icon's room: beside it they break mid-word.
     private func fitTextSize() {
         icon.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         for button in [noThanks, turnOn] { button.setNeedsUpdateConfiguration() }
         setNeedsLayout()
     }
 
-    /// The buttons stand one over the other where they don't fit whole side by side, at any size.
+    /// Where they don't fit whole side by side, at any size.
     private func stackButtonsIfNeeded() {
         // Two gaps: the spacer before them has one too.
         let open = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
@@ -132,13 +118,12 @@ final class DarkPagesSuggestionView: UIView {
         let axis: NSLayoutConstraint.Axis = stacked ? .vertical : .horizontal
         guard buttons.axis != axis else { return }
         buttons.axis = axis
-        // Stacked, each has the card's whole width: hugging its title, a button kept the width it
-        // was squeezed to side by side and went on wrapping.
+        // Stacked, a button that hugs its title keeps the width it was squeezed to side by side and goes on wrapping.
         for button in [noThanks, turnOn] { button.contentHorizontalAlignment = stacked ? .trailing : .center }
         buttonsSpacer.isHidden = stacked
     }
 
-    /// What it suggests: Dark or Light (never Off). Set before `show()`.
+    /// Never Off. Set before `show()`.
     var theme = PageAppearance.dark {
         didSet { if theme != oldValue { applyTheme() } }
     }
@@ -150,7 +135,6 @@ final class DarkPagesSuggestionView: UIView {
             : String(localized: "Show every website dark, even ones made only in light?")
         message.text = question
         turnOn.configuration?.title = light ? String(localized: "Use Light") : String(localized: "Use Dark")
-        // VoiceOver reads the card as one sentence, then its two buttons.
         wordsElement?.accessibilityLabel = String(localized: "Page Appearance. \(question)")
     }
 
@@ -175,25 +159,22 @@ final class DarkPagesSuggestionView: UIView {
         configuration.title = title
         configuration.baseForegroundColor = color
         configuration.contentInsets = .init(top: 0, leading: Spacing.s, bottom: 0, trailing: Spacing.s)
-        // One line, always: a title that may wrap kept the width of an earlier, narrower layout and
-        // stayed on two lines where it had room for one. Without room the answers stack.
+        // A title that may wrap keeps the width of an earlier, narrower layout.
         configuration.titleLineBreakMode = .byTruncatingTail
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak button] attributes in
             var attributes = attributes
-            // The button's own size, which the card caps.
             let font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: button?.traitCollection)
             attributes.font = weight == .regular ? font : font.bold()
             return attributes
         }
         button.configuration = configuration
         button.accessibilityIdentifier = id
-        // Under every width the card may be given: the answers stack, they never widen it.
+        // The answers never widen the card.
         button.setContentCompressionResistancePriority(.init(650), for: .horizontal)
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
     }
 
-    /// Shows the card and starts its clock (none while VoiceOver runs: it stays until answered or
-    /// the page changes).
+    /// No clock while VoiceOver runs: it stays until answered or the page changes.
     func show() {
         guard !isShowing else { return }
         isShowing = true
@@ -218,8 +199,7 @@ final class DarkPagesSuggestionView: UIView {
     /// Which way it slides in: up from the pill below it, down from the bar above it.
     var slideOffset: CGFloat = 12
 
-    /// Takes the card away without an answer (its page left the screen, something else needs the
-    /// place). Counts as ignored.
+    /// Without an answer: its page left the screen, or something else needs the place.
     func hide() {
         finish(.hidden)
     }

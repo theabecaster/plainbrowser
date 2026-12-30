@@ -3,16 +3,12 @@ import CoreGraphics
 import DesignSystem
 import Foundation
 
-// The side pane's divider as plain values, free of UIKit so `swift test` checks every rest, line
-// and release on macOS (docs/research/resizable-pane.md). The browser feeds it the pages' span
-// from `DuoLayout` and the finger's travel, and applies what it returns.
+// Plain values free of UIKit, so `swift test` checks them on macOS.
 
-/// The width the side pane rests at in a window (kept with the scene). One width for Reader, Find
-/// and History: switching what the pane shows never moves the page.
+/// Kept with the scene. One width for every section: switching what the pane shows never moves the page.
 enum SidePaneWidth: String, CaseIterable, Comparable, Sendable {
     case narrow, half, wide
 
-    /// Its share of the pages' width.
     var fraction: CGFloat {
         switch self {
         case .narrow: CGFloat(FixedChoices.sidePaneFraction)
@@ -21,7 +17,6 @@ enum SidePaneWidth: String, CaseIterable, Comparable, Sendable {
         }
     }
 
-    /// What VoiceOver and the divider's menu call it.
     var title: String {
         switch self {
         case .narrow: String(localized: "Narrow")
@@ -35,32 +30,28 @@ enum SidePaneWidth: String, CaseIterable, Comparable, Sendable {
     }
 }
 
-/// Where the divider can rest for one layout: the pages' span, the rests that fit it, and the two
-/// lines past which letting go closes the pane or hands it the whole width.
+/// Where the divider can rest for one layout, and the two lines past which letting go closes the pane or hands it the whole width.
 struct SidePaneDividerGeometry: Equatable {
-    /// One place the divider rests: the width it stands for and the pane's width there.
     struct Rest: Equatable {
         var width: SidePaneWidth
         var paneWidth: CGFloat
     }
 
-    /// The pages' span (between the sidebar and the window's edge): the pane and the page share it.
+    /// Between the sidebar and the window's edge: the pane and the page share it.
     var span: ClosedRange<CGFloat>
-    /// The rests that fit, narrowest first. Narrow is always one.
+    /// Narrowest first. Narrow is always one.
     var rests: [Rest]
     var minimumPane: CGFloat
     var minimumPage: CGFloat
 
     var width: CGFloat { span.upperBound - span.lowerBound }
 
-    /// The pane at or under this width when the finger lifts: it closes.
+    /// At or under this width when the finger lifts, the pane closes.
     var closeLine: CGFloat { minimumPane * CGFloat(FixedChoices.sidePaneDismissShare) }
-    /// The pane at or over this width (the page at or under its share of the minimum): it takes
-    /// the whole width.
+    /// At or over this width it takes the whole width.
     var takeOverLine: CGFloat { width - minimumPage * CGFloat(FixedChoices.sidePaneDismissShare) }
 
-    /// The rests for a span of `width` points: Narrow (at least the pane's minimum), then Half and
-    /// Two Thirds where each leaves the page its minimum and sits clear of the rest before it.
+    /// Half and Two Thirds are rests only where each leaves the page its minimum and sits clear of the rest before it.
     init(span: ClosedRange<CGFloat>) {
         self.span = span
         minimumPane = CGFloat(FixedChoices.sidePaneMinimumWidth)
@@ -76,50 +67,43 @@ struct SidePaneDividerGeometry: Equatable {
         self.rests = rests
     }
 
-    /// One rest only, at `paneWidth` (a split: the pane holds the second pane's place).
+    /// For a split: the pane holds the second pane's place.
     init(span: ClosedRange<CGFloat>, onlyRest paneWidth: CGFloat) {
         self.init(span: span)
         rests = [Rest(width: .narrow, paneWidth: paneWidth)]
     }
 
-    /// The rest a request shows as here: itself where it fits, else the widest that does below it
-    /// (Half asked for in the inner screen's portrait shows Narrow, and comes back on rotation).
+    /// The request where it fits, else the widest that does below it.
     func rest(for request: SidePaneWidth) -> Rest {
         rests.last { $0.width <= request } ?? rests[0]
     }
 
-    /// The divider's x for a pane `paneWidth` wide.
     func dividerX(paneWidth: CGFloat) -> CGFloat { span.upperBound - paneWidth }
 
-    /// The pane's width for a divider at `x`, kept inside the span.
+    /// Kept inside the span.
     func paneWidth(dividerX x: CGFloat) -> CGFloat {
         min(width, max(0, span.upperBound - x))
     }
 }
 
-/// Where the divider goes when the finger lifts.
 enum SidePaneDividerOutcome: Equatable {
     case rest(SidePaneWidth)
     case close
     case takeOver
 
-    /// Whether it ends at the edge (the pane closed or full width).
     var isDismissal: Bool { self == .close || self == .takeOver }
 }
 
-/// One drag of the divider: the pane's width under the finger, the haptics it calls for on the
-/// way (a tick at each rest it passes, the threshold where closing or taking over arms, a tick
-/// where either disarms) and where it settles on release (docs/ui-reference.md, "Haptics").
+/// One drag of the divider (docs/ui-reference.md, "Haptics").
 struct SidePaneDividerDrag {
     let geometry: SidePaneDividerGeometry
-    /// The pane's width when the finger came down (the full width when it had taken over).
+    /// The full width when it had taken over.
     let startWidth: CGFloat
     private(set) var paneWidth: CGFloat
-    /// The finger is past the close line or the take-over line: letting go there does it.
+    /// Armed past the close line or the take-over line: letting go there does it.
     private var close: ThresholdLatch
     private var takeOver: ThresholdLatch
-    /// Which side of each rest the divider is on (-1 narrower, 1 wider), 0 while it sits on the
-    /// rest it started from: leaving that rest is not passing it. Changes only past the hysteresis.
+    /// Which side of each rest the divider is on (-1 narrower, 1 wider); 0 on the rest it started from: leaving that rest is not passing it.
     private var sides: [Int]
 
     init(geometry: SidePaneDividerGeometry, startWidth: CGFloat) {
@@ -141,14 +125,11 @@ struct SidePaneDividerDrag {
     var isCloseArmed: Bool { close.isArmed }
     var isTakeOverArmed: Bool { takeOver.isArmed }
 
-    /// The finger moved the divider by `travel` points (positive toward the trailing edge, which
-    /// narrows the pane). Returns the haptic this frame calls for, if any: a line crossed wins over
-    /// a rest passed in the same frame, and the 60 ms gate keeps two frames' worth apart anyway.
+    /// `travel`: points, positive toward the trailing edge, which narrows the pane. A line crossed wins over a rest passed in the same frame.
     mutating func move(travel: CGFloat) -> Haptic? {
         paneWidth = min(geometry.width, max(0, startWidth - travel))
         let lines = close.update(-paneWidth) ?? takeOver.update(paneWidth)
         let tick = updateRests()
-        // Past a line the rests are behind the finger: only the line speaks.
         return lines ?? (close.isArmed || takeOver.isArmed ? nil : tick)
     }
 
@@ -166,12 +147,8 @@ struct SidePaneDividerDrag {
         return passed ? .selection : nil
     }
 
-    /// Where the divider settles when the finger lifts moving at `velocity` points per second
-    /// (positive widens the pane):
-    /// - past a line (armed): closes or takes over;
-    /// - a fast release outward beyond the last rest: closes or takes over without the line;
-    /// - a flick: the next rest in its direction;
-    /// - else the rest nearest where the release would carry it.
+    /// `velocity`: points per second, positive widens the pane. Past a line, or on a fast release outward beyond the last rest: closes or takes
+    /// over. A flick: the next rest in its direction. Else the rest nearest where the release would carry it.
     func outcome(velocity: CGFloat) -> SidePaneDividerOutcome {
         if close.isArmed { return .close }
         if takeOver.isArmed { return .takeOver }
@@ -191,20 +168,16 @@ struct SidePaneDividerDrag {
         return .rest(nearest.width)
     }
 
-    /// The haptic the release plays: nothing when a line was announced while the finger was down
-    /// or the divider settles on a rest (the ticks on the way said it); a tap for a flick that
-    /// closes or takes over without having armed (rule 3: one haptic per outcome).
+    /// A tap for a flick that closes or takes over without having armed; else the ticks or the line already said it.
     func releaseHaptic(for outcome: SidePaneDividerOutcome) -> Haptic? {
         guard outcome.isDismissal, !close.isArmed, !takeOver.isArmed else { return nil }
         return .tap
     }
 }
 
-/// The divider's steps for VoiceOver's adjust and the keyboard: Narrow, the rests that fit, then
-/// the whole width. Neither closes the pane (its × and Hide Side Pane do).
+/// For VoiceOver's adjust and the keyboard. Neither closes the pane.
 enum SidePaneDividerStep {
-    /// The state one step wider (`wider`) or narrower than `current` (`takesOver` for the whole
-    /// width), nil at the end.
+    /// `takesOver` stands for the whole width; nil at the end.
     static func step(
         from current: SidePaneWidth, takesOver: Bool, wider: Bool, geometry: SidePaneDividerGeometry
     ) -> (width: SidePaneWidth, takesOver: Bool)? {

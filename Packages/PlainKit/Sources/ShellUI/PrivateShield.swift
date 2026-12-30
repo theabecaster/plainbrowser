@@ -3,17 +3,10 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// What covers a window's private tabs (docs/state-rules.md, "Private lock"): the private Coal,
-/// drawn dark in both appearances, with the private mark in Coal's ink in a soft glowing disc and
-/// the private start screen's glow low at the bottom.
-/// - `cover`: the disc alone, put up as the app stops being active, so the system's snapshot (the
-///   app switcher) shows nothing of the private tabs.
-/// - `locked`: Safari's locked screen, "Buttons low": the disc, "Private Browsing is Locked" and
-///   how many tabs wait behind it in the upper middle; a wide Unlock with Face ID (Touch ID,
-///   Optic ID, or Unlock with the passcode) and Leave Private low, in thumb reach.
-/// The disc sits in the same place in both, so the cover turns into the locked screen without a
-/// jump. One centered column, capped in a wide window. It sits on top of the window, over
-/// sheets and the switcher, and takes every touch.
+/// What covers a window's private tabs, over sheets and the switcher (docs/state-rules.md, "Private lock").
+/// - `cover`: the disc alone, put up as the app stops being active, so the system's snapshot shows nothing of the private tabs.
+/// - `locked`: the disc, the words and the buttons.
+/// The disc sits in the same place in both, so the cover turns into the locked screen without a jump.
 final class PrivateShield: UIView {
     enum Look: Equatable { case cover, locked }
 
@@ -39,13 +32,11 @@ final class PrivateShield: UIView {
         accessibilityIdentifier = "privateShield"
         accessibilityViewIsModal = true
 
-        // The private start screen's glow, low at the bottom, under the buttons.
         glow.colors = [Palette.privateGlow.withAlphaComponent(0).cgColor, Palette.privateGlow.cgColor]
         glow.startPoint = CGPoint(x: 0.5, y: 0.5)
         glow.endPoint = CGPoint(x: 0.5, y: 1)
         layer.addSublayer(glow)
 
-        // The mark in a soft disc of its own light: Coal's ink, faint, with a glow around it.
         disc.backgroundColor = Palette.privateAccent.withAlphaComponent(0.12)
         disc.layer.borderColor = Palette.privateAccent.withAlphaComponent(0.1).cgColor
         disc.layer.borderWidth = 0.5
@@ -54,7 +45,7 @@ final class PrivateShield: UIView {
         disc.layer.shadowRadius = 28
         disc.layer.shadowOffset = .zero
         disc.isAccessibilityElement = false
-        // Its own colour, not a tint: UIKit's Increase Contrast copy of the tint can come out blue.
+        // UIKit's Increase Contrast copy of a tint can come out blue.
         mark.image = UIImage(glyph: .privateMark)?.withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal)
         mark.contentMode = .center
         mark.translatesAutoresizingMaskIntoConstraints = false
@@ -108,7 +99,7 @@ final class PrivateShield: UIView {
         controls.spacing = Spacing.xs
         controls.addArrangedSubview(unlockButton)
         controls.addArrangedSubview(leaveButton)
-        // At the largest text sizes the buttons keep their whole words; the title gives way first.
+        // At the largest text sizes the title gives way first.
         for button in [unlockButton, leaveButton] {
             button.setContentCompressionResistancePriority(.defaultHigh + 1, for: .vertical)
         }
@@ -124,10 +115,7 @@ final class PrivateShield: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// One column down the middle (`FixedChoices.privateLockColumnWidth` at most): the disc's
-    /// centre at a fixed share of the height (`privateLockMarkHeight`), the words under it, the
-    /// buttons at the bottom. In a short window (a phone on its side) the disc and the words give
-    /// way upward before they would touch the buttons.
+    /// The disc's centre at a fixed share of the height. In a short window the disc and the words give way upward before they touch the buttons.
     private func layOut() {
         let safe = safeAreaLayoutGuide
         let column = UILayoutGuide()
@@ -139,14 +127,11 @@ final class PrivateShield: UIView {
         let markHeight = above.heightAnchor.constraint(equalTo: safe.heightAnchor, multiplier: FixedChoices.privateLockMarkHeight)
         markHeight.priority = .defaultHigh
         let markPlace = disc.centerYAnchor.constraint(equalTo: above.bottomAnchor)
-        // Below the words' and the buttons' own hold on their height, or they are cut instead of
-        // the disc moving up.
+        // Below the words' and the buttons' own hold on their height, or they are cut instead of the disc moving up.
         markPlace.priority = .defaultHigh - 1
         let discSize = disc.widthAnchor.constraint(equalToConstant: 88)
         self.discSize = discSize
-        // Centred on the window, not its safe area: the Duo's outer screen has a side inset
-        // (the status bar's column) that would push the column off the middle. The safe area
-        // still bounds it.
+        // Not its safe area: the Duo's outer screen has a side inset (the status bar's column).
         let middle = column.centerXAnchor.constraint(equalTo: centerXAnchor)
         middle.priority = .defaultHigh
         NSLayoutConstraint.activate([
@@ -184,8 +169,7 @@ final class PrivateShield: UIView {
         }
     }
 
-    /// The text size of the words and the buttons: the user's, up to the largest that leaves room
-    /// for both buttons where the height is short (a phone on its side).
+    /// The user's size, up to the largest that leaves room for both buttons where the height is short.
     private var textTraits: UITraitCollection {
         UITraitCollection(preferredContentSizeCategory: textIsCapped ? .extraExtraExtraLarge : traitCollection.preferredContentSizeCategory)
     }
@@ -196,7 +180,6 @@ final class PrivateShield: UIView {
 
     private func sizeWords() {
         title.font = UIFont.preferredFont(forTextStyle: .title2, compatibleWith: textTraits).withWeight(.semibold)
-        // Where the size is capped there is no room for a second line.
         title.numberOfLines = textIsCapped ? 1 : 0
         title.adjustsFontSizeToFitWidth = textIsCapped
         title.minimumScaleFactor = textIsCapped ? 0.6 : 0
@@ -208,7 +191,7 @@ final class PrivateShield: UIView {
         leaveButton.setNeedsUpdateConfiguration()
     }
 
-    /// A smaller disc where the height is short (a phone on its side).
+    /// Smaller where the height is short.
     private func sizeDisc() {
         let side: CGFloat = traitCollection.verticalSizeClass == .compact ? 64 : 88
         discSize?.constant = side
@@ -225,12 +208,9 @@ final class PrivateShield: UIView {
         CATransaction.commit()
     }
 
-    /// The cover (the disc alone) or the locked screen, with the button named for `biometry` and
-    /// the count of the window's private tabs.
+    /// `tabCount`: the window's private tabs.
     func set(_ look: Look, biometry: PrivateLockBiometry, tabCount: Int) {
         self.look = look
-        // The cover keeps the words' and the buttons' room, so the disc stays put as the locked
-        // screen takes its place.
         words.alpha = look == .cover ? 0 : 1
         controls.alpha = look == .cover ? 0 : 1
         controls.isUserInteractionEnabled = look == .locked
@@ -238,14 +218,10 @@ final class PrivateShield: UIView {
         count.isHidden = tabCount == 0
         unlockButton.configuration?.title = PrivateLockRules.unlockTitle(biometry)
         unlockButton.configuration?.image = UIImage(systemName: PrivateLockRules.unlockSymbol(biometry))
-        // The cover is one element ("Private tabs hidden"); the locked screen reads its title,
-        // its count and its buttons.
         isAccessibilityElement = look == .cover
         accessibilityLabel = look == .cover ? String(localized: "Private tabs hidden") : nil
     }
 
-    /// The disc, the words and the buttons fade in on the Coal, which is already opaque
-    /// (`Motion.privateUncover`): the locked screen arriving while the user moves to private.
     func fadeContentsIn() {
         let parts: [UIView] = [disc, words, controls]
         let targets = parts.map(\.alpha)
@@ -255,7 +231,6 @@ final class PrivateShield: UIView {
         }
     }
 
-    /// An unlock is asking: the button waits for it.
     func setUnlocking(_ unlocking: Bool) {
         unlockButton.isEnabled = !unlocking
     }

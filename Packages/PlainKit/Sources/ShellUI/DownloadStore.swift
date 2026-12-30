@@ -4,8 +4,7 @@ import PerfSignposts
 import Storage
 import WebEngine
 
-/// The Downloads list across launches, in the app's database (`DownloadEntry`). Without a
-/// database (it could not open) the list lives in memory only.
+/// Without a database (it could not open) the list lives in memory only.
 nonisolated final class StorageDownloadStore: DownloadListStore {
     private let provider: DatabaseProvider
 

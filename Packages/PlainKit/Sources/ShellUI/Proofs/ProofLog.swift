@@ -4,19 +4,16 @@ import Foundation
 import Network
 import os
 
-/// Where the Messages phase 0 proofs keep their results and state (docs/research/messages-proofs.md):
-/// the isolated run's folder (`TestIsolation`, `-PlainTestStore` on the device), never the
-/// owner's. Every read and write runs here, off the main thread.
+/// The Messages proofs' results and state, in the isolated run's folder, never the user's. Reads and writes run off the main thread.
 actor ProofLog {
-    /// `-PlainProofsRun <id>` (the unattended run, `scripts/proofs-duo.sh run-all`): results go to
-    /// a folder of that run's own, beside the test store, so a driver's `-PlainResetStore` between
-    /// proofs empties the proofs' state but never the results already written.
+    /// `-PlainProofsRun <id>` (`scripts/proofs-duo.sh run-all`): results go to a folder of that run's own, so a driver's `-PlainResetStore`
+    /// between proofs never empties them.
     static let runArgument = "-PlainProofsRun"
 
     enum Place: Sendable {
-        /// Results: JSON and CSV the lead pulls.
+        /// To pull from the device.
         case results
-        /// State that a reset must empty: the zoom's openers, the memory run's marker.
+        /// What a reset must empty.
         case state
     }
 
@@ -35,7 +32,7 @@ actor ProofLog {
         }
     }
 
-    /// The unattended run's id: letters, digits and dashes only (it names a folder).
+    /// Letters, digits and dashes only (it names a folder).
     nonisolated static var runID: String? {
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: runArgument), index + 1 < arguments.count else { return nil }
@@ -45,11 +42,10 @@ actor ProofLog {
         return run
     }
 
-    /// Unattended runs kept besides this one: a run whose pull failed can still be pulled
-    /// (`scripts/proofs-duo.sh pull-run <id>`) after the next run started.
+    /// Besides this one: a run whose pull failed can still be pulled after the next started.
     static let keptRuns = 3
 
-    /// Older unattended runs' folders go, all but the newest `keptRuns` (ids sort by time).
+    /// Ids sort by time.
     func removeOtherRuns() {
         guard let results, results != folder else { return }
         let all = results.deletingLastPathComponent()
@@ -65,7 +61,6 @@ actor ProofLog {
         place == .results ? results : folder
     }
 
-    /// Writes `value` as pretty JSON to `<name>.json`; returns the file's name.
     @discardableResult
     func write(_ value: some Encodable & Sendable, as name: String, in where: Place = .results) -> String? {
         guard let folder = place(`where`) else { return nil }
@@ -83,7 +78,6 @@ actor ProofLog {
         }
     }
 
-    /// Reads `<name>.json`, or nil.
     func read<T: Decodable & Sendable>(_ type: T.Type, from name: String, in where: Place = .results) -> T? {
         guard let folder = place(`where`), let data = try? Data(contentsOf: folder.appending(path: "\(name).json")) else { return nil }
         let decoder = JSONDecoder()
@@ -91,7 +85,6 @@ actor ProofLog {
         return try? decoder.decode(type, from: data)
     }
 
-    /// Appends a line to `<name>.csv`, creating it with `header` first.
     func append(line: String, to name: String, header: String) {
         guard let folder = results else { return }
         let file = folder.appending(path: "\(name).csv")
@@ -119,7 +112,6 @@ actor ProofLog {
         return FileManager.default.fileExists(atPath: folder.appending(path: name).path)
     }
 
-    /// A file name stamp, sortable.
     nonisolated static func stamp(_ date: Date = Date()) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -129,23 +121,18 @@ actor ProofLog {
     }
 }
 
-/// Where a run happened: the network and region, written with every result (§14 asks for two
-/// regions and LTE).
 nonisolated struct ProofContext: Codable, Sendable {
     var network: String
     var region: String
     var note: String
     var system: String
     var date: Date
-    /// How the proofs measure, bumped when a measure changes meaning, so the summary never
-    /// scores an older result by today's rules. 2: playing needs sound, the memory proof counts
-    /// live seconds, a back zoom records its card's shift.
+    /// Bumped when a measure changes meaning, so the summary never scores an older result by today's rules.
     var harness = ProofContext.harnessVersion
 
     static let harnessVersion = 2
 }
 
-/// Watches the network path for the results' `network` field, off the main thread.
 nonisolated final class ProofNetwork: @unchecked Sendable {
     private let monitor = NWPathMonitor()
     private let lock = NSLock()

@@ -2,15 +2,9 @@
 import BrowserCore
 import UIKit
 
-/// The swipe in from the sidebar's edge shows a hidden sidebar where the page has no history
-/// that way (owner, 2026-12-01: "swiping from the side the tabs pane is on should show it", then
-/// "Go back"): Tab Layout Left takes the leading edge, Right the trailing one (mirrored in
-/// right-to-left, as the column is). With history that way the edge is the page's, as without
-/// the sidebar: WebKit's swipe back (or the opener swipe) or forward runs, and this one does not
-/// begin. Where it begins, WebKit's swipes and the side pane's on the same edge wait for it to
-/// fail. Shown, the sidebar's own drag hides it again. The edge follows the finger 1:1 through
-/// the sidebar's drag (Hidden, Rail, Expanded) and springs to rest with it
-/// (docs/state-rules.md, "The sidebar"; docs/decisions.md, "The skinny bar and the full sidebar").
+/// The swipe in from the sidebar's edge shows a hidden sidebar where the page has no history that way; with history the edge is the
+/// page's. Where it begins, WebKit's swipes and the side pane's on the same edge wait for it to fail (docs/state-rules.md, "The
+/// sidebar").
 final class SidebarEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     weak var browser: BrowserViewController?
     let pan = UIScreenEdgePanGestureRecognizer()
@@ -24,7 +18,6 @@ final class SidebarEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         updateEdge()
     }
 
-    /// The screen edge the sidebar sits on now (`sidebarScreenEdge`); none without a sidebar.
     func updateEdge() {
         let edge = browser?.sidebarScreenEdge ?? []
         if pan.edges != edge { pan.edges = edge }
@@ -34,8 +27,7 @@ final class SidebarEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         browser?.sidebarEdgeSwipeMayBegin ?? false
     }
 
-    /// WebKit's own edge swipes and the side pane's on the same edge wait for this one to fail,
-    /// only while it may begin: with history that way the page's swipe never waits for it.
+    /// The other edge swipes wait for this one to fail only while it may begin.
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
     ) -> Bool {

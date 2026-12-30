@@ -3,9 +3,7 @@ import FeatureUI
 import Foundation
 import Messages
 
-// A chat's gallery (docs/research/chat-gallery-design.md) as the interface reads it: the engine's
-// pages and pins, in the interface's types. Hide and Hide Media set on this device count before
-// the store has them, as the conversation's own reads do.
+// Hide and Hide Media set on this device count before the store has them, as the conversation's own reads do.
 extension MessagesServiceModel {
     func galleryPage(_ tab: ChatGalleryTab, in conversation: UUID, after cursor: ChatGalleryCursor?, includeHidden: Bool) async -> ChatGalleryPage {
         let chat = Self.string(conversation)
@@ -13,7 +11,7 @@ extension MessagesServiceModel {
             Self.tab(tab), conversationID: chat, after: cursor.map { GalleryCursor(sortKey: $0.sortKey, messageRow: $0.row, position: $0.position) },
             includeHidden: includeHidden
         )
-        // Mapped off the main thread (AGENTS.md; lead): a read again maps every loaded page.
+        // Off the main thread: a read maps every loaded page.
         let items = await Self.mapped(page.items, ahead: aheadMarks(), includeHidden: includeHidden)
         return ChatGalleryPage(items: items, next: page.next.map { ChatGalleryCursor(sortKey: $0.sortKey, row: $0.messageRow, position: $0.position) })
     }
@@ -46,18 +44,15 @@ extension MessagesServiceModel {
         service.loadAttachment(messageID: Self.string(item.message), index: item.index, conversationID: Self.string(conversation))
     }
 
-    /// Hides and Unhides made here that the store has not published yet, by message.
     private func aheadMarks() -> [String: Bool] {
         service.hiddenAhead.mapValues(\.hidden)
     }
 
-    /// The engine's items in the interface's types, off the main thread.
     @concurrent
     nonisolated static func mapped(_ items: [GalleryItem], ahead: [String: Bool], includeHidden: Bool) async -> [ChatGalleryItem] {
         shownAhead(items.compactMap(Self.item), ahead: ahead, includeHidden: includeHidden)
     }
 
-    /// A Hide made here that the store has not published yet leaves its items out at once.
     nonisolated static func shownAhead(_ items: [ChatGalleryItem], ahead: [String: Bool], includeHidden: Bool) -> [ChatGalleryItem] {
         guard !ahead.isEmpty else { return items }
         return items.compactMap { item in

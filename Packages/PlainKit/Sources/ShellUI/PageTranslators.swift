@@ -7,26 +7,19 @@ import Translation
 import UIKit
 import WebEngine
 
-/// Translate Page's engine: Apple's Translation framework, on the device
-/// (`FixedChoices.translationOnDevice`; docs/research/translate.md). The web engine finds the
-/// text and puts translations back; this only answers which language to use and translates.
+/// Translate Page's engine: Apple's Translation framework, on the device (`FixedChoices.translationOnDevice`).
 ///
-/// Sessions are made without a view (`TranslationSession(installedSource:target:)`, iOS 26), so
-/// translating needs no SwiftUI. Only a language that isn't downloaded yet needs the system's
-/// download sheet, which the framework shows only from a SwiftUI `translationTask`: a 1-point
-/// invisible host is added to the browser for that one question and removed after it.
-///
-/// The framework doesn't run in the simulator; UI tests use `TestPageTranslator`.
+/// Sessions are made without a view. Only a language not downloaded yet needs the system's download sheet, which the framework shows only
+/// from a SwiftUI `translationTask`: an invisible 1-point host is added to the browser for it. The framework doesn't run in the simulator.
 final class AppleTranslator: PageTranslator {
-    /// Where the download sheet is shown from (the browser).
+    /// For the download sheet.
     weak var presenter: UIViewController?
     private let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "translate")
-    /// Each page language's answer, for this launch: the check runs on every page load.
+    /// Kept for this launch: the check runs on every page load.
     private var targets: [String: Locale.Language?] = [:]
-    /// One session per pair, reused for every batch.
+    /// One per pair.
     private var sessions: [String: SessionBox] = [:]
-    /// The last batch asked of each session: batches run one after another, never two at once on
-    /// one session (the framework's session is not `Sendable`).
+    /// Batches run one after another, never two at once on one session.
     private var lastBatch: [String: Task<Void, Never>] = [:]
 
     func target(for language: Locale.Language) async -> Locale.Language? {
@@ -61,9 +54,8 @@ final class AppleTranslator: PageTranslator {
         try await run(from: source, to: target, retry: true) { try await $0.translate(texts) }
     }
 
-    /// A block's runs go as one `AttributedString`, each run marked, so the sentence is
-    /// translated with its context and each part comes back to its node. A unit whose marks
-    /// don't all come back (the framework merged or dropped one) is translated run by run.
+    /// A block's runs go as one `AttributedString`, each marked, so the sentence is translated with its context. A unit whose marks don't all
+    /// come back is translated run by run.
     func translate(units: [[String]], from source: Locale.Language, to target: Locale.Language) async throws -> [[String]] {
         let answers = try await run(from: source, to: target, retry: true) { try await $0.translate(units: units) }
         let lost = answers.indices.filter { answers[$0] == nil }
@@ -77,7 +69,6 @@ final class AppleTranslator: PageTranslator {
         return out.map { $0! }
     }
 
-    /// Runs `work` on the pair's session, one batch after another on that session.
     private func run<T: Sendable>(
         from source: Locale.Language, to target: Locale.Language, retry: Bool,
         _ work: @escaping @Sendable (SessionBox) async throws -> T
@@ -94,16 +85,15 @@ final class AppleTranslator: PageTranslator {
         do {
             return try await batch.value.get()
         } catch {
-            // A language deleted in Settings since the page was checked: ask again, once.
+            // The language may have been deleted in Settings since the check: ask again, once.
             logger.notice("translation failed: \(String(describing: error), privacy: .public)")
             if sessions[key] === box { sessions[key] = nil }
             guard retry, await askToDownload(source, target) else { throw error }
-            // Through the chain again, with a new session.
             return try await run(from: source, to: target, retry: false, work)
         }
     }
 
-    /// The system's download sheet for the pair. True once both languages are on the device.
+    /// True once both languages are on the device.
     private func askToDownload(_ source: Locale.Language, _ target: Locale.Language) async -> Bool {
         guard let presenter, presenter.view.window != nil else { return false }
         return await withCheckedContinuation { continuation in
@@ -127,7 +117,6 @@ final class AppleTranslator: PageTranslator {
         }
     }
 
-    /// Asks the framework to make the pair ready; the sheet is the system's.
     private struct DownloadPrompt: View {
         let configuration: TranslationSession.Configuration
         let done: @MainActor (Bool) -> Void
@@ -143,8 +132,7 @@ final class AppleTranslator: PageTranslator {
     }
 }
 
-/// A session and its pair. The framework's session is not `Sendable`: `AppleTranslator` chains the
-/// batches so one session never runs two at once, and the framework works off the main thread.
+/// The framework's session is not `Sendable`: `AppleTranslator` chains the batches so one session never runs two at once.
 private nonisolated final class SessionBox: @unchecked Sendable {
     let session: TranslationSession
 
@@ -152,12 +140,12 @@ private nonisolated final class SessionBox: @unchecked Sendable {
         session = TranslationSession(installedSource: source, target: target, preferredStrategy: .lowLatency)
     }
 
-    /// The session SwiftUI's `translationTask` hands over, for the download question.
+    /// From SwiftUI's `translationTask`.
     init(_ session: TranslationSession) {
         self.session = session
     }
 
-    /// Shows the system's download sheet when needed; true once the pair is ready.
+    /// Shows the system's download sheet when needed.
     func prepare() async -> Bool {
         (try? await session.prepareTranslation()) != nil
     }
@@ -167,9 +155,7 @@ private nonisolated final class SessionBox: @unchecked Sendable {
         return responses.map(\.targetText)
     }
 
-    /// `units` in one batch: a one-run unit as plain text, a longer one as an `AttributedString`
-    /// whose runs carry their index (`PageTranslationRuns.attributed(_:)`). Nil for a unit whose
-    /// runs didn't all come back.
+    /// Nil for a unit whose runs didn't all come back.
     func translate(units: [[String]]) async throws -> [[String]?] {
         let requests = units.enumerated().map { index, runs in
             let id = String(index)
@@ -186,9 +172,7 @@ private nonisolated final class SessionBox: @unchecked Sendable {
 }
 
 #if DEBUG
-/// A stand-in for UI tests and screenshots in the simulator, where Apple's framework doesn't run
-/// (`-PlainTestTranslator`): French reads as English from a small phrase book, anything else is
-/// marked, so a translated page is easy to recognize.
+/// For UI tests and screenshots (`-PlainTestTranslator`): French reads as English from a small phrase book, anything else is marked.
 final class TestPageTranslator: PageTranslator {
     static let phrases: [String: String] = [
         "Le marché du samedi": "The Saturday market",

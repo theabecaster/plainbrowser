@@ -6,16 +6,11 @@ import Reader
 import UIKit
 import WebEngine
 
-/// The browser's side of the on-device model: whether it can run (so the rules show Browse for Me
-/// and Summarize Page or leave them out), and the pieces each summary run is made of.
-///
-/// The answer is read off the main thread at start and each time the app becomes active, since
-/// Apple Intelligence can be turned on, or its model finish downloading, while Plain is away.
-/// Until the first answer the entries stay out: no entry appears and then vanishes.
+/// The browser's side of the on-device model: whether it can run, and the pieces each summary run is made of. The answer is read off the
+/// main thread at start and each time the app becomes active. Until the first one the entries stay out, so none appears and then vanishes.
 final class SummaryService {
     let model: any SummaryModel
     private(set) var availability: AIAvailability = .modelNotReady
-    /// The answer changed: the shell recomputes its rules.
     var onAvailabilityChange: () -> Void = {}
     private let pool: WebViewPool
     private var observer: (any NSObjectProtocol)?
@@ -32,14 +27,12 @@ final class SummaryService {
             model = ScriptedSummaryModel(availability: .deviceNotEligible)
             return
         }
-        // UI tests and screenshots: a scripted model and scripted pages, no network, no Apple
-        // Intelligence (the simulator's would be the Mac's).
+        // Scripted: a simulator's Apple Intelligence would be the Mac's.
         if arguments.contains("-PlainTestSummaries") {
-            // Slower when the test leaves the app mid-summary, so the summary is still on its way.
+            // Slower, so the summary is still on its way when the test leaves the app.
             let leaves = arguments.contains("-PlainAIGoesAwayInBackground")
             let scriptedModel = ScriptedSummaryModel(pace: .milliseconds(leaves ? 400 : 40))
-            // `-PlainSummaryFailure declined|busy|tooLong|…`: the model fails before writing, so
-            // a test or a capture sees that failure's line.
+            // `-PlainSummaryFailure declined|busy|tooLong|…`: the model fails before writing.
             if let index = arguments.firstIndex(of: "-PlainSummaryFailure"), index + 1 < arguments.count {
                 scriptedModel.failure = switch arguments[index + 1] {
                 case "declined": .declined
@@ -67,7 +60,6 @@ final class SummaryService {
         #endif
     }
 
-    /// Reads the first answer and follows the app becoming active.
     func start() {
         guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(
@@ -76,9 +68,7 @@ final class SummaryService {
             MainActor.assumeIsolated { self?.refresh() }
         }
         #if DEBUG
-        // `-PlainAIGoesAwayInBackground` (with `-PlainTestSummaries`): the scripted model stops
-        // being ready while Plain is in the background, as a model whose assets went away would,
-        // so a UI test can check what an open summary and the entries do on the way back.
+        // With `-PlainTestSummaries`: the scripted model stops being ready while Plain is in the background.
         if ProcessInfo.processInfo.arguments.contains("-PlainAIGoesAwayInBackground"), let scripted = model as? ScriptedSummaryModel {
             backgroundObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -101,14 +91,13 @@ final class SummaryService {
             guard let self, !Task.isCancelled else { return }
             if answer != availability {
                 availability = answer
-                // A model that changed may write in other languages: ask again.
+                // A model that changed may write in other languages.
                 languageSupport = [:]
                 languageChecks = []
                 languageGeneration += 1
                 onAvailabilityChange()
             }
-            // The model downloading or preparing can finish while Plain is open: look again now
-            // and then, so the entries appear by themselves without a trip out of the app.
+            // It can finish downloading while Plain is open.
             guard answer == .modelNotReady else { return }
             try? await Task.sleep(for: FixedChoices.aiNotReadyRecheck)
             guard !Task.isCancelled, UIApplication.shared.applicationState == .active else { return }
@@ -118,16 +107,12 @@ final class SummaryService {
 
     var isAvailable: Bool { availability.isAvailable }
 
-    /// The model's answer per language (`Locale.Language.minimalIdentifier`), and the checks on
-    /// their way.
     private var languageSupport: [String: Bool] = [:]
     private var languageChecks: Set<String> = []
-    /// Bumped when the model's answer changes: a check started before then is dropped.
     private var languageGeneration = 0
 
-    /// Whether the model writes in `language`: a dictionary read, cheap enough for every rules
-    /// pass. Nil while unknown, and the first ask starts a check off the main thread; a "no"
-    /// recomputes the rules, so Summarize Page leaves the menu (a "yes" changes nothing).
+    /// A dictionary read, cheap enough for every rules pass. Nil while unknown: the first ask starts a check off the main thread, and a "no"
+    /// recomputes the rules.
     func supports(_ language: Locale.Language) -> Bool? {
         guard isAvailable else { return nil }
         let key = language.minimalIdentifier
@@ -144,7 +129,7 @@ final class SummaryService {
         return nil
     }
 
-    /// A Browse for Me run's readers: a fresh hidden browsing context (its own in-memory store).
+    /// A fresh hidden browsing context (its own in-memory store).
     func makeBrowsing() -> any ResultsReading & PageReading {
         #if DEBUG
         if let scripted { return scripted }

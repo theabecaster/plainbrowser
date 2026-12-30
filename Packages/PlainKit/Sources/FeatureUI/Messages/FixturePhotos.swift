@@ -4,15 +4,13 @@ import Foundation
 import Messages
 import UIKit
 
-/// `-PlainFixturePhotos` (Debug builds): made-up profile photos for the fixtures' people, so
-/// captures show avatars with photos beside ones with initials. Abstract portraits (a head and
-/// shoulders on a wash), drawn here: no real faces ship in the app.
+/// `-PlainFixturePhotos` (Debug builds): made-up profile photos, drawn here: no real faces ship in
+/// the app.
 public enum FixturePhotos {
     public static let argument = "-PlainFixturePhotos"
 
     public static var isRequested: Bool { ProcessInfo.processInfo.arguments.contains(argument) }
 
-    /// The fixtures' accounts that get a photo; the others keep their initial.
     private static let people: [(id: String, hue: CGFloat)] = [
         // `MessagesService.preview()` and the Passport's fixtures.
         ("00000000-0000-7000-8000-000000000001", 0.58), ("00000000-0000-7000-8000-000000000002", 0.04),
@@ -24,10 +22,9 @@ public enum FixturePhotos {
         ("00000000-0000-4000-8000-000000000006", 0.12),
     ]
 
-    /// The user's own made-up photo, for the Passport's fixture profile.
     public static var own: Data? { isRequested ? portrait(hue: 0.58) : nil }
 
-    /// Puts the photos where every avatar looks (`ProfilePhotos`), once.
+    /// Puts the photos where every avatar looks (`ProfilePhotos`).
     @MainActor public static func installIfRequested() {
         guard isRequested, !installed else { return }
         installed = true
@@ -45,14 +42,12 @@ public enum FixturePhotos {
 
     @MainActor private static var installed = false
 
-    /// `-PlainMessagesGroupPhoto preset…`: Run club (else the list's first group) gets a made-up photo (a group
-    /// of people on a hill), so captures show a group with a photo beside ones without.
+    /// `-PlainMessagesGroupPhoto preset…`: Run club (else the list's first group) gets a made-up photo.
     @MainActor public static func installGroupPhotoIfRequested(in conversations: [ChatSummary]) {
         guard GroupPhotoDebug.mode?.hasPrefix("preset") == true, let group = conversations.first(where: { $0.isGroup && $0.title == "Run club" }) ?? conversations.first(where: \.isGroup)
         else { return }
         let id = group.id.uuidString
         guard let image = landscape() else { return }
-        // Made into a JPEG and written off the main thread, then shown.
         Task.detached(priority: .userInitiated) {
             guard let jpeg = PassportPhoto.square(image, crop: CGRect(x: 160, y: 0, width: 640, height: 640)) else { return }
             let url = FileManager.default.temporaryDirectory.appending(path: "plain-fixture-group-preset.jpg")
@@ -61,7 +56,6 @@ public enum FixturePhotos {
         }
     }
 
-    /// A 320-pixel square portrait in one hue: a soft wash, a head and shoulders lighter on it.
     public static func portrait(hue: CGFloat) -> Data? {
         let side = CGFloat(FixedChoices.profilePhotoSide)
         let format = UIGraphicsImageRendererFormat()
@@ -80,9 +74,7 @@ public enum FixturePhotos {
         return image.jpegData(compressionQuality: 0.8)
     }
 
-    /// A wide made-up photo for the crop circle's capture: a person outdoors at dusk, edge to edge
-    /// (sky, sun, hills, ground), so it reads as one photo. A portrait pasted on a flat colour read
-    /// as a small photo floating in the circle (review, 2026-12-07).
+    /// For the crop circle's capture: edge to edge, so it reads as one photo in the circle.
     public static func landscape() -> CGImage? {
         let size = CGSize(width: 960, height: 640)
         let format = UIGraphicsImageRendererFormat()
@@ -96,17 +88,14 @@ public enum FixturePhotos {
                 UIColor(red: 0.93, green: 0.66, blue: 0.52, alpha: 1).cgColor,
             ] as CFArray, locations: [0, 1])!
             cg.drawLinearGradient(sky, start: .zero, end: CGPoint(x: 0, y: size.height * 0.62), options: [.drawsAfterEndLocation])
-            // The sun low over the hills.
             UIColor(red: 1, green: 0.86, blue: 0.62, alpha: 1).setFill()
             cg.fillEllipse(in: CGRect(x: 640, y: 250, width: 120, height: 120))
-            // Two hills, the far one hazier.
             UIColor(red: 0.42, green: 0.48, blue: 0.52, alpha: 1).setFill()
             cg.fillEllipse(in: CGRect(x: -200, y: 330, width: 900, height: 420))
             UIColor(red: 0.24, green: 0.34, blue: 0.27, alpha: 1).setFill()
             cg.fillEllipse(in: CGRect(x: 360, y: 380, width: 900, height: 420))
             UIColor(red: 0.16, green: 0.24, blue: 0.19, alpha: 1).setFill()
             cg.fill(CGRect(x: 0, y: 520, width: size.width, height: 120))
-            // The person, a little off centre, as a photo is framed: head and shoulders in shadow.
             UIColor(red: 0.12, green: 0.14, blue: 0.18, alpha: 1).setFill()
             cg.fillEllipse(in: CGRect(x: 380, y: 230, width: 120, height: 140))
             cg.fillEllipse(in: CGRect(x: 300, y: 380, width: 280, height: 320))

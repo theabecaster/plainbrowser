@@ -1,23 +1,18 @@
 #if os(iOS)
 import UIKit
 
-/// What is open over Info for the gallery's items (the viewer, Quick Look, Share): the one owner
-/// of an open's life (lead, 2026-12-11). Ten review rounds found the same class of fault: something
-/// open, or opening, outliving the item it showed. The lease opens only when nothing else is open
-/// or opening, knows what it holds and from which tab, and is revoked the moment that no longer
-/// shows: hidden in that turn, dismissed as soon as UIKit lets it be (a dismissal asked for during
-/// a presentation is dropped by UIKit, so it waits for the presentation's end).
+/// What is open over Info for the gallery's items (the viewer, Quick Look, Share): the one owner of
+/// an open's life, so nothing open, or opening, outlives the item it shows.
 @MainActor
 final class ChatInfoOpenLease {
-    /// What an open holds: one item (Quick Look, Share), or the viewer, which pages through many
-    /// photos and is asked for the messages it holds.
+    /// One item (Quick Look, Share), or the viewer, which is asked for the messages it holds.
     enum Holds: Equatable {
         case item(String)
         case viewer
     }
 
     private weak var host: UIViewController?
-    /// The controller this lease presented; nothing else over Info is ever closed by it.
+    /// Nothing else over Info is ever closed by this lease.
     private weak var presented: UIViewController?
     private(set) var holds: Holds?
     private(set) var tab: ChatGalleryTab?
@@ -26,24 +21,21 @@ final class ChatInfoOpenLease {
     /// Bumped on every `open`, so a stale presentation completion never clears a newer open.
     private var openToken = 0
 
-    /// Told when the lease ends (the viewer's pictures stop).
     var onRevoke: (() -> Void)?
-    /// Told when a presentation or a close completes (tests wait for it).
+    /// Tests: a presentation or a close completed.
     var onChange: (() -> Void)?
 
     init(host: UIViewController) {
         self.host = host
     }
 
-    /// Nothing is open or opening over Info: a second open (two held taps let go apart) is
-    /// dropped, as UIKit would refuse it without a word (review code-14).
+    /// A second open is dropped, as UIKit would refuse it silently.
     var canOpen: Bool { host?.presentedViewController == nil && !presenting }
 
-    /// The lease's open, while it is on screen or coming.
     var isOpen: Bool { presented != nil && host?.presentedViewController === presented }
 
-    /// Presents `controller` holding `holds`, from `tab`. False when something is already open or
-    /// opening, or UIKit refuses (Info off screen or leaving): nothing is held then.
+    /// False when something is already open or opening, or UIKit refuses (Info off screen or leaving):
+    /// nothing is held then.
     @discardableResult
     func open(_ controller: UIViewController, holding holds: Holds, from tab: ChatGalleryTab, animated: Bool) -> Bool {
         guard let host, canOpen else { return false }
@@ -72,9 +64,8 @@ final class ChatInfoOpenLease {
         return true
     }
 
-    /// Whether what the lease holds still shows in `shownTab`, given what shows there now (`ids`)
-    /// and what just left it (`left`). Only what left is looked at for the viewer, never its whole
-    /// list (review code-15).
+    /// `ids`: what shows in `shownTab` now; `left`: what just left it. For the viewer only `left` is
+    /// looked at, never its whole list.
     func stillHeld(in shownTab: ChatGalleryTab, ids: Set<String>, left: [ChatGalleryItem]) -> Bool {
         guard isOpen, let holds, shownTab == tab else { return true }
         switch holds {
@@ -87,7 +78,6 @@ final class ChatInfoOpenLease {
         }
     }
 
-    /// Revokes the lease if what it holds no longer shows in `shownTab`.
     func check(_ shownTab: ChatGalleryTab, ids: Set<String>, left: [ChatGalleryItem]) {
         guard isOpen else {
             if holds != nil || tab != nil || presented != nil || presenting || revokedWhilePresenting { end() }
@@ -96,10 +86,8 @@ final class ChatInfoOpenLease {
         if !stillHeld(in: shownTab, ids: ids, left: left) { revoke() }
     }
 
-    /// Ends what is open at once. Hidden in this turn, with anything it opened itself (the
-    /// viewer's own Share); dismissed when no transition is under way, as UIKit drops a dismissal
-    /// asked for during one (a presentation, ours or the viewer's sheet's, or a swipe-down that
-    /// may be cancelled; review code-15, independent 12).
+    /// Hides what is open in this turn, with anything it opened itself; dismisses it when no transition
+    /// is under way, as UIKit drops a dismissal asked for during one.
     func revoke() {
         onRevoke?()
         guard let presented, host?.presentedViewController === presented else {
@@ -109,12 +97,11 @@ final class ChatInfoOpenLease {
         holds = nil
         tab = nil
         for controller in chain(from: presented) { controller.view.alpha = 0 }
-        // The viewer stops decoding and playing now, not at its close (independent review 13).
+        // The viewer stops decoding and playing now, not at its close.
         (presented as? MediaViewerController)?.silenceNow()
         dismissWhenStill()
     }
 
-    /// `controller` and everything presented over it.
     private func chain(from controller: UIViewController) -> [UIViewController] {
         var chain = [UIViewController]()
         var next: UIViewController? = controller
@@ -137,8 +124,8 @@ final class ChatInfoOpenLease {
         }
         let moving = chain(from: presented)
         if let coordinator = moving.lazy.compactMap(\.transitionCoordinator).first {
-            // Asked again on the next turn after the transition ends (finished or cancelled),
-            // once UIKit has cleared the coordinator itself.
+            // Asked again on the turn after the transition ends (finished or cancelled), once UIKit has
+            // cleared the coordinator.
             let scheduled = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
                 DispatchQueue.main.async { self?.dismissWhenStill() }
             }

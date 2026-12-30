@@ -5,33 +5,20 @@ import MessagesCore
 import SwiftUI
 import UIKit
 
-/// One of Messages' privacy rows for the Passport (docs/research/messages-placement.md §8, §10:
-/// never in Settings). The same shape as msg-passport's `PassportEntry`, which the lead maps it
-/// to at merge:
-///
-///     PassportHost.shared.entries = {
-///         MessagesSafety.passportEntries(messages: messages).map {
-///             PassportEntry(id: $0.id, title: $0.title, systemImage: $0.systemImage, value: $0.value,
-///                           makeViewController: $0.makeViewController)
-///         }
-///     }
 public struct MessagesSafetyEntry: Identifiable {
     public let id: String
     public var title: String
     public var systemImage: String
-    /// The row's value ("On", "3"), read each time the Passport shows; observable, so the row
-    /// updates once the first read lands.
+    /// Read each time the Passport shows; observable.
     public var value: (@MainActor () -> String?)?
-    /// Whether the row shows now (observable); nil: always.
+    /// Observable; nil: always.
     public var isShown: (@MainActor () -> Bool)?
     public var makeViewController: @MainActor () -> UIViewController
 }
 
 extension MessagesSafety {
-    /// Blocked, Your Name in Comments, Read Receipts and Notifications, as the Passport's rows.
-    /// Each opens its own sheet. Call it each time the Passport opens: it reads the values anew.
-    /// - Parameter openComment: a Your Name in Comments row tapped: the comment where it stands
-    ///   (the shell's mention route, as a card's tap with no page).
+    /// Call it each time the Passport opens: it reads the values anew.
+    /// - Parameter openComment: opens the comment of a tapped Your Name in Comments row.
     public static func passportEntries(
         messages: MessagesService, openComment: @escaping @MainActor (CommentMentionTarget) -> Void = { _ in }
     ) -> [MessagesSafetyEntry] {
@@ -57,7 +44,7 @@ extension MessagesSafety {
                 }
             ),
         ]
-        // "Not set up" until iOS has asked, never "On" (review M30); its sheet asks.
+        // "Not set up" until iOS has asked, never "On"; its sheet asks.
         entries.append(MessagesSafetyEntry(
             id: "messages.notifications", title: String(localized: "Notifications"), systemImage: "bell",
             value: { model.notificationsLoaded ? model.notificationsValue : nil },
@@ -68,15 +55,12 @@ extension MessagesSafety {
         return entries
     }
 
-    /// Your Name in Comments (design §1.4a): "None", the count, or blank while it loads; not
-    /// there when the server has no list. The Passport's ban notice shows the same row.
+    /// "None", the count, or blank while it loads; not there when the server has no list.
     public static func namesEntry(
         messages: some CommentNamesSource, openComment: @escaping @MainActor (CommentMentionTarget) -> Void
     ) -> MessagesSafetyEntry {
-        // One list per Messages service, following the account for the app's life; the first
-        // opening starts its read in `startFollowing()`, so only later openings refresh
-        // (independent round 45, item 3). Include `.unavailable` so a server that later gains the
-        // endpoint shows the row on reopen (Codex round 49, item 5).
+        // One list per service for the app's life. Later openings refresh, `.unavailable` too: a server
+        // that gains the endpoint shows the row.
         let names = PassportNamesModel.shared(for: messages)
         names.onOpen = openComment
         if names.phase == .loaded || names.phase == .failed || names.phase == .unavailable {
@@ -91,8 +75,7 @@ extension MessagesSafety {
         )
     }
 
-    /// Sites (docs/research/site-claim-design.md §4.4): the sites this account claims, by name
-    /// while there is one, else how many. Not there without one.
+    /// The claimed site by name while there is one, else how many. Not there without one.
     public static func sitesEntry(claims: SiteClaims) -> MessagesSafetyEntry {
         Task { await claims.refresh() }
         return MessagesSafetyEntry(
@@ -105,7 +88,6 @@ extension MessagesSafety {
         )
     }
 
-    /// A paper sheet whose Done dismisses it.
     private static func sheet<Content: View>(_ content: @escaping (@escaping () -> Void) -> Content) -> UIViewController {
         weak var host: UIViewController?
         let controller = UIHostingController(rootView: NavigationStack { content { host?.dismiss(animated: true) } }.tint(Style.accent))
@@ -126,7 +108,6 @@ extension MessagesPrivacyModel {
     }
 }
 
-/// Passport > Read Receipts: the switch and what it does.
 private struct ReadReceiptsView: View {
     let model: MessagesPrivacyModel
     let onDone: () -> Void
@@ -153,8 +134,7 @@ private struct ReadReceiptsView: View {
     }
 }
 
-/// Passport > Notifications: iOS owns the switch, so this says where it stands and opens Plain's
-/// page in the Settings app.
+/// iOS owns the switch, so this shows its state and opens Plain's page in the Settings app.
 private struct NotificationsView: View {
     let model: MessagesPrivacyModel
     let onDone: () -> Void

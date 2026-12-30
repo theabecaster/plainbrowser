@@ -3,31 +3,24 @@ import BrowserCore
 import CoreGraphics
 import Foundation
 
-/// What showing a new set of rows takes, worked out next to the rows' measure: off the main thread
-/// for a long history, so a message that comes in costs the main thread what it changed, not the
-/// whole history (chat-send-scroll lane, owner 2026-12-10: "ensure its smooth and performant").
-/// Every pass over the rows (the change's shape, the rows changed in place, the messages that came
-/// in, the index by message, the rows' tops) is done here; `apply` swaps the results in and
-/// touches only the rows on screen.
+/// What showing a new set of rows takes, worked out next to the rows' measure (off the main thread
+/// for a long history). Every pass over the rows is here; `apply` touches only the rows on screen.
 nonisolated struct ChatRowsPlan: @unchecked Sendable {
     enum Shape: Equatable {
-        /// The same rows: some changed in place (`changedInPlace`).
+        /// Some may have changed in place (`changedInPlace`).
         case same
-        /// Rows added at the end, the rest as they were.
         case appended(from: Int)
-        /// Anything else: a window that slid, an earlier page above, a row gone, an order the
-        /// server set.
         case other
     }
 
     var rows: [ChatRowLayout]
-    /// The rows' heights and tops (`ChatCollectionLayout`), and the height of them all.
+    /// For `ChatCollectionLayout`.
     var heights: [CGFloat]
     var tops: [CGFloat]
     var rowsHeight: CGFloat
     var indexByMessage: [UUID: Int]
-    /// The version of the rows shown that this plan was worked out against: a plan for older rows
-    /// is worked out again on the main thread (`ConversationViewController.apply`).
+    /// The version of the rows shown it was worked out against: a plan for older rows is worked out
+    /// again.
     var basis: Int
     var shape: Shape
     /// `.same`: the rows whose shape changed (height, cover, who read it).
@@ -36,35 +29,28 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     var seenMoved = false
     /// `.same`: a key change accepted or a request's wait over: the rows close up in a glide.
     var settles = false
-    /// "Sent" (or "Not sent") came under an own message that had no line: the chat makes its room.
+    /// "Sent" (or "Not sent") came under an own message that had no line.
     var lineArrives = false
-    /// Messages that came in below the first row that stayed: how many, the newest, and the
-    /// newest of the user's own among them.
+    /// Messages that came in below the first row that stayed.
     var freshCount = 0
     var freshNewest: UUID?
     var freshOwn: UUID?
-    /// Key change rows and whether each still waits (the accept's haptic), by message: the
-    /// screen looks up only the rows it accepted, never all of them (Codex review on 9931d0444).
+    /// Whether each key change row still waits, by message.
     var keyChanges: [UUID: Bool] = [:]
-    /// Messages whose photos or file are on their way up or down (`ConversationViewController.moves`):
-    /// the only ones whose rings the screen watches.
+    /// Messages whose photos or file are on their way: the only ones whose rings the screen watches.
     var moving: Set<UUID> = []
-    /// The piles of photos the rows were measured open (a grid's reveal waits for its own rows).
+    /// The piles the rows were measured open.
     var expanded: Set<UUID> = []
-    /// The first and last row ids, for the earlier page's signpost.
     var firstRow: ChatTimeline.RowID?
-    /// The message currently showing a `.delivery` footer (`ChatTimeline.Status.delivery`), if any:
-    /// a new own send clears it, so the send-tail fast path includes it when nearby.
+    /// The message showing a `.delivery` footer: a new own send clears it, so the send-tail fast path
+    /// includes it when nearby.
     var lastDeliveryMessage: UUID?
-    /// The message currently showing a `.waitingForAccept` line (`showsLine == true`), if any: a
-    /// new held send clears its line, so the send-tail fast path includes it when nearby.
+    /// The same for a `.waitingForAccept` line, which a new held send clears.
     var lastHeldLineMessage: UUID?
-    /// The user's messages on their way, as the rows show them.
     var sending = Sending()
     /// An upload ended above a newer message, and its bar's row goes.
     var closesSendRow = false
 
-    /// Which of the user's messages are going up or wait for one that does.
     struct Sending {
         /// Rows with the sending bar, or its row kept empty.
         var rows: Set<UUID> = []
@@ -74,8 +60,8 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         var waiting: Set<UUID> = []
         /// Photos, videos and files still going up, covered ones too: what later messages wait for.
         var uploads: Set<UUID> = []
-        /// Someone's photos and videos that came while this screen shows: their bar's row stays
-        /// until the chat is next opened, so nothing moves when they are here.
+        /// Someone's photos and videos that came while this screen shows: their bar's row stays until the
+        /// chat is next opened, so nothing moves.
         var received: Set<UUID> = []
 
         mutating func note(_ bubble: ChatTimeline.Bubble) {
@@ -107,7 +93,6 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         }
     }
 
-    /// Works out the plan for showing `new` where `old` shows now.
     static func make(old: [ChatRowLayout], new: [ChatRowLayout], basis: Int) -> ChatRowsPlan {
         let capacity = new.count + FixedChoices.messagesSendTailLimit * 2
         var heights: [CGFloat] = []
@@ -143,9 +128,7 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
             keyChanges: keyChanges, moving: moving, firstRow: new.first?.id,
             lastDeliveryMessage: lastDeliveryMessage, lastHeldLineMessage: lastHeldLineMessage, sending: sending
         )
-        // Whatever else came or went with it: under a finger no row closes (review N1). Only a row
-        // that would have been kept (`keptRow`): a cover or a new status always shows at once, and
-        // measuring again would only give it again (review A1).
+        // Only a row that would have been kept (`keptRow`): a cover or a new status always shows at once.
         plan.closesSendRow = old.contains { a in
             guard a.footerIsSendRow, a.cover == nil, let i = index[a.id.message] else { return false }
             return new[i].cover == nil && new[i].hasNoStatus && new[i].height < a.height
@@ -157,9 +140,8 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 let a = old[i], b = new[i]
                 let hasSeen = !a.seenFaces.isEmpty || a.seenMoreText != nil || !b.seenFaces.isEmpty || b.seenMoreText != nil
                 let seen = hasSeen && ConversationViewController.seenIDs(a) != ConversationViewController.seenIDs(b)
-                // A bar gives way to words as tall as it, and "Waiting to send" to "Sent": a cell
-                // kept off screen must hear of it too, or it comes back with its bar and its ×
-                // (review A3).
+                // A bar gives way to words as tall as it: a cell kept off screen must hear of it too, or it comes
+                // back with its bar.
                 let footerMoved = (a.footerBar == nil) != (b.footerBar == nil) || a.footerText != b.footerText
                 if a.height != b.height || a.cover != b.cover || seen || footerMoved { plan.changedInPlace.append(i) }
                 if seen { plan.seenMoved = true }
@@ -168,15 +150,12 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                     plan.settles = true
                 }
             }
-            // Its row closes with the thread's own motion, what is looked at staying still.
             if plan.closesSendRow { plan.settles = true }
             return plan
         }
         if new.count > old.count, zip(old, new).allSatisfy({ $0.id == $1.id }) {
             plan.shape = .appended(from: old.count)
-            // Fast path for append (e.g. new send): `old` matches `new[0..<old.count]`, so only the
-            // appended tail can contain fresh messages. Avoid allocating a full `Set(old)` when the
-            // tail is small.
+            // An append: `old` matches the start of `new`, so only the tail can hold fresh messages.
             if !old.isEmpty {
                 let tailCount = new.count - old.count
                 if tailCount <= 8 {
@@ -192,10 +171,8 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 }
             }
         } else if !old.isEmpty, !new.isEmpty {
-            // Fast path for a sliding window (e.g. 1 message arriving at the 3,000-row cap drops
-            // 1–2 rows from the top, optionally gains a leading day/time separator at `new[0]`,
-            // and appends 1–2 rows at the bottom): verify the shifted overlap without allocating
-            // and hashing a 3,000-element `Set`.
+            // A window that slid (a message arriving at the cap drops a row or two from the top): the overlap
+            // is checked without hashing every row.
             let oldWindow = old.prefix(8)
             for newStart in 0..<min(2, new.count) {
                 let anchorID = new[newStart].id
@@ -217,16 +194,11 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 }
             }
         }
-        // Messages that came in below the first row that stayed (an earlier page comes in above
-        // it, and is not counted).
+        // An earlier page comes in above the first row that stayed, and is not counted.
         var kept = Set<ChatTimeline.RowID>(minimumCapacity: old.count)
         for row in old { kept.insert(row.id) }
-        // Where the fresh rows begin: after the first row that stayed, by id. The window always
-        // holds the oldest message a screen shows (`MessagesThread` leases), so some row stays
-        // through any change but one: the screen's anchor gave way (thousands came in at the
-        // cap) or all it showed was deleted; then all of the new window is fresh. No guess by
-        // date (lead, 2026-12-11, class C; Codex review on 7e097947e: a reconnect's whole new
-        // window counted nothing).
+        // By id, never a guess by date. No row stays only when the window's anchor gave way or all it
+        // showed was deleted: then the whole window is fresh.
         let freshFrom: Int? = if let firstKept = new.firstIndex(where: { kept.contains($0.id) }) {
             firstKept + 1
         } else {

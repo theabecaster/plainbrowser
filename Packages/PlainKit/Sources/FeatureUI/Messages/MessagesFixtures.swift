@@ -9,9 +9,9 @@ import Observation
 import UniformTypeIdentifiers
 
 /// Messages on made-up data, in memory: what the interface shows under `-PlainMessagesFixtures`
-/// (captures, UI tests, the design's review) until the real service is joined through its
-/// adapter. It behaves like the service where the interface can tell: sends show at once and
-/// then deliver, a failed one stays failed until Retry, and cards show their text first and their picture after.
+/// (captures, UI tests). It behaves like the service where the interface can tell: sends show at
+/// once and then deliver, a failed one stays failed until Retry, and a card's picture comes after
+/// its text.
 @Observable
 public final class MessagesFixtureModel: MessagesUIModel {
     /// Which made-up world to show.
@@ -22,127 +22,103 @@ public final class MessagesFixtureModel: MessagesUIModel {
         case empty
         /// The standard world, offline.
         case offline
-        /// The standard world with the delivery states: a group the user was removed from, the
-        /// server out of reach, and drafts at and past the text limit.
+        /// A group the user was removed from, the server out of reach, and drafts at and past the text
+        /// limit.
         case delivery
-        /// The standard world with key changes: Leo's waits for Accept (his DM and Run club),
-        /// Dad's was accepted earlier. Accept releases what Leo sent meanwhile.
+        /// Key changes: Leo's waits for Accept (his DM and Run club), Dad's was accepted earlier. Accept
+        /// releases what Leo sent meanwhile.
         case keychange
-        /// A new phone waiting for its account key (review N4): nothing on it yet.
+        /// A new phone waiting for its account key: nothing on it yet.
         case setupWaiting = "setup-waiting"
         /// The key did not come: the standard world restored so far, with the line to the choices.
         case setupMissing = "setup-missing"
         /// The key did not come on a phone with nothing on it yet: the ask, with Start Fresh.
         case setupFresh = "setup-fresh"
-        /// As `setupFresh`, with another device that can scan: Use Another Device, Start Fresh
-        /// under it (key-recovery-design §2).
+        /// As `setupFresh`, with another device that can scan: Use Another Device, Start Fresh under it.
         case setupJoin = "setup-join"
         /// The standard world on a signed-in device while another shows a code: the Scan Code row.
         case joinRow = "join-row"
-        /// The App Store screenshots' world (`scripts/store-shots.sh`): a few friends and a group,
-        /// everything delivered, no link cards (they show other companies' names) and no error.
+        /// The App Store screenshots' world (`scripts/store-shots.sh`): everything delivered, no error, and
+        /// no link cards, which show other companies' names.
         case store
-        /// The standard world and many more friends, each with a chat: Send in Plain's grid past a
-        /// screenful, long names, and a second group.
+        /// Many more friends, each with a chat: Send in Plain's grid past a screenful, long names, and a
+        /// second group.
         case crowd
-        /// Photos, videos and files (media-ui lane): one of each state in Ivy's conversation, and
-        /// a long run of photos for the scroll test.
+        /// Photos, videos and files: one of each state in Ivy's conversation, and a long run of photos to
+        /// scroll.
         case media
-        /// The standard world and a request Gabriela has not accepted: its one message (a link's
-        /// card, with its picture) went, and a text and a photo wait for her accept. A message
-        /// that is exactly "accept" makes her accept.
+        /// A request Gabriela has not accepted: its one message (a link's card) went, and a text and a
+        /// photo wait. A message that is exactly "accept" makes her accept.
         case pending
-        /// One conversation whose cards are built now, by the real card builder, from live public
-        /// links of every platform (`previewLinks`): what a shared link looks like today
-        /// (docs/research/post-previews.md). Needs the network; a link that gives nothing shows
-        /// its fallback card. Ends with the line "Previews ready".
+        /// Cards built now, by the real card builder, from live public links of every platform
+        /// (`previewLinks`). Needs the network; a link that gives nothing shows its fallback card. Ends
+        /// with the line "Previews ready".
         case previews
-        /// The standard world with people typing: Ana (pinned), Mia and two of Run club in the
-        /// list. Opening Ana's or Run club's conversation plays the bubble through its states
-        /// (`playTyping`), for the frame strips.
+        /// People typing: Ana (pinned), Mia and two of Run club in the list. Opening Ana's or Run club's
+        /// conversation plays the bubble through its states (`playTyping`).
         case typing
-        /// Hidden messages (hidden-media lane): the media world with Hide Media on in Ivy's
-        /// conversation and two of its texts marked hidden; Sam's photos as they are.
+        /// The media world with Hide Media on in Ivy's conversation and two of its texts marked hidden.
         case hidden
-        /// Who has read a group message (group-seen): the standard world with faces under Run
-        /// club's messages, and Trail crew, seven of nine people at its last message ("+N").
-        /// Opening Run club plays people reading on (`playSeen`), for the frame strips. Leo's
-        /// key change waits, so nothing reaches him and he reads nothing.
+        /// Who has read a group message: faces under Run club's messages, and Trail crew, seven of nine
+        /// people at its last message ("+N"). Opening Run club plays people reading on (`playSeen`). Leo's
+        /// key change waits, so he reads nothing.
         case seen
-        /// Plain Team (docs/research/team-friend-design.md): the standard world with Plain Team's
-        /// chat, its welcome from Abe and a help log with every answer state: a place card, the
-        /// one-question form with two cards, a report card ready, a report sent, Abe's reply.
+        /// Plain Team's chat: its welcome from Abe and a help log with every answer state.
         case team
-        /// Plain Team, its AI not answered yet on this account: the first question shows the AI card
-        /// and waits on it; Allow answers from the "cloud" a moment later, Not Now automatically.
-        /// `-PlainFixtureTeamAccountChoice yes|no` (Debug): another device of the account answered,
-        /// so no card shows.
+        /// Plain Team, its AI not answered yet on this account: the first question shows the AI card and
+        /// waits on it. `-PlainFixtureTeamAccountChoice yes|no` (Debug): another device answered, so no
+        /// card shows.
         case teamAI = "team-ai"
-        /// Plain Team whose key is not the shipped one: its labels, no cards or places, nothing
-        /// sent, and the chat ends with the changed-key notice.
+        /// Plain Team whose key is not the shipped one: its labels, no cards or places, nothing sent, and
+        /// the changed-key notice.
         case teamUntrusted = "team-untrusted"
-        /// Plain Team with cloud answers offered, its trust and offer not known when the chat opens
-        /// (read 1.5 s later): a question asked at once waits for them, then the consent card.
+        /// Plain Team, its trust and offer read 1.5 s after the chat opens: a question asked at once waits
+        /// for them.
         case teamUnknown = "team-unknown"
         /// Plain Team with cloud answers on, and no network: the phone answers at once.
         case teamOffline = "team-offline"
-        /// Plain Team asking for the device details (docs/research/team-assistant-next.md §2):
-        /// cloud answers already on, an earlier ask answered Not Now, and every question asked
-        /// gets the device card; Share or Not Now gets the answer a moment later.
+        /// Plain Team asking for the device details: an earlier ask answered Not Now, and every question
+        /// gets the device card.
         case teamDevice = "team-device"
-        /// Countdowns (chat-timer-plan §4.1): Game night (a group) with Ana's countdown running
-        /// (the capsules), the user's own with answers (faces, a late one, a can't), one at "Now"
-        /// and a settled one; Leo's DM with a countdown about to reach zero (the flip, for the
-        /// frame strip). Times are the real clock's, since the bubbles count against it.
+        /// Countdowns: Game night (a group) with Ana's running, the user's own with answers, one at "Now"
+        /// and a settled one; Leo's DM with one about to reach zero. Times are the real clock's, since the
+        /// bubbles count against it.
         case countdown
-        /// Countdowns on every kind of message (fix-countdown-hold-lift): the countdown world,
-        /// and in Game night, above its own, and in Leo's DM, before his: a long text, a photo
-        /// with a caption and a link card, running and settled, a cancelled one, a replaced one
-        /// and a hidden one. For holding each of them (`CountdownHoldTests`).
+        /// The countdown world, with countdowns on every kind of message and in every state in Game night
+        /// and Leo's DM, for holding each of them (`CountdownHoldTests`).
         case countdownKinds
-        /// Who has read a countdown (fix-seen-face-twice): the countdown world with seen faces in
-        /// Game night (everyone who answered the user's countdown read on to Ana's, whose
-        /// capsules still show), and Games, a group of three: the user's own running countdown
-        /// with Leo's In and a reaction, read by Leo and Sam. Opening Games plays Sam answering
-        /// In a moment later (`playCountdownSeen`).
+        /// The countdown world with seen faces: everyone who answered the user's countdown in Game night
+        /// read on to Ana's; and Games, a group of three, where opening it plays Sam answering In
+        /// (`playCountdownSeen`).
         case countdownSeen
-        /// A message arriving (the list's order): the standard world; once a conversation has
-        /// been opened and left, Noor's conversation, the list's last row, gets "Home safe" and
-        /// moves to the top (`playArrival`), for the order's UI test and its frame strip. The test
-        /// opens a chat after it has seen the order before, so no launch time can race it.
+        /// A message arriving: once a conversation has been opened and left, Noor's, the list's last row,
+        /// gets "Home safe" and moves to the top (`playArrival`), so no launch time can race the test.
         case arrival
-        /// Group mentions (group-mentions): the standard world with Run club muted and unread,
-        /// Ivy mentioning the user (the list's `@`) and Sam mentioning Noor; a mention
-        /// of Mira, who left, reads as plain words. Opening Run club plays a mention of the user
-        /// arriving (`playMention`), for the frame strips.
+        /// Group mentions: Run club muted and unread, Ivy mentioning the user and Sam mentioning Noor; a
+        /// mention of Mira, who left, reads as plain words. Opening Run club plays a mention arriving
+        /// (`playMention`).
         case mentions
-        /// A chat's gallery (chat-gallery lane): the media world, and Trail Crew, a group of six
-        /// whose gallery holds 3,000 items over 18 months (2,400 photos and videos, 400 links,
-        /// 200 files), some pinned, some not here yet, for the gallery's captures and its scroll.
+        /// A chat's gallery: the media world, and Trail Crew, whose gallery holds 3,000 items over 18
+        /// months.
         case gallery
-        /// A long group (chat-send-scroll lane): Trail crew, 3,000 messages of text short and long,
-        /// photos, cards, quotes, reactions and mentions, read from a window of 60 that grows a page
-        /// at a time near the top and slides as messages come in, as the service's store does
-        /// (`MessagesThread`). For the conversation's scroll measures and the send's UI test.
+        /// A long group: 3,000 messages read from a window of 60 that grows a page at a time near the top
+        /// and slides as messages come in, as the service's store does (`MessagesThread`).
         case scroll
         #if DEBUG
-        /// The same long group, whose arrivals stop at the person's first send, so a send's
-        /// placement is checked with nothing coming in after it (chat-send-scroll, Codex r4).
+        /// The same long group, whose arrivals stop at the person's first send.
         case scrollQuietAfterSend
         #endif
-        /// The same long group with all 3,000 messages read, as after reading to the top: every
-        /// message that comes in slides the whole window. The scroll perf test's worst case.
+        /// The same long group with all 3,000 messages read: every message that comes in slides the whole
+        /// window.
         case scrollDeep
-        /// Package tracking codes (tracking-codes lane): the standard world, and Leo's chat with a
-        /// UPS code from Leo, the user's own message with three codes (two strips and "+1 more"),
-        /// and a FedEx number that is only a number (no cue word: plain text).
+        /// Package tracking codes in Leo's chat: one code from Leo, three in the user's own message, and a
+        /// FedEx number with no cue word (plain text).
         case packages
     }
 
     public private(set) var me: ChatPerson
     public internal(set) var conversations: [ChatSummary] = []
     public private(set) var friends: [ChatPerson] = []
-    /// Someone asked who has not accepted yet: a group can still invite them.
     public private(set) var requested: [ChatPerson] = []
     public private(set) var requestCount = 0
     public private(set) var connection: ChatConnection = .online
@@ -153,20 +129,16 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public private(set) var failure: ChatFailure?
 
     var history: [UUID: [ChatMessage]] = [:]
-    /// Conversations read through a window of their newest messages, as the service's store
-    /// reads them (`MessagesThread`): how many it holds now.
+    /// Conversations read through a window of their newest messages (`MessagesThread`): how many it
+    /// holds now.
     private var windows: [UUID: Int] = [:]
-    /// Whether each conversation's visible history holds a hidden message or a hidden quote,
-    /// worked out when its history or window changes (`holdsHidden(in:)`), matching
+    /// Whether each conversation's visible history holds a hidden message or quote, as
     /// `MessagesServiceModel.hiddenHint`.
     @ObservationIgnored private var hiddenHint: [UUID: Bool] = [:]
-    /// The store's page (`MessagesThread.pageSize`).
     nonisolated static let windowPage = 60
-    /// The galleries' pins (oldest first) and their reads (`MessagesFixtures+Gallery.swift`).
     var galleryPins: [UUID: [String]] = [:]
     var galleryRevisions: [UUID: Int] = [:]
-    /// Bounded log of messages and gallery items removed per chat, keyed by a monotonic sequence
-    /// number so open galleries learn what left in O(delta) (`MessagesFixtures+Gallery.swift`).
+    /// Messages and gallery items removed per chat, by a monotonic sequence number.
     @ObservationIgnored var galleryRemovals: [UUID: [(seq: Int, messages: [UUID], items: [String])]] = [:]
     @ObservationIgnored var galleryRemovalSeq: [UUID: Int] = [:]
     /// Pages and pins read, for a test: a covered gallery reads none.
@@ -174,13 +146,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// One-item reads (the gallery's gate), for tests.
     @ObservationIgnored public internal(set) var galleryItemReads = 0
     #if DEBUG
-    /// Gallery item ids passed to `loadGalleryItem`, in order, for tests.
     @ObservationIgnored public internal(set) var galleryItemLoadsForTest: [String] = []
-    /// Tests: while true, `setGalleryPinned` refuses/fails the pin write (leaves `galleryPins`
-    /// unchanged) and publishes a revision change so open galleries re-read the model's state.
+    /// Tests: `setGalleryPinned` fails (pins unchanged) and publishes a revision change.
     @ObservationIgnored public var refusesGalleryPinWritesForTest = false
-    /// Tests: while true, gallery re-reads (`galleryPage` and `galleryPinned`, without blocking
-    /// single-item gate reads in `galleryItem`) wait before answering; false releases all waiters.
+    /// Tests: `galleryPage` and `galleryPinned` wait before answering; false releases all waiters.
     @ObservationIgnored public var holdsGalleryRereadsForTest = false {
         didSet {
             guard !holdsGalleryRereadsForTest else { return }
@@ -190,8 +159,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
     @ObservationIgnored var heldGalleryRereadsForTest: [CheckedContinuation<Void, Never>] = []
-    /// Tests: while true, single-item gate reads (`galleryItem`) wait before answering; false
-    /// (or `releaseHeldGalleryItemReadsForTest()`) releases all waiters.
+    /// Tests: `galleryItem` waits before answering; false releases all waiters.
     @ObservationIgnored public var holdsGalleryItemReadsForTest = false {
         didSet {
             guard !holdsGalleryItemReadsForTest else { return }
@@ -199,7 +167,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
     @ObservationIgnored var heldGalleryItemReadsForTest: [CheckedContinuation<Void, Never>] = []
-    /// Tests: releases all single-item gate reads waiting on `holdsGalleryItemReadsForTest`.
     public func releaseHeldGalleryItemReadsForTest() {
         holdsGalleryItemReadsForTest = false
         resumeHeldGalleryItemReadsForTest()
@@ -210,7 +177,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         heldGalleryItemReadsForTest = []
         for continuation in waiting { continuation.resume() }
     }
-    /// Tests: while true, `loadEarlier` waits before reading the page; false releases all waiters.
+    /// Tests: `loadEarlier` waits before reading the page; false releases all waiters.
     @ObservationIgnored public var holdsEarlierReadsForTest = false {
         didSet {
             guard !holdsEarlierReadsForTest else { return }
@@ -224,8 +191,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     #endif
     /// Tests: told when a one-item read is held (`holdsGalleryReads`).
     @ObservationIgnored var itemReadHeld: (() -> Void)?
-    /// Tests: while true, each gallery read waits before it answers (a read under way a test can
-    /// see); false lets every waiting one go.
+    /// Tests: each gallery read waits before it answers; false releases all waiters.
     @ObservationIgnored public var holdsGalleryReads = false {
         didSet {
             guard !holdsGalleryReads else { return }
@@ -235,19 +201,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
     @ObservationIgnored var heldGalleryReads: [CheckedContinuation<Void, Never>] = []
-    /// Trail Crew's items, which live in its gallery only.
     @ObservationIgnored var galleryOnly: [UUID: [ChatGalleryItem]] = [:]
-    /// Each of Trail Crew's own items' place in `galleryOnly`, by id.
     @ObservationIgnored var galleryOnlyPlaces: [UUID: [String: Int]] = [:]
-    /// Each history message's place, by id, per chat (`historyMessage`).
     @ObservationIgnored var historyPlaces: [UUID: (count: Int, places: [UUID: Int])] = [:]
     @ObservationIgnored var galleryPhotoFiles: [URL] = []
     @ObservationIgnored var galleryVideoFile: URL?
     @ObservationIgnored var galleryFilesTask: Task<Void, Never>?
-    /// Plain Team's help chat in the team scenarios.
     @ObservationIgnored private var teamChat: TeamChat?
     @ObservationIgnored private var emptyTeamChat: (@MainActor () -> TeamChat)?
-    /// Uploads and downloads in progress, by message.
     var transfers: [UUID: Double] = [:]
     var membership: [UUID: [ChatMember]] = [:]
     private var drafts: [UUID: String] = [:]
@@ -261,11 +222,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored let now: Date
     /// How long a made-up send takes to leave and to arrive.
     @ObservationIgnored private let sendDelay: Duration
-    /// Messages whose next send fails (the "Not sent" state is reachable by hand: any text that
-    /// is exactly "fail").
     @ObservationIgnored private var picturesTask: Task<Void, Never>?
-    /// Tests: once the made-up pictures and files are written and put on their items (Trail
-    /// Crew's gallery-only pictures too).
+    /// Tests: once the made-up pictures and files are written and put on their items.
     func picturesWritten() async {
         await picturesTask?.value
         await galleryFilesTask?.value
@@ -326,8 +284,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         if scenario == .countdownSeen { buildCountdownSeen() }
         if scenario == .countdown || scenario == .countdownKinds || scenario == .countdownSeen { addAnswerChips() }
         if scenario == .arrival {
-            // `-PlainMessagesArrivalAfter <seconds>`: on a timer from the start instead, for the
-            // Reduce Motion frame strip (a tap there waits a minute for the app to idle).
+            // `-PlainMessagesArrivalAfter <seconds>`: on a timer from the start instead, for Reduce Motion (a
+            // tap there waits a minute for the app to idle).
             let arguments = ProcessInfo.processInfo.arguments
             if let index = arguments.firstIndex(of: "-PlainMessagesArrivalAfter"), index + 1 < arguments.count,
                let seconds = Double(arguments[index + 1]) {
@@ -346,8 +304,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored private var arrivalPlays = false
     @ObservationIgnored private var arrivalPlay: Task<Void, Never>?
 
-    /// Noor's "Home safe", a minute after the made-up now, five seconds after the first
-    /// conversation opened is left (the list is back and still by then, at a quarter speed too).
     private func playArrival(after seconds: Double = 5) {
         guard let noor = friends.first(where: { $0.handle == "noor" }) else { return }
         arrivalPlay = Task { [weak self] in
@@ -371,11 +327,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func clearFailure() { failure = nil }
 
-    /// Who reacted (the reactions' card): a fixture's reactions name no one, so the chat's other
-    /// members stand in, in the members' order, as many as each count needs.
+    /// A fixture's reactions name no one, so the chat's other members stand in, as many as each count
+    /// needs.
     public func reactors(of message: ChatMessage, in conversation: UUID) async -> [ChatReaction] {
         var others = (membership[conversation] ?? []).filter { !$0.isMe && !$0.isBlocked }.map(\.person)
-        // A one-to-one chat keeps no members here: its other person is the one who wrote to the user.
+        // A one-to-one chat keeps no members here.
         if others.isEmpty {
             others = Array(Set((history[conversation] ?? []).filter { !$0.isOwn }.map(\.sender))).sorted { $0.name < $1.name }
         }
@@ -389,8 +345,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
-    /// Remove My Name on a mention card (comment mentions, design §1.4): it goes through while
-    /// online, and the card's menu stops offering it; offline it fails.
+    /// Goes through while online; offline it fails.
     public func removeMyName(fromComment comment: UUID, as account: UUID) async -> Bool {
         guard connection == .online else { return false }
         for (conversation, messages) in history {
@@ -467,7 +422,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
-    /// A mention of the user arriving in Run club once it opens (the frame strip).
     private func playMention() {
         let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
         guard let noor = people["noor"] else { return }
@@ -493,8 +447,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         guard let sam = people["sam"], let ivy = people["ivy"], let noor = people["noor"], let leo = people["leo"],
               let lastOwn = history[Conversation.runClub]?.last, let late = history[Conversation.runClub]?.last(where: { $0.sender.id == leo.id })
         else { return }
-        // Ivy and Sam have read everything (so the user's last message is Read); Noor stopped at
-        // Leo's message; Leo, who wrote it, has not read on.
         change(lastOwn.id, in: Conversation.runClub) {
             $0.seenBy = [ivy, sam]
             $0.delivery = .read
@@ -517,9 +469,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         conversations.sort { $0.date > $1.date }
     }
 
-    /// People reading on in Run club, from the moment it is opened: Noor reads to the end (her
-    /// face glides down), Ivy writes (her face goes: her message says she read), then Sam and
-    /// Noor read it (their faces glide to it).
+    /// People reading on in Run club once it is opened: Noor reads to the end, Ivy writes, then Sam and
+    /// Noor read it.
     private func playSeen() {
         let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
         guard let sam = people["sam"], let ivy = people["ivy"], let noor = people["noor"] else { return }
@@ -573,10 +524,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         update(Conversation.runClub) { $0.typing = [people["sam"], people["ivy"]].compactMap { $0 } }
     }
 
-    /// The bubble through its states, once per conversation, from the moment it is opened:
-    /// already there; the person's message takes its place; it arrives again; it leaves. In the
-    /// group: a second person joins, the first one's message arrives while the second still
-    /// writes, the second stops, then two start together and stop.
+    /// The bubble through its states, once per conversation, from the moment it is opened.
     private func playTyping(in conversation: UUID) {
         let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
         guard let ana = people["ana"], let sam = people["sam"], let ivy = people["ivy"] else { return }
@@ -611,9 +559,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
             }
         }
     }
-    /// `-PlainMessagesPaged <n>`: each history is loaded from its newest `n` messages, and
-    /// earlier pages of `n` come in as the chat asks, as the engine's do (a gallery item's message
-    /// may be in none yet; review indep-8). Off: the whole history at once.
+    /// `-PlainMessagesPaged <n>`: each history is loaded from its newest `n` messages, and earlier
+    /// pages of `n` come in as the chat asks. Off: the whole history at once.
     nonisolated static let pageSize: Int? = {
         let arguments = ProcessInfo.processInfo.arguments
         guard let at = arguments.firstIndex(of: "-PlainMessagesPaged"), at + 1 < arguments.count else { return nil }
@@ -623,7 +570,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// Paged: how many of a history's oldest messages are not loaded yet.
     var unloaded: [UUID: Int] = [:]
 
-    /// Paged: every history loaded from its newest page; what comes later is loaded as it comes.
     private func pageHistories() {
         guard let size = Self.pageSize else { return }
         for (conversation, messages) in history {
@@ -640,8 +586,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         notLoaded(conversation) > 0 || (windows[conversation].map { $0 < (history[conversation]?.count ?? 0) } ?? false)
     }
 
-    /// A windowed conversation (the scroll scenario) reads one more page, as the store does: a
-    /// moment later, the window 60 larger. With `-PlainMessagesPaged`, paged histories grow by
+    /// One more page, a moment later: a windowed conversation's window grows by 60, a paged history by
     /// `pageSize`.
     public func loadEarlier(in conversation: UUID) async {
         #if DEBUG
@@ -658,29 +603,26 @@ public final class MessagesFixtureModel: MessagesUIModel {
             return
         }
         guard let size = Self.pageSize else { return }
-        // A page's read takes a moment, as the store's does.
         try? await Task.sleep(for: .milliseconds(120))
         unloaded[conversation] = max(0, notLoaded(conversation) - size)
         recomputeHiddenHint(for: conversation)
     }
 
-    /// The messages each screen holds the window by (`setLease`), for tests: the fixture's window
-    /// is cut by its own rule (`dropEarlier`).
+    /// The messages each screen holds the window by (`setLease`), for tests; the fixture's window is
+    /// cut by `dropEarlier`.
     @ObservationIgnored public private(set) var leasesForTests: [UUID: [UUID]] = [:]
     public func setLease(in conversation: UUID, screen: UUID, anchors: [UUID]) { leasesForTests[screen] = anchors }
     public func endLease(in conversation: UUID, screen: UUID) {}
 
     public func dropEarlier(in conversation: UUID, screen: UUID) {
-        // `scrollDeep` stands for a person who read the whole history and reads on: the perf test
-        // measures that window, so it is not let go at the open (the screen opens at the newest).
+        // `scrollDeep` stands for a person who read the whole history and reads on.
         guard !keepsWholeHistory else { return }
         if let limit = windows[conversation], limit > Self.windowPage { setWindow(Self.windowPage, for: conversation) }
     }
 
     public func holdsHidden(in conversation: UUID) -> Bool? {
-        // Hide Media on: `messages(in:)` marks quotes of media messages as hidden on the fly,
-        // matching the adapter's `quotesAhead` (`MessagesServiceModel.messages(in:)`): answer
-        // nil so the screen looks itself.
+        // With Hide Media on, `messages(in:)` marks quotes of media messages as hidden on the fly, as the
+        // adapter does: nil, so the screen looks itself.
         guard summary(conversation)?.hidesMedia != true else { return nil }
         return hiddenHint[conversation]
     }
@@ -711,8 +653,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         update(conversation) { $0.draft = kept }
     }
 
-    /// The text and its names as the service would send them: trimmed, each range moved with
-    /// the trim and kept only on a member's name (group mentions).
+    /// The text and its names as the service would send them: trimmed, each range moved with the trim.
     private func mentioned(_ text: String, _ mentions: [ChatComposerMention], in conversation: UUID) -> (text: String, mentions: [ChatMention]) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lead = (text as NSString).range(of: trimmed).location
@@ -739,14 +680,13 @@ public final class MessagesFixtureModel: MessagesUIModel {
         let quote = replyingTo.flatMap { original in
             history[conversation]?.first { $0.id == original }.map { ChatQuote(of: $0) }
         }
-        // After everything in the made-up world (its clock is fixed): a send is the newest message.
         let newest = conversations.map(\.date).max() ?? now
         let message = ChatMessage(
             id: id, sender: me, isOwn: true, text: text, card: card, date: max(Date(), newest.addingTimeInterval(1)), delivery: .sending, quote: quote,
             canEdit: !text.isEmpty, canUnsend: true
         )
-        // A windowed conversation, as the service: the bubble joins the window at once, then the
-        // store's answer is the window of the same size, its oldest message gone.
+        // As the service: the bubble joins the window at once, then the store's answer has the same size,
+        // its oldest message gone.
         appendMessage(message, to: conversation, growsWindow: true)
         if !mentions.isEmpty { change(id, in: conversation) { $0.mentions = mentions } }
         refreshSummary(conversation)
@@ -770,6 +710,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             }
             return id
         }
+        // The exact text "fail" does not go, to reach "Not sent" by hand.
         deliver(id, in: conversation, fails: text == "fail" || connection != .online)
         return id
     }
@@ -780,7 +721,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
                      in conversation: UUID) -> UUID {
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && card == nil
         let words = empty ? CountdownWording.emptyText(seconds) : text
-        // The user's own running one is replaced by the new one (owner, 2026-12-15).
+        // The user's own running one is replaced by the new one.
         let replaced = (history[conversation] ?? []).filter { $0.countdown?.isMine == true && $0.countdown?.isRunning(at: Date()) == true }
         for old in replaced { change(old.id, in: conversation) { $0.countdown?.phase = .replaced } }
         let id = send(text: words, mentions: empty ? [] : mentions, card: card, replyingTo: replyingTo, in: conversation)
@@ -794,15 +735,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
     public func countdownStart(in conversation: UUID) -> CountdownStart {
         guard summary(conversation)?.isReadOnly != true else { return .unavailable }
         let now = Date()
-        // A new own one replaces the user's own running one (owner, 2026-12-15); someone else's
-        // blocks (Game night's made-up history holds both: Ana's decides).
+        // The user's own running one is replaced; someone else's blocks.
         let others = (history[conversation] ?? []).filter { $0.countdown?.isRunning(at: now) == true && $0.countdown?.isMine == false }
         guard let latest = others.max(by: { $0.countdown!.end < $1.countdown!.end }), let c = latest.countdown else { return .allowed }
         return .othersRunning(until: c.end, name: latest.sender.name)
     }
 
     /// The made-up account has had the countdown's one-time moment unless a test asks to see it
-    /// (`-PlainCountdownIntro`), so every other test sees the buttons as people usually do.
+    /// (`-PlainCountdownIntro`).
     public private(set) var countdownIntroSeenCount = 0
     private var countdownIntroTaught = !ProcessInfo.processInfo.arguments.contains("-PlainCountdownIntro")
 
@@ -813,8 +753,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         countdownIntroTaught = true
     }
 
-    /// How the made-up server takes an answer (countdown-answer-pending): after this many seconds
-    /// (`-PlainCountdownAnswerDelay <s>`), or never (`-PlainCountdownAnswerRefuse`). At once otherwise.
+    /// How long the made-up server takes with an answer: `-PlainCountdownAnswerDelay <s>`, or never
+    /// (`-PlainCountdownAnswerRefuse`).
     public var countdownAnswerDelay: TimeInterval = {
         let arguments = ProcessInfo.processInfo.arguments
         guard let i = arguments.firstIndex(of: "-PlainCountdownAnswerDelay"), arguments.indices.contains(i + 1) else { return 0 }
@@ -838,7 +778,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
     private func applyCountdownAnswer(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
         change(message, in: conversation) { m in
             guard var c = m.countdown, !c.isMine, c.isRunning(at: Date()) else { return }
-            // The answer is the user's reaction, at once (answers-as-reactions).
             if let old = c.myAnswer, let i = m.reactions.firstIndex(where: { $0.emoji == old.emoji }) {
                 m.reactions[i].count -= 1
                 m.reactions[i].isMine = false
@@ -873,7 +812,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
             }
             m.countdown = c
         }
-        // The change's own line, as every phone shows it.
         let line = send(text: change == .extend ? CountdownWording.addedFive : CountdownWording.cancelled, card: nil, replyingTo: message, in: conversation)
         self.change(line, in: conversation) {
             $0.kind = .notice
@@ -898,34 +836,28 @@ public final class MessagesFixtureModel: MessagesUIModel {
             m.countdown = countdown
             return m
         }
-        // Settled earlier today: the quiet record.
         let settledEnd = real.addingTimeInterval(-3 * 3600)
         let settled = ChatCountdown(
             key: "settled", phase: .ended, start: settledEnd.addingTimeInterval(-1200), end: settledEnd,
             answers: [.init(person: ana, answer: .going), .init(person: leo, answer: .going)], isMine: true
         )
-        // At "Now": zero a minute ago; the sender's Nudge names who said Late or nothing.
         let nowEnd = real.addingTimeInterval(-60)
         let atNow = ChatCountdown(
             key: "now", phase: .ended, start: nowEnd.addingTimeInterval(-600), end: nowEnd,
             answers: [.init(person: ana, answer: .going), .init(person: sam, answer: .late)], isMine: true, nudgeHandles: ["leo", "mia", "sam"]
         )
-        // Running, the user's own: faces, a late one, a can't.
         let mineStart = real.addingTimeInterval(-300)
         let mineRunning = ChatCountdown(
             key: "mine", phase: .running, start: mineStart, end: mineStart.addingTimeInterval(1200),
             answers: [.init(person: ana, answer: .going), .init(person: leo, answer: .going), .init(person: sam, answer: .late), .init(person: mia, answer: .out)],
             isMine: true
         )
-        // Running, Ana's: the capsules for the user.
         let anaStart = real.addingTimeInterval(-120)
         let anaRunning = ChatCountdown(
             key: "ana", phase: .running, start: anaStart, end: anaStart.addingTimeInterval(600),
             answers: [.init(person: leo, answer: .going)], isMine: false
         )
-        // Every kind of message with a countdown, for the holds (`countdownKinds`), older than the
-        // rest: a long text, a photo with a caption, a link card; running, ended, cancelled,
-        // replaced, hidden.
+        // Every kind of message with a countdown (`countdownKinds`), older than the rest.
         func kindsOf(_ from: ChatPerson, _ other: ChatPerson, ago: TimeInterval) -> [ChatMessage] {
             func running(_ minutes: Double, mine: Bool) -> ChatCountdown {
                 let start = real.addingTimeInterval(-60)
@@ -974,7 +906,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             ],
             unread: 1, pinned: true
         )
-        // Leo's DM: his countdown reaches zero a few seconds after the chat opens (the flip).
+        // Leo's DM: his countdown reaches zero a few seconds after the chat opens.
         let leoStart = real.addingTimeInterval(-40)
         let leoCountdown = ChatCountdown(
             key: "leo", phase: .running, start: leoStart, end: leoStart.addingTimeInterval(65), answers: [], isMine: false
@@ -987,8 +919,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
-    /// Each countdown's answers as its reactions, as the engine reads them (answers-as-reactions):
-    /// 👍 In, ⏳ Late, 👎 Can't, counted, the user's own marked.
+    /// Each countdown's answers as its reactions, as the engine reads them.
     private func addAnswerChips() {
         for (conversation, messages) in history {
             for message in messages where message.countdown?.answers.isEmpty == false && message.reactions.isEmpty {
@@ -1017,8 +948,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         guard let ana = people["ana"], let leo = people["leo"], let sam = people["sam"], let mia = people["mia"],
               let squads = history[Conversation.gameNight]?.last(where: { $0.sender.id == ana.id })
         else { return }
-        // Leo, Sam and Mia answered the user's countdown and read on to Ana's; Ana's capsules
-        // still show (the user has not answered), so Leo's In there is not shown as a face.
         change(squads.id, in: Conversation.gameNight) { $0.seenBy = [leo, mia, sam] }
 
         let real = Date()
@@ -1028,7 +957,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
             key: "games", phase: .running, start: start, end: start.addingTimeInterval(3600), answers: [.init(person: leo, answer: .going)], isMine: true
         )
         games.seenBy = [leo, sam]
-        // A cancelled one before it: "Cancelled" alone, no answers.
         var pizza = ChatMessage(id: Self.id(9502), sender: me, isOwn: true, text: "Pizza?", date: start.addingTimeInterval(-900), delivery: .read)
         pizza.countdown = ChatCountdown(
             key: "pizza", phase: .cancelled, start: start.addingTimeInterval(-900), end: start.addingTimeInterval(-300),
@@ -1039,8 +967,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             ChatMessage(id: Self.id(9500), sender: sam, isOwn: false, text: "Free after 9", date: start.addingTimeInterval(-300)),
             games,
         ])
-        // DMs: the user's own countdowns, each answered once (In, Late, Can't), and a cancelled
-        // one, as the owner's (fix-seen-face-twice).
+        // DMs: the user's own countdowns, each answered once (In, Late, Can't), and a cancelled one.
         func own(_ id: Int, _ text: String, ago: TimeInterval, phase: ChatCountdown.Phase = .running, _ answer: ChatCountdown.Answer) -> ChatMessage {
             let at = real.addingTimeInterval(-ago)
             var m = ChatMessage(id: Self.id(id), sender: me, isOwn: true, text: text, date: at, delivery: .read)
@@ -1053,15 +980,13 @@ public final class MessagesFixtureModel: MessagesUIModel {
             history[Conversation.ana, default: []] += [
                 own(9510, "I'm home", ago: 1500, phase: .cancelled, .init(person: ana, answer: .going)),
                 own(9511, "Dinner at 8?", ago: 60, .init(person: ana, answer: .going)),
-                // The owner's second case: a message after the countdown, which Ana read.
                 ChatMessage(id: Self.id(9514), sender: me, isOwn: true, text: "On my way", date: real.addingTimeInterval(-30), delivery: .read),
             ]
             history[Conversation.mia, default: []].append(own(9512, "Leaving now", ago: 50, .init(person: mia, answer: .late)))
             history[Conversation.dad, default: []].append(own(9513, "Call at 7?", ago: 40, .init(person: dad, answer: .out)))
             for conversation in [Conversation.ana, Conversation.mia, Conversation.dad] { refreshSummary(conversation) }
         }
-        // Received ones the user answered: Noor's DM ("You're in"), and a group of six whose
-        // countdown is Ivy's (the user In among others; Noor only saw it).
+        // Received ones the user answered: Noor's DM, and a group of six whose countdown is Ivy's.
         if let ivy = people["ivy"], let noor = people["noor"] {
             func theirs(_ id: Int, from: ChatPerson, _ text: String, ago: TimeInterval, answers: [ChatCountdown.Answer], mine: CountdownAnswer) -> ChatMessage {
                 let at = real.addingTimeInterval(-ago)
@@ -1082,8 +1007,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         conversations.sort { $0.date > $1.date }
     }
 
-    /// Games, from the moment it is opened: Sam answers In (his face goes from the seen row to
-    /// the answers row), then Leo answers Late instead of In.
+    /// Games, once it is opened: Sam answers In, then Leo answers Late instead of In.
     private func playCountdownSeen() {
         let people = Dictionary(friends.map { ($0.handle, $0) }, uniquingKeysWith: { first, _ in first })
         guard let leo = people["leo"], let sam = people["sam"] else { return }
@@ -1108,7 +1032,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
-    /// The other person accepts the user's request: what waited goes.
     public func acceptRequest(in conversation: UUID) {
         update(conversation) { $0.isWaitingForAccept = false }
         guard var messages = history[conversation] else { return }
@@ -1124,7 +1047,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         #if DEBUG
         stopScrollArrivalsIfNeeded(in: conversation)
         #endif
-        // The fixtures show what was picked at once; the UI lane fills uploads in (transfer).
         let media = attachments.filter { $0.kind != .file }
         var ids: [UUID] = []
         if !media.isEmpty {
@@ -1153,7 +1075,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         return ids
     }
 
-    /// A made-up upload: the ring fills over a couple of seconds, then the message is sent.
     private func upload(_ id: UUID, in conversation: UUID) {
         transfers[id] = 0
         // `-PlainSlowUploads`: twelve seconds, for a test that taps while one is on its way.
@@ -1182,14 +1103,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func transfer(of message: UUID) -> Double? { transfers[message] }
 
-    /// The messages whose item was asked for, in order.
     @ObservationIgnored private(set) var loadsForTests: [UUID] = []
 
     public func load(_ message: UUID, item index: Int, in conversation: UUID) {
         loadsForTests.append(message)
-        // On its way already.
         guard transfers[message] == nil else { return }
-        // A made-up download: loading with its bar or ring, then here.
         func set(_ state: ChatMedia.State) {
             change(message, in: conversation) {
                 if $0.media.indices.contains(index) { $0.media[index].state = state }
@@ -1229,8 +1147,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         refreshSummary(conversation)
     }
 
-    /// As the service does it: the message goes, and a reply to it quotes it as gone
-    /// ("Original message not available", the engine's quote with no sender and no text).
+    /// As the service: the message goes, and a reply to it quotes it as gone.
     public func deleteForMe(_ message: UUID, in conversation: UUID, as account: UUID) async -> Bool {
         deleteForMeNow(message, in: conversation)
         return true
@@ -1253,7 +1170,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
-    /// The made-up account's reaction uses, learnt as the engine learns them (in memory only).
     @ObservationIgnored private var reactionUses = ReactionUses()
     public private(set) var quickReactions = QuickReactions.defaults
 
@@ -1308,7 +1224,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func unsend(_ message: UUID, in conversation: UUID) {
         recordGalleryRemoval(messages: [message], in: conversation)
-        // As the service shows it: the message's place keeps one quiet line.
         change(message, in: conversation) {
             $0.kind = .notice
             $0.text = String(localized: "You unsent a message.")
@@ -1359,8 +1274,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         keepPinOrder(pinned.map { seen.contains($0) ? (named.next() ?? $0) : $0 })
     }
 
-    /// The pinned chats in the grid's order: the kept order, then the rest in the list's order
-    /// (made-up chats start with none, so the grid shows them as it always did).
+    /// The kept order, then the rest in the list's order.
     private func pinnedInOrder() -> [UUID] {
         let pinned = conversations.enumerated().filter { $0.element.isPinned }
         return pinned.sorted { ($0.element.pinOrder ?? .max, $0.offset) < ($1.element.pinOrder ?? .max, $1.offset) }.map(\.element.id)
@@ -1376,8 +1290,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     #if DEBUG
-    /// `-PlainMessagesKeepPinOrder` (UI tests): the made-up pins and their order outlive a
-    /// relaunch, as the account's do, so a test can drag, relaunch and read the order back.
+    /// `-PlainMessagesKeepPinOrder` (UI tests): the made-up pins and their order outlive a relaunch.
     static let keepsPinOrderForTest = TestIsolation.mode == .testStore && ProcessInfo.processInfo.arguments.contains("-PlainMessagesKeepPinOrder")
     static let pinOrderKeyForTest = "PlainMessagesFixturePinOrder"
 
@@ -1418,7 +1331,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         hiddenHint[conversation] = nil
         membership[conversation] = nil
         drafts[conversation] = nil
-        // A gallery's own items and pins go with their chat (review code-14).
         galleryOnly[conversation] = nil
         galleryOnlyPlaces[conversation] = nil
         historyPlaces[conversation] = nil
@@ -1428,7 +1340,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
         galleryRevisions[conversation, default: 0] += 1
     }
 
-    /// Plain Team while the made-up data trusts it.
     public private(set) var plainTeamPerson: ChatPerson?
     public private(set) var plainTeamID: UUID?
 
@@ -1465,17 +1376,14 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     public func setPhoto(_ jpeg: Data?, for conversation: UUID) async -> GroupPhotoResult {
         #if DEBUG && os(iOS)
-        // `-PlainMessagesGroupPhoto crop-fails`: the failure line's capture.
         if GroupPhotoDebug.mode == "crop-fails" {
             try? await Task.sleep(for: .milliseconds(600))
             return .failed(.offline)
         }
-        // `crop-pending`: the line when it is still on its way.
         if GroupPhotoDebug.mode == "crop-pending" {
             try? await Task.sleep(for: .milliseconds(600))
             return .pending
         }
-        // Long enough to see the photo going.
         if GroupPhotoDebug.mode != nil { try? await Task.sleep(for: .milliseconds(600)) }
         #endif
         if let jpeg {
@@ -1524,8 +1432,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         delete(conversation)
     }
 
-    /// The account was removed from a group, or it can't be verified, as another device or the
-    /// server would make it (tests: a read-only chat drops its draft, review N11).
+    /// The account was removed from a group, or it can't be verified.
     func markReadOnly(_ conversation: UUID, reason: ChatReadOnlyReason) {
         update(conversation) {
             $0.isReadOnly = true
@@ -1577,8 +1484,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// The `scrollDeep` scenario: the earlier pages are never let go (`dropEarlier`).
     @ObservationIgnored private var keepsWholeHistory = false
     #if DEBUG
-    /// Set once the first own send in `Conversation.longGroup` stops `scrollPlay`
-    /// (`scrollQuietAfterSend`), so visibility changes do not restart arrivals.
+    /// Set once the first own send stops `scrollPlay` (`scrollQuietAfterSend`), so visibility changes
+    /// do not restart arrivals.
     @ObservationIgnored private var scrollArrivalsStopped = false
 
     private func stopScrollArrivalsIfNeeded(in conversation: UUID) {
@@ -1589,8 +1496,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
     #endif
 
-    /// A busy group: while it shows, someone writes every 1.5 s (up to 400 messages), so scrolls
-    /// and sends meet messages coming in, and the window slides under them as the store's does.
+    /// While the long group shows, someone writes every 1.5 s (up to 400 messages), so scrolls and
+    /// sends meet messages coming in.
     private func playScrollArrivals() {
         #if DEBUG
         guard !scrollArrivalsStopped else { return }
@@ -1626,10 +1533,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         conversations.sort { $0.date > $1.date }
     }
 
-    /// A long group's history, oldest first, ending a minute before `end`: five voices, a message
-    /// every 7 minutes and two quiet hours after every 25th (a time line), short and long lines, a photo or
-    /// two every 13th, a card every 9th, a quote every 11th, reactions every 5th and a mention
-    /// every 7th. The same every time, for measures that compare runs.
+    /// A long group's history, oldest first, ending a minute before `end`. The same every time, for
+    /// measures that compare runs.
     static func longGroupHistory(count: Int, me: ChatPerson, people: [ChatPerson], end: Date) -> [ChatMessage] {
         let lines = [
             "On my way", "Did anyone check the weather for Sunday?", "Yes", "Not yet, tonight",
@@ -1675,15 +1580,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     // MARK: Internals
 
-    /// Tests: the whole history, whatever window is read.
     func allMessagesForTests(in conversation: UUID) -> [ChatMessage] { history[conversation] ?? [] }
 
-    /// Tests: who the conversation shows as typing.
     func setTypingForTests(_ people: [ChatPerson], in conversation: UUID) {
         update(conversation) { $0.typing = people }
     }
 
-    /// Tests: a conversation's whole history, as the store would hand it.
     func replaceHistory(_ messages: [ChatMessage], in conversation: UUID) {
         if let previous = history[conversation], !previous.isEmpty {
             let kept = Set(messages.lazy.filter { $0.kind == .message }.map(\.id))
@@ -1719,8 +1621,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
         recomputeHiddenHint(for: conversation)
     }
 
-    /// Appends one message and updates `hiddenHint` in O(1) without walking the history (unless a
-    /// hidden message slid out of a windowed conversation).
+    /// Appends one message and updates `hiddenHint` without walking the history (unless a hidden
+    /// message slid out of the window).
     private func appendMessage(_ message: ChatMessage, to conversation: UUID, growsWindow: Bool = false) {
         let beforeCount = history[conversation]?.count ?? 0
         let dropped: ChatMessage?
@@ -1813,8 +1715,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         appendMessage(ChatMessage(id: UUID(), kind: .notice, sender: me, isOwn: true, text: text, date: Date()), to: conversation)
     }
 
-    /// The list's row follows the conversation's last message.
-    /// The row's countdown: the running one with the latest end, as the engine reads it.
+    /// The running one with the latest end, as the engine reads it.
     private func rowCountdown(_ conversation: UUID) -> ChatRowCountdown? {
         let now = Date()
         return (history[conversation] ?? [])
@@ -1840,7 +1741,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
                 : Set((self.history[conversation] ?? []).filter(\.isHidden).map(\.id))
             summary.countdown = self.rowCountdown(conversation)
         }
-        // The conversation with the newest message leads the list.
         conversations.sort { $0.date > $1.date }
     }
 
@@ -1865,7 +1765,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     nonisolated static func preview(_ message: ChatMessage, inGroup: Bool, hidesMedia: Bool = false) -> String {
         let body: String
         if message.kind == .message, message.isHidden {
-            // The list says only what the engine's does (docs/state-rules.md, "Messages: hidden messages").
+            // The list says only what the engine's does.
             body = MessagesWording.hiddenMessage
         } else if hidesMedia, HiddenMessages.carriesMedia(message) {
             body = message.card != nil ? HiddenLines.link : message.file != nil ? HiddenLines.file
@@ -1885,13 +1785,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         return inGroup ? "\(message.sender.name): \(body)" : body
     }
 
-    /// A stable id for the made-up world, so a capture and a test can name a conversation.
     nonisolated public static func id(_ number: Int) -> UUID {
         UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", number)) ?? UUID()
     }
 
-    /// The pictures of the made-up cards, drawn off the main thread and set when they are ready,
-    /// as a real card's picture lands after its text.
     private func loadPictures() {
         picturesTask = Task { [weak self] in
             let pictures = await Task.detached { (0..<6).map { FixturePictures.jpeg(index: $0, aspect: FixturePictures.aspects[$0]) } }.value
@@ -1914,7 +1811,6 @@ public final class MessagesFixtureModel: MessagesUIModel {
 // MARK: - The made-up world
 
 extension MessagesFixtureModel {
-    /// The conversation ids of the standard world.
     nonisolated public enum Conversation {
         public static let ana = MessagesFixtureModel.id(101)
         public static let runClub = MessagesFixtureModel.id(102)
@@ -1957,7 +1853,6 @@ extension MessagesFixtureModel {
     private func buildTeam(_ scenario: Scenario) {
         let team = ChatPerson(id: Self.id(13), name: "Plain Team", handle: "plain.team")
         #if os(iOS)
-        // Its picture is the app icon, as the live app's (`PlainTeamPicture`).
         PlainTeamPicture.shared.accountID = team.id
         #endif
         let trusted = scenario != .teamUntrusted
@@ -1973,8 +1868,8 @@ extension MessagesFixtureModel {
             : ChatTeamMark(byline: .notVerified, isLocal: false)
         var messages = [welcome]
         if !trusted {
-            // An automatic line keeps its label whatever the trust; the chat ends with the app's
-            // changed-key notice (as `MessagesServiceModel.untrustedNotice`).
+            // An automatic line keeps its label whatever the trust; the chat ends with the app's changed-key
+            // notice.
             var automatic = ChatMessage(id: Self.id(1310), sender: team, isOwn: false, text: "Plain 1.2 is out: Reader got faster.", date: at(30))
             automatic.team = ChatTeamMark(byline: .automatic, isLocal: false)
             messages.append(automatic)
@@ -2015,9 +1910,8 @@ extension MessagesFixtureModel {
             entries.append(TeamEntry(date: at(9.5), role: .assistant, text: HelpLine.sent.fallback))
         }
         let teamArguments = ProcessInfo.processInfo.arguments
-        // `-PlainFixtureTeamLines` (team-chat-ui captures): the chat's other lines instead of the
-        // answer states above: a place that can't open here, a report on its way, one that did
-        // not go, and the day's limit.
+        // `-PlainFixtureTeamLines`: the chat's other lines: a place that can't open here, a report on its
+        // way, one that did not go, and the day's limit.
         if scenario == .team, teamArguments.contains("-PlainFixtureTeamLines") {
             var sending = TeamEntry(
                 date: at(30), role: .assistant, text: HelpLine.passOn.fallback,
@@ -2042,13 +1936,13 @@ extension MessagesFixtureModel {
                 TeamEntry(date: at(10), role: .assistant, text: HelpLine.tooMany.fallback),
             ]
         }
-        // `-PlainFixtureTeamEmpty` (team-chat-ui captures): a chat opened before its welcome came.
+        // `-PlainFixtureTeamEmpty`: a chat opened before its welcome came.
         if teamArguments.contains("-PlainFixtureTeamEmpty") {
             messages = []
             entries = []
         }
-        // `-PlainFixtureTeamLink`: Plain Team sent a link, so Info's gallery has Links to show
-        // (its heading over them); without it the help chat's gallery is empty.
+        // `-PlainFixtureTeamLink`: Info's gallery has Links to show; without it the help chat's gallery is
+        // empty.
         if trusted, ProcessInfo.processInfo.arguments.contains("-PlainFixtureTeamLink") { addTeamLink(team, at: at(1), to: &messages) }
         let deviceFacts = TeamDeviceFacts(version: "1.0", build: 2612091530, ios: "27.2", device: "phone-large", lang: "en")
         let deviceModel = "iPhone 17 Pro"
@@ -2069,9 +1963,8 @@ extension MessagesFixtureModel {
         }
         add(Conversation.plainTeam, title: team.name, people: [team], messages: messages, unread: scenario == .team ? 1 : 0)
         if let index = conversations.firstIndex(where: { $0.id == Conversation.plainTeam }) { conversations[index].isHelpChat = true }
-        // A made-up provider id: the app never names a real one (owner, 2026-12-10).
+        // A made-up provider id: the app never names a real one.
         let provider = "fixture"
-        // Plain Team's AI answers in every scenario (owner, 2026-12-17); the untrusted one cannot use it.
         let offer: TeamAssistOffer? = TeamAssistOffer(assist: "on", provider: provider)
         let transport = FixtureTeamTransport(
             trusted: trusted, offer: offer, asksDevice: scenario == .teamDevice, knownAtOpen: scenario != .teamUnknown, offline: scenario == .teamOffline
@@ -2083,8 +1976,7 @@ extension MessagesFixtureModel {
             conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,
             logURL: nil, entries: entries, consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() }
         )
-        // Deleting the chat erases its help log here, as the app's service does: a chat made again
-        // is empty.
+        // Deleting the chat erases its help log: a chat made again is empty.
         emptyTeamChat = { [deviceFacts, deviceModel] in
             let chat = TeamChat(conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts, logURL: nil, entries: [],
                                 consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() })
@@ -2119,7 +2011,6 @@ extension MessagesFixtureModel {
         "https://arstechnica.com/",
     ]
 
-    /// The previews scenario: Mia's conversation, filled as each link's card is built.
     private func buildPreviews() {
         let mia = ChatPerson(id: Self.id(3), name: "Mia Chen", handle: "mia")
         friends = [mia]
@@ -2184,7 +2075,6 @@ extension MessagesFixtureModel {
                         canUnsend: now.timeIntervalSince(date) < 24 * 3600)
         }
 
-        // Ana: cards of every kind, a reply, reactions, an edit, two unread.
         let reel = Self.cards[0]
         var anaMessages: [ChatMessage] = [
             ChatMessage(id: next(), kind: .notice, sender: ana, isOwn: false, text: "Earlier messages aren't on this iPhone.", date: at(2, 18, 2)),
@@ -2204,14 +2094,13 @@ extension MessagesFixtureModel {
         anaMessages.append(theirs(ana, "The second half is the good part", at(0, 9, 38)))
         add(Conversation.ana, title: ana.name, people: [ana], messages: anaMessages, unread: 2, pinned: true)
 
-        // Run club: a group the user made.
         let route = theirs(sam, "Route for Sunday. 14k, flat, coffee at the end.", at(0, 8, 2))
         add(
             Conversation.runClub, title: "Run club", people: [sam, ivy, noor, leo], group: true, admin: true,
             messages: [
                 ChatMessage(id: next(), kind: .notice, sender: me, isOwn: true, text: "You named the group “Run club”.", date: at(6, 7, 30)),
                 ChatMessage(id: next(), kind: .notice, sender: sam, isOwn: false, text: "Sam Okafor added Noor Haddad.", date: at(2, 19, 4)),
-                // Three kinds of reaction: the reactions' card's filter (reaction-details).
+                // Three kinds of reaction, for the reactions' card's filter.
                 theirs(ivy, "Who's in for Sunday?", at(1, 7, 41), reactions: [
                     ChatReaction(emoji: "👍", count: 2, isMine: true, people: [sam]),
                     ChatReaction(emoji: "🔥", count: 1, isMine: false, people: [leo]),
@@ -2224,8 +2113,7 @@ extension MessagesFixtureModel {
                 route,
                 theirs(sam, "", at(0, 8, 3), card: Self.cards[3]),
                 theirs(leo, "I'll be late, start without me", at(0, 8, 40), quote: ChatQuote(of: route)),
-                // The group's last word is the user's and ten minutes old: its menu offers Edit
-                // (own text under 15 minutes), for the Edit shot (`KeyboardCaptureTests`).
+                // Under 15 minutes old, so its menu offers Edit.
                 mine("We always do", at(0, 9, 31), .delivered, reactions: [ChatReaction(emoji: "😂", count: 2, isMine: false)]),
             ],
             pinned: true
@@ -2236,7 +2124,6 @@ extension MessagesFixtureModel {
             mine("Thanks. I'll listen on the train.", at(0, 7, 18), .delivered),
         ])
 
-        // Mia: muted, one unread, a message that cannot be opened yet.
         add(Conversation.mia, title: mia.name, people: [mia], messages: [
             mine("Happy birthday!", at(3, 10, 0)),
             theirs(mia, "Thank you!!", at(3, 10, 4)),
@@ -2245,7 +2132,6 @@ extension MessagesFixtureModel {
             theirs(mia, "Look at this one", at(1, 16, 2), card: Self.cards[5]),
         ], unread: 1, mutedUntil: .distantFuture)
 
-        // Dad: the last one failed.
         add(Conversation.dad, title: dad.name, people: [dad], messages: [
             theirs(dad, "Call me when you land", at(4, 21, 12)),
             mine("Landed. Calling in ten.", at(4, 23, 40), .read),
@@ -2282,7 +2168,6 @@ extension MessagesFixtureModel {
         update(Conversation.leo) { $0.draft = "Did you get home ok" }
     }
 
-    /// The App Store screenshots' world: plain text, reactions and a reply, all delivered.
     private func buildStore() {
         let ana = ChatPerson(id: Self.id(1), name: "Ana Reyes", handle: "ana")
         let leo = ChatPerson(id: Self.id(2), name: "Leo Park", handle: "leo")
@@ -2344,7 +2229,6 @@ extension MessagesFixtureModel {
         requestCount = 0
     }
 
-    /// The delivery scenario's extras, over the standard world.
     private func buildDelivery() {
         let ivy = ChatPerson(id: Self.id(6), name: "Ivy Tran", handle: "ivy")
         let noor = ChatPerson(id: Self.id(7), name: "Noor Haddad", handle: "noor")
@@ -2371,12 +2255,10 @@ extension MessagesFixtureModel {
         update(Conversation.dad) { $0.draft = over }
     }
 
-    /// The pending scenario's extras, over the standard world: Gabriela, asked and not accepted.
     private func buildPending() {
         let gabriela = ChatPerson(id: Self.id(11), name: "Gabriela Hernández", handle: "gabriela")
         requested.append(gabriela)
         let start = now.addingTimeInterval(-9 * 60)
-        // The request's one message: a link's card, with its picture (owner, 2026-12-07).
         var trail = PostCard(
             url: URL(string: "https://www.alltrails.com/trail/us/california/mist-trail")!, platform: nil, authorName: nil,
             title: "Mist Trail to Vernal Fall", imageAspect: 1.5
@@ -2410,7 +2292,6 @@ extension MessagesFixtureModel {
         refreshSummary(Conversation.gabriela)
     }
 
-    /// The key change scenario's extras, over the standard world.
     private func buildKeyChange() {
         let leo = ChatPerson(id: Self.id(2), name: "Leo Park", handle: "leo")
         let dad = ChatPerson(id: Self.id(4), name: "Dad", handle: "ramon")
@@ -2420,8 +2301,7 @@ extension MessagesFixtureModel {
             row.keyChange = ChatKeyChange(isPending: pending, isQuiet: quiet)
             return row
         }
-        // Leo's DM (a friend the user verified): the change, then the user's message that waits
-        // for Accept.
+        // Leo's DM: the change, then the user's message that waits for Accept.
         appendMessage(keyRow(9101, leo, morning, pending: true), to: Conversation.leo)
         var waiting = ChatMessage(
             id: Self.id(9102), sender: me, isOwn: true, text: "Did you get home ok", date: morning.addingTimeInterval(240),
@@ -2437,8 +2317,7 @@ extension MessagesFixtureModel {
         held[leo.id] = [Conversation.leo: [
             ChatMessage(id: Self.id(9103), sender: leo, isOwn: false, text: "New phone! Same me.", date: morning.addingTimeInterval(120)),
         ]]
-        // Run club: the same change, as a row among the group's messages.
-        // What Leo sent there since waits for Accept too.
+        // Run club: the same change, and what Leo sent there since waits for Accept too.
         if var group = history[Conversation.runClub], let index = group.firstIndex(where: { $0.text == "In." }) {
             group.insert(keyRow(9104, leo, group[index].date.addingTimeInterval(-60), pending: true), at: index)
             let late = group.filter { $0.sender.id == leo.id && !$0.isOwn && $0.kind == .message }
@@ -2447,8 +2326,7 @@ extension MessagesFixtureModel {
             held[leo.id]?[Conversation.runClub] = late
         }
         update(Conversation.runClub) { $0.keyChanged = [leo] }
-        // Dad, whom nobody verified, got a new phone: his key was taken by itself, and the chat
-        // says so quietly ("hold only verified friends").
+        // Dad, whom nobody verified: his key was taken by itself, and the chat says so quietly.
         if var chat = history[Conversation.dad], chat.count >= 2 {
             chat.insert(keyRow(9105, dad, chat[1].date.addingTimeInterval(-600), pending: false, quiet: true), at: 1)
             setHistory(chat, for: Conversation.dad)
@@ -2456,8 +2334,7 @@ extension MessagesFixtureModel {
         refreshSummary(Conversation.leo)
     }
 
-    /// The crowd scenario's extras, over the standard world: fourteen more friends, each with a
-    /// chat a little older than the last, and a group of four.
+    /// Fourteen more friends, each with a chat a little older than the last, and a group of four.
     private func buildCrowd() {
         let names = [
             ("Lucía Fernández", "lucia"), ("Tomás Okonkwo-Bright", "tomas"), ("Hana Sato", "hana"), ("Omar Haddad", "omar"),
@@ -2496,8 +2373,6 @@ extension MessagesFixtureModel {
         if let countdown = rowCountdown(id) { update(id) { $0.countdown = countdown } }
     }
 
-    /// The made-up posts: a reel, a YouTube video, a TikTok, an X post with no picture, a link
-    /// nothing could be read from, and a square photo.
     nonisolated static let cards: [PostCard] = [
         PostCard(
             url: URL(string: "https://www.instagram.com/reel/DAbc123xyz/")!, platform: .instagram, authorName: "Casa Lumen",
@@ -2521,10 +2396,9 @@ extension MessagesFixtureModel {
         squareCard,
     ]
 
-    /// The square photo's card. `-PlainFixturePost <address>` (captures and UI tests of the post
-    /// viewer) gives it a real post's address, so its tap opens something that plays, or the
-    /// local test server's stand-in for one (`http`, isolated test runs only, with
-    /// `-PlainPostViewTestSite`).
+    /// `-PlainFixturePost <address>` gives the square photo's card a real post's address, so its tap
+    /// opens something that plays, or the local test server's stand-in (`http`, isolated test runs
+    /// only, with `-PlainPostViewTestSite`).
     private nonisolated static let squareCard: PostCard = {
         let arguments = ProcessInfo.processInfo.arguments
         var url = URL(string: "https://www.instagram.com/p/DSquare4567/")!
@@ -2539,7 +2413,6 @@ extension MessagesFixtureModel {
     }()
 }
 
-/// The made-up cards' pictures: soft two-color washes with a sun, drawn once.
 nonisolated enum FixturePictures {
     static let aspects: [Double] = [0.8, 16.0 / 9.0, 0.5625, 1, 1, 1]
 
@@ -2594,7 +2467,6 @@ extension MessagesFixtureModel {
     nonisolated public enum MediaConversation {
         /// Ivy: one of every photo, video and file state.
         public static let ivy = MessagesFixtureModel.id(201)
-        /// Forty photo messages, for the scroll test.
         public static let photos = MessagesFixtureModel.id(202)
     }
 
@@ -2669,8 +2541,8 @@ extension MessagesFixtureModel {
         loadMediaFiles()
     }
 
-    /// Ivy's conversation hides its media, and two of its texts (one hers, one the user's) are
-    /// marked hidden: what the hidden-media captures and UI tests open.
+    /// Ivy's conversation hides its media, and two of its texts (one hers, one the user's) are marked
+    /// hidden.
     private func buildHidden() {
         update(MediaConversation.ivy) { $0.hidesMedia = true }
         guard var messages = history[MediaConversation.ivy] else { return }
@@ -2680,9 +2552,8 @@ extension MessagesFixtureModel {
         if let index = messages.firstIndex(where: { $0.text == "The view from the top" }) {
             messages[index].isHidden = true
         }
-        // `-PlainHiddenLongHistory`: twenty-four older hidden texts before the rest, so the history
-        // is long enough on every screen to scroll a cover past its top edge (the cut-cover UI
-        // test; on the Duo's inner screen in landscape the history was too short, 2026-12-11).
+        // `-PlainHiddenLongHistory`: twenty-four older hidden texts first, so the history can scroll a
+        // cover past the top edge on every screen.
         if ProcessInfo.processInfo.arguments.contains("-PlainHiddenLongHistory"), let ivy = friends.first(where: { $0.id == Self.id(6) }) {
             let start = (messages.map(\.date).min() ?? now).addingTimeInterval(-3_600)
             let older: [ChatMessage] = (0..<24).map { i in
@@ -2700,8 +2571,7 @@ extension MessagesFixtureModel {
         refreshSummary(MediaConversation.ivy)
     }
 
-    /// The made-up photos, the video and a document, written off the main thread, then put on
-    /// their messages.
+    /// Written off the main thread, then put on their messages.
     private func loadMediaFiles() {
         let wanted: [(conversation: UUID, message: UUID, item: ChatMedia)] = history.flatMap { conversation, messages in
             messages.flatMap { message in

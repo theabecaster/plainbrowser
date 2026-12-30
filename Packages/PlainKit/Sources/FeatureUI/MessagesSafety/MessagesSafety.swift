@@ -5,13 +5,8 @@ import PerfSignposts
 import SwiftUI
 import UIKit
 
-/// Messages' safety, as the other Messages screens use it (docs/messages-moderation.md): the
-/// report sheet, Block and Unblock for menus, the Blocked list and privacy rows for the Passport,
-/// and the ban notice. One per Messages surface; it holds no state of its own.
-///
-/// Msg-ui's message, conversation and profile menus call `reportSheet(for:)` and
-/// `blockAction(for:presenter:)`; msg-passport links `blockedPeopleViewController()` or puts
-/// `privacyModel()` in `MessagesPrivacyRows`.
+/// Messages' safety, as the other Messages screens use it (docs/messages-moderation.md). One per
+/// Messages surface; it holds no state of its own.
 public final class MessagesSafety {
     private let engine: any MessagesSafetyEngine
     /// The account was banned while acting (a `403 account_banned`): show `bannedNotice`.
@@ -23,16 +18,13 @@ public final class MessagesSafety {
 
     // MARK: Report
 
-    /// The report sheet for a message, a conversation or a person. Present it modally.
     public func reportSheet(for target: ReportTarget) -> UIViewController {
         let model = ReportModel(target: target, engine: engine)
         weak var host: UIViewController?
         model.onBanned = { [weak self] rule in
             host?.dismiss(animated: true) { self?.onBanned(rule) }
         }
-        // The sheet's content ends at the keyboard's top: hosted as is, the report's list kept no
-        // room for the keyboard and the note stayed under it (keyboard pass, 2026-12-05).
-        // Its room follows the keyboard live (`KeyboardFittingSheet.followsKeyboardLive`).
+        // Hosted as is, the list keeps no room for the keyboard and the note stays under it.
         let controller = KeyboardFittingSheet(rootView: ReportView(model: model) { host?.dismiss(animated: true) }, followsKeyboardLive: true)
         host = controller
         controller.modalPresentationStyle = .formSheet
@@ -41,11 +33,9 @@ public final class MessagesSafety {
         return controller
     }
 
-    /// Whether a message menu offers Report… on `item`: only where the sheet has it to send
-    /// (`MessagesSafetyEngine.canReport`).
+    /// Only where the sheet has it to send.
     public func offersReport(on item: MessageItem) -> Bool { engine.canReport(item) }
 
-    /// "Report…" for a menu: opens the report sheet over `presenter`.
     public func reportAction(for target: ReportTarget, presenter: @escaping () -> UIViewController?) -> UIAction {
         let action = UIAction(title: String(localized: "Report…"), image: UIImage(glyph: .report)) { [weak self] _ in
             guard let self, let presenter = presenter() else { return }
@@ -57,8 +47,8 @@ public final class MessagesSafety {
 
     // MARK: Block
 
-    /// Block (confirmed first) or Unblock (at once), by the person's state. `presenter` is where
-    /// the confirmation shows; nil uses the menu's own window.
+    /// Block (confirmed first) or Unblock (at once). `presenter`: where the confirmation shows; nil
+    /// uses the menu's own window.
     public func blockAction(for person: Friend, presenter: (() -> UIViewController?)? = nil) -> UIAction {
         let action: UIAction
         if person.isBlocked {
@@ -79,7 +69,7 @@ public final class MessagesSafety {
         return action
     }
 
-    /// Asks once: a block stops messages both ways and is not undone by itself (placement §5).
+    /// A block stops messages both ways and is not undone by itself.
     public func confirmBlock(_ person: Friend, from presenter: UIViewController, completion: ((Bool) -> Void)? = nil) {
         let alert = UIAlertController(
             title: String(localized: "Block \(person.atHandle)?"),
@@ -129,7 +119,7 @@ public final class MessagesSafety {
         }
     }
 
-    /// The view controller a menu was opened from: the sender's window's top presented one.
+    /// The sender's window's top presented one.
     private static func presenter(for sender: Any?) -> UIViewController? {
         let view: UIView? = switch sender {
         case let view as UIView: view
@@ -147,7 +137,6 @@ public final class MessagesSafety {
 
     // MARK: Passport
 
-    /// The Blocked list, to push in the Passport's navigation.
     public func blockedPeopleViewController() -> UIViewController {
         let model = BlockedPeopleModel(engine: engine)
         model.onBanned = { [weak self] rule in self?.onBanned(rule) }
@@ -156,7 +145,6 @@ public final class MessagesSafety {
         return controller
     }
 
-    /// The model for `MessagesPrivacyRows` (Notifications, Read Receipts, Blocked).
     public func privacyModel() -> MessagesPrivacyModel {
         let model = MessagesPrivacyModel(
             engine: engine, notifications: { await MessagesPrivacyModel.systemNotifications() },
@@ -171,14 +159,14 @@ public final class MessagesSafety {
 
     // MARK: Ban
 
-    /// Asks the server whether the account is banned (moderation §7.4): call it on a `403
-    /// account_banned` and each time Messages opens. The rule, or nil when active or unknown.
+    /// Call it on a `403 account_banned` and each time Messages opens. The rule, or nil when active or
+    /// unknown (moderation §7.4).
     public func banRule() async -> Int? {
         try? await engine.banRule()
     }
 
-    /// The ban notice in place of Messages: the rule, where to ask, Sign Out and Delete Account.
-    /// The Passport shows its own (`PassportBannedView`); this one is for captures.
+    /// The ban notice in place of Messages, for captures: the Passport shows its own
+    /// (`PassportBannedView`).
     public func bannedNotice(
         rule: Int?, supportURL: URL = PassportEnvironment.current().supportURL,
         onSignOut: @escaping () -> Void, onDeleteAccount: @escaping () -> Void

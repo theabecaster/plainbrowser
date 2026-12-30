@@ -5,25 +5,19 @@ import Observation
 import os
 import PerfSignposts
 
-// Plain Team's help chat (docs/research/team-friend-design.md §2, §4.3, §4.5, §9, §10.5; owner
-// decisions of 2026-12-09). The person asks in their words and gets an answer at once from the
-// help on the phone, or, after one yes, from the cloud (with the phone's answer as the fallback).
-// What is asked and answered stays in a help log on this phone: it is not a message, never in the
-// history log or a backup. Send to Abe sends a report; once the welcome that says Abe can read
-// this chat was on screen here, each later question and the answer shown go to Plain Team for
-// him (TeamChat+Log.swift).
+// Plain Team's help chat. A question is answered from the help on the phone or, once the person
+// allows it, by Plain's AI, with the phone's own line as the fallback. Questions and answers stay
+// in a help log on this phone: they are not messages, never in the history log or a backup. Once
+// the welcome that says Abe can read this chat was on screen here, each later question and the
+// answer shown go to Plain Team for him (TeamChat+Log.swift).
 
-/// One entry of the local help log.
 nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
     public enum Role: String, Codable, Sendable { case me, assistant }
 
-    /// A report card's state.
     public enum ReportState: String, Codable, Sendable {
-        /// Shown, not sent.
         case ready
-        /// Tapped; the server has not taken it yet (offline, it waits like any message).
+        /// Tapped; offline it waits like any message.
         case sending
-        /// The server took it.
         case sent
     }
 
@@ -31,36 +25,30 @@ nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
     public var date: Date
     public var role: Role
     public var text: String
-    /// Catalog ids: none, one, or two for the one-question form (§2.4).
+    /// Catalog ids: none, one, or two for the "which one?" form.
     public var places: [String]
-    /// A report card under the text: exactly what Send to Abe sends.
+    /// Exactly what Send to Abe sends.
     public var report: TeamReportDraft?
     public var reportState: ReportState?
     /// The outbox id of the sent report, so its state settles after a relaunch too.
     public var reportClient: String?
-    /// The last Send to Abe did not go (the server or the phone could not take it): the card says
-    /// "Couldn't send" and offers Try Again, never a silent Ready (dry pass 2, 2026-12-16).
+    /// The last send did not go: the card says "Couldn't send" and offers Try Again.
     public var reportFailed: Bool?
-    /// A consent card in an older build's log (§10.5; none since 2026-12-17): read only to drop it.
+    /// A consent card in an older build's log: read only to drop it.
     public var consent: TeamConsentCard?
     /// 1: the help on the phone; 2: the cloud.
     public var layer: Int
-    /// A question of the person's that has no answer yet (kept in the log: an app ended mid-wait
-    /// answers it from the phone at the next open).
+    /// A question with no answer yet: an app ended mid-wait answers it from the phone at the next open.
     public var owed: Bool?
-    /// The AI wrote it: the server said so (`team_a`'s `ai`), never the text. Shows the "AI" byline.
+    /// The AI wrote it: the server said so (`team_a`'s `ai`), never the text.
     public var ai: Bool?
-    /// A question asked after this device showed the welcome that says Abe can read the chat: it
-    /// and the answer shown go to Plain Team for him (TeamChat+Log.swift).
+    /// Asked after this device showed the welcome that says Abe can read the chat: it and the answer
+    /// shown go to Plain Team for him (TeamChat+Log.swift).
     public var log: Bool?
-    /// The device card (docs/research/team-assistant-next.md §2): the details that would go, and
-    /// the person's choice once made.
     public var device: TeamDeviceCard?
-    /// A status line, not an answer (the unavailable and blocked lines): no caption under it
-    /// (owner, 2026-12-17: no automatic answers, so nothing reads "Automatic").
+    /// A status line, not an answer (the unavailable and blocked lines): no caption under it.
     public var status: Bool?
-    /// The card that asks whether Plain's AI may answer (team-ai-consent, 2026-12-20), with the
-    /// questions that wait on it.
+    /// The card that asks whether Plain's AI may answer.
     public var aiCard: TeamAICard?
     /// The signed envelope of an answer Plain Team sent, for a report of it: kept 30 days
     /// (`TeamLogEvidence`), and gone with the entry, the chat and the account.
@@ -83,22 +71,21 @@ nonisolated public struct TeamEntry: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// Plain Team's ask for the device details (docs/research/team-assistant-next.md §2): its fixed
-/// words, the rows that would go, Share and Not Now. Nothing goes before Share; after a choice the
-/// card folds to a capsule ("Shared", "Not shared") and the details never show as a message.
+/// Plain Team's ask for the device details. Nothing goes before Share; after a choice the card
+/// folds to a capsule and the details never show as a message.
 nonisolated public struct TeamDeviceCard: Codable, Hashable, Sendable {
     public enum Choice: String, Codable, Sendable { case shared, declined }
 
-    /// The question the ask came for (its `team_q` id): Share or Not Now answers it.
+    /// The `team_q` id of the question the ask came for: Share or Not Now answers it.
     public var questionID: String
-    /// That question's words: the phone answers it when no answer comes after the choice.
+    /// The phone answers it when no answer comes after the choice.
     public var question: String
     public var reason: TeamDeviceReason
     /// Exactly what Share sends, fixed when the card is made.
     public var details: TeamDeviceDetails
     public var choice: Choice?
-    /// The person's entry that asked the question: the answer shown after the choice goes to
-    /// Abe's reading log with it (nil in logs from before it was kept).
+    /// The entry that asked the question (nil in older logs): the answer shown after the choice goes to
+    /// Abe's reading log with it.
     public var asker: UUID?
 
     public init(
@@ -113,9 +100,8 @@ nonisolated public struct TeamDeviceCard: Codable, Hashable, Sendable {
     }
 }
 
-/// What a report card shows and sends (§9.2), all of it, fixed when the card is made: the subject
-/// and the person's words (editable, within their limits), and the build, iOS, kind of device and
-/// language they were made with.
+/// All a report card shows and sends, fixed when the card is made; only the subject and the words
+/// can be edited.
 nonisolated public struct TeamReportDraft: Codable, Hashable, Sendable {
     public var id: String
     public var subject: String
@@ -129,7 +115,7 @@ nonisolated public struct TeamReportDraft: Codable, Hashable, Sendable {
         self.facts = facts
     }
 
-    /// At most `max` Unicode scalars: what the card shows is what goes, never cut on the way.
+    /// At most `max` Unicode scalars, so what the card shows is what goes.
     public static func clamp(_ s: String, _ max: Int) -> String {
         guard s.unicodeScalars.count > max else { return s }
         var out = String.UnicodeScalarView()
@@ -137,21 +123,15 @@ nonisolated public struct TeamReportDraft: Codable, Hashable, Sendable {
         return String(out)
     }
 
-    /// The subject made on the phone from the person's first words (§9.2): the first sentence,
-    /// at most eight words, capitalized; never written by a model.
-    /// Whether the card shows the subject: only one the person wrote (Edit). The one made from
-    /// the words is their first words cut, and the quote under it already shows them all (lead,
-    /// 2026-12-16: the message once, as the quote, no cut summary over it). It still goes as the
-    /// mail's subject, so nothing is sent that the card did not show.
-    /// A subject that is the words themselves, case and punctuation aside, is not shown either
-    /// (design lead, 2026-12-18: the same words twice): the quote keeps them as the person wrote
-    /// them, and the subject still goes as the mail's subject.
+    /// Whether the card shows the subject: only one the person wrote (Edit) that is not the words
+    /// again. Otherwise the quote under it already shows them, and the subject still goes as the mail's
+    /// subject.
     public var showsSubject: Bool {
         subject != Self.subject(from: words) && Self.plain(subject) != Self.plain(words)
     }
 
-    /// Lowercased, punctuation dropped ("don't" is "dont"), words one space apart: how two texts
-    /// are compared.
+    /// Lowercased, punctuation dropped ("don't" is "dont"), words one space apart: how two texts are
+    /// compared.
     static func plain(_ s: String) -> String {
         var kept = String.UnicodeScalarView()
         for scalar in s.lowercased().unicodeScalars {
@@ -172,19 +152,16 @@ nonisolated public struct TeamReportDraft: Codable, Hashable, Sendable {
     }
 }
 
-/// The one moment the person decides whether Plain's AI answers (team-ai-consent, 2026-12-20;
-/// App Review 5.1.2(i)): shown under their first question, which waits on it with any asked
-/// meanwhile. Allow sends them to Plain's AI; Not Now gives them Plain Team's automatic answers.
-/// After a choice it folds to one quiet line ("Answers from Plain's AI", "Automatic answers"),
-/// which opens the card again (owner, 2026-12-27).
+/// Asks once whether Plain's AI answers (App Review 5.1.2(i)), under the person's first question,
+/// which waits on it with any asked meanwhile. After a choice it folds to one line, which opens the
+/// card again.
 nonisolated public struct TeamAICard: Codable, Hashable, Sendable {
     public enum Answer: String, Codable, Sendable { case yes, no }
-    /// The card's own id: its view folds and opens with motion only for this card.
     public var id: UUID
-    /// The card's language: the first question's (`en` or `es`).
+    /// The first question's: `en` or `es`.
     public var lang: String
     public var answer: Answer?
-    /// The person's entries whose questions wait on it, in the order asked.
+    /// The entries whose questions wait on it, in the order asked.
     public var held: [UUID]
 
     public init(id: UUID = UUID(), lang: String, answer: Answer? = nil, held: [UUID]) {
@@ -195,7 +172,7 @@ nonisolated public struct TeamAICard: Codable, Hashable, Sendable {
     }
 }
 
-/// An older build's consent card (§10.5), as its log holds it: decoded only so the chat can drop it.
+/// An older build's consent card, decoded only so the chat can drop it.
 nonisolated public struct TeamConsentCard: Codable, Hashable, Sendable {
     public enum Answer: String, Codable, Sendable { case yes, no }
     public var provider: String
@@ -205,48 +182,41 @@ nonisolated public struct TeamConsentCard: Codable, Hashable, Sendable {
     public var askers: [UUID?]?
 }
 
-/// The person's answer to the consent card (§10.5). Since team-ai-consent the provider is always
-/// `auto` (the phone never knows it) and the card's version is `teamConsentCardVersion`; one
-/// from an older card counts as no answer, so the card shows once more.
-/// `epoch` is the time of the answer in milliseconds: it only grows, on any device of the account,
-/// so the bot keeps the newest word, and a fresh install never sends an older one.
+/// The person's choice about Plain's AI. The provider is always `auto`: the phone never knows it. A
+/// choice made on an older card version counts as none. `epoch` is the time of the choice in
+/// milliseconds and only grows on any device of the account, so the bot keeps the newest.
 nonisolated public struct TeamConsent: Codable, Hashable, Sendable {
     public var provider: String
     public var yes: Bool
     public var cardVersion: Int
     public var epoch: Int
-    /// With a yes, the epoch below which every no is older than it: the newest no this phone knew of
-    /// when the person chose, or the yes Plain Team told; nil with none.
+    /// With a yes, every no with a lower epoch is older than it: the newest no this phone knew of when
+    /// the person chose, or the yes Plain Team told; nil with none.
     public var after: Int?
-    /// This phone's own choice, not yet queued for Plain Team: its word does not change it, and it
-    /// goes again. Nil once queued.
+    /// This phone's own choice, not yet queued: Plain Team's word does not change it, and it goes
+    /// again.
     public var unsent: Bool?
 }
 
-/// What the chat needs from the network and the account, so the real service and the fixtures
-/// drive the same chat.
+/// What the chat needs from the network and the account; the real service and the fixtures conform.
 @MainActor
 public protocol TeamChatTransport: AnyObject {
-    /// Plain Team's key is the shipped one (§6.2): only then does anything go to it.
     func isTrusted() async -> Bool
-    /// The cloud provider while the server lets cloud answers run, else nil (§8.6).
+    /// The cloud provider while the server lets cloud answers run, else nil.
     func assistOffer() async -> TeamAssistOffer?
-    /// Queues a typed body for Plain Team under `clientID` (the same id twice is one item);
-    /// returns its client id. `stillWanted` is asked right before it is queued: false sends nothing.
+    /// Queues a typed body under `clientID` (the same id twice is one item) and returns its client id.
+    /// `stillWanted` is asked right before it is queued: false sends nothing.
     func send(_ body: Data, clientID: String?, stillWanted: @escaping @MainActor () -> Bool) async throws -> String
-    /// Where each sent body stands; an id the device does not know is missing.
+    /// An id the device does not know is missing.
     func states(_ ids: [String]) async -> [String: TeamSendState]
-    /// Called with each AI answer that arrives.
     var onAnswer: (@MainActor (TeamAnswer) -> Void)? { get set }
-    /// Whether Plain Team's key is the shipped one, from what this phone already stored: known
-    /// before the chat's first frame (nil: not known yet).
+    /// `isTrusted` from what this phone already stored, for the chat's first frame (nil: not known
+    /// yet).
     func trustNow() -> Bool?
-    /// The cloud's offer as last read (outer nil: never read in this run).
+    /// As last read (outer nil: never read in this run).
     func cachedOffer() -> TeamAssistOffer??
-    /// No network now: an AI question would only wait, so the phone answers.
     func isOffline() -> Bool
-    /// This account blocked Plain Team: nothing goes to it, so the phone answers, as offline,
-    /// and offers nothing that would send (lead, 2026-12-16).
+    /// This account blocked Plain Team: nothing goes to it and nothing that would send is offered.
     func isBlocked() -> Bool
 }
 
@@ -257,8 +227,7 @@ extension TeamChatTransport {
     public func isBlocked() -> Bool { false }
 }
 
-/// Facts about this build and device that a report and a question carry (§9.2). A report carries
-/// no model; a device card adds it (`TeamDeviceDetails`).
+/// The build and device facts a report and a question carry. No model: only a device card adds it.
 nonisolated public struct TeamDeviceFacts: Codable, Hashable, Sendable {
     public var version: String
     public var build: Int
@@ -275,14 +244,12 @@ nonisolated public struct TeamDeviceFacts: Codable, Hashable, Sendable {
         self.lang = lang
     }
 
-    /// The device class from a window's size and idiom: a narrow phone is small (the SE's 375
-    /// points and less), a wide-regular screen is a tablet.
     public static func deviceClass(width: CGFloat, isPad: Bool) -> String {
         isPad ? "tablet" : (width < 390 ? "phone-small" : "phone-large")
     }
 
-    /// "Plain 1.0 (2612091530) · iOS 27.2 · iPhone, large screen · English": the line the report
-    /// card shows, exactly what goes.
+    /// "Plain 1.0 (…) · iOS 27.2 · iPhone, large screen · English": the line the report card shows,
+    /// exactly what goes.
     public var line: String {
         let device = switch device {
         case "tablet": "iPad"
@@ -294,19 +261,16 @@ nonisolated public struct TeamDeviceFacts: Codable, Hashable, Sendable {
     }
 }
 
-/// A question to the cloud that waits for its answer.
 private struct CloudWait {
     var question: String
-    /// The person's entry that asked it.
     var asker: UUID?
     var fallback: TeamEntry
     var epoch: Int
     var deadline: Task<Void, Never>
     var interval: OSSignpostIntervalState
-    /// The interval's name: `teamAnswer` for a question, `teamDevice` for the answer after a
-    /// device card's choice.
+    /// `teamDevice` for the answer after a device card's choice.
     var signpost: StaticString = Signposts.teamAnswer
-    /// The answer after a device card's choice: never another ask (never two in a row).
+    /// The answer after a device card's choice: never another ask.
     var afterDevice = false
 }
 
@@ -314,34 +278,25 @@ private struct CloudWait {
 @Observable
 public final class TeamChat {
     public let conversation: UUID
-    /// The help log, oldest first.
     public internal(set) var entries: [TeamEntry] = []
-    /// A cloud answer is being written: the real typing dots show (§2.4).
+    /// The typing dots show.
     public private(set) var isWriting = false
-    /// Opened with nothing in it yet: the welcome may still be on its way, so its place shows as
-    /// loading for `teamWelcomeWait` (a chat got back from New Message after a delete gets no
-    /// welcome: then the wait ends and the chat is simply empty).
+    /// Opened with nothing in it yet: the welcome's place shows as loading for `teamWelcomeWait`. A
+    /// chat got back after a delete gets no welcome: the wait ends and it is empty.
     public private(set) var awaitsWelcome = false
-    /// Whether this chat may still get its welcome: false for one started again after a delete
-    /// (set by its owner before the chat loads).
+    /// False for a chat started again after a delete. Set before the chat loads.
     public var expectsWelcome = true
-    /// Blocked now (read live: a block made while the chat is open counts at once).
     public var isBlockedNow: Bool { transport.isBlocked() }
-    /// Plain Team's key is the shipped one; false: "Plain Team can't be reached safely."
+    /// Plain Team's key is the shipped one.
     public private(set) var isTrusted = false
-    /// Whether `isTrusted` is known yet. Known at the first frame from what the phone stored
-    /// (`TeamChatTransport.trustNow`); a question asked before it is known waits for it.
+    /// Whether `isTrusted` is known yet: a question asked before waits for it.
     public private(set) var trustKnown = false
-    /// Cloud answers run for this person now (they said yes, the server allows it).
+    /// The person said yes and the server allows it.
     public private(set) var answersWithAI = false
-    /// The provider the server offers now, when cloud answers can run.
     public private(set) var provider: String?
     public private(set) var consent: TeamConsent?
 
-    /// The line under Plain Team's name: "Answers with AI" once the person allowed Plain's AI and
-    /// Plain Team can be reached safely; "Automatic answers" after Not Now, or while it cannot be
-    /// reached safely; nothing before a choice, so it never contradicts the welcome (design lead,
-    /// team-ai-consent).
+    /// The line under Plain Team's name. Nothing before a choice, so it never contradicts the welcome.
     public var label: String? {
         guard isTrusted else { return TeamWording.automaticAnswers }
         switch aiChoice {
@@ -351,87 +306,82 @@ public final class TeamChat {
         }
     }
 
-    /// The person's choice about Plain's AI on this account, as this phone knows it: true (Allow),
-    /// false (Not Now, or Off in Info), nil (not answered on the current card).
+    /// The account's choice about Plain's AI as this phone knows it: Allow, Not Now or Off, nil (not
+    /// answered on the current card).
     public var aiChoice: Bool? {
         guard let consent, consent.provider == Self.autoProvider, consent.cardVersion == FixedChoices.teamConsentCardVersion else { return nil }
         return consent.yes
     }
 
     #if DEBUG
-    /// The made-up data's frame strips (`-PlainTeamAnswerDelay <seconds>`): the phone's answer
-    /// waits this long, so a capture sees it arrive after the tap's own motion has ended.
+    /// `-PlainTeamAnswerDelay <seconds>`: the phone's answer waits this long, so a capture sees it
+    /// arrive after the tap's own motion.
     @ObservationIgnored var debugAnswerDelay: Double = 0
     #endif
 
-    /// Questions sent again once after Plain Team turned them back for want of a yes this phone
-    /// had (its yes had not arrived yet).
+    /// Questions sent once more after Plain Team turned them back because this phone's yes had not
+    /// arrived yet.
     @ObservationIgnored private var askedAgain: Set<UUID> = []
 
     @ObservationIgnored private let transport: any TeamChatTransport
-    /// How the cloud did lately, shared by the app's chats (`MessagesServiceModel`).
+    /// Shared by the app's chats (`MessagesServiceModel`).
     @ObservationIgnored private let cloudHealth: TeamCloudHealth
     @ObservationIgnored private var facts: TeamDeviceFacts
-    /// The exact model a device card shows ("iPhone 17 Pro"), read once.
+    /// The exact model a device card shows ("iPhone 17 Pro").
     @ObservationIgnored private let model: String
     @ObservationIgnored private let logURL: URL?
-    /// The help log's one owner on this phone (`MessagesService.teamLog`), and this chat's lease
-    /// on the file: a delete ends it, so a write of this chat never brings an erased log back.
+    /// The help log's one owner on this phone, and this chat's lease on the file: a delete ends the
+    /// lease, so a write of this chat never brings an erased log back.
     @ObservationIgnored private let logStore: TeamLogStore
     @ObservationIgnored private var lease = 0
-    /// This chat's lease on the help log (`TeamLogStore`): an erase that ends it closes the chat.
     public var logLease: Int { lease }
     @ObservationIgnored private var saveRevision = 0
     @ObservationIgnored private var decider: HelpDecider?
     @ObservationIgnored private let helpData: @Sendable () -> Data?
     @ObservationIgnored private var waiting: [String: CloudWait] = [:]
     @ObservationIgnored private var reportsToday: [Date] = []
-    /// Which of `reportsToday` each report on its way holds, by outbox id: a report that did not
-    /// go gives back its own place, never another's.
+    /// Which of `reportsToday` each report on its way holds, by outbox id: one that did not go gives
+    /// back its own place.
     @ObservationIgnored private var reserved: [String: Date] = [:]
     @ObservationIgnored private var lastAssistCheck: Date?
-    /// The chat's first read of the trust and the offer: a question asked before it ends waits
-    /// for it (at most `teamCloudAnswerWait`), so it goes the normal way, never silently another.
+    /// The first read of the trust and the offer: a question asked before it ends waits for it, at most
+    /// `teamCloudAnswerWait`.
     @ObservationIgnored private var firstRefresh: Task<Void, Never>?
-    /// The offer is known (read in this run, by this chat or an earlier one).
+    /// Read in this run, by this chat or an earlier one.
     @ObservationIgnored private var offerKnown = false
-    /// Questions waiting for the first read of the trust and the offer (the dots show meanwhile).
+    /// Questions waiting for `firstRefresh` (the dots show meanwhile).
     @ObservationIgnored private var refreshWaits = 0
-    /// The question of the one quiet try while the cloud is failing (`tryCloudQuietly`).
+    /// The one quiet try while the cloud is failing (`tryCloudQuietly`).
     @ObservationIgnored private var quietTry: String?
-    /// The log on disk has been read: nothing is written before, so nothing is lost (asks that
-    /// come first wait for it).
+    /// The log on disk has been read: nothing is written before, so nothing is lost.
     @ObservationIgnored private var loaded: Task<Void, Never>?
     @ObservationIgnored private var isLoaded = false
-    /// The chat was deleted or the account left: nothing is written or sent any more.
+    /// Deleted, or the account left: nothing is written or sent any more.
     @ObservationIgnored public private(set) var isClosed = false
-    /// Moves on every consent change and at close: a question prepared under an older one is
-    /// never queued (`stillWanted`).
+    /// Moves on every consent change and at close: a question prepared under an older one is never
+    /// queued (`stillWanted`).
     @ObservationIgnored private var consentGeneration = 0
     @ObservationIgnored private var lastTrustCheck: Date?
-    /// How many reads of the trust and the kill switch have finished (tests wait for the first).
+    /// Finished reads of the trust and the kill switch (tests).
     @ObservationIgnored private(set) var refreshes = 0
     /// The highest welcome notice shown on this device, and when (TeamChat+Log.swift).
     @ObservationIgnored public internal(set) var notice = 0
     @ObservationIgnored var noticeAt: Date?
-    /// When this run asked Plain Team for the account's AI choice (a `team_consent` "ask"); nil
-    /// before it asked. A question waits for the answer, at most `teamConsentAskWait` from here.
+    /// When this run asked Plain Team for the account's AI choice. A question waits for the answer, at
+    /// most `teamConsentAskWait` from here.
     @ObservationIgnored private var choiceAskedAt: ContinuousClock.Instant?
-    /// Plain Team said the account has not answered yet ("none"): a question shows the card at once.
+    /// Plain Team said the account has not answered yet: a question shows the card at once.
     @ObservationIgnored private var accountUnanswered = false
-    /// The choice sent again because Plain Team said another, by its epoch: once each.
+    /// The epoch of the choice sent again because Plain Team said another: once each.
     @ObservationIgnored private var resentChoice: Int?
 
     /// - Parameters:
     ///   - helpData: the bundled help (`help.json`), read off the main thread.
-    ///   - logURL: where the help log lives on this phone; nil keeps it in memory (fixtures).
-    ///   - logStore: the help log's one owner on this phone (`MessagesService.teamLog`); a store of
-    ///     its own by default (fixtures).
-    ///   - logAfter: ends when the service's calls on the log queued so far have run
-    ///     (`MessagesService.teamLogQueued`); the open waits for it.
-    ///   - consent: the person's answer to the consent card when there is no log to read it from
-    ///     (fixtures).
-    ///   - model: the model a device card shows; this device's by default (`TeamDeviceModels`).
+    ///   - logURL: nil keeps the help log in memory (fixtures).
+    ///   - logStore: the help log's one owner on this phone (`MessagesService.teamLog`).
+    ///   - logAfter: ends when the service's calls on the log queued so far have run; the open waits for it.
+    ///   - consent: the choice when there is no log to read it from (fixtures).
+    ///   - model: the model a device card shows; this device's by default.
     public init(conversation: UUID, transport: any TeamChatTransport, facts: TeamDeviceFacts, logURL: URL?,
                 logStore: TeamLogStore = TeamLogStore(), logAfter: Task<Void, Never>? = nil, entries: [TeamEntry] = [], consent: TeamConsent? = nil,
                 model: String = TeamDeviceModels.current(), cloudHealth: TeamCloudHealth = TeamCloudHealth(),
@@ -447,8 +397,7 @@ public final class TeamChat {
         self.entries = entries
         self.consent = consent
         transport.onAnswer = { [weak self] answer in self?.received(answer) }
-        // Known before the first frame, from what this phone stored: nothing pops in (lead,
-        // 2026-12-16). The cloud's offer as last read in this run, too.
+        // Known before the first frame, so nothing pops in.
         if let trusted = transport.trustNow() {
             isTrusted = trusted
             trustKnown = true
@@ -457,8 +406,8 @@ public final class TeamChat {
             provider = isTrusted ? offer?.provider : nil
             offerKnown = true
         }
-        // The account's turn now, not when the open runs: a chat made before a sign-out never
-        // opens the next account's log (job 20).
+        // The account's turn now, not when the open runs: a chat made before a sign-out never opens the
+        // next account's log.
         let account = logStore.account
         loaded = Task { await self.start(account: account, after: logAfter) }
     }
@@ -468,17 +417,15 @@ public final class TeamChat {
         // Through the log's owner: nothing while an erase is owed, so a deleted log never returns.
         var stored: Data?
         if let logURL {
-            // The service's calls on the log queued before this chat was made (a delete's, a
-            // sign-out's) run first: an open never lands before them and loses its lease to them
-            // (Codex r29).
+            // The service's calls on the log queued before this chat was made (a delete's, a sign-out's) run
+            // first, or this open would lose its lease to them.
             await after?.value
             if Task.isCancelled { return }
             (stored, lease) = await logStore.open(logURL, account: account)
-            // Closed while the open waited (review r25): nothing more to load or save.
+            // Closed while the open waited.
             if Task.isCancelled { return }
-            // Refused: the account left, or the help chat was deleted, after this chat was made.
-            // It held what was deleted, so it ends with nothing saved, also what was asked while
-            // the open waited; the next chat starts on what is left.
+            // Refused: the account left, or the help chat was deleted, after this chat was made. It ends with
+            // nothing saved, also what was asked while the open waited; the next chat starts on what is left.
             if lease == 0 {
                 if !isClosed { close() }
                 return
@@ -492,25 +439,23 @@ public final class TeamChat {
         guard !isClosed else { return }
         self.decider = decider
         if let log {
-            // What was asked while the log was read comes after it.
-            // A consent card from an older build (owner, 2026-12-17: none any more) leaves the
-            // chat; the questions it held are owed, and are answered below.
+            // What was asked while the log was read comes after it. An older build's consent card is dropped;
+            // the questions it held are owed, and are answered below.
             entries = log.entries.filter { $0.consent == nil } + entries
             dropOldEvidence()
-            // A word from Plain Team that came while the log was read meets the stored choice: the
-            // newer one stands, and the lines say it.
+            // A word from Plain Team that came while the log was read meets the stored choice: the newer one
+            // stands.
             let heard = consent
             consent = Self.merged(heard, log.consent)
             if let choice = aiChoice { foldLines(to: choice) }
-            // The stored one stands and was never queued: it goes now.
             if let heard, let consent, consent.yes != heard.yes, consent.unsent == true { sendChoiceAgain(consent) }
             reportsToday = log.reports
             reserved = log.reserved ?? [:]
             mergeNotice(log)
         }
         isLoaded = true
-        // The welcome's dots only for a chat that has not had its welcome: never one started
-        // again after a delete (its welcome came once) and never while blocked (nothing comes).
+        // Never for a chat started again after a delete (its welcome came once) or while blocked (nothing
+        // comes).
         if entries.isEmpty, expectsWelcome, !transport.isBlocked() {
             awaitsWelcome = true
             Task { [weak self] in
@@ -520,29 +465,26 @@ public final class TeamChat {
         }
         // A notice shown while the log was read is kept with it.
         if !entries.isEmpty || notice > (log?.notice ?? 0) { save() }
-        // The network checks run beside the chat; a question asked before the first one ends
-        // waits for it (`waitForFirstRefresh`).
+        // A question asked before the first check ends waits for it (`waitForFirstRefresh`).
         firstRefresh = Task { await self.refresh(force: true) }
-        // Questions the app ended before answering (mid-wait, or held by an older build's consent
-        // card): answered from the phone now. Not those waiting on an open AI card: they keep
-        // waiting for the person's choice.
+        // Questions the app ended before answering: answered from the phone now. Those on an open AI card
+        // keep waiting for the person's choice.
         let onOpenCard = Set(entries.flatMap { $0.aiCard?.answer == nil ? $0.aiCard?.held ?? [] : [] })
         if !onOpenCard.isEmpty {
-            // An open card whose choice is known now (Plain Team's word came while the log was
-            // read): it settles, and its questions go the chosen way (Codex r1).
+            // An open card whose choice became known while the log was read: it settles, and its questions go
+            // the chosen way.
             await waitForFirstRefresh()
             if let choice = aiChoice, !isClosed { choose(choice, epoch: consent?.epoch ?? 0, send: false) }
         }
         if let log, log.entries.contains(where: { $0.owed == true && $0.role == .me && !onOpenCard.contains($0.id) }) {
-            // The trust first, so a trusted chat never settles them as "can't reach" (Codex r2).
+            // The trust first, so a trusted chat never settles them as "can't reach".
             await waitForFirstRefresh()
             for owed in log.entries where owed.owed == true && owed.role == .me && !onOpenCard.contains(owed.id) {
                 guard !isClosed, entries.contains(where: { $0.id == owed.id && $0.owed == true }) else { continue }
                 let decision = await decide(owed.text)
                 let lang = HelpText.language(of: owed.text)
-                // Ended before the choice was known or used (Codex r1): the way the account's
-                // choice says. After Allow the question may have gone already, and offline nothing
-                // can go: the phone's line.
+                // The way the account's choice says. After Allow the question may have gone already, and offline
+                // nothing can go: the phone's line.
                 let local: Bool = switch decision {
                 case .safety, .passOn: true
                 default: false
@@ -559,13 +501,13 @@ public final class TeamChat {
         }
     }
 
-    /// Queues a body that needs no answer (a log), now, if the chat is still open.
+    /// Queues a body that needs no answer, if the chat is still open.
     func sendNow(_ body: Data) async throws -> String {
         try await transport.send(body, clientID: nil, stillWanted: { [weak self] in self.map { !$0.isClosed } ?? false })
     }
 
-    /// Reads Plain Team's trust again, at most every two seconds (a key change while the chat is
-    /// open takes its cards and bylines away).
+    /// Reads Plain Team's trust again, at most every two seconds: a key change while the chat is open
+    /// takes its cards and bylines away.
     public func recheckTrust() async -> Bool {
         // A read on its way: every caller waits for its answer, never the one from before it.
         if let trustRead { return await trustRead.value }
@@ -573,7 +515,6 @@ public final class TeamChat {
         return await readTrust()
     }
 
-    /// Reads the key once for everyone asking meanwhile; dated when the answer is in.
     private func readTrust() async -> Bool {
         if let trustRead { return await trustRead.value }
         let read = Task { await transport.isTrusted() }
@@ -589,17 +530,16 @@ public final class TeamChat {
 
     @ObservationIgnored private var trustRead: Task<Bool, Never>?
 
-    /// Reads the trust and the kill switch again (when the chat opens; the switch at most hourly,
-    /// §8.6), and settles reports sent earlier.
+    /// Reads the trust and the kill switch again (the switch at most hourly) and settles reports sent
+    /// earlier.
     public func refresh(force: Bool = false) async {
         guard !isClosed else { return }
-        // A fresh read (not the 2 s memory), shared with any read already on its way.
+        // A fresh read, not the 2 s memory.
         lastTrustCheck = nil
         _ = await readTrust()
         if force || lastAssistCheck.map({ Date().timeIntervalSince($0) >= FixedChoices.teamAssistCheckInterval }) ?? true {
             lastAssistCheck = Date()
-            // The app never names the provider or who processes the questions (owner, 2026-12-10:
-            // "No name, link to privacy"); every question goes as `autoProvider` whatever this says.
+            // The app never names the provider: every question goes as `autoProvider` whatever this says.
             let offer = await transport.assistOffer()
             provider = offer?.provider
             offerKnown = true
@@ -611,13 +551,12 @@ public final class TeamChat {
         if entries.contains(where: { $0.reportState == .sending }) { Task { await followReports() } }
     }
 
-    /// The device facts as the chat's window has them now (the device class follows the window).
     public func update(facts: TeamDeviceFacts) { self.facts = facts }
 
     // MARK: Asking
 
-    /// The person asked something. The answer shows at once from the help on the phone, or after
-    /// the cloud's answer (at most `teamCloudAnswerWait`).
+    /// The answer shows at once from the help on the phone, or after the cloud's (at most
+    /// `teamCloudAnswerWait`).
     public func ask(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isClosed else { return }
@@ -628,12 +567,9 @@ public final class TeamChat {
         append(asked)
         Task {
             await loaded?.value
-            // No network: no wait (lead, 2026-12-16). Blocked counts as offline. Danger and "tell
-            // the team" are answered on the phone in every layer and never go to a provider (§4.5),
-            // with no wait either. Everything else goes the way the person chose on the AI card:
-            // Plain's AI, or Plain Team's automatic answers; with no choice yet, the card asks and
-            // the question waits on it (team-ai-consent). Asked before the trust is known it waits
-            // for it (with the typing dots), then goes the normal way, reading notice included.
+            // Offline or blocked: no wait. Danger and "tell the team" are answered on the phone and never go
+            // to a provider. Everything else goes the way chosen on the AI card; with no choice yet, the
+            // question waits on the card. Asked before the trust is known, it waits for it.
             let offline = transport.isOffline() || transport.isBlocked()
             let decision = await decide(text)
             let lang = HelpText.language(of: text)
@@ -643,21 +579,17 @@ public final class TeamChat {
             }
             if !local, !offline { await waitForFirstRefresh() }
             markLoggable(asker)
-            // Danger, "tell the team", and a chat that can't send (untrusted, blocked): the
-            // phone's own lines, as always.
+            // The phone's own lines.
             guard !local, isTrusted, !transport.isBlocked() else {
                 answerLocally(text, decision: decision, lang: lang, asker: asker)
                 Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
                 return
             }
-            // The account's choice about Plain's AI (team-ai-consent): on a device that does not
-            // know it yet, the question waits briefly for Plain Team's word (the dots show).
+            // A device that does not know the account's choice yet waits briefly for Plain Team's word.
             if aiChoice == nil, !offline { await waitForAccountChoice() }
             switch aiChoice {
             case true?:
-                // An account that allowed it with no line here: the same, for Not Now.
                 if !entries.contains(where: { $0.aiCard != nil }) { appendChoiceLine(true, lang: lang) }
-                // Offline: the unavailable line at once, as before (`askCloud`).
                 await askCloud(
                     text, decision: decision, lang: lang, provider: Self.autoProvider, epoch: consent?.epoch ?? 0, interval: interval, asker: asker
                 )
@@ -665,8 +597,8 @@ public final class TeamChat {
                 #if DEBUG
                 if debugAnswerDelay > 0 { try? await Task.sleep(for: .seconds(debugAnswerDelay)) }
                 #endif
-                // A declined account with no line here (another device said Not Now, or a
-                // reinstall): the folded line comes first, so Allow stays one tap away (Codex r1).
+                // Declined on another device or before a reinstall: the folded line comes first, so Allow stays
+                // one tap away.
                 if !entries.contains(where: { $0.aiCard != nil }) { appendChoiceLine(false, lang: lang) }
                 answerAutomatically(text, decision: decision, lang: lang, asker: asker)
                 Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
@@ -677,14 +609,13 @@ public final class TeamChat {
         }
     }
 
-    /// Waits until the trust and the offer are known, at most `teamCloudAnswerWait`, with the
-    /// typing dots meanwhile. Known already (the usual case): returns at once.
+    /// Waits until the trust is known, at most `teamCloudAnswerWait`, with the typing dots meanwhile.
     private func waitForFirstRefresh() async {
-        // Only the trust matters now: every question goes to the AI whatever the offer says.
+        // Only the trust matters: every question goes to the AI whatever the offer says.
         guard !trustKnown, let firstRefresh else { return }
         refreshWaits += 1
         updateWriting()
-        // Whichever comes first, the refresh or the wait's end; the other is let go.
+        // Whichever comes first, the refresh or the wait's end.
         let once = Once()
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let timer = Task { @MainActor in
@@ -701,14 +632,11 @@ public final class TeamChat {
         updateWriting()
     }
 
-    /// The typing dots: while a cloud answer is written, or while a question waits for the first
-    /// read of the trust and the offer.
     private func updateWriting() {
         let writing = !waiting.isEmpty || refreshWaits > 0
         if isWriting != writing { isWriting = writing }
     }
 
-    /// Runs its body once, whoever calls first.
     @MainActor private final class Once {
         private var ran = false
         func run(_ body: () -> Void) {
@@ -723,28 +651,24 @@ public final class TeamChat {
         return await Task.detached(priority: .userInitiated) { decider.decide(text) }.value
     }
 
-    /// A question to Plain's AI and a choice about it name this provider: the phone never knows
-    /// which company answers (owner, 2026-12-10, "No name, link to privacy"); the bot answers with
-    /// its own, and only under the account's yes (team-ai-consent).
+    /// The phone never knows which company answers; the bot answers with its own, only under the
+    /// account's yes.
     static let autoProvider = "auto"
 
-    /// What a question says this build can show besides answers: the device card, and the AI card
-    /// (without a yes, the bot answers with the account's choice instead of the AI's answer).
-    /// It takes a no after a yes, too.
+    /// What this build can show besides answers: the device card, and the AI card (without a yes, the
+    /// bot answers with the account's choice instead of the AI's answer). It takes a no after a yes,
+    /// too.
     static let capabilities = [TeamAnswer.deviceCardCapability, TeamAnswer.consentCardCapability, TeamAnswer.consentOffCapability]
 
-    /// Questions go to Plain's AI now: the person allowed it, its key is the shipped one and it is
-    /// not blocked. Read live.
+    /// Questions go to Plain's AI now. Read live.
     var aiAnswersOn: Bool { isTrusted && !transport.isBlocked() && aiChoice == true }
 
     // MARK: Plain's AI: the card and the choice (team-ai-consent, 2026-12-20)
 
-    /// Asks Plain Team once per run for the account's choice, when this phone does not know it (a
-    /// new device, a reinstall, the first open since the card came back). Only while it can send.
     private func askAccountChoiceIfNeeded() {
-        // Once per run, whatever this phone knows: Plain Team's record is the account's, and a
-        // choice this phone could not send, or a change it missed, is set right by the answer
-        // (Codex r1). A failed ask is asked again at the next refresh or question.
+        // Once per run, whatever this phone knows: Plain Team's record is the account's, and its answer
+        // sets right a choice this phone could not send or a change it missed. A failed ask is asked again
+        // at the next refresh or question.
         guard choiceAskedAt == nil, isTrusted, !transport.isBlocked(), !transport.isOffline(), !isClosed else { return }
         choiceAskedAt = .now
         let body = TeamBodies.consent(provider: Self.autoProvider, cardVersion: FixedChoices.teamConsentCardVersion, state: .ask, epoch: 0)
@@ -753,9 +677,9 @@ public final class TeamChat {
         }
     }
 
-    /// A question on a device that does not know the account's choice waits for Plain Team's word,
-    /// at most `teamConsentAskWait` from the ask, with the typing dots. Returns at once when the
-    /// choice is known, Plain Team said there is none, or no ask is on its way.
+    /// Waits for Plain Team's word on the account's choice, at most `teamConsentAskWait` from the ask,
+    /// with the typing dots. Returns at once when the choice is known, there is none, or no ask is on
+    /// its way.
     private func waitForAccountChoice() async {
         askAccountChoiceIfNeeded()
         guard let asked = choiceAskedAt, !accountUnanswered else { return }
@@ -770,8 +694,8 @@ public final class TeamChat {
         updateWriting()
     }
 
-    /// The question of entry `asker` waits on the AI card: the open one, or a new one under it.
-    /// Never two open cards.
+    /// The question of entry `asker` waits on the open AI card, or a new one under it: never two open
+    /// cards.
     private func hold(_ asker: UUID, lang: String) {
         guard !isClosed else { return }
         if let open = entries.lastIndex(where: { $0.aiCard != nil && $0.aiCard?.answer == nil }) {
@@ -780,39 +704,35 @@ public final class TeamChat {
             return
         }
         var card = TeamEntry(role: .assistant, text: "", aiCard: TeamAICard(lang: lang == "es" ? "es" : "en", held: [asker]))
-        // The card is not an answer: no caption under it.
         card.status = true
         append(card)
     }
 
-    /// Allow or Not Now on the AI card: the choice is kept on this phone and goes to Plain Team for
-    /// the account (every device of it hears), and the questions that waited go the chosen way, in
-    /// order.
+    /// The choice is kept on this phone and goes to Plain Team for every device of the account; the
+    /// questions that waited go the chosen way, in order.
     public func answerAICard(_ yes: Bool, entry id: UUID) {
         guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), entries[index].aiCard?.answer == nil else { return }
         choose(yes, epoch: nextEpoch(), send: true)
     }
 
-    /// A tap on the folded line: the same card opens again in place, so the person can allow
-    /// Plain's AI after Not Now (owner, 2026-12-20) or turn it off after Allow (owner, 2026-12-27).
-    /// Until they pick, the choice they made stands.
+    /// A tap on the folded line opens the same card in place. Until the person picks, the choice they
+    /// made stands.
     public func reopenAICard(entry id: UUID) {
         guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), entries[index].aiCard?.answer != nil else { return }
         entries[index].aiCard?.answer = nil
-        // Nothing waits on it now: its questions went the way chosen then.
         entries[index].aiCard?.held = []
         save()
     }
 
-    /// A consent epoch newer than any before it on this device and (being the time) than any other
-    /// device of the account sent earlier: the newest choice wins everywhere.
+    /// Newer than any epoch on this device and, being the time, than any other device's: the newest
+    /// choice wins everywhere.
     private func nextEpoch() -> Int {
         max(Int(Date().timeIntervalSince1970 * 1000), (consent?.epoch ?? 0) + 1)
     }
 
     /// Records a choice, settles every open card with it, and answers what waited on them.
     /// - Parameters:
-    ///   - send: the choice is this device's own (false: Plain Team told it).
+    ///   - send: this device's own choice (false: Plain Team told it).
     ///   - told: the epoch of the yes Plain Team told.
     private func choose(_ yes: Bool, epoch: Int, send: Bool, told: Int? = nil) {
         let after = told ?? (aiChoice == false ? consent?.epoch : consent?.after)
@@ -828,14 +748,13 @@ public final class TeamChat {
             held += entries[i].aiCard?.held ?? []
             entries[i].aiCard?.answer = yes ? .yes : .no
         }
-        // The lines of earlier choices say it too, with nothing answered again.
         foldLines(to: yes)
         save()
-        // A no: answers still awaited from the AI end now with the phone's own.
+        // Answers still awaited from the AI end now with the phone's own.
         if !yes { for id in Array(waiting.keys) { giveUp(id, automatic: true) } }
         guard send || !held.isEmpty else { return }
-        // The choice is queued before the questions it lets through, in one task, so Plain Team
-        // reads it first (Codex r1).
+        // The choice is queued before the questions it lets through, in one task, so Plain Team reads it
+        // first.
         Task {
             if send, let choice { await sendChoice(choice) }
             for asker in held {
@@ -856,14 +775,12 @@ public final class TeamChat {
         }
     }
 
-    /// Every folded line says the choice as it is now.
     private func foldLines(to yes: Bool) {
         let answer: TeamAICard.Answer = yes ? .yes : .no
         for i in entries.indices where entries[i].aiCard?.answer != nil && entries[i].aiCard?.answer != answer { entries[i].aiCard?.answer = answer }
     }
 
-    /// This phone's choice, to Plain Team for the account. A failed send goes again
-    /// at Plain Team's next word (each run asks for one).
+    /// A failed send goes again at Plain Team's next word (each run asks for one).
     private func sendChoice(_ choice: TeamConsent) async {
         let body = TeamBodies.consent(provider: Self.autoProvider, cardVersion: FixedChoices.teamConsentCardVersion,
                                       state: choice.yes ? .yes : .no, epoch: max(choice.epoch, 1), after: choice.after ?? 0)
@@ -883,16 +800,16 @@ public final class TeamChat {
         append(line)
     }
 
-    /// Someone allowed with no card here (before the card existed, on another phone, before a
-    /// reinstall) has no line to turn it off with: it shows as the chat opens, so they need not ask first.
+    /// Someone who allowed with no card here (another phone, a reinstall) needs the line to turn it off
+    /// with.
     private func showAllowedLineIfNeeded() {
         guard isLoaded, !isClosed, aiAnswersOn, !entries.isEmpty, !entries.contains(where: { $0.aiCard != nil }) else { return }
         appendChoiceLine(true, lang: entries.last { $0.role == .me }.map { HelpText.language(of: $0.text) } ?? facts.lang)
     }
 
-    /// Two copies of the account's choice, the one Plain Team sent in this run and the stored one:
-    /// the newer, and a no when they are as old. A stored yes that did not know of the no Plain Team
-    /// tells does not stand against it. One from an older card is no choice.
+    /// The newer of the choice Plain Team sent in this run and the stored one, and a no when they are
+    /// as old. A stored yes that did not know of the no Plain Team tells does not stand against it. One
+    /// from an older card is no choice.
     static func merged(_ live: TeamConsent?, _ stored: TeamConsent?) -> TeamConsent? {
         guard let live, let stored else { return live ?? stored }
         guard stored.provider == autoProvider, stored.cardVersion == FixedChoices.teamConsentCardVersion else { return live }
@@ -902,8 +819,8 @@ public final class TeamChat {
     }
 
     /// Plain Team's word about the account's choice (`team_a` of kind `consent`): the answer to this
-    /// device's ask, the news of a change on another device, or the answer to a question asked
-    /// under a yes the account no longer has.
+    /// device's ask, a change on another device, or the answer to a question asked under a yes the
+    /// account no longer has.
     private func receivedChoice(_ answer: TeamAnswer) {
         guard !isClosed else { return }
         let epoch = answer.epoch ?? 0
@@ -918,8 +835,8 @@ public final class TeamChat {
                 heardAgain(epoch)
             }
         case "no":
-            // A no from any device counts here too (owner, 2026-12-27), unless this phone's Allow
-            // came after it: then that Allow has not reached Plain Team, and goes again.
+            // A no from any device counts here too, unless this phone's Allow came after it: that Allow has
+            // not reached Plain Team, and goes again.
             if aiChoice == true, let consent, epoch > 0, (consent.after ?? 0) >= epoch {
                 sendChoiceAgain(consent)
             } else if aiChoice != false {
@@ -928,8 +845,8 @@ public final class TeamChat {
                 heardAgain(epoch)
             }
         default:
-            // "none": Plain Team has no answer on the current card. This phone's own choice never
-            // reached it: it goes again. With none here either, a question shows the card at once.
+            // "none": this phone's own choice never reached Plain Team, and goes again. With none here either,
+            // a question shows the card at once.
             if aiChoice != nil, let consent {
                 Task { await sendChoice(consent) }
             } else {
@@ -937,9 +854,8 @@ public final class TeamChat {
             }
         }
         showAllowedLineIfNeeded()
-        // A question Plain Team turned back for want of a yes: it goes the way the account's
-        // choice now says (the card, the automatic answer, or once more to Plain's AI after the
-        // yes went again), never unanswered.
+        // A question turned back for want of a yes goes the way the account's choice now says, never
+        // unanswered.
         guard let wait = waiting.removeValue(forKey: answer.inReplyTo) else { return }
         wait.deadline.cancel()
         updateWriting()
@@ -947,8 +863,8 @@ public final class TeamChat {
         guard let asker = wait.asker else { return }
         switch aiChoice {
         case true?:
-            // This phone's yes had not reached Plain Team (it goes again above, first): the
-            // question goes once more; a second turn-back gets the phone's line.
+            // This phone's yes had not reached Plain Team (it goes again above, first): the question goes once
+            // more; a second turn-back gets the phone's line.
             if askedAgain.insert(asker).inserted {
                 Task {
                     let interval = Signposts.signposter.beginInterval(Signposts.teamAnswer)
@@ -972,8 +888,8 @@ public final class TeamChat {
         }
     }
 
-    /// Plain Team repeated the choice this phone knows: its record may be the newer one, and the
-    /// next choice has to come after it. A card opened again stays open.
+    /// Plain Team repeated the choice this phone knows: its record may be the newer one, and the next
+    /// choice has to come after it.
     private func heardAgain(_ epoch: Int) {
         guard var heard = consent, epoch >= heard.epoch else { return }
         heard.epoch = epoch
@@ -989,16 +905,14 @@ public final class TeamChat {
         guard resentChoice != choice.epoch else { return }
         resentChoice = choice.epoch
         Task {
-            // Not after a newer choice.
+            // A newer choice was made.
             guard consent?.epoch == choice.epoch, consent?.yes == choice.yes else { return }
             await sendChoice(choice)
         }
     }
 
-    /// Plain Team's automatic answer from the help on the phone (Not Now on the AI card; owner,
-    /// 2026-12-20, #35: "if not answers will be automated and not as specific"): an article and its
-    /// place, the "might be" and "which one?" forms, or "not sure" and a problem's lines with Send
-    /// to the Team under them. Never a dead end. Danger and "tell the team" as always.
+    /// Plain Team's automatic answer from the help on the phone (after Not Now): an article and its
+    /// place, "might be" or "which one?", or "not sure" with Send to the Team. Never a dead end.
     private func automaticEntry(for text: String, decision: HelpDecision, lang: String) -> TeamEntry {
         func places(_ a: HelpArticle?) -> [String] { a?.helpPlace.map { [$0.id] } ?? [] }
         let report = reportDraft(for: text, lang: lang)
@@ -1006,7 +920,6 @@ public final class TeamChat {
         case .safety, .passOn:
             return localEntry(for: text, decision: decision, lang: lang)
         case .smalltalk(let key):
-            // The phone says it is Plain Team's auto-helper, never the AI.
             return TeamEntry(role: .assistant, text: line(key.withAIAnswers(false), lang))
         case .answer(let i):
             let a = article(i)
@@ -1044,7 +957,6 @@ public final class TeamChat {
         decider?.bundle.line(key, lang: lang) ?? key.fallback
     }
 
-    /// The unavailable line in any language the help has, or its built-in words.
     private func isUnavailableLine(_ text: String) -> Bool {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if words == HelpLine.unavailable.fallback { return true }
@@ -1056,21 +968,18 @@ public final class TeamChat {
         return decider.bundle.articles[index]
     }
 
-    /// A report card for `text`, fixed now: what it shows is what goes.
     private func reportDraft(for text: String, lang: String) -> TeamReportDraft {
         var facts = facts
         facts.lang = lang
         return TeamReportDraft(subject: TeamReportDraft.subject(from: text), words: text, facts: facts)
     }
 
-    /// The phone's own answer: the danger line, "tell the team"'s card, or, when Plain Team's AI
-    /// cannot answer (no network, the AI down or late, no offer), the unavailable line with Send to
-    /// the Team. The phone gives no help answers of its own (owner, 2026-12-17: "just have it be AI").
+    /// The phone's own line: danger, "tell the team"'s card, or, when Plain Team's AI cannot answer,
+    /// the unavailable line with Send to the Team.
     func localEntry(for text: String, decision: HelpDecision, lang: String) -> TeamEntry {
         if case .safety = decision { return TeamEntry(role: .assistant, text: line(.safety, lang)) }
-        // Not trusted: nothing that cannot work is offered, no card and no line that offers one;
-        // the chat's changed-key notice says why (lead, 2026-12-16). Blocked: the line says how
-        // to send it (owner's words, 2026-12-16).
+        // Nothing that cannot work is offered. Not trusted: the chat's changed-key notice says why.
+        // Blocked: the line says how to send it.
         if !isTrusted || transport.isBlocked() {
             var entry = TeamEntry(role: .assistant, text: line(transport.isBlocked() ? .blocked : .cantReach, lang))
             if transport.isBlocked() { entry.status = true }
@@ -1095,7 +1004,6 @@ public final class TeamChat {
         append(answer)
     }
 
-    /// The question of entry `asker` has its answer (it is appended next, and saved with it).
     private func settle(_ asker: UUID?) {
         guard let asker, let i = entries.firstIndex(where: { $0.id == asker }) else { return }
         entries[i].owed = nil
@@ -1107,7 +1015,7 @@ public final class TeamChat {
         until: ContinuousClock.Instant? = nil, asker: UUID?
     ) async {
         let fallback = localEntry(for: text, decision: decision, lang: lang)
-        // Withdrawn or closed meanwhile: nothing goes.
+        // Withdrawn or closed meanwhile.
         guard !isClosed, aiAnswersOn else {
             settle(asker)
             append(fallback)
@@ -1115,35 +1023,33 @@ public final class TeamChat {
             Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
             return
         }
-        // No network: never queued for later (an answer after it comes back is of no use). The
-        // cloud failed twice lately: it is down. Either way the phone's answer now, no dots.
+        // Never queued for later: an answer after the network comes back is of no use. The phone's answer
+        // now, no dots.
         if transport.isOffline() || cloudHealth.isFailing() {
             settle(asker)
             append(fallback)
             logShown(fallback, for: asker, asked: nil)
             Signposts.signposter.endInterval(Signposts.teamAnswer, interval, "1")
-            // Failing, online: the same question goes once more, quietly, to learn when the cloud
-            // works again; its answer is never shown (two answers under one question confuse).
+            // Failing, online: the same question goes once more, quietly, to learn when the cloud works again.
+            // Its answer is never shown: two answers under one question confuse.
             if !transport.isOffline() { await tryCloudQuietly(text, lang: lang, provider: provider, epoch: epoch) }
             return
         }
         let id = UUID().uuidString.lowercased()
         let generation = consentGeneration
-        // One deadline from here (or from the tap that let it go): preparing and queueing the
-        // question count against the 6 s.
+        // Preparing and queueing the question count against the deadline.
         isWriting = true
         let end = until ?? ContinuousClock.now.advanced(by: FixedChoices.teamCloudAnswerWait)
         let deadline = Task { [weak self] in
             try? await Task.sleep(until: end, clock: .continuous)
             guard !Task.isCancelled, let self else { return }
-            // No answer in time (slow, down, over a cap, kill switch): the phone's answer, with
-            // no error line (§2.4). A later answer to this id is dropped.
+            // No answer in time: the phone's answer, with no error line. A later answer to this id is dropped.
             if self.waiting[id] != nil { self.cloudHealth.noteFailure() }
             self.giveUp(id)
         }
         waiting[id] = CloudWait(question: text, asker: asker, fallback: fallback, epoch: epoch, deadline: deadline, interval: interval)
         let expires = Int(Date().timeIntervalSince1970 + FixedChoices.teamQuestionLifetime)
-        // This build shows the device card: Plain Team may ask for the details (§2).
+        // This build shows the device card: Plain Team may ask for the details.
         let body = TeamBodies.question(
             id: id, text: text, build: facts.build, lang: lang, provider: provider, epoch: epoch, expires: expires,
             max: FixedChoices.teamQuestionMaxScalars, log: isLogged(asker), can: Self.capabilities
@@ -1152,12 +1058,10 @@ public final class TeamChat {
             guard let self else { return false }
             return !self.isClosed && self.consentGeneration == generation && self.waiting[id] != nil && !self.transport.isBlocked()
         })
-        // Not queued (withdrawn, closed, untrusted, offline store): the phone's answer now.
+        // Not queued: the phone's answer now.
         if sent == nil { giveUp(id) }
     }
 
-    /// One quiet question while the cloud is failing, at most one at a time: an answer marks it
-    /// working again and is dropped (`received`); none in time counts as one more failure.
     private func tryCloudQuietly(_ text: String, lang: String, provider: String, epoch: Int) async {
         guard quietTry == nil else { return }
         let id = UUID().uuidString.lowercased()
@@ -1182,7 +1086,6 @@ public final class TeamChat {
         }
     }
 
-    /// Ends a cloud wait with the phone's answer.
     /// - Parameter automatic: Plain's AI was switched off meanwhile: Plain Team's automatic answer.
     private func giveUp(_ id: String, automatic: Bool = false) {
         guard let wait = waiting.removeValue(forKey: id) else { return }
@@ -1196,19 +1099,16 @@ public final class TeamChat {
             }
             return
         }
-        // Dated when it shows, not when the question went: entries that came during the wait
-        // stay before it.
+        // Dated when it shows: entries that came during the wait stay before it.
         var fallback = wait.fallback
         fallback.date = Date()
         settle(wait.asker)
-        // Logged before it is appended: an append at the log's cap may trim the question.
         logShown(fallback, for: wait.asker, asked: id)
         append(fallback)
         Signposts.signposter.endInterval(wait.signpost, wait.interval, "1")
     }
 
     private func received(_ answer: TeamAnswer) {
-        // The account's AI choice, never an answer to show.
         if answer.kind == TeamAnswer.consentKind { return receivedChoice(answer) }
         // The quiet try's answer: the cloud works again; nothing shows.
         if answer.inReplyTo == quietTry {
@@ -1216,20 +1116,19 @@ public final class TeamChat {
             cloudHealth.noteSuccess()
             return
         }
-        // Only an answer to a question this device asked and still waits for (§18), under the
-        // consent it was asked with.
+        // Only an answer to a question this device asked and still waits for.
         guard let wait = waiting[answer.inReplyTo] else { return }
-        // Blocked or untrusted since it was asked: the answer is dropped, the phone's line shows.
+        // Blocked or untrusted since it was asked.
         guard !isClosed, aiAnswersOn else { return giveUp(answer.inReplyTo) }
-        // A device ask comes only for a question, never right after a choice (never two in a row).
+        // A device ask comes only for a question, never right after a choice.
         if answer.kind == TeamAnswer.deviceKind, wait.afterDevice || answer.reason == nil { return giveUp(answer.inReplyTo) }
         waiting[answer.inReplyTo] = nil
         wait.deadline.cancel()
         cloudHealth.noteSuccess()
         updateWriting()
         if answer.kind == TeamAnswer.deviceKind, let reason = answer.reason {
-            // The card's words are the app's own fixed line for the reason, never the server's
-            // text; its rows are fixed now, and are exactly what Share sends.
+            // The card's words are the app's own fixed line for the reason, never the server's text; its rows
+            // are fixed now, and are exactly what Share sends.
             let lang = HelpText.language(of: wait.question)
             let card = TeamDeviceCard(
                 questionID: answer.inReplyTo, question: wait.question, reason: reason, details: deviceDetails(lang: lang), asker: wait.asker
@@ -1244,11 +1143,10 @@ public final class TeamChat {
             ? reportDraft(for: wait.question, lang: HelpText.language(of: wait.question)) : nil
         settle(wait.asker)
         var shown = TeamEntry(role: .assistant, text: answer.text, places: place, report: report, layer: 2, ai: answer.ai)
-        // The bot's own unavailable line is a status line too: no caption under it.
         if !answer.ai, isUnavailableLine(answer.text) { shown.status = true }
         shown.evidence = answer.evidence
-        // Shown: now, and only now, it goes to Plain Team for Abe (docs/privacy.md, "the answer
-        // shown"), read before the append, which may trim the question at the log's cap.
+        // Only an answer that is shown goes to Plain Team for Abe (docs/privacy.md, "the answer shown").
+        // Read before the append, which may trim the question at the log's cap.
         logShown(shown, for: wait.asker, asked: answer.inReplyTo)
         append(shown)
         Signposts.signposter.endInterval(wait.signpost, wait.interval, "2")
@@ -1256,20 +1154,18 @@ public final class TeamChat {
 
     // MARK: Device details (docs/research/team-assistant-next.md §2)
 
-    /// What a device card shows and Share sends: this build, this iOS, this model, this kind of
-    /// device, and the question's language.
+    /// What a device card shows and Share sends.
     func deviceDetails(lang: String) -> TeamDeviceDetails {
         TeamDeviceDetails(version: facts.version, build: facts.build, ios: facts.ios, model: model, device: facts.device, lang: lang == "es" ? "es" : "en")
     }
 
-    /// Share or Not Now on a device card. Share sends exactly the rows the card shows; Not Now
-    /// sends only the choice. Either way the card folds, and the question it came for gets one
-    /// more answer from the cloud, or the phone's after the wait.
+    /// Share sends exactly the rows the card shows; Not Now sends only the choice. Either way the card
+    /// folds, and its question gets one more answer from the cloud, or the phone's after the wait.
     public func answerDevice(_ share: Bool, entry id: UUID) {
         guard !isClosed, let index = entries.firstIndex(where: { $0.id == id }), var card = entries[index].device, card.choice == nil else { return }
         let interval = Signposts.signposter.beginInterval(Signposts.teamDevice)
-        // Cloud answers stopped since the ask (withdrawn, the key changed, switched off), or no
-        // network now: nothing goes, so the card says Not shared and the phone answers.
+        // Cloud answers stopped since the ask, or no network now: nothing goes, so the card says Not
+        // shared and the phone answers.
         guard aiAnswersOn, !transport.isOffline() else {
             card.choice = .declined
             entries[index].device = card
@@ -1318,20 +1214,17 @@ public final class TeamChat {
 
     // MARK: Reports (§9)
 
-    /// Any report the person sent reached Abe (`true`, as its card says Sent) or did not go
-    /// (`false`, its card ready again), whichever screen sent it (the tests read it). A screen's
-    /// own feedback is `sendReport`'s `settled`.
+    /// Any report reached Abe (`true`) or did not go (`false`), whichever screen sent it (tests). A
+    /// screen's own feedback is `sendReport`'s `settled`.
     @ObservationIgnored var onReportSettled: ((Bool) -> Void)?
-    /// Each report's own feedback, by outbox id: the screen that sent it hears how it ended.
+    /// Each report's own feedback, by outbox id.
     @ObservationIgnored private var settledActions: [String: (Bool) -> Void] = [:]
 
-    /// Each report's `team.report.send` interval, by outbox id: from its tap to how it ended.
+    /// Each report's `team.report.send` interval, by outbox id.
     @ObservationIgnored private var reportIntervals: [String: OSSignpostIntervalState] = [:]
 
-    /// Reports waiting for their feedback (tests).
     var reportsAwaitingFeedback: Int { settledActions.count }
 
-    /// The report `client` ended: taken (Sent) or not (ready again).
     private func reportSettled(_ client: String, _ taken: Bool) {
         endReportInterval(client, taken ? "sent" : "failed")
         settledActions.removeValue(forKey: client)?(taken)
@@ -1343,11 +1236,8 @@ public final class TeamChat {
         Signposts.signposter.endInterval(Signposts.teamReportSend, interval, "\(outcome, privacy: .public)")
     }
 
-    /// Send to Abe on a report card, with the card's subject and words as they are now (an edit
-    /// passes the new ones). Everything else the card showed goes as it showed it.
-    /// - Returns: whether the report went on its way (false: refused here, and the chat says why
-    ///   when it is the key or the day's five). How it ends comes later, in `settled`.
-    /// - Parameter settled: this report's own feedback when it ends (the screen that sent it).
+    /// Sends a report card with the subject and words as they are now; everything else goes as the card showed it.
+    /// - Returns: whether the report went on its way (false: refused here). How it ends comes later, in `settled`.
     @discardableResult
     public func sendReport(entry id: UUID, subject: String, words: String, settled: ((Bool) -> Void)? = nil) -> Bool {
         #if DEBUG
@@ -1363,25 +1253,22 @@ public final class TeamChat {
         let dayAgo = Date().addingTimeInterval(-86400)
         reportsToday = reportsToday.filter { $0 > dayAgo }
         reserved = reserved.filter { $0.value > dayAgo }
-        // Five a day per person (§9.6): the bot holds the same cap; this says it before sending.
         guard reportsToday.count < 5 else {
             append(TeamEntry(role: .assistant, text: line(.tooMany, lang)))
             return false
         }
         let newSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         let newWords = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        // A subject made from the words, left as it was while the words changed, is made again
-        // from the new words: never shown as the person's own, never keeping words they removed.
+        // A subject made from the words, left as it was while they changed, is made again: it never keeps
+        // words the person removed.
         let madeAndKept = !draft.showsSubject && newSubject == draft.subject
         if !newWords.isEmpty { draft.words = TeamReportDraft.clamp(newWords, FixedChoices.teamReportWordsMaxScalars) }
-        // A subject cleared in the editor is made again from the words, never the old one.
+        // A cleared subject is made again from the words.
         draft.subject = newSubject.isEmpty || madeAndKept ? TeamReportDraft.subject(from: draft.words)
             : TeamReportDraft.clamp(newSubject, FixedChoices.teamReportSubjectMaxScalars)
         if draft.facts == nil { draft.facts = facts }
-        // The outbox id is chosen and kept before anything is queued: after a crash the same
-        // report is queued again under it, never twice.
-        // An outbox id is a time-ordered client id (UUIDv7, `Identifiers`): the sealer refuses any
-        // other, so a random UUID never left the phone (dry pass 2, 2026-12-16: every report failed).
+        // Kept before anything is queued: after a crash the same report is queued again under this id,
+        // never twice. The sealer refuses any id but a time-ordered one (UUIDv7, `Identifiers`).
         let client = Identifiers.makeClientID(nowMs: UInt64(max(0, Date().timeIntervalSince1970) * 1000)).uuidString.lowercased()
         entries[index].report = draft
         entries[index].reportState = .sending
@@ -1395,8 +1282,8 @@ public final class TeamChat {
         save()
         Task {
             guard await queueReport(draft, client: client) else {
-                // Nothing went: the card is ready again, and the day's count gets its place back,
-                // once (a look at reports meanwhile may have settled it already).
+                // Nothing went: ready again, and the day's count gets its place back, once (a look at reports
+                // meanwhile may have settled it).
                 guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { return }
                 entries[i].reportState = .ready
                 entries[i].reportClient = nil
@@ -1407,28 +1294,25 @@ public final class TeamChat {
                 reportSettled(client, false)
                 return
             }
-            // Its interval ends when it settles (`reportSettled`), whoever follows it.
             await followReports()
         }
         return true
     }
 
-    /// Reports being queued now, by outbox id.
     @ObservationIgnored private var queuing: Set<String> = []
-    /// Counts the reports queued; `queuedAt` holds the count when each was last queued, so a
-    /// look at the outbox that began before that knows its "not there" is out of date.
+    /// Counts the reports queued; `queuedAt` holds the count when each was last queued, so a look at
+    /// the outbox that began before that knows its "not there" is out of date.
     @ObservationIgnored private var queuedCount = 0
     @ObservationIgnored private var queuedAt: [String: Int] = [:]
 
-    /// A report that did not go gives back its own place in the day's five. One from before
-    /// places were kept by report keeps the count as it is (at most one fewer that day).
+    /// A report that did not go gives back its own place in the day's five. One with no place kept (an
+    /// older log) keeps the count.
     private func release(_ client: String) {
         queuedAt[client] = nil
         guard let date = reserved.removeValue(forKey: client), let i = reportsToday.firstIndex(of: date) else { return }
         reportsToday.remove(at: i)
     }
 
-    /// Queues a report exactly as its card showed it, under its own outbox id.
     private func queueReport(_ draft: TeamReportDraft, client: String) async -> Bool {
         queuing.insert(client)
         defer { queuing.remove(client) }
@@ -1456,12 +1340,11 @@ public final class TeamChat {
     }
 
     @ObservationIgnored private var following = false
-    /// A report went on its way while the reports were already followed: the follow starts over.
+    /// A report went while the reports were already followed: the follow starts over.
     @ObservationIgnored private var followAgain = false
 
-    /// Looks at reports on their way while the chat lives: quickly at first, then every 15 s,
-    /// for at most ten minutes from the last report sent; the chat's next open looks again. It
-    /// ends only when no report on screen is on its way, a report sent meanwhile included.
+    /// Looks at reports on their way while the chat lives: quickly at first, then every 15 s, for at
+    /// most ten minutes from the last one sent; the chat's next open looks again.
     private func followReports() async {
         guard !following else {
             followAgain = true
@@ -1480,14 +1363,14 @@ public final class TeamChat {
                 if followAgain { break }
             }
         } while followAgain && !isClosed
-        // Ten minutes and still on its way: the next open looks again; its interval ends here.
+        // Ten minutes and still on its way: its interval ends here.
         for client in entries.filter({ $0.reportState == .sending }).compactMap(\.reportClient) {
             endReportInterval(client, "unsettled")
         }
     }
 
-    /// Reports on their way: "Sent" only once the server took one (§7.5); one it refused is
-    /// ready again. True when none is still on its way.
+    /// "Sent" only once the server took a report; one it refused is ready again. True when none is
+    /// still on its way.
     @discardableResult
     private func settleReports() async -> Bool {
         let sending = entries.filter { $0.reportState == .sending }.compactMap(\.reportClient)
@@ -1495,10 +1378,10 @@ public final class TeamChat {
         let looked = queuedCount
         let states = await transport.states(sending)
         var open = false
-        // Chosen but never queued (the app ended in between): queued now, under the same id.
-        // Never one still being queued by its first send: one attempt per report at a time.
+        // Chosen but never queued (the app ended in between): queued now, under the same id. Never one its
+        // first send is still queuing.
         for client in sending where states[client] == nil && !queuing.contains(client) {
-            // Queued after this look began: its "not there" is out of date, the next look sees it.
+            // Queued after this look began: the next look sees it.
             if (queuedAt[client] ?? 0) > looked {
                 open = true
                 continue
@@ -1508,7 +1391,7 @@ public final class TeamChat {
                 open = true
                 continue
             }
-            // It could not be queued again: the card is ready to send, never stuck on Sending.
+            // Ready to send, never stuck on Sending.
             guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { continue }
             entries[i].reportState = .ready
             entries[i].reportClient = nil
@@ -1520,7 +1403,6 @@ public final class TeamChat {
             guard let i = entries.firstIndex(where: { $0.reportClient == client && $0.reportState == .sending }) else { continue }
             switch state {
             case .taken:
-                // Its place in the day's five is kept, as it went.
                 reserved[client] = nil
                 queuedAt[client] = nil
                 entries[i].reportState = .sent
@@ -1528,7 +1410,6 @@ public final class TeamChat {
                 append(TeamEntry(role: .assistant, text: line(.sent, lang)))
                 reportSettled(client, true)
             case .refused:
-                // Not sent: ready again, and its place in the day's five is given back.
                 entries[i].reportState = .ready
                 entries[i].reportClient = nil
                 entries[i].reportFailed = true
@@ -1544,8 +1425,7 @@ public final class TeamChat {
 
     // MARK: Showing
 
-    /// The conversation as the screen shows it: the real messages (the welcome, Abe's replies,
-    /// "fixed" lines) and the help log on this phone between them, in time order.
+    /// The real messages with the help log on this phone between them, in time order.
     public func merged(_ real: [ChatMessage], me: ChatPerson, plainTeam: ChatPerson?) -> [ChatMessage] {
         guard !entries.isEmpty else { return real }
         let team = plainTeam ?? ChatPerson(id: conversation, name: "Plain Team", handle: "plain.team")
@@ -1555,23 +1435,22 @@ public final class TeamChat {
             var message = ChatMessage(
                 id: entry.id, sender: entry.role == .me ? me : team, isOwn: entry.role == .me, text: shownText(entry, blocked: blocked), date: entry.date
             )
-            // A place the cloud named shows only while Plain Team's key is the shipped one; the
-            // phone's own places are the app's (§6.2). The label shows whatever the trust.
+            // A place the cloud named shows only while Plain Team's key is the shipped one; the phone's own
+            // places are the app's.
             let fromCloud = entry.layer == 2
             message.team = ChatTeamMark(
-                // No caption under a status line (the unavailable and blocked lines, or an offer
-                // shown as the blocked line): only answers carry one.
+                // Only answers carry a caption, never a status line.
                 byline: entry.role != .assistant || entry.status == true || blockedOffer ? nil : entry.ai == true ? .ai : .automatic,
                 places: fromCloud && !isTrusted ? [] : HelpPlace.distinctCards(entry.places.compactMap(HelpPlace.init(id:))),
-                // Not trusted: a report not sent yet is not offered; it stays in the log as it was
-                // written, and shows again once Plain Team can be reached safely. One sent shows.
+                // Not trusted: a report not sent yet is not offered, but stays in the log and shows again once
+                // Plain Team can be reached safely.
                 report: (isTrusted && !blocked) || entry.reportState == .sent ? entry.report : nil,
                 reportState: entry.reportState, reportFailed: entry.reportFailed == true, reportLine: entry.report.map { ($0.facts ?? facts).line },
                 device: entry.device, aiCard: entry.aiCard, isLocal: true
             )
             return message
         }
-        // Both lists are in time order already; one merge keeps it (a tie keeps the real first).
+        // Both lists are in time order already (a tie keeps the real first).
         var out: [ChatMessage] = []
         out.reserveCapacity(real.count + local.count)
         var i = 0, j = 0
@@ -1587,24 +1466,21 @@ public final class TeamChat {
         return out
     }
 
-    /// An offer of Send to Abe shown before a block says how to send it now, without its card.
     private func isBlockedOffer(_ entry: TeamEntry, blocked: Bool) -> Bool { blocked && entry.report != nil && entry.reportState != .sent }
 
-    /// The words an entry shows.
     private func shownText(_ entry: TeamEntry, blocked: Bool) -> String {
         isBlockedOffer(entry, blocked: blocked) ? line(.blocked, entry.report?.facts?.lang ?? HelpText.language(of: entry.text)) : entry.text
     }
 
     // MARK: Reporting an answer (docs/messages-moderation.md §5.1, team-report)
 
-    /// Plain Team's answers as this chat shows them, for the report sheet: the AI's, the phone's
-    /// own and its status lines alike. Never the person's questions, nor the card that asks about
-    /// Plain's AI (it answers nothing, and its state is the person's own).
+    /// Plain Team's answers as this chat shows them, for the report sheet: the AI's, the phone's own
+    /// and its status lines. Never the person's questions, nor the AI card.
     public func shownAnswers() -> [ReportedAnswer] {
         let blocked = transport.isBlocked()
         return entries.compactMap { entry in
             guard entry.role == .assistant, entry.aiCard == nil, entry.consent == nil else { return nil }
-            // As its caption reads: "AI" only where the chat says so.
+            // "AI" only where the chat says so.
             let answer = ReportedAnswer(
                 id: entry.id.uuidString.lowercased(), text: shownText(entry, blocked: blocked),
                 ai: entry.ai == true && entry.status != true && !isBlockedOffer(entry, blocked: blocked), shownAt: entry.date, evidence: entry.evidence
@@ -1613,22 +1489,21 @@ public final class TeamChat {
         }
     }
 
-    /// Returns when the log on disk has been read, or the chat ended (at most 5 s): a report asked
-    /// for at once still lists what the chat is about to show.
+    /// Returns when the log on disk has been read, or the chat ended (at most 5 s): a report asked for
+    /// at once still lists what the chat is about to show.
     public func whenLoaded() async {
         for _ in 0..<100 where !isLoaded && !isClosed {
             guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
         }
     }
 
-    /// The same for a chat held open for days, asked each time Plain comes to the front.
+    /// For a chat held open for days, asked each time Plain comes to the front.
     public func expireEvidence(now: Date = Date()) {
         guard entries.contains(where: { $0.evidence != nil && now.timeIntervalSince($0.date) >= TeamLogEvidence.keep }) else { return }
         dropOldEvidence(now: now)
         save()
     }
 
-    /// Envelopes past their 30 days go, as other messages' do.
     private func dropOldEvidence(now: Date = Date()) {
         for i in entries.indices where entries[i].evidence != nil && now.timeIntervalSince(entries[i].date) >= TeamLogEvidence.keep {
             entries[i].evidence = nil
@@ -1637,14 +1512,14 @@ public final class TeamChat {
 
     // MARK: The list's row
 
-    /// The newest words of this chat's own entries, for its row in the Messages list.
+    /// For the chat's row in the Messages list.
     public var latest: TeamLatestLine? { TeamLatestLine(entries) }
 
     // MARK: Log
 
     private func append(_ entry: TeamEntry) {
         guard !isClosed else { return }
-        // The log stays in time order (`merged` relies on it): never dated before the last entry.
+        // The log stays in time order (`merged` relies on it).
         var entry = entry
         if let last = entries.last?.date, entry.date < last { entry.date = last }
         entries.append(entry)
@@ -1652,16 +1527,14 @@ public final class TeamChat {
         save()
     }
 
-    /// The log keeps its newest `teamHelpLogLimit` entries; the oldest go first, except a report
-    /// on its way, a consent card not answered yet (its questions wait on it) and a question with
-    /// no answer yet: they stay until they settle, so a report's Sent or its refusal (and its place
-    /// in the day's five) still comes, and a question is answered even after a relaunch.
+    /// Keeps the newest `teamHelpLogLimit` entries. A report on its way, an open AI card and a question
+    /// with no answer yet stay until they settle, whatever their age.
     private func trimLog() {
         var over = entries.count - FixedChoices.teamHelpLogLimit
         guard over > 0 else { return }
         var kept: [TeamEntry] = []
         kept.reserveCapacity(FixedChoices.teamHelpLogLimit)
-        // The last folded line stays: it is the way back to the card (Codex r1).
+        // The last folded line stays: it is the way back to the card.
         let folded = entries.last { $0.aiCard?.answer != nil }?.id
         for entry in entries {
             let settled = entry.reportState != .sending && (entry.consent == nil || entry.consent?.answer != nil) && entry.owed != true
@@ -1680,22 +1553,18 @@ public final class TeamChat {
         dropOldEvidence()
         let file = TeamLogFile(entries: entries, consent: consent, reports: reportsToday, reserved: reserved, notice: notice > 0 ? notice : nil,
                                noticeAt: noticeAt)
-        // Saves run as tasks, which may reach the log's owner out of order: each carries its
-        // revision, so an older snapshot never lands after a newer one (review r25).
+        // Saves run as tasks, which may reach the log's owner out of order: an older revision never lands
+        // after a newer one.
         saveRevision += 1
         Task { [logStore, lease, saveRevision] in await logStore.write(file, to: logURL, lease: lease, revision: saveRevision) }
     }
 
-    /// Ends the chat for good (it was deleted, or the account left): waits are cancelled, and
-    /// nothing more is written or sent. A delete erases the log on disk through the engine's
-    /// erase owed and the log's owner (design §7.4, §10.1; review r23).
-    /// Cloud answers still awaited when the chat closed, each ended there (tests read it).
+    /// Cloud answers still awaited when the chat closed (tests).
     @ObservationIgnored private(set) var closedWaits = 0
 
     public func close() {
         isClosed = true
         consentGeneration += 1
-        // A cloud answer still awaited ends here, its interval with it: nothing will answer it.
         for wait in waiting.values {
             wait.deadline.cancel()
             Signposts.signposter.endInterval(wait.signpost, wait.interval, "closed")
@@ -1703,22 +1572,20 @@ public final class TeamChat {
         }
         waiting = [:]
         isWriting = false
-        // Reports on their way end here for this chat: no feedback (its screen is gone), their
-        // intervals closed.
+        // No feedback: the screen is gone.
         settledActions = [:]
         for client in Array(reportIntervals.keys) { endReportInterval(client, "closed") }
         entries = []
         transport.onAnswer = nil
         loaded?.cancel()
-        // The lease ends: nothing this chat still has on its way is written. A delete erases the
-        // file through the engine's erase owed (`MessagesService.eraseTeamHelpIfOwed`).
+        // Nothing this chat still has on its way is written. A delete erases the file through the engine's
+        // erase owed (`MessagesService.eraseTeamHelpIfOwed`).
         if let logURL { Task { [logStore, lease] in await logStore.release(logURL, lease: lease) } }
     }
 }
 
-/// How cloud answers did lately (lead, 2026-12-16): when the last ones ran out of time, two
-/// within ten minutes, the phone answers at once until one works again. One for the app's chats;
-/// each chat its own where nothing shares one (fixtures, tests).
+/// When the last cloud answers ran out of time, two within ten minutes, the phone answers at once
+/// until one works again. One for the app's chats.
 @MainActor
 public final class TeamCloudHealth {
     private var failures: [Date] = []
@@ -1737,20 +1604,20 @@ public final class TeamCloudHealth {
     public func noteSuccess() { failures = [] }
 }
 
-/// The help log on disk: this phone only (§10.1).
+/// The help log on disk: this phone only.
 nonisolated struct TeamLogFile: Codable, Sendable {
     var entries: [TeamEntry]
     var consent: TeamConsent?
     var reports: [Date]
-    /// Which place each report on its way holds (absent in logs from before it).
+    /// Which place each report on its way holds (absent in older logs).
     var reserved: [String: Date]?
-    /// The highest welcome notice shown on this device, and when (absent before it).
+    /// The highest welcome notice shown on this device, and when (absent in older logs).
     var notice: Int?
     var noticeAt: Date?
 }
 
-/// What Plain Team's row in the Messages list says of the help log: its questions and answers never
-/// are messages of the chat, so the engine's row does not know them (team-first-answer, 2026-12-21).
+/// What Plain Team's row in the Messages list says of the help log, whose entries are not messages
+/// the engine knows.
 nonisolated public struct TeamLatestLine: Hashable, Sendable {
     public var text: String
     public var date: Date
@@ -1759,29 +1626,27 @@ nonisolated public struct TeamLatestLine: Hashable, Sendable {
     /// Nil with no words: the AI card and its folded line are not messages.
     init?(_ entries: [TeamEntry]) {
         guard let last = entries.last(where: { !$0.text.isEmpty }) else { return nil }
-        // The article's paragraphs on the row's one line.
+        // Paragraphs on the row's one line.
         text = last.text.split(whereSeparator: \.isNewline).joined(separator: " ")
         date = last.date
         isOwn = last.role == .me
     }
 
-    /// From the log's bytes (`TeamLogStore.peek`), for a chat not opened in this run.
+    /// From the log's bytes, for a chat not opened in this run.
     public init?(log: Data) {
         guard let file = try? JSONDecoder().decode(TeamLogFile.self, from: log) else { return nil }
         self.init(file.entries)
     }
 }
 
-/// The help chat's words (docs/ui-reference.md: every string earns its place).
+/// The help chat's words.
 nonisolated public enum TeamWording {
     public static let automaticAnswers = String(localized: "Automatic answers")
     public static let answersWithAI = String(localized: "Answers with AI")
-    /// Under each run of automatic answers made on the phone.
+    /// Under each run of answers made on the phone.
     public static let automatic = String(localized: "Automatic")
-    /// Under each run of answers the AI wrote (owner, 2026-12-10).
     public static let ai = String(localized: "AI")
     public static let composerPlaceholder = String(localized: "Ask about Plain…")
-    /// The report card's button and title: the team, never a person's name (owner, 2026-12-17).
     public static let sendToTeam = String(localized: "Send to the Team")
     public static let edit = String(localized: "Edit")
     public static let sending = String(localized: "Sending…")
@@ -1789,16 +1654,14 @@ nonisolated public enum TeamWording {
     public static let open = String(localized: "Open")
     public static let reportTitle = String(localized: "Send to the Team")
 
-    // Device details on request (docs/research/team-assistant-next.md §2). The ask lines are in
-    // Plain Team's casual voice (owner, 2026-12-10); the card under them shows every detail that
-    // would go. Plain Team's server holds the same ask lines (tools/plain-friends/assist/device.go,
+    // Plain Team's server holds the same ask lines (tools/plain-friends/assist/device.go,
     // deviceAskLines); its test reads them here.
     public static let share = String(localized: "Share")
     public static let notNow = String(localized: "Not Now")
     public static let shared = String(localized: "Shared")
     public static let notShared = String(localized: "Not shared")
 
-    /// The ask's fixed line for its reason, in the question's language (English or Spanish).
+    /// In the question's language (English or Spanish).
     public static func deviceAsk(_ reason: TeamDeviceReason, lang: String) -> String {
         switch (reason, lang == "es") {
         case (.version, false): "Can I see these? Then I can check your version."
@@ -1810,13 +1673,12 @@ nonisolated public enum TeamWording {
         }
     }
 
-    /// The device card's note under its details (A8; owner-approved 2026-12-20): where they go.
+    /// Under the device card's details: where they go.
     public static func deviceNote(lang: String) -> String {
         lang == "es" ? "Va a la IA de Plain para las respuestas de hoy." : "Goes to Plain's AI for today's answers."
     }
 
-    /// The AI card's words, in the first question's language (team-ai-consent; owner's direction,
-    /// 2026-12-20, #35; words approved by him the same day).
+    /// The AI card's words, in the first question's language.
     public struct AICardWords: Sendable {
         public var title, body, link, notNow, allow, on, off: String
     }
@@ -1837,8 +1699,8 @@ nonisolated public enum TeamWording {
             )
     }
 
-    /// Plain Team's AI answers' own label while Plain Team's key is not the shipped one: under each
-    /// of its messages that would otherwise carry none (and so read as the team's) (lead, 2026-12-16).
+    /// The label under Plain Team's messages that would otherwise carry none, and so read as the
+    /// team's, while its key is not the shipped one.
     public static let notVerified = String(localized: "Not verified")
 
 }

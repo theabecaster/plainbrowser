@@ -3,16 +3,14 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// A held notice (docs/research/in-app-notices.md): the card grows into its chat, the same screen
-/// Messages shows (`ConversationViewController`), so the message is there in full with what came
-/// before it, the reply field sends, a held bubble reacts, and what is hidden stays covered. Under
-/// it, Mute (the chat list's menu) and Open.
+/// A held notice: the card grows into its chat (`ConversationViewController`), with Mute and Open
+/// under it.
 public final class InAppNoticeHeld: UIViewController {
     private let messages: MessagesViewController
     private let model: any MessagesUIModel
     private let conversation: UUID
     private let from: CGRect
-    /// Open: the chat in Messages. The notice has closed.
+    /// The notice has closed by then.
     public var onOpen: (() -> Void)?
     public var onClosed: (() -> Void)?
 
@@ -25,7 +23,7 @@ public final class InAppNoticeHeld: UIViewController {
     private let openButton = UIButton(configuration: InAppNoticeHeld.solid)
     private var isClosing = false
     private var hasArrived = false
-    /// Where the chat is, or is on its way to: a layout pass that finds it unchanged moves nothing.
+    /// A layout pass that finds it unchanged moves nothing.
     private var target = CGRect.null
     private var firstSize = CGSize.zero
 
@@ -86,7 +84,6 @@ public final class InAppNoticeHeld: UIViewController {
     /// With the keyboard up on a short screen it goes above its card's place rather than under this.
     private static let leastHeight: CGFloat = 300
 
-    /// Over its card, wherever that was; in the middle once the window has changed size.
     private func place() -> CGRect {
         let safe = view.bounds.inset(by: view.safeAreaInsets)
         let width = min(safe.width - 2 * Spacing.s, CGFloat(FixedChoices.inAppNoticeMaxWidth))
@@ -98,7 +95,7 @@ public final class InAppNoticeHeld: UIViewController {
         return CGRect(x: x.rounded(), y: y, width: width, height: min(Self.height, floor - y))
     }
 
-    /// Side by side, or one over the other where large text leaves no room for both.
+    /// One over the other where large text leaves no room for both.
     private var barSize: CGSize {
         bar.axis = .horizontal
         let size = bar.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
@@ -116,7 +113,6 @@ public final class InAppNoticeHeld: UIViewController {
         settle(at: next)
     }
 
-    /// The chat at its size in `frame`, and the panel, its shadow and the bar around it.
     private func settle(at frame: CGRect) {
         target = frame
         messages.view.frame = CGRect(origin: .zero, size: frame.size)
@@ -136,7 +132,6 @@ public final class InAppNoticeHeld: UIViewController {
         bar.center = CGPoint(x: frame.midX, y: frame.maxY + Spacing.m + size.height / 2)
     }
 
-    /// Mute as the chat list has it: its four times, or Unmute.
     private func updateMute() {
         guard let summary = model.summary(conversation) else { return close() }
         let id = conversation
@@ -158,18 +153,17 @@ public final class InAppNoticeHeld: UIViewController {
             })
         }
         mute.configuration?.imagePadding = Spacing.xs
-        // Unmute is the longer word.
         if hasArrived, !isClosing { placeBar(under: target) }
     }
 
     @objc private func unmute() { model.setMute(nil, for: conversation) }
 
-    /// The chat, once this is in the window and has its text size: rows measured at another size
-    /// first may keep a line of it. Its own size before anything in it is made, for the same reason.
+    /// Once this is in the window and has its text size, and with its own size set: rows measured at
+    /// another size first may keep a line of it.
     private func openChat() {
         addChild(messages)
-        // Its size is given (`settle`), never the panel's change added to it: from the panel's
-        // first, empty size that made the chat twice as wide, and its own messages were cut off.
+        // Autoresizing would add the panel's change from its first, empty size and make the chat twice as
+        // wide.
         messages.view.autoresizingMask = []
         messages.view.frame = CGRect(x: 0, y: 0, width: from.width, height: Self.height)
         panel.addSubview(messages.view)
@@ -179,10 +173,9 @@ public final class InAppNoticeHeld: UIViewController {
 
     // MARK: Coming and going
 
-    /// Over the browser as its child, not presented: a presented screen makes iOS lay the status
-    /// items out again on the Duo's inner screen, and the page's top band moves with them. The
-    /// browser and not the window's root, a navigation controller, whose children are its stack.
-    /// Over a sheet it has to be presented.
+    /// As the browser's child, not presented: a presented screen makes iOS lay the status items out
+    /// again on the Duo's inner screen, and the page's top band moves with them. Over a sheet it has to
+    /// be presented.
     public func show(over browser: UIViewController) -> Bool {
         guard let sheet = browser.presentedViewController else {
             browser.addChild(self)
@@ -208,7 +201,7 @@ public final class InAppNoticeHeld: UIViewController {
     private func arrive() {
         guard !hasArrived, view.window != nil else { return }
         firstSize = view.bounds.size
-        // The chat is laid out once, at its full size and in its place, before anything moves.
+        // Laid out once, at its full size, before anything moves.
         UIView.performWithoutAnimation {
             // The safe area and the keyboard's place are known once it is laid out.
             view.layoutIfNeeded()
@@ -225,8 +218,7 @@ public final class InAppNoticeHeld: UIViewController {
             UIView.animate(withDuration: Motion.crossfadeDuration) { for view in [self.panel, self.shadow, self.bar, self.scrim] { view.alpha = 1 } }
             return
         }
-        // The same sheet of paper, opaque from the first frame and as tall as its card: the chat's
-        // picture and name are where the card had them.
+        // Opaque from the first frame: the chat's picture and name are where the card had them.
         UIView.performWithoutAnimation {
             panel.frame = from
             messages.view.alpha = 0
@@ -243,8 +235,7 @@ public final class InAppNoticeHeld: UIViewController {
     }
 
     @objc private func scrimTapped() {
-        // The keyboard first, as everywhere: a stray tap never loses a reply being written (the
-        // draft is kept either way).
+        // The keyboard first: a stray tap never closes a chat while a reply is being written.
         if panel.holdsFirstResponder {
             view.endEditing(true)
             return
@@ -280,8 +271,8 @@ public final class InAppNoticeHeld: UIViewController {
             guard let presenter = self.presentingViewController else { return done() }
             presenter.dismiss(animated: false, completion: done)
         }
-        // A picture of it leaves: the live chat would lay itself out again for the safe area it
-        // crosses, and its header would jump.
+        // A picture of it leaves: the live chat would lay itself out again for the safe area it crosses,
+        // and its header would jump.
         var leaving: UIView = panel
         if !Motion.prefersCrossfade, let picture = panel.snapshotView(afterScreenUpdates: false) {
             picture.frame = panel.frame

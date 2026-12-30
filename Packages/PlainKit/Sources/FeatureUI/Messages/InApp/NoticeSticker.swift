@@ -5,19 +5,17 @@ import Synchronization
 import UIKit
 import simd
 
-/// What every sticker shares: its pipelines, the grain and the grid. Built off the main thread as
-/// the first notice is made ready, kept (under 1 MB), let go on a memory warning.
-///
-/// `@unchecked Sendable`: `let`s set in `init`; Metal's objects are thread-safe.
+/// What every sticker shares, built off the main thread and let go on a memory warning (under 1
+/// MB). `@unchecked Sendable`: `let`s set in `init`; Metal's objects are thread-safe.
 nonisolated final class NoticeStickerKit: @unchecked Sendable {
     let device: MTLDevice
     let queue: MTLCommandQueue
     let shade: MTLRenderPipelineState
     let sheet: MTLRenderPipelineState
     private typealias Pair = (shade: MTLRenderPipelineState, sheet: MTLRenderPipelineState)
-    /// Those for the sheet that leaves by itself. Built after the rest, which a notice waits for.
-    /// It ages at one sample a pixel, as the shader softens the cut itself. It falls at four: the
-    /// line where it folds over itself has nothing else to soften it.
+    /// For the sheet that leaves by itself, built after the rest, which a notice waits for. It ages at
+    /// one sample a pixel, as the shader softens the cut itself, and falls at four, as nothing else
+    /// softens the line where it folds over itself.
     private let leaving = Mutex<(ages: Pair, falls: Pair)?>(nil)
     let shadeDepth: MTLDepthStencilState
     let sheetDepth: MTLDepthStencilState
@@ -77,7 +75,6 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         }
     }
 
-    /// Whether a sheet can leave by itself yet.
     var canLeave: Bool { leaving.withLock { $0 != nil } }
 
     /// A pipeline finishes compiling on its first use: here, not in the first frame of a press.
@@ -135,13 +132,12 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
     }
 
     private struct Shared { var kit: NoticeStickerKit?; var isBuilding = false; var waiting: [Once] = [] }
-    /// Held only to look and to put it there, never while it is built: the main thread looks too.
+    /// Never held while the kit is built: the main thread looks too.
     private static let shared = Mutex(Shared())
 
     /// Nil until it has been built: a notice never waits for it.
     static var ready: NoticeStickerKit? { shared.withLock { $0.kit } }
 
-    /// Let go when the phone is short of memory; what shows keeps its own.
     @MainActor private static var isWatchingMemory = false
     @MainActor private static func watchMemory() {
         guard !isWatchingMemory else { return }
@@ -224,9 +220,7 @@ nonisolated struct NoticeStickerPicture: @unchecked Sendable {
     }
 }
 
-/// Draws one sticker from its own thread. Its display link runs only while something moves: while
-/// it lies flat the link is paused.
-///
+/// Draws one sticker from its own thread; paused while the sticker lies flat.
 /// `@unchecked Sendable`: what the main thread sets is behind `state`; the link and the targets
 /// belong to the render thread.
 nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
@@ -252,7 +246,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         var caught: (way: SIMD2<Float>, at: Double, from: Double)?
         /// When its peel starts from flat with the finger already ahead.
         var catchesUp: Double?
-        /// Let go below the threshold: back down from here, since then.
         var back: (from: Float, at: Double)?
         var touch: SIMD2<Float> = .zero
         /// The finger's give: where it was heading from, since when, toward 0 or 1.
@@ -276,9 +269,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     /// How far a finger's push gives: a sheet on a wall has nowhere to go but its own thickness.
     private static let deep: Float = 1.1
 
-    /// Made, sized and let go on the main thread only: a layer changed anywhere else commits there,
-    /// and a commit lays out every window. The render thread asks for drawables, draws and presents.
-    /// Nil once that thread is done.
+    /// Made, sized and let go on the main thread only: a layer changed anywhere else commits there, and a
+    /// commit lays out every window. Nil once the render thread is done.
     private(set) var layer: CAMetalLayer? = CAMetalLayer()
     private let kit: NoticeStickerKit
     private let state: Mutex<State>
@@ -290,7 +282,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     private var depth: MTLTexture?
     /// The render thread: the press began, at this moment of the host clock.
     private let onPress: @Sendable (Double) -> Void
-    /// Main thread: it is out of sight.
     private let onGone: @MainActor @Sendable () -> Void
     #if DEBUG
     let probe = NoticeStickerProbe()
@@ -333,8 +324,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     func press() { change { $0.mode = .pressing(nil) } }
     func lay() { change { $0.mode = .resting } }
 
-    /// Its last part: it dries, its glue fails, it falls. Only from where it lies flat. `onDry`: on
-    /// the render thread, once, as the glue fails.
+    /// Only from where it lies flat. `onDry`: on the render thread, once, as the glue fails.
     func leave(_ paper: NoticeStickerPaper, onDry: @escaping @Sendable () -> Void) -> Bool {
         var leaves = false
         change {
@@ -364,7 +354,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         }
     }
 
-    /// A finger is on it at `point` (from its middle), or none.
     func touch(_ point: SIMD2<Float>?) {
         let now = CACurrentMediaTime()
         change {
@@ -385,7 +374,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                 $0.catchesUp = CACurrentMediaTime()
             case .peeling: $0.mode = .peeling(direction)
             case let .pressing(start):
-                // It is down in a moment, and its edge goes to the finger.
                 let now = CACurrentMediaTime()
                 $0.caught = (direction, $0.caught?.at ?? now, $0.caught?.from ?? start.map { now - $0 } ?? 0)
             case let .laying(paper, at, since, _): $0.mode = .laying(paper, at: at, since: since, peel: direction)
@@ -471,8 +459,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     }
 
     /// The next frame, or none until something changes. `pixels`: what it is drawn on, which a change
-    /// of the layer reaches a frame or two late.
-    /// Tests read it by a clock of their own: no window of theirs is on a screen, so no frame is asked for.
+    /// of the layer reaches a frame or two late. Tests read it by a clock of their own.
     func frame(at time: Double, pixels: SIMD2<Float>) -> Frame? {
         state.withLock { s in
             var travel = s.travel, frame: Frame

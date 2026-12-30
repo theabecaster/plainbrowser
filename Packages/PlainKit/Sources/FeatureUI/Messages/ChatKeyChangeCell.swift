@@ -3,33 +3,27 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-// A friend's key change in the conversation (docs/research/messages-key-change.md): while it
-// waits, a quiet card in the middle of the column says what happened, why it usually happens,
-// and what Accept does, with Accept and Check Code; once accepted, on any of the account's
-// devices, it settles into one notice line. Calm on purpose: a new phone is the usual reason.
+// While a friend's key change waits, a quiet card says what happened, why, and what Accept does;
+// once accepted, on any of the account's devices, it settles into one notice line.
 
-/// A key change row measured off the main thread, in the row's coordinates.
+/// Measured off the main thread, in the row's coordinates.
 nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
-    /// The column's width it was measured for (`ChatRowLayout.width`).
     let width: CGFloat
     var height: CGFloat = 0
     var isPending: Bool
     var isDevicesOnly: Bool
     var name: String
-    /// The pending card and its parts, in the row's coordinates.
     var card: CGRect = .zero
     var symbol: CGRect = .zero
     var title: CGRect = .zero
     var reason: CGRect = .zero
     var accept: CGRect = .zero
-    /// Check Code; nil for a device change, which no code can settle.
+    /// Nil for a device change, which no code can settle.
     var check: CGRect?
-    /// The settled line, or the quiet notice's first line.
     var line: CGRect = .zero
-    /// Taken by itself (an unverified friend): the quiet notice, two lines and Check Code.
+    /// Taken by itself (an unverified friend): two lines and Check Code.
     var isQuiet: Bool
-    /// The quiet notice's second line and its Check Code (nil for a device change: no code
-    /// settles it). Check Code's frame is the 44 pt touch target; its words sit in the middle.
+    /// `quietCheck` is the 44 pt touch target; its words sit in the middle.
     var quietReason: CGRect = .zero
     var quietCheck: CGRect?
 
@@ -41,24 +35,22 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
     var settledText: String { MessagesWording.keyAccepted(name, devicesOnly: isDevicesOnly) }
     var quietText: String { MessagesWording.keyChangedQuiet(name, devicesOnly: isDevicesOnly) }
     var quietReasonText: String { quietReasonOverride ?? MessagesWording.keyChangeQuietReason(devicesOnly: isDevicesOnly) }
-    /// The quiet notice's own second line (`ChatKeyChange.reason`); no Check Code with it.
+    /// Replaces the usual reason; no Check Code with it.
     var quietReasonOverride: String?
-    /// What the row says, as one line anywhere it is read whole (VoiceOver, the settled state).
+    /// Anywhere the row is read whole (VoiceOver).
     var spokenText: String { isQuiet ? "\(quietText) \(quietReasonText)" : settledText }
 
     static let quietSymbol = "person.badge.key"
 
-    /// The symbol's side: the title's line, a step larger.
     static func symbolSide(_ fonts: ChatFonts) -> CGFloat { ceil(fonts.cardAuthor.lineHeight * 1.25) }
 
-    /// A button's size: its title, a capsule's insets, and never under the 44 pt touch target.
+    /// Never under the 44 pt touch target.
     static func buttonSize(_ title: String, fonts: ChatFonts, horizontalInset: CGFloat) -> CGSize {
         let text = (title as NSString).size(withAttributes: [.font: fonts.cardAuthor])
         return CGSize(width: ceil(text.width) + horizontalInset * 2, height: max(44, ceil(fonts.cardAuthor.lineHeight) + 18))
     }
 
-    /// The settled line as drawn: a check, then the sentence. The quiet notice's first line has
-    /// a key in place of the check: nothing was accepted, it only happened.
+    /// The quiet notice's first line has a key instead of the check: nothing was accepted.
     static func settledString(_ text: String, fonts: ChatFonts, color: UIColor, symbol: String = "checkmark.circle") -> NSAttributedString {
         let out = NSMutableAttributedString()
         let configuration = UIImage.SymbolConfiguration(font: fonts.footer, scale: .small)
@@ -85,8 +77,6 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
         name = message.sender.name
         let margin = ChatMetrics.margin
         if isQuiet {
-            // Centered as the other notices, a little narrower on a wide screen: what happened,
-            // the usual reason, and Check Code as a plain link under them.
             let textWidth = min(width - margin * 4, CGFloat(FixedChoices.messagesKeyChangeMaxWidth))
             let x = ((width - textWidth) / 2).rounded()
             let top: CGFloat = isFirst ? ChatMetrics.m : ChatMetrics.s
@@ -111,7 +101,6 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
             return
         }
         guard isPending else {
-            // One centered line, as the other notices.
             let textWidth = width - margin * 4
             let size = ChatMeasurer.size(of: Self.settledString(settledText, fonts: fonts, color: .gray), width: textWidth)
             let top: CGFloat = isFirst ? ChatMetrics.m : ChatMetrics.s
@@ -132,7 +121,7 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
         let reasonHeight = ChatMeasurer.height(of: reasonText, font: fonts.quote, width: inner)
         reason = CGRect(x: Self.padding, y: y, width: inner, height: reasonHeight)
         y += reasonHeight + ChatMetrics.m
-        // Accept and Check Code side by side when they fit, else one above the other.
+        // Side by side when they fit, else one above the other.
         var acceptSize = Self.buttonSize(MessagesWording.acceptKey, fonts: fonts, horizontalInset: 20)
         let checkSize = isDevicesOnly ? nil : Self.buttonSize(MessagesWording.checkCode, fonts: fonts, horizontalInset: 12)
         acceptSize.width = min(acceptSize.width, inner)
@@ -161,12 +150,9 @@ nonisolated struct ChatKeyChangeLayout: @unchecked Sendable {
     }
 }
 
-/// A key change row: the pending card (Accept, Check Code) or the settled line. Frames come
-/// measured; showing it assigns them.
 final class ChatKeyChangeCell: UICollectionViewCell {
     static let reuseID = "chat.keyChange"
 
-    /// Accept and Check Code, for the person this row is about.
     var onAccept: ((ChatPerson, ChatKeyChange) -> Void)?
     var onCheckCode: ((ChatPerson) -> Void)?
 
@@ -174,12 +160,10 @@ final class ChatKeyChangeCell: UICollectionViewCell {
     private let symbol = UIImageView()
     private let titleLabel = UILabel()
     private let reasonLabel = UILabel()
-    /// The card's words, read as one: what happened, why, and what Accept does.
     private let words = UIView()
     private let acceptButton = UIButton(type: .system)
     private let checkButton = UIButton(type: .system)
     private let lineLabel = UILabel()
-    /// The quiet notice's second line and its Check Code.
     private let quietReasonLabel = UILabel()
     private let quietCheckButton = UIButton(type: .system)
 
@@ -207,7 +191,6 @@ final class ChatKeyChangeCell: UICollectionViewCell {
         words.accessibilityTraits = .staticText
         words.accessibilityIdentifier = "chat.keyChange.text"
 
-        // The Passport's main button, a size down: the accent a step deeper, a white label.
         var accept = UIButton.Configuration.filled()
         accept.baseBackgroundColor = Palette.accentFill
         accept.baseForegroundColor = .white
@@ -259,7 +242,7 @@ final class ChatKeyChangeCell: UICollectionViewCell {
 
     func configure(_ row: ChatRowLayout, fonts: ChatFonts) {
         guard case .keyChange(_, let message) = row.row, let layout = row.keyChange else { return }
-        // Accepted while on screen (here or on another device): the card gives way to its line.
+        // Accepted while on screen, here or on another device.
         let settles = self.message?.id == message.id && self.layout?.isPending == true && !layout.isPending && window != nil
         self.layout = layout
         self.message = message
@@ -274,8 +257,7 @@ final class ChatKeyChangeCell: UICollectionViewCell {
             }
         }
         if settles {
-            // The line in place under the card, then the card fades and shrinks a little away.
-            // (A held change taken by itself after all, at a start, settles into the quiet notice.)
+            // A held change taken by itself after all, at a start, settles into the quiet notice.
             apply()
             card.isHidden = false
             let lines = [lineLabel, quietReasonLabel, quietCheckButton]
@@ -338,8 +320,6 @@ final class ChatKeyChangeCell: UICollectionViewCell {
         quietCheckButton.isHidden = true
     }
 
-    /// The quiet notice: nothing waits, so no card and no Accept; one centered line with a key,
-    /// the usual reason under it, and Check Code for whoever wants to be sure.
     private func showQuiet(_ layout: ChatKeyChangeLayout, fonts: ChatFonts) {
         card.isHidden = true
         let secondary = Palette.inkSecondary.resolvedColor(with: traitCollection)
@@ -361,7 +341,7 @@ final class ChatKeyChangeCell: UICollectionViewCell {
             quietCheckButton.configuration?.attributedTitle = AttributedString(MessagesWording.checkCode, attributes: .init([.font: fonts.footerStrong]))
             quietCheckButton.accessibilityLabel = MessagesWording.checkCode
         }
-        // Read as one: what happened and why; Check Code is its action, and its own element too.
+        // Read as one; Check Code is its action, and its own element too.
         lineLabel.isAccessibilityElement = true
         lineLabel.accessibilityLabel = layout.spokenText
         lineLabel.accessibilityTraits = .staticText
@@ -396,7 +376,6 @@ final class ChatKeyChangeCell: UICollectionViewCell {
         accessibilityIdentifier = "chat.keyChange"
     }
 
-    /// The same two choices, for VoiceOver's actions rotor on the words.
     private func actions(_ layout: ChatKeyChangeLayout) -> [UIAccessibilityCustomAction] {
         var out = [UIAccessibilityCustomAction(name: MessagesWording.acceptKey) { [weak self] _ in
             self?.accept()
@@ -413,8 +392,7 @@ final class ChatKeyChangeCell: UICollectionViewCell {
 
     private func accept() {
         guard let message, let change = message.keyChange, change.isPending else { return }
-        // No haptic here: Accept's `success` waits for the engine to settle the row
-        // (`KeyChangeAccepts`, docs/ui-motion.md §6.5).
+        // No haptic here: Accept's `success` waits for the engine to settle the row (`KeyChangeAccepts`).
         onAccept?(message.sender, change)
     }
 

@@ -1,10 +1,9 @@
 #if os(iOS)
 import UIKit
 
-/// A control that acts on an assistive activation of its own (`accessibilityActivate`, a VoiceOver
-/// double tap that is not delivered as a touch) says so first, with itself as the object: a shell
-/// that closes something over it at a touch (the search sheet over the side pane) does the same
-/// here, before the control acts.
+/// Posted by a control, with itself as the object, before it acts on an assistive activation that
+/// is not delivered as a touch (`accessibilityActivate`): a shell that closes something at a touch
+/// (the search sheet over the side pane) closes it then too.
 public extension Notification.Name {
     static let plainActivatesWithoutTouch = Notification.Name("plain.activatesWithoutTouch")
 }

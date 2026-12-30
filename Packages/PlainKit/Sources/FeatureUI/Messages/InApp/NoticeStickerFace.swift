@@ -4,16 +4,14 @@ import QuartzCore
 import UIKit
 import simd
 
-/// The sticker a notice's card draws itself as: the words drawn once on the main thread, their
-/// paper made on another, then every frame on the renderer's own. The card keeps its place, its
-/// gestures and its accessibility.
+/// The sticker a card draws itself as: the words are drawn once on the main thread, their paper
+/// made on another, every frame on the renderer's own.
 @MainActor
 final class NoticeStickerFace {
     private let kit: NoticeStickerKit
     private let seed = NoticeStickerFace.newSeed()
     /// Counts its starts to leave: a newer one, or a finger, ends the one being made ready.
     private var leavings = 0
-    /// It is drying, or about to.
     private(set) var isLeaving = false
     /// From its glue failing to its last corner letting go.
     private(set) var holdsFor: TimeInterval = 0
@@ -31,7 +29,7 @@ final class NoticeStickerFace {
         self.kit = kit
     }
 
-    /// Its window went away without a word: the render thread never outlives the card.
+    /// The render thread never outlives the card, even when its window goes away without a word.
     deinit { renderer?.stop() }
 
     private static func newSeed() -> UInt64 {
@@ -42,7 +40,6 @@ final class NoticeStickerFace {
         return UInt64.random(in: 1...(.max))
     }
 
-    /// The words made into a picture; `done` once it can show.
     func draw(_ views: [UIView], in card: UIView, scale: CGFloat, done: @escaping () -> Void) {
         let start = CACurrentMediaTime()
         let size = card.bounds.size, width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
@@ -71,7 +68,6 @@ final class NoticeStickerFace {
                 NoticeStickerPicture(ink: ink, width: width, height: height, bytesPerRow: width * 4, scale: scale,
                                      radius: InAppNoticeCard.radius, paper: paper, outlined: outlined, kit: kit)
             }.value
-            // Only the newest words show.
             guard let self, let picture, number == self.drawn else { return }
             if self.renderer == nil { self.first = picture } else { self.change(to: picture, in: card, scale: scale) }
             done()
@@ -80,9 +76,8 @@ final class NoticeStickerFace {
 
     var isReady: Bool { first != nil }
 
-    /// The drawn area in the card: from the window's top edge to well under the card, or to the
-    /// bottom for the fall, and as far aside as it may drift, so nothing it does is cut. Its top
-    /// left corner is the same for both.
+    /// From the window's top edge to well under the card, or to the bottom for the fall. Its top left
+    /// corner is the same for both.
     private func area(of card: UIView, toTheBottom: Bool = false) -> CGRect {
         guard let window = card.window else { return card.bounds }
         let frame = card.frame
@@ -146,7 +141,7 @@ final class NoticeStickerFace {
         return view.layer.contentsGravity
     }()
 
-    /// Newer words, or another size: the same sticker, never a new one.
+    /// The same sticker, never a new one.
     private func change(to picture: NoticeStickerPicture, in card: UIView, scale: CGFloat) {
         guard let renderer, let layer = renderer.layer else { return }
         let area = area(of: card, toTheBottom: isLeaving)
@@ -154,8 +149,7 @@ final class NoticeStickerFace {
         renderer.show(picture, motion: motion(in: card, area: area))
     }
 
-    /// Begins the last of its stay: it dries, its glue fails, it falls off the screen
-    /// (`NoticeStickerPaper`, solved here off the main thread while it still lies flat).
+    /// Dries, then falls (`NoticeStickerPaper`, solved off the main thread while it still lies flat).
     /// False: it cannot yet.
     func age(in card: UIView, scale: CGFloat) -> Bool {
         if isLeaving { return true }
@@ -190,9 +184,8 @@ final class NoticeStickerFace {
         return true
     }
 
-    /// Room to fall, just before its glue fails: in the middle of the fall the frames missed as the
-    /// area grows would show. Fewer pixels a point would be cheaper, but its words went soft in one
-    /// frame (docs/perf-log.md, 2026-12-23).
+    /// Just before the glue fails: the frames missed as the area grows would show in the middle of the
+    /// fall. Fewer pixels a point would be cheaper, but the words go soft in one frame.
     private func makeRoom(on card: UIView, scale: CGFloat, number: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + NoticeStickerPaper.dries - NoticeStickerPaper.roomAhead) { [weak self, weak card] in
             guard let self, let card, number == self.leavings, let layer = self.renderer?.layer else { return }
@@ -200,7 +193,6 @@ final class NoticeStickerFace {
         }
     }
 
-    /// Pressed flat and fresh again.
     func smooth() {
         guard isLeaving else { return }
         isLeaving = false
@@ -220,7 +212,6 @@ final class NoticeStickerFace {
         renderer?.throwAway(direction, speed: Float(speed))
     }
 
-    /// Its glue has failed: the rest of it is on its way.
     func fall(done: @escaping () -> Void) { onGone = done }
 
     private func gone() {

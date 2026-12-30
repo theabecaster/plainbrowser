@@ -5,18 +5,16 @@ import os
 import PerfSignposts
 import UIKit
 
-/// The paper frame round the page that opens as the page goes frameless, and closes on the way back
-/// (docs/decisions.md, "Frameless: the frame opens").
+/// The paper frame round the page that opens as the page goes frameless and closes on the way back
+/// (docs/decisions.md, "Frameless: the frame opens"). Add it once, over the page and under the bars,
+/// filling the window. At rest it is hidden, with no layer, thread or display link. It takes no
+/// touches.
 ///
-/// Add it once, over the page and under the bars, filling the window. At rest it is hidden and
-/// empty: no layer, no thread, no display link, only the paper kept for the next way. It takes no touches and never reads the page.
-///
-/// One number says where it is, `progress`: 0 the bars, 1 frameless. `move` springs it to an end from
-/// where it is drawn and hands every frame's value to the shell, for the bars; `hold` puts it under a
-/// finger. Where nothing folds (Reduce Motion, Low Power Mode, a hot phone) `move` is the app's 0.2 s
-/// crossfade; where another paper figure is on screen the bars move alone. Paper that is not ready for a
-/// way in joins it once it is made: it starts from past the window's edges, where nothing shows, and so
-/// ends a little after the bars.
+/// `progress` says where it is: 0 the bars, 1 frameless. `move` springs it to an end and hands every
+/// frame's value to the shell, for the bars; `hold` puts it under a finger. Where nothing folds
+/// (Reduce Motion, Low Power Mode, a hot phone) `move` is a crossfade; where another paper figure is
+/// on screen the bars move alone. Paper not ready for a way in joins it once made, from past the
+/// window's edges, and so ends a little after the bars.
 @available(iOSApplicationExtension, unavailable)
 public final class FrameFoldView: UIView, PaperFigure {
     /// Where the way is on screen.
@@ -33,7 +31,7 @@ public final class FrameFoldView: UIView, PaperFigure {
     private var look: FrameFoldLook?
     private var renderer: FrameFoldRenderer?
     private var warming: Task<Void, Never>?
-    /// Counts the looks asked for and what was given back, so nothing made for an earlier one is kept.
+    /// Counts the looks asked for and given back, so nothing made for an earlier one is kept.
     private var asked = 0
     private var interval: OSSignpostIntervalState?
     private var movedAt = 0.0
@@ -51,7 +49,7 @@ public final class FrameFoldView: UIView, PaperFigure {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Plain's start is a paper figure too: no frame opens for as long as `opening` lives (kept weakly).
+    /// Plain's start is a paper figure too: no frame opens while `opening` lives (kept weakly).
     public static func waits(for opening: AnyObject?) { PaperStage.opening = opening }
 
     // MARK: Ready
@@ -78,8 +76,8 @@ public final class FrameFoldView: UIView, PaperFigure {
     }
 
     #if DEBUG
-    /// Tests: the paper is left to the push, and only its pipelines are made at the quiet moment, so the push's
-    /// own making takes the time it was given and no more.
+    /// Tests: leaves the paper to the push and makes only its pipelines ahead, so the push's own
+    /// making takes just the time it was given.
     public func debugLeavesPaperToThePush() -> Bool {
         guard FrameFoldKit.debugMakesAtPush else { return false }
         let look = look(private: false)
@@ -96,7 +94,7 @@ public final class FrameFoldView: UIView, PaperFigure {
         paper == nil && warming == nil || look != look(private: isPrivate)
     }
 
-    /// The tab or the theme changed: paper of another look goes at once, whether or not a new one may be made now.
+    /// The tab or the theme changed: paper of another look goes at once.
     public func dropOtherLook(private isPrivate: Bool) {
         if let look, look != self.look(private: isPrivate) { discard() }
     }
@@ -108,9 +106,9 @@ public final class FrameFoldView: UIView, PaperFigure {
         )
     }
 
-    /// A finger is down on the way back: the renderer and the haptics' engine wake, and
-    /// the sides slide in from the window's edges, so the tap finds the frame there. Ends
-    /// with `move` or `hold`, or `pressCancelled` if it was no tap: the sides slide out again.
+    /// A finger is down on the way back: the renderer and the haptics' engine wake, and the sides
+    /// slide in from the window's edges, so the tap finds the frame there. End it with `move`, `hold`,
+    /// or `pressCancelled` if it was no tap.
     public func pressBegan() {
         guard Motion.playsPaper, window != nil, !isMoving else { return }
         haptics.prepare([.medium, .rigid], in: self)
@@ -141,7 +139,7 @@ public final class FrameFoldView: UIView, PaperFigure {
         _ = draw(.move(move))
     }
 
-    /// Where the paper is: ahead of the bars by what a press brought in, until both are at an end.
+    /// Where the paper is: ahead of the bars by what a press brought in, until both reach an end.
     private func paper(at time: Double) -> Double {
         currentMove?.value(at: time) ?? FrameFold.ahead(lead, of: Double(driver.value))
     }
@@ -157,8 +155,8 @@ public final class FrameFoldView: UIView, PaperFigure {
         return move
     }
 
-    /// Memory is short, or Plain is in the background: what `prepare` made goes (256 KB; the
-    /// pipelines stay, as the splash's and the Passport's do).
+    /// Memory is short, or Plain is in the background: drops what `prepare` made (256 KB; the
+    /// pipelines stay).
     public func discard() {
         asked += 1
         warming = nil
@@ -168,14 +166,14 @@ public final class FrameFoldView: UIView, PaperFigure {
 
     // MARK: Moving
 
-    /// The paper `prepare` asked for is there.
+    /// Returns when the paper `prepare` asked for is there.
     public func isReady() async { await warming?.value }
 
     /// Springs to frameless (`true`) or back, from where it is drawn and at its speed.
     ///
     /// - Parameters:
     ///   - velocity: a finger's, at its release, in ways per second.
-    ///   - withPaper: false where the bars go and come alone, unless its paper is on screen already.
+    ///   - withPaper: false where the bars move alone, unless its paper is already on screen.
     ///   - felt: false for an end nobody asked for by hand, and a release already announced.
     ///   - host: the view whose contents crossfade where nothing folds.
     ///   - alongside: the bars at a progress, 0 to 1; every frame, and once with the end.
@@ -197,7 +195,7 @@ public final class FrameFoldView: UIView, PaperFigure {
             driver.jump(to: end)
             rest()
             if felt { haptics.play(FrameFold.crossfadeFigure(in: entering), in: self, from: begun) }
-            // At once: what a transition's changes move would slide under the fade.
+            // Without animation: what a transition's changes move would slide under the fade.
             Motion.crossfade(host, changes: { UIView.performWithoutAnimation { alongside(end) } }, completion: { [weak self] in
                 if self?.generation == own { completion() }
             })
@@ -245,7 +243,7 @@ public final class FrameFoldView: UIView, PaperFigure {
     /// The paper came after the bars had left, and is on a way of its own.
     private(set) var hasJoined = false
 
-    /// The paper is made with the way in under way: it goes its whole way, from past the window's edges.
+    /// The paper is made with the way in under way: it goes its whole way, from past the edges.
     private func joinWay() {
         guard awaitsPaper, isMoving, renderer == nil, Motion.playsPaper else { return }
         awaitsPaper = false
@@ -315,7 +313,7 @@ public final class FrameFoldView: UIView, PaperFigure {
         let renderer = FrameFoldRenderer(paper: paper, scale: traitCollection.displayScale, drive: drive)
         self.renderer = renderer
         isHidden = false
-        // In a transaction of its own, so nobody else's completion is replaced: the renderer starts
+        // In a transaction of its own, so nobody else's completion is replaced; the renderer starts
         // once the layer is on its way to the screen.
         CATransaction.begin()
         CATransaction.setCompletionBlock { renderer.start() }
@@ -325,8 +323,8 @@ public final class FrameFoldView: UIView, PaperFigure {
         return true
     }
 
-    /// The paper's link falls silent where nothing else on screen changes (seen in the simulator, with
-    /// the bars already away): a change nobody can see, once a frame, keeps it coming.
+    /// The paper's link can fall silent where nothing else on screen changes: an invisible change,
+    /// once a frame, keeps it coming.
     private func nudge() {
         guard let layer = renderer?.layer else { return }
         CATransaction.begin()
@@ -384,7 +382,7 @@ public final class FrameFoldView: UIView, PaperFigure {
         FrameFoldKit.logger.debug("fold drawn: \(self.drawn, privacy: .public)")
     }
 
-    /// The GPU is not ours in the background: the motion ends where it was going.
+    /// The GPU may not be used in the background: the motion ends where it was going.
     @objc private func leavesForeground() {
         haptics.cancel()
         driver.complete()

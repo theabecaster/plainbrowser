@@ -1166,11 +1166,6 @@ extension MessagesEngine {
         _ = await pin(of: actor)
         var actorKey = trust[actor]?.commitActorKey(device, queue: q, nowMs: now)
         var outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
-        if case .needActorList(let account) = outcome {
-            do { try await refreshDevices(account) } catch { if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error } }
-            actorKey = trust[account]?.commitActorKey(device, queue: q, nowMs: now)
-            outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
-        }
         if case .gap(let after, let through) = outcome {
             let missing = try await fetchCommits(chain.conversationID, after: after, through: through)
             // Commits fetched outside the queue: their actors by the current lists only. One whose
@@ -1182,6 +1177,12 @@ extension MessagesEngine {
             } else {
                 outcome = .invalid
             }
+        }
+        // After the gap: only a row that follows the chain says that its actor's key is missing.
+        if case .needActorList(let account) = outcome {
+            do { try await refreshDevices(account) } catch { guard error.isFinalRefusal else { throw error } }
+            actorKey = trust[account]?.commitActorKey(device, queue: q, nowMs: now)
+            outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
         }
         if case .needActorList = outcome {
             let t = trust[actor]

@@ -1,0 +1,123 @@
+import Foundation
+@testable import Messages
+import MessagesCore
+import PlainSQLite
+import Testing
+
+/// Whose key signs a commit row (messages-protocol.md §10 rules 1, 2 and 4): the actor's list is
+/// asked for when it is missing.
+@Suite(.serialized, .timeLimit(.minutes(3))) struct CommitRowTrustTests {
+    /// A group Ben made with Ana. Ben is closed, his queue empty.
+    private struct Group {
+        let pair: Pair
+        let id: ID16
+        let ana: Own
+        let ben: Own
+        var engine: MessagesEngine { pair.ben.engine }
+        var commits: String { "GET /v1/conversations/\(id.uuidString)/commits" }
+        var lists: String { "GET /v1/accounts/\(ana.account.uuidString)/devices" }
+
+        func version() async -> UInt64? { await engine.chain(of: id)?.receiveState.version }
+        func held() async -> Int64 {
+            (try? await engine.store?.read { db in try db.int("SELECT count(*) FROM held_commit") ?? 0 }) ?? -1
+        }
+    }
+
+    private struct Own {
+        let account: ID16
+        let device: ID16
+        let key: DeviceKey
+    }
+
+    private func own(_ d: TestDevice) async throws -> Own {
+        let own = try #require(await d.engine.own)
+        return Own(account: own.account, device: own.device, key: try #require(try d.secrets.deviceKey()))
+    }
+
+    private func group() async throws -> Group {
+        let pair = try await Pair.make()
+        let id = try await pair.ben.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ana.accountID])
+        let group = try #require(ID16(uuidString: id))
+        try await eventually("the group") { await pair.ben.engine.chain(of: group)?.receiveState.version == 1 }
+        try await pair.ben.engine.closeForTest()
+        #expect(await pair.ben.engine.drainQueue())
+        return Group(pair: pair, id: group, ana: try await own(pair.ana), ben: try await own(pair.ben))
+    }
+
+    /// Ben's commit that makes Ana an admin comes only by `GET .../commits`; her next one, signed by
+    /// `signer`, is a row of his queue.
+    private func addGap(_ g: Group, signer: Own) async throws {
+        let state = try #require(await g.engine.chain(of: g.id)).receiveState
+        func commit(_ op: CommitOp, by actor: Own, on target: Own, after version: UInt64, _ hash: Bytes32, ben: MemberRole) throws -> SignedCommit {
+            try SignedCommit(
+                signing: Commit(
+                    conversationID: g.id, kind: .group, predVersion: version, predHash: hash, op: op, actorAccount: actor.account,
+                    actorDevice: actor.device, issuedAt: g.pair.clock.now, targets: [target.account],
+                    members: state.members.map { Member(account: $0.account, role: $0.account == g.ben.account ? ben : .admin) }
+                ), with: actor.key
+            )
+        }
+        let missing = try commit(.promote, by: g.ben, on: g.ana, after: state.version, state.hash, ben: .admin)
+        let row = try commit(.demote, by: signer, on: g.ben, after: missing.commit.newVersion, missing.commitHash, ben: .member)
+        await g.pair.server.injectGap(g.id, missing: [missing], row: row, to: "ben")
+    }
+
+    /// A phone Ana added, in a list no row told Ben of.
+    private func newPhone(_ g: Group) async throws -> (phone: Own, list: SignedDeviceList) {
+        let phone = Own(account: g.ana.account, device: ID16.random(), key: DeviceKey())
+        let head = try #require(await g.engine.pin(of: g.ana.account)).head
+        let next = try DeviceListBuilder.next(after: head, adding: [(phone.device, phone.key.publicKey)], nowMs: g.pair.clock.now)
+        return (phone, try SignedDeviceList(signing: next, with: try #require(try g.pair.ana.secrets.accountKey(g.ana.account))))
+    }
+
+    // MARK: A gap before the row
+
+    @Test func aRowAfterAGapAsksForItsActorsList() async throws {
+        let g = try await group()
+        let (phone, list) = try await newPhone(g)
+        await g.pair.server.publishLists("ana", [list])
+        try await addGap(g, signer: phone)
+        let asked = await g.pair.server.count(g.lists)
+        #expect(await g.engine.drainQueue())
+        #expect(await g.version() == 3)
+        #expect(await g.held() == 0)
+        #expect(await g.pair.server.count(g.lists) == asked + 1)
+        await g.pair.stop()
+    }
+
+    /// The server's list does not show the device yet: each try asks once, and the row goes on with
+    /// the first list that does.
+    @Test func aHeldRowAfterAGapAsksOnceATry() async throws {
+        let g = try await group()
+        let (phone, list) = try await newPhone(g)
+        try await addGap(g, signer: phone)
+        let asked = await g.pair.server.count(g.lists)
+        #expect(await g.engine.drainQueue())
+        #expect(await g.held() == 1)
+        #expect(await g.pair.server.count(g.lists) == asked + 1)
+        await g.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 1)
+        #expect(await g.pair.server.count(g.lists) == asked + 2)
+        await g.pair.server.publishLists("ana", [list])
+        await g.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 0)
+        #expect(await g.version() == 3)
+        await g.pair.stop()
+    }
+
+    @Test(arguments: [(503, "unavailable"), (403, "http_403"), (426, "upgrade"), (429, "rate_limited")])
+    func aRowAfterAGapWaitsWhileItsActorsListCannotBeRead(_ status: Int, _ code: String) async throws {
+        let g = try await group()
+        let (phone, list) = try await newPhone(g)
+        await g.pair.server.publishLists("ana", [list])
+        try await addGap(g, signer: phone)
+        await g.pair.server.refuse(g.lists, times: 1000, status: status, code: code)
+        #expect(await g.engine.drainQueue() == false)
+        #expect(await g.version() == 1)
+        #expect(await g.held() == 0)
+        await g.pair.server.refuse(g.lists, times: 0, status: status, code: code)
+        #expect(await g.engine.drainQueue())
+        #expect(await g.version() == 3)
+        await g.pair.stop()
+    }
+}

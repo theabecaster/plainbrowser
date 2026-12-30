@@ -1,18 +1,15 @@
 import Foundation
 import Testing
 
-/// Every executable Plain ships has a privacy manifest that gives a reason for each
-/// required-reason API its code uses (docs/app-store-readiness.md, "Privacy manifests"). App Store
-/// Connect refuses an upload without them. The test reads the sources each target links and its
-/// `PrivacyInfo.xcprivacy`, so a new use of, say, `systemUptime` fails here, not at upload.
+/// App Store Connect refuses an upload without them (docs/app-store-readiness.md, "Privacy
+/// manifests"). The test reads the sources each target links and its `PrivacyInfo.xcprivacy`, so a
+/// new use of, say, `systemUptime` fails here, not at upload.
 @Suite struct PrivacyManifestTests {
-    /// The repository's root, from this file's place in it.
     private static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
 
-    /// Each shipped target: its own folder and the PlainKit modules it links (project.yml and
-    /// Package.swift). The app links every module.
+    /// project.yml and Package.swift. The app links every module.
     private static let targets: [(folder: String, modules: [String])] = [
         ("Plain", allModules),
         ("PlainWidgets", ["WidgetUI", "PlainShared", "DesignSystem", "BrowserCore", "PerfSignposts"]),
@@ -25,8 +22,7 @@ import Testing
         return ((try? FileManager.default.contentsOfDirectory(atPath: sources.path)) ?? []).filter { !$0.hasPrefix(".") }
     }
 
-    /// Apple's required-reason categories and the calls that put a target in each
-    /// (developer.apple.com, "Describing use of required reason API").
+    /// developer.apple.com, "Describing use of required reason API".
     private static let categories: [(category: String, calls: [String])] = [
         ("NSPrivacyAccessedAPICategoryUserDefaults", ["UserDefaults"]),
         ("NSPrivacyAccessedAPICategoryFileTimestamp", [
@@ -40,8 +36,7 @@ import Testing
         ("NSPrivacyAccessedAPICategoryActiveKeyboards", ["activeInputModes"]),
     ]
 
-    /// The text of every Swift, C and Objective-C source under the folders, comments included
-    /// (a mention in a comment only over-declares, which is allowed).
+    /// Comments included: a mention in one only over-declares, which is allowed.
     private static func sources(in folders: [URL]) -> String {
         var text = ""
         for folder in folders {
@@ -79,8 +74,7 @@ import Testing
         }
     }
 
-    /// The app declares what its server collects, never for tracking (the App Store privacy
-    /// answers in docs/app-store-readiness.md repeat it).
+    /// The App Store privacy answers in docs/app-store-readiness.md repeat it.
     @Test func theAppDeclaresWhatItCollectsAndNeverTracks() throws {
         let manifest = try Self.manifest(of: "Plain")
         let collected = try #require(manifest["NSPrivacyCollectedDataTypes"] as? [[String: Any]])

@@ -16,8 +16,7 @@ import WidgetKit
         #expect(timeline.policy == .never)
     }
 
-    /// Bug audit W13: after a failed read the widget reads again in a quarter hour, instead of
-    /// staying empty until the app next changes the favorites.
+    /// Instead of staying empty until the app next changes the favorites.
     @Test func aFailedReadIsRetried() {
         let now = Date(timeIntervalSince1970: 1_000)
         let failed = SearchProvider { SearchWidgetContent(favorites: [], readFailed: true) }
@@ -33,9 +32,9 @@ import WidgetKit
     }
 }
 
-/// Renders the widget faces to PNGs for review (docs/workflow.md, design review) into the folder
-/// `PLAIN_WIDGET_SHOTS` (pass `TEST_RUNNER_PLAIN_WIDGET_SHOTS` to xcodebuild); the path is printed.
-/// A tool, not a test: without the folder it doesn't run (and writes nothing).
+/// A tool, not a test: renders the widget faces to PNGs into the folder `PLAIN_WIDGET_SHOTS` (pass
+/// `TEST_RUNNER_PLAIN_WIDGET_SHOTS` to xcodebuild) and prints the path. Without the folder it
+/// doesn't run.
 @MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["PLAIN_WIDGET_SHOTS"] != nil, "writes screenshots; set PLAIN_WIDGET_SHOTS to a folder"))
 struct WidgetFaceRenders {
     private static let folder: URL = {
@@ -44,7 +43,7 @@ struct WidgetFaceRenders {
         return url
     }()
 
-    /// A Home Screen widget's frame: paper behind, 16 pt margins, the system's corner radius.
+    /// Paper behind, 16 pt margins, the system's corner radius.
     private func homeScreen(_ content: some View, size: CGSize) -> some View {
         ZStack {
             WidgetPaper()
@@ -56,7 +55,7 @@ struct WidgetFaceRenders {
         .background(Color(white: 0.55))
     }
 
-    /// A stand-in site icon: a rounded square with a white mark, 96 px as icons are stored.
+    /// 96 px, as icons are stored.
     private static func icon(_ color: UIColor) -> Data {
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 96), format: {
             let format = UIGraphicsImageRendererFormat()
@@ -89,7 +88,7 @@ struct WidgetFaceRenders {
         try render(homeScreen(MediumSearch(favorites: Array(SearchWidgetContent.sample.favorites.prefix(2))), size: medium),
                    name: "medium-two", dark: dark)
         try render(homeScreen(MediumSearch(favorites: []), size: medium), name: "medium-empty", dark: dark)
-        // Site icons for three of the four (the fourth never had one: its monogram).
+        // The fourth never had one: its monogram.
         let favorites = SearchWidgetContent.sample.favorites
         let colors: [UIColor] = [.systemOrange, .black, .systemPurple]
         var icons: [String: Data] = [:]

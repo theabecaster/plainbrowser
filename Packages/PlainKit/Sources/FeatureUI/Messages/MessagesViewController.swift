@@ -14,8 +14,8 @@ nonisolated public struct MessagesPost: Hashable, Sendable {
 }
 
 /// Opening a link or post card after a wait (Info closing, a gallery gate read, paging earlier
-/// messages): the shell captures the window's side-pane intent ticket synchronously at the tap
-/// and returns this opener, so a newer pane choice wins (`BrowserCore.IntentGate`).
+/// messages): the shell captures the window's side-pane intent ticket at the tap and returns this
+/// opener, so a newer pane choice wins (`BrowserCore.IntentGate`).
 @MainActor
 public struct MessagesLateOpener: Sendable {
     public var openLink: @MainActor (URL) -> Void
@@ -30,9 +30,9 @@ public struct MessagesLateOpener: Sendable {
     }
 }
 
-/// Messages: the conversation list, with conversations pushed from it (edge-swipe back). The
-/// shell shows it as a full-screen paper surface on phones and as the side pane's section on
-/// wide screens (`messages-placement.md`), and runs the post zoom through the `post…` methods.
+/// Messages: the conversation list, with conversations pushed from it. The shell shows it as a
+/// full-screen paper surface on phones and as the side pane's section on wide screens, and runs the
+/// post zoom through the `post…` methods.
 public final class MessagesViewController: UIViewController, ConversationHost, ConversationListHost,
     UINavigationControllerDelegate {
     public enum Style: Sendable {
@@ -46,14 +46,14 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// Done on the list.
     public var onDone: (() -> Void)?
-    /// The window's places, for Plain Team's cards (docs/research/team-friend-design.md §6): what
-    /// a card shows and where its Open goes. Set by the shell; each conversation reads it here.
+    /// The window's places, for Plain Team's cards: what a card shows and where its Open goes. Set by the
+    /// shell; each conversation reads it here.
     public weak var helpPlaces: (any HelpPlaceOpening)? {
         // A conversation already open reads the new one too.
         didSet { conversation?.helpPlaces = helpPlaces }
     }
-    /// The profile's saved packages (tracking-codes): what a conversation's package strips show
-    /// and save to. Set by the shell.
+    /// The profile's saved packages: what a conversation's package strips show and save to. Set by the
+    /// shell.
     public weak var packages: PackagesModel? {
         didSet { conversation?.packages = packages }
     }
@@ -61,13 +61,13 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onShowPackage: ((String) -> Void)?
     /// A card was tapped.
     public var onOpenPost: ((MessagesPost) -> Void)?
-    /// A conversation's hidden messages covered again (`ConversationHost`): a post opened from
-    /// one of them (by conversation, then message) closes.
+    /// A conversation's hidden messages covered again: a post opened from one of them (by conversation,
+    /// then message) closes.
     public var onCoveredAgain: ((UUID, Set<UUID>) -> Void)?
     /// A link in a message, or "Open on <platform>".
     public var onOpenLink: ((URL) -> Void)?
-    /// Called synchronously at a deferred open's tap (a link or card in Info's gallery) to
-    /// capture the window's side-pane intent ticket before any wait or sheet dismissal.
+    /// Called synchronously at a deferred open's tap (a link or card in Info's gallery), before any wait
+    /// or sheet dismissal.
     public var takeLateOpener: (@MainActor () -> MessagesLateOpener)?
     /// Add Friends (the Passport's flow), from the header, the empty list, New Message and Add
     /// People. Nil: the empty list has no button.
@@ -78,29 +78,25 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var onShowPassport: (() -> Void)?
     /// Start Fresh on the list of a phone without the account key; without it, the Passport.
     public var onStartFresh: (() -> Void)?
-    /// Use Another Device and the Scan Code row (key-recovery-design §4): the Passport's code and
-    /// its scanner.
+    /// Use Another Device and the Scan Code row: the Passport's code and its scanner.
     public var onUseAnotherDevice: (() -> Void)?
     public var onScanJoinCode: (() -> Void)?
-    /// A message sent from the conversation on screen has left (the moment for the one
-    /// notification ask, `messages-placement.md` §8).
+    /// A message sent from the conversation on screen has left: the moment for the one notification ask.
     public var onSendDelivered: (() -> Void)?
-    /// More items for a message's menu and a conversation's (Report, Block): safety's, added by
-    /// the shell. The presenter for their sheets is this controller.
+    /// More items for a message's menu and a conversation's (Report, Block), added by the shell. The
+    /// presenter for their sheets is this controller.
     public var messageMenuItems: ((_ conversation: UUID, _ message: UUID) -> [UIMenuElement])?
     public var conversationMenuItems: ((_ conversation: UUID) -> [UIMenuElement])?
-    /// Report… and Block for a group member who is not the user (Info's member list), and for
-    /// someone else's reaction (the who-reacted card): safety's, added by the shell (App Review
-    /// 1.2). Nil: the rows offer none.
+    /// Report… and Block (App Review 1.2) for a group member who is not the user, and for someone else's
+    /// reaction, added by the shell. Nil: the rows offer none.
     public var memberMenuItems: ((_ conversation: UUID, _ member: ChatMember) -> [UIMenuElement])?
     public var reactionMenuItems: ((_ conversation: UUID, _ message: UUID, _ author: UUID, _ person: ChatPerson, _ emoji: String) -> [UIMenuElement])?
     /// The requests row (the Passport's requests screen).
     public var onShowRequests: (() -> Void)?
-    /// Check Code on a key change row: the Passport's scanner, whose match accepts the new key
-    /// as verified. Nil: the row offers Accept only.
+    /// Check Code on a key change row: the Passport's scanner, whose match accepts the new key as
+    /// verified. Nil: the row offers Accept only.
     public var onCheckCode: ((ChatPerson) -> Void)?
-    /// A mention of someone else tapped in a group (group mentions): their person card, made from
-    /// what this phone knows (`PassportHost.commenterCard`, as a commenter's name opens it).
+    /// A mention of someone else tapped in a group: their person card, made from what this phone knows.
     /// Account id and username. Nil, or no card: the group's Info, where they are listed.
     public var makePersonCard: ((_ accountID: String, _ handle: String) -> PassportFoundModel?)?
 
@@ -131,10 +127,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         navigation.view.backgroundColor = .clear
         view.addSubview(navigation.view)
         navigation.didMove(toParent: self)
-        // The bar is hidden (the screens pin their own headers); the edge swipe back and the
-        // full-width one (iOS 26) stay, as in Messages (`SwipeBack`). The navigation makes its
-        // pop gestures with its view: before that there were none to keep (the edge swipe was
-        // the hidden bar's, off).
+        // The bar is hidden (the screens pin their own headers); the edge swipe back and the full-width one
+        // stay (`SwipeBack`). The navigation makes its pop gestures with its view: before that there are
+        // none to keep.
         SwipeBack.keep(navigation)
 
         // An action that did not happen is said once, on whichever screen shows.
@@ -148,8 +143,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     private lazy var toast = ToastView()
 
-    /// One quiet line for a moment, on whatever is on top: over the composer in a chat; a failure
-    /// in a sheet (a rename in Info, a group being made) shows on that sheet, not behind it.
+    /// One quiet line for a moment, on whatever is on top: a failure in a sheet shows on that sheet, not
+    /// behind it.
     public func say(_ text: String) { show(Toast(Toast.line(text))) }
 
     func show(_ toast: Toast) {
@@ -173,8 +168,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         }
     }
 
-    /// Whether a post fills the window over Messages: its chat is still the one open, and reads
-    /// nothing meanwhile.
+    /// Whether a post fills the window over Messages: its chat is still the one open, and reads nothing
+    /// meanwhile.
     public var isCovered = false {
         didSet {
             for case let controller as ConversationViewController in navigation.viewControllers {
@@ -192,8 +187,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// The conversation on screen, if one is.
     public var openConversation: UUID? { conversation?.conversationID }
 
-    /// The window's page or state changed: Plain Team's cards on screen say again whether each
-    /// place opens now (§2.4), instead of keeping what they said when they were drawn.
+    /// The window's page or state changed: Plain Team's cards on screen say again whether each place
+    /// opens now.
     /// - Parameter force: redraw them even when nothing they read looks changed (a sheet closed).
     public func helpPlacesMayHaveChanged(force: Bool = false) {
         conversation?.helpPlacesMayHaveChanged(force: force)
@@ -212,9 +207,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     var lastNoticeTextForTests: String? { toast.message }
     #endif
 
-    /// Shows a conversation: the one on screen stays, another replaces it. When `message` is given,
-    /// the conversation scrolls to it and flashes it (silently staying in place when the message is
-    /// gone).
+    /// Shows a conversation: the one on screen stays, another replaces it. With `message`, it scrolls to
+    /// it and flashes it, or silently stays in place when the message is gone.
     public func open(_ id: UUID, revealing message: UUID? = nil, animated: Bool) {
         loadViewIfNeeded()
         guard model.summary(id) != nil else { return }
@@ -275,9 +269,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// The info sheet of the conversation on screen.
     public func showInfo() {
         guard let id = openConversation else { return }
-        // Info covers the window's field (the composer, or the address field beside the pane on
-        // the Duo's inner screen): its keyboard goes, and does not come back over a tile's hold
-        // menu (captures-6, Duo inner).
+        // Info covers the window's field (the composer, or the address field beside the pane): its keyboard
+        // goes, and does not come back over a tile's hold menu.
         view.window?.endEditing(true)
         let bridge = ChatGalleryBridge(messages: self, conversation: conversation)
         var info = ChatInfoView(
@@ -291,9 +284,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
             onAddFriend: onAddFriend == nil ? nil : { [weak self] in self?.onAddFriend?() },
             host: bridge
         )
-        // A short window opens it tall: its half held only the avatar (the Duo's inner screen).
-        // A tall one opens it to the end of the gallery's first row of tiles, never through a
-        // row (lead's review, 2026-12-10: the gallery above the fold).
+        // A short window opens it tall, as its half holds only the avatar. A tall one opens it to the end of
+        // the gallery's first row of tiles, never through a row.
         let height = view.window?.bounds.height ?? view.bounds.height
         let largeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let fold = InfoFold()
@@ -390,11 +382,10 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson) { onCheckCode?(person) }
 
-    /// A mention tapped. Nothing reaches the server for it (a tap must not say whom the user
-    /// looked at; opening a chat with them would, by its read position and its visible signal):
-    /// one's own name opens the Passport, anyone else's their person card, shown from this
-    /// phone's own lists (friends, requests, blocks) as a commenter's is. Without a card (no
-    /// Passport, no username) the group's Info, where they are listed.
+    /// A mention tapped. Nothing reaches the server for it: a tap must not say whom the user looked at,
+    /// as opening a chat with them would. One's own name opens the Passport, anyone else's their person
+    /// card, shown from this phone's own lists. Without a card (no Passport, no username) the group's
+    /// Info, where they are listed.
     func conversation(_ conversation: ConversationViewController, openPerson mention: ChatMention) {
         if mention.isMe {
             onShowPassport?()
@@ -406,9 +397,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         showInfo()
     }
 
-    /// The person card as a sheet over the conversation: Message opens their chat with the user
-    /// (a friend's), Add sends a request from the card. Report and Block stay in the person's
-    /// chat and the group's Info: a mention is no content of theirs to report.
+    /// The person card as a sheet over the conversation. Report and Block stay in the person's chat and
+    /// the group's Info: a mention is no content of theirs to report.
     private func showPersonCard(_ card: PassportFoundModel) {
         guard presentedViewController == nil else { return }
         let outside = FoundCardOutside(
@@ -446,8 +436,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         }
     }
 
-    /// iOS answered elsewhere (the Passport's row, the Settings app): the line has nothing left
-    /// to offer and goes.
+    /// iOS answered elsewhere (the Passport's row, the Settings app): the line has nothing left to offer
+    /// and goes.
     private static func hideLineOnAnswer(in conversation: ConversationViewController, ask: PassportNotificationsAsk) {
         let answered = withObservationTracking {
             ask.status != .notAsked
@@ -466,9 +456,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     // MARK: The post zoom
 
-    /// Whether `post` may still open now (after an app-link check): its chat still has the
-    /// message, not unsent or deleted, still carrying a card, and not covered by the chat's
-    /// hidden visit now.
+    /// Whether `post` may still open now (after an app-link check): its chat still has the message, with a
+    /// card, not covered by the chat's hidden visit.
     public func postStillOpenable(_ post: MessagesPost) -> Bool {
         guard let summary = model.summary(post.conversation),
               let message = model.messages(in: post.conversation).first(where: { $0.id == post.message }),
@@ -484,8 +473,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         return !(marked || (summary.hidesMedia && carriesMedia))
     }
 
-    /// Gets `message`'s card on screen, opening its conversation at it when another screen
-    /// shows. False when the conversation or the message is gone: the page then fades.
+    /// Gets `message`'s card on screen, opening its conversation at it when another screen shows. False
+    /// when the conversation or the message is gone: the page then fades.
     public func preparePost(conversation id: UUID, message: UUID, reveal: Bool) -> Bool {
         loadViewIfNeeded()
         guard model.summary(id) != nil else {
@@ -537,9 +526,9 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     public var postHost: UIView { conversation?.collectionView ?? view }
     public var postCardWidth: CGFloat { conversation?.postCardWidth ?? view.bounds.width }
 }
-/// Info's gallery's way back into the chat under the sheet (`ChatGalleryHost`): the chat's visit
-/// to hidden messages, read from `ConversationViewController.hiddenState` (docs/state-rules.md,
-/// "Who else reads the visit"), and Show in Chat and a link's tap, which close Info first.
+/// Info's gallery's way back into the chat under the sheet: the chat's visit to hidden messages
+/// (docs/state-rules.md, "Who else reads the visit"), and Show in Chat and a link's tap, which close
+/// Info first.
 @MainActor
 final class ChatGalleryBridge: ChatGalleryHost {
     private weak var messages: MessagesViewController?
@@ -615,12 +604,10 @@ final class ChatGalleryBridge: ChatGalleryHost {
         messages?.dismiss(animated: true) {
             guard let conversation else { return }
             Task { @MainActor in
-                // Gone while Info closed (unsent, deleted, an edit that took the address out):
-                // nothing opens (independent review 9).
+                // Gone while Info closed (unsent, deleted, an edit that took the address out): nothing opens.
                 let there = await stillThere()
-                // Covered while Info closed (a Hide, here or from another phone, or the visit's
-                // end): nothing opens. The chat's marks as they are now decide, not the ones read
-                // when the row was tapped (independent review 6).
+                // Covered while Info closed (a Hide, here or from another phone, or the visit's end): nothing opens.
+                // The chat's marks as they are now decide, not the ones read when the row was tapped.
                 let marked = conversation.summary.map { $0.hiddenMessageIDs.contains(item.message) } ?? item.isMarked
                 guard there, !conversation.hiddenState.isCovered(id: item.message, isHidden: marked, carriesMedia: item.carriesMedia) else {
                     conversation.noteGalleryItems([])
@@ -632,9 +619,9 @@ final class ChatGalleryBridge: ChatGalleryHost {
     }
 }
 
-/// Info's first height: the end of the gallery's first row of tiles (it was Mute's section until
-/// the gallery came, 2026-12-10), measured as the sheet first lays out, plus a margin, never more
-/// than the screen allows; `InfoSheetHeight.foldBefore` until it is known.
+/// Info's first height: the end of the gallery's first row of tiles, measured as the sheet first lays
+/// out, plus a margin, never more than the screen allows; `InfoSheetHeight.foldBefore` until it is
+/// known.
 @MainActor
 final class InfoFold {
     static let identifier = UISheetPresentationController.Detent.Identifier("chat.info.fold")
@@ -649,8 +636,8 @@ final class InfoFold {
 
     private var firstMeasured: CFTimeInterval?
 
-    /// Follows the list's first layouts (rows settle from estimates to their heights over a few
-    /// passes), then holds: once settled, a change is the list scrolling, not the content.
+    /// Follows the list's first layouts (rows settle from estimates over a few passes), then holds: once
+    /// settled, a change is the list scrolling, not the content.
     func measured(_ windowY: CGFloat) {
         // From the window to the sheet's own top, both read now, so the sheet's rise cancels out.
         guard let view = sheet?.presentedViewController.view, let window = view.window else { return }
@@ -668,26 +655,23 @@ final class InfoFold {
     static let settle: CFTimeInterval = 0.6
 }
 
-/// How tall Info opens: at full height in a short window, where its half held only the avatar,
-/// and at the accessibility text sizes, where half held the avatar and the name's label (as Send
-/// in Plain does).
+/// How tall Info opens: at full height in a short window and at the accessibility text sizes, where
+/// its half holds little more than the avatar.
 nonisolated enum InfoSheetHeight {
     static func opensTall(inWindowOfHeight height: CGFloat, accessibilityText: Bool = false) -> Bool {
         accessibilityText || height < FixedChoices.messagesInfoTallBelowHeight
     }
 
-    /// Room under Mute's section at the first height: inside the gap before the next section, so
-    /// the edge never cuts the Members heading either (16 pt showed its top half: captures,
-    /// 2026-12-07).
+    /// Room under the measured content at the first height: small enough that the edge never cuts into
+    /// what comes next.
     static let foldMargin: CGFloat = 6
 
-    /// The share of the largest height Info first opens to, before Mute's section is measured:
-    /// enough that the list lays Mute out (a list makes only the rows it shows, and at half
-    /// height Mute sat just under the edge on an iPhone 17), then it settles to the measure.
+    /// The share of the largest height Info first opens to, before anything is measured: enough that the
+    /// list lays out the rows it is measured by (a list makes only the rows it shows).
     static let foldBefore: CGFloat = 0.62
 
-    /// The fitted height: `measured` (where Mute's section ends) and a margin, at most the
-    /// largest the sheet can be; `foldBefore` of that while nothing is measured.
+    /// The fitted height: `measured` and a margin, at most the largest the sheet can be; `foldBefore` of
+    /// that while nothing is measured.
     static func fold(measured: CGFloat?, maximum: CGFloat) -> CGFloat {
         guard let measured else { return (maximum * foldBefore).rounded() }
         return min(maximum, (measured + foldMargin).rounded(.up))

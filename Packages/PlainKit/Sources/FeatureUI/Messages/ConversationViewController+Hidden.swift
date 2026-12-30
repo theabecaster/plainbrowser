@@ -17,41 +17,35 @@ extension ConversationViewController {
 
     var hidesMedia: Bool { summary?.hidesMedia ?? false }
 
-    /// The model moved: the visit catches up (a Hide or Unhide arrived, the last hidden message
-    /// went), Hide Again follows, and the history to show comes back: the model's own, and how
-    /// its rows that show otherwise show (`HiddenPatch`, applied where the rows are made: `measure`).
+    /// The model moved: the visit catches up (a Hide or Unhide arrived, the last hidden message went),
+    /// Hide Again follows, and the history to show comes back: the model's own, and how its rows that
+    /// show otherwise show (`HiddenPatch`).
     func hiddenModelChanged() -> (messages: [ChatMessage], patches: [UUID: HiddenPatch]) {
         galleryHistoryCache = nil
         let raw = chatMessages()
-        // Nothing hidden here, nothing shown or covered before (most chats): as it is.
-        // The model may know from its read that the history holds nothing hidden: then only the
-        // chat's own state (Hide Media, marks) is looked at, not each message.
+        // The model may know from its read that the history holds nothing hidden: then only the chat's own
+        // state (Hide Media, marks) is looked at, not each message.
         let lookedAt = model.holdsHidden(in: conversationID) == false ? [] : raw
         if lastCovered.isEmpty, lastCoveredQuotes.isEmpty, !hiddenVisit.mayShow, !hiddenVisit.showsAny,
            !hiddenVisit.touches(lookedAt, hidesMedia: hidesMedia) {
-            // The header's word looks at the same messages: none of them can be hidden here (no
-            // Hide Media, no marks, nothing shown), so a history the model read as holding nothing
-            // hidden is not walked on each arrival (after the merge of dev at cabc7917e it was).
+            // The header's word looks at the same messages, so a history with nothing hidden is not walked on
+            // each arrival.
             updateHiddenHeader(lookedAt)
             hiddenIndexStale = true
             return (raw, [:])
         }
-        // The visit catches up and the rows to show come back from the index, which judges only
-        // the rows the change touched (a message coming in, an edit, a mark from another device),
-        // or the history whole after anything else, with the same answers as passes over all of
-        // it (`HiddenIndexTests`).
-        // What the model says changed since the rows the index last saw: only those are compared.
-        // Plain Team's chat merges its rows here, so its model's answer does not describe them.
+        // The index judges only the rows the change touched, or the history whole after anything else, and
+        // compares only what the model says changed since the rows it last saw. Plain Team's chat merges its
+        // rows here, so its model's answer does not describe them.
         let changes = team == nil ? model.messageChanges(in: conversationID, since: hiddenIndex.revision) : nil
         let outcome = hiddenIndex.update(
             raw, visit: &hiddenVisit, hidesMedia: hidesMedia, asking: hiddenAsking, storeHidden: summary?.hiddenMessageIDs ?? [],
             lastCovered: lastCovered, lastCoveredQuotes: lastCoveredQuotes, whole: hiddenIndexStale, changes: changes
         )
         showHiddenHeader(outcome.header, messages: raw)
-        // Covered since the last look (Hide Media turned on, a Hide from another phone or window):
-        // nothing of them stays on screen or open. A quote too, whose message was hidden where
-        // the screen cannot see it (outside what is loaded): only the quote changes, and a measure
-        // under way made with its words must never show (Codex review on 3ed2fb811).
+        // Covered since the last look (Hide Media turned on, a Hide from another phone or window): nothing
+        // of them stays on screen or open. A quote too, whose message is hidden outside what is loaded: only
+        // the quote changes, and a measure under way made with its words must never show.
         lastCovered.subtract(outcome.uncovered)
         lastCovered.formUnion(outcome.newlyCovered)
         lastCoveredQuotes.subtract(outcome.uncoveredQuotes)
@@ -63,13 +57,11 @@ extension ConversationViewController {
         return (raw, outcome.patches)
     }
 
-    /// What is open of `ids`, and what shows of them on screen, goes now: their reply or edit,
-    /// their menu, a viewer, Quick Look or a post opened from them, and their rows (covered
-    /// before their covered layout is measured, which can take a moment in a long chat).
-    /// `quoting`: more messages whose quotes cover (what the visit showed, loaded or not); their
-    /// composer reply/edit context, menu, open viewer/post, and any displayed or held rows that
-    /// still show a revealed hidden message are revoked too so an unloaded message shown in the
-    /// visit cannot outlive it.
+    /// What is open of `ids`, and what shows of them on screen, goes now: their reply or edit, their menu,
+    /// a viewer, Quick Look or a post opened from them, and their rows (covered before their covered
+    /// layout is measured, which can take a moment in a long chat).
+    /// `quoting`: more messages whose quotes cover (what the visit showed, loaded or not); whatever is
+    /// open of them goes too, so an unloaded message cannot outlive the visit.
     func revoke(_ ids: Set<UUID>, quoting: Set<UUID> = [], animated: Bool) {
         guard !ids.isEmpty || !quoting.isEmpty else { return }
         // A measure under way made with them uncovered never shows.
@@ -80,8 +72,8 @@ extension ConversationViewController {
         if let menuMessage, revoked.contains(menuMessage) || menuQuotes(revoked, menuMessage) {
             collectionView.contextMenuInteraction?.dismissMenu()
         }
-        // Under Reduce Motion a crossfade of the history may still be drawing the picture from
-        // before: it goes now, so no frame of a shown message outlives its cover.
+        // Under Reduce Motion a crossfade of the history may still be drawing the picture from before: it
+        // goes now, so no frame of a shown message outlives its cover.
         collectionView.layer.removeAnimation(forKey: kCATransition)
         let closing = openedHidden.intersection(revoked)
         if !closing.isEmpty {
@@ -99,9 +91,8 @@ extension ConversationViewController {
         func coversRow(_ message: ChatMessage) -> Bool {
             ids.contains(message.id) || (quoting.contains(message.id) && hiddenVisit.isHidden(message, hidesMedia: hides))
         }
-        // The rows themselves cover now, on screen or not, so a cell filled in before the new
-        // layout comes (a scroll) shows the cover too; a reply quoting one reads "Hidden message".
-        // No picture of a row on its way out shows what is covered now.
+        // The rows themselves cover now, on screen or not, so a cell filled in before the new layout comes (a
+        // scroll) shows the cover too. No picture of a row on its way out shows what is covered now.
         dropLeavingRows()
         var changed: [Int] = []
         for index in rows.indices {
@@ -116,8 +107,8 @@ extension ConversationViewController {
                 changed.append(index)
             }
         }
-        // Rows waiting under a message's menu cover as well: shown later, they never bring back
-        // what was just covered.
+        // Rows waiting under a message's menu cover as well: shown later, they never bring back what was just
+        // covered.
         if var held = rowsAfterMenu {
             // Held here alone, the rows cover in place without a copy of them all.
             rowsAfterMenu = nil
@@ -133,8 +124,8 @@ extension ConversationViewController {
             rowsAfterMenu = held
         }
         if !changed.isEmpty {
-            // A plan worked out against the rows before their covers is worked out again, and the
-            // send-tail fast path waits until the replacement measure lands.
+            // A plan worked out against the rows before their covers is worked out again, and the send-tail fast
+            // path waits until the replacement measure lands.
             rowsVersion += 1
             shownInputsVersion = -1
             reconfigureVisible()
@@ -151,9 +142,8 @@ extension ConversationViewController {
         return ids.contains(quote.messageID)
     }
 
-    /// The header's one word for hidden messages: Show All while something is covered and
-    /// nothing hidden shows, Hide Again while something hidden shows, nothing in a chat with
-    /// nothing hidden (docs/research/hidden-rework.md).
+    /// The header's one word for hidden messages: Show All while something is covered and nothing hidden
+    /// shows, Hide Again while something hidden shows, else nothing.
     func updateHiddenHeader(_ raw: [ChatMessage]? = nil) {
         guard isViewLoaded else { return }
         let messages = raw ?? chatMessages()
@@ -182,8 +172,8 @@ extension ConversationViewController {
                     self?.endHiddenVisit("hideAgain")
                 }
             }
-            // VoiceOver on the word (the user just double-tapped it): it reads the new word,
-            // which says what happened (Show All became Hide Again, or back).
+            // VoiceOver on the word (the user just double-tapped it): it reads the new word, which says what
+            // happened.
             if hiddenHeader != .none, action != .none, voiceOver.isRunning(),
                let focused = voiceOver.focused() as? UIView, focused === header.trailingControl {
                 voiceOver.post(.layoutChanged, focused)
@@ -203,22 +193,19 @@ extension ConversationViewController {
         withOwner(always: false) { [weak self] in self?.reveal([id], at: id, all: false) }
     }
 
-    /// Show All (the header, a cover's menu, the chat's gallery): every hidden message loaded at
-    /// the tap, here and, from the gallery, the ones it has loaded (`alsoLoaded`). What arrives or
-    /// pages in later, even during the ask, comes covered, and its cover offers Show All again.
-    /// From a cover's menu that cover keeps its place; from the header the history keeps its
-    /// (`apply`).
+    /// Show All (the header, a cover's menu, the chat's gallery): every hidden message loaded at the tap,
+    /// here and, from the gallery, the ones it has loaded (`alsoLoaded`). What arrives or pages in later,
+    /// even during the ask, comes covered. From a cover's menu that cover keeps its place; from the header
+    /// the history keeps its (`apply`).
     func showAllHidden(at anchor: UUID? = nil, alsoLoaded: Set<UUID> = []) {
         Signposts.signposter.emitEvent(Signposts.messagesHiddenShowAll)
         let ids = chatMessages().filter { hiddenVisit.isHidden($0, hidesMedia: hidesMedia) }.map(\.id)
         withOwner(always: false) { [weak self] in self?.reveal(ids, at: anchor, all: true, elsewhere: alsoLoaded) }
     }
 
-    /// The chat's gallery tells how every item it has loaded stands now (`isHidden`: its mark as
-    /// the store has it, or `ChatSummary.hiddenMessageIDs`; `carriesMedia`), the whole set each
-    /// time it reads them, and an empty one when it closes: one this visit showed that was hidden
-    /// again since, or that is gone, covers again with its quotes here, and one no longer hidden
-    /// stops keeping the chat open.
+    /// The chat's gallery tells how every item it has loaded stands now, the whole set each time it reads
+    /// them, and an empty one when it closes: one this visit showed that was hidden again since, or that
+    /// is gone, covers again with its quotes here, and one no longer hidden stops keeping the chat open.
     func noteGalleryItems(_ items: [(id: UUID, isHidden: Bool, carriesMedia: Bool)]) {
         let hides = hidesMedia
         galleryHidden = [:]
@@ -240,15 +227,15 @@ extension ConversationViewController {
             revoke(covering, quoting: covering, animated: isShowing && view.window != nil)
             measure(shownMessages(), width: columnWidth)
         } else if hiddenVisit.hiddenElsewhere != knewHidden {
-            // One told unhidden: its quotes here read again (Codex round 51).
+            // One told unhidden: its quotes here read again.
             measure(shownMessages(), width: columnWidth)
         }
         if !hiddenAsking { hiddenVisit.closeIfNothingShows(raw, hidesMedia: hides) }
         updateHiddenHeader(raw)
     }
 
-    /// Cached ids of messages loaded in this conversation and the message ids they quote; built
-    /// lazily once per history change so incremental gallery notes never scan the whole history.
+    /// Ids of messages loaded in this conversation and the ids they quote, built once per history change so
+    /// incremental gallery notes never scan the whole history.
     private func currentGalleryHistoryCache() -> (loaded: Set<UUID>, quoted: Set<UUID>) {
         if let cache = galleryHistoryCache, isViewLoaded { return cache }
         let raw = chatMessages()
@@ -257,11 +244,10 @@ extension ConversationViewController {
         return cache
     }
 
-    /// Incremental form of `noteGalleryItems`: updates `galleryHidden` and the visit only for
-    /// items added, changed or removed since the last note, so main-thread work is proportional
-    /// to what changed even with Hide Media on over a large gallery.
-    /// `notedHidesMedia`: the chat's Hide Media when Info queued this note, which may be older
-    /// than the chat's own by now (a quick off and on); each note is judged by its own.
+    /// Incremental form of `noteGalleryItems`: only the items added, changed or removed since the last
+    /// note, so the main thread's work follows what changed.
+    /// `notedHidesMedia`: the chat's Hide Media when Info queued this note, which may be older than the
+    /// chat's own by now (a quick off and on); each note is judged by its own.
     func noteGalleryItems(changed: [(id: UUID, isHidden: Bool, carriesMedia: Bool)], removed: Set<UUID>, hidesMedia notedHidesMedia: Bool) {
         guard !changed.isEmpty || !removed.isEmpty else { return }
         let hides = notedHidesMedia
@@ -299,7 +285,7 @@ extension ConversationViewController {
             revoke(covering, quoting: covering, animated: isShowing && view.window != nil)
             measure(shownMessages(), width: columnWidth)
         } else if !wasHidden.isEmpty, wasHidden.contains(where: { !hiddenVisit.markedElsewhere.contains($0) && !hiddenVisit.mediaElsewhere.contains($0) }) {
-            // One told unhidden whose quote is loaded here: its quotes read again (Codex round 51).
+            // One told unhidden whose quote is loaded here: its quotes read again.
             measure(shownMessages(), width: columnWidth)
         }
         if couldAffectShowing {
@@ -309,8 +295,7 @@ extension ConversationViewController {
         }
     }
 
-    /// Hide: covered at once, here and on the account's other devices. No ask: covering never
-    /// shows anything.
+    /// Hide: covered at once, here and on the account's other devices. No ask: covering shows nothing.
     func hide(_ message: ChatMessage) {
         Signposts.signposter.emitEvent(Signposts.messagesHiddenHide)
         let id = message.id
@@ -339,8 +324,8 @@ extension ConversationViewController {
             Signposts.signposter.emitEvent(Signposts.messagesHiddenUnhide)
             let covered = self.hiddenVisit.isCovered(message, hidesMedia: self.hidesMedia)
             self.hiddenVisit.unhide(id)
-            // The ask was for this lasting change, not for the chat: with nothing hidden on show
-            // the chat stays closed, so the next cover still asks (Codex code round 3).
+            // The ask was for this lasting change, not for the chat: with nothing hidden on show the chat stays
+            // closed, so the next cover still asks.
             self.hiddenVisit.closeIfNothingShows(self.model.messages(in: self.conversationID), hidesMedia: self.hidesMedia)
             self.lastCovered.remove(id)
             self.lastCoveredQuotes.remove(id)
@@ -361,17 +346,16 @@ extension ConversationViewController {
     ///   - elsewhere: hidden messages Show All found loaded outside this history (the gallery's).
     private func reveal(_ ids: [UUID], at anchor: UUID?, all: Bool, elsewhere: Set<UUID> = []) {
         let raw = chatMessages()
-        // What the tap found, here or in the gallery, loaded here now (a gallery item may have
-        // paged in during the ask: Codex round 39).
+        // What the tap found, here or in the gallery, loaded here now: a gallery item may have paged in during
+        // the ask.
         let covered = Set(raw.filter { hiddenVisit.isCovered($0, hidesMedia: hidesMedia) }.map(\.id)).intersection(Set(ids).union(elsewhere))
-        // The gallery's, not loaded here and still there and hidden as it last told (one deleted
-        // or unhidden during the ask is not: Codex rounds 43 and 44): shown as they are, the
-        // history has nothing to move.
+        // The gallery's, not loaded here and still there and hidden as it last told (one deleted or unhidden
+        // during the ask is not): shown as they are, the history has nothing to move.
         let othersIDs = elsewhere.intersection(galleryHidden.keys).subtracting(raw.lazy.map(\.id)).subtracting(hiddenVisit.shown).subtracting(hiddenVisit.sentHere)
         let others = galleryHidden.filter { othersIDs.contains($0.key) }
         guard !covered.isEmpty || !others.isEmpty else {
-            // What was asked for went during the ask (unsent, deleted): the answer opens nothing,
-            // so the chat stays covered and the next show asks (Codex UX round 1).
+            // What was asked for went during the ask (unsent, deleted): the answer opens nothing, so the chat
+            // stays covered and the next show asks.
             hiddenVisit.closeIfNothingShows(raw, hidesMedia: hidesMedia)
             updateHiddenHeader(raw)
             return
@@ -390,9 +374,9 @@ extension ConversationViewController {
         updateHiddenHeader(raw)
     }
 
-    /// Runs `granted` once the device's owner is confirmed: at once while the visit may show
-    /// (unless `always`), or with no passcode to ask for. An answer that comes after the visit
-    /// ended, or after the screen left, is dropped. Cancel says nothing; a failure buzzes.
+    /// Runs `granted` once the device's owner is confirmed: at once while the visit may show (unless
+    /// `always`), or with no passcode to ask for. An answer that comes after the visit ended, or after the
+    /// screen left, is dropped. Cancel says nothing; a failure buzzes.
     private func withOwner(always: Bool, reason: String = MessagesWording.showReason, granted: @escaping @MainActor () -> Void) {
         guard !hiddenAsking else { return }
         if hiddenVisit.mayShow, !always { return granted() }
@@ -425,8 +409,8 @@ extension ConversationViewController {
         }
     }
 
-    /// An ask that ended without a yes: what the model did meanwhile (the last shown message
-    /// went) closes the chat now, so the next show asks.
+    /// An ask that ended without a yes: what the model did meanwhile (the last shown message went) closes
+    /// the chat now, so the next show asks.
     private func closeIfNothingShows() {
         let raw = chatMessages()
         hiddenVisit.closeIfNothingShows(raw, hidesMedia: hidesMedia)
@@ -434,13 +418,11 @@ extension ConversationViewController {
     }
 
     #if DEBUG
-    /// `-PlainHiddenState`, isolated test runs only: how many of the history's messages the visit
-    /// shows and how many it covers, and how many message menus have landed (their close reported
-    /// over, not the rows' fallback), as the value of this conversation's own hidden accessibility
-    /// element (`plainHiddenState`),
-    /// gone when the conversation leaves the screen. A UI test proves a tap opened exactly one
-    /// message wherever the rows moved, and reads the screen only once the lifted message has
-    /// landed (Codex rounds 24 to 26).
+    /// `-PlainHiddenState`, isolated test runs only: how many of the history's messages the visit shows
+    /// and how many it covers, and how many message menus have landed, as the value of this
+    /// conversation's own hidden accessibility element (`plainHiddenState`), gone when the conversation
+    /// leaves the screen. A UI test proves with it that a tap opened exactly one message, and reads the
+    /// screen only once the lifted message has landed.
     func publishHiddenState(_ messages: [ChatMessage]? = nil) {
         guard Self.hiddenStateOn else { return }
         guard isShowing, let window = view.window else {
@@ -509,8 +491,8 @@ extension ConversationViewController {
         updateHiddenHeader(raw)
     }
 
-    /// A message's content opened over the conversation (Quick Look, a post): it closes if the
-    /// message covers while it is open, whether it was hidden then or not.
+    /// A message's content opened over the conversation (Quick Look, a post): it closes if the message
+    /// covers while it is open, whether it was hidden then or not.
     func noteOpened(_ message: ChatMessage) {
         openedHidden.insert(message.id)
     }
@@ -540,9 +522,8 @@ extension ConversationViewController {
         ]
     }
 
-    /// The app is leaving the screen's front (the app switcher, Control Center): while something
-    /// hidden shows, or may show without asking, a cover hides the conversation from the
-    /// switcher's picture.
+    /// The app is leaving the front (the app switcher, Control Center): while something hidden shows, or may
+    /// show without asking, a cover hides the conversation from the switcher's picture.
     func raiseSwitcherCover() {
         guard FixedChoices.messagesHiddenCoverInSwitcher, switcherCover == nil, isShowing,
               hiddenVisit.mayShow || hiddenVisit.showsAny || (hidesMedia && viewsPicked), let window = view.window else { return }
@@ -579,7 +560,7 @@ extension ConversationViewController {
         let showAll = UIAction(title: MessagesWording.showAll, image: UIImage(systemName: "eye")) { [weak self] _ in
             self?.showAllHidden(at: message.id)
         }
-        // Next to Unhide, which lasts: this one does not (design review 1).
+        // Next to Unhide, which lasts: this one does not.
         showAll.subtitle = MessagesWording.untilYouLeave
         showAll.accessibilityIdentifier = "chat.menu.showAll"
         actions.append(showAll)
@@ -612,19 +593,18 @@ extension ConversationViewController {
         let unhide = UIAction(title: MessagesWording.unhide, image: UIImage(systemName: "eye")) { [weak self] _ in
             self?.unhide(message)
         }
-        // It lasts, unlike Show All (design review 2).
+        // It lasts, unlike Show All.
         unhide.subtitle = MessagesWording.onAllYourDevices
         unhide.accessibilityIdentifier = "chat.menu.unhide"
         return unhide
     }
 
     #if DEBUG
-    /// `-PlainHiddenWalk`: Debug builds only. Hidden messages' motions run by themselves on a
-    /// schedule (XCUITest can't sample frames mid-animation), with the window's animations at
-    /// `-PlainAnimationSpeed` of their speed and `-PlainMediaWalkLead <s>` before the start, for the
-    /// frame strips of `HiddenMessagesCaptureTests`: at 2 s Hide covers the newest shown text, at
-    /// 8 s the newest cover is shown (the ask answers by `-PlainPrivateLockAnswer`), at 15 s Hide
-    /// Again covers everything. `-PlainHiddenWalk reveal` and `interrupt`: below.
+    /// `-PlainHiddenWalk`: Debug builds only. Hidden messages' motions run by themselves on a schedule, as
+    /// XCUITest can't sample frames mid-animation, with the window's animations at `-PlainAnimationSpeed`
+    /// of their speed and `-PlainMediaWalkLead <s>` before the start, for `HiddenMessagesCaptureTests`: at
+    /// 2 s Hide covers the newest shown text, at 8 s the newest cover is shown (the ask answers by
+    /// `-PlainPrivateLockAnswer`), at 15 s Hide Again covers everything. `reveal` and `interrupt`: below.
     func startHiddenWalkIfAsked() {
         let arguments = ProcessInfo.processInfo.arguments
         guard arguments.contains("-PlainHiddenWalk"), !Self.hiddenWalked else { return }
@@ -643,8 +623,7 @@ extension ConversationViewController {
         }
         at(0) { if let speed, speed > 0 { $0.view.window?.layer.speed = Float(speed) } }
         if let index = arguments.firstIndex(of: "-PlainHiddenWalk"), arguments.indices.contains(index + 1), arguments[index + 1] == "reveal" {
-            // The reveal strips (hidden-rework): the cover highest on screen shown alone, then
-            // Show All, then Hide Again.
+            // `reveal`: the cover highest on screen shown alone, then Show All, then Hide Again.
             at(2) { controller in
                 let covered = Set(controller.shownMessages().filter(\.isCovered).map(\.id))
                 if let id = controller.firstOnScreen(covered) { controller.showHidden(id) }
@@ -654,9 +633,8 @@ extension ConversationViewController {
             return
         }
         if let index = arguments.firstIndex(of: "-PlainHiddenWalk"), arguments.indices.contains(index + 1), arguments[index + 1] == "interrupt" {
-            // The interruption strips (hidden-rework, ui-motion §4.3): a captioned photo shown,
-            // its caption edited longer while the cover still opens; later Hide Again, and the
-            // same photo shown again while its cover still closes.
+            // `interrupt`: a captioned photo shown, its caption edited longer while the cover still opens; later
+            // Hide Again, and the same photo shown again while its cover still closes.
             func photo(_ controller: ConversationViewController) -> UUID? {
                 let captioned = Set(controller.model.messages(in: controller.conversationID).filter { !$0.text.isEmpty && !$0.media.isEmpty }.map(\.id))
                 return controller.firstOnScreen(captioned) ?? captioned.first

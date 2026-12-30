@@ -3,11 +3,10 @@ package httpx
 import "net/netip"
 
 // cloudflareRanges are Cloudflare's published edge ranges
-// (https://www.cloudflare.com/ips-v4 and /ips-v6, read 2026-12-05). Only a
-// request whose peer is in one of them may name its client with
-// CF-Connecting-IP. If Cloudflare adds a range, requests from it count
-// under the edge's address until this list is updated: a shared limit,
-// never a forged one.
+// (https://www.cloudflare.com/ips-v4 and /ips-v6). Only a request whose peer is
+// in one of them may name its client with CF-Connecting-IP. Requests from a
+// range missing here count under the edge's address: a shared limit, never a
+// forged one.
 var cloudflareRanges = func() []netip.Prefix {
 	var out []netip.Prefix
 	for _, s := range []string{

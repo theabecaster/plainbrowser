@@ -133,8 +133,8 @@ func TestConsecutive(t *testing.T) {
 	}
 }
 
-// M33: the deploy check passes only once startup finished, and no other
-// check's code fails it.
+// The deploy check passes only once startup finished, and no other check's code
+// fails it.
 func TestStartz(t *testing.T) {
 	h := New()
 	h.Register(func(context.Context) []string { return []string{"bucket"} })
@@ -216,10 +216,10 @@ func TestArchiveCheck(t *testing.T) {
 	}
 }
 
-// Review round 2: a database that stalls without an error must not leave
-// /readyz green. Each check gets its own deadline, so one that waits on its
-// context ends; one that ignores it leaves the evaluation unfinished, and
-// /readyz reports checks_stalled once the last finished one is too old.
+// A database that stalls without an error must not leave /readyz green. Each
+// check gets its own deadline; one that ignores it leaves the evaluation
+// unfinished, and /readyz reports checks_stalled once the last finished one is
+// too old.
 func TestReadyzDuringAStall(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	h := New()

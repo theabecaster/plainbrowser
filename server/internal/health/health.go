@@ -18,11 +18,10 @@ import (
 // Interval is how often the checks are evaluated.
 const Interval = 60 * time.Second
 
-// CheckTimeout bounds each check of an evaluation, and StaleAfter is how
-// old the last finished evaluation may be before /readyz reports
-// "checks_stalled" (review round 2): a database that stops answering
-// without closing the connection must not leave the last green answer
-// standing.
+// CheckTimeout bounds each check of an evaluation, and StaleAfter is how old
+// the last finished evaluation may be before /readyz reports "checks_stalled":
+// a database that stops answering without closing the connection must not leave
+// the last green answer standing.
 const (
 	CheckTimeout = 10 * time.Second
 	StaleAfter   = 3 * Interval
@@ -117,8 +116,8 @@ func (h *Health) Run(ctx context.Context) {
 }
 
 // Codes returns the failing codes: "starting" while the API is not open,
-// "checks_stalled" while no evaluation finished in StaleAfter (one is stuck
-// on a dependency that never answers), plus the last evaluation's.
+// "checks_stalled" while no evaluation finished in StaleAfter, plus the last
+// evaluation's.
 func (h *Health) Codes() []string {
 	var codes []string
 	if !h.apiOpen.Load() {
@@ -141,12 +140,10 @@ func (h *Health) Healthz(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("ok"))
 }
 
-// Startz is the deploy health check (M33): 200 {"status":"ok"} once
-// startup finished (migrations, the database check and any restore step
-// done, the API open), else 503 {"status":"starting"}. It reads no other
-// check, so a dependency's outage never fails a deploy, and a build that
-// cannot migrate or start never takes traffic: Railway keeps the last
-// good deployment serving.
+// Startz is the deploy health check: 200 {"status":"ok"} once startup finished,
+// else 503 {"status":"starting"}. It reads no other check, so a dependency's
+// outage never fails a deploy, and a build that cannot migrate or start never
+// takes traffic: Railway keeps the last good deployment serving.
 func (h *Health) Startz(w http.ResponseWriter, _ *http.Request) {
 	if h.apiOpen.Load() {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok"})
@@ -215,9 +212,9 @@ func DiskCheck(q Querier, volume int64) Check {
 }
 
 // ArchiveCheck reports "archive" when Postgres's WAL archiving (the
-// point-in-time backups) has failed more recently than it succeeded, at
-// 60 evaluations in a row: about an hour (operations 9.2). A database that
-// never archived (no PITR, as in local runs) reports nothing.
+// point-in-time backups) has failed more recently than it succeeded, at 60
+// evaluations in a row: about an hour (operations 9.2). A database that never
+// archived reports nothing.
 func ArchiveCheck(q Querier) Check {
 	return Consecutive("archive", 60, func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

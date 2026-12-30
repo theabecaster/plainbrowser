@@ -1,14 +1,12 @@
 // Package modevents records what moderation does to a person's comment or
-// account (docs/research/mod-notices-design.md §6 to §9): one event per
-// restriction, the person's appeals, the reports a decision rests on, and
-// the push and email notices still to send. Every function runs inside the
-// caller's transaction, after the caller took the action's own locks. It
-// imports nothing above the database, so auth, comments and ops all call
-// it.
+// account: one event per restriction, the person's appeals, the reports a
+// decision rests on, and the push and email notices still to send. Every
+// function runs inside the caller's transaction, after the caller took the
+// action's own locks. It imports nothing above the database, so auth, comments
+// and ops all call it.
 //
-// Locks: one order on every path that writes a decision, so no two
-// transactions ever wait on each other in a cycle (Postgres would break
-// the cycle by aborting one, and db.Tx would run it again):
+// Every path that writes a decision takes its locks in one order, so no two
+// transactions wait on each other in a cycle:
 //
 //  1. account_counter (Delete Account only).
 //  2. accounts rows, in ascending id order: the affected account (FOR
@@ -20,7 +18,7 @@
 //     start over when one did.
 //     Then the floors' lock (LockFloor), on every path that adds a row to
 //     the revision floor (a decision deleted) or the stamp floor (a stamp
-//     forgotten), before anything below (review 95-1).
+//     forgotten), before anything below.
 //  3. pending_cases, then account_guard (the author's guard for comment
 //     writes and moves).
 //  4. The comment's root, then the comment.
@@ -28,11 +26,10 @@
 //  6. mod_events rows.
 //  7. mod_appeals, report_holds, report_keeps, mod_outbox.
 //
-// A new event row is inserted after its report rows are written
-// (KeepReports), so even a fresh decision keeps 5 before 6. The tests
+// A new event row is inserted after its report rows are written (KeepReports),
+// so even a fresh decision keeps 5 before 6. The tests
 // comments.TestReporterDeletionNeverDeadlocks and
-// notices.TestBackfillWaitsForUnban run the paths that broke this order
-// concurrently, many times, and fail on any deadlock.
+// notices.TestBackfillWaitsForUnban fail on any deadlock.
 package modevents
 
 import (
@@ -87,8 +84,8 @@ const (
 	AppealWithdrawn = "withdrawn"
 )
 
-// SilentRule is the one rule a silent removal may name (design §3: only
-// deceptive bulk commercial spam, DSA Art. 17(2)).
+// SilentRule is the one rule a silent removal may name: only deceptive bulk
+// commercial spam (DSA Art. 17(2)).
 const SilentRule = 6
 
 // Errors a command reports to the operator. Nothing changed when one is
@@ -124,8 +121,8 @@ type Event struct {
 	Rev          int
 	ToastRev     int
 	SeenRev      int
-	// SeenBy is the session whose acknowledgment counted SeenRev seen: of
-	// two phones that ask at once, only its toast shows.
+	// SeenBy is the session whose acknowledgment counted SeenRev seen: of two
+	// phones that ask at once, only its toast shows.
 	SeenBy      *ids.ID
 	ShownAt     *time.Time
 	AppealUntil *time.Time
@@ -193,23 +190,21 @@ func Get(ctx context.Context, q db.Querier, id ids.ID) (*Event, error) {
 	return Scan(q.QueryRow(ctx, `SELECT `+Columns+` FROM mod_events WHERE id = $1`, id))
 }
 
-// The one rule for a decision and its target (a comment, or an account's
-// ban). Triggers count every change of a target in target_changes, in the
-// changing transaction, whichever build writes it (0031): a comment's
-// insert, delete, state, and whether it has text; an account's ban. A
-// decision notes the count at each of its revisions (0032): this build
-// changes the target first and the decision after, in one transaction. A
-// decision describes its target while the two agree, or while the only
-// change since is the comment row's deletion (its thread expired: the
-// decision stands alone; an id taken again after it never agrees). A
-// reversed ban never describes its target while the account is banned now
-// (a deploy-overlap backfill reverses the old ban and makes the
-// replacement at the same count). A
-// count that moved on means the previous build changed the target without
-// a decision during the deploy overlap; what it did does not matter. Every
-// path that acts on a decision locks it through Lock, ActiveForComment or
-// ActiveBan, which refuse such a decision with ErrMoved; the outbox
-// (LockSend) drops its notices; the backfill decides again.
+// The one rule for a decision and its target (a comment, or an account's ban).
+// Triggers count every change of a target in target_changes, in the changing
+// transaction, whichever build writes it (0031); a decision notes the count at
+// each of its revisions (0032). This build changes the target first and the
+// decision after, in one transaction.
+//
+// A decision describes its target while the two counts agree, or while the only
+// change since is the comment row's deletion (its thread expired: the decision
+// stands alone). A reversed ban never describes its target while the account is
+// banned now. A count that moved on means the previous build changed the target
+// without a decision during a deploy overlap; what it did does not matter.
+//
+// Every path that acts on a decision locks it through Lock, ActiveForComment or
+// ActiveBan, which refuse such a decision with ErrMoved; the outbox (LockSend)
+// drops its notices; the backfill decides again.
 const currentSQL = `((e.changes_seen = coalesce(t.n, 0) OR coalesce(t.last = 'delete' AND e.changes_seen = t.n - 1, false))
 	AND NOT (e.kind = 'ban' AND e.state = 'reversed' AND EXISTS (SELECT 1 FROM accounts acc WHERE acc.id = e.account_id AND acc.banned_at IS NOT NULL)))`
 
@@ -250,8 +245,7 @@ func Current(ctx context.Context, q db.Querier, id ids.ID) (bool, error) {
 	return current, err
 }
 
-// CurrentAll says, without a lock, which of the given decisions are still
-// their targets' (the rule Lock applies), in one query.
+// CurrentAll is Current for several decisions, in one query.
 func CurrentAll(ctx context.Context, q db.Querier, list []ids.ID) (map[ids.ID]bool, error) {
 	out := make(map[ids.ID]bool, len(list))
 	if len(list) == 0 {
@@ -296,20 +290,19 @@ const (
 	activeBan     = `e.account_id = $1 AND e.kind = 'ban' AND e.state = 'active'`
 )
 
-// adopt makes a decision its target's again: the backfill's word for one
-// whose comment is gone, or whose change it cannot name, so the operator
-// can answer it. Always as a new revision (reviews 67 and 69): while the
-// decision was not its target's, every answer about it withheld something
-// (a read showed no toast, an acknowledgment claimed none and started no
-// window, the outbox dropped its push or email), and an app keeps what it
-// read of a revision. A new revision is what every app takes over the
-// facts it kept of the old one: unseen, with its toast when the old
-// revision's was owed and never claimed (one claimed before stays seen and
-// quiet), its window starting at the next claimed acknowledgment (one
-// started before stands). Its notices go on with it: a row still waiting
-// moves to the new revision, and one the outbox dropped (moved_on) is
-// queued again (a dropped row reached nobody: one a device took ends as
-// sent). The caller holds the decision's lock, which every send takes too.
+// adopt makes a decision its target's again: the backfill's word for one whose
+// comment is gone, or whose change it cannot name, so the operator can answer
+// it.
+//
+// Always as a new revision, which every app takes over the facts it kept of the
+// old one: while the decision was not its target's, every answer about it
+// withheld something. The new revision is unseen, with its toast when the old
+// one's was owed and never claimed. Its window starts at the next claimed
+// acknowledgment; one started before stands. A waiting notice moves to the new
+// revision, and one the outbox dropped (moved_on) is queued again: a dropped
+// row reached nobody.
+//
+// The caller holds the decision's lock, which every send takes too.
 func adopt(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 	owed := e.ToastRev == e.Rev && (e.SeenRev < e.Rev || e.SeenBy == nil)
 	claimed := e.SeenRev >= e.Rev && e.SeenBy != nil
@@ -351,10 +344,10 @@ func CheckRev(ev *Event, rev *int) error {
 	return nil
 }
 
-// CleanText is design §7's rule for free text that reaches a person or a
-// terminal (an appeal, the operator's note): line breaks become spaces;
-// control and format characters (bidi controls among them) are dropped;
-// white space at both ends goes. Invalid UTF-8 is dropped too.
+// CleanText is the rule for free text that reaches a person or a terminal (an
+// appeal, the operator's note): line breaks become spaces; control and format
+// characters (bidi controls among them) and invalid UTF-8 are dropped; white
+// space at both ends goes.
 func CleanText(raw string) string {
 	var b strings.Builder
 	for _, r := range strings.ToValidUTF8(raw, "") {
@@ -416,8 +409,8 @@ func strp(s string) *string {
 	return &s
 }
 
-// NewComment is what an operator's hold or removal, or the automatic
-// hold, records (E1, E2): a new active event, and the reports it rests on.
+// NewComment is what an operator's hold or removal, or the automatic hold,
+// records: a new active event, and the reports it rests on.
 type NewComment struct {
 	Account      ids.ID
 	Comment      ids.ID
@@ -433,8 +426,9 @@ type NewComment struct {
 	Now          time.Time
 }
 
-// RecordComment inserts E1 or E2. A hold is quiet (no toast); a removal
-// that is not silent deserves a toast. Neither sends a push or an email.
+// RecordComment inserts a hold or a removal. A hold is quiet (no toast); a
+// removal that is not silent deserves a toast. Neither sends a push or an
+// email.
 func RecordComment(ctx context.Context, tx pgx.Tx, a NewComment) (*Event, error) {
 	if a.Phase != PhaseHidden && a.Phase != PhaseRemoved {
 		return nil, errors.New("modevents: a comment event is hidden or removed")
@@ -476,18 +470,18 @@ func RecordComment(ctx context.Context, tx pgx.Tx, a NewComment) (*Event, error)
 	return e, nil
 }
 
-// nextRev is the first revision of a new decision on a target: one more
-// than any earlier decision on it and than the floor of deleted ones
-// (mod_floor), so revisions never repeat on one comment or one account's
-// bans, and a command retried after a lost answer cannot match a newer
-// decision with the revision it read of an older one. CommentRev and BanRev
-// are a target's revision now: its last decision's; 0 when it has none
-// (never had one, or retention deleted them). A change that makes a new decision on a target with an earlier one
-// names it (CheckNew), so a delayed command never decides again after a
-// reversal it did not see.
+// CommentRev and BanRev are a target's revision now: its last decision's, or 0
+// when it has none. A change that makes a new decision on a target with an
+// earlier one names it (CheckNew), so a delayed command never decides again
+// after a reversal it did not see.
+//
+// The first revision of a new decision (nextRev) is one more than any earlier
+// decision on the target and than the floor of deleted ones (mod_floor), so
+// revisions never repeat on one target, and a command retried after a lost
+// answer cannot match a newer decision.
 func CommentRev(ctx context.Context, q db.Querier, comment ids.ID) (int, error) {
-	// The comment's own decisions only: once they are all gone it has none
-	// to name (a new one still starts past the floor, nextRevQ).
+	// The comment's own decisions only: once they are all gone it has none to
+	// name (a new one still starts past the floor, nextRevQ).
 	var n int
 	err := q.QueryRow(ctx, `SELECT coalesce(max(rev), 0) FROM mod_events WHERE comment_id = $1 AND kind = 'comment'`, comment).Scan(&n)
 	return n, err
@@ -500,22 +494,20 @@ func BanRev(ctx context.Context, q db.Querier, account ids.ID) (int, error) {
 	return n, err
 }
 
-// Generation is an account's generation token (account history's
-// generation, reviews 88-2 and 96, opaque to the operator: "this account in
-// this state"): the account's whole id (review 99-1), whether its row
-// exists (Delete Account changes it, review 97-2), and its stamp (0031's
-// target_stamps 'b:<id>'), read in one statement (GenerationSQL). Every
-// change of the account's ban (by either build, a deleted account's
-// sanctions included) and of its ban decisions (retention included) sets
-// the stamp to a new value of one sequence, in the changing transaction.
-// When retention forgets the stamp (ForgetBanCounts, a gone account), the
-// stamp floor takes a fresh value of the same sequence under the floor's
-// lock, and an account with no stamp reads the floor. No value is ever
-// given twice, so a later token equals an earlier one only when nothing
-// changed the account's ban or its decisions between them, and a command
-// read before any change is refused (CheckGeneration). This replaces the
-// counts, revisions and floor the token was made of (reviews 91-1, 93-1,
-// 95-1, 97-2, 99-4): a sequence needs no argument per path.
+// Generation is an account's generation token, opaque to the operator ("this
+// account in this state"): the account's whole id, whether its row exists, and
+// its stamp (0031's target_stamps 'b:<id>'), read in one statement
+// (GenerationSQL).
+//
+// Every change of the account's ban and of its ban decisions, retention
+// included, sets the stamp to a new value of one sequence, in the changing
+// transaction. When retention forgets the stamp (ForgetBanCounts, a gone
+// account), the stamp floor takes a fresh value of the same sequence under the
+// floor's lock, and an account with no stamp reads the floor.
+//
+// No value is ever given twice, so a later token equals an earlier one only
+// when nothing changed the ban or its decisions between them, and a command
+// read before any change is refused (CheckGeneration).
 func Generation(ctx context.Context, q db.Querier, account ids.ID) (string, error) {
 	var stamp string
 	var exists bool
@@ -525,10 +517,10 @@ func Generation(ctx context.Context, q db.Querier, account ids.ID) (string, erro
 	return FormatGeneration(account, exists, stamp), nil
 }
 
-// GenerationSQL is a generation's column for the account $1, for a
-// statement that reads the account's state with it (account history): the
-// account's stamp ("s" and the value) or, with none, the stamp floor ("f"
-// and the value). The two never share a value.
+// GenerationSQL is a generation's column for the account $1, for a statement
+// that reads the account's state with it: the account's stamp ("s" and the
+// value) or, with none, the stamp floor ("f" and the value). The two never
+// share a value.
 const GenerationSQL = `coalesce((SELECT 's' || stamp FROM target_stamps WHERE target = 'b:' || ($1::uuid)::text),
 	'f' || coalesce((SELECT max(stamp) FROM stamp_floor), 0))`
 
@@ -542,15 +534,12 @@ func FormatGeneration(account ids.ID, exists bool, stamp string) string {
 	return "g" + hex.EncodeToString(account[:]) + state + "." + stamp
 }
 
-// CheckGeneration refuses a command given another generation than the
-// account's now; nil (no --generation) passes. The caller holds the
-// account's row lock (every ban and unban takes it before its stamp moves,
-// and ForgetBanCounts before it forgets one), so no change of the ban moves
-// the token before the command commits; retention deletes a ban decision
-// under that lock too (deleteDecisions). A deleted account has no row: its
+// CheckGeneration refuses a command given another generation than the account's
+// now; nil (no --generation) passes. The caller holds the account's row lock,
+// which every ban, unban and retention path takes before the stamp moves, so
+// the token stands until the command commits. A deleted account has no row: its
 // sanctions hold its advisory lock and the floors' lock instead, which
-// retention holds while it forgets a gone account's stamps or deletes its
-// decisions (review 110-2).
+// retention holds too.
 func CheckGeneration(ctx context.Context, q db.Querier, account ids.ID, gen *string) error {
 	if gen == nil {
 		return nil
@@ -584,8 +573,8 @@ func nextRev(ctx context.Context, tx pgx.Tx, where string, arg any) (int, error)
 }
 
 func nextRevQ(ctx context.Context, tx db.Querier, where string, arg any) (int, error) {
-	// Past the target's own decisions and past the floor (0032's
-	// mod_floor), which names no target.
+	// Past the target's own decisions and past the floor (0032's mod_floor),
+	// which names no target.
 	var n int
 	err := tx.QueryRow(ctx, `SELECT greatest(coalesce((SELECT max(rev) FROM mod_events WHERE `+where+`), 0),
 		coalesce((SELECT max(rev) FROM mod_floor), 0)) + 1`, arg).Scan(&n)
@@ -602,12 +591,11 @@ func insert(ctx context.Context, tx pgx.Tx, e *Event) error {
 	return err
 }
 
-// told reports a change of the person's decision entry to the command's
-// effects (package effects), from the event as the change leaves it, by
-// the notices API's own rules (notices' listed and its toast): a silent or
-// retracted decision is never listed (effects.EntryNone, no alert); a
-// listed one alerts when its toast revision is its revision
-// (effects.EntryShown), else it is quiet. Called once the change set e.
+// told reports a change of the person's decision entry to the command's effects
+// (package effects), by the notices API's own rules: a silent or retracted
+// decision is never listed (effects.EntryNone); a listed one alerts when its
+// toast revision is its revision (effects.EntryShown), else it is quiet. Called
+// once the change set e.
 func told(ctx context.Context, tx pgx.Tx, e *Event) {
 	switch {
 	case e.Silent || e.State == StateRetracted:
@@ -619,9 +607,9 @@ func told(ctx context.Context, tx pgx.Tx, e *Event) {
 	}
 }
 
-// holdReports records that the event's decision rests on the reports, all
-// of one kind (ReportMessage or ReportComment). The caller ran KeepReports
-// on them first (the lock order: report rows before event rows).
+// holdReports records that the event's decision rests on the reports, all of
+// one kind. The caller ran KeepReports on them first (report rows before event
+// rows).
 func holdReports(ctx context.Context, tx pgx.Tx, event ids.ID, kind string, reports []ids.ID, now time.Time) error {
 	if len(reports) == 0 {
 		return nil
@@ -630,21 +618,19 @@ func holdReports(ctx context.Context, tx pgx.Tx, event ids.ID, kind string, repo
 	if t == nil {
 		return fmt.Errorf("modevents: no report kind %q", kind)
 	}
-	// Only reports that are there (KeepReports locked them): a hold never
-	// names a report that is gone. A hold the decision already has (a
-	// hidden comment's, now removed) runs from this step: its 180 days
-	// start again, so a removal's appeal never outlives its evidence.
+	// Only reports that are there: a hold never names a report that is gone. A
+	// hold the decision already has (a hidden comment's, now removed) starts
+	// its 180 days again, so a removal's appeal never outlives its evidence.
 	_, err := tx.Exec(ctx, `INSERT INTO report_holds (kind, report_id, event_id, at) SELECT $4, x.`+t.ID+`, $2, $3 FROM `+t.Table+` x
 		WHERE x.`+t.ID+` = ANY($1)
 		ON CONFLICT (kind, report_id, event_id) DO UPDATE SET at = greatest(report_holds.at, EXCLUDED.at)`, reports, event, now, kind)
 	return err
 }
 
-// ReportIDNamed says whether a record that outlives a report still names
-// its id: a reporter's entry, a hold or a keep. A client picks a report's
-// id; once the report is purged the id is free, and a new report under it
-// would be the one an old entry, hold or command acts on, so intake refuses
-// it while any of these lasts.
+// ReportIDNamed says whether a record that outlives a report (a reporter's
+// entry, a hold or a keep) still names its id. A client picks a report's id, so
+// once the report is purged a new one under the same id would be what the old
+// record acts on; intake refuses the id while any of these lasts.
 func ReportIDNamed(ctx context.Context, tx pgx.Tx, kind string, id ids.ID) (bool, error) {
 	var named bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mod_events WHERE kind = 'report' AND report_kind = $1 AND report_id = $2)
@@ -653,16 +639,14 @@ func ReportIDNamed(ctx context.Context, tx pgx.Tx, kind string, id ids.ID) (bool
 	return named, err
 }
 
-// The kinds of report a decision can rest on: a Messages report (table
-// reports) or a comment report (comment_reports). A client picks a
-// report's id, so the same id can name one of each.
+// The kinds of report a decision can rest on. A client picks a report's id, so
+// the same id can name one of each.
 const (
 	ReportMessage = "message"
 	ReportComment = "comment"
 )
 
-// ReportKindOf is the kind of report a ban of that basis rests on:
-// "messages" a Messages report, "comments" a comment report; "" for an
+// ReportKindOf is the kind of report a ban of that basis rests on; "" for an
 // account ban, which rests on none.
 func ReportKindOf(basis string) string {
 	switch basis {
@@ -689,8 +673,8 @@ type ReportTable struct{ Kind, Table, ID string }
 
 // ReportIs locks a report (FOR KEY SHARE: retention's delete waits for the
 // transaction) and says whether it is the one read before: there, from that
-// reporter, received at that time. A client picks a report's id, so a
-// report purged and sent again under it is another report.
+// reporter, received at that time. A report purged and sent again under its id
+// is another report.
 func ReportIs(ctx context.Context, tx pgx.Tx, kind string, id, reporter ids.ID, received time.Time) (bool, error) {
 	col := ""
 	switch kind {
@@ -714,25 +698,25 @@ func ReportIs(ctx context.Context, tx pgx.Tx, kind string, id, reporter ids.ID, 
 	return by == reporter && at.Equal(received), nil
 }
 
-// ReportTables are the reports a decision can rest on. Their ids are
-// unique only within their own table.
+// ReportTables are the reports a decision can rest on. Ids are unique only
+// within their own table.
 var ReportTables = []ReportTable{{ReportMessage, "reports", "report_id"}, {ReportComment, "comment_reports", "id"}}
 
 // releaseGrace is how long both builds' expire_reports keep a report after
 // its hold was released (moderation 9).
 const releaseGrace = 7 * 24 * time.Hour
 
-// KeepReports keeps the reports a decision made at decided rests on from
-// every build's retention until the hold's cap, HoldLife after the
-// decision. The current build skips a report with a report_holds row; the
-// previous build, still running during a deploy, knows nothing of that
-// table but skips a report released from a hold less than releaseGrace ago,
-// so hold_released_at moves to releaseGrace before the cap (never earlier
-// than it was). report_keeps remembers the value it had, or a release
-// either build writes later (0031's report_kept trigger keeps the moved
-// time in place); Expire puts it back once no decision rests on the
-// report. It locks the report rows, so
-// it runs before the decision's own row is written (the package's order).
+// KeepReports keeps the reports a decision made at decided rests on from every
+// build's retention until HoldLife after the decision. The current build skips
+// a report with a report_holds row. The previous build, still running during a
+// deploy, does not know that table but skips a report released from a hold less
+// than releaseGrace ago, so hold_released_at moves to releaseGrace before the
+// cap (never earlier than it was).
+//
+// report_keeps remembers the value it had, or a release either build writes
+// later (0031's report_kept trigger keeps the moved time in place); Expire puts
+// it back once no decision rests on the report. It locks the report rows, so it
+// runs before the decision's own row is written.
 func KeepReports(ctx context.Context, tx pgx.Tx, kind string, reports []ids.ID, decided time.Time) error {
 	if len(reports) == 0 {
 		return nil
@@ -784,9 +768,9 @@ func dropHolds(ctx context.Context, tx pgx.Tx, event ids.ID) error {
 	return err
 }
 
-// Remove is E3: a hidden comment's event becomes its removal, a new
-// decision: its window starts again when it is shown. A waiting appeal of
-// the hold refuses it (the caller answers the appeal instead).
+// Remove turns a hidden comment's event into its removal, a new decision: its
+// window starts again when it is shown. A waiting appeal of the hold refuses it
+// (the caller answers the appeal instead).
 func Remove(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, reports []ids.ID, now time.Time) error {
 	if e.State != StateActive || e.Kind != KindComment || e.Phase == nil || *e.Phase != PhaseHidden {
 		return errors.New("refused: only a hidden comment's decision becomes a removal. Nothing changed")
@@ -799,12 +783,11 @@ func Remove(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, repor
 	return toRemoved(ctx, tx, e, rule, by, reports, now, now)
 }
 
-// toRemoved makes a hidden comment's decision its removal, decided at
-// decided (now, or for a removal a previous build made, that removal's
-// time); now is when this runs. The removal rests on the reports it
-// closed and on every report the hold already rested on (a report closed
-// on its own while the comment was held stays its evidence): each is kept
-// and held from the removal, so the 180 days count from it.
+// toRemoved makes a hidden comment's decision its removal, decided at decided
+// (now, or the time of a removal a previous build made); now is when this runs.
+// The removal rests on the reports it closed and on every report the hold
+// already rested on: each is kept and held from the removal, so the 180 days
+// count from it.
 func toRemoved(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, reports []ids.ID, decided, now time.Time) error {
 	held, err := collectIDs(tx.Query(ctx, `SELECT report_id FROM report_holds WHERE event_id = $1 AND kind = $2 ORDER BY report_id`, e.ID, ReportComment))
 	if err != nil {
@@ -837,16 +820,16 @@ type Reversal struct {
 	Restored *bool
 	By       string
 	// Note is the operator's note to the person, sent with the answer of a
-	// waiting appeal (already checked by the caller).
+	// waiting appeal.
 	Note *string
 	Now  time.Time
 }
 
-// Reverse is E4, E5 or E7, and A3 for a waiting appeal of the current
-// decision, in the caller's transaction. A hold reversed without an appeal
-// is quiet; every other reversal deserves a toast. A ban's reversal sends
-// a push and an email; a comment's sends a push when it answers an appeal
-// or undoes a removal the person was shown.
+// Reverse undoes a hold, a removal or a ban, and answers a waiting appeal of
+// the current decision. A hold reversed without an appeal is quiet; every other
+// reversal deserves a toast. A ban's reversal sends a push and an email; a
+// comment's sends a push when it answers an appeal or undoes a removal the
+// person was shown.
 func Reverse(ctx context.Context, tx pgx.Tx, e *Event, r Reversal) (answered bool, err error) {
 	if e.State != StateActive {
 		return false, ErrNotActive
@@ -884,9 +867,8 @@ func Reverse(ctx context.Context, tx pgx.Tx, e *Event, r Reversal) (answered boo
 	return answered, err
 }
 
-// Retractable reports E8's condition: nothing has told the person yet. No
-// app ever acknowledged a revision of the event, and no push or email of
-// it has left.
+// Retractable reports whether nothing has told the person yet: no app ever
+// acknowledged a revision of the event, and no push or email of it has left.
 func Retractable(ctx context.Context, q db.Querier, e *Event) (bool, error) {
 	if e.State != StateActive || e.SeenRev > 0 || e.ShownAt != nil || e.ToldAt != nil || e.Silent {
 		return false, nil
@@ -896,10 +878,10 @@ func Retractable(ctx context.Context, q db.Querier, e *Event) (bool, error) {
 	return !sent, err
 }
 
-// Retract is E8: the event is withdrawn as if it never was (never
-// listed); its pending notices are cancelled. The caller has checked
-// Retractable under the event's lock. Its revision still moves (no toast:
-// nobody sees it), so a command read before the retraction is refused.
+// Retract withdraws the event as if it never was (never listed); its pending
+// notices are cancelled. The caller has checked Retractable under the event's
+// lock. Its revision still moves, so a command read before the retraction is
+// refused.
 func Retract(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 	e.State, e.Rev, e.ChangedAt = StateRetracted, e.Rev+1, now
 	told(ctx, tx, e)
@@ -918,8 +900,8 @@ func Retract(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 	return dropHolds(ctx, tx, e.ID)
 }
 
-// Close is E9 (and A4): the author deleted the comment. Quiet: the person
-// did it.
+// Close ends the event because the author deleted the comment. Quiet: the
+// person did it.
 func Close(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 	if e.State != StateActive {
 		return nil
@@ -941,8 +923,8 @@ func Close(ctx context.Context, tx pgx.Tx, e *Event, now time.Time) error {
 	return dropHolds(ctx, tx, e.ID)
 }
 
-// Unsilence is E10: a silent removal becomes an ordinary one, listed and
-// appealable, with a toast.
+// Unsilence makes a silent removal an ordinary one, listed and appealable, with
+// a toast.
 func Unsilence(ctx context.Context, tx pgx.Tx, e *Event, reports []ids.ID, now time.Time) error {
 	if e.State != StateActive || !e.Silent {
 		return errors.New("refused: only an active silent removal can be unsilenced. Nothing changed")
@@ -960,8 +942,8 @@ func Unsilence(ctx context.Context, tx pgx.Tx, e *Event, reports []ids.ID, now t
 	return holdReports(ctx, tx, e.ID, ReportComment, reports, now)
 }
 
-// NewBan is E6's record: what the ban was for (design §3: messages,
-// comments or the account's use) and the report it rests on.
+// NewBan is a ban's record: what the ban was for (messages, comments or the
+// account's use) and the report it rests on.
 type NewBan struct {
 	Account ids.ID
 	Rule    int
@@ -1004,11 +986,11 @@ func RecordBan(ctx context.Context, tx pgx.Tx, a NewBan) (*Event, error) {
 	return e, queue(ctx, tx, e, true, a.Now)
 }
 
-// repairStaleBan reverses an active ban decision that is not the account's
-// ban now (a previous build lifted the ban, or lifted it and banned again,
-// during a deploy), and answers its waiting appeal. The toast, the push and
-// the email ("open again") go only when the account is open: a ban in force
-// gets its own decision, and nobody is told the old one ended.
+// repairStaleBan reverses an active ban decision that is not the account's ban
+// now (a previous build changed the ban during a deploy), and answers its
+// waiting appeal. The toast, the push and the email ("open again") go only when
+// the account is open: a ban in force gets its own decision, and nobody is told
+// the old one ended.
 func repairStaleBan(ctx context.Context, tx pgx.Tx, e *Event, banned bool, now time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE mod_events SET state = 'reversed', reversed_at = $2, rev = rev + 1,
 		toast_rev = CASE WHEN $3 THEN toast_rev ELSE rev + 1 END, changed_at = $2
@@ -1034,9 +1016,8 @@ func repairStaleBan(ctx context.Context, tx pgx.Tx, e *Event, banned bool, now t
 // The fixed answers of design §5.
 var AnswerCodes = []string{"kept", "rule", "context"}
 
-// Uphold is A2 for a removal or a ban: the decision stands, the appeal is
-// answered with a fixed code and an optional note (checked by the caller),
-// with a toast and a push; a ban's answer also goes by email.
+// Uphold keeps a removal or a ban: the appeal is answered with a fixed code and
+// an optional note, with a toast and a push; a ban's answer also goes by email.
 func Uphold(ctx context.Context, tx pgx.Tx, e *Event, code string, note *string, by string, now time.Time) error {
 	if e.State != StateActive {
 		return ErrNotActive
@@ -1064,9 +1045,9 @@ func Uphold(ctx context.Context, tx pgx.Tx, e *Event, code string, note *string,
 	return queue(ctx, tx, e, e.Kind == KindBan, now)
 }
 
-// UpholdHidden is A2 for a hidden comment: the hold's appeal is answered
-// by the removal (E3), with no code or note; the removal is a new decision
-// the person can appeal once more. A push tells them.
+// UpholdHidden answers the appeal of a hold by the removal, with no code or
+// note; the removal is a new decision the person can appeal once more. A push
+// tells them.
 func UpholdHidden(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string, reports []ids.ID, now time.Time) error {
 	if e.State != StateActive {
 		return ErrNotActive
@@ -1091,9 +1072,8 @@ func UpholdHidden(ctx context.Context, tx pgx.Tx, e *Event, rule int, by string,
 	return queue(ctx, tx, e, false, now)
 }
 
-// queue inserts the event's push (and email) for its current revision,
-// held OutboxHold. A row of an older revision still pending is dropped by
-// the sender, which sends only the current one.
+// queue inserts the event's push (and email) for its current revision, held
+// OutboxHold. The sender drops a pending row of an older revision.
 func queue(ctx context.Context, tx pgx.Tx, e *Event, email bool, now time.Time) error {
 	channels := []string{"push"}
 	if email {
@@ -1110,22 +1090,17 @@ func queue(ctx context.Context, tx pgx.Tx, e *Event, email bool, now time.Time) 
 	return nil
 }
 
-// DeleteAccount is E11 and A5 for Delete Account: every event of the
-// account goes, with its appeals, holds and pending notices (by the
-// tables' cascade). The ban record (tombstones, sanctions, the banned/
-// object) is not here and stays.
-// LockLogShared is the shared side of db.AdvisoryClassModLog, before a log row
-// naming account. Delete Account's clearing takes it exclusive, as the last
-// lock of the deletion. Whichever commits first, the other sees it: a row
+// LockLogShared is the shared side of db.AdvisoryClassModLog, taken before a
+// log row naming account. Delete Account's clearing takes it exclusive, as the
+// last lock of the deletion. Whichever commits first, the other sees it: a row
 // written first is cleared, a row written after names nobody.
 func LockLogShared(ctx context.Context, q db.Querier, account ids.ID) error {
 	return db.XactLockShared(ctx, q, db.AdvisoryClassModLog, account.String())
 }
 
-// ClearAccountLog is Delete Account's last step: the operator's log of
-// comment decisions, appeals and site claims keeps its ids and rules, never the account
-// once it is gone (the privacy policy keeps only the log of bans with the
-// account).
+// ClearAccountLog is Delete Account's last step: the operator's log of comment
+// decisions, appeals and site claims keeps its ids and rules, never the account
+// (the privacy policy keeps only the log of bans with the account).
 func ClearAccountLog(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	if err := db.XactLock(ctx, tx, db.AdvisoryClassModLog, account.String()); err != nil {
 		return err
@@ -1138,13 +1113,16 @@ func ClearAccountLog(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	return err
 }
 
+// DeleteAccount deletes every event of the account, with its appeals, holds
+// and pending notices (by the tables' cascade). The ban record (tombstones,
+// sanctions, the banned/ object) is not here and stays.
 func DeleteAccount(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM mod_events WHERE account_id = $1`, account); err != nil {
 		return err
 	}
-	// The Notices counters keyed by the account go too (design §9). Every
-	// count of them is written under a lock on the account row, which the
-	// deletion holds: one written before is seen here, one after is refused.
+	// Every count of the Notices counters is written under a lock on the
+	// account row, which the deletion holds: one written before is seen here,
+	// one after is refused.
 	_, err := tx.Exec(ctx, `DELETE FROM rate_limits WHERE key = $1 AND bucket = ANY($2)`, account[:], AccountRateBuckets)
 	return err
 }
@@ -1160,13 +1138,11 @@ const (
 // AccountRateBuckets are deleted with the account (DeleteAccount).
 var AccountRateBuckets = []string{BucketNoticesRead, BucketNoticesSeen, BucketAppealAccount}
 
-// ReportOutcome records the reporter's quiet entry for a closed report
-// (design §11 step 5): "Report reviewed" with whether Plain acted. Never
-// which action, never the reported person's outcome. A second close with
-// another outcome changes the entry; the same outcome changes nothing. A
-// reporter whose account is gone gets nothing.
-// kind is the report's (ReportMessage or ReportComment): a Messages report
-// and a comment report can share an id, and each has its own entry.
+// ReportOutcome records the reporter's quiet entry for a closed report: "Report
+// reviewed" with whether Plain acted, never which action, never the reported
+// person's outcome. A second close with another outcome changes the entry. A
+// reporter whose account is gone gets nothing. A Messages report and a comment
+// report can share an id, and each kind has its own entry.
 func ReportOutcome(ctx context.Context, tx pgx.Tx, kind string, reporter, report ids.ID, received time.Time, host *string, acted bool, now time.Time) error {
 	_, err := ReportOutcomeWrote(ctx, tx, kind, reporter, report, received, host, acted, now)
 	return err
@@ -1187,8 +1163,7 @@ func ReportOutcomeWrote(ctx context.Context, tx pgx.Tx, kind string, reporter, r
 	if acted {
 		outcome = "acted"
 	}
-	// The reporter's row, held against its Delete Account until this
-	// commits (which deletes the account's decisions after the row).
+	// The reporter's row, held against its Delete Account until this commits.
 	var one int
 	if err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR KEY SHARE`, reporter).Scan(&one); errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -1196,9 +1171,8 @@ func ReportOutcomeWrote(ctx context.Context, tx pgx.Tx, kind string, reporter, r
 		return false, err
 	}
 	// The entry is the reporter's own (the key holds the account): an id
-	// another reporter used before its report was purged never reaches
-	// their entry. The same reporter reusing an id gets the new report's
-	// site and date.
+	// another reporter used before never reaches their entry. The same reporter
+	// reusing an id gets the new report's site and date.
 	tag, err := tx.Exec(ctx, `INSERT INTO mod_events (id, account_id, kind, at, host, state, rev, toast_rev, changed_at, report_id, report_kind, outcome)
 		VALUES ($1, $2, 'report', $3, $4, 'closed', 1, 0, $5, $6, $8, $7)
 		ON CONFLICT (report_kind, report_id, account_id) WHERE kind = 'report'
@@ -1221,8 +1195,8 @@ type Counts struct {
 	// Alone: decisions of comments that are gone, taken as they stand
 	// (BackfillAlone).
 	Alone int64
-	// ReportEntries: reporters' entries added or corrected for reports a
-	// previous build closed during the deploy (ReportEntryTargets).
+	// ReportEntries: reporters' entries added or corrected
+	// (ReportEntryTargets).
 	ReportEntries int64
 }
 
@@ -1252,17 +1226,15 @@ type ReportEntryTarget struct {
 }
 
 // ReportEntryKeep is how long a reporter's entry lives, from its report's
-// arrival, seen or not: never longer than the report it tells of (the
-// privacy policy's 90 days). Expire's interval is the same.
+// arrival, seen or not: never longer than the report it tells of (the privacy
+// policy's 90 days). Expire's interval is the same.
 const ReportEntryKeep = 90 * 24 * time.Hour
 
-// ReportEntryTargets reads, without locks, the reports closed since this
-// feature's migration (0032) whose reporter has no entry, or one that says
-// another outcome: a previous build closed them (or closed one again with
-// another outcome) during the deploy, and only this build writes entries. Only
-// closes of the last 30 days: an entry retention removed (90 days after its
-// close at the soonest) is never written again. Only reports that arrived
-// in the last 90 days: an older one's entry would already be gone.
+// ReportEntryTargets reads, without locks, the closed reports whose reporter
+// has no entry, or one that says another outcome: a previous build closed them
+// during a deploy, and only this build writes entries. Only closes of the last
+// 30 days, so an entry retention removed is never written again, and only
+// reports that arrived in the last 90 days.
 func ReportEntryTargets(ctx context.Context, q db.Querier, now time.Time) ([]ReportEntryTarget, error) {
 	rows, err := q.Query(ctx, `WITH since AS (SELECT greatest(applied_at, $1::timestamptz - interval '30 days') AS t FROM schema_migrations WHERE name = 'mod_notices')
 		SELECT 'message', r.report_id FROM reports r, since WHERE r.state = 'closed' AND r.closed_at >= since.t
@@ -1283,10 +1255,10 @@ func ReportEntryTargets(ctx context.Context, q db.Querier, now time.Time) ([]Rep
 	})
 }
 
-// BackfillReportEntry gives one closed report's reporter its entry, or
-// corrects an entry that says another outcome, in reports close's lock
-// order: the reporter's account, the report, then the entry. A report gone,
-// reopened or given its right entry since is left alone.
+// BackfillReportEntry gives one closed report's reporter its entry, or corrects
+// it, in reports close's lock order: the reporter's account, the report, then
+// the entry. A report gone, reopened or given its right entry since is left
+// alone.
 func BackfillReportEntry(ctx context.Context, tx pgx.Tx, t ReportEntryTarget, now time.Time) (Counts, error) {
 	var c Counts
 	table, col, received, host := "reports", "report_id", "received_at", "NULL::text"
@@ -1337,21 +1309,18 @@ func BackfillReportEntry(ctx context.Context, tx pgx.Tx, t ReportEntryTarget, no
 	return c, nil
 }
 
-// The backfill (design §6) gives every standing restriction its decision
-// and repairs what a previous build or a crash left: an active ban decision
-// on an account that is not banned is reversed, a comment decision whose
-// comment is visible again is reversed, one whose author deleted the
-// comment is closed, a hold a previous build turned into a removal becomes
-// the removal, and decisions of accounts that no longer exist go. It runs
-// in steps: Targets reads, without locks, what may need a change; then each
-// target is decided again in its own transaction under the locks the live
-// paths take (BackfillBan: the account's row; BackfillComment: the
-// author's guard, the root, the comment and its reports), from what is
-// true under those locks. So it is safe at any time, beside unban, ban, the
-// comment moves and Delete Account, and running it again changes nothing.
-// A repair tells the person exactly as the live action would (Reverse's
-// and UpholdHidden's notices), once: the decision it repairs is no longer
-// in the state that would repair it again.
+// The backfill gives every standing restriction its decision and repairs what a
+// previous build or a crash left: an active ban decision on an account that is
+// not banned is reversed, a comment decision whose comment is visible again is
+// reversed, one whose author deleted the comment is closed, a hold that became
+// a removal becomes the removal, and decisions of accounts that no longer exist
+// go.
+//
+// Targets reads, without locks, what may need a change; then each target is
+// decided again in its own transaction, under the locks the live paths take and
+// from what is true under them. So it is safe beside any live path, and running
+// it again changes nothing. A repair tells the person exactly as the live
+// action would, once.
 
 // Targets is what a backfill run looks at.
 type Targets struct {
@@ -1360,16 +1329,15 @@ type Targets struct {
 	// Comments are comments whose state and active decision disagree, or
 	// whose active decision is not theirs now.
 	Comments []ids.ID
-	// Alone are active comment decisions whose comment is gone and that are
-	// not its now (the previous build changed it before its thread expired).
+	// Alone are active comment decisions whose comment is gone and that are not
+	// its now (the previous build changed it before its thread expired).
 	Alone []ids.ID
 }
 
-// AutoReporters is how many people's reports an automatic hold needs
-// before its notice says "after reports" (`auto`): with fewer, the people
-// behind it are too few to stay unnamed (design §2), and the notice says a
-// person will decide, which is true as well. PLAIN_AUTO_HOLD_REPORTERS may
-// be 2; its holds then show as not automatic.
+// AutoReporters is how many people's reports an automatic hold needs before its
+// notice says "after reports" (`auto`). With fewer, the people behind it are
+// too few to stay unnamed, and the notice says a person will decide, which is
+// true as well. PLAIN_AUTO_HOLD_REPORTERS may be 2.
 const AutoReporters = 3
 
 // autoHoldReporters reads the number of reporters from an automatic
@@ -1405,13 +1373,11 @@ func BanDecisionGaps(ctx context.Context, q db.Querier) (missing, stale int, err
 }
 
 // LockFloor takes the floors' lock (db.AdvisoryClassModFloor) for the
-// transaction: the revision floor (mod_floor) and the stamp floor
-// (stamp_floor), one lock for both. Every write that adds a floor row takes it
-// first (compaction only deletes rows under the highest, which never moves the
-// floor, and takes none; review 97-5) (after its accounts rows, before any
-// decision or count row: the package's order, after 2), so writes of the floor
-// run one at a time and each lands above every one before it: a generation
-// read while one was uncommitted never comes back (review 95-1). 0032's
+// transaction: one lock for the revision floor (mod_floor) and the stamp floor
+// (stamp_floor). Every write that adds a floor row takes it first, after its
+// accounts rows and before any decision or count row, so each lands above every
+// one before it and a generation read while one was uncommitted never comes
+// back. Compaction takes none: it only deletes rows under the highest. 0032's
 // trigger takes it too, for a path that did not.
 func LockFloor(ctx context.Context, q db.Querier) error {
 	return db.XactLockID(ctx, q, db.AdvisoryClassModFloor, 0)
@@ -1458,28 +1424,25 @@ const (
 // stamp_floor). Expire and ForgetBanCounts run it last.
 const compactStampFloor = `DELETE FROM stamp_floor WHERE stamp < (SELECT max(stamp) FROM stamp_floor)`
 
-// forgetStamps deletes the stamps the CTE "gone" names (a target per row)
-// and, when it deleted any, gives the stamp floor a fresh value of the
-// sequence: an account with no stamp reads the floor, so its token never
-// comes back. The caller holds the floor's lock, so the value is drawn
-// after every floor write before it committed, and the floor only rises.
-// Its statement runs after the one that deletes the same targets' counts,
-// never in one statement with it (PostgreSQL runs a statement's modifying
-// CTEs in no set order): counts, then stamps, the order every write takes
-// (0031's target_stamped stamps after the count), so the two never wait
-// in a cycle (review 101-1).
+// forgetStamps deletes the stamps the CTE "gone" names (a target per row) and,
+// when it deleted any, gives the stamp floor a fresh value of the sequence, so
+// a forgotten account's token never comes back. The caller holds the floor's
+// lock.
+//
+// Its statement runs after the one that deletes the same targets' counts, never
+// in one statement with it (PostgreSQL runs a statement's modifying CTEs in no
+// set order): counts, then stamps, is the order every write takes, so the two
+// never wait in a cycle.
 const forgetStamps = ` s AS (DELETE FROM target_stamps WHERE target IN (SELECT target FROM gone) RETURNING 1)
 	INSERT INTO stamp_floor (stamp) SELECT nextval('target_stamp') WHERE EXISTS (SELECT 1 FROM s)`
 
-// ForgetBanCounts deletes the ban change count and the stamp of each
-// account that is not banned and has no ban decision left (review 86):
-// nothing compares with them, and they would tell that the account was
-// banned once, past the retention of every record of it. Forgetting a
-// stamp raises the stamp floor in the same transaction (a row naming
-// nothing), so the account's generation never repeats one read before
-// (review 91-1). Each under the account's row lock, which every ban and
-// unban takes before it counts (0031), so a ban that comes meanwhile either
-// finds the count gone and starts it again, or is seen by the checks here.
+// ForgetBanCounts deletes the ban change count and the stamp of each account
+// that is not banned and has no ban decision left: they would tell that the
+// account was banned once, past the retention of every record of it. Forgetting
+// a stamp raises the stamp floor in the same transaction, so the account's
+// generation never repeats. Each under the account's row lock, which every ban
+// and unban takes before it counts, so a ban that comes meanwhile either starts
+// the count again or is seen by the checks here.
 func ForgetBanCounts(ctx context.Context, pool interface {
 	db.Beginner
 	db.Querier
@@ -1506,9 +1469,9 @@ func ForgetBanCounts(ctx context.Context, pool interface {
 			if err := LockFloor(ctx, tx); err != nil {
 				return err
 			}
-			// Statements after the locks: they see a decision committed
-			// before the lock was granted, and every floor row. The count,
-			// then the stamp (forgetStamps).
+			// Statements after the locks see a decision committed before the
+			// lock was granted, and every floor row. The count, then the stamp
+			// (forgetStamps).
 			const gone = `WITH gone AS (SELECT $2::text AS target
 					WHERE NOT EXISTS (SELECT 1 FROM mod_events e WHERE e.kind = 'ban' AND e.account_id = $1))`
 			if _, err := tx.Exec(ctx, gone+` DELETE FROM target_changes WHERE target IN (SELECT target FROM gone)`, id, "b:"+id.String()); err != nil {
@@ -1520,8 +1483,7 @@ func ForgetBanCounts(ctx context.Context, pool interface {
 			return err
 		}
 	}
-	// Each forgotten stamp added a floor row: the floor keeps its highest
-	// (review 93-2).
+	// Each forgotten stamp added a floor row: keep only the highest.
 	if len(accounts) == 0 {
 		return nil
 	}
@@ -1529,9 +1491,8 @@ func ForgetBanCounts(ctx context.Context, pool interface {
 	return err
 }
 
-// FindTargets reads the targets, without locks. The removed comments are
-// read with the log of removals once (a note is the comment's id), only for
-// comments with no active decision.
+// FindTargets reads the targets, without locks. The log of removals is read
+// once (a note is the comment's id), only for comments with no active decision.
 func FindTargets(ctx context.Context, q db.Querier, now time.Time) (Targets, error) {
 	var t Targets
 	rows, err := q.Query(ctx, `SELECT a.id FROM accounts a WHERE a.banned_at IS NOT NULL
@@ -1584,19 +1545,18 @@ func DeleteOrphans(ctx context.Context, q db.Querier) (int64, error) {
 // decisionsWhere is the prefix of a retention statement deleteDecisions runs.
 const decisionsWhere = `DELETE FROM mod_events e WHERE `
 
-// deleteDecisions deletes the decisions cond names (a condition on
-// mod_events e; $1 is now), one target at a time (review 108-3). A comment's
-// or a ban's decision going moves its target's stamp (0032's
-// mod_events_stamped), so each target's go in a transaction of its own,
-// under the locks every writer of that target takes, in the package's
-// order: the account's row (a ban) or its author's guard (a comment, as
-// every comment move takes it), then the floors' lock (the deletion writes
-// the revision floor), then the comment's row, then its decisions and their
-// stamp. So it never holds one target's stamp while it waits for another's
-// (comment expiry and Delete Account stamp several), nor waits for a
-// target's lock while it holds its decision. Reporters' entries change no
-// target: they go together, under the floors' lock. In a caller's
-// transaction (the restore step, alone) every step runs in it.
+// deleteDecisions deletes the decisions cond names (a condition on mod_events
+// e; $1 is now), one target at a time. A decision going moves its target's
+// stamp (0032's mod_events_stamped), so each target's go in a transaction of
+// their own, under the locks every writer of that target takes, in the
+// package's order: the account's row (a ban) or its author's guard (a comment),
+// the floors' lock, the comment's row, then its decisions and their stamp. So
+// it never holds one target's stamp while it waits for another's, nor waits for
+// a target's lock while it holds its decision.
+//
+// Reporters' entries change no target: they go together, under the floors'
+// lock. In a caller's transaction (the restore step, alone) every step runs in
+// it.
 func deleteDecisions(ctx context.Context, q db.Querier, cond string, now time.Time) (int64, error) {
 	where := `$1::timestamptz IS NOT NULL AND (` + cond + `)`
 	var n int64
@@ -1643,12 +1603,11 @@ func deleteDecisions(ctx context.Context, q db.Querier, cond string, now time.Ti
 		}
 		if err := inTx(func(tx pgx.Tx) error {
 			match, arg := `e.kind = 'ban' AND e.account_id = $2`, any(t.account)
-			// The account's row first, in the package's order (accounts
-			// rows, then the floors' lock, then the guard), the order Delete
-			// Account takes them in: retention never holds the guard while
-			// it waits for the floor a deletion holds (review 110-1). A ban
-			// takes it FOR UPDATE, as ban and unban do; a comment FOR SHARE,
-			// as a comment's report does.
+			// The account's row first, then the floors' lock, then the guard,
+			// as Delete Account takes them: retention never holds the guard
+			// while it waits for the floor a deletion holds. A ban takes the
+			// row FOR UPDATE, as ban and unban do; a comment FOR SHARE, as a
+			// comment's report does.
 			lock := `SELECT 1 FROM accounts WHERE id = $1 FOR SHARE`
 			if t.ban {
 				lock = `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`
@@ -1663,9 +1622,9 @@ func deleteDecisions(ctx context.Context, q db.Querier, cond string, now time.Ti
 				return err
 			}
 			if !t.ban && here {
-				// The author's guard (comments' guard). Only while the
-				// account is there, read under its lock: a deletion that
-				// finished meanwhile gets no guard back (review 110).
+				// The author's guard, only while the account is there, read
+				// under its lock: a deletion that finished meanwhile gets no
+				// guard back.
 				if _, err := tx.Exec(ctx, `INSERT INTO account_guard (account_id) VALUES ($1) ON CONFLICT DO NOTHING`, t.account); err != nil {
 					return err
 				}
@@ -1690,9 +1649,9 @@ func deleteDecisions(ctx context.Context, q db.Querier, cond string, now time.Ti
 	return n, nil
 }
 
-// BackfillBan decides one account's ban decision again. It takes the
-// account's row FOR UPDATE first (as ban and unban do), so it reads the ban
-// as it is and no unban or ban can change it until this commits.
+// BackfillBan decides one account's ban decision again. It takes the account's
+// row FOR UPDATE first, as ban and unban do, so the ban cannot change until
+// this commits.
 func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) (Counts, error) {
 	var c Counts
 	var banned *time.Time
@@ -1704,13 +1663,12 @@ func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) 
 	if err != nil {
 		return c, err
 	}
-	// The report its last ban rests on, read and kept before the decision's
-	// row is touched (the package's order).
-	// The ban's report is in the table its sanction names; one the previous
-	// build wrote names none, and its id is looked for in both: when both
-	// hold a report with it, both are kept (more evidence, never less). A
-	// report counts only if it names the account and came before the ban: a
-	// client picks report ids, so an id alone can name someone else's.
+	// The report its last ban rests on, read and kept before the decision's row
+	// is touched (the package's order), in the table its sanction names. One
+	// the previous build wrote names none, so its id is looked for in both, and
+	// both are kept if both have it. A report counts only if it names the
+	// account and came before the ban: a client picks report ids, so an id
+	// alone can name someone else's.
 	var report *ids.ID
 	var basis, source *string
 	var kinds []string
@@ -1742,10 +1700,9 @@ func BackfillBan(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) 
 		return c, err
 	}
 	if banned != nil && ev != nil && (!current || !ev.At.Equal(*banned) || ev.Rule == nil || rule == nil || *ev.Rule != *rule) {
-		// The decision is not of the ban in force: a previous build lifted
-		// it and banned again, or changed the rule. It ends as reversed,
-		// quietly (the account is closed), and the ban now gets its own
-		// decision below.
+		// The decision is not of the ban in force: a previous build lifted it
+		// and banned again, or changed the rule. It ends as reversed, quietly
+		// (the account is closed), and the ban gets its own decision below.
 		c.Reversed++
 		if err := repairStaleBan(ctx, tx, ev, true, now); err != nil {
 			return c, err
@@ -1791,20 +1748,19 @@ type Comment struct {
 	Account *ids.ID
 	Body    *string
 	State   string
-	// Readable: a reader could read it if it were visible (its root is
-	// live, its author not banned, its site's comments on). Recorded as
-	// restored when a repair reverses its decision.
+	// Readable: a reader could read it if it were visible (its root is live,
+	// its author not banned, its site's comments on). Recorded as restored when
+	// a repair reverses its decision.
 	Readable bool
 }
 
-// BackfillComment decides one comment's decision again. The caller holds
-// the author's guard, the comment's root, the comment and its reports
-// (comments' moves' locks); this takes the decision's row next. A decision
-// that is not the comment's now (the previous build changed it) is decided
-// from what the comment is: undone when it is visible, closed when its
-// author deleted it, the removal when a hold was removed, and replaced by
-// the hold in force when the comment is held again. Each tells the person
-// as the live command would.
+// BackfillComment decides one comment's decision again. The caller holds the
+// author's guard, the comment's root, the comment and its reports; this takes
+// the decision's row next. A decision that is not the comment's now is decided
+// from what the comment is: undone when it is visible, closed when its author
+// deleted it, the removal when a hold was removed, and replaced by the hold in
+// force when the comment is held again. Each tells the person as the live
+// command would.
 func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) (Counts, error) {
 	var c Counts
 	ev, current, err := lock(ctx, tx, activeComment, cm.ID)
@@ -1816,8 +1772,7 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 		switch {
 		case cm.State == "visible":
 			// A previous build restored it: reversed as comments restore does,
-			// with the same notices (a push when it answers an appeal or the
-			// person was shown the removal).
+			// with the same notices.
 			c.Reversed++
 			restored := cm.Readable
 			_, err := Reverse(ctx, tx, ev, Reversal{Restored: &restored, By: "server", Now: now})
@@ -1826,9 +1781,9 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 			c.Closed++
 			return c, Close(ctx, tx, ev, now)
 		case cm.State == "removed" && ev.Phase != nil && *ev.Phase == PhaseHidden:
-			// A hold a previous build removed: the removal, with that
-			// removal's rule; a waiting appeal of the hold is answered by it,
-			// with a push, as appeals uphold does.
+			// A hold a previous build removed: the removal, with that removal's
+			// rule. It answers a waiting appeal of the hold, with a push, as
+			// appeals uphold does.
 			rule, removedAt, err := lastRemoval(ctx, tx, cm.ID)
 			if err != nil {
 				return c, err
@@ -1872,10 +1827,9 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 			return c, nil
 		case cm.State == "held" || cm.State == "removed":
 			// A previous build lifted the restriction and held or removed the
-			// comment again: the decision was reversed then (as comments
-			// restore does, with its notices), and the restriction in force is
-			// a new decision with its own appeal, made below from that build's
-			// log.
+			// comment again: the decision is reversed as of then, as comments
+			// restore does, and the restriction in force is a new decision with
+			// its own appeal, made below from that build's log.
 			c.Reversed++
 			restored := false // not readable now: the restriction in force is the new decision
 			if _, err := Reverse(ctx, tx, ev, Reversal{Restored: &restored, By: "server", Now: now}); err != nil {
@@ -1956,12 +1910,11 @@ func BackfillComment(ctx context.Context, tx pgx.Tx, cm Comment, now time.Time) 
 	return c, holdReports(ctx, tx, e.ID, ReportComment, reports, e.At)
 }
 
-// BackfillAlone decides again an active decision whose comment is gone and
-// that is not its comment's: a previous build changed the comment before
-// its thread expired. Nothing is left to restore or remove, so the
-// decision stands alone, as it is, for the operator to answer. The caller
-// holds the account's guard and saw the comment row absent (a gone id is
-// never taken again while a decision names it).
+// BackfillAlone decides again an active decision whose comment is gone and that
+// is not its comment's. Nothing is left to restore or remove, so the decision
+// stands alone, as it is, for the operator to answer. The caller holds the
+// account's guard and saw the comment row absent (a gone id is never taken
+// again while a decision names it).
 func BackfillAlone(ctx context.Context, tx pgx.Tx, event ids.ID, now time.Time) (Counts, error) {
 	var c Counts
 	ev, current, err := lock(ctx, tx, `e.id = $1`, event)
@@ -2005,9 +1958,8 @@ func ReadComment(ctx context.Context, q db.Querier, id ids.ID) (*Comment, error)
 }
 
 // Backfill runs every step in the caller's one transaction: for the restore
-// step (operations 7.4), which runs while nothing else does. Live, use the
-// step-by-step form (comments.BackfillDecisions), which locks each target
-// as the live paths do.
+// step (operations 7.4), which runs while nothing else does. Live, use
+// comments.BackfillDecisions, which locks each target as the live paths do.
 func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 	var c Counts
 	n, err := DeleteOrphans(ctx, tx)
@@ -2050,30 +2002,30 @@ func Backfill(ctx context.Context, tx pgx.Tx, now time.Time) (Counts, error) {
 	return c, nil
 }
 
-// Expire is the daily retention of design §9. An event goes when nothing
-// keeps it: not while its restriction stands (an active ban, or an active
-// hold of a comment that still exists), not while an appeal waits, not
-// before its appeal window closed; then 90 days after its last change, or
-// a year after it when no app acknowledged that change. A silent or
-// retracted event goes 90 days after its last change. Events of accounts
-// that no longer exist go (a deletion by a previous build). A report hold
-// goes once its decision is no longer active, once the window closed and
-// no appeal waits, and in any case 180 days after the decision; the report
-// then gets its own release time back. Outbox
-// rows go 7 days after they ended; a pending one that never could leave
-// goes after 7 days too.
+// Expire is the daily retention:
+//
+//   - An event stays while its restriction stands (an active ban, or an active
+//     hold of a comment that still exists), while an appeal waits, and until
+//     its appeal window closed. Then it goes 90 days after its last change, or
+//     a year after it when no app acknowledged that change.
+//   - A silent or retracted event goes after 90 days. Events of accounts that
+//     no longer exist go.
+//   - A report hold goes once its decision is no longer active, or once the
+//     window closed and no appeal waits, and in any case 180 days after the
+//     decision; the report then gets its own release time back.
+//   - Outbox rows go 7 days after they ended, or after 7 days when they never
+//     could leave.
 func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 	for _, s := range []string{
 		`DELETE FROM mod_events e WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = e.account_id)`,
-		// A Delete Account by a previous build left its comment and appeal
-		// log rows naming the account: they lose it, as ClearAccountLog does.
+		// A Delete Account by a previous build left its log rows naming the
+		// account: they lose it, as ClearAccountLog does.
 		`UPDATE ops_log l SET account_id = NULL WHERE l.account_id IS NOT NULL AND (l.command LIKE 'comments %' OR l.command LIKE 'appeals %' OR l.command LIKE 'claims %')
 			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.account_id)`,
 		// So does a pending appeal answer's claim (op_account).
 		`UPDATE ops_log l SET op_account = NULL WHERE l.op_account IS NOT NULL AND l.command LIKE 'appeals %'
 			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.op_account)`,
-		// A reporter's entry goes with its report's own time: 90 days from
-		// when the report arrived, seen or not.
+		// A reporter's entry goes with its report's own time (ReportEntryKeep).
 		`DELETE FROM mod_events e WHERE e.kind = 'report' AND e.at <= $1::timestamptz - interval '90 days'`,
 		// A silent decision goes 90 days after the action, whatever changed
 		// it later (a restore); a retracted one 90 days after it was taken back.
@@ -2086,16 +2038,14 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 			AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')
 			AND (e.appeal_until IS NULL OR e.appeal_until < $1)
 			AND ((e.seen_rev >= e.rev AND e.changed_at < $1::timestamptz - interval '90 days') OR e.changed_at < $1::timestamptz - interval '365 days')`,
-		// A target's count and stamp go once nothing can compare with them:
-		// its comment is gone and no decision names it, or its account is
-		// gone (with its decisions). A comment's stay while its row does, so
-		// its token (which also names the comment's incarnation) needs no
-		// floor. The counts first, then the stamps, each its own statement
-		// (forgetStamps: the order every write takes).
+		// A target's count and stamp go once nothing can compare with them. A
+		// comment's stay while its row does, so its token (which also names the
+		// comment's incarnation) needs no floor. The counts first, then the
+		// stamps, each its own statement (forgetStamps).
 		`DELETE FROM target_changes WHERE target IN (` + goneComments + `)`,
 		`DELETE FROM target_stamps WHERE target IN (` + goneComments + `)`,
 		// A gone account's stamp raises the stamp floor as it goes, as
-		// ForgetBanCounts does: its generation never repeats (review 93-1).
+		// ForgetBanCounts does: its generation never repeats.
 		`DELETE FROM target_changes WHERE target IN (` + goneAccounts + `)`,
 		`WITH gone AS (` + goneAccounts + `),` + forgetStamps,
 		compactFloor,
@@ -2133,13 +2083,11 @@ const holdEnded = `(e.state <> 'active' OR h.at < $1::timestamptz - interval '18
 	OR (e.appeal_until IS NOT NULL AND e.appeal_until < $1
 		AND NOT EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = e.id AND p.state = 'waiting')))`
 
-// expireHolds deletes the report holds that ended. The decisions are read
-// first; then each decision's row is locked, in its own transaction, and
-// the end checked again in a new statement, so a decision that changed
-// while the read ran (a removal that opens a new window) is seen as it is
-// now and its holds kept. The decision row comes before its holds (the
-// package's order); one row a transaction, so it never waits in a cycle
-// with a path that locks several decisions (Delete Account).
+// expireHolds deletes the report holds that ended. Each decision's row is
+// locked in its own transaction, and the end checked again in a new statement,
+// so a decision that changed while the read ran keeps its holds. One row a
+// transaction, the decision before its holds, so it never waits in a cycle with
+// a path that locks several decisions (Delete Account).
 func expireHolds(ctx context.Context, q db.Querier, now time.Time) error {
 	pool, ok := q.(db.Beginner)
 	if !ok {
@@ -2165,18 +2113,18 @@ func expireHolds(ctx context.Context, q db.Querier, now time.Time) error {
 }
 
 // restrictionWaits is true of a report (row x of t's table; since is a time
-// parameter, HoldLife before now) that a restriction the previous build
-// made during the deploy overlap rests on, while the backfill has not given
-// it its decision (and that decision's hold) yet. 0031's sanctions_kept
-// and comments_kept keep such a report in the restriction's own
-// transaction; neither releaseKeeps nor PurgeReports lets it go before the
-// backfill holds it (reviews 88-1, 96-2). A ban: the last sanction of a
-// banned account names the report, a ban made after since, and no ban
-// decision of that account made at or after the ban exists, nor one that
-// is its target's now (every sanction moves the count, so a decision that
-// is current was made after it: the backfill's of a ban the previous build
-// repeated keeps the first ban's date, review 115-1) (the report matched as
-// the backfill does: it names the banned account and came before the ban). A hold or removal: commentWaits.
+// parameter, HoldLife before now) that a restriction the previous build made
+// during a deploy overlap rests on, while the backfill has not given it its
+// decision yet. 0031's sanctions_kept and comments_kept keep such a report in
+// the restriction's own transaction; neither releaseKeeps nor PurgeReports lets
+// it go before the backfill holds it.
+//
+// A ban waits when the last sanction of a banned account names the report
+// (which names the account and came before the ban), the ban was made after
+// since, and the account has no ban decision made at or after the ban, nor one
+// that is its target's now. The second matters because the backfill's decision
+// of a repeated ban keeps the first ban's date. A hold or removal:
+// commentWaits.
 func restrictionWaits(t ReportTable, since string) string {
 	match := `s.account_id = ANY (x.reported) AND x.received_at <= s.at`
 	if t.Kind == ReportComment {
@@ -2195,15 +2143,14 @@ func restrictionWaits(t ReportTable, since string) string {
 }
 
 // commentWaits is true of a comment report (row x) whose comment is held or
-// removed with its text and has no active decision that is its own, while
-// the keep 0031's comments_kept made for that restriction lasts (now is the
-// time parameter; waits_since: no decision of the comment since, review
-// 97-3): a hold or removal the previous build made, which the backfill has
-// not decided yet (review 96-2). A keep another decision made (a ban's) never
-// waits. Bounded by the restriction's own 180 days from waits_since, never
-// by the keep's end, which another decision may move (review 99-3), so a
-// restriction the backfill never decides (its author gone, a removal past 90
-// days) keeps its reports no longer than a decision would.
+// removed with its text and has no active decision that is its own, while the
+// keep 0031's comments_kept made for that restriction lasts (now is the time
+// parameter; waits_since: no decision of the comment since). A keep another
+// decision made (a ban's) never waits.
+//
+// Bounded by the restriction's own 180 days from waits_since, never by the
+// keep's end, which another decision may move: a restriction the backfill never
+// decides keeps its reports no longer than a decision would.
 func commentWaits(now string) string {
 	return `EXISTS (SELECT 1 FROM comments c WHERE c.id = x.comment_id AND c.state IN ('held', 'removed') AND c.body IS NOT NULL
 		AND EXISTS (SELECT 1 FROM report_keeps kk WHERE kk.kind = 'comment' AND kk.report_id = x.id
@@ -2211,11 +2158,10 @@ func commentWaits(now string) string {
 		AND NOT EXISTS (SELECT 1` + fromTarget + `WHERE e.comment_id = c.id AND e.kind = 'comment' AND e.state = 'active' AND ` + currentSQL + `))`
 }
 
-// releaseKeeps gives a report no decision rests on any more its own
-// release time back (KeepReports), unless someone changed it since: both
-// builds' retention then applies as before. A report a restriction still waits to
-// hold (restrictionWaits) keeps its keep. One report a transaction, its row before
-// its report_keeps row (the package's order).
+// releaseKeeps gives a report no decision rests on any more its own release
+// time back (KeepReports), unless someone changed it since. A report a
+// restriction still waits to hold (restrictionWaits) keeps its keep. One report
+// a transaction, its row before its report_keeps row (the package's order).
 func releaseKeeps(ctx context.Context, q db.Querier, now time.Time) error {
 	pool, ok := q.(db.Beginner)
 	if !ok {
@@ -2238,8 +2184,7 @@ func releaseKeeps(ctx context.Context, q db.Querier, now time.Time) error {
 				var prev *time.Time
 				var until time.Time
 				// Checked again after the report's lock, in a new statement: a
-				// ban that committed meanwhile (its trigger waited for the lock)
-				// is seen, and its keep stays.
+				// ban that committed meanwhile is seen, and its keep stays.
 				err := tx.QueryRow(ctx, `DELETE FROM report_keeps k WHERE k.kind = $1 AND k.report_id = $3
 					AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = k.kind AND h.report_id = k.report_id)
 					AND NOT `+waits+`
@@ -2260,16 +2205,14 @@ func releaseKeeps(ctx context.Context, q db.Querier, now time.Time) error {
 	return nil
 }
 
-// PurgeReports is expire_reports' deletion of one report table: a report
-// 90 days after receipt (received names the column), never one on hold,
-// one released from a hold 7 days after the release at the earliest (a
-// release time moved for the previous build counts as the one it
-// replaced), never one a decision rests on (report_holds), nor one a restriction
-// still waits to hold (restrictionWaits: a previous build's ban, hold or removal, before the
-// backfill). The candidates are read first; then each batch's rows are
-// locked and the conditions checked again in a new statement, so a
-// decision or ban that took a report while the read ran (it holds the
-// report's row until it commits) is seen and the report kept.
+// PurgeReports is expire_reports' deletion of one report table (received names
+// its time column): a report goes 90 days after receipt, never one on hold, one
+// released from a hold 7 days after the release at the earliest (a release time
+// moved for the previous build counts as the one it replaced), never one a
+// decision rests on (report_holds), nor one a restriction still waits to hold
+// (restrictionWaits). The candidates are read first; then each batch's rows are
+// locked and the conditions checked again in a new statement, so a decision
+// that took a report meanwhile is seen.
 func PurgeReports(ctx context.Context, pool interface {
 	db.Beginner
 	db.Querier

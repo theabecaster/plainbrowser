@@ -93,8 +93,7 @@ func (s *statusWriter) Write(b []byte) (int, error) {
 // Unwrap lets http.ResponseController reach Flush and deadlines.
 func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-// Stats counts API answers for the readiness check "errors" (operations
-// 9.2): over 5 % of at least 100 requests in the last 10 minutes were 5xx.
+// Stats counts API answers for the readiness check "errors" (ErrorsCheck).
 type Stats struct {
 	mu sync.Mutex
 	// One bucket per clock minute. Eleven of them cover at least the last
@@ -147,10 +146,10 @@ type Middleware struct {
 	Now        func() time.Time
 	Stats      *Stats
 	TrustProxy bool
-	// TrustCloudflare reads CF-Connecting-IP, but only when the peer the
-	// edge saw is in Cloudflare's published ranges (the plainbrowser.com
-	// Worker in front of the web host). A request from anywhere else keeps
-	// its own address, whatever header it sends.
+	// TrustCloudflare reads CF-Connecting-IP, but only when the peer the edge
+	// saw is in Cloudflare's published ranges (the Worker in front of the web
+	// host). A request from anywhere else keeps its own address, whatever
+	// header it sends.
 	TrustCloudflare bool
 }
 
@@ -171,9 +170,9 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 					WriteError(sw, r, ErrInternal)
 					p = nil
 				} else {
-					// Headers are out: the answer cannot become a 500. Count
-					// it as one and abort the connection or stream below, so
-					// the client never takes a cut-off body for a whole one.
+					// Headers are out: the answer cannot become a 500. Count it
+					// as one and abort the connection or stream, so the client
+					// never takes a cut-off body for a whole one.
 					sw.status = http.StatusInternalServerError
 				}
 				// The panic value may hold request data: log its type only.

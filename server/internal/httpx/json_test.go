@@ -97,8 +97,7 @@ func TestDecodeJSONIgnoresUnknownMembers(t *testing.T) {
 }
 
 // FuzzCheckJSON: whatever CheckJSON accepts, encoding/json accepts too, and
-// decoding it into a generic value never yields a duplicate-free
-// disagreement (re-encoding round-trips through CheckJSON).
+// re-encoding it round-trips through CheckJSON.
 func FuzzCheckJSON(f *testing.F) {
 	for _, s := range []string{`{"a":1}`, `[1,2,{"b":"\ud83d\ude00"}]`, `{"a":1,"a":2}`, `"\ud800"`, `1e9`, `{"a":[{}]}`} {
 		f.Add([]byte(s))

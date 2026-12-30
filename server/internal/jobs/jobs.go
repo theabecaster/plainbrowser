@@ -22,10 +22,10 @@ type Job struct {
 	Name     string
 	Interval time.Duration
 	Run      func(ctx context.Context) error
-	// Leased says the job leases its own work in the database and waits on
-	// the network. It runs beside the other jobs, one run at a time in this
-	// process, and holds no connection and no advisory lock while it runs:
-	// its leases are what keeps a second replica from doubling the work.
+	// Leased says the job leases its own work in the database and waits on the
+	// network. It runs beside the other jobs, one run at a time in this
+	// process, without a connection or an advisory lock: its leases keep a
+	// second replica from doubling the work.
 	Leased bool
 }
 

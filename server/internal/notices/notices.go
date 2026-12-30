@@ -1,9 +1,8 @@
 // Package notices is the affected person's side of moderation
-// (docs/research/mod-notices-design.md §4, §6, §7; docs/messages-api.md
-// "Moderation notices"): the four app routes that list a person's
-// notices, acknowledge them and appeal, and the outbox job that sends the
-// account push and the ban emails. The decisions themselves are recorded
-// by modevents.
+// (docs/messages-api.md "Moderation notices"): the app routes that list a
+// person's notices, acknowledge them and appeal, and the outbox job that sends
+// the account push and the ban emails. The decisions themselves are recorded by
+// modevents.
 package notices
 
 import (
@@ -75,8 +74,8 @@ type Service struct {
 
 	// betweenSteps, in tests only, runs between a send's mark and its send.
 	betweenSteps func()
-	// afterReadEvents, in tests only, runs inside HandleList and HandleOne after
-	// reading events and before currency, comment visibility, appeals and unseen.
+	// afterReadEvents, in tests only, runs inside HandleList and HandleOne
+	// after reading events and before everything read for them.
 	afterReadEvents func()
 	// sendLimit and batchLimit, set by tests only, replace sendTimeout and
 	// batchTimeout.
@@ -109,9 +108,8 @@ type Appeal struct {
 }
 
 // Notice is one entry as the app reads it. No field carries a reporter, a
-// report's words or a count of reports; auto (an automatic hold, after
-// reports by at least three people) is sent only while the comment is
-// hidden.
+// report's words or a count of reports; auto (an automatic hold, after reports
+// by at least three people) is sent only while the comment is hidden.
 type Notice struct {
 	ID          ids.ID  `json:"id"`
 	Rev         int     `json:"rev"`
@@ -203,9 +201,9 @@ func NoticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session id
 	return noticeOf(ctx, q, ev, session, now, nil, nil)
 }
 
-// noticeOf is NoticeOf with the decision's currency (modevents.Current)
-// and, for a reversed comment recorded as restored, whether its comment
-// row is still readable now already read, or nil to read each.
+// noticeOf is NoticeOf with the decision's currency (modevents.Current) and
+// whether a restored comment is still readable already read, or nil to read
+// each.
 func noticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session ids.ID, now time.Time, current, visible *bool) (*Notice, error) {
 	n := &Notice{ID: ev.ID, Rev: ev.Rev, Kind: ev.Kind, Phase: ev.Phase, Rule: ev.Rule, At: ev.At.UnixMilli(), ChangedAt: ev.ChangedAt.UnixMilli(),
 		Host: ev.Host, State: ev.State, AppealUntil: msp(ev.AppealUntil), Seen: ev.SeenRev >= ev.Rev,
@@ -238,11 +236,9 @@ func noticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session id
 		n.Current = true
 		return n, nil
 	}
-	// A toast tells the decision's change as the target stands now. One
-	// whose target changed since (the account banned again after an unban
-	// the person has not seen, a restored comment held again) is no longer
-	// its target's (modevents.Lock's rule): no toast is asked for, and none
-	// is claimed, so no app says "open again" to a banned person. The
+	// A toast tells the decision's change as the target stands now. For one
+	// whose target changed since (modevents.Lock's rule) no toast is asked for
+	// and none is claimed, so no app says "open again" to a banned person. The
 	// outbox drops its push and email by the same rule.
 	if current == nil {
 		c, err := modevents.Current(ctx, q, ev.ID)
@@ -272,10 +268,10 @@ func noticeOf(ctx context.Context, q db.Querier, ev *modevents.Event, session id
 // silent or a retracted entry.
 const listed = `account_id = $1 AND NOT silent AND state <> 'retracted'`
 
-// group orders the list (design §6): the standing ban, then entries with
-// a waiting appeal, then unseen ones, then the rest. It is judged as of the
-// first page ($3): an entry acknowledged or appealed while the person
-// scrolls keeps its place, so the pages never repeat one.
+// group orders the list: the standing ban, then entries with a waiting appeal,
+// then unseen ones, then the rest. It is judged as of the first page ($3): an
+// entry acknowledged or appealed while the person scrolls keeps its place, so
+// the pages never repeat one.
 const group = `CASE WHEN kind = 'ban' AND state = 'active' THEN 0
 	WHEN EXISTS (SELECT 1 FROM mod_appeals p WHERE p.event_id = mod_events.id AND p.state = 'waiting' AND p.at <= $3) THEN 1
 	WHEN seen_rev < rev OR seen_at >= $3 THEN 2 ELSE 3 END`
@@ -307,8 +303,8 @@ func parseCursor(s string) (*cursor, error) {
 	if err0 != nil || err1 != nil || err2 != nil || err3 != nil || g < 0 || g > 3 {
 		return nil, errBadRequest
 	}
-	// Both times within what a cursor this server wrote can hold (review
-	// 80): the epoch to the year 9999, which the database stores too.
+	// What a cursor this server wrote can hold: the epoch to the year 9999,
+	// which the database stores too.
 	const maxMicros = 253402300799999999
 	if asOf < 0 || asOf > maxMicros || micros < 0 || micros > maxMicros {
 		return nil, errBadRequest
@@ -485,13 +481,10 @@ func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// lockAccount takes the account's row lock, first in the notices routes'
-// transactions (design §6's order), as Delete Account and a ban do.
-// hit counts one call of the account's (rule keyed by its id) under a key
-// share lock on its row: Delete Account, which locks the row, either waits
-// for it and then deletes the count, or goes first and the call is refused.
-// No count outlives the account. A call over the limit is counted too, as
-// ratelimit.Hit counts it, and refused once the count is stored.
+// hit counts one call of the account's under a key share lock on its row:
+// Delete Account, which locks the row, either waits for it and then deletes the
+// count, or goes first and the call is refused. No count outlives the account.
+// A call over the limit is counted too, and refused once the count is stored.
 func (s *Service) hit(ctx context.Context, rule ratelimit.Rule, account ids.ID) error {
 	var refused error
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -518,6 +511,8 @@ func (s *Service) hit(ctx context.Context, rule ratelimit.Rule, account ids.ID) 
 	return refused
 }
 
+// lockAccount takes the account's row lock, first in the notices routes'
+// transactions, as Delete Account and a ban do.
 func lockAccount(ctx context.Context, tx pgx.Tx, id ids.ID) (bool, error) {
 	var one int
 	err := tx.QueryRow(ctx, `SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, id).Scan(&one)
@@ -579,8 +574,8 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 			}
 			return err
 		}
-		// Under the account's lock, the session again (wire §3): one signed
-		// out or moved while the request was on its way changes nothing.
+		// Under the account's lock, the session again (wire §3): it may have
+		// been signed out or moved meanwhile.
 		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
 			return err
 		}
@@ -589,9 +584,8 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		// Again after the decisions' locks, which a send may have held
-		// (review 78, as HandleAppeal): the session and the window's start
-		// at the moment the acknowledgment acts.
+		// Again after the decisions' locks, which a send may have held: the
+		// session and the window's start at the moment the acknowledgment acts.
 		now = s.now()
 		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
 			return err
@@ -603,8 +597,8 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 			}
 			byID[ev.ID] = ev
 		}
-		// Whether each decision is its target's, read once under its lock:
-		// the claim recorded below and the answer's claimed agree.
+		// Read once under the locks, so the claim recorded below and the
+		// answer's claimed agree.
 		var check []ids.ID
 		var checkComments []ids.ID
 		for _, ev := range list {
@@ -636,18 +630,17 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 			ev.SeenRev = max(ev.SeenRev, ev.Rev)
 			if firstAck {
 				// Only an acknowledgment of a decision that is its target's
-				// claims its toast. One that is not counts the entry seen and
-				// claims nothing (seen_by stays empty): if the backfill takes
-				// the decision as it stands (adopt), its toast is owed again.
+				// claims its toast. Another counts the entry seen and leaves
+				// seen_by empty: if the backfill takes the decision as it
+				// stands (adopt), its toast is owed again.
 				ev.SeenBy = nil
 				if current[ev.ID] {
 					ev.SeenBy = &sess.ID
 				}
 			}
-			// The window starts at the first acknowledgment of the decision
-			// as its target's: one that claims nothing starts none (if the
-			// backfill takes the decision as it stands, it is a new
-			// revision, shown and acknowledged again).
+			// The window starts at the first acknowledgment of the decision as
+			// its target's. One that claims nothing starts none: adopt would
+			// make a new revision, shown and acknowledged again.
 			if ev.ShownAt == nil && current[ev.ID] && ev.State == modevents.StateActive && ev.Kind != modevents.KindReport && !ev.Silent {
 				until := now.Add(modevents.AppealWindow)
 				ev.ShownAt, ev.AppealUntil = &now, &until
@@ -687,9 +680,8 @@ func (s *Service) HandleSeen(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// CleanAppeal is design §7's rule for an appeal's text: line breaks become
-// spaces, control, format and bidi characters are dropped, the ends are
-// trimmed; then 10 to 1,000 characters and at most 4,000 bytes.
+// CleanAppeal is the rule for an appeal's text: modevents.CleanText, then 10 to
+// 1,000 characters and at most 4,000 bytes.
 func CleanAppeal(raw string) (string, bool) {
 	t := modevents.CleanText(raw)
 	n := utf8.RuneCountInString(t)
@@ -701,16 +693,15 @@ func conflict(code string, n *Notice) error {
 }
 
 // HandleAppeal is POST /v1/account/notices/{id}/appeal {"text", "phase",
-// "rev"}: one appeal per decision (A1).
+// "rev"}: one appeal per decision.
 func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 	sess, err := s.session(r)
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
-	// Every call, refused or not, counts as a read, before anything else is
-	// looked at: a malformed or refused request repeated (a stale revision,
-	// a bad body) is bounded too, as on the other routes. The appeal limits
+	// Every call counts as a read before anything else is looked at, so a
+	// malformed or refused request repeated is bounded too. The appeal limits
 	// below count only an appeal that is stored.
 	if err := s.hit(ctx, limRead, sess.Account); err != nil {
 		return err
@@ -751,12 +742,11 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 			}
 			return err
 		}
-		// The time is read once the locks are held: a request that waited
-		// for them past the session's end or the appeal window is judged at
-		// the moment it acts, not when it arrived.
+		// The time is read once the locks are held: a request is judged at the
+		// moment it acts, not when it arrived.
 		now := s.now()
-		// Under the account's lock, the session again (wire §3): one signed
-		// out or moved while the request was on its way changes nothing.
+		// Under the account's lock, the session again (wire §3): it may have
+		// been signed out or moved meanwhile.
 		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
 			return err
 		}
@@ -764,8 +754,7 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		// Again after the decision's lock, which a send may have held: the
-		// session and every check below at the moment the appeal acts.
+		// Again after the decision's lock, which a send may have held.
 		now = s.now()
 		if err := auth.SessionStillLive(ctx, tx, sess, now); err != nil {
 			return err
@@ -788,22 +777,17 @@ func (s *Service) HandleAppeal(w http.ResponseWriter, r *http.Request) error {
 		if ev.State != modevents.StateActive || ev.AppealUntil == nil || !now.Before(*ev.AppealUntil) {
 			return conflict("appeal_closed", n)
 		}
-		// The one rule of every action on a decision (modevents.Lock): an
-		// active decision whose target the previous build changed since (a
-		// ban it lifted and replaced during the deploy overlap) takes no
-		// appeal until the backfill decides again: 409 moved with the entry,
-		// a code the app does not know, so it keeps the words and offers Try
-		// Again (not a 5xx: an expected refusal must not count toward the
-		// server's failure rate). Checked last, so the answers above (a newer
-		// revision, an appeal already sent, a closed window) stay as they
-		// are: a decision no longer active is never decided again.
+		// An active decision whose target the previous build changed since
+		// (modevents.Lock) takes no appeal until the backfill decides again:
+		// 409 moved with the entry. The app does not know that code, so it
+		// keeps the words and offers Try Again; a 5xx would count toward the
+		// server's failure rate. Checked last, so the answers above (a newer
+		// revision, an appeal already sent, a closed window) stay as they are.
 		if _, err := modevents.Lock(ctx, tx, ev.ID); errors.Is(err, modevents.ErrMoved) {
 			return conflict("moved", n)
 		} else if err != nil {
 			return err
 		}
-		// The limits count only an appeal that is stored: a refusal above or
-		// a rollback counts nothing.
 		if err := ratelimit.Reserve(ctx, tx, now, limAppealAccount, accountKey(sess.Account)); err != nil {
 			return err
 		}

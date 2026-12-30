@@ -1,19 +1,17 @@
 package ops
 
-// The agents' account (docs/messages-auth.md §4B): @plain.dev, the account
-// the agents on the owner's Mac write to the owner from, through the
-// plain-dev CLI.
+// The agents' account (docs/messages-auth.md §4B): @plain.dev, the account the
+// owner's agents write to the owner from, through the plain-dev CLI.
 //
 //	plain-server agent setup plain.dev
 //
-// setup makes the account once: active, with the reserved handle
-// plain.dev, and nothing else (no email, no Apple or passkey sign-in, no
-// keys, no friends). It prints only the account id, which goes into
-// PLAIN_AGENT_ACCOUNT. It takes no other handle, and it refuses while the
-// handle is live (active, or held by an account that still exists): run
-// twice it changes nothing. A handle held after `plain-dev forget` deleted
-// the account is taken back, for a new account. The CLI publishes the keys after its first sign-in
-// (POST /v1/auth/agent), and the owner accepts its request in the app.
+// setup makes the account once: active, with the reserved handle plain.dev, and
+// nothing else (no email, no Apple or passkey sign-in, no keys, no friends). It
+// prints only the account id, which goes into PLAIN_AGENT_ACCOUNT. It refuses
+// while the handle is live, so run twice it changes nothing; a handle held
+// after `plain-dev forget` deleted the account is taken back, for a new
+// account. The CLI publishes the keys after its first sign-in (POST
+// /v1/auth/agent), and the owner accepts its request in the app.
 
 import (
 	"context"
@@ -49,9 +47,8 @@ func (e *Env) agentSetup(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM account_counter FOR UPDATE`); err != nil {
 			return err
 		}
-		// Live (active, or held by an account that still exists) or held
-		// for good (a moderation hold: no end): refused. Held for a while
-		// after its account was deleted (plain-dev forget): taken back.
+		// Live, or held for good (a moderation hold: no end): refused. Held for
+		// a while after its account was deleted (plain-dev forget): taken back.
 		var live bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM handles h WHERE h.handle = $1
 			AND (h.active OR h.held_until IS NULL OR EXISTS (SELECT 1 FROM accounts a WHERE a.id = h.account_id)))`, AgentHandle).Scan(&live); err != nil {

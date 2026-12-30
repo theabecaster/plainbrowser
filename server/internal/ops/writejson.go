@@ -25,30 +25,25 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 )
 
-// The moderation writes' machine-readable mode (docs/moderation-cli.md,
-// "Writes with --json"). A caller names each write with an op token
-// (--op). One owner, withOp, handles every path that uses a token: the
-// eight writes and ops cancel. Before anything is read or changed it takes
-// the token's advisory lock (session-level, on a connection of its own,
-// held until the command ends), then refuses a token used already. Under
-// the lock the write records the token on a log row in its own transaction:
-// on the command's own row (the primary row: the one whose command is the
-// command run), or, when the command wrote no row of its own, on a row of
-// its own with changed true or false. The unique index on ops_log.op_id
-// (0034) stays the backstop that decides.
+// The moderation writes' machine-readable mode (docs/moderation-cli.md, "Writes
+// with --json"). A caller names each write with an op token (--op). One owner,
+// withOp, handles every path that uses a token. Before anything is read or
+// changed it takes the token's advisory lock (session-level, on a connection of
+// its own, held until the command ends), then refuses a token used already. The
+// write records the token on a log row in its own transaction: on the command's
+// own row (the primary row), or, when the command wrote none, on a row of its
+// own. The unique index on ops_log.op_id (0034) is the backstop that decides.
 //
-// A write that changes the bucket (ban, unban, appeals reverse) first
-// commits a claim: the token's row, pending (changed NULL), with a digest
-// of its arguments. Its transaction then makes that row final, under FOR
-// UPDATE, and only while it is still pending. A failure after the bucket
-// changed leaves the row pending: what stands is not known, and the row
-// says so for good, whatever becomes of the process or its lock. The same
-// command with the same token and arguments resumes it: the bucket effect
-// is repeated (it is idempotent) and the row made final. A claim row is
-// never deleted: a refused write marks its claim abandoned (an ops cancel
-// row), so its token is used up for good. Every statement on a claim names
-// it whole (claimIs): its row, token, command, arguments and the account
-// it resolved to.
+// A write that changes the bucket (ban, unban, appeals reverse) first commits a
+// claim: the token's row, pending (changed NULL), with a digest of its
+// arguments. Its transaction then makes that row final, under FOR UPDATE, and
+// only while it is still pending. A failure after the bucket changed leaves the
+// row pending: what stands is not known, and the row says so for good. The same
+// command with the same token and arguments resumes it: the bucket effect is
+// repeated (it is idempotent) and the row made final. A claim row is never
+// deleted: a refused write marks its claim abandoned (an ops cancel row), so
+// its token is used up for good. Every statement on a claim names it whole
+// (claimIs).
 
 // ErrReported is Run's error once it printed the command's error as a
 // JSON object (--json): the caller exits non-zero and prints nothing more.
@@ -76,12 +71,11 @@ const opIndex = "ops_log_op_id"
 // claims are the writes that change the bucket: their op is claimed first.
 var claims = map[string]bool{"ban": true, "unban": true, "appeals reverse": true}
 
-// An op token is YYYYMMDD-<16 to 48 of a-z and 0-9>. ops_log rows go after
-// a year (devices' retention), and with them the record that a token was
-// used or cancelled: a token is taken only within a window much shorter
-// than that, so it never outlives its row. The window is 30 days back to
-// one day ahead of the server's date (UTC), whole days, ends included: the
-// day ahead allows for an operator's clock ahead of the server's.
+// An op token is YYYYMMDD-<16 to 48 of a-z and 0-9>. ops_log rows go after a
+// year, and with them the record that a token was used or cancelled, so a token
+// is taken only within a much shorter window: 30 days back to one day ahead of
+// the server's date (UTC), whole days, ends included. The day ahead allows for
+// an operator's clock ahead of the server's.
 var opTokenRE = regexp.MustCompile(`^([0-9]{8})-[a-z0-9]{16,48}$`)
 
 const (
@@ -245,7 +239,7 @@ func lookUp(ctx context.Context, q db.Querier, token string, m map[string]any, b
 	}
 }
 
-// tells is what a decision tells the person; always all three since the switch was removed (owner 2026-12-11).
+// tells is what a decision tells the person: always all three.
 var tells = []string{"app", "push", "email"}
 
 // opRun is one write run with --json: its token, the command, and what the
@@ -316,11 +310,10 @@ func (e *Env) opWritten(id int64, changed bool) {
 	e.op.logID, e.op.changed, e.op.recorded = id, changed, true
 }
 
-// recordOp writes the op's row for a write that wrote no row of its own
-// (it changed nothing, or only what its row cannot say), in that write's
-// transaction. It names no comment and carries no note: the readers of
-// comment rows (the repeat counts, the backfill, the last hold) never take
-// it for a hold or a removal.
+// recordOp writes the op's row for a write that wrote no row of its own, in
+// that write's transaction. It names no comment and carries no note: the
+// readers of comment rows (the repeat counts, the backfill, the last hold)
+// never take it for a hold or a removal.
 func (e *Env) recordOp(ctx context.Context, q db.Querier, command string, account, report *ids.ID, changed bool) error {
 	if e.op == nil {
 		return nil
@@ -368,10 +361,10 @@ func (e *Env) claimHold(ctx context.Context, tx pgx.Tx) error {
 	if e.op == nil || !e.op.claim {
 		return nil
 	}
-	// The claim's mark too, read fresh on every transaction attempt under
-	// the account's lock: an attempt that marked it while this one waited
-	// for that lock (one that lost its op lock) may have made the bucket
-	// step, so this one repeats it (Recorder.Repeat), the repairs included.
+	// The claim's mark too, read fresh on every transaction attempt under the
+	// account's lock: an attempt that marked it meanwhile may have made the
+	// bucket step, so this one repeats it (Recorder.Repeat), the repairs
+	// included.
 	var marked bool
 	err := tx.QueryRow(ctx, `SELECT coalesce(op_bucket, false) FROM ops_log WHERE `+claimIs, e.op.claimArgs()...).Scan(&marked)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -386,10 +379,9 @@ func (e *Env) claimHold(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// bindAccount binds the account a claimed op resolved to (who) to its
-// claim, committed before any bucket change. A claim bound to another
-// account (a handle that names another account since) is refused: a
-// resume acts on the account the op was claimed for, or on none.
+// bindAccount binds the account a claimed op resolved to (who) to its claim,
+// committed before any bucket change. A claim bound to another account (a
+// handle that names another account since) is refused.
 func (e *Env) bindAccount(ctx context.Context, id ids.ID, who string) error {
 	if e.op == nil || !e.op.claim {
 		return nil
@@ -417,10 +409,10 @@ func (e *Env) bindAccount(ctx context.Context, id ids.ID, who string) error {
 	return errOpUsed
 }
 
-// fence runs right before every bucket change of a claimed op (a repair and
-// a leftover's removal included), committed on its own: it marks the claim
-// op_bucket, and only while the claim is pending. A claim finalized or
-// removed meanwhile never gets a bucket change after it (op_used).
+// fence runs right before every bucket change of a claimed op (repairs and a
+// leftover's removal included), committed on its own: it marks the claim
+// op_bucket, only while the claim is pending. A claim finalized or removed
+// meanwhile never gets a bucket change after it (op_used).
 func (e *Env) fence(ctx context.Context) error {
 	if e.op == nil || !e.op.claim {
 		return nil
@@ -442,13 +434,12 @@ func (e *Env) fence(ctx context.Context) error {
 	return nil
 }
 
-// abandonClaim ends this attempt's claim (made or resumed), after a refusal, only while it
-// is pending and no attempt marked it op_bucket: under FOR UPDATE, so an
-// attempt's fence either comes first (and the claim stays pending) or
-// finds no pending claim (and leaves the bucket alone). The row stays, an
-// `ops cancel` row with the note "abandoned: <command>": log --op says
-// cancelled, rightly so, as no bucket change was ever made under it and
-// its database change never committed; the token is used up for good.
+// abandonClaim ends this attempt's claim after a refusal, only while it is
+// pending and no attempt marked it op_bucket: under FOR UPDATE, so an attempt's
+// fence either comes first (and the claim stays pending) or finds no pending
+// claim (and leaves the bucket alone). The row stays, an `ops cancel` row with
+// the note "abandoned: <command>": no bucket change was ever made under it, and
+// the token is used up for good.
 func (e *Env) abandonClaim(ctx context.Context) error {
 	r := e.op
 	return db.Tx(ctx, e.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -499,11 +490,10 @@ func (e *Env) set(fields map[string]any) {
 	}
 }
 
-// withOp is the one owner of a token: it takes the token's advisory lock
-// on a connection of its own and holds it until fn returns, so every
-// command that uses the token runs one at a time, in the same lock order
-// (this lock first, before any other). Under it, used says whether a row
-// has the token already.
+// withOp is the one owner of a token: it takes the token's advisory lock on a
+// connection of its own, before any other lock, and holds it until fn returns,
+// so commands that use the token run one at a time. Under it, used says whether
+// a row has the token already.
 func (e *Env) withOp(ctx context.Context, token string, fn func(used bool) error) error {
 	conn, err := e.Pool.Acquire(ctx)
 	if err != nil {
@@ -726,10 +716,9 @@ func (e *Env) runJSON(ctx context.Context, args []string) error {
 	return ErrReported
 }
 
-// reconcile is the error object, after a look at the token's row: a row
-// that has it (an earlier run of the op, or a failure after the commit)
-// says what stands, so a caller never concludes that nothing happened when
-// something did. With no row, a bucket changed meanwhile, or a look that
+// reconcile is the error object, after a look at the token's row: a row that
+// has it says what stands, so a caller never concludes that nothing happened
+// when something did. With no row, a bucket changed meanwhile, or a look that
 // failed, leaves it unknown: "changed": null.
 func (e *Env) reconcile(ctx context.Context, token string, err error, r *opRun) map[string]any {
 	m := errorObject(token, err)
@@ -743,12 +732,11 @@ func (e *Env) reconcile(ctx context.Context, token string, err error, r *opRun) 
 	return m
 }
 
-// ambiguous reports whether err leaves open that the write committed: a
-// lost connection, a deadline, a server that ended the session, anything
-// but a refusal of the server's own text or an error the database reported
-// for a statement (whose transaction is then rolled back, by rule). With no
-// row found, such an error says "changed": null, never false: the commit
-// may still be landing.
+// ambiguous reports whether err leaves open that the write committed: anything
+// but a refusal of the server's own text or an error the database reported for
+// a statement (whose transaction is then rolled back, by rule). With no row
+// found, such an error says "changed": null, never false: the commit may still
+// be landing.
 func ambiguous(err error) bool {
 	if code, _ := classify(err); code != "internal" {
 		return false
@@ -776,9 +764,9 @@ func errorObject(token string, err error) map[string]any {
 // jsonWrite checks the --json flags, runs the write under withOp and
 // builds its success object from what the write's transaction captured.
 func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[string]any, error) {
-	// A dry run is read from the arguments before they are parsed, as
-	// PrintJSONError reads it: every refusal of one, a flag's that does not
-	// parse included, is the dry run's error object (no op, never a look-up).
+	// Read from the arguments before they are parsed: every refusal of a dry
+	// run, a flag's that does not parse included, is the dry run's error object
+	// (no op, never a look-up).
 	r.dry = isDryRun(args)
 	pos, flags, err := parseStrict(args)
 	if err != nil {
@@ -852,15 +840,13 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 				return coded("invalid", "refused: the op is pending with other arguments; run it again as it was sent. Nothing changed")
 			}
 			r.claim, r.claimID = true, row.ID
-			// The effects the claim was confirmed with: a resume sends the
-			// same --expect-effects, or none when the claim has none (an
-			// older client). Another one is the caller's mistake, found
-			// under the op's lock before anything is done: refused at once,
-			// the claim left exactly as it is (never abandoned), so a retry
-			// with the right digest goes on. The resume's own effects are
-			// then compared with that digest as any write's are (settle),
-			// and a mismatch there is an ordinary refusal: an unmarked claim
-			// is abandoned, a marked one stays pending.
+			// A resume sends the --expect-effects the claim was confirmed with,
+			// or none when the claim has none (an older client). Another one is
+			// refused at once and the claim left exactly as it is, so a retry
+			// with the right digest goes on. The resume's own effects are then
+			// compared with that digest as any write's are (settle), and a
+			// mismatch there is an ordinary refusal: an unmarked claim is
+			// abandoned, a marked one stays pending.
 			var marked bool
 			var confirmed *string
 			if err := e.Pool.QueryRow(ctx, `SELECT coalesce(op_bucket, false), op_effects FROM ops_log WHERE id = $1`, row.ID).Scan(&marked, &confirmed); err != nil {
@@ -869,10 +855,10 @@ func (e *Env) jsonWrite(ctx context.Context, args []string, r *opRun) (map[strin
 			if confirmed != nil && *confirmed != r.expect {
 				return coded("wrong_effects", wrongEffectsMsg)
 			}
-			// A claim an attempt marked: a bucket step of it may be done. Its
-			// resume makes the step again (writing or removing the banned/
-			// object twice is harmless), the repairs included, so it does,
-			// and reports, what its claim was confirmed with.
+			// A bucket step of a marked claim may be done. Its resume makes the
+			// step again (writing or removing the banned/ object twice is
+			// harmless), the repairs included, so it reports what its claim was
+			// confirmed with.
 			r.rec.Repeat = marked
 		} else if claims[r.command] {
 			var confirmed *string
@@ -973,8 +959,7 @@ func sameSet(a, b []string) bool {
 }
 
 // classify is an error's contract code and the message shown with it. The
-// server's own messages (refusals, "no such", revisions, flags) pass
-// through; a database, bucket or any other error is "internal" with a
+// server's own messages pass through; any other error is "internal" with a
 // fixed message: no driver's text ever reaches the caller.
 func classify(err error) (code, msg string) {
 	var c *codedError

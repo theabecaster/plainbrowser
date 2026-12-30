@@ -18,7 +18,7 @@ import (
 )
 
 // The moderation terminal app's commands and the --json forms
-// (docs/moderation-cli.md). Human output elsewhere stays as it was.
+// (docs/moderation-cli.md).
 
 // jsonVersion is the contract's "v".
 const jsonVersion = 1
@@ -396,8 +396,8 @@ type commentJSON struct {
 	CreatedAt jtime   `json:"created_at"`
 	ExpiresAt *jtime  `json:"expires_at"`
 	AutoHeld  bool    `json:"auto_held"`
-	// Incarnation: pass it to comments hold|remove --incarnation, so they
-	// never act on a comment posted again under the id (additive, v 1).
+	// Incarnation: pass it to comments hold|remove --incarnation, so they never
+	// act on a comment posted again under the id.
 	Incarnation string `json:"incarnation"`
 }
 
@@ -408,7 +408,8 @@ func (e *Env) commentJSON(ctx context.Context, id ids.ID) (*commentJSON, error) 
 	var created time.Time
 	var expires *time.Time
 	var inc comments.IncarnationParts
-	// The token in the same statement as the text (review 92-1).
+	// The token in the same statement as the text, so the two are of one
+	// comment.
 	err := e.Pool.QueryRow(ctx, `SELECT host, parent_id, account_id, body, state, like_count, reply_count, created_at, expires_at, `+comments.IncarnationSQL+`
 		FROM comments c WHERE id = $1`, id).Scan(append([]any{&c.Host, &c.ParentID, &author, &body, &c.State, &c.Likes, &c.Replies, &created, &expires}, inc.Dest()...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -540,7 +541,7 @@ func (e *Env) commentsHeld(ctx context.Context) error {
 			h.HeldBy, h.HeldAt, h.heldAt = &by, jtp(at), *at
 		}
 	}
-	// Oldest hold first; a hold the log no longer holds counts as oldest.
+	// A hold the log no longer holds counts as oldest.
 	sort.SliceStable(list, func(i, j int) bool { return list[i].heldAt.Before(list[j].heldAt) })
 	now := e.Clock.Now()
 	if e.JSON {

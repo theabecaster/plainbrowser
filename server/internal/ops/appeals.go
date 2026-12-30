@@ -21,8 +21,7 @@ import (
 	"plainbrowser.com/server/internal/modevents"
 )
 
-// Appeals, an account's history and the backfill (docs/research/
-// mod-notices-design.md §5, §13; docs/moderation-cli.md).
+// Appeals, an account's history and the backfill (docs/moderation-cli.md).
 
 // appealDeadline is the 14-day target for an answer (moderation §10).
 const appealDeadline = 14 * 24 * time.Hour
@@ -31,23 +30,23 @@ const appealDeadline = 14 * 24 * time.Hour
 const noteChars = 280
 
 var (
-	// A link or a way to reach someone, in any script (reviews 82, 83, 85):
-	// "://" or www.; a domain, its letters and marks in any script, with a
-	// plain, full-width or half-width dot; an IP address, v4 or v6 (hex
-	// groups from a word's start, so "std::vector" is prose); or a scheme
-	// that reaches someone, not inside a word. The ideographic full stop is
-	// a sentence's end in Chinese and Japanese, never taken for a dot: the
-	// app shows the note as plain text, which makes no link of it.
+	// A link or a way to reach someone, in any script: "://" or www.; a domain,
+	// its letters and marks in any script, with a plain, full-width or
+	// half-width dot; an IP address, v4 or v6 (hex groups from a word's start,
+	// so "std::vector" is prose); or a scheme that reaches someone, not inside
+	// a word. The ideographic full stop is a sentence's end in Chinese and
+	// Japanese, never taken for a dot: the app shows the note as plain text,
+	// which makes no link of it.
 	linkLike = regexp.MustCompile(`(?i)(://|\bwww\.|[\p{L}\p{M}\p{N}-][.\x{FF0E}\x{FF61}][\p{L}\p{M}]{2,}|` +
 		`\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9a-f:.]*:[0-9a-f:.]*\]|\b(?:[0-9a-f]{1,4}:)+:(?:[0-9a-f]{1,4}\b)?|(?:^|[^\w:])::[0-9a-f]{1,4}\b|\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b|` +
 		`(?:^|[^\p{L}\p{M}\p{N}])(?:tel|mailto|sms|facetime|callto|skype|whatsapp|javascript):|(?:^|[^\p{L}\p{M}\p{N}])data:[a-z]+/)`)
 	handleLike = regexp.MustCompile(`@([A-Za-z0-9._]+)`)
 )
 
-// cleanNote is design §5's guard on the one free text that reaches a
-// sanctioned person: trimmed, with control, format and bidi characters
-// dropped and line breaks made spaces; at most 280 characters; no link
-// and no @handle other than the person's own. Empty is no note.
+// cleanNote is the guard on the one free text that reaches a sanctioned person:
+// trimmed, with control, format and bidi characters dropped and line breaks
+// made spaces; at most 280 characters; no link and no @handle other than the
+// person's own. Empty is no note.
 func cleanNote(raw string, own string) (*string, error) {
 	n := modevents.CleanText(raw)
 	if n == "" {
@@ -67,8 +66,8 @@ func cleanNote(raw string, own string) (*string, error) {
 	return &n, nil
 }
 
-// noteWarning goes to stderr with the note, before an answer that carries
-// one is sent (design §5, review 90-1).
+// noteWarning goes to stderr with the note, before an answer that carries one
+// is sent.
 const noteWarning = "Shown to the person. Never name anyone or quote anyone else."
 
 // appealsRun dispatches `appeals ...`.
@@ -251,14 +250,12 @@ type counts12m struct {
 func (e *Env) counts12m(ctx context.Context, account ids.ID) (counts12m, error) {
 	var c counts12m
 	since := e.Clock.Now().AddDate(-1, 0, 0)
-	// A row the previous build logged names no account (its automatic hold
-	// never did, its commands not always): it counts when its note's
-	// comment is still the account's, was there when the row was logged,
-	// and the row is from before this feature's migration. A row logged
-	// since that names no account is one Delete Account cleared: it never
-	// comes back under the account that takes its comment's id next. One
-	// whose comment has gone (thread expired, deleted) cannot be told apart
-	// and is not counted.
+	// A row the previous build logged may name no account: it counts when its
+	// note's comment is still the account's, was there when the row was logged,
+	// and the row is from before decisions were recorded. A later row that
+	// names no account is one Delete Account cleared: it never comes back under
+	// the account that takes its comment's id next. One whose comment has gone
+	// cannot be told apart and is not counted.
 	const mine = `(l.account_id = $1 OR (l.account_id IS NULL
 		AND l.at < (SELECT m.applied_at FROM schema_migrations m WHERE m.name = 'mod_notices')
 		AND EXISTS (SELECT 1 FROM comments c WHERE c.account_id = $1 AND c.created_at <= l.at
@@ -273,9 +270,8 @@ func (e *Env) counts12m(ctx context.Context, account ids.ID) (counts12m, error) 
 	return c, err
 }
 
-// repeatMark is the marker beside a handle (owner, 2026-12-09: "I do want
-// to be able to see when a user keeps getting these"). It informs; it
-// never acts.
+// repeatMark is the marker beside a handle whose account keeps getting
+// decisions. It informs; it never acts.
 type repeatMark struct {
 	Holds12m    int `json:"holds_12m"`
 	Removals12m int `json:"removals_12m"`
@@ -324,8 +320,8 @@ func (e *Env) appealsShow(ctx context.Context, s string) error {
 	if err != nil {
 		return err
 	}
-	// The same with each report's kind: an id can name a Messages report
-	// and a comment report (reports show --kind).
+	// The same with each report's kind, since an id can name a Messages report
+	// and a comment report.
 	type heldReport struct {
 		Kind string `json:"kind"`
 		ID   ids.ID `json:"id"`
@@ -491,12 +487,12 @@ func mergeAny(v any, extra map[string]any) (map[string]any, error) {
 	return m, nil
 }
 
-// appealsAnswer is `appeals uphold|reverse <event_id> --account <a> --rev
-// <n> ...` (A2, A3). One transaction; the person is told by the app and,
-// for a ban, by push and email.
+// appealsAnswer is `appeals uphold|reverse <event_id> --account <a> --rev <n>
+// ...`, in one transaction; the person is told by the app and, for a ban, by
+// push and email.
 func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[string]string) error {
-	// Before anything is read or changed (review 70): an answer is never
-	// silent and never a mistake's retraction.
+	// Before anything is read or changed: an answer is never silent and never a
+	// mistake's retraction.
 	if flags["silent"] == "1" || flags["mistake"] == "1" {
 		return errors.New("--silent and --mistake are not for appeals: an answer is always told")
 	}
@@ -551,9 +547,8 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 	if code != "" && !slices.Contains(modevents.AnswerCodes, code) {
 		return errors.New("--answer is kept, rule or context")
 	}
-	// The audit rows are written in the change's own transaction: a change
-	// is never committed without them (a retry after a failure cannot add
-	// them, the revision having moved).
+	// The audit rows are written in the change's own transaction: a retry after
+	// a failure could not add them, the revision having moved.
 	logRule := rule
 	if verb == "uphold" && ev.Kind == modevents.KindBan {
 		logRule = ev.Rule
@@ -586,8 +581,8 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		if e.op == nil {
 			return nil
 		}
-		// The --json object's decision and answer, as this transaction
-		// leaves them (last in it).
+		// Last in the transaction: the --json object's decision and answer as
+		// it leaves them.
 		var err error
 		if answered, err = decisionIn(ctx, tx, ev, true); err != nil {
 			return err
@@ -599,9 +594,8 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 		}
 		return err
 	}
-	// The note's warning and the note as the person will read it, on
-	// stderr before the answer is sent (review 90-1): seen while it can still
-	// be stopped, and seen on a refusal too, whose stdout stays empty.
+	// On stderr before the answer is sent, so it is seen while it can still be
+	// stopped, and on a refusal too, whose stdout stays empty.
 	if note != nil {
 		e.warnf("%s\nNote as the person will read it: %s\n", noteWarning, devices.Safe(*note))
 	}
@@ -671,8 +665,8 @@ func (e *Env) appealsAnswer(ctx context.Context, verb, s string, flags map[strin
 	if e.op != nil {
 		e.set(answerFields(ev, verb, answered, answer, logRule, commentState, banResult))
 	}
-	// Printed only once the answer went through: a refused command leaves
-	// stdout empty (docs/moderation-cli.md).
+	// Only once the answer went through: a refused command leaves stdout empty
+	// (docs/moderation-cli.md).
 	e.printf("%s\n", line)
 	return nil
 }
@@ -684,10 +678,9 @@ func statep(s string) *string {
 	return &s
 }
 
-// answerFields are an appeal answer's members of its --json object, from
-// its transaction: the decision as it left it, the answer's code as stored, the rule, the
-// comment and a ban's result. An answer always changes its decision: there
-// is no answer that changes nothing (a repeat is refused at the revision).
+// answerFields are an appeal answer's members of its --json object, from its
+// transaction. An answer always changes its decision (a repeat is refused at
+// the revision).
 func answerFields(ev *modevents.Event, verb string, decision map[string]any, answer *string, rule *int, commentState, banResult *string) map[string]any {
 	var comment, ban any
 	if ev.Comment != nil {
@@ -700,20 +693,18 @@ func answerFields(ev *modevents.Event, verb string, decision map[string]any, ans
 		"answer": answer, "rule": rule, "comment": comment, "ban": ban}
 }
 
-// accountHistory is `account history <account_id|@handle> [--json]`
-// (owner decision 1): what moderation did to one account, with counts, so
-// a person who keeps getting these is seen. It informs; nothing acts on
-// it.
+// accountHistory is `account history <account_id|@handle> [--json]`: what
+// moderation did to one account, with counts. It informs; nothing acts on it.
 func (e *Env) accountHistory(ctx context.Context, who string) error {
 	id, err := e.account(ctx, who)
 	if err != nil {
 		return err
 	}
 	now := e.Clock.Now()
-	// The generation with the state, in one statement and before every
-	// other read (review 91-2): a change that lands after it leaves the
-	// token stale, so a command given it is refused, never one that agrees
-	// with a state this output does not show.
+	// The generation with the state, in one statement and before every other
+	// read: a change that lands after it leaves the token stale, so a command
+	// given it is refused, never one that agrees with a state this output does
+	// not show.
 	var deleted, banned bool
 	var stamp string
 	if err := e.Pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM accounts WHERE id = $1),
@@ -819,9 +810,8 @@ func (e *Env) accountHistory(ctx context.Context, who string) error {
 	return nil
 }
 
-// noticesBackfill is `notices backfill`: comments.BackfillDecisions, one
-// target per transaction under the live paths' locks, so it is safe at any
-// time (the daily expire_mod_events job runs it too), logged.
+// noticesBackfill is `notices backfill`: comments.BackfillDecisions, logged.
+// Safe at any time (the daily expire_mod_events job runs it too).
 func (e *Env) noticesBackfill(ctx context.Context) error {
 	c, err := comments.BackfillDecisions(ctx, e.Pool, e.Clock.Now())
 	if err != nil {

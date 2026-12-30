@@ -1,18 +1,16 @@
 // Package reportalerts tells the operator about reports by email
-// (docs/messages-moderation.md §6.1a): an alert for new reports of every
-// kind, coalesced and capped, and a daily digest of the open ones. It also
-// runs the automatic hold's sweep (§5.5). Mail is optional: with no
-// address the jobs only sweep.
+// (docs/messages-moderation.md §6.1a): an alert for new reports of every kind,
+// coalesced and capped, and a daily digest of the open ones. It also runs the
+// automatic hold's sweep (§5.5). With no address the jobs only sweep.
 //
-// What an email may hold: ids, kinds, categories, ages, the reported
-// handles, and for a comment its host and its public text. Never a
-// message, a reporter, a reporter's note, or anything of an AI summary
-// report beyond its kind (its page and search are the reporter's).
+// What an email may hold: ids, kinds, categories, ages, the reported handles,
+// and for a comment its host and its public text. Never a message, a reporter,
+// a reporter's note, or anything of an AI summary report beyond its kind (its
+// page and search are the reporter's).
 //
-// Appeals (docs/research/mod-notices-design.md) ride in the same mails,
-// under the same pace and caps: a waiting appeal is named by its decision
-// id, kind, age and the appealing account's handle only. Never the
-// appeal's text, never who reported.
+// Appeals ride in the same mails, under the same pace and caps: a waiting
+// appeal is named by its decision id, kind, age and the appealing account's
+// handle only. Never the appeal's text, never who reported.
 package reportalerts
 
 import (
@@ -97,13 +95,12 @@ func backoff(n int) time.Duration {
 
 func utcDay(t time.Time) time.Time { return t.UTC().Truncate(24 * time.Hour) }
 
-// Alert is the report_alerts job, every minute and woken by each stored
-// report. It first holds the comments the automatic hold's rule reached
-// (catching a hold the report request could not make), then, when an
-// address is set, mails the reports no alert has named yet: at once after
-// a quiet spell, else when Every has passed since the last mail, at most
-// PerDay mails a UTC day. A failed send is retried with a growing wait
-// and marks nothing, so no report is lost to an outage.
+// Alert is the report_alerts job, every minute and woken by each stored report.
+// It first holds the comments the automatic hold's rule reached (catching a
+// hold the report request could not make), then mails the reports no alert has
+// named yet: at once after a quiet spell, else when Every has passed since the
+// last mail, at most PerDay mails a UTC day. A failed send is retried with a
+// growing wait and marks nothing, so no report is lost to an outage.
 func (s *Service) Alert(ctx context.Context) error {
 	now := s.Clock.Now()
 	due, err := comments.AutoHoldDue(ctx, s.Pool, s.HoldRule())
@@ -144,9 +141,9 @@ func (s *Service) Alert(ctx context.Context) error {
 	if err != nil || len(list)+len(appeals) == 0 {
 		return err
 	}
-	// The mail's place in the day's budget is taken before it is sent and
-	// given back if the send fails: the Plain Team watchdog (team.go)
-	// spends from the same budget, so the two never pass it together.
+	// The mail's place in the day's budget is taken before it is sent and given
+	// back if the send fails: the Plain Team watchdog (team.go) spends from the
+	// same budget.
 	n, ok, err := s.reserve(ctx, s.Pool, today)
 	if err != nil || !ok {
 		return err

@@ -15,16 +15,17 @@ import (
 	"plainbrowser.com/server/internal/effects"
 )
 
-// Dry runs and effects (docs/moderation-cli.md, "Dry runs"). A write's
-// effects, what a person can see of it, are reported where they are made
-// (package effects) to one Recorder the command's context carries. The
-// write's own transaction (the one that writes its log row, or changes the
-// bucket) settles them right before its commit: the effects object and its
-// digest. A dry run (--dry-run) runs the same path with every transaction
-// rolled back at its end (db.WithFinish), the bucket left alone, no token,
-// no claim, no op lock: so the two build the same object from the same
-// reports. A write given --expect-effects compares its digest with that one
-// before anything is committed, and before any bucket change.
+// Dry runs and effects (docs/moderation-cli.md, "Dry runs"). A write's effects,
+// what a person can see of it, are reported where they are made (package
+// effects) to one Recorder the command's context carries. The write's own
+// transaction settles them right before its commit: the effects object and its
+// digest.
+//
+// A dry run (--dry-run) runs the same path with every transaction rolled back
+// at its end (db.WithFinish), the bucket left alone, no token, no claim, no op
+// lock, so the two build the same object. A write given --expect-effects
+// compares its digest with that one before anything is committed, and before
+// any bucket change.
 
 // digestRE is an effects_digest: hex SHA-256.
 var digestRE = regexp.MustCompile(`^[0-9a-f]{64}$`)

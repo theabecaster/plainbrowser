@@ -1,9 +1,8 @@
-// Package web serves Plain's few web routes on the apex host
-// (docs/research/share-plain.md §4): /get, /get/go, /get.png, /join,
-// /@<handle>, /c (a shared comment, site-comments §9), /support, /site (what
-// a site claim's DNS record does, site-claim-design §4), /privacy, /terms
-// (legal.go), the email's mark and the association file. They are constants served from memory: no database, no disk,
-// no cookie. Only the route name is ever logged.
+// Package web serves Plain's few web routes on the apex host: /get, /get/go,
+// /get.png, /join, /@<handle>, /c (a shared comment), /support, /site (what a
+// site claim's DNS record does), /privacy, /terms (legal.go), the email's mark
+// and the association file. They are constants served from memory: no database,
+// no disk, no cookie. Only the route name is ever logged.
 package web
 
 import (
@@ -29,10 +28,8 @@ import (
 //go:embed get.png
 var getPNG []byte
 
-// markPNG is Plain's mark at 56 pt @2x, for the sign-in email's header
-// (auth §4A): served from the web host so the email loads nothing else.
-// To change the mark, replace mark@2x.png (112×112 PNG); nothing else
-// refers to its bytes.
+// markPNG is Plain's mark at 56 pt @2x (112×112 PNG), for the sign-in email's
+// header (auth §4A): served from the web host so the email loads nothing else.
 //
 //go:embed mark@2x.png
 var markPNG []byte
@@ -58,9 +55,8 @@ type Config struct {
 	// /.well-known/apple-app-site-association (auth §3). Empty: 404.
 	AASAApps []string
 	// TeamProcessor and TeamRetentionDays fill the privacy policy's
-	// "{PROVIDER}" and "{N}" (Plain Team's AI processor and how many days it
-	// keeps what it gets; config Team, required with a Plain Team). Empty on
-	// a server with no Plain Team: the page then says it in general words.
+	// "{PROVIDER}" and "{N}": Plain Team's AI processor and how many days it
+	// keeps what it gets. Empty on a server with no Plain Team.
 	TeamProcessor     string
 	TeamRetentionDays int
 	// RateKey keys the HMAC of source addresses (auth §11).
@@ -102,11 +98,11 @@ const pageStyle = `html{background:#FFF6E6;color:#121552;font:17px/1.4 ui-serif,
 	`[hidden]{display:none}`
 
 // pageScript builds the Open in Plain link from the fragment. It reads
-// location.hash, never makes a request, and does nothing else. On /join
-// the fragment is an invite code, normalised by auth §6.3's rules; on
-// /@handle it may carry k=<22 base64url characters>; on /c it is a shared
-// comment's <host>/<id> (site-comments §9), handed to the app whole inside
-// the open command's url, which the app checks with its own rules.
+// location.hash, never makes a request, and does nothing else. On /join the
+// fragment is an invite code, normalised by auth §6.3's rules; on /@handle it
+// may carry k=<22 base64url characters>; on /c it is a shared comment's
+// <host>/<id>, handed to the app whole inside the open command's url, which the
+// app checks with its own rules.
 const pageScript = `(function(){` +
 	`var m=document.getElementById("m"),o=document.getElementById("o"),t=document.getElementById("t");` +
 	`if(!m||!o||!t)return;` +
@@ -186,15 +182,14 @@ func supportLink(email string) template.HTML {
 }
 
 // siteText is /site: for the person who is asked to add a site claim's DNS
-// record (docs/research/site-claim-design.md §4). It looks nothing up, takes
-// no parameter and says nothing about who asked. The words are the owner's
-// (approved 2026-12-22).
+// record. It looks nothing up, takes no parameter and says nothing about who
+// asked.
 const siteText = `<p>People who use Plain can comment on any website. If the site is yours, you can manage its comments.</p>` +
 	`<p><strong>What the record does.</strong> It is one TXT record at your domain. It tells Plain that the person who sent it to you may manage the site's comments: hide a comment, pin one, slow the thread or turn it off. It changes nothing else about your site or your email.</p>` +
 	`<p><strong>Add it only if you know who sent it.</strong></p>` +
 	`<p><strong>To take it back,</strong> delete the record. Plain checks it every day, and stops the person's control when it is gone.</p>`
 
-// siteTextES is siteText in Spanish, for ?lang=es (owner, 2026-12-24).
+// siteTextES is siteText in Spanish, for ?lang=es.
 const siteTextES = `<p>Las personas que usan Plain pueden comentar en cualquier sitio web. Si el sitio es tuyo, puedes administrar sus comentarios.</p>` +
 	`<p><strong>Qué hace el registro.</strong> Es un registro TXT en tu dominio. Le dice a Plain que la persona que te lo envió puede administrar los comentarios del sitio: ocultar un comentario, anclar uno, poner la conversación en modo lento o desactivarla. No cambia nada más de tu sitio ni de tu correo.</p>` +
 	`<p><strong>Agrégalo solo si sabes quién lo envió.</strong></p>` +
@@ -267,9 +262,8 @@ func New(cfg Config) *Site {
 		Body: siteText, Link: s.target != "", Unavailable: s.target == ""})
 	s.siteES = s.render(pageData{Lang: "es", Description: "Administra los comentarios de tu sitio", Path: "/site?lang=es",
 		Heading: "Administra los comentarios de tu sitio", Body: siteTextES, Link: s.target != "", Unavailable: s.target == ""})
-	// /c: one static page for every shared comment (site-comments §9). It
-	// shows no comment; the host and the id stay in the fragment, which no
-	// server or edge log sees.
+	// /c: one static page for every shared comment. It shows no comment; the
+	// host and the id stay in the fragment, which no server or edge log sees.
 	s.comment = s.render(pageData{Description: "A comment on Plain.", Path: "/c", Heading: "A comment on Plain",
 		Link: s.target != "", Unavailable: s.target == "", Open: true, Comment: true})
 	s.join = s.render(pageData{Description: "An invite to Messages.", Path: "/join", Heading: "You're invited to Plain.",
@@ -412,8 +406,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		// Add Friends' link (docs/research/add-friends-redesign.md §3.6): what it is for, never
-		// that the person "wants" anything (a forwarded link says nothing of the sort).
+		// What the link is for, never that the person "wants" anything: a
+		// forwarded link says nothing of the sort.
 		body := s.render(pageData{Description: "An invite to Messages.", Path: "/get", Heading: "@" + handle,
 			Lead: "Message @" + handle + " on Plain.", Then: "Have Plain? Open it. New here? Get it, then come back to this page.",
 			Link: s.target != "", Unavailable: s.target == "", Open: true, Handle: handle})
@@ -451,9 +445,9 @@ func itoa(n int) string {
 	return string(b[i:])
 }
 
-// limiter is the per-process token bucket of share-plain §4.3: 120
-// requests a minute per address, burst 60, keyed by the HMAC of the
-// address (auth §11) so no raw address is held.
+// limiter is a per-process token bucket: 120 requests a minute per address,
+// burst 60, keyed by the HMAC of the address (auth §11) so no raw address is
+// held.
 type limiter struct {
 	key []byte
 	now func() time.Time

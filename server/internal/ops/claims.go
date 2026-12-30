@@ -133,8 +133,8 @@ func (e *Env) claimsShow(ctx context.Context, host string) error {
 	return rows.Err()
 }
 
-// claimsProbe asks the three resolvers now and prints their answers. Live
-// DNS: run by hand only. It changes nothing.
+// claimsProbe asks the three resolvers now and prints their answers. It changes
+// nothing.
 func (e *Env) claimsProbe(ctx context.Context, host string) error {
 	if siteclaims.Check(host, e.Claims.ValidKey) != siteclaims.Claimable {
 		return errors.New("claims probe <host>: not a claimable host")

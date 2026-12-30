@@ -498,8 +498,8 @@ func TestAssertionChecks(t *testing.T) {
 			t.Errorf("%s: got %v, want %s", c.name, err, c.want)
 		}
 	}
-	// A signed fixture with BS set and BE clear (P13): the flags, not the
-	// signature, refuse it.
+	// A signed fixture with BS set and BE clear: the flags, not the signature,
+	// refuse it.
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	kc := append(unhex(t, "a5010203262001215820"), key.X.FillBytes(make([]byte, 32))...)
 	kc = append(append(kc, 0x22, 0x58, 0x20), key.Y.FillBytes(make([]byte, 32))...)
@@ -528,8 +528,8 @@ func TestAssertionChecks(t *testing.T) {
 	}
 }
 
-// C3: no panic, bounded allocation, and every failure is passkey_malformed
-// (or a later named check) for arbitrary attestation objects.
+// No panic, bounded allocation, and every failure is passkey_malformed (or a
+// later named check) for arbitrary attestation objects.
 func FuzzAttestationObject(f *testing.F) {
 	f.Add(append(unhex(f, v5AttPrefix), v5AuthData(f)...))
 	f.Add(unhex(f, "a363666d74667061636b65646761747453746d74a363616c672663736967410063783563814101"))

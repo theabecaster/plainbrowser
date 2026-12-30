@@ -14,12 +14,11 @@ import (
 	"plainbrowser.com/server/internal/mail"
 )
 
-// The Plain Team watchdog (docs/research/team-friend-design.md §8.4): every
-// 5 minutes it reads devices.TeamProblems. A failure that lasts 15 minutes
-// sends one email to the report alert address, and its end sends one more.
-// Both come out of the report alerts' daily budget (Rules.PerDay); with the
-// day's budget spent, the mail waits for the next run. No address: the
-// state is kept and nothing is mailed.
+// The Plain Team watchdog: every 5 minutes it reads devices.TeamProblems. A
+// failure that lasts 15 minutes sends one email to the report alert address,
+// and its end sends one more. Both come out of the report alerts' daily budget
+// (Rules.PerDay); with it spent, the mail waits for the next run. No address:
+// the state is kept and nothing is mailed.
 
 // TeamFailingFor is how long a problem lasts before the email.
 const TeamFailingFor = 15 * time.Minute
@@ -35,12 +34,11 @@ var teamProblemText = map[string]string{
 // TeamWatch is the team_watch job. problems is devices.TeamProblems.
 //
 // A mail is first stored in team_state, with its place in the day's alert
-// budget taken in the same transaction; then it is sent. A failed or
-// unanswered send is tried again at the next run with the same bytes and
-// the same idempotency key, and takes no second place. Only a send that
-// answered is recorded as done. A stored mail is sent first. While one is
-// unsent, the health check still runs and keeps the failure state, but it
-// stores no second mail; the send's error is returned after the check.
+// budget taken in the same transaction; then it is sent. A failed or unanswered
+// send is tried again at the next run with the same bytes and the same
+// idempotency key, and takes no second place. While one is unsent, the health
+// check still runs and keeps the failure state, but stores no second mail; the
+// send's error is returned after the check.
 func (s *Service) TeamWatch(problems func(ctx context.Context) ([]string, error)) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		pending, sendErr := s.teamSendStored(ctx)

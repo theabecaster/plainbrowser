@@ -251,8 +251,8 @@ func TestCountUnderGuardLockIsExact(t *testing.T) {
 	}
 }
 
-// Review N18: Reserve never passes more than the limit, even at once, a
-// refusal counts nothing, and Release gives a use back.
+// Reserve never passes more than the limit, even at once, a refusal counts
+// nothing, and Release gives a use back.
 func TestReserveIsExactAndReleases(t *testing.T) {
 	ctx := context.Background()
 	pool := testpg.Pool(t)

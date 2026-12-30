@@ -2,11 +2,10 @@
 // PLAIN_BLOCKED_WORDS value that replaces it in production, the checks every
 // list passes, and the filter that matches it (filter.go). It is a leaf (no
 // database, no HTTP), so config.Load checks the list with the matcher's own
-// folding before a start touches the database
-// (docs/research/private-tuning-design.md §2).
+// folding before a start touches the database.
 //
-// Nothing here prints or returns an entry: errors name a line number, a
-// count or a limit, and a list is identified by its hash.
+// Nothing here prints or returns an entry: errors name a line number, a count
+// or a limit, and a list is identified by its hash.
 package wordlist
 
 import (

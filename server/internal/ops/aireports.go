@@ -69,8 +69,8 @@ func (r *aiReport) subject() string {
 	return "(no address)"
 }
 
-// aiReportsList prints the open AI reports, oldest first, after the
-// comment reports. Nothing is printed when there are none.
+// aiReportsList prints the open AI reports, oldest first; nothing when there
+// are none.
 func (e *Env) aiReportsList(ctx context.Context) error {
 	list, err := e.aiReports(ctx, `state = 'open' ORDER BY received_at`)
 	if err != nil || len(list) == 0 {
@@ -85,8 +85,8 @@ func (e *Env) aiReportsList(ctx context.Context) error {
 	return nil
 }
 
-// aiReportShow is `reports show` for an AI report: what the person saw
-// on the Report sheet, every line made safe to print.
+// aiReportShow is `reports show` for an AI report: what the person saw on the
+// Report sheet, every line made safe to print.
 func (e *Env) aiReportShow(ctx context.Context, r *aiReport) error {
 	status := r.State
 	if r.Outcome != nil {
@@ -113,9 +113,8 @@ func (e *Env) aiReportShow(ctx context.Context, r *aiReport) error {
 	return e.logRow(ctx, "reports show", nil, &r.ID, nil, "")
 }
 
-// aiReportClose is `reports close` for an AI report: no_action only,
-// since an AI report names no account to ban. A prompt or filter change
-// goes in the next build; the note says which.
+// aiReportClose is `reports close` for an AI report: no_action only, since an
+// AI report names no account to ban.
 func (e *Env) aiReportClose(ctx context.Context, r *aiReport, outcome, text string, rev *int) error {
 	if outcome != "no_action" {
 		return errors.New("refused: an AI summary report names no account; close it with --outcome no_action and a --note")

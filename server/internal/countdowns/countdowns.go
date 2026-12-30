@@ -1,14 +1,13 @@
-// Package countdowns holds the pure parts of tier B of countdowns
-// (docs/research/chat-timer-plan.md §5.3, §14.7, §14.8): the countdown key,
-// the bundle members `countdown` and `countdown_change`, the fixed limits,
-// and the Live Activity payloads. The database side is devices/countdowns.go.
+// Package countdowns holds the pure parts of countdowns: the countdown key, the
+// bundle members `countdown` and `countdown_change`, the fixed limits, and the
+// Live Activity payloads. The database side is devices/countdowns.go.
 //
-// Apple sources, read on developer.apple.com on 2026-12-09:
+// Apple sources, on developer.apple.com:
 //
-//   - [PUSH] /documentation/activitykit/starting-and-updating-live-activities-with-activitykit-push-notifications
-//   - [CHAN] /documentation/usernotifications/sending-channel-management-requests-to-apns
-//   - [BCAST] /documentation/usernotifications/sending-broadcast-push-notification-requests-to-apns
-//   - [APNS] /documentation/usernotifications/sending-notification-requests-to-apns
+//   - [PUSH]
+//     /documentation/activitykit/starting-and-updating-live-activities-with-activitykit-push-notifications
+//   - [CHAN]
+//     /documentation/usernotifications/sending-channel-management-requests-to-apns
 //
 // Nothing here logs. A key, a token or an account id never appears in an error.
 package countdowns
@@ -23,43 +22,37 @@ import (
 	"plainbrowser.com/server/internal/ids"
 )
 
-// The fixed values (plan §4.5, §5.3; the app's FixedChoices carries the same
-// numbers where the phone needs them).
+// The app's FixedChoices carries the same numbers where the phone needs them.
 const (
 	// MinDuration and MaxDuration bound duration_s: 1 minute to 4 hours, so
 	// with three extensions and the 15-minute settle a countdown ends well
-	// inside a Live Activity's 8 hours (§5.1).
+	// inside a Live Activity's 8 hours.
 	MinDuration = 60
 	MaxDuration = 14400
-	// ExtendStep is the one extension (+5 Min); MaxExtensions caps them (§13.1).
+	// ExtendStep is the one extension (+5 Min); MaxExtensions caps them.
 	ExtendStep    = 300
 	MaxExtensions = 3
-	// Settle is how long after zero the end push goes (HIG: "15 to 30
-	// minutes is adequate"; plan §5.3).
+	// Settle is how long after zero the end push goes (HIG: "15 to 30 minutes
+	// is adequate").
 	Settle = 15 * time.Minute
-	// Life is a row's and a channel's life: the start + 8 h, a Live
-	// Activity's longest active life and APNs's longest storage for a
-	// channel's message [CHAN].
+	// Life is a row's and a channel's life: a Live Activity's longest active
+	// life and APNs's longest storage for a channel's message [CHAN].
 	Life = 8 * time.Hour
-	// MinLead: a push-to-start is not sent with less than this left; a
-	// phone needs 30 s for an activity too (plan §14 T8).
+	// MinLead: a push-to-start is not sent with less than this left; a phone
+	// needs 30 s for an activity too.
 	MinLead = 30 * time.Second
-	// The quotas (§5.3): 2 running carded countdowns at once per sender, 6
-	// starts an hour per recipient device (what bounds a start/Cancel/start or
-	// replace loop on a friend's Lock Screen), and a breaker at 8,000 live
-	// channels, far below Apple's 10,000 per environment [CHAN]. No daily or
-	// hourly cap per sender (owner, 2026-12-15: "remove the daily limit", "the
-	// 4 an hour per chat needs to be removed too"): one running per chat and
-	// the per-device cap already bound what anyone receives.
+	// The quotas: 2 running carded countdowns at once per sender, 6 starts an
+	// hour per recipient device (what bounds a start/Cancel/start loop on a
+	// friend's Lock Screen), and a breaker at 8,000 live channels, below
+	// Apple's 10,000 per environment [CHAN]. No daily or hourly cap per sender:
+	// these already bound what anyone receives.
 	RunningPerSender    = 2
 	DeviceStartsPerHour = 6
 	ChannelBreaker      = 8000
-	// RedrawAfterStart: one update push this long after a card's push-to-start
-	// (countdown-card-closed, 2026-12-15), the same content with a new stamp,
-	// so a card drawn before the phone wrote its words draws them. On the
-	// test iPhone the notification extension wrote them within a second of
-	// its push and a background-woken Plain within a second of the card; the
-	// extension lives at most 30 s, so 30 s after the start covers it.
+	// RedrawAfterStart: one update push this long after a card's push-to-start,
+	// the same content with a new stamp, so a card drawn before the phone wrote
+	// its words draws them. The notification extension lives at most 30 s, so
+	// the words are written by then.
 	RedrawAfterStart = 30 * time.Second
 	// UnsendWindow is the wire's retract window (§5 check 9).
 	UnsendWindow = 24 * time.Hour
@@ -67,27 +60,24 @@ const (
 	// the last message on the channel when it returns, up to 8 h [CHAN].
 	StoragePolicy = 1
 	// AttributesType is the Swift type name of the app's ActivityAttributes
-	// (the push's "attributes-type" [PUSH]). Attributes carry {"c","a","o"}
-	// and content-state carries {"e","z","w"} (plan §5.3, §13.5). Older
-	// clients decoding only {c} and {e, z?} ignore unknown keys. e is Unix
-	// seconds: the system decodes content-state with a default JSONDecoder
-	// [PUSH], whose Date is seconds since 2001, so the state must not declare
-	// e as a Date.
+	// (the push's "attributes-type" [PUSH]). Attributes carry {"c","a","o"} and
+	// content-state {"e","z","w"}. e is Unix seconds, and the app must not
+	// declare it as a Date: the system decodes content-state with a default
+	// JSONDecoder [PUSH], whose Date is seconds since 2001.
 	AttributesType = "CountdownActivityAttributes"
 	// OriginPushed marks a Live Activity started by the server's push-to-start
-	// in attributes.o ("p" vs "l" for a local start; plan §13.4, §13.5).
+	// in attributes.o ("p", or "l" for a local start).
 	OriginPushed = "p"
 	// AlertLocKey names the start alert's text in the app's strings
-	// ("Countdown"). UNVERIFIED that a push-to-start alert resolves a
-	// loc-key on iOS 27 (plan §9 P5); Apple's own start sample uses
-	// title and body objects with loc-key [PUSH].
+	// ("Countdown"). UNVERIFIED that a push-to-start alert resolves a loc-key;
+	// Apple's own start sample uses title and body objects with loc-key [PUSH].
 	AlertLocKey = "COUNTDOWN"
 )
 
-// Key is the countdown's key (plan §5.1): base64url(SHA-256(label
-// ("plain.countdown.v1") ‖ conversation id ‖ sender account ‖ client id)
-// [0:16]), each id its 16 bytes and the label its length byte then its
-// ASCII, as MessagesCore's CountdownBody.key computes it.
+// Key is the countdown's key: base64url(SHA-256(label ("plain.countdown.v1") ‖
+// conversation id ‖ sender account ‖ client id) [0:16]), each id its 16 bytes
+// and the label its length byte then its ASCII, as MessagesCore's
+// CountdownBody.key computes it.
 func Key(conversation, sender, clientID ids.ID) string {
 	const label = "plain.countdown.v1"
 	var b bytes.Buffer
@@ -165,8 +155,8 @@ func integer(raw json.RawMessage) (int, bool) {
 // isTrue reports the JSON literal true.
 func isTrue(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "true" }
 
-// ParseStart reads a `countdown` member defensively: anything out of shape
-// is ok false (the bundle is still taken, R13). Unknown members are ignored.
+// ParseStart reads a `countdown` member defensively: anything out of shape is
+// ok false, and the bundle is still taken. Unknown members are ignored.
 func ParseStart(raw []byte) (Start, bool) {
 	m, ok := members(raw)
 	if !ok {
@@ -230,16 +220,16 @@ type state struct {
 	E int64 `json:"e"` // the end, Unix seconds (server time)
 	Z int   `json:"z"` // 0: running, 1: zero was reached ("Now"); always present
 	W int64 `json:"w"` // publisher's stamp, whole Unix seconds; equals aps.timestamp
-	// K is the countdown the card shows when the channel was handed to it by a
-	// sender's replace (owner, 2026-12-15): set on every push of a countdown
-	// that inherited a channel, absent otherwise. Phones before b77 ignore it.
+	// K is the countdown the card shows when a sender's replace handed it the
+	// channel: set on every push of a countdown that inherited a channel,
+	// absent otherwise.
 	K string `json:"k,omitempty"`
 }
 
 type startAttributes struct {
 	C string `json:"c"` // countdownKey (§5.1)
-	A string `json:"a"` // recipient device's opaque per-install activity_tag (§5.3, §13.3)
-	O string `json:"o"` // origin: OriginPushed ("p") (§13.4, §13.5)
+	A string `json:"a"` // recipient device's opaque per-install activity_tag
+	O string `json:"o"` // origin: OriginPushed ("p")
 }
 
 type locKey struct {
@@ -270,17 +260,12 @@ type channelAPS struct {
 	Dismissal    *int64 `json:"dismissal-date,omitempty"`
 }
 
-// StartPayload is the push-to-start [PUSH]: event "start", "attributes-type",
-// "attributes" ({"c": key, "a": tag, "o": "p"}), "content-state"
-// ({"e": end, "z": 0|1, "w": w}), "stale-date" (the end), a required "alert"
-// (loc-key, no "sound" key, so no sound is asked for; whether iOS then plays
-// its default is device check C3), and "input-push-channel" (iOS 18) so later
-// updates come on the channel.
+// StartPayload is the push-to-start [PUSH]. The "alert" is required and has no
+// "sound" key; "input-push-channel" makes later updates come on the channel.
 //
-// Per docs/research/chat-timer-plan.md §13.4 and §13.5 (The publisher), w is
-// the monotonic content stamp owned by the publisher (one stamp per published
-// (e, z), max(now, last + 1) when content changes, reused on retries and
-// starts) and aps.timestamp equals w in every push.
+// w is the publisher's monotonic content stamp: one per published (e, z),
+// max(now, last + 1) when content changes, reused on retries and starts.
+// aps.timestamp equals w in every push.
 func StartPayload(key, tag string, end time.Time, zero bool, w int64, channel string) []byte {
 	s := state{E: end.Unix(), W: w}
 	if zero {
@@ -297,14 +282,12 @@ func StartPayload(key, tag string, end time.Time, zero bool, w int64, channel st
 	return b
 }
 
-// UpdatePayload is a channel update [PUSH]: event "update", "content-state"
-// {"e": end, "z": 0|1, "w": w}, "stale-date" the end. No alert (§5.3).
-// Per docs/research/chat-timer-plan.md §13.4 and §13.5, w is the publisher's
-// monotonic content stamp and aps.timestamp equals w.
+// UpdatePayload is a channel update [PUSH], without an alert; w as in
+// StartPayload.
 //
 // shown is the countdown key for "k": non-empty only for a countdown that
-// inherited a replaced one's channel, so its cards started for the old key
-// show this one.
+// inherited a replaced one's channel, so its cards started for the old key show
+// this one.
 func UpdatePayload(end time.Time, zero bool, w int64, shown string) []byte {
 	s := state{E: end.Unix(), W: w, K: shown}
 	if zero {
@@ -316,12 +299,9 @@ func UpdatePayload(end time.Time, zero bool, w int64, shown string) []byte {
 	return b
 }
 
-// EndPayload is a channel end [PUSH]: event "end" with the final content
-// state ({"e": end, "z": 0|1, "w": w}) and a "dismissal-date" of now,
-// which removes it from the Lock Screen at once ("provide a date ... that's
-// in the past"). No alert. Per docs/research/chat-timer-plan.md §13.4 and
-// §13.5, w is the publisher's monotonic content stamp and aps.timestamp
-// equals w.
+// EndPayload is a channel end [PUSH]: the final content state and a
+// "dismissal-date" of now, which removes the card from the Lock Screen at once.
+// No alert; w as in StartPayload.
 func EndPayload(now, end time.Time, zero bool, w int64, shown string) []byte {
 	dismissal := now.Unix()
 	s := state{E: end.Unix(), W: w, K: shown}

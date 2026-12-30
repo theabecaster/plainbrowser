@@ -1,6 +1,6 @@
 // Package apple verifies Sign in with Apple tokens (auth §4): the identity
-// token checks, Apple's key set and its cache, server notices, the client
-// secret, and the code exchange and revocation calls behind an interface.
+// token checks, Apple's key set, server notices, the client secret, and the
+// code exchange and revocation calls.
 package apple
 
 import (
@@ -266,9 +266,9 @@ func VerifyIdentityToken(ctx context.Context, keys KeySource, token string, audi
 	return &Identity{Sub: sub, Audience: aud, IssuedAt: iat, Nonce: nonce}, nil
 }
 
-// VerifyExchangeToken checks the `id_token` of a code exchange (auth
-// §4.5): checks 1 to 8 and 11 with `aud` equal to the client id used, the
-// same `sub`, and, when present, the same nonce as the first token.
+// VerifyExchangeToken checks the `id_token` of a code exchange (auth §4.5):
+// checks 1 to 8 and 11, `aud` the client id used, the same `sub`, and, when
+// present, the same nonce as the first token.
 func VerifyExchangeToken(ctx context.Context, keys KeySource, token, clientID, sub, nonce string, now time.Time) error {
 	t, err := ParseAndVerify(ctx, keys, token, MaxIdentityToken)
 	if err != nil {

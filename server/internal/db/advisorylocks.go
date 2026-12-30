@@ -94,9 +94,9 @@ const (
 	AdvisoryClassCountdownChannel int32 = 31036
 )
 
-// Legacy single-key advisory lock constants and domain prefixes (objsubid = 1).
-// Their numeric values and byte layouts are preserved unchanged for rolling-deploy
-// compatibility. New locks must use the two-key AdvisoryClass* space above.
+// Legacy single-key constants and prefixes. Their values and byte layouts never
+// change, so builds agree during a rolling deploy. New locks use the two-key
+// AdvisoryClass* space above.
 const (
 	AdvisoryKeyMigrate int64 = 0x706c61696e6d6967 // "plainmig"
 
@@ -163,22 +163,18 @@ func SessionUnlock(ctx context.Context, q Querier, class int32, key string) erro
 	return err
 }
 
-// sessionUnlockTimeout bounds unlocking and closing a discarded connection in
-// WithSessionAdvisoryLock when the caller's context may already be done.
+// sessionUnlockTimeout bounds unlocking and closing a discarded connection,
+// when the caller's context may already be done.
 const sessionUnlockTimeout = 5 * time.Second
 
-// WithSessionAdvisoryLock acquires a dedicated connection from pool, takes the
-// session-scoped exclusive two-key advisory lock (class, hashtext(key)) on it,
-// runs fn(conn), and unlocks before returning the connection.
+// WithSessionAdvisoryLock takes a dedicated connection from pool and the
+// session-scoped exclusive two-key lock (class, hashtext(key)) on it, runs
+// fn(conn), and unlocks before returning the connection.
 //
-// Because a PostgreSQL session advisory lock survives returning a connection to
-// pgxpool, cleanup runs in a defer with context.WithoutCancel and a short
-// timeout. If taking the lock fails, unlocking fails (or reports the lock was
-// not held), fn panics, fn reports discard (for example, a child call context
-// timed out or was cancelled while the lock was held), or ctx was cancelled or
-// timed out while the lock was held, the connection is destroyed (Hijack +
-// Close) rather than returned to the pool, while preserving fn's returned
-// error (if any).
+// A session advisory lock survives a connection's return to pgxpool. So
+// whenever the unlock is not certain (the lock or the unlock failed, the lock
+// was not held, fn panicked or reports discard, or ctx ended while it was held)
+// the connection is destroyed rather than returned. fn's error is preserved.
 func WithSessionAdvisoryLock(ctx context.Context, pool *pgxpool.Pool, class int32, key string, fn func(conn *pgxpool.Conn) (discard bool, err error)) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("db: session advisory lock: %w", err)

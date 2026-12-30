@@ -314,8 +314,8 @@ func TestParseKeySetDropsWeakAndForeignKeys(t *testing.T) {
 	}
 }
 
-// A7 (the response check): a different sub, aud or nonce, or an expired
-// id_token, in the exchange answer is refused.
+// A different sub, aud or nonce, or an expired id_token, in the exchange answer
+// is refused.
 func TestExchangeTokenChecks(t *testing.T) {
 	s, keys, _ := setup()
 	ctx := context.Background()

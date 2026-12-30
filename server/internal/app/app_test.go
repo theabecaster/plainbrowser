@@ -101,8 +101,8 @@ func TestUnknownRouteHasWireBody(t *testing.T) {
 	}
 }
 
-// The wire is HTTP/2 (§3). Behind an edge that ends TLS the service speaks
-// cleartext HTTP/2 as well as HTTP/1.1.
+// Behind an edge that ends TLS the service speaks cleartext HTTP/2 as well as
+// HTTP/1.1.
 func TestServesHTTP2Cleartext(t *testing.T) {
 	a := start(t, testConfig(t), nil)
 	var protocols http.Protocols
@@ -334,9 +334,9 @@ func TestNoHostRouting(t *testing.T) {
 	}
 }
 
-// B2: every apex path the app and the emails use answers on the web host,
-// as the plainbrowser.com Worker passes it through (Host kept). M33: the
-// deploy check answers on every host once startup finished.
+// Every apex path the app and the emails use answers on the web host, as the
+// plainbrowser.com Worker passes it through (Host kept). The deploy check
+// answers on every host once startup finished.
 func TestApexPaths(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.HostRouting, cfg.APIHost, cfg.WebHost = true, "api.plainbrowser.com", "plainbrowser.com"
@@ -367,10 +367,9 @@ func TestApexPaths(t *testing.T) {
 	}
 }
 
-// A config with no word list is a start error before the database is
-// opened: the filter never runs empty (docs/research/private-tuning-design.md
-// §2). With a list, the start log names its source, count and hash, never a
-// word.
+// A config with no word list is a start error before the database is opened:
+// the filter never runs empty. The start log names the list's source, count and
+// hash, never a word.
 func TestStartNeedsAWordList(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.DatabaseURL = testpg.EmptyURL(t)

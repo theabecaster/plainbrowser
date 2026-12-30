@@ -83,9 +83,9 @@ func run(args []string) int {
 	return 0
 }
 
-// checkConfig is the start's first step alone (N1): every variable, both
-// .p8 keys and the word list, no database. It prints names and reasons,
-// never values, then which word list would run: source, count and hash.
+// checkConfig is the start's first step alone: every variable, both .p8 keys
+// and the word list, no database. It prints names and reasons, never values,
+// then which word list would run: source, count and hash.
 func checkConfig(get config.Getenv, out, errOut io.Writer) int {
 	cfg, err := config.Load(get)
 	if err != nil {
@@ -94,13 +94,11 @@ func checkConfig(get config.Getenv, out, errOut io.Writer) int {
 	}
 	fmt.Fprintln(out, "config ok")
 	fmt.Fprintln(out, cfg.BlockedWords.Summary())
-	// Plain Team's cloud answers, when there is a Plain Team: a provider
-	// with no processor name never gets them, and the line says so.
 	if cfg.Team.Account != ids.Nil {
 		fmt.Fprintln(out, cfg.Team.AISummary())
 	}
-	// The agents' sign-in (POST /v1/auth/agent): on with both variables,
-	// off with neither. One alone starts (the revoke) but is refused here.
+	// One variable alone starts the server with the sign-in off (the revoke),
+	// but is refused here.
 	if cfg.Agent.Partial != "" {
 		fmt.Fprintln(errOut, "plain-server:", cfg.Agent.Partial)
 		return 2
@@ -113,11 +111,10 @@ func checkConfig(get config.Getenv, out, errOut io.Writer) int {
 	return 0
 }
 
-// words is `plain-server words encode < list.txt`: it checks a word list
-// (the loader's checks and the lint: wordlist.Check) and prints the
-// PLAIN_BLOCKED_WORDS value on stdout, and its count and hash on stderr.
-// A refusal names a line number, never a word. Exit 0 done, 1 the list
-// is refused, 2 a usage error.
+// words is `plain-server words encode < list.txt`: it checks a word list and
+// prints the PLAIN_BLOCKED_WORDS value on stdout, its count and hash on stderr.
+// A refusal names a line number, never a word. Exit 0 done, 1 the list is
+// refused, 2 a usage error.
 func words(args []string, in io.Reader, out, errOut io.Writer) int {
 	if len(args) != 1 || args[0] != "encode" {
 		fmt.Fprintln(errOut, "usage: plain-server words encode < list.txt > value")
@@ -142,15 +139,14 @@ func words(args []string, in io.Reader, out, errOut io.Writer) int {
 	return 0
 }
 
-// command runs one owner command (operations 9.5) against the service's
-// own database and bucket, or, for a read-only one, against the database
-// that --database names.
+// command runs one owner command (operations 9.5) against the service's own
+// database and bucket, or, for a read-only one, the database that --database
+// names.
 func command(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	// A write with --json: every failure is one JSON object on stdout. Read
-	// from the arguments as given, before --database takes its value.
+	// before --database takes its value.
 	jsonWrite := ops.JSONWrite(args)
-	// --database <url>: another database, read only. Its value is never a
-	// flag (as no flag's is).
+	// --database <url>: another database, read only. Its value is never a flag.
 	url, readOnly := "", false
 	var rest []string
 	var badDatabase bool
@@ -165,8 +161,8 @@ func command(args []string, getenv func(string) string, stdout, stderr io.Writer
 		}
 		rest = append(rest, args[i])
 	}
-	// pool is the database once it is open: a failure after that looks the
-	// op's token up; before it, what stands is not known.
+	// pool is nil until the database is open: a failure after that looks the
+	// op's token up; before that, what stands is not known.
 	var pool *pgxpool.Pool
 	fail := func(err error) int {
 		if jsonWrite {
@@ -199,7 +195,7 @@ func command(args []string, getenv func(string) string, stdout, stderr io.Writer
 	pool = opened
 	defer pool.Close()
 	// The memory stand-in is for dev alone: elsewhere, with no bucket, every
-	// bucket call fails (closed), whatever the command and its flags.
+	// bucket call fails.
 	var store bucket.Store = noBucket{}
 	if cfg.Env == "dev" {
 		store = bucket.NewMemory(nil)
@@ -274,7 +270,6 @@ func version() string {
 	return "dev"
 }
 
-// reviewSignIns hands config's review sign-ins to the review command.
 func reviewSignIns(cfg config.Config) []auth.ReviewSignIn {
 	var out []auth.ReviewSignIn
 	for _, r := range cfg.Review {
@@ -284,7 +279,7 @@ func reviewSignIns(cfg config.Config) []auth.ReviewSignIn {
 }
 
 // noBucket is the bucket where none is configured outside dev: every call
-// fails, so nothing is ever written to a stand-in that is not there.
+// fails.
 type noBucket struct{}
 
 var errNoBucket = errors.New("no bucket is configured (PLAIN_BUCKET_*)")

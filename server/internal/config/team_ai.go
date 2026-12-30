@@ -9,14 +9,10 @@ import (
 	"unicode/utf8"
 )
 
-// Plain Team's cloud answers (docs/research/team-friend-design.md §10.7):
-// the provider and who processes the questions. No switch (lead ruling
-// 2026-12-15): with a Plain Team account both are required, and a server
-// without them refuses to start.
-
-// TeamProviders are the cloud providers PLAIN_TEAM_AI_PROVIDER takes (the
-// bot's values). Each has its own processor
-// name variable, PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>.
+// TeamProviders are the cloud providers PLAIN_TEAM_AI_PROVIDER takes (the bot's
+// values). Each has its own processor name variable,
+// PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>. A server with a Plain Team account needs
+// both, or it refuses to start.
 var TeamProviders = []string{"openai", "anthropic", "gemini"}
 
 // ProcessorNameMax is the longest processor name, in characters: a company
@@ -72,9 +68,8 @@ func loadTeamAI(get Getenv, t *Team) []string {
 	return errs
 }
 
-// AISummary is the line check-config prints for Plain Team's cloud
-// answers: the provider and that its processor has a name (Load refuses a
-// Plain Team without both). Names of companies stay out of it, as values do.
+// AISummary is the line check-config prints for Plain Team's cloud answers: the
+// provider, and that its processor has a name, which it never prints.
 func (t Team) AISummary() string {
 	return "plain team: provider " + t.Provider + ", processor name set"
 }

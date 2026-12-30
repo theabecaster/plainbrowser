@@ -24,9 +24,6 @@ func channelClient(t *testing.T, h *harness) *Client {
 	return c
 }
 
-// [CHAN]: create is POST /1/apps/<bundleId>/channels with the storage policy and
-// push type, answered 201 with apns-channel-id; delete is DELETE on the same path
-// with apns-channel-id, answered 204.
 func TestChannelCreateAndDelete(t *testing.T) {
 	h := newHarness(t)
 	c := channelClient(t, h)
@@ -77,9 +74,8 @@ func TestChannelCreateAndDelete(t *testing.T) {
 	}
 }
 
-// [BCAST]: POST /4/broadcasts/apps/<bundle ID> with apns-channel-id,
-// apns-push-type liveactivity, apns-priority and a required apns-expiration;
-// no apns-topic; at most 5,120 bytes.
+// A broadcast needs an apns-expiration and takes no apns-topic; at most 5,120
+// bytes [BCAST].
 func TestBroadcast(t *testing.T) {
 	h := newHarness(t)
 	c := channelClient(t, h)

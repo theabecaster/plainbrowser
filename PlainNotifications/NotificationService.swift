@@ -1,17 +1,16 @@
 import Messages
 import UserNotifications
 
-/// The Notification Service Extension (docs/research/messages-notifications.md §4): it decrypts a
-/// message push for display, verifies it against the trust snapshot, may lower its urgency and
-/// never raises it, and writes nothing. A thin wrapper: the procedure is PlainKit's
-/// `NotificationProcessor` and `NotificationPresenter`.
+/// The Notification Service Extension: it decrypts a message push for display, verifies it against
+/// the trust snapshot, may lower its urgency but never raises it, and writes only countdown records. A thin
+/// wrapper over PlainKit's `NotificationProcessor` and `NotificationPresenter`.
 final class NotificationService: UNNotificationServiceExtension, @unchecked Sendable {
     private let lock = NSLock()
     private var deliver: ((UNNotificationContent) -> Void)?
     private var fallback: UNNotificationContent?
     private var work: Task<Void, Never>?
-    /// This request's countdown record gate, closed at the hand-back on either path: no record
-    /// write, and no hold of its lock, after it (SharedFileLock).
+    /// This request's countdown record gate, closed at the hand-back on either path: no record write,
+    /// and no hold of its lock, after it (SharedFileLock).
     private var gate: CountdownWriteGate?
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
@@ -29,8 +28,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         }
     }
 
-    /// About 30 seconds have passed (a slow fetch): the generic row, passive and silent for a
-    /// message, as its push asked for a friend request.
+    /// About 30 seconds have passed (a slow fetch): the generic row, passive and silent for a message.
     override func serviceExtensionTimeWillExpire() {
         work?.cancel()
         finish(nil)

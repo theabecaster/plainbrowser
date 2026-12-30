@@ -3,9 +3,8 @@ import SwiftUI
 import WidgetKit
 import WidgetUI
 
-// The widget extension: a thin wrapper, like the app. The search widget's views and timeline live
-// in Packages/PlainKit (WidgetUI); the controls are here because their intent must be compiled
-// into this target too.
+// A thin wrapper: the search widget lives in PlainKit (WidgetUI). The controls are here because
+// their intent must be compiled into this target too.
 
 @main
 struct PlainWidgets: WidgetBundle {

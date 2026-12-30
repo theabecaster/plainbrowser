@@ -4,9 +4,8 @@ import PlainShared
 import SwiftUI
 import WidgetKit
 
-/// The search widget's face for every family. Paper and a dawn window, the brand's two surfaces
-/// (Brand/identity.md); in the tinted and clear Home Screen styles (`widgetRenderingMode`
-/// `.accented`) the same shapes are drawn as outlines in the tint.
+/// The search widget's face for every family: paper and a dawn window (Brand/identity.md). In the
+/// tinted and clear Home Screen styles (`.accented`) the same shapes are outlines in the tint.
 public struct SearchWidgetView: View {
     let entry: SearchEntry
     @Environment(\.widgetFamily) private var family
@@ -47,8 +46,8 @@ struct SmallSearch: View {
     }
 }
 
-/// Medium: the search field, then the first favorites as tap targets. Without favorites, the
-/// dawn window fills the row and the whole widget searches.
+/// Medium: the search field, then the first favorites as tap targets; without favorites, the dawn
+/// window fills the row.
 struct MediumSearch: View {
     let favorites: [SharedFavorite]
     /// PNGs by favorite id (`SearchWidgetContent.icons`).
@@ -81,8 +80,7 @@ struct MediumSearch: View {
     }
 }
 
-/// The address field as the app's resting pill draws it: a plain capsule with a Lagoon glass. No
-/// focus rim: the widget can't take typing, it opens the field that can.
+/// The address field as the app's resting pill draws it. No focus rim: a widget can't take typing.
 struct SearchField: View {
     let label: LocalizedStringKey
     let height: CGFloat
@@ -114,8 +112,7 @@ struct SearchField: View {
     }
 }
 
-/// A favorite: its site's icon on the disc (the monogram while it has none) and its name, as
-/// above the keyboard in the app.
+/// A favorite: its site's icon (the monogram while it has none) and its name.
 struct FavoriteDisc: View {
     let favorite: SharedFavorite
     var icon: UIImage?
@@ -125,8 +122,7 @@ struct FavoriteDisc: View {
         VStack(spacing: 5) {
             Group {
                 if let icon {
-                    // The icon in its own colors on paper; in the tinted and clear styles, in
-                    // the tint's shades.
+                    // Its own colors on paper; the tint's shades in the tinted and clear styles.
                     Image(uiImage: icon)
                         .resizable()
                         .interpolation(.high)
@@ -154,9 +150,8 @@ struct FavoriteDisc: View {
     }
 }
 
-/// The mark's view through the paper ring: a dawn sky, a coral sun rising over the rim of a
-/// deep-blue planet, a thin mint atmosphere (Brand/identity.md). Drawn with shapes, so it is crisp
-/// at every size and costs no image.
+/// The mark's view through the paper ring (Brand/identity.md): a dawn sky, a coral sun rising over
+/// a deep-blue planet, a thin mint atmosphere. Drawn with shapes, so it is crisp at every size.
 struct DawnWindow: View {
     @Environment(\.widgetRenderingMode) private var mode
 
@@ -164,17 +159,16 @@ struct DawnWindow: View {
         GeometryReader { geometry in
             let size = geometry.size
             let horizon = size.height * 0.8
-            // The rim drops about an eighth of the window's height at the edges, whatever its
-            // width, so a wide window never shows sky under the planet's corners.
+            // The rim drops about an eighth of the window's height at the edges, so a wide window never
+            // shows sky under the planet's corners.
             let planet = CGSize(width: size.width * 2.4, height: size.height * 2.64)
-            // A wide, shallow window gets a larger sun, so it still reads as the mark's dawn.
+            // A wide, shallow window gets a larger sun, so it still reads as a dawn.
             let sun = min(size.width * 0.5, size.height * 0.62)
             ZStack {
                 if mode == .fullColor {
                     LinearGradient(colors: BrandArt.dawnSky.map(Color.init), startPoint: .top, endPoint: .bottom)
-                    // The sun's haze along the horizon, then the sun with its corona (`SunArt`). The
-                    // widget's sun is large for its window, so its haze is dimmed a little to keep
-                    // the sky blue above the peach horizon.
+                    // The haze along the horizon, then the sun with its corona (`SunArt`). The sun is large
+                    // for its window, so its haze is dimmed to keep the sky blue above the horizon.
                     let haze = SunArt.hazeRect(center: .zero, radius: sun / 2)
                     Rectangle()
                         .fill(SunArt.swiftUIHaze(BrandArt.sunColors))

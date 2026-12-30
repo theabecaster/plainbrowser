@@ -388,11 +388,10 @@ extension MessagesEngine {
 
     /// Before `currentActorKey`: the actors' pins are read, and a device that no list here has ever
     /// shown is looked up once. False: an actor waits on an identity change the user has not
-    /// accepted, and whatever needs these commits waits with it.
-    func prepareOutOfBandActors(_ commits: [SignedCommit]) async -> Bool {
-        // A pin the store did not take: its device is not "unknown", so what needs these commits
-        // waits.
-        guard await loadPins(commits.map(\.commit.actorAccount)) else { return false }
+    /// accepted, and whatever needs these commits waits with it. Throws when a list could not be read
+    /// or stored now: its device is not "unknown", and the caller asks again.
+    func prepareOutOfBandActors(_ commits: [SignedCommit]) async throws(APIError) -> Bool {
+        try await requirePins(commits.map(\.commit.actorAccount))
         var looked = Set<ID16>()
         var toRefresh: [ID16] = []
         for c in commits {
@@ -402,12 +401,20 @@ extension MessagesEngine {
             else { continue }
             toRefresh.append(account)
         }
-        if !toRefresh.isEmpty {
-            let fetched = await fetchDevicesBatch(toRefresh)
-            guard scope != nil else { return false }
-            guard await applyDevicesResponses(Self.answered(fetched)).isEmpty else { return false }
-        }
+        try await readLists(of: toRefresh)
         return !commits.contains { trust[$0.commit.actorAccount]?.state == .changed }
+    }
+
+    /// An account the server refuses for good stays as it is known here.
+    private func readLists(of accounts: [ID16]) async throws(APIError) {
+        guard !accounts.isEmpty else { return }
+        let fetched = await fetchDevicesBatch(accounts)
+        guard scope != nil else { throw .transport }
+        let isStored = await applyDevicesResponses(Self.answered(fetched)).isEmpty
+        for (_, result) in fetched {
+            if case .failure(let error) = result, !error.isFinalRefusal { throw error }
+        }
+        guard isStored else { throw .notStored }
     }
 
     /// Fetches the lists of accounts never seen. False when the store did not take one, or the
@@ -430,24 +437,15 @@ extension MessagesEngine {
         fetched.compactMap { account, result in (try? result.get()).map { (account, $0) } }
     }
 
-    /// For a row that must not be decided without the pins: a fetch that failed for want of the
-    /// network throws, so the row is tried again. An account the server refuses stays without a
+    /// For a row that must not be decided without the pins: a fetch that failed for a reason that
+    /// may pass throws, so the row is tried again. An account the server refuses stays without a
     /// pin.
     func requirePins(_ accounts: some Sequence<ID16>) async throws(APIError) {
         var missing: [ID16] = []
         for account in Set(accounts).sorted() where await pin(of: account) == nil {
             missing.append(account)
         }
-        guard !missing.isEmpty else { return }
-        let fetched = await fetchDevicesBatch(missing)
-        guard scope != nil else { throw .transport }
-        let isStored = await applyDevicesResponses(Self.answered(fetched)).isEmpty
-        for (_, result) in fetched {
-            // No answer, a server error, a rate limit or a session to renew: wait. A refusal about
-            // the account itself is final.
-            if case .failure(let error) = result, error.mustWait { throw error }
-        }
-        guard isStored else { throw .notStored }
+        try await readLists(of: missing)
     }
 
     /// Cached, else rebuilt from the stored commits.

@@ -1176,7 +1176,7 @@ extension MessagesEngine {
             // Commits fetched outside the queue: their actors by the current lists only. One whose
             // actor waits on an identity change waits with it, and so does this row.
             let version = chain.receiveState.version
-            guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { return nil }
+            guard try await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { return nil }
             if chain.fillGap(missing, before: seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
                 outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
             } else {
@@ -1357,7 +1357,7 @@ extension MessagesEngine {
             do {
                 lists = try await fetchListHistory(account, after: 0)
             } catch {
-                if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }
+                guard error.isFinalRefusal else { throw error }
                 historyIncomplete = true
                 continue
             }
@@ -1580,11 +1580,18 @@ extension MessagesEngine {
             outcome = check()
         }
         if outcome == .needCommits, var c = chain {
-            let missing = try await fetchCommits(conversation, after: c.receiveState.version, through: plaintext.header.membershipVersion)
+            let missing: [MembershipChain.Fetched]
+            do {
+                missing = try await fetchCommits(conversation, after: c.receiveState.version, through: plaintext.header.membershipVersion)
+            } catch {
+                guard error.isFinalRefusal else { throw error }
+                try await recordFailure(row, result: 0, placeholder: row.envelopeClass == .message && sender != own.account)
+                return conversation
+            }
             // Their actors by the current lists only. An actor that waits on an identity change
             // keeps the envelope waiting with it, re-checked after the Accept.
             let version = c.receiveState.version
-            guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else {
+            guard try await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else {
                 try await holdEnvelope(row, plaintext, reason: 2)
                 return nil
             }
@@ -1936,22 +1943,24 @@ extension MessagesEngine {
                     "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?", [held.sender, device, client]
                 )
             } ?? nil) != nil
-            let pin = await pin(of: account)
+            _ = await pin(of: account)
             guard s.live else { return }
-            // Bindings were checked when the row came; the re-check starts at step 5.
+            // Bindings were checked when the row came; the re-check starts at step 5, with the pin
+            // of this moment: an identity change can arrive while its commits are fetched.
             func check(_ chain: MembershipChain) -> OpenOutcome {
                 Opening.check(
                     p, row: nil, heldAt: Opening.Place(q: held.q, seq: held.seq), own: own.named(ownShownName), prekeyID: h.prekeyID, nowMs: now,
-                    context: OpeningState(pin: pin, replayed: replayed, chain: chain, nowMs: now)
+                    context: OpeningState(pin: s.trust[account], replayed: replayed, chain: chain, nowMs: now)
                 )
             }
             var outcome = check(chain)
             if outcome == .needCommits, var c = Optional(chain),
                let missing = try? await fetchCommits(conversation, after: c.receiveState.version, through: h.membershipVersion) {
                 // Its commits expired from the queue (rule 4): fetched and checked, their actors by
-                // the current lists only, then it is. Behind a pending identity change it stays.
+                // the current lists only, then it is. Behind a pending identity change, or a list
+                // that cannot be read now, it stays.
                 let version = c.receiveState.version
-                guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { continue }
+                guard (try? await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version })) == true else { continue }
                 guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
                 if c.fillGap(missing, before: held.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
                     let moved = c, account = own.account

@@ -377,7 +377,7 @@ reads `/joins/live`.
 |---|---|---|
 | `GET /v1/conversations` | — | `{"conversations": [{"id", "kind", "membership_version", "state", "muted_until"}]}`: every conversation the account is in |
 | `GET /v1/conversations/{id}` | — | `{"id", "kind", "membership_version", "last_seq", "members": [{"account_id", "role", "state"}], "muted_until"}` |
-| `GET /v1/conversations/{id}/commits?after=v&through=w&limit=n` | — | `{"membership_version", "commits": [{"seq", "commit", "sig"}]}`, versions in (`v`, `w`], ascending, `limit` ≤ 100 (default 100); `through` optional (default: head). Kept for the conversation's life |
+| `GET /v1/conversations/{id}/commits?after=v&through=w&limit=n` | — | `{"membership_version", "commits": [{"seq", "commit", "sig"}]}`, versions in (`v`, `w`], ascending, `limit` ≤ 100 (default 100); `through` optional (default: head; a number above 2^53 − 1 counts as that limit). Kept for the conversation's life |
 | `POST /v1/conversations/{id}/commits` | `commit`, `sig`, optional `bundle` (class `control`, at the commit's `new_version`, normally a `group_meta`) | 200 `{"seq", "membership_version", "bundle_seq", "duplicate"}`; `bundle_seq` is null without a bundle |
 | `POST /v1/bundles` | a bundle object, optional `countdown` or `countdown_change` ("Countdowns" below) | 200 `{"seq", "accepted_at", "duplicate"}`, plus `"countdown": "accepted"` or `"skipped"` when the bundle carried a countdown member (a duplicate answers what the first accept did) |
 | `POST /v1/conversations/{id}/typing` | `membership_version`, `envelopes` (class `ephemeral`, `ct` 528 bytes) | 202. Not stored; delivered to open streams only. 1 per 3 s per device per conversation |
@@ -624,6 +624,10 @@ because something failed for a moment:
   The messages of a group that was never stored here have no chat to leave a placeholder in.
 - Exception: a `device_list` or `account_deleted` row the store refuses waits like any other
   failure. Passing it over could leave a removed device trusted.
+- The commits an envelope names are refused for good with 400 `malformed`, 403 `forbidden` or 404
+  `not_found`: the envelope is filed the same way. Refused so, the device list of a commit's actor
+  stays as it is known here, and the commit is judged by that. A bare status without the server's
+  own code, and `account_banned`, are any other failure.
 - Any other failure (no network, 5xx, 401, 426, 429, a full or locked store) keeps the row and
   every row after it unacknowledged, and is tried again with the backoff of client rule 6.
 - A page whose rows move the cursor nowhere and do not reach `head` ends the paging. The next try

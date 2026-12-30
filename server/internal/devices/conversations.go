@@ -3,6 +3,8 @@ package devices
 import (
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -498,6 +500,20 @@ func (s *Service) HandleConversation(w http.ResponseWriter, r *http.Request) err
 	return nil
 }
 
+// queryThrough reads the optional `through`: a version number past the limit,
+// of any length, counts as the limit.
+func queryThrough(r *http.Request) (int64, bool) {
+	v := r.URL.Query().Get("through")
+	if v != "" && v[0] != '0' && strings.Trim(v, "0123456789") == "" {
+		// Digits only: the one possible error is a number past int64.
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n > httpx.MaxSafeInt {
+			return httpx.MaxSafeInt, true
+		}
+	}
+	return queryInt(r, "through", httpx.MaxSafeInt, 0, httpx.MaxSafeInt)
+}
+
 // HandleCommits is GET /v1/conversations/{id}/commits?after=v&through=w&limit=n.
 func (s *Service) HandleCommits(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
@@ -510,7 +526,7 @@ func (s *Service) HandleCommits(w http.ResponseWriter, r *http.Request) error {
 		return httpx.ErrNotFound
 	}
 	after, ok1 := queryInt(r, "after", 0, 0, httpx.MaxSafeInt)
-	through, ok2 := queryInt(r, "through", httpx.MaxSafeInt, 0, httpx.MaxSafeInt)
+	through, ok2 := queryThrough(r)
 	limit, ok3 := queryInt(r, "limit", commitsPageLimit, 1, commitsPageLimit)
 	if !ok1 || !ok2 || !ok3 {
 		return httpx.ErrMalformed

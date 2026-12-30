@@ -561,6 +561,30 @@ func TestGroupCommits(t *testing.T) {
 		t.Fatalf("%v", r.Body)
 	}
 	e.want(e.call("GET", "/v1/conversations/"+conv.String()+"/commits?limit=101", ctok, nil), 400, "malformed")
+	// A version number past the limit counts as the limit: the answer ends at
+	// the version the account may read. Anything else is refused as before.
+	for _, n := range []string{"4", "9007199254740991", "9007199254740992", "9223372036854775807", "9223372036854775808",
+		"18446744073709551615", "100000000000000000000000000000"} {
+		at := "/v1/conversations/" + conv.String() + "/commits?through=" + n
+		r = e.want(e.call("GET", at+"&after=1", ctok, nil), 200, "")
+		if cs := r.Body["commits"].([]any); len(cs) != 3 || r.Body["membership_version"] != float64(4) {
+			t.Fatalf("through=%s: %v", n, r.Body)
+		}
+		r = e.want(e.call("GET", at+"&after=4&limit=100", ctok, nil), 200, "")
+		if cs := r.Body["commits"].([]any); len(cs) != 0 {
+			t.Fatalf("through=%s after the newest version: %v", n, r.Body)
+		}
+		r = e.want(e.call("GET", at, btok, nil), 200, "")
+		if cs := r.Body["commits"].([]any); len(cs) != 3 || r.Body["membership_version"] != float64(3) {
+			t.Fatalf("through=%s for a removed member: %v", n, r.Body)
+		}
+	}
+	for _, q := range []string{"through=-1", "through=-9223372036854775809", "through=%2B4", "through=+4", "through=%20", "through=4%20",
+		"through=x", "through=04", "through=09007199254740992", "through=4.0", "through=1e3", "through=0x10",
+		"through=100000000000000000000x", "through=%D9%A4",
+		"after=9007199254740992", "after=18446744073709551615", "after=-1", "limit=9007199254740992", "limit=0"} {
+		e.want(e.call("GET", "/v1/conversations/"+conv.String()+"/commits?"+q, ctok, nil), 400, "malformed")
+	}
 	r = e.want(e.call("GET", "/v1/conversations/"+conv.String()+"/commits", btok, nil), 200, "")
 	if cs := r.Body["commits"].([]any); len(cs) != 3 {
 		t.Fatalf("a removed member reads %d commits after later ones", len(cs))

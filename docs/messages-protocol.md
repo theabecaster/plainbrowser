@@ -716,7 +716,8 @@ In this order; the first failure decides (§11 says what each failure does):
 3. Parse `H`; check `protocol_version` = 1; read `body_len` bytes of body and 64 of `sig`; every
    remaining byte MUST be zero and `len(P)` MUST be a bucket size. Failure: `malformed`.
 4. Bindings: `recipient_account`, `recipient_device`, `prekey_id` are this device's;
-   `SHA-256(body)` = `body_hash`; and, when the envelope came from the queue, `conversation_id`,
+   `SHA-256(body)` = `body_hash`; `membership_version` is at most 2^53 − 1 (the JSON
+   limit of §9); and, when the envelope came from the queue, `conversation_id`,
    `sender_account`, `sender_device`, `client_id` and `class` equal the queue row's cleartext
    fields, and `notify` equals the row's, except that a row may carry `normal` where the header
    says `ping` (the server's ping cap may lower it, never raise it); for an `unsend`, the body's
@@ -1497,7 +1498,7 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 | `undecryptable` | Failure record (sender, client id, time) | yes | "Waiting for this message." A `resend_request` goes to the sender's devices (below). Neither happens when the row's `seq` is at or below the conversation's deletion cutoff, a failure record for that conversation, sender and client id already exists, the row's claimed sender account and client id already have a message or a replay record (under any sender device), the client id's time is outside step 7's window, or the claimed sender is this device (storage S6.5): then only the failure record is kept |
 | `malformed`, `forged`, `stale`, `not_member`, `membership_fork` | Failure record only (no content) | yes | nothing, logged locally |
 | `duplicate` | nothing | yes | nothing |
-| `unverified` | The decrypted envelope, marked pending, up to 7 days | yes | nothing until verified; after 7 days dropped and "This message couldn't be opened." |
+| `unverified` | The decrypted envelope, marked pending; no age limit but the time check of the re-check | yes | nothing until verified |
 | `held` | The decrypted envelope, marked held | yes | after Accept (§6) |
 
 A row that does not read, or that the store refuses for good, follows `messages-api.md` §6 "Rows
@@ -1770,7 +1771,6 @@ reason.
 | `queueTTL` | 30 days (server) |
 | `recipientMaxAge`, `replayRecordTTL` | 61 days |
 | `serverDedupTTL` | 37 days |
-| `pendingVerificationTTL` | 7 days |
 | `resendRequestsPerMessage` | 3, 24 h apart, within 7 days |
 | `editWindow`, `maxEdits` | 15 min, 5 |
 | `unsendWindow` (sender), `unsendAcceptWindow` (recipient) | 2 min, 24 h |

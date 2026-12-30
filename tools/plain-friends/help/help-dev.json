@@ -16812,6 +16812,18 @@
      "text": "A file you open from a hidden message in a chat stays open until you close it."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A group message that arrives while the server has a short problem is no longer lost."
+    }
+   ]
   }
  ]
 }

@@ -547,7 +547,7 @@ END;
 | `contact.state` | 0 known (seen in a request or group), 1 accepted, 2 blocked, 3 deleted account (messages kept, protocol §10) |
 | `contact.key_state` | 0 `tofu`, 1 `verified`, 2 `changed` (protocol §5, §6) |
 | `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted, 3 pending: signed and stored, not yet taken by the server (engine migration `m4.pending_prekeys` adds `signed_pk` and `signed_sig`, the bytes it is sent with; protocol §7 rule 1) |
-| `held_envelope.reason` | 0 `unverified` (pending, 7 days), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`) |
+| `held_envelope.reason` | 0 `unverified` (pending), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`) |
 | `receive_failure.result` | 0 `undecryptable`, 1 `malformed`, 2 `forged`, 3 `stale`, 4 `not_member`, 5 `membership_fork` |
 | `conversation.kind` | 0 direct, 1 group |
 | `conversation.state` | 0 active, 1 request, 2 left, 3 deleted (a tombstone: `cleared_seq` and replay keys keep old messages from returning, R4), 4 unverifiable ("Can't verify this group.", protocol §10: nothing more is accepted or sent) |
@@ -848,8 +848,7 @@ Accepted limits:
   - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
     and `seq`; no replay record yet. It is re-checked from step 5, at its own queue number and
     `seq`, when the list arrives or the user accepts, and then ends as one of the other outcomes;
-    a row is deleted only when that check fails; an `unverified` row older than 7 days is dropped
-    ("This message couldn't be opened.");
+    a row is deleted only when that check fails;
   - **applied**: the replay record, then the message, edit, reaction, unsend, receipt, `sync` or
     other effect (S6.6). A message kind whose `seq` is at or below `cleared_seq` writes the
     replay record only (R4's gate);
@@ -1507,7 +1506,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
 | S13.7 Holds | none expire on time alone; a hold ends when its attachment is stored, terminal, or past `expires_at` (S6.4, S12.1) |
 | S13.8 Own prekeys | The private key is deleted from the Keychain, and the row set to state 2, once every queue number up to its `watermark` is at or below `queue_committed`, and at `delete_by` at the latest (protocol §7 rule 6). Rows in state 2 are removed after `delete_by` |
-| S13.11 Held and sent | `held_envelope` rows with reason `unverified` older than 7 days dropped; `sent_record` rows (and their audience) older than 7 days deleted |
+| S13.11 Held and sent | `held_envelope` rows are not cleaned up by age (S6.1); `sent_record` rows (and their audience) older than 7 days deleted |
 | S13.9 Handoff | as S6.22 |
 | S13.10 SQLite | Through `writeWithoutTransaction`: `PRAGMA optimize`; `checkpoint(.truncate)` (S10.4); `VACUUM` only when free pages exceed 25 % and 8 MB, in a `BGProcessingTask` with the phone charging (it needs twice the space and holds the writer). FTS5 `optimize` once a week, in a `write` |
 
@@ -1549,7 +1548,8 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | List first load | 100 conversations | S9.3 |
 | Search results | 50 | S10.3 |
 | Replay records, failure records, parked effects | 61 days by sender time, plus 10 minutes | S13.2, S13.3 |
-| Held `unverified` envelopes; sent records for resends | 7 days | S13.11 |
+| Held `unverified` envelopes | until their device is known | S6.1 |
+| Sent records for resends | 7 days | S13.11 |
 | Evidence | 30 days | S13.4 |
 | Outbox life | 30 days from the client id's time | S6.15 |
 | Concurrent sends | 1 per conversation, 4 conversations | S6.16 |

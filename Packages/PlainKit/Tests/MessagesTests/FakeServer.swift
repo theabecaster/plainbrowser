@@ -415,6 +415,14 @@ actor FakeServer: MessagesTransport {
         for device in accounts[account]?.devices.keys.sorted() ?? [] { enqueue(row, to: device) }
     }
 
+    /// A row the test wrote, at the conversation's next `seq`.
+    func injectNext(_ conversation: ID16, _ row: [String: Any], to account: String) {
+        guard var c = conversations[conversation] else { return }
+        c.seq += 1
+        conversations[conversation] = c
+        inject(row.merging(["seq": c.seq]) { $1 }, to: account)
+    }
+
     func injectCommit(_ conversation: ID16, commit: SignedCommit, to account: String) {
         guard var c = conversations[conversation] else { return }
         c.seq += 1
@@ -496,6 +504,16 @@ actor FakeServer: MessagesTransport {
                 "seq": last.seq, "commit": Base64URL.encode(row.c), "sig": Base64URL.encode(row.sig),
             ]))
         }
+    }
+
+    /// Shown only by `GET .../commits`, at the next `seq`: its row expired from the queue.
+    func showCommit(_ conversation: ID16, _ commit: SignedCommit) {
+        guard var c = conversations[conversation] else { return }
+        c.seq += 1
+        conversations[conversation] = c
+        extraCommits[conversation, default: []].append((c.seq, commit.commit.newVersion, [
+            "seq": c.seq, "commit": Base64URL.encode(commit.c), "sig": Base64URL.encode(commit.sig),
+        ]))
     }
 
     func rememberList(of name: String) { remembered[name] = accounts[name]?.list }

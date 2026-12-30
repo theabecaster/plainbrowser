@@ -29,7 +29,6 @@ public enum MessagesRules {
     public static let queueTTLMs: UInt64 = 30 * dayMs
     public static let recipientMaxAgeMs: UInt64 = 61 * dayMs
     public static let replayRecordTTLMs: UInt64 = 61 * dayMs
-    public static let pendingVerificationTTLMs: UInt64 = 7 * dayMs
     /// A removal learned out of band becomes final this long after it was learned (§5).
     public static let pendingRemovalFinalMs: UInt64 = 30 * dayMs
     public static let resendRequestsPerMessage = 3

@@ -35,6 +35,15 @@ enum APIError: Error, Sendable {
     /// Says nothing about the thing asked for: whatever needs it waits and asks again.
     var mustWait: Bool { isUnknownOutcome || status == 401 || status == 429 }
 
+    /// The server's own refusal of what was asked for: asking again meets it again. A bare status
+    /// (something in front of the server answered) carries no such code, and may pass.
+    var isFinalRefusal: Bool {
+        switch (status, code) {
+        case (400, "malformed"), (403, "forbidden"), (404, "not_found"): true
+        default: false
+        }
+    }
+
     var public_: MessagesError {
         switch self {
         case .transport: return .offline

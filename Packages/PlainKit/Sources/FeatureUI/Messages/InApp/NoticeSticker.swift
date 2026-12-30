@@ -220,9 +220,9 @@ nonisolated struct NoticeStickerPicture: @unchecked Sendable {
     }
 }
 
-/// Draws one sticker from its own thread; paused while the sticker lies flat. `@unchecked
-/// Sendable`: what the main thread sets is behind `state`; the link and the targets belong to the
-/// render thread.
+/// Draws one sticker from its own thread; paused while the sticker lies flat.
+/// `@unchecked Sendable`: what the main thread sets is behind `state`; the link and the targets
+/// belong to the render thread.
 nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     private enum Mode {
         case waiting, pressing(Double?), resting

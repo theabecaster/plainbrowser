@@ -4,8 +4,7 @@ import os
 @testable import Soundtrack
 import Testing
 
-/// The player with a stand-in for the session (the clock runs with no engine), and what it tells a
-/// follower.
+/// A stand-in for the session: the clock runs with no engine.
 @Suite struct SoundtrackPlayerTests {
     private func collect(_ messages: [SoundtrackPlayer.Message], directory: URL? = nil, standIn: SoundtrackPlayer.StandIn? = { (false, false) }, until done: @escaping @Sendable (SoundtrackEvent) -> Bool) async throws -> [SoundtrackEvent] {
         let hub = SoundtrackEventHub()
@@ -48,7 +47,7 @@ import Testing
             .begin(run: 1, cue: .messages),
             .event(.move(run: 1, cue: .passportHandle)),
             .event(.accent(run: 1, .stamp)),
-            // Inside two beats of the first: the mix moves, no second figure.
+            // Inside two beats of the first: no second figure.
             .event(.move(run: 1, cue: .passportPrint)),
             .event(.end(run: 1, .resolve)),
             .event(.end(run: 1, .cut)),
@@ -62,7 +61,6 @@ import Testing
         #expect(timeline.beatZeroHostTime >= before)
         #expect(events[1] == .scene(generation: 1, scene: "messages", atBeat: 0))
 
-        // The move: a scene on the eighth-note grid, and its figure on the same beat.
         guard case let .scene(_, scene, beat) = events[2], case let .oneShot(_, stingerID, clip, at, host) = events[3] else {
             Issue.record("no scene and figure after the move: \(events)")
             return
@@ -79,14 +77,12 @@ import Testing
         }
         #expect(stamp == "stamp" && stampID != stingerID)
 
-        // The second move, too soon for a figure: the scene alone.
         guard case let .scene(_, second, _) = events[5] else {
             Issue.record("no second scene: \(events)")
             return
         }
         #expect(second == "passportPrint")
 
-        // The resolve: accepted, the stinger cleared (the stamp rings on), the ending on the grid.
         #expect(events[6] == .ending(generation: 1, .resolve))
         #expect(events[7] == .cancelled(generation: 1, ids: [stingerID]))
         guard case let .oneShot(_, endingID, ending, endingBeat, _) = events[8] else {
@@ -95,7 +91,6 @@ import Testing
         }
         #expect(ending == "ending" && (endingBeat * 2).rounded() == endingBeat * 2 && endingBeat >= at)
 
-        // The cut: what was still to sound is cancelled, then the transport stops.
         #expect(events[9] == .cancelled(generation: 1, ids: [stampID, endingID]))
         #expect(events[10] == .stopped(generation: 1, reason: .ended))
         #expect(events.count == 11)
@@ -115,8 +110,7 @@ import Testing
         #expect(events.last == .stopped(generation: 1, reason: .ended))
     }
 
-    /// A page fell silent a moment ago and Done is tapped before the next look: no music starts just
-    /// to end.
+    /// No music starts just to end.
     @Test func anExitWhileSilentStartsNothing() async throws {
         let looks = OSAllocatedUnfairLock(initialState: 0)
         let events = try await collect([
@@ -143,8 +137,7 @@ import Testing
         #expect(events.last == .stopped(generation: 1, reason: .ended))
     }
 
-    /// No manifest, or its audio files missing: silent for a failed engine, tried again, and the
-    /// run's end is over at once.
+    /// Silent for a failed engine, tried again, and the run's end is over at once.
     @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func withoutItsFilesARunIsSilentAndEnds(_ manifest: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "soundtrack-empty-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -160,7 +153,6 @@ import Testing
         let player = SoundtrackPlayer(directory: folder, silent: true, hub: hub, inbox: continuation) { state.yield(IntroSound.decide($0)) }
         let running = Task { await player.run(stream) }
         continuation.yield(.begin(run: 1, cue: .splash))
-        // The first try and the one at the due look.
         var tries = 0
         for await event in events where event == .sound(IntroSound(reason: .failed)) {
             tries += 1

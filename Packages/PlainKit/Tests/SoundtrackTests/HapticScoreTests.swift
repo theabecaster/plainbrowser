@@ -3,8 +3,6 @@ import Foundation
 @testable import Soundtrack
 import Testing
 
-/// The haptic music's generator (docs/research/intro-haptics.md §5): the soundtrack's notes as
-/// touches, and the limits every pattern keeps.
 @Suite struct HapticScoreTests {
     private let score: HapticScore
     private let scenes: [String]
@@ -26,7 +24,6 @@ import Testing
 
     private func seconds(_ note: HapticNote, from beat: Double = 0) -> Double { (note.beat - beat) * score.secondsPerBeat }
 
-    /// No touch starts under the gap after the one before it, or while that one still sounds.
     private func expectSpaced(_ notes: [HapticNote], _ comment: Comment) {
         for (a, b) in zip(notes, notes.dropFirst()) {
             let gap = (b.beat - a.beat) * score.secondsPerBeat
@@ -39,15 +36,12 @@ import Testing
         #expect(score.loopBeats == 64)
         #expect(score.beatsPerBar == 4)
         #expect(score.bass.count == 55)
-        // The cross-stick only: not the shaker's eighths, not the swirl.
         #expect(score.rhythm.count == 38)
         #expect(score.stingers.keys.sorted() == ["step-1", "step-2", "step-3"])
         #expect(score.stingers.values.allSatisfy { $0.count == 4 && $0 == $0.sorted() && $0[3] < 1 })
         #expect(score.endingChordBeats == 1)
-        // One bass note a bar anchors it: the chord change, struck at the full motor.
         #expect(score.bass.filter(\.anchorsBar).count == 16)
         #expect(score.bass.filter(\.anchorsBar).allSatisfy { $0.intensity == FixedChoices.introHapticsDownbeat.intensity })
-        // The guitar's strums the bass does not double: one tap each, as the rhythm.
         #expect(!score.strums.isEmpty && score.strums.allSatisfy { $0.voice == .rhythm })
         #expect(score.strums.allSatisfy { strum in !score.bass.contains { abs($0.beat - strum.beat) < FixedChoices.introHapticsGuitarStrumBeats } })
     }
@@ -64,10 +58,9 @@ import Testing
             #expect(voices.contains(.rhythm) == (stems.rhythm || stems.strums), "\(scene)")
             #expect(!voices.contains(.stinger) && !voices.contains(.ending))
         }
-        // The splash is the guitar alone; typing a handle is the keyboard's.
+        // Typing a handle is the keyboard's.
         #expect(life("splash").isEmpty)
         #expect(life("passportHandle").isEmpty)
-        // Where the brushes rest, the guitar's strums are the rhythm.
         #expect(Set(life("promise").map(\.voice)) == [.bass, .rhythm])
         #expect(life("promise").filter { $0.voice == .rhythm }.allSatisfy { note in score.strums.contains { abs($0.beat - note.beat.truncatingRemainder(dividingBy: Double(score.loopBeats))) < 1e-9 } })
         #expect(Set(life("inside").map(\.voice)) == [.bass, .rhythm])
@@ -77,7 +70,6 @@ import Testing
         for scene in scenes {
             let notes = life(scene)
             for note in notes {
-                // Only the downbeat's accent reaches past the loop's cap, to the peak.
                 #expect(note.intensity <= (note.anchorsBar ? FixedChoices.introHapticsPeakIntensity : FixedChoices.introHapticsLoopIntensityCap))
                 #expect(note.intensity >= 0.2)
                 #expect((0...1).contains(note.sharpness))
@@ -91,9 +83,8 @@ import Testing
 
     @Test func aboutTwoTouchesASecond() {
         let full = life("browseForMe").filter { seconds($0) < 20 }
-        // The 16-bar score's sparser bass: about two touches a second all the same.
+        // The 16-bar score's sparser bass.
         #expect((1.8...2.4).contains(Double(full.count) / 20), "\(full.count)")
-        // The bass wins where the cross-stick lands with it; both are felt.
         #expect(full.filter { $0.voice == .bass }.count >= 24)
         #expect(full.filter { $0.voice == .rhythm }.count >= 12)
         // Under 18 % for the fullest scene.
@@ -102,16 +93,12 @@ import Testing
 
     @Test func bassPlucksFollowTheLine() {
         let bass = score.bass
-        // D2 is the roundest; the line's high notes are crisper.
         let line = bass.filter { !$0.anchorsBar }
         #expect(abs(line.map(\.sharpness).min()! - FixedChoices.introHapticsBassSharpness.low) < 1e-9)
         #expect(line.map(\.sharpness).max()! <= FixedChoices.introHapticsBassSharpness.high + 1e-9)
         #expect(line.map(\.sharpness).max()! > 0.32)
-        // The downbeat is a little crisper than the line under it.
         #expect(bass.filter(\.anchorsBar).allSatisfy { $0.sharpness >= FixedChoices.introHapticsBassSharpness.low + FixedChoices.introHapticsDownbeat.sharpness - 1e-9 })
-        // Each note is a tap on its onset with a brief tail: a defined beat, not a swell.
         #expect(bass.allSatisfy { $0.struck && $0.duration <= 0.06 })
-        // Held notes get the long pluck, pickups the short one.
         #expect(Set(bass.map(\.duration)) == [FixedChoices.introHapticsBassDuration, FixedChoices.introHapticsBassPickupDuration])
         #expect(bass.filter(\.anchorsBar).allSatisfy { $0.duration == FixedChoices.introHapticsBassDuration })
     }
@@ -125,46 +112,40 @@ import Testing
         #expect(abs(HapticPattern([note], startBeat: 0, secondsPerBeat: slow.secondsPerBeat).touches[0].time - note.beat * 60 / 48) < 1e-9)
     }
 
-    /// Entered at any eighth of the loop, a scene is felt in full for as long as it plays: one
-    /// pattern covers `introHapticsPatternLength`, and a later one is the same music.
+    /// One pattern covers `introHapticsPatternLength`, and a later one is the same music.
     @Test func aHeldSceneIsFeltInFullAsLongAsItPlays() {
         let length = FixedChoices.introHapticsPatternLength
         for start in eighths {
             let notes = life("defaultBrowser", at: start + 64)
             let ages = notes.map { seconds($0, from: start + 64) }
             #expect(ages.allSatisfy { $0 >= 0 && $0 < length }, "from \(start)")
-            // Never a gap: every second of the pattern has a touch near it.
             #expect(zip(ages, ages.dropFirst()).allSatisfy { $1 - $0 < 1 }, "from \(start)")
             #expect(ages.last! > length - 1, "from \(start)")
             let late = notes.filter { seconds($0, from: start + 64) >= length / 2 }
             #expect(late.filter { $0.voice == .bass }.count >= 24, "from \(start): \(late.count)")
             expectSpaced(notes, "from \(start)")
         }
-        // Ten minutes in, the scene is the same music.
         let later = score.touches(HapticArrangement(current: span("defaultBrowser")), from: 960)
         let first = life("defaultBrowser")
         #expect(later.count == first.count)
         #expect(zip(later, first).allSatisfy { abs($0.beat - 960 - $1.beat) < 1e-6 && $0.voice == $1.voice && $0.intensity == $1.intensity })
-        // The loop's seam is inside the life: touches on both sides of it.
         let across = life("inside", at: 30)
         #expect(across.contains { $0.beat < 32 } && across.contains { $0.beat >= 32 && $0.beat < 34 })
     }
 
-    /// A late start, the glyph turned on, a refresh or a rebuild is the same music from a later beat.
     @Test func aSuffixKeepsEveryLaterTouch() {
         let whole = life("messages")
         for from in eighths.map({ $0 + 3 }) + [40.25, 63.9] {
             let suffix = score.touches(HapticArrangement(current: span("messages")), from: from)
-            // A later pattern reaches further; where both reach, they are the same touches.
-            // (A touch the whole life dropped for its neighbor before `from` may lead the suffix.)
+            // A later pattern reaches further. (A touch the whole life dropped for its neighbor
+            // before `from` may lead the suffix.)
             let shared = suffix.filter { $0.beat <= whole.last!.beat }
             let tail = whole.filter { $0.beat >= from }
             #expect(shared == tail || Array(shared.dropFirst()) == tail, "from \(from)")
         }
     }
 
-    /// A slide change's figure lands whole at any eighth, also across the loop's seam, and what
-    /// it lands on makes room for it.
+    /// Also across the loop's seam; what it lands on makes room for it.
     @Test func aFigureIsFeltWholeAtEveryEighth() {
         for (index, start) in (eighths + [31.5, 63.5]).enumerated() {
             let clip = "step-\(index % 3 + 1)"
@@ -182,9 +163,8 @@ import Testing
         }
     }
 
-    /// Figures on every other beat over the fullest scene (the fastest the soundtrack plays
-    /// them) would push the motor past a fifth of the time: taps, then plucks, give way, and
-    /// every figure stays whole.
+    /// The fastest the soundtrack plays them would push the motor past a fifth of the time: taps,
+    /// then plucks, give way.
     @Test func figuresOnAFullSceneStayWithinTheDuty() {
         for count in [5, 6, 12] {
             let stingers = (0..<count).map { HapticStinger(id: $0, clip: "step-\($0 % 3 + 1)", atBeat: 2.5 + Double($0) * 2) }
@@ -194,13 +174,12 @@ import Testing
             #expect(notes.filter { $0.voice == .stinger }.count == 4 * count, "these few figures stay whole")
             #expect(notes.contains { $0.voice == .bass })
             expectSpaced(notes, "\(count) figures")
-            // Where the unthinned touches are over the limit the rule did the work; where they
-            // are not (the bass's tail is short), nothing was dropped.
+            // The rule worked where the unthinned touches are over the limit; elsewhere nothing was
+            // dropped.
             let raw = score.merge(score.life(span("browseForMe"), from: 0) + stingers.flatMap { score.stinger($0) })
             #expect(score.duty(of: raw) > FixedChoices.introHapticsMaxDuty || notes == raw)
         }
-        // What was already handed over counts: after a stretch that was over the limit, the
-        // next pattern waits until the motor has had its rest.
+        // After a stretch over the limit, the next pattern waits until the motor has had its rest.
         let busy = (0..<40).map { (beat: Double($0) * 0.8, length: 0.12) }
         let after = score.touches(HapticArrangement(current: span("browseForMe")), from: 32, history: busy)
         let fresh = score.touches(HapticArrangement(current: span("browseForMe")), from: 32)
@@ -208,8 +187,7 @@ import Testing
         #expect(after.first!.beat > fresh.first!.beat + 1)
     }
 
-    /// Typing a handle is the keyboard's: no figure is felt over it either, while one that lands
-    /// before it (on the scene going out) still is.
+    /// A figure that lands before it (on the scene going out) is still felt.
     @Test func noFigureOverAQuietScene() {
         let into = HapticArrangement(outgoing: span("messages"), current: span("passportHandle", at: 8), stingers: [HapticStinger(id: 1, clip: "step-1", atBeat: 8)])
         let notes = score.touches(into, from: 4)
@@ -218,29 +196,23 @@ import Testing
         let early = HapticArrangement(outgoing: span("messages"), current: span("passportHandle", at: 8), stingers: [HapticStinger(id: 1, clip: "step-1", atBeat: 7.5)])
         #expect(score.touches(early, from: 4).filter { $0.voice == .stinger }.map(\.beat).allSatisfy { $0 < 8 })
         #expect(score.touches(early, from: 4).contains { $0.voice == .stinger })
-        // Out of it: the figure into the next scene is felt.
         let out = HapticArrangement(outgoing: span("passportHandle"), current: span("passportPrint", at: 8), stingers: [HapticStinger(id: 2, clip: "step-2", atBeat: 8)])
         #expect(score.touches(out, from: 4).filter { $0.voice == .stinger }.count == 4)
     }
 
     @Test func theOutgoingSceneIsFeltUntilTheNewOnesBeat() {
-        // promise (bass) goes out, inside (bass and rhythm) comes in at beat 10.
         let arrangement = HapticArrangement(outgoing: span("promise"), current: span("inside", at: 10))
         let notes = score.touches(arrangement, from: 6)
-        // Before it, promise's bass and the guitar's strums (no cross-stick there).
         #expect(notes.filter { $0.beat < 10 }.allSatisfy { note in note.voice == .bass || score.strums.contains { abs($0.beat - note.beat) < 1e-9 } })
         #expect(notes.contains { $0.beat < 10 })
         #expect(notes.contains { $0.beat >= 10 && $0.voice == .rhythm })
-        // One pattern covers the pattern length from where it starts.
         #expect(abs(seconds(notes.last!, from: 10) - FixedChoices.introHapticsPatternLength) < 1)
     }
 
     @Test func aTouchAlreadyHandedOverIsNotCrowded() {
         let first = life("inside").first { $0.beat >= 3 }!
-        // The pattern before played a touch 30 ms before this one: this one is dropped.
         let crowded = score.touches(HapticArrangement(current: span("inside")), from: first.beat, history: [(first.beat - 0.03 / score.secondsPerBeat, 0)])
         #expect(crowded.first!.beat > first.beat)
-        // A pluck still sounding counts for its whole length.
         let sounding = score.touches(HapticArrangement(current: span("inside")), from: first.beat, history: [(first.beat - 0.1 / score.secondsPerBeat, 0.12)])
         #expect(sounding.first!.beat > first.beat)
         let clear = score.touches(HapticArrangement(current: span("inside")), from: first.beat, history: [(first.beat - 0.2 / score.secondsPerBeat, 0.12)])
@@ -290,7 +262,6 @@ import Testing
 
     // MARK: AHAP
 
-    /// A struck pluck is a tap and its tail at the same moment; the tail is the weaker.
     @Test func aStruckPluckIsATapAndATail() throws {
         let touch = HapticPattern.Touch(time: 1, intensity: 0.9, sharpness: 0.4, duration: 0.06, decay: 0.06, struck: true)
         let events = try #require(HapticPattern(touches: [touch]).ahap["Pattern"] as? [[String: Any]]).compactMap { $0["Event"] as? [String: Any] }
@@ -319,11 +290,8 @@ import Testing
     }
     #endif
 
-    /// The lives a scene can have from the loop's beat 0 (bass and the guitar's strums; bass and
-    /// the cross-stick), each
-    /// figure and the ending, as AHAP files in Fixtures/haptics: real AHAP, so a change of the
-    /// score or of the feel shows as a diff.
-    /// `PLAIN_REWRITE_HAPTIC_GOLDENS=1 swift test --filter HapticScoreTests` rewrites them.
+    /// Real AHAP files in Fixtures/haptics, so a change of the score or of the feel shows as a
+    /// diff. `PLAIN_REWRITE_HAPTIC_GOLDENS=1 swift test --filter HapticScoreTests` rewrites them.
     @Test func goldenFilesMatch() throws {
         let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/haptics")
         var patterns: [String: HapticPattern] = [:]

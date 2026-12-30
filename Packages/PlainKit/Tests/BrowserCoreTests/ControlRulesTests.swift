@@ -934,7 +934,7 @@ import Testing
         #expect(GalleryRules.afterLastCard(screenTabStillOpen: false, otherListCount: 0) == .search)
     }
 
-    // MARK: New Tab: "+" in the Duo's bars, the sheet's chip on a phone (docs/research/new-tab.md,
+    // MARK: New Tab: "+" in the Duo's bars, the sheet's chip on a phone
 
     static func bars(_ state: ChromeState) -> (phone: ChromeState, vertical: ChromeState, top: ChromeState) {
         var vertical = state

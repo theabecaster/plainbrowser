@@ -1,23 +1,19 @@
 import BrowserCore
 import Foundation
 
-// Update intros (docs/research/update-intro.md): a short "what's new" screen for one feature the
-// owner chose, shown once per device to people who finished the intro before it. Declared here,
-// one at a time (`UpdateIntros.current`).
+// Update intros: a short "what's new" screen for one feature, shown once per device to people who
+// finished the intro before it.
 
-/// One update intro (update-intro.md §1.1).
 public nonisolated struct UpdateIntro: Sendable {
     /// `<feature>-<yyyy-mm>`, unique forever: a retired id is never reused, so a stored "seen" can
     /// never match a different intro.
     public let id: String
-    /// Strictly increasing across every intro ever declared (`UpdateIntrosHistoryTests`). A build
-    /// whose current intro is older than the newest this device ran never shows it (§2.2).
+    /// Strictly increasing across every intro ever declared. A build whose current intro is older
+    /// than the newest this device ran never shows it.
     public let sequence: Int
-    /// 1 to N, never empty. One is the norm; more only when the owner's order asks.
+    /// 1 to N, never empty.
     public let slides: [UpdateIntroSlide]
-    /// Whether it shows: a `FixedChoices` flag with its reason, or `true` for an intro declared
-    /// after the owner forbade off switches (2026-12-11). Off: declared and current, never shown,
-    /// and onboarding still marks it seen.
+    /// Off: declared and current, never shown, and onboarding still marks it seen.
     public let ships: Bool
     public let eligibility: any UpdateIntroEligibility
 
@@ -31,25 +27,16 @@ public nonisolated struct UpdateIntro: Sendable {
     }
 }
 
-/// The slide types an update intro is made of: intro step types (`IntroModel.Step`), the same
-/// views onboarding uses; an update intro never designs a second version of a step. Each keeps its
-/// state in the intro's model, shows a one-tap way out in every state and keeps any setup
-/// voluntary (update-intro.md §1.1). Named here, apart from `IntroModel.Step`, so the rules build
-/// and test on every platform.
+/// The slide types an update intro is made of: the same steps and views onboarding uses
+/// (`IntroModel.Step`). Named apart from it, so the rules build and test on every platform.
 public nonisolated enum UpdateIntroSlide: String, Sendable, CaseIterable {
-    /// Messages: the offer to sign in or create a Passport (messages-update-intro.md §2).
     case messages
-    /// The intro's default-browser page (the setup intro's first).
     case defaultBrowser
-    /// Packages: a tracking code in a chat, its strip's glyph filling in, and the saved package
-    /// (packages-update-intro.md §2). Informational: no buttons of its own.
     case packages
-    /// "What's inside": an informational step with no buttons of its own. In no declared intro;
-    /// the fixtures use it (`-PlainUpdateIntroFixture`).
+    /// In no declared intro; the fixtures use it (`-PlainUpdateIntroFixture`).
     case inside
 }
 
-/// What an intro's `check()` decided (update-intro.md §1.2, §3.3).
 public nonisolated enum UpdateIntroCheck: Sendable, Equatable {
     /// Wait for the splash's end, then validate.
     case show
@@ -60,25 +47,23 @@ public nonisolated enum UpdateIntroCheck: Sendable, Equatable {
     case notNeeded(String)
 }
 
-/// An intro's own rules, in the three moments of a launch (update-intro.md §1.2).
+/// An intro's own rules, in the three moments of a launch.
 public protocol UpdateIntroEligibility: Sendable {
     /// Before the first frame, on the main thread, from values already in memory only.
     @MainActor func mightShow() -> Bool
     /// During the splash, off the main thread.
     nonisolated func check() async -> UpdateIntroCheck
-    /// At the splash's end, on the main actor, from in-memory mirrors only: catches an action in
-    /// another window during the splash.
+    /// At the splash's end, from in-memory mirrors only: catches an action in another window during
+    /// the splash.
     @MainActor func stillDue() -> Bool
     /// The slides this person still needs, right before the intro shows, from in-memory values only.
     @MainActor func dueSlides(of intro: UpdateIntro) -> [UpdateIntroSlide]
 }
 
 public nonisolated extension UpdateIntroEligibility {
-    /// All of them, for an intro that is the same for everyone.
     @MainActor func dueSlides(of intro: UpdateIntro) -> [UpdateIntroSlide] { intro.slides }
 }
 
-/// An intro with no rules of its own.
 public nonisolated struct AlwaysEligible: UpdateIntroEligibility {
     public init() {}
     public func mightShow() -> Bool { true }
@@ -86,34 +71,29 @@ public nonisolated struct AlwaysEligible: UpdateIntroEligibility {
     public func stillDue() -> Bool { true }
 }
 
-/// The one current intro. Adding the next one: update-intro.md §13 (owner's order only; replace,
-/// never add; never reuse an id or sequence).
+/// Adding the next intro: append it, and never reuse an id or sequence.
 public nonisolated enum UpdateIntros {
-    /// Every declared intro, in sequence order. Each shows once, in turn: the current one is
-    /// the oldest this device hasn't seen, so a newer intro never retires an older one someone
-    /// hasn't met yet (lead, 2026-12-18: Packages' does not replace Messages').
+    /// Every declared intro, in sequence order. The current one is the oldest this device hasn't
+    /// seen, so a newer intro never retires an older one someone hasn't met yet.
     public static let declared: [UpdateIntro] = [.messages, .packages, .setup]
 
-    /// The intro due next on this device; nil when every declared one is seen.
     public static var current: UpdateIntro? { current(defaults: TestIsolation.defaults) }
 
     static func current(defaults: UserDefaults, declared: [UpdateIntro] = declared) -> UpdateIntro? {
         declared.first { !UpdateIntroGate.isSeen($0, defaults: defaults) }
     }
 
-    /// Every id ever declared, in sequence order (§13 item 2). Never remove one.
+    /// Every id ever declared, in sequence order. Never remove one.
     public static let history: [(id: String, sequence: Int)] = [
         ("messages-2026-12", 1),
         ("packages-2026-12", 2),
         ("setup-2026-12", 3),
-        // Withdrawn before 1.1 shipped (owner, 2026-12-29): no longer declared, its id and sequence stay taken.
+        // Withdrawn: no longer declared, its id and sequence stay taken.
         ("frameless-2026-12", 4),
     ]
 
     /// Debug, isolated runs only: `-PlainUpdateIntroFixture one|two|messages|packages` swaps the
-    /// presented slides for a fixture, so the matrix and the tests see the top row with one slide
-    /// and with two, and each declared intro's slide whichever is current. Never changes what is
-    /// current, seen or marked.
+    /// presented slides for a fixture. Never changes what is current, seen or marked.
     public static func presentedSlides(_ slides: [UpdateIntroSlide], arguments: [String] = ProcessInfo.processInfo.arguments) -> [UpdateIntroSlide] {
         #if DEBUG
         guard TestIsolation.mode(for: arguments) != .off, let index = arguments.firstIndex(of: "-PlainUpdateIntroFixture"),
@@ -132,7 +112,6 @@ public nonisolated enum UpdateIntros {
 }
 
 nonisolated extension UpdateIntro {
-    /// The first update intro: Messages (messages-update-intro.md §1.1).
     public static let messages = UpdateIntro(
         id: "messages-2026-12",
         sequence: 1,
@@ -141,21 +120,16 @@ nonisolated extension UpdateIntro {
         eligibility: MessagesUpdateEligibility()
     )
 
-    /// The second update intro: Packages (owner, 2026-12-18; packages-update-intro.md §1),
-    /// shown after Messages' (`UpdateIntros.declared`), never instead of it.
     public static let packages = UpdateIntro(
         id: "packages-2026-12",
         sequence: 2,
         slides: [.packages],
-        // Always on: the owner forbids feature flags and off switches (2026-12-11), which
-        // supersedes the per-intro ships flag of update-intro.md §13 item 8.
         ships: true,
         eligibility: PackagesUpdateEligibility()
     )
 
-    /// The third: the intro's setup pages (the default browser, the account), for people whose
-    /// intro ended before it had them (owner, 2026-12-21). Not news: its pages look as they do in the
-    /// intro ("Setup", no "New in Plain", no Skip).
+    /// The intro's setup pages, for people whose intro ended before it had them. Not news: its pages
+    /// look as they do in the intro.
     public static let setup = UpdateIntro(
         id: "setup-2026-12",
         sequence: 3,

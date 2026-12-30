@@ -2,11 +2,8 @@
 import DesignSystem
 import SwiftUI
 
-/// The Reading List sheet: pages saved to read later, unread first, then read ones, searchable.
-/// Tap a row to open it (it is read from then on); swipe right to mark it read or unread, left to
-/// delete it. A saved copy opens in the reader when the page can't load.
-///
-/// `onOpen` gets the page to open; the presenter decides where and dismisses the sheet.
+/// The Reading List sheet. `onOpen` gets the page to open; the presenter decides where and dismisses
+/// the sheet.
 public struct ReadingListView: View {
     @Bindable private var model: ReadingListModel
     private let onOpen: (URL) -> Void

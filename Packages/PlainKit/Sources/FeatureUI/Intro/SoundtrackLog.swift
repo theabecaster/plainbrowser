@@ -3,9 +3,8 @@ import BrowserCore
 import Soundtrack
 import UIKit
 
-/// With `-PlainSoundtrack silent` in an isolated run: what the soundtrack did (heard or not,
-/// each scene and one-shot, each stop), on a tiny accessibility element in every window, for the
-/// UI tests. Nothing otherwise, so the perf gate and the owner's app never make it.
+/// With `-PlainSoundtrack silent` in an isolated run: what the soundtrack did, on a tiny
+/// accessibility element in every window, for the UI tests.
 public enum SoundtrackLog {
     public static let identifier = "soundtrackLog"
     private static let views = NSHashTable<UIView>.weakObjects()
@@ -70,7 +69,6 @@ public enum SoundtrackLog {
 
     private static var value: String { entries.joined(separator: " ") }
 
-    /// The process's physical footprint in MB (what Xcode's memory gauge shows), one decimal.
     private static var footprintMB: String {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)

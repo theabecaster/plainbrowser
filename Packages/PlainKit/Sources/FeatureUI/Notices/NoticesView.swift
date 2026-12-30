@@ -5,34 +5,24 @@ import Messages
 import PerfSignposts
 import SwiftUI
 
-/// Notices (docs/research/mod-notices-design.md §4; docs/ui-reference.md, "Notices"): one calm
-/// list of what Plain did on this account, newest change first after the standing ban and waiting
-/// appeals. Each entry says what, when, the rule by its name, the person's own words where they
-/// apply, its state, and at most one action: Appeal, when the server allows it. Pushed in the
-/// Passport's sheet; reached from the Passport's row, the toast's Show and the account push.
-///
-/// An entry is drawn once the server agreed it was shown (`NoticesCenter.acknowledge`): those
-/// already seen show at once, a new one arrives in place a moment later (`Motion.content`).
+/// Notices (docs/ui-reference.md, "Notices"): what Plain did on this account. An entry is drawn once
+/// the server agreed it was shown (`NoticesCenter.acknowledge`).
 struct NoticesView: View {
     @Bindable var center: NoticesCenter
     let environment: PassportEnvironment
-    /// Leaves Notices when there is nothing to show (a server that turned them off).
     var onEmpty: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// This window is in front: what it draws can be seen. On an iPad, another window can keep
-    /// Plain active while this one is in the background, where nothing is seen (review 125-1).
-    /// Read from this window's scene: presented hosting controllers do not get a dependable
-    /// `scenePhase`.
+    /// This window is in front: on an iPad, another window can keep Plain active while this one is behind,
+    /// where nothing is seen. Read from this window's scene: presented hosting controllers do not get a
+    /// dependable `scenePhase`.
     @State private var front = false
     @State private var showsWait = false
     /// Placeholders on screen in this list: they ask for their acknowledgment only while this
     /// window is in front, and again when it comes back.
     @State private var placeholders: Set<String> = []
-    /// Rows on screen in this list: they count as seen (`rowAppeared`) only while this window is
-    /// in front (review 126-1: a 409's new decision is acknowledged only where it is seen).
+    /// Rows on screen in this list: they count as seen (`rowAppeared`) only while this window is in front.
     @State private var rows: Set<String> = []
-    /// This screen, for the appeal field that takes the keyboard back (`NoticesCenter.typingIn`).
     @State private var screen = UUID()
 
     var body: some View {
@@ -57,8 +47,7 @@ struct NoticesView: View {
                     if center.isDrawable(notice) {
                         NoticeEntryView(notice: notice, center: center, environment: environment)
                             .transition(arrival)
-                            // Drawn, at each revision it shows: a toast for it would tell it twice
-                            // (one never scrolled to keeps its toast).
+                            // Drawn, at each revision it shows: a toast for it would tell it twice.
                             .task(id: front ? notice.key : nil) { if front { center.told([notice.key]) } }
                             .onAppear {
                                 if rows.insert(notice.id).inserted, front { center.rowAppeared(notice.id) }
@@ -67,8 +56,7 @@ struct NoticesView: View {
                                 if rows.remove(notice.id) != nil, front { center.rowDisappeared(notice.id) }
                             }
                     } else {
-                        // Not acknowledged yet: a quiet placeholder until the server agrees it
-                        // was shown (only entries that come on screen are acknowledged).
+                        // A quiet placeholder until the server agrees it was shown.
                         PendingNoticeRow()
                             .onAppear {
                                 placeholders.insert(notice.id)
@@ -93,8 +81,7 @@ struct NoticesView: View {
                     } else {
                         ProgressView()
                             .frame(maxWidth: .infinity)
-                            // Again for each read of the list: a page asked of the list a read
-                            // replaced is dropped, and this one asks the new list's.
+                            // Again for each read of the list: a page asked of a list since replaced is dropped.
                             .task(id: PageAsk(list: center.pagesOf, cursor: center.next)) { await center.loadMore() }
                     }
                 }
@@ -103,27 +90,20 @@ struct NoticesView: View {
             }
         }
         .overlay {
-            // Nothing for a moment, then the wait (Site Comments' rule): most answers come first.
+            // Nothing for a moment, then the wait: most answers come first.
             if center.notices.isEmpty, center.line == nil, showsWait {
                 ProgressView().transition(.opacity)
             }
         }
-        // Under Reduce Motion nothing here animates: rows take their places at once and the list
-        // crossfades from how it was (`crossfadesUnderReduceMotion` below, docs/ui-motion.md
-        // §4.4). A crossfade curve on these still slid the rows.
+        // Under Reduce Motion rows take their places at once and the list crossfades
+        // (`crossfadesUnderReduceMotion` below): a crossfade curve on these would still slide the rows.
         .animation(reduceMotion ? nil : Motion.content, value: center.shown.map(\.key))
         .animation(reduceMotion ? nil : Motion.content, value: center.notices.map(\.key))
-        // A row that changes height in place (the field opening, "Appeal sent" taking its place,
-        // an answer arriving) moves the rows under it with it, never in a jump.
         .animation(reduceMotion ? nil : Motion.reveal, value: layout)
-        // The server turned Notices off while the screen was up: back to the Passport.
         .onChange(of: center.availability) { _, now in if now != .available { onEmpty() } }
-        // Every entry went (retracted while the screen was up): nothing to stay for.
         .onChange(of: center.notices.isEmpty) { _, empty in if empty, center.line == nil, !center.isWorking { onEmpty() } }
         .onDisappear { center.screenClosed(screen) }
         .readsSceneFront($front)
-        // This window went behind: its placeholders are no longer seen. Back in front, they ask
-        // again.
         .onChange(of: front) { _, now in
             for id in rows.sorted() {
                 if now { center.rowAppeared(id) } else { center.rowDisappeared(id) }
@@ -138,7 +118,6 @@ struct NoticesView: View {
         }
         .environment(\.noticesScreen, screen)
         .animation(reduceMotion ? nil : Motion.quick, value: center.line)
-        // The wait, and the end of the list's next page (its wait or Try Again).
         .animation(reduceMotion ? nil : Motion.quick, value: tail)
         .crossfadesUnderReduceMotion(
             "\(center.shown.map(\.key))|\(center.notices.map(\.key))|\(layout)|\(String(describing: center.line))|\(tail)"
@@ -165,18 +144,15 @@ struct NoticesView: View {
         }
     }
 
-    /// What shows after the rows: the first wait, another page's wait, or its Try Again.
     private var tail: String { "\(showsWait)|\(center.next != nil)|\(center.pageFailed)" }
 
-    /// What decides each row's shape: its standing and its field's state.
     private var layout: [String] {
         center.notices.map {
             "\($0.id)|\(NoticeRules.standing($0))|\(NoticeRules.showsBanStopsLine($0))|\(NoticeRules.showsRuleLine($0))|\(NoticeRules.showsDeletedLine($0))|\(NoticeRules.showsReversalLine($0))|\(String(describing: center.appeals[$0.id]))"
         }
     }
 
-    /// An entry that arrives once acknowledged comes in where it belongs; under Reduce Motion it
-    /// only fades.
+    /// How an entry comes in once acknowledged; under Reduce Motion it only fades.
     private var arrival: AnyTransition {
         reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.rowRise))
     }
@@ -184,12 +160,10 @@ struct NoticesView: View {
     private func reload() async {
         await center.refresh(force: true)
         await center.retryOnScreen()
-        // As at the open: nothing came back (every entry went meanwhile), nothing to stay for.
         if center.availability == .unavailable || (center.notices.isEmpty && center.line == nil) { onEmpty() }
     }
 }
 
-/// An entry not acknowledged yet: its place, with nothing of it, until it may be drawn.
 struct PendingNoticeRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
@@ -206,8 +180,6 @@ struct PendingNoticeRow: View {
     }
 }
 
-/// One entry: the title and its date, the site, the person's own words, the rule, who decided,
-/// and where it stands (`NoticeRules.standing`).
 struct NoticeEntryView: View {
     let notice: ModerationNotice
     @Bindable var center: NoticesCenter
@@ -216,7 +188,6 @@ struct NoticeEntryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var expanded = false
-    /// The quote's height as shown and whole: a quote that fits shows no Show All.
     @State private var shownHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
     private var canExpand: Bool { expanded || fullHeight > shownHeight + 1 }
@@ -258,7 +229,6 @@ struct NoticeEntryView: View {
         .accessibilityIdentifier("notice.\(notice.id)")
     }
 
-    /// The text opens or closes in place, the rows under it moving with it.
     private func toggleText() {
         Signposts.signposter.emitEvent(Signposts.noticesQuote)
         withAnimation(reduceMotion ? nil : Motion.reveal) { expanded.toggle() }
@@ -273,8 +243,8 @@ struct NoticeEntryView: View {
                 .truncationMode(.middle)
         }
         if let text = notice.text, !text.isEmpty {
-            // Their own words, clipped to six lines; a tap shows them whole. Only words that do not
-            // fit take the tap and the Show All action (six lines are past a 44-point target).
+            // Clipped to six lines; a tap shows them whole. Only words that do not fit take the tap and the Show
+            // All action.
             Text(verbatim: "“\(text)”")
                 .font(.body)
                 .foregroundStyle(Style.ink)
@@ -297,7 +267,6 @@ struct NoticeEntryView: View {
                         Button(expanded ? "Show Less" : "Show All") { toggleText() }
                     }
                 }
-                // Under Reduce Motion the list crossfades as the text opens or closes.
                 .crossfadesUnderReduceMotion(expanded)
                 .accessibilityIdentifier("notice.text")
         }
@@ -305,7 +274,6 @@ struct NoticeEntryView: View {
             Text(NoticeWording.banStops).font(.subheadline).foregroundStyle(Style.ink)
         }
         if NoticeRules.showsRuleLine(notice), let rule = NoticeWording.rule(notice.rule) {
-            // A ban's rule says where it was broken: "Harassment in messages you sent · Rules".
             RuleLine(rule: notice.kind == .ban ? NoticeWording.banRule(rule, basis: notice.basis) : rule, terms: environment.termsURL)
         }
         if let decided = NoticeWording.decided(notice) {
@@ -314,14 +282,13 @@ struct NoticeEntryView: View {
     }
 }
 
-/// "Spam and scams · Rules", with Rules opening the terms.
 struct RuleLine: View {
     let rule: String
     let terms: URL
 
     var body: some View {
-        // One line where it fits; at the largest sizes the rule takes its own lines and Rules
-        // goes under it, never squeezed beside a wrapped name.
+        // One line where it fits; at the largest sizes Rules goes under the rule, never squeezed beside a
+        // wrapped name.
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Spacing.xs) {
                 Text(rule).foregroundStyle(Style.ink).fixedSize()
@@ -343,8 +310,8 @@ struct RuleLine: View {
     }
 }
 
-/// Where an entry stands, and its one action. Every active entry offers Appeal, shows an appeal
-/// waiting with its date, or shows its answer and the support line: no entry is a dead end.
+/// Where an entry stands, and its one action: Appeal, an appeal waiting with its date, or its answer
+/// and the support line. No entry is a dead end.
 struct NoticeStandingView: View {
     let notice: ModerationNotice
     @Bindable var center: NoticesCenter
@@ -395,7 +362,6 @@ struct NoticeStandingView: View {
                                 .accessibilityIdentifier("notice.note")
                         }
                         if showsSupport {
-                            // Reversed, the comment not back (its thread expired): no entry is a dead end.
                             SupportLink(url: environment.supportURL)
                         }
                     }
@@ -416,15 +382,13 @@ struct NoticeStandingView: View {
                 }
             }
         }
-        // Under Reduce Motion the screen it sits in crossfades instead (Notices' list, the banned
-        // Passport), so nothing here moves.
+        // Under Reduce Motion the screen it sits in crossfades instead.
         .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.standing(notice))
         .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.showsDeletedLine(notice))
         .animation(reduceMotion ? nil : Motion.reveal, value: NoticeRules.showsReversalLine(notice))
     }
 }
 
-/// "Questions: plainbrowser.com/support".
 struct SupportLink: View {
     let url: URL
 
@@ -436,9 +400,9 @@ struct SupportLink: View {
     }
 }
 
-/// A one-line link's tap target: its words plus a margin above and below, at least 44 pt tall
-/// (`Metrics.tapTarget`) at the default text size, the margin taken back from the layout so
-/// nothing around it moves. A footnote line is about 16 pt: 14 pt each side makes 44.
+/// A one-line link's tap target: at least 44 pt tall (`Metrics.tapTarget`) at the default text size,
+/// the margin taken back from the layout so nothing around it moves. A footnote line is about 16 pt:
+/// 14 pt each side makes 44.
 struct LinkReach: ViewModifier {
     private static let margin: CGFloat = 14
 
@@ -450,8 +414,6 @@ struct LinkReach: ViewModifier {
     }
 }
 
-/// "◷ Appeal sent Dec 9". Right after a send, the clock lands once (the step the person waited
-/// for is done) with the `success` haptic.
 struct WaitingLine: View {
     let since: Date
     let justSent: Bool
@@ -480,13 +442,12 @@ struct WaitingLine: View {
     }
 }
 
-/// The Appeal button and, once tapped, the field in its place (design §4: no second screen, no
-/// confirmation). The button turns into Cancel where it stood, so nothing moves under the thumb.
+/// The Appeal button and, once tapped, the field under it. The button turns into Cancel where it stood,
+/// so nothing moves under the thumb.
 struct NoticeAppealArea: View {
     let notice: ModerationNotice
     @Bindable var center: NoticesCenter
     let until: Date?
-    /// "Appeal" on an entry; the banned Passport's "Think it's a mistake? Ask for a Review".
     let opener: String
     var centered = false
 
@@ -517,7 +478,6 @@ struct NoticeAppealArea: View {
                         focused = true
                     }
                 } label: {
-                    // The whole 44-point target is the button's, not only its word.
                     Text(isOpen ? NoticeWording.cancel : opener)
                         .contentTransition(.opacity)
                         .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
@@ -532,8 +492,6 @@ struct NoticeAppealArea: View {
             if centered, let until, !isOpen {
                 Text(NoticeWording.appealBy(until)).font(.footnote).foregroundStyle(Style.inkSecondary)
             }
-            // Under the row, so Appeal becomes Cancel where it stood and nothing moves under the
-            // thumb (docs/ui-reference.md).
             if isOpen {
                 NoticeAppealField(notice: notice, center: center, focused: $focused)
                     .transition(reveal)
@@ -544,30 +502,24 @@ struct NoticeAppealArea: View {
                     }
             }
         }
-        // Under Reduce Motion the screen crossfades instead (see `NoticeStandingView`).
         .animation(reduceMotion ? nil : Motion.reveal, value: isOpen)
         .onChange(of: focused) { _, now in
-            // Only a Notices screen's fields keep the keyboard's place; each only its own.
             guard let screen else { return }
             let mine = NoticesCenter.TypingIn(screen: screen, id: notice.id)
             if now {
                 center.typingIn = mine
             } else if center.typingIn == mine, let current = center.notice(notice.id), center.isDrawable(current) {
-                // Let go by the person (a tap elsewhere, Cancel, Send), not by the row turning into
-                // a placeholder under them.
+                // Let go by the person, not by the row turning into a placeholder under them.
                 center.typingIn = nil
             }
         }
     }
 
-    /// The field opens in place: height and opacity (`Motion.reveal`); a fade under Reduce Motion.
     private var reveal: AnyTransition {
         reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top))
     }
 }
 
-/// The appeal's field: "What did Plain get wrong?", the send arrow inside its trailing end, the
-/// counter only near the limit, and one line when it could not go.
 struct NoticeAppealField: View {
     let notice: ModerationNotice
     @Bindable var center: NoticesCenter
@@ -596,11 +548,9 @@ struct NoticeAppealField: View {
                     .focused(focused)
                     .disabled(sending)
                     .onChange(of: center.drafts[notice.id]) { center.edited(notice.id) }
-                    // As the composers (docs/ui-reference.md, "Composers"): Return on the
-                    // on-screen keyboard makes a new line; on a hardware keyboard Return sends and
-                    // Shift-Return makes the new line. Composed text keeps its Return.
+                    // Return on a hardware keyboard sends and Shift-Return makes a new line; composed text keeps its
+                    // Return (docs/ui-reference.md, "Composers").
                     .onKeyPress(.return, phases: .down) { press in
-                        // Command and Control belong to the system and the app's shortcuts.
                         guard !KeyboardComposition.isComposing, press.modifiers.isDisjoint(with: [.command, .control]) else { return .ignored }
                         if !press.modifiers.isDisjoint(with: [.shift, .option]) {
                             KeyboardComposition.insertNewLine()
@@ -653,7 +603,6 @@ struct NoticeAppealField: View {
         }
     }
 
-    /// The arrow on its accent plate, a spinner in its place while sending.
     private var send: some View {
         let can = center.canSend(notice.id)
         return Button {
@@ -662,8 +611,7 @@ struct NoticeAppealField: View {
         } label: {
             ZStack {
                 Circle().fill(Style.accent).frame(width: Self.plate, height: Self.plate)
-                // The arrow in the card's color, as cut from the plate (Site Comments' Post): white
-                // on the dark appearance's light accent was 2:1.
+                // The arrow in the card's color: white on the dark appearance's light accent has too little contrast.
                 if sending {
                     ProgressView().controlSize(.small).tint(Style.card)
                 } else {
@@ -677,8 +625,7 @@ struct NoticeAppealField: View {
         }
         .buttonStyle(.plain)
         .opacity(can || sending ? 1 : 0.35)
-        // While sending the plate keeps its full color with the spinner on it (design review):
-        // it takes no taps, but is not drawn as disabled.
+        // While sending it takes no taps but is not drawn as disabled: the plate keeps its full color.
         .disabled(!can && !sending)
         .allowsHitTesting(can)
         .animation(Motion.quick, value: sending)
@@ -695,13 +642,13 @@ struct NoticeAppealField: View {
         }
     }
 
-    /// Send's circle diameter inside the appeal field.
+    /// The send plate's diameter.
     static let plate: CGFloat = 28
     /// Equal inset between Send and the appeal field's top, bottom and trailing edges.
     static let plateInset: CGFloat = Spacing.xs
-    /// Appeal field corner radius, concentric with Send (inner radius = outer radius − inset).
+    /// Concentric with the plate.
     static let cornerRadius: CGFloat = plate / 2 + plateInset
-    /// One-line appeal field height (36 pt), so top, bottom and trailing insets around Send match.
+    /// One line's height, so the insets around the plate match.
     static let height: CGFloat = plate + 2 * plateInset
 }
 

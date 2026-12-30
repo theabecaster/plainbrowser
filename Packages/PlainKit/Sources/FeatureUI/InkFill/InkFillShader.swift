@@ -14,10 +14,9 @@ nonisolated struct InkFillUniforms: Equatable {
     var lit: SIMD4<Float>
 }
 
-/// Metal source for the ink's surface (docs/decisions.md, "Private pours in as ink"): one pass over the
-/// band of rows round it, nothing read but its uniforms. The surface is a height for every x, a sum of
-/// sines as in GPU Gems 1, chapter 1 (the idea; no code is taken), so its slope is exact and its edge
-/// needs no samples. No page is ever read: the light is made up, the one light from the top left.
+/// Metal source for the ink's surface: one pass over the band, nothing read but its uniforms. The
+/// surface is a height for every x, a sum of sines as in GPU Gems 1, chapter 1 (the idea; no code is
+/// taken), so its slope is exact and its edge needs no samples. The light comes from the top left.
 nonisolated let inkFillShaderSource = """
 #include <metal_stdlib>
 using namespace metal;

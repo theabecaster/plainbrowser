@@ -1,38 +1,31 @@
 import Foundation
 
-/// One row of the Downloads list. WebEngine's `Download` has exactly these members, so the shell
-/// conforms it with an empty extension (`extension Download: DownloadListItem {}`); FeatureUI
-/// can't import WebEngine.
+/// One row of the Downloads list. FeatureUI can't import WebEngine, so the shell conforms
+/// WebEngine's `Download` with an empty extension: keep the members the same.
 public protocol DownloadListItem: AnyObject {
     var id: UUID { get }
     var filename: String { get }
     /// Bytes so far and in all (`totalUnitCount` is -1 or 0 while unknown).
     var progress: Progress { get }
-    /// The saved file, once finished.
     var fileURL: URL? { get }
     var isInProgress: Bool { get }
     var isCancelled: Bool { get }
-    /// Failed or cancelled, and it can download again (its tab is still open).
     var canRetry: Bool { get }
     func cancel()
     /// Downloads it again; the new download takes this row's place.
     func retry()
-    /// A finished row whose file is known to be its own (its identity was kept), so Delete File
-    /// can delete it. A row an earlier build kept has no identity: it offers no Delete File,
-    /// since its file can't be proved to be the one it saved (Show in Files still can).
+    /// A finished row whose file is known to be its own (its identity was kept). A row without an
+    /// identity offers no Delete File: its file can't be proved to be the one it saved.
     var canDeleteFile: Bool { get }
-    /// Deletes the finished file and its row.
     func deleteFile()
 }
 
-/// Where the list comes from. WebEngine's `DownloadCoordinator` has these members
-/// (`extension DownloadCoordinator: DownloadListSource {}`). `downloads` must be observable, so the
-/// list updates as downloads start.
+/// Where the list comes from; the shell conforms WebEngine's `DownloadCoordinator`. `downloads`
+/// must be observable, so the list updates as downloads start.
 public protocol DownloadListSource: AnyObject {
     associatedtype Item: DownloadListItem
     /// Oldest first; the list shows the newest on top.
     var downloads: [Item] { get }
-    /// The downloads folder, for "Show in Files".
     var directory: URL { get }
     /// Clear List: the rows that ended go, the files stay.
     func clearList()
@@ -40,7 +33,6 @@ public protocol DownloadListSource: AnyObject {
     func refreshFiles() async
 }
 
-/// What a row says under the file name.
 nonisolated enum DownloadStatusText {
     static func subtitle(
         isInProgress: Bool, isCancelled: Bool, isFinished: Bool, completed: Int64, total: Int64
@@ -59,7 +51,6 @@ nonisolated enum DownloadStatusText {
         ByteCountFormatter.string(fromByteCount: count, countStyle: .file)
     }
 
-    /// The Files app's address for a folder in the app's Documents.
     static func filesAppURL(for folder: URL) -> URL? {
         URL(string: "shareddocuments://" + folder.path(percentEncoded: true))
     }
@@ -73,13 +64,11 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The Downloads sheet: newest first, with progress and Cancel while running; tap a finished file
-/// to open it in Quick Look, or long-press for Show in Files and Share. Low frequency, so SwiftUI.
+/// The Downloads sheet, newest first.
 public struct DownloadsView<Source: DownloadListSource>: View {
     private let source: Source
     private let onDone: (() -> Void)?
     @State private var preview: URL?
-    /// The finished row whose file Delete File asked about.
     @State private var pendingDelete: Source.Item?
     @Environment(\.openURL) private var openURL
 
@@ -101,8 +90,7 @@ public struct DownloadsView<Source: DownloadListSource>: View {
                                         .tint(Style.destructive)
                                 }
                             }
-                            // On the row it asks about: on a wide screen a popover pointing at
-                            // it, never at the whole sheet's top.
+                            // On the row it asks about, so a wide screen's popover points at it.
                             .confirmationDialog(
                                 "Delete \u{201C}\(item.filename)\u{201D}?",
                                 isPresented: Binding(get: { pendingDelete?.id == item.id }, set: { if !$0, pendingDelete?.id == item.id { pendingDelete = nil } }),
@@ -115,12 +103,10 @@ public struct DownloadsView<Source: DownloadListSource>: View {
                     }
                     .paperRows()
                 }
-                // The folder as a row that says what it does, in the accent like a list's action
-                // (clarity audit 22: a bare folder in the header named nothing).
                 if !items.isEmpty {
                     Section {
-                        // On the file rows' symbol column and text inset (`DownloadGlyph`), not
-                        // Label's own spacing, which started both a little left of them.
+                        // `DownloadGlyph` instead of `Label`, whose own spacing starts both left of the file
+                        // rows' symbols and text.
                         Button { showInFiles(source.directory) } label: {
                             HStack(spacing: Spacing.m) {
                                 DownloadGlyph(symbol: "folder")
@@ -144,7 +130,6 @@ public struct DownloadsView<Source: DownloadListSource>: View {
                 }
             }
             .sheetTitle(String(localized: "Downloads"), onDone: onDone) {
-                // Only rows that ended can go; a running one keeps its row until it ends.
                 if items.contains(where: { !$0.isInProgress }) {
                     Button("Clear") { source.clearList() }
                         .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))
@@ -157,7 +142,6 @@ public struct DownloadsView<Source: DownloadListSource>: View {
         }
         .tint(Style.accent)
         .onAppear { Signposts.signposter.emitEvent(Signposts.downloadsShow) }
-        // A file deleted in Files leaves the list.
         .task { await source.refreshFiles() }
     }
 
@@ -173,8 +157,7 @@ public struct DownloadsView<Source: DownloadListSource>: View {
     }
 }
 
-/// The Downloads list's symbol column, shared by the file rows and Show in Files so their symbols
-/// and words line up: 32 pt (the title2 symbols' widest), growing with them, `Spacing.m` to the text.
+/// The symbol column shared by the file rows and Show in Files: 32 pt, the widest title2 symbol.
 struct DownloadGlyph: View {
     let symbol: String
     @ScaledMetric(relativeTo: .title2) private var column: CGFloat = 32
@@ -188,17 +171,13 @@ struct DownloadRow<Item: DownloadListItem>: View {
     let item: Item
     let open: (URL) -> Void
     let showInFiles: (URL) -> Void
-    /// Delete File, which the list confirms.
     let delete: () -> Void
-    /// The row's place on screen, where the share sheet presents from (its popover's anchor on
-    /// a wide screen).
     @State private var anchor = ShareAnchor()
 
     var body: some View {
         let file = item.fileURL
         HStack(spacing: 12) {
-            // Only a finished row is a button (Quick Look): a running, failed or cancelled one has
-            // no file to open (docs/state-rules.md §6, Downloads).
+            // Only a finished row is a button: the others have no file to open (docs/state-rules.md).
             if let file {
                 Button {
                     open(file)
@@ -249,7 +228,6 @@ struct DownloadRow<Item: DownloadListItem>: View {
         }
     }
 
-    /// The symbol, name and status, with progress while it runs.
     private var rowContent: some View {
         let file = item.fileURL
         return HStack(spacing: Spacing.m) {
@@ -263,8 +241,7 @@ struct DownloadRow<Item: DownloadListItem>: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if item.isInProgress {
-                    // Progress changes many times a second; redraw twice a second, only
-                    // while this row is running.
+                    // Progress changes many times a second: redraw twice a second, only while running.
                     TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                         VStack(alignment: .leading, spacing: 4) {
                             ProgressView(value: fraction)
@@ -316,7 +293,6 @@ struct DownloadRow<Item: DownloadListItem>: View {
 final class ShareAnchor {
     weak var view: UIView?
 
-    /// Emits the share signpost and presents the share sheet for `file` over whatever is on top.
     func share(_ file: URL) {
         guard let view, var top = view.window?.rootViewController else { return }
         while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
@@ -328,7 +304,6 @@ final class ShareAnchor {
     }
 }
 
-/// An empty view behind the row that hands `ShareAnchor` the row's place in UIKit.
 private struct ShareAnchorView: UIViewRepresentable {
     let anchor: ShareAnchor
 
@@ -345,8 +320,8 @@ private struct ShareAnchorView: UIViewRepresentable {
     }
 }
 
-/// Quick Look for finished downloads, for the shell to present from UIKit (for example from a
-/// "Download finished" toast). Starts at `selected` and swipes through `files`.
+/// Quick Look for finished downloads, presented by the shell from UIKit. Starts at `selected` and
+/// swipes through `files`.
 public final class FilePreviewController: QLPreviewController, QLPreviewControllerDataSource {
     private let files: [URL]
 
@@ -361,7 +336,6 @@ public final class FilePreviewController: QLPreviewController, QLPreviewControll
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Whether Quick Look can show `file`.
     public static func canPreview(_ file: URL) -> Bool {
         QLPreviewController.canPreview(file as NSURL)
     }

@@ -4,27 +4,21 @@ import Observation
 import PerfSignposts
 import Storage
 
-/// The reading list for the Reading List screen. `AppDatabase` has it.
 public nonisolated protocol ReadingListStoring: Sendable {
     /// Unread pages first (newest saved first), then read ones; only matches for a non-empty `query`.
     func readingList(matching query: String, limit: Int) async throws -> [ReadingListItem]
-    /// Marks the item read at `date`, or unread with nil.
     func setReadingListItemRead(id: Int64, at date: Date?) async throws
     func removeReadingListItem(id: Int64) async throws
 }
 
 extension AppDatabase: ReadingListStoring {}
 
-/// One row on the Reading List screen.
 public nonisolated struct ReadingListRow: Hashable, Sendable, Identifiable {
     public var id: Int64
     public var url: URL
-    /// The page title, else its address.
     public var title: String
-    /// The site, and the reading time when a copy is saved: "nytimes.com · 6 min".
     public var detail: String
     public var isRead: Bool
-    /// A reader copy is saved, so the page opens offline.
     public var hasCopy: Bool
 
     init?(_ item: ReadingListItem) {
@@ -40,7 +34,6 @@ public nonisolated struct ReadingListRow: Hashable, Sendable, Identifiable {
         hasCopy = item.hasCopy
     }
 
-    /// "6 min", in the system's words for the person's language.
     static func readingTime(_ minutes: Int) -> String {
         Duration.seconds(minutes * 60).formatted(.units(allowed: [.minutes], width: .abbreviated))
     }
@@ -57,7 +50,6 @@ public final class ReadingListModel {
     /// The last read failed: the screen says so with Try Again, never as the empty state.
     public private(set) var loadFailed = false
     public var errorMessage: String?
-    /// The search text. Changing it searches after a short pause.
     public var query = "" {
         didSet {
             guard query != oldValue else { return }
@@ -78,26 +70,23 @@ public final class ReadingListModel {
         self.now = now
     }
 
-    /// Loads the list. Call from the view's `.task`.
     public func load() async {
         loadTask?.cancel()
         await reload()
     }
 
-    /// The user opened the row's page: it is read now (`FixedChoices.readingListMarksReadOnOpen`).
-    /// The view hands the address to the presenter, which closes the sheet and loads it.
+    /// The user opened the row's page, so it is read now (`FixedChoices.readingListMarksReadOnOpen`).
+    /// The presenter loads the address.
     public func opened(_ row: ReadingListRow) {
         Signposts.signposter.emitEvent(Signposts.readingListOpen)
         guard FixedChoices.readingListMarksReadOnOpen, !row.isRead else { return }
         setRead(true, row, signpost: false)
     }
 
-    /// Swipe or menu: Mark as Read / Mark as Unread. The row moves to its section at once.
     public func toggleRead(_ row: ReadingListRow) {
         setRead(!row.isRead, row, signpost: true)
     }
 
-    /// Swipe to delete: gone for good, no confirmation (docs/ui-reference.md, swipe actions).
     public func delete(_ row: ReadingListRow) {
         Signposts.signposter.emitEvent(Signposts.readingListEdit, "delete")
         unread.removeAll { $0.id == row.id }
@@ -120,7 +109,6 @@ public final class ReadingListModel {
         unread.removeAll { $0.id == row.id }
         read.removeAll { $0.id == row.id }
         if isRead {
-            // Most recently read first.
             read.insert(moved, at: 0)
         } else {
             // Back among the unread, where its save date puts it; the next load sorts it exactly.
@@ -131,22 +119,19 @@ public final class ReadingListModel {
         reloadAfterEdit()
     }
 
-    /// A load already under way holds the old state: its answer is dropped, and the list is read
-    /// again once the edit is written (reads wait for writes), so a search in flight still lands
-    /// and the moved row takes its exact place.
+    /// Drops the answer of a load under way, which holds the old state, and reads the list again
+    /// once the edit is written, so the moved row takes its exact place.
     private func reloadAfterEdit() {
         scheduleReload(after: .zero)
     }
 
-    /// A write failed: say so, and show what the store holds.
     private func failed() {
         errorMessage = Wording.readingListEditFailed
         scheduleReload(after: .zero)
     }
 
-    /// Returns once the search or load scheduled when it is called has ended; one scheduled
-    /// during the wait is not awaited (tests: a fixed wait for the search's pause raced a loaded
-    /// Mac, as History's did).
+    /// Returns once the search or load scheduled when it is called has ended, for tests; one
+    /// scheduled during the wait is not awaited.
     func searchSettled() async {
         await loadTask?.value
     }

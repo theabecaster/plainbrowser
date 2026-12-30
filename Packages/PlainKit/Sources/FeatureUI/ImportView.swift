@@ -3,13 +3,10 @@ import BrowserImport
 import DesignSystem
 import SwiftUI
 
-/// Import from Another Browser (docs/research/import.md): pushed from Settings, or a sheet of its
-/// own from the start screen, the empty Favorites sheet and the system's import. One screen for
-/// the whole flow: choose, see what the file holds, Import, the result. Changes happen in place,
-/// so nothing moves under the thumb (docs/ui-reference.md, "State rules").
+/// Import from Another Browser: pushed from Settings, or a sheet of its own. One screen for the whole
+/// flow, changed in place so nothing moves under the thumb.
 public struct ImportView: View {
     @Bindable private var model: ImportModel
-    /// A sheet of its own (Done in the header) rather than a screen pushed in Settings (Back).
     private let onDone: (() -> Void)?
     private let isSheet: Bool
     /// The phase and failure on screen. Within one step they follow the model at once; a change of
@@ -20,7 +17,6 @@ public struct ImportView: View {
     /// A step change is under way: later changes wait for it, and its swap shows the latest.
     @State private var swapping = false
 
-    /// - Parameter onDone: given when the screen is a sheet of its own.
     public init(model: ImportModel, isSheet: Bool = false, onDone: (() -> Void)? = nil) {
         self.model = model
         self.isSheet = isSheet
@@ -40,13 +36,10 @@ public struct ImportView: View {
 
     static let title = String(localized: "Import")
 
-    /// The in-place changes: the progress bar arriving in Import's row, a failure line. The snappy
-    /// reflow most changes use; a crossfade under Reduce Motion.
     private var change: Animation {
         Motion.prefersCrossfade ? .easeInOut(duration: Motion.crossfadeDuration) : Motion.reflow
     }
 
-    /// Which step a phase belongs to: a change between steps swaps the rows in sequence.
     private static func step(_ phase: ImportModel.Phase) -> Int {
         switch phase {
         case .idle, .reading: 0
@@ -55,11 +48,10 @@ public struct ImportView: View {
         }
     }
 
-    /// The model moved on: within a step, at once (with `change`); to another step, the rows fade
-    /// out (`Motion.stepFadeOut`), swap unseen, and the next step's fade in
-    /// (`Motion.suggestionFade`), so the two never read as one doubled page.
+    /// The model moved on: within a step, at once; to another step, the rows fade out, swap unseen
+    /// and fade in, so the two never read as one doubled page.
     private func follow(phase: ImportModel.Phase, failure: String?) {
-        // One swap at a time; it shows whatever the model holds when the old rows are gone.
+        // One swap at a time; it shows whatever the model holds by then.
         guard !swapping else { return }
         guard Self.step(phase) != Self.step(shownPhase) else {
             withAnimation(change) {
@@ -78,7 +70,6 @@ public struct ImportView: View {
             var swap = Transaction()
             swap.disablesAnimations = true
             withTransaction(swap) {
-                // The latest the model has, not the one that started the fade.
                 shownPhase = model.phase
                 shownFailure = model.failure
             }
@@ -107,8 +98,8 @@ public struct ImportView: View {
             }
             .paperRows()
         }
-        // The whole list, cards and all, fades between steps; the paper under it and the header
-        // stay (`paperSheet` and `sheetTitle` come after), so no empty card shows in the swap.
+        // The whole list fades between steps, cards too, so no empty card shows in the swap;
+        // `paperSheet` and `sheetTitle` come after and stay.
         .opacity(rowsOpacity)
         .paperList()
         .animation(change, value: model.showsProgress)
@@ -192,7 +183,6 @@ public struct ImportView: View {
                 }
             }
         } footer: {
-            // Where the pages go, when that isn't this window's own list.
             if !model.summaryFooter.isEmpty { SettingsFooter(model.summaryFooter) }
         }
         Section {
@@ -219,8 +209,7 @@ public struct ImportView: View {
         }
     }
 
-    /// Import's row while it runs: its progress (only after a moment, so a quick import shows no
-    /// bar) and Cancel, in the button's place and height.
+    /// Import's row while it runs. The bar shows only after a moment, so a quick import shows none.
     private var importing: some View {
         HStack(spacing: Spacing.m) {
             if model.showsProgress {
@@ -258,8 +247,8 @@ public struct ImportView: View {
     }
 }
 
-/// A symbol and its text, the text's lines kept in one column beside the symbol at every text
-/// size (a `Label` in a list row let wrapped lines run under the symbol).
+/// A symbol and its text, wrapped lines kept in one column beside the symbol: a `Label` in a list
+/// row lets them run under it.
 private struct SymbolRow: View {
     let text: String
     let symbol: String

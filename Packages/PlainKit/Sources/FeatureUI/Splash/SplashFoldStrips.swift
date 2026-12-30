@@ -4,11 +4,11 @@ import DesignSystem
 import QuartzCore
 import simd
 
-/// The corner's fold in Core Animation: the same sheet, bend, light and shadow as the renderer's
-/// (`SplashFoldShape`), cut into narrow strips along the crease. It plays where there is no renderer: when
-/// the splash's is not ready in time, and in the intro's own mark. The render server plays it whole.
+/// The corner's fold in Core Animation, where there is no renderer (the splash's is not ready
+/// in time, and the intro's own mark): the same sheet (`SplashFoldShape`), cut into narrow
+/// strips along the crease. The render server plays it whole.
 ///
-/// `paper` lies on the ring: the sheet as far as it faces the viewer. `shadow` falls on both, and
+/// `paper` is the sheet as far as it faces the viewer, `shadow` falls on it and the ring, and
 /// `underside` hangs over them. All are placed by their owner with the ring's centre at
 /// `center`, in lengths of `unit` to a canvas unit.
 @MainActor final class SplashFoldStrips {
@@ -30,7 +30,6 @@ import simd
         /// Each side keeps its own way up, so neither is ever seen turning through nothing.
         func across(_ value: CGFloat, under: Bool) -> CGFloat { under ? min(value, -least) : max(value, least) }
     }
-    /// One side of a strip, and what it turns to in the shade.
     private struct Side {
         let layer: CALayer
         let shade: CALayer
@@ -39,15 +38,14 @@ import simd
     private let unit: CGFloat
     private let cell: (half: CGFloat, from: CGFloat, to: CGFloat)
     private let pixel: CGFloat
-    /// The pictures' height in pixels.
     private let rows: CGFloat
 
-    /// Strips of the ring's paper that can bend, and of the corner past the crease, each under a point high
-    /// in the splash. The crease is an edge between two, so the landed corner starts exactly on it. Each
-    /// reaches a pixel and a half under the next.
+    /// Strips of the ring's paper that can bend, and of the corner past the crease. The crease is
+    /// an edge between two, so the landed corner starts exactly on it. Each reaches a pixel and a
+    /// half under the next.
     static let ring = 3, corner = 26
-    /// Keyframes over the turn, evenly spaced in time (18 ms), with the turn's own curve in their values.
-    /// The main thread makes them all as the turn is set up: twice as many cost it twice the time.
+    /// Keyframes over the turn, evenly spaced in time. The main thread makes them all as the turn
+    /// is set up: twice as many cost it twice the time.
     static let steps = 20
 
     /// `pictures`: `SplashFoldArt.drawStrips` for this `unit`; `pixel`: the length of one of its pixels.
@@ -89,13 +87,11 @@ import simd
         }
     }
 
-    /// The part of the picture a strip wears.
     private func rect(_ part: Int, from: CGFloat, to: CGFloat) -> CGRect {
         let row = rows / 4, paper = (row - CGFloat(SplashFoldArt.stripGap)) / (cell.to - cell.from)
         return CGRect(x: 0, y: (CGFloat(part) * row + (cell.to - to) * paper) / rows, width: 1, height: (to - from) * paper / rows)
     }
 
-    /// The ring's centre in the layers' own places.
     func place(center: CGPoint, bounds: CGRect) {
         for layer in [paper, underside] { layer.frame = bounds }
         // No larger than the shadow can fall: its mask is drawn on every frame.
@@ -104,7 +100,6 @@ import simd
         shadow.bounds = near
         shadow.position = CGPoint(x: near.midX - bounds.minX, y: near.midY - bounds.minY)
         for layer in [level, shadowLevel, undersideLevel] { layer.position = center }
-        // The window takes less of the shadow, as in the renderer.
         let window = CAShapeLayer(), around = CAShapeLayer(), mask = CALayer()
         let r = StemGeometry.inner * unit
         let circle = CGPath(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r), transform: nil)
@@ -123,7 +118,6 @@ import simd
         shadow.mask = mask
     }
 
-    /// One moment of the turn.
     private struct Moment {
         var position: [CGPoint] = [], across: [CGFloat] = [], along: [CGFloat] = [], turned: [Float] = [], dark: [CGFloat] = []
         var outline = CGMutablePath(), softness: CGFloat = 0, strength: Float = 0
@@ -156,7 +150,6 @@ import simd
         out.outline.addLines(between: casters.map { CGPoint(x: CGFloat($0.y + $0.z), y: -CGFloat($0.x)) }
             + casters.reversed().map { CGPoint(x: CGFloat($0.y - $0.z), y: -CGFloat($0.x)) })
         out.outline.closeSubpath()
-        // The renderer's soft step as a Gaussian's radius, of the paper nearest the eye.
         out.softness = CGFloat(casters.reduce(0) { $0 + $1.w }) / CGFloat(casters.count) * 0.64
         out.strength = SplashFold.cast(progress, shape: shape, unit: Float(unit))
         return out
@@ -187,8 +180,8 @@ import simd
         CATransaction.commit()
     }
 
-    /// Plays the turn from `start` over `duration`, with `progress` its curve (0 to 1 of the time to 0 to 1
-    /// of the turn), and leaves the corner folded.
+    /// Plays the turn, with `progress` its curve (0 to 1 of the time to 0 to 1 of the turn), and
+    /// leaves the corner folded.
     func play(at start: CFTimeInterval, duration: CFTimeInterval, eye: CGPoint, rate: CAFrameRateRange, progress: (Double) -> Double) {
         let level = eyeLevel(eye)
         let moments = (0...Self.steps).map { moment(progress(Double($0) / Double(Self.steps)), eye: level) }

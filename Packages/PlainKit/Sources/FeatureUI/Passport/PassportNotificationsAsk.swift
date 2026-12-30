@@ -5,18 +5,16 @@ import Observation
 import PerfSignposts
 import UIKit
 
-// When Messages asks for notifications (docs/research/notification-permission.md, decisions
-// 2026-12-06): Plain's own Turn On card once, right after a sign-up or a sign-in, then iOS's
-// question only on Turn On; a quiet line in a conversation once as the second chance; after a
-// no, only the Passport's row, with Open Settings. Never before sign-in, never on a timer.
+// When Messages asks for notifications: Plain's own Turn On card once, right after a sign-up
+// or a sign-in, then iOS's question only on Turn On; a quiet line in a conversation once as
+// the second chance; after a no, only the Passport's row. Never before sign-in, never on a
+// timer.
 
-/// What decides whether Plain offers notifications now. Pure, so the rules are tested alone.
+/// Pure, so the rules are tested alone.
 public nonisolated struct PassportNotificationsRules: Equatable, Sendable {
     /// iOS's answer for this device; nil until it has been read.
     public var status: PassportNotifications.State?
-    /// Times the Turn On card was answered (Turn On or Not Now) on this device.
     public var stepAnswers: Int
-    /// Times the conversation's line was shown on this device.
     public var lineShows: Int
 
     public init(status: PassportNotifications.State?, stepAnswers: Int = 0, lineShows: Int = 0) {
@@ -25,30 +23,27 @@ public nonisolated struct PassportNotificationsRules: Equatable, Sendable {
         self.lineShows = lineShows
     }
 
-    /// The Turn On card after a sign-up or sign-in: only while iOS has never asked, and only
-    /// once. Unknown status (not read yet) offers nothing rather than guess.
+    /// Only while iOS has never asked, and only once. A status not read yet offers nothing rather
+    /// than guess.
     public var offersStep: Bool {
         status == .notAsked && stepAnswers < FixedChoices.notificationsStepOffers
     }
 
     /// The second chance, a line in the conversation after a send: only while iOS has never
-    /// asked (after Not Now on the card, or when the card never showed, as for an account made
-    /// before it existed), and once. A no in iOS's prompt ends every offer: the Passport's row is
-    /// the way back.
+    /// asked, and once. A no in iOS's prompt ends every offer.
     public var offersLine: Bool {
         status == .notAsked && lineShows < FixedChoices.notificationsLineOffers
     }
 }
 
-/// The app's asking: iOS's answer, read at launch and each time Plain becomes active, and this
-/// device's counts. The counts are per device, not the account's: the permission and iOS's
-/// one-time question belong to this install, so a no on the iPhone says nothing about the iPad.
+/// The app's asking: iOS's answer, read at launch and each time Plain becomes active, and
+/// this device's counts. Per device, not the account's: a no on the iPhone says nothing about
+/// the iPad.
 @MainActor
 @Observable
 public final class PassportNotificationsAsk: PassportNotificationsAsking {
     public static let shared = PassportNotificationsAsk()
 
-    /// iOS's answer; nil until read.
     public private(set) var status: PassportNotifications.State?
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -81,8 +76,7 @@ public final class PassportNotificationsAsk: PassportNotificationsAsking {
     public var offersStep: Bool { rules.offersStep }
     public var hasStatus: Bool { status != nil }
 
-    /// At launch (where the app makes Messages): reads iOS's answer now and each time Plain
-    /// becomes active (a change made in the Settings app). Once.
+    /// At launch: reads iOS's answer now and each time Plain becomes active. Once.
     public func start() {
         guard activeObserver == nil else { return }
         activeObserver = NotificationCenter.default.addObserver(
@@ -118,7 +112,6 @@ public final class PassportNotificationsAsk: PassportNotificationsAsking {
         return true
     }
 
-    /// Turn On on the conversation's line: iOS's question, then its answer.
     public func turnOnFromLine() async {
         Signposts.signposter.emitEvent(Signposts.passportNotifications, "lineTurnOn")
         await ask()
@@ -131,8 +124,8 @@ public final class PassportNotificationsAsk: PassportNotificationsAsking {
 }
 
 extension PassportNotifications {
-    /// `-PlainSystemAccess notifications=notAsked|denied|on|quiet` (Debug): iOS's answer as
-    /// captures and UI tests need it, with no system prompt. Nil otherwise.
+    /// `-PlainSystemAccess notifications=notAsked|denied|on|quiet` (Debug): iOS's answer, with no
+    /// system prompt. Nil otherwise.
     static var debugState: State? {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments

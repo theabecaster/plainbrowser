@@ -4,14 +4,12 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// Save Package's naming card (docs/research/tracking-codes.md §7.3, owner decision 3): a small
-/// paper card under the page's More, docked over a chat's keyboard, or a sheet its own height, with the
-/// keyboard up and the suggested name selected, so typing replaces it. Return or Save saves; a tap
-/// outside or a swipe away cancels.
+/// Save Package's naming card: a small paper card under the page's More, docked over a chat's
+/// keyboard, or a sheet its own height, with the suggested name selected so typing replaces it.
+/// Return or Save saves; a tap outside or a swipe away cancels.
 public final class PackageNameCard: UIViewController, UIPopoverPresentationControllerDelegate, UITextFieldDelegate {
     private let suggestion: String
     private let onSave: (String) -> Void
-    /// The card's own height, for the compact sheet's detent.
     private var fittedHeight: CGFloat?
     private let titleLabel = UILabel()
     let field = UITextField()
@@ -21,12 +19,11 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     private var dock: KeyboardDock?
     private var currentSource: (() -> (any UIPopoverPresentationControllerSourceItem)?)?
 
-    /// In a chat. A compact window: a sheet just the card's height, over the keyboard, and a sheet
-    /// it stays when the window widens.
-    /// - Parameter pane: regular width (the Duo open, iPad): the card sits across this pane, just
-    ///   above the keyboard, inside the pane's safe area, as the compact sheet does. Hung on the
-    ///   strip's glyph instead, a popover was pushed up past the pane's top by the keyboard, under
-    ///   the status bar (design lead, 2026-12-19).
+    /// In a chat. A compact window: a sheet just the card's height, over the keyboard, and a sheet it
+    /// stays when the window widens.
+    /// - Parameter pane: regular width (the Duo open, iPad): the card sits across this pane, just above
+    ///   the keyboard. Hung on the strip's glyph as a popover, the keyboard would push it past the
+    ///   pane's top, under the status bar.
     public init(suggestion: String, dockedIn pane: UIView?, onSave: @escaping (String) -> Void) {
         self.suggestion = suggestion
         self.onSave = onSave
@@ -62,16 +59,15 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
         }
     }
 
-    /// The sheet's form in a compact window: a popover there is squeezed between the keyboard and
-    /// the top once the chat rides up with it.
+    /// The sheet's form in a compact window, where a popover would be squeezed between the keyboard
+    /// and the top.
     private func fit(_ sheet: UISheetPresentationController) {
         sheet.detents = [.custom(identifier: .init("package.name")) { [weak self] _ in self?.fittedHeight }]
         sheet.prefersGrabberVisible = true
         sheet.preferredCornerRadius = 24
-        // On a phone on its side too, where UIKit otherwise draws it over the whole window with
-        // no way out but Save (card-side-close, 2026-12-21). There it keeps the card's own
-        // width, so the page shows beside it when the keyboard leaves no room above it; upright
-        // UIKit ignores the width.
+        // On a phone on its side UIKit otherwise draws it over the whole window with no way out but
+        // Save. There it keeps the card's own width, so the page shows beside it; upright UIKit
+        // ignores the width.
         sheet.prefersEdgeAttachedInCompactHeight = true
         sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
         // Widened with it open (the Duo unfolded), it keeps the card's own size, not a page's.
@@ -94,7 +90,6 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
         Paper.apply(to: view)
         view.accessibilityIdentifier = "package.nameCard"
         if dock == nil {
-            // Turned with the card up.
             registerForTraitChanges([UITraitVerticalSizeClass.self]) { (card: PackageNameCard, _) in
                 card.showHandle(in: card.traitCollection)
             }
@@ -156,7 +151,6 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         if dock == nil, let window = presentingViewController?.traitCollection { showHandle(in: window) }
-        // The keyboard comes with the card, the suggestion selected: typing replaces it.
         field.becomeFirstResponder()
         DispatchQueue.main.async { [weak self] in self?.field.selectAll(nil) }
     }
@@ -174,7 +168,6 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
         let onSave = onSave
         // Its keys go with it: nothing is left to hand the keyboard back to afterwards.
         field.resignFirstResponder()
-        // The card folds back into the control; the control answers (the glyph fills).
         dismiss(animated: true) { onSave(name) }
     }
 
@@ -194,7 +187,6 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     }
 }
 
-/// `PackageNameCard(dockedIn:)`'s presentation.
 private final class KeyboardDock: NSObject, UIViewControllerTransitioningDelegate {
     weak var pane: UIView?
 
@@ -205,8 +197,8 @@ private final class KeyboardDock: NSObject, UIViewControllerTransitioningDelegat
     }
 }
 
-/// The card across the pane, its foot just above the keyboard (or the pane's safe bottom with no
-/// keyboard), never above the pane's safe top. A tap outside cancels, as the popover's did.
+/// The card across the pane, its foot just above the keyboard (or the pane's safe bottom), never
+/// above the pane's safe top. A tap outside cancels.
 private final class KeyboardDockPresentation: UIPresentationController {
     private weak var pane: UIView?
     private let outside = UIView()

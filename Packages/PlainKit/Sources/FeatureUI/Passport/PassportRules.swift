@@ -1,12 +1,10 @@
 import BrowserCore
 import Foundation
 
-// Passport's rules as plain values (docs/messages-auth.md §3, §6.3, §6.4;
-// docs/research/messages-share-profile.md §4; docs/research/share-plain.md §3, §5).
-// Foundation only, nonisolated, tested on macOS.
+// Passport's rules as plain values: Foundation only, nonisolated, tested on macOS.
 
-/// The hosts and the link scheme of this build (docs/messages-auth.md §3). They follow the
-/// bundle suffix through `PlainLinkScheme` in the Info.plist, so no runtime switch exists.
+/// The hosts and the link scheme of this build. They follow the bundle suffix through
+/// `PlainLinkScheme` in the Info.plist, so no runtime switch exists.
 public nonisolated struct PassportEnvironment: Sendable, Equatable {
     /// Where `/@handle`, `/join` and `/get` live; also the passkeys' relying party id.
     public let webHost: String
@@ -26,14 +24,12 @@ public nonisolated struct PassportEnvironment: Sendable, Equatable {
     public var sharePlainURL: URL { FixedChoices.sharePlainURL(webHost: webHost) }
     /// Support and ban appeals: this build's server, never a hard-coded host.
     public var supportURL: URL { FixedChoices.messagesSupportURL(webHost: webHost) }
-    /// The privacy policy and the terms of use on this build's web host.
     public var privacyPolicyURL: URL { FixedChoices.privacyPolicyURL(webHost: webHost) }
     public var termsURL: URL { FixedChoices.termsURL(webHost: webHost) }
 
-    /// This build's environment. The web host is the one of the server the engine talks to
-    /// (`FixedChoices.MessagesServer.resolve`: Plain Dev and every Debug build use dev), so the
-    /// passkeys' relying party, the links and the test sign-in never disagree with the engine.
-    /// The scheme is the build's own (`plainbrowser.dev` in Plain Dev).
+    /// The web host is the one of the server the engine talks to, so the passkeys' relying party,
+    /// the links and the test sign-in never disagree with the engine. The scheme is the build's
+    /// own.
     public static func current(bundle: Bundle = .main) -> PassportEnvironment {
         #if DEBUG
         let debug = true
@@ -48,14 +44,13 @@ public nonisolated struct PassportEnvironment: Sendable, Equatable {
 
 // MARK: - Handles
 
-/// Why a handle can't be used, as the field says it.
 public nonisolated enum HandleProblem: Sendable, Equatable {
     case tooShort, tooLong, characters, start, endDot, doubleDot, digitsOnly
     /// Taken or reserved: the server's answer (the difference tells the user nothing).
     case unavailable
 
-    /// The one line under the field: each names the rule that failed and the fix, in plain
-    /// words (docs/research/messages-signin-flow.md; "username", never "handle", on screen).
+    /// Each names the rule that failed and the fix, in plain words ("username", never "handle",
+    /// on screen).
     public var line: String {
         switch self {
         case .tooShort: String(localized: "Use at least 3 characters.")
@@ -70,10 +65,10 @@ public nonisolated enum HandleProblem: Sendable, Equatable {
     }
 }
 
-/// The handle rules the app checks as the user types (docs/messages-auth.md §6.4, rules 1 to 4).
-/// The server is the authority and checks the rest (reserved names, taken).
+/// The handle rules the app checks as the user types. The server is the authority and checks
+/// the rest (reserved names, taken).
 public nonisolated enum HandleRules {
-    /// What the field keeps of what was typed: lowercase, no `@` in front, no spaces.
+    /// Lowercase, no `@` in front, no spaces.
     public static func normalize(_ typed: String) -> String {
         var text = typed.lowercased().filter { !$0.isWhitespace }
         while text.hasPrefix("@") { text.removeFirst() }
@@ -94,7 +89,7 @@ public nonisolated enum HandleRules {
         }
     }
 
-    /// The first rule a normalized handle breaks, in the order a person would fix them.
+    /// In the order a person would fix them.
     public static func problem(_ handle: String) -> HandleProblem? {
         let scalars = Array(handle.unicodeScalars)
         if !scalars.allSatisfy(isAllowed) { return .characters }
@@ -107,9 +102,9 @@ public nonisolated enum HandleRules {
         return nil
     }
 
-    /// What Return on Add a Friend's search does (the Find button's rule): look the person up,
-    /// say which rule the name breaks, or nothing for an empty field. Digits alone are looked up,
-    /// as Find does: the server answers for them.
+    /// What Return on Add a Friend's search does: look the person up, say which rule the name
+    /// breaks, or nothing for an empty field. Digits alone are looked up: the server answers for
+    /// them.
     public enum SearchReturn: Equatable, Sendable {
         case search(String)
         case explain(HandleProblem)
@@ -123,9 +118,9 @@ public nonisolated enum HandleRules {
         return .search(handle)
     }
 
-    /// A first handle from the name Apple shared (docs/research/messages.md §7.2): the given
-    /// name, with the family name when the given name alone is too short. The name itself never
-    /// leaves the device. Nil when nothing usable comes out.
+    /// A first handle from the name Apple shared: the given name, with the family name when the
+    /// given name alone is too short. The name itself never leaves the device. Nil when nothing
+    /// usable comes out.
     public static func suggestion(givenName: String?, familyName: String?) -> String? {
         func plain(_ text: String?) -> String {
             let folded = (text ?? "").folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
@@ -145,15 +140,14 @@ public nonisolated enum HandleRules {
 
 // MARK: - Invite codes
 
-/// An invite code (docs/messages-auth.md §6.3): 12 Crockford base32 characters. Sign-up is open
-/// (decisions, 2026-12-05), so codes are only read from invite links shared before: such a link
-/// still opens the Passport.
+/// An invite code: 12 Crockford base32 characters. Sign-up is open, so codes are only read
+/// from invite links shared before.
 public nonisolated enum InviteCode {
     static let alphabet = Set("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
     public static let length = 12
 
-    /// Auth §6.3's normal form, or nil when it is no code: spaces and `-` removed, uppercase,
-    /// `I` and `L` read as `1`, `O` as `0`; `U`, any other character or another length refused.
+    /// The normal form, or nil when it is no code: spaces and `-` removed, uppercase, `I` and `L`
+    /// read as `1`, `O` as `0`; `U`, any other character or another length refused.
     public static func normalize(_ typed: String) -> String? {
         var out = ""
         for character in typed.uppercased() {
@@ -173,9 +167,8 @@ public nonisolated enum InviteCode {
 
 // MARK: - The Passport code
 
-/// What a Passport card's QR and Share My Link carry
-/// (docs/research/messages-share-profile.md §4): the handle, the key fingerprint `k`, and on the
-/// card only a one-time number `n`.
+/// What a Passport card's QR and Share My Link carry: the handle, the key fingerprint `k`,
+/// and on the card only a one-time number `n`.
 public nonisolated struct PassportCode: Sendable, Equatable {
     public var handle: String
     public var k: String?
@@ -184,11 +177,9 @@ public nonisolated struct PassportCode: Sendable, Equatable {
     public init(handle: String, k: String? = nil, n: String? = nil) {
         self.handle = handle
         self.k = k
-        // `n` travels only beside `k` (the grammar).
         self.n = k == nil ? nil : n
     }
 
-    /// The code as a web link: `https://<host>/@<handle>#k=<22>&n=<22>`.
     public func webString(_ environment: PassportEnvironment) -> String {
         "https://\(environment.webHost)/@\(handle)" + fragment
     }
@@ -212,9 +203,9 @@ public nonisolated struct PassportCode: Sendable, Equatable {
         }
     }
 
-    /// The grammar, applied to the raw string before any decoding. Anything else is "not a Plain
-    /// code": another host or scheme, upper case, a port, a query, `%`, a trailing slash, other
-    /// fragment members, `n` before or without `k`.
+    /// The grammar, applied to the raw string before any decoding. Refused: another host or
+    /// scheme, upper case, a port, a query, `%`, a trailing slash, other fragment members, `n`
+    /// before or without `k`.
     public static func parse(_ raw: String, environment: PassportEnvironment) -> PassportCode? {
         guard raw.utf8.allSatisfy({ $0 > 0x20 && $0 < 0x7F }), !raw.contains("%") else { return nil }
         let rest: Substring
@@ -229,7 +220,7 @@ public nonisolated struct PassportCode: Sendable, Equatable {
         }
         let parts = rest.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
         let handle = String(parts[0])
-        // Rules 1 to 3 of auth §6.4 (digits-only is the server's to refuse).
+        // Digits-only is the server's to refuse.
         switch HandleRules.problem(handle) {
         case nil, .digitsOnly?: break
         default: return nil
@@ -246,10 +237,9 @@ public nonisolated struct PassportCode: Sendable, Equatable {
     }
 }
 
-/// A link of Plain's own that Passport acts on, however it arrived: the system camera, AirDrop, a
-/// message, a paste, the `/@` and `/join` pages' Open in Plain button.
+/// A link of Plain's own that Passport acts on, however it arrived.
 public nonisolated enum PassportLink: Sendable, Equatable {
-    /// Someone's Passport link. `n` is never read from a link (share-profile §5.3).
+    /// Someone's Passport link. `n` is never read from a link.
     case add(PassportCode)
     /// An invite to Messages: the normalized code.
     case invite(String)
@@ -266,7 +256,7 @@ public nonisolated enum PassportLink: Sendable, Equatable {
         return nil
     }
 
-    /// Whether a page address is one Plain handles itself instead of loading (plan §7.5).
+    /// Whether Plain handles a page address itself instead of loading it.
     public static func isPassportLink(_ url: URL, environment: PassportEnvironment = .current()) -> Bool {
         parse(url, environment: environment) != nil
     }
@@ -274,7 +264,6 @@ public nonisolated enum PassportLink: Sendable, Equatable {
 
 // MARK: - The card's words
 
-/// The words on the card's front (docs/messages-auth.md §6.1).
 public nonisolated enum PassportCardText {
     /// "No. 004213": at least six digits.
     public static func number(_ memberNumber: Int) -> String {
@@ -282,12 +271,10 @@ public nonisolated enum PassportCardText {
         return String(localized: "No. \(digits)", comment: "A member number on the Passport card: short for Number")
     }
 
-    /// "Member since December 2026".
     public static func memberSince(_ date: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
         String(localized: "Member since \(memberSinceDate(date, locale: locale, timeZone: timeZone))")
     }
 
-    /// "December 2026": the month and year an account was made.
     public static func memberSinceDate(_ date: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
         let formatter = DateFormatter()
         formatter.locale = locale
@@ -296,7 +283,7 @@ public nonisolated enum PassportCardText {
         return formatter.string(from: date)
     }
 
-    /// A date in a footer: "December 9", with the time when it is today (share-plain §2).
+    /// "December 9", with the time when it is today.
     public static func footerDate(_ date: Date, now: Date = Date(), locale: Locale = .current, calendar: Calendar = .current) -> String {
         let formatter = DateFormatter()
         formatter.locale = locale
@@ -313,10 +300,10 @@ public nonisolated enum PassportCardText {
 
 // MARK: - Email
 
-/// The email step's local help (docs/research/messages-signin-flow.md): a likely typo in a common
-/// provider's domain, and the mail apps that can open on this phone.
+/// The email step's local help: a likely typo in a common provider's domain, and the mail
+/// apps that can open on this phone.
 public nonisolated enum EmailRules {
-    /// The providers most people use; a domain one or two letters off one of them is a typo.
+    /// A domain one or two letters off one of these is a typo.
     static let commonDomains = [
         "gmail.com", "icloud.com", "me.com", "mac.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com",
         "aol.com", "proton.me", "protonmail.com", "fastmail.com", "gmx.com", "msn.com",
@@ -362,8 +349,8 @@ public nonisolated enum EmailRules {
         return d[a.count][b.count]
     }
 
-    /// A mail app Open Mail offers: its name and the address that opens its inbox. Each scheme is
-    /// listed in the app's `LSApplicationQueriesSchemes`, so `canOpenURL` can see it.
+    /// A mail app Open Mail offers. Each scheme is listed in the app's
+    /// `LSApplicationQueriesSchemes`, so `canOpenURL` can see it.
     public struct MailApp: Sendable, Equatable, Identifiable {
         public let name: String
         public let url: URL

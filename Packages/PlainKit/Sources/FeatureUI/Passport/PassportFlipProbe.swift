@@ -5,12 +5,11 @@ import QuartzCore
 import SwiftUI
 import Synchronization
 
-/// What a Passport card turn costs the main thread, for the passport-flip-mesh lane's before and
-/// after (`-PlainFlipProbe`, Debug builds only). From the touch's handler to the landing: the main
-/// thread's busy time and retired instructions per display frame (a run-loop observer and a display
-/// link on the main thread), the frames it missed, and the time from the handler to the first frame
-/// that shows the card moved. The summary is the label of a hidden element, `flipProbe`, for a UI
-/// test to read once the turn has landed.
+/// What a Passport card turn costs the main thread (`-PlainFlipProbe`, Debug builds only),
+/// from the touch's handler to the landing: its busy time and retired instructions per
+/// display frame, the frames it missed, and the time to the first frame that shows the card
+/// moved. The summary is the label of a hidden element, `flipProbe`, for a UI test to read
+/// once the turn has landed.
 @MainActor
 @Observable
 final class PassportFlipProbe {
@@ -22,8 +21,8 @@ final class PassportFlipProbe {
     static let isEnabled = false
     #endif
 
-    /// `-PlainProbeNoCard` (Debug): the Passport opens with the card's place empty, so the
-    /// opening's cost with and without the card can be compared.
+    /// `-PlainProbeNoCard` (Debug): the Passport opens with the card's place empty, to compare
+    /// the opening's cost.
     #if DEBUG
     static let withoutCard = ProcessInfo.processInfo.arguments.contains("-PlainProbeNoCard")
     #else
@@ -32,14 +31,12 @@ final class PassportFlipProbe {
 
     enum Kind: String { case tap, drag, open, tilt, still, print }
 
-    /// One line per turn or window, newest last.
     private(set) var summary = ""
-    /// The front's and the back's body evaluations, counted while measuring.
     @ObservationIgnored var bodies = 0
     @ObservationIgnored private var bodiesAtStart = 0
     /// Added to the turn's line (how long it held for the back's code).
     @ObservationIgnored var extra = ""
-    /// Where the card's pictures stand (made, failed and why), for the probe's lines and its label.
+    /// Where the card's pictures stand, for the probe's lines and its label.
     var cardState = "none"
     @ObservationIgnored private var framesAtStart = 0
     @ObservationIgnored private var windowEnd: Task<Void, Never>?
@@ -61,7 +58,7 @@ final class PassportFlipProbe {
     @ObservationIgnored private var nominal: CFTimeInterval = 1.0 / 60
     @ObservationIgnored private var lines: [String] = []
 
-    /// The touch's handler ran: a turn starts measuring (a second call inside a turn is ignored).
+    /// A turn starts measuring (a second call inside a turn is ignored).
     func begin(_ kind: Kind) {
         guard Self.isEnabled, self.kind == nil else { return }
         self.kind = kind
@@ -89,8 +86,7 @@ final class PassportFlipProbe {
         self.observer = observer
     }
 
-    /// Measures `seconds` of whatever happens (the Passport opening, the phone tilting or lying
-    /// still) as one line, unless a turn is being measured.
+    /// Measures `seconds` of whatever happens as one line, unless a turn is being measured.
     func window(_ kind: Kind, seconds: Double) {
         guard Self.isEnabled, self.kind == nil else { return }
         begin(kind)
@@ -101,7 +97,6 @@ final class PassportFlipProbe {
         }
     }
 
-    /// The card's first moved state was handed to the screen in this run-loop turn.
     func moved() {
         guard kind != nil, movedAt == nil else { return }
         movedAt = CACurrentMediaTime()
@@ -114,7 +109,6 @@ final class PassportFlipProbe {
         firstFrame = time
     }
 
-    /// The turn landed.
     func end() {
         guard let kind else { return }
         closeBusy()
@@ -153,7 +147,6 @@ final class PassportFlipProbe {
         if let last = lastTimestamp { gaps.append(link.timestamp - last) }
         lastTimestamp = link.timestamp
         if movedAt != nil, firstFrame == nil { firstFrame = link.targetTimestamp }
-        // The frame before this callback: what the main thread did for it.
         closeBusy()
         frameBusy.append(busy)
         frameInstructions.append(instructions)
@@ -179,7 +172,6 @@ final class PassportFlipProbe {
         instructionsSince = nil
     }
 
-    /// The app's physical footprint, as the memory gauge shows it (MB).
     private static func footprintMB() -> Double {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -216,19 +208,17 @@ private final class LinkTarget: NSObject {
 }
 
 extension PassportFlipProbe {
-    /// A face's body ran (Debug builds).
     static func count() {
         if isEnabled { shared.bodies += 1 }
     }
 }
 
 #if DEBUG
-/// The phone's tilt without a phone (`-PlainTiltReplay`, Debug builds): device attitude samples at
-/// device motion's 30 Hz, as the motion manager delivers them, made from a seeded hand's sway with
-/// the sensor's noise. From the Passport's opening: 2 s lying still, 3.5 s turning in the hand, then
-/// lying still (noise only). With `-PlainFlipProbe` the probe measures the opening (0 to 1.5 s),
-/// the tilting (2.5 to 5 s) and lying still (6.5 to 9.5 s). The opening is measured from the
-/// present (`-PlainPassportOpenAfter`).
+/// The phone's tilt without a phone (`-PlainTiltReplay`, Debug builds): device attitude
+/// samples at 30 Hz from a seeded hand's sway with the sensor's noise. From the Passport's
+/// opening: 2 s lying still, 3.5 s turning in the hand, then lying still. With
+/// `-PlainFlipProbe` the probe measures the opening (0 to 1.5 s), the tilting (2.5 to 5 s)
+/// and lying still (6.5 to 9.5 s).
 enum PassportTiltReplay {
     static let isEnabled = ProcessInfo.processInfo.arguments.contains("-PlainTiltReplay")
     static let rate = 30.0
@@ -243,7 +233,6 @@ enum PassportTiltReplay {
         return (roll, pitch)
     }
 
-    /// The tilt the card reads from an attitude, as `PassportTilt` maps it.
     static func tilt(roll: Double, pitch: Double) -> CGSize {
         CGSize(width: max(-1, min(1, roll / 0.6)), height: max(-1, min(1, (pitch - 0.6) / 0.6)))
     }

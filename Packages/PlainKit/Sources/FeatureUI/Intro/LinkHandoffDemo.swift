@@ -4,9 +4,8 @@ import os
 import PerfSignposts
 import SwiftUI
 
-/// The default-browser step's demo: a link in a message is tapped and opens in Plain's pill, with
-/// the page's trackers already blocked. It plays once by itself; a tap on the message plays it
-/// again. Behind `FixedChoices.defaultBrowserPromptsEnabled` with the rest of the step.
+/// The default-browser step's demo: a link in a message opens in Plain's pill, its trackers
+/// already blocked. It plays once by itself; a tap on the message plays it again.
 struct LinkHandoffDemo: View {
     @State private var pressed = false
     @State private var opened = false
@@ -32,7 +31,6 @@ struct LinkHandoffDemo: View {
         .onDisappear { run?.cancel() }
     }
 
-    /// A message from a friend with a link in it, in the system's bubble gray.
     private var bubble: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Have you seen these trails?")
@@ -50,14 +48,12 @@ struct LinkHandoffDemo: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Plain's resting pill with the page's host and its blocked trackers.
     private var pill: some View {
         HStack(spacing: 8) {
             Image(systemName: "lock.fill").font(.system(size: 10, weight: .bold)).opacity(0.55)
             Text(verbatim: "fieldnotes.example").font(.system(size: 14, weight: .semibold))
             HStack(spacing: 3) {
                 Image(systemName: "checkmark.shield.fill")
-                // The count in the blocking demo's plural key.
                 Text("\(9) blocked")
             }
             .font(.system(size: 11, weight: .bold))

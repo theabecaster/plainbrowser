@@ -14,7 +14,6 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
     var daysSeen = 0
     var seenAt: Date?
 
-    /// User-defaults keys.
     static let endedKey = "PlainDefaultBrowserRemindersEnded"
     static let notBeforeKey = "PlainDefaultBrowserReminderNotBefore"
     static let daysSeenKey = "PlainDefaultBrowserAskDaysSeen"
@@ -27,7 +26,6 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
 
     func mayShow(now: Date) -> Bool { notBefore.map { now >= $0 } ?? true }
 
-    /// The start of the calendar day `days` after the one `date` falls on.
     static func day(_ days: Int, after date: Date, _ calendar: Calendar) -> Date {
         let day = calendar.startOfDay(for: date)
         return calendar.date(byAdding: .day, value: days, to: day) ?? day.addingTimeInterval(TimeInterval(days) * 86_400)
@@ -70,10 +68,8 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
     /// a day counted meanwhile must not write them back.
     private static let lock = OSAllocatedUnfairLock()
 
-    /// What is kept, settled for `now`; written back only when that changed something.
-    ///
-    /// The first load of a build with the reminder starts everyone afresh: older builds ended their
-    /// asks for good, or never showed one.
+    /// What is kept, settled for `now`; written back only when that changed something. The first load
+    /// of a build with the reminder starts everyone afresh.
     static func load(now: Date = .now, defaults: UserDefaults, calendar: Calendar = .current) -> DefaultBrowserAsks {
         lock.withLockUnchecked { unlockedLoad(now: now, defaults: defaults, calendar: calendar) }
     }
@@ -98,7 +94,6 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
         return asks
     }
 
-    /// Loads, changes and keeps the asks.
     static func update(
         now: Date = .now, defaults: UserDefaults, calendar: Calendar = .current, _ change: (inout DefaultBrowserAsks) -> Void
     ) {

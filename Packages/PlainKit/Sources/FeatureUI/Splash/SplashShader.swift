@@ -1,20 +1,17 @@
-/// Metal source for the launch dive, compiled at runtime with `makeLibrary(source:)` so the build
-/// needs no Metal toolchain.
+/// Metal source for the launch dive, compiled at runtime with `makeLibrary(source:)` so the
+/// build needs no Metal toolchain.
 ///
-/// The splash is one flat sheet: the icon's field with the mark on it, and an opening in it (the
-/// window in the P, less what the fold lies over). Nothing on the sheet moves: the camera goes
-/// through the opening, everything scaling about its pivot. So the opening keeps its shape, a circle
-/// with the fold's bite, all the way (docs/decisions.md, "Launch splash: one sheet of paper").
+/// The splash is one flat sheet: the icon's field with the mark on it, and an opening in it
+/// (the window in the P, less what the fold lies over). Nothing on the sheet moves: the
+/// camera goes through the opening, everything scaling about its pivot.
 ///
-/// The opening's edge (the window's circle and the fold's free edge) is worked out per pixel from
-/// the shapes themselves, so it stays sharp however far the camera has gone in; the pictures are
-/// only sampled for their colors. Along the window the paper's own cut edge takes the light: a thin bevel,
-/// a little brighter where it faces the light and a little darker where it turns away. On the still
-/// first frame the pictures' own edges are used instead, so that frame is the Core Animation splash
-/// to the pixel.
+/// The opening's edge is worked out per pixel from the shapes themselves, so it stays sharp
+/// at any zoom; the pictures are only sampled for their colors. On the still first frame the
+/// pictures' own edges are used instead, so that frame is the Core Animation splash to the
+/// pixel.
 ///
-/// Under the sheet, `hole_*` draws what is in the opening: the dawn, clearing, and the sheet's
-/// shadow on whatever is behind it.
+/// Under the sheet, `hole_*` draws what is in the opening: the dawn, clearing, and the
+/// sheet's shadow on whatever is behind it.
 ///
 /// `Uniforms` must match `SplashUniforms` in SplashTimeline.swift, field for field.
 nonisolated let splashShaderSource = """
@@ -137,23 +134,21 @@ fragment float4 hole_fragment(HoleOut in [[stage_in]], texture2d<float> dawn [[t
 }
 """
 
-/// Metal source for the splash's fold (docs/decisions.md, "Launch splash: one sheet of paper"),
-/// compiled only for a splash that folds. Pteron's sticker peel (~/pteron, AGPL-3.0) was where it
-/// began: a flat sheet bent about an axis, both sides lit by one light, its shadow from its height.
-/// Here the bend is a curve worked out once a frame (`SplashFoldShape`), a row of the strip for
-/// each piece of it, all rows parallel to the crease.
+/// Metal source for the splash's fold, compiled only for a splash that folds. It began as
+/// Pteron's sticker peel (AGPL-3.0): a flat sheet bent about an axis, both sides lit by one
+/// light, its shadow from its height. The bend is a curve worked out once a frame
+/// (`SplashFoldShape`), a row of the strip for each piece of it, all rows parallel to the
+/// crease.
 ///
-/// - `corner_*`: the corner and the narrow part of the ring that follows it, two rows' worth of
-///   paper a triangle strip. Its outline is the ring's own circle, worked out per pixel in the flat
-///   sheet, so it is the clean curve of the icon at every moment, however the paper lies.
-///   Rows run from the ring outward, so what is drawn later is always the paper on top: no depth.
-/// - `cast_*`: its one shadow on what lies under it, from each row's real height: the higher, the
-///   softer, the fainter and the farther from the light.
-/// - `rest_*`: the shadow of the fold at rest, the icon's own picture of it, which the cast shadow
-///   turns into as the paper is pressed down.
+/// - `corner_*`: the corner and the narrow part of the ring that follows it. Its outline is
+///   the ring's own circle, worked out per pixel in the flat sheet. Rows run from the ring
+///   outward, so what is drawn later is always the paper on top: no depth.
+/// - `cast_*`: its one shadow on what lies under it: the higher, the softer, the fainter and
+///   the farther from the light.
+/// - `rest_*`: the shadow of the fold at rest, which the cast shadow turns into as the paper
+///   is pressed down.
 ///
-/// The ring itself is the splash's own still sheet (`sheet_*` with the picture that ends where the
-/// strip begins). `Uniforms` must match `SplashFoldUniforms` in SplashFold.swift, field for field.
+/// `Uniforms` must match `SplashFoldUniforms` in SplashFold.swift, field for field.
 nonisolated let splashFoldShaderSource = """
 #include <metal_stdlib>
 using namespace metal;

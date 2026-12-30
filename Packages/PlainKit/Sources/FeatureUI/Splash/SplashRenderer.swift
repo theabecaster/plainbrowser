@@ -6,12 +6,10 @@ import Synchronization
 import UIKit
 import simd
 
-/// Frame timing for the launch log, per drawn frame: the display link's target presentation time
-/// (gaps show skipped refreshes), CPU encode time, GPU time, and whether the GPU finished after
-/// the frame was due on screen.
+/// Frame timing for the launch log, per drawn frame.
 nonisolated struct SplashStats: Sendable {
     var targets: [CFTimeInterval] = []
-    /// How long before its target each frame's callback ran: what the frame had left.
+    /// How long before its target each frame's callback ran.
     var leads: [CFTimeInterval] = []
     var encode: [CFTimeInterval] = []
     var gpu: [CFTimeInterval] = []
@@ -40,11 +38,10 @@ nonisolated struct SplashStats: Sendable {
 
 /// The renderer's layer: made, set up and let go on the main thread, whoever holds it.
 ///
-/// Off the main thread, setting a layer's own properties (`frame`, `contentsScale`,
-/// `presentsWithTransaction`) opens a Core Animation transaction, and freeing a layer may; reading a
-/// property opens none. When the transaction commits, by hand or as the thread ends, it can lay out
-/// the app's windows on that thread, which is the main thread's work alone. What the renderer does
-/// with `metal` off the main thread opens none: `device`, `nextDrawable()`, a display link.
+/// Off the main thread, setting a layer's own properties opens a Core Animation transaction,
+/// and freeing a layer may. When the transaction commits, it can lay out the app's windows on
+/// that thread. What the renderer does with `metal` off the main thread opens none: `device`,
+/// `nextDrawable()`, a display link.
 nonisolated final class SplashLayer: @unchecked Sendable {
     /// Unmanaged, so that the last reference is let go on the main thread (`deinit`).
     private nonisolated(unsafe) let held: Unmanaged<CAMetalLayer>
@@ -70,35 +67,30 @@ nonisolated final class SplashLayer: @unchecked Sendable {
     }
 }
 
-/// Draws the dive into a `CAMetalLayer` from its own thread, clocked by a `CAMetalDisplayLink`,
-/// so main-thread work while the app starts underneath can't stall it. `make` draws the still
-/// first frame off the main thread and waits for the GPU to finish it; the main thread presents it once
-/// the layer lies over the Core Animation splash (`presentFirstFrame`), which stays under it until the
-/// dive; `start()` then hands over to the render thread.
+/// Draws the dive into a `CAMetalLayer` from its own thread, clocked by a
+/// `CAMetalDisplayLink`, so main-thread work while the app starts underneath can't stall it.
+/// `make` draws the still first frame off the main thread; the main thread presents it once
+/// the layer lies over the Core Animation splash (`presentFirstFrame`); `start()` then hands
+/// over to the render thread.
 ///
-/// The layer never presents with a transaction: a frame presented so could be lost when the layer changed
-/// to presenting on its own, and it was empty until the next one.
+/// The layer never presents with a transaction: a frame presented so could be lost when the
+/// layer changed to presenting on its own.
 ///
-/// `@unchecked Sendable`: one thread at a time owns the Metal state: the builder in `make`, the
-/// main thread until `start()`, the render thread after it. `cancelled` is atomic and `stats`
-/// sits behind a mutex. Nothing here may open a Core Animation transaction off the main thread
-/// (`SplashLayer`).
+/// `@unchecked Sendable`: one thread at a time owns the Metal state: the builder in `make`,
+/// the main thread until `start()`, the render thread after it. Nothing here may open a Core
+/// Animation transaction off the main thread (`SplashLayer`).
 nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     private let surface: SplashLayer
     var layer: CAMetalLayer { surface.metal }
     private var painter: SplashPainter?
     /// The dive's start on `CACurrentMediaTime()`'s clock, the base of the Core Animation `beginTime`s.
     let t0: CFTimeInterval
-    /// Debug slow motion: 1 is normal speed.
     /// False on a first run: it draws the fold and rests on the landed mark.
     let dives: Bool
     private let slow: Double
     /// The corner folds first (`SplashFold`), ending `SplashFold.settle` before the dive's start.
-    /// False when this renderer draws the dive alone.
     let folds: Bool
-    /// This thread has drawn a frame of its own.
     private var drew = false
-    /// The landed fold's still frame is drawn: nothing more until the dive.
     private var landed = false
     private let onLanded: (@Sendable () -> Void)?
     private var link: CAMetalDisplayLink?
@@ -111,7 +103,6 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     /// Held while a frame is handed to the GPU and while `cancel` marks the renderer stopped
     /// (true): once `cancel` has returned, no frame is committed.
     private let stopped = Mutex(false)
-    /// The render thread's run loop while it runs, so `cancel` can wake it.
     private let loop = Mutex<CFRunLoop?>(nil)
     private let stats = Mutex(SplashStats())
     private let onFinish: @Sendable (SplashStats) -> Void
@@ -132,16 +123,14 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         leads.reserveCapacity(160)
     }
 
-    /// Builds a renderer whose still first frame is drawn and scheduled, ready to swap in. Off
-    /// the main thread: the first GPU submission waits several milliseconds.
+    /// Builds a renderer whose still first frame is drawn, ready to swap in. Off the main thread:
+    /// the first GPU submission waits several milliseconds.
     ///
-    /// `surface` is made on the main thread, for this renderer alone.
-    /// `wanted` says whether the splash still wants a renderer (it has not ended, and has not
-    /// chosen Core Animation): it is read before anything is made, and the frame goes to the GPU
-    /// under it, so nothing is drawn for a splash that is gone or an app in the background.
-    /// `folds`: a renderer whose first frame is the corner lying flat and which draws
-    /// `grained`: the still splash it takes over from shows the grain.
-    /// the fold before the dive (`onLanded` once it has landed, from the render thread).
+    /// `surface` is made on the main thread, for this renderer alone. `wanted`: whether the
+    /// splash still wants a renderer; the frame goes to the GPU under it, so nothing is drawn for
+    /// a splash that is gone or an app in the background. `folds`: its first frame is the corner
+    /// lying flat, and it draws the fold before the dive (`onLanded` once it has landed, from the
+    /// render thread). `grained`: the still splash it takes over from shows the grain.
     static func make(surface: SplashLayer, kit: SplashKit, layout: SplashLayout, t0: CFTimeInterval, slow: Double, wanted: SplashFlag,
                      folds: Bool = false, dives: Bool = true, grained: Bool = true, onLanded: (@Sendable () -> Void)? = nil,
                      onFinish: @escaping @Sendable (SplashStats) -> Void) throws -> SplashRenderer {
@@ -155,10 +144,9 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         guard let drawable = r.layer.nextDrawable(), let cb = r.painter?.encode(t: -1, into: drawable.texture) else {
             throw SplashError(description: "no first frame")
         }
-        // Committed only while still wanted, and the splash's end waits for this to finish.
         guard wanted.whileSet({ cb.commit() }) else { throw SplashError(description: "not wanted any more") }
-        // Finished, not only on its way: a renderer that can be chosen has its picture ready, well before
-        // the still splash under it goes. A GPU too slow for that leaves the splash to Core Animation.
+        // Finished, not only on its way: a renderer that can be chosen has its picture ready. A GPU
+        // too slow for that leaves the splash to Core Animation.
         cb.waitUntilCompleted()
         guard cb.status == .completed else { throw SplashError(description: "no first frame") }
         r.firstDrawable = drawable
@@ -167,20 +155,18 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         return r
     }
 
-    /// Shows the first frame. Main thread, once the layer is on its way to the screen, before `start()`.
     @MainActor
     func presentFirstFrame() {
         firstDrawable?.present()
         firstDrawable = nil
     }
 
-    /// Main-thread time of the swap, for the launch log.
     func noteSwap(_ seconds: CFTimeInterval) {
         stats.withLock { $0.swap = seconds }
     }
 
-    /// Hands the renderer to its own thread, which draws every later frame and then frees everything.
-    /// Call after `presentFirstFrame`.
+    /// The render thread draws every later frame and then frees everything. Call after
+    /// `presentFirstFrame`.
     @MainActor
     func start() {
         let thread = Thread { [self] in self.renderLoop() }
@@ -189,9 +175,8 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         thread.start()
     }
 
-    /// Stops early (the splash went away, or the app left the foreground). Any thread. Nothing
-    /// more is drawn: the render thread is woken to stop, whether or not the display link ever
-    /// calls again. A renderer that never started is simply freed.
+    /// Stops early. Any thread. The render thread is woken to stop, whether or not the display
+    /// link ever calls again. A renderer that never started is simply freed.
     func cancel() {
         cancelled.store(true, ordering: .relaxed)
         stopped.withLock { $0 = true }
@@ -225,7 +210,6 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         link.add(to: .current, forMode: .default)
         self.link = link
         loop.withLock { $0 = CFRunLoopGetCurrent() }
-        // Cancelled before the thread got here: nothing woke it.
         if cancelled.load(ordering: .relaxed) { running = false }
         while running {
             _ = RunLoop.current.run(mode: .default, before: .distantFuture)
@@ -246,16 +230,13 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     }
 
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-        // Cancelled: stop without drawing.
         guard running, !cancelled.load(ordering: .relaxed) else { return finish() }
         var t = (update.targetPresentationTimestamp - t0) / slow
-        // The first run: the landed mark stays as it is until the intro has it. Started too late for
-        // the fold, it still draws the mark landed, which is what the intro takes over.
+        // The first run: the landed mark stays as it is until the intro has it.
         if !dives { t = min(t, -0.001) }
         let done = t >= SplashTimeline.duration
-        // The first frame (presented on the main thread) once more at once, so
-        // that the layer has two pictures before the still splash goes. Until the dive starts it is still
-        // right; with a fold, the fold is drawn first, then its landed frame once.
+        // The first frame once more at once, so that the layer has two pictures before the still
+        // splash goes.
         let still = !drew && t < 0 && t + (folds ? SplashFold.added : 0) < 0
         if t < 0 && !done && !still {
             guard folds, !landed, t + SplashFold.added >= 0 else { return }
@@ -269,7 +250,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
             onLanded?()
         }
         let due = update.targetPresentationTimestamp
-        // The numbers are the motion's: the still frame, and the wait after it, are none of its frames.
+        // The still frame, and the wait after it, are none of the motion's frames.
         if !still { cb.addCompletedHandler { [self] cb in
             let gpu = cb.gpuEndTime - cb.gpuStartTime
             let late = cb.gpuEndTime > due
@@ -278,7 +259,6 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
                 if late { $0.late += 1 }
             }
         } }
-        // Handed to the GPU unless `cancel` got in first; `cancel` waits for a hand-over under way.
         let committed = stopped.withLock { stopped -> Bool in
             guard !stopped else { return false }
             cb.present(update.drawable)

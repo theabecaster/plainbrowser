@@ -4,8 +4,8 @@ import Foundation
 import Observation
 import PerfSignposts
 
-/// State for the Settings sheet: the four stored settings, the custom search engine form and the
-/// Clear History and Data action. Every change is saved at once; there is no Save button.
+/// State for the Settings sheet: the stored settings, the custom search engine form and Clear
+/// History and Data. Every change is saved at once.
 @Observable
 public final class SettingsModel {
     /// The current settings. Shows the defaults until `load()` finishes; `isLoaded` says which.
@@ -13,17 +13,14 @@ public final class SettingsModel {
     public private(set) var isLoaded = false
     /// The custom engine the user defined, kept after switching away so it can be picked again.
     public private(set) var customEngine: SearchEngine?
-    /// The custom engine address being typed.
     public var customTemplate = "" {
         didSet { customError = nil }
     }
-    /// Why the typed custom address was rejected, as a sentence for the footer.
     public private(set) var customError: String?
     public private(set) var isClearing = false
-    /// A tab list fits here (the Duo's inner screen). Elsewhere the Tab Layout row is disabled and
-    /// its footer says why; the stored choice stays, so it comes back on a wide window.
+    /// A tab list fits here (the Duo's inner screen). Elsewhere the Tab Layout row is left out; the
+    /// stored choice stays for when a wide window returns.
     public var isTabLayoutAvailable = true
-    /// A one-sentence error for an alert, or nil.
     public var errorMessage: String?
 
     public let about: AboutInfo
@@ -66,7 +63,6 @@ public final class SettingsModel {
 
     // MARK: Choices
 
-    /// The engines offered: the catalog, then the custom engine when there is one.
     public var engineChoices: [SearchEngine] {
         SearchEngine.catalog + (customEngine.map { [$0] } ?? [])
     }
@@ -75,7 +71,6 @@ public final class SettingsModel {
         guard isLoaded, engine != settings.searchEngine else { return }
         settings.searchEngine = engine
         save { $0.searchEngine = engine }
-        // The checkmark moved: a tick (docs/ui-reference.md, "Haptics").
         Haptic.selection.play()
     }
 
@@ -91,23 +86,20 @@ public final class SettingsModel {
         save { $0.archiveAfter = archive }
     }
 
-    /// Saves the choice; the shell applies it to every window as the save is handed to it.
     public func setAppearance(_ appearance: Appearance) {
         guard isLoaded, appearance != settings.appearance else { return }
         settings.appearance = appearance
         save { $0.appearance = appearance }
     }
 
-    /// Settings > Page Appearance: the default for every website (each site's own choice stays).
-    /// Saved like the rest; the shell applies it to every page as the save is handed to it.
+    /// Settings > Page Appearance: the default for every website; each site's own choice stays.
     public func setPageAppearance(_ appearance: PageAppearance) {
         guard isLoaded, appearance != settings.pageAppearance else { return }
         settings.pageAppearance = appearance
         save { $0.pageAppearance = appearance }
     }
 
-    /// The same from outside Settings (Use for All Sites, the suggestion). Loads first when
-    /// Settings never opened.
+    /// The same from outside Settings (Use for All Sites, the suggestion). Loads first if needed.
     public func setDefaultPageAppearance(_ appearance: PageAppearance) async {
         if !isLoaded { await load() }
         guard isLoaded, appearance != settings.pageAppearance else { return }
@@ -131,14 +123,13 @@ public final class SettingsModel {
             return true
         } catch {
             customError = Wording.message(for: error)
-            // Refused at once, and the footer says why.
             Haptic.nothingThere.play()
             return false
         }
     }
 
-    /// A custom engine from a typed results-page address. The name is the site's host, so the
-    /// user types one thing. An address without a scheme gets `https://`.
+    /// A custom engine from a typed results-page address, named after the site's host. An address
+    /// without a scheme gets `https://`.
     nonisolated static func customEngine(from typed: String) throws(SearchEngine.TemplateError) -> SearchEngine {
         var template = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         if !template.isEmpty, !template.contains("://") { template = "https://" + template }
@@ -161,7 +152,6 @@ public final class SettingsModel {
         let state = Signposts.signposter.beginInterval(Signposts.clearBrowsingData)
         do {
             try await clearer.clearHistoryAndData()
-            // It worked, and the wait is over (a failure's alert is its own feedback).
             Haptic.success.play()
         } catch {
             errorMessage = Wording.clearFailed
@@ -173,8 +163,7 @@ public final class SettingsModel {
     // MARK: Saving
 
     /// Saves one change over what is stored now, in one transaction, not this model's whole copy:
-    /// another window's Settings, or the Dark Pages suggestion, may have saved a different setting
-    /// meanwhile.
+    /// another window may have saved a different setting meanwhile.
     private func save(_ change: @escaping @Sendable (inout BrowserSettings) -> Void) {
         edits += 1
         Signposts.signposter.emitEvent(Signposts.settingsChange)
@@ -182,13 +171,12 @@ public final class SettingsModel {
         writes.enqueue({ _ = try await store.updateSettings(change) }) { [weak self] _ in
             guard let self else { return }
             errorMessage = Wording.saveFailed
-            // Show what is really stored, so the failed choice can be made again.
             reconcile()
         }
     }
 
-    /// Re-reads the store after every queued write and shows it, unless the user changed
-    /// something since; then it tries again after that change's write.
+    /// Shows what the store holds after every queued write; if the user edits meanwhile, tries again
+    /// after that edit's write.
     private func reconcile() {
         let mark = edits
         let store = store
@@ -203,8 +191,7 @@ public final class SettingsModel {
     private func apply(_ stored: BrowserSettings, customEngine savedCustom: SearchEngine??, ifUnchangedSince mark: Int) {
         guard edits == mark else { return reconcile() }
         settings = stored
-        // A custom engine whose save failed leaves the choices, and the stored one comes back
-        // (bug audit W11).
+        // A custom engine whose save failed leaves the choices, and the stored one comes back.
         if let savedCustom {
             customEngine = savedCustom ?? (stored.searchEngine.isCustom ? stored.searchEngine : nil)
         } else if stored.searchEngine.isCustom {
@@ -212,14 +199,12 @@ public final class SettingsModel {
         }
     }
 
-    /// Returns when every change so far is saved.
     public func waitForSaves() async {
         await writes.drain()
     }
 }
 
 extension PageAppearance {
-    /// The picker's and the menus' word for it.
     public var title: String {
         switch self {
         case .off: String(localized: "Off")
@@ -229,8 +214,7 @@ extension PageAppearance {
     }
 
     /// Settings' word for it, where it stands as a value with no page beside it: "Off" there
-    /// doesn't say what is off (polish backlog, 2026-12-09), so the choice that changes nothing
-    /// is named for what the pages show.
+    /// doesn't say what is off.
     public var settingsTitle: String {
         switch self {
         case .off: String(localized: "Original")
@@ -242,7 +226,6 @@ extension PageAppearance {
 // MARK: - Wording
 
 extension TabLayout {
-    /// The row value and picker label.
     public var title: String {
         switch self {
         case .above: String(localized: "Above")
@@ -253,7 +236,6 @@ extension TabLayout {
 }
 
 extension ArchiveAfter {
-    /// The row value and picker label.
     public var title: String {
         switch self {
         case .twelveHours: String(localized: "After 12 Hours")
@@ -263,9 +245,8 @@ extension ArchiveAfter {
         }
     }
 
-    /// The Archive screen's footer: when tabs move there under this choice, and that they leave
-    /// after the archive's 30 days (`FixedChoices.archivedTabLifetime`). With Never, nothing moves
-    /// there, so it says only how long tabs already there stay.
+    /// The Archive screen's footer: when tabs move there under this choice, and that they leave after
+    /// `FixedChoices.archivedTabLifetime`. With Never, only how long tabs already there stay.
     public var archiveFooter: String {
         switch self {
         case .twelveHours: String(localized: "Tabs you haven't opened in 12 hours move here and are deleted after 30 days.")
@@ -277,7 +258,6 @@ extension ArchiveAfter {
 }
 
 extension Appearance {
-    /// The row value and picker label.
     public var title: String {
         switch self {
         case .system: String(localized: "System")
@@ -297,7 +277,6 @@ enum Wording {
     static let archiveReadFailed = String(localized: "Plain couldn't load your archived tabs.")
     static let favoritesReadFailed = String(localized: "Plain couldn't load your favorites.")
     static let historyEditFailed = String(localized: "Plain couldn't change your history. Try again.")
-    /// The words of the empty states that show More's symbol (Style.swift); VoiceOver reads these.
     static let favoritesEmpty = String(localized: "Tap More on a page, then Favorite.")
     static let readingListEmpty = String(localized: "Tap More on a page, then Read Later.")
     static let favoritesFailed = String(localized: "Plain couldn't change your favorites. Try again.")

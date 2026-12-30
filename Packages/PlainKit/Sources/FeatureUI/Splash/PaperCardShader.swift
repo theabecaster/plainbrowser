@@ -32,19 +32,14 @@ nonisolated struct PaperCardUniforms {
     var code: SIMD4<Float>
 }
 
-/// Metal source for the Passport card's turn (docs/decisions.md, "Passport: the card turns as
-/// paper"), drawn by the splash's renderer parts (`PaperMetal`). The card is a slab of paper, an ID-1
-/// card's thickness, turning about its vertical axis through its centre: two faces on a
-/// `vertex_id`-indexed grid (instance 0 the front, 1 the back, read unmirrored), its edge as a band
-/// round the rounded outline, both lit by the dive's light (`PaperMetal.lightSource`). Under it the
-/// card's own drop shadow, the same grid idea as the fold's corner shadow: each point of the card's
-/// picture dropped to the page by its height, softer where it is higher (smaller mips).
+/// Metal source for the Passport card's turn. The card is a slab of paper turning about its
+/// vertical axis: two faces on a `vertex_id`-indexed grid (instance 0 the front, 1 the back,
+/// read unmirrored), its edge as a band round the rounded outline, both lit by the dive's
+/// light (`PaperMetal.lightSource`). Under it its drop shadow: each point of the picture
+/// dropped to the page by its height, softer where it is higher (smaller mips).
 ///
-/// At 0 and 180 degrees every vertex of the face up lands on its own pixel: the frame is the
-/// pictures, texel for texel, so the swap with the live card does not show.
-///
-/// The front's sheen is drawn here, under the ink, from a one-pixel strip of its gradient, as the
-/// live card's overlay places it for the phone's tilt.
+/// At 0 and 180 degrees every vertex of the face up lands on its own pixel, so the swap with
+/// the live card does not show.
 nonisolated let paperCardShaderSource = """
 #include <metal_stdlib>
 using namespace metal;

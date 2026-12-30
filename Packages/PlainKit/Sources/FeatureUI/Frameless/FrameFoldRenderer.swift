@@ -9,14 +9,13 @@ import Synchronization
 import UIKit
 import simd
 
-/// The paper's colors where the frame opens, and its grain: the app's own tile.
 nonisolated struct FrameFoldLook: Hashable, Sendable {
     var sheet: PaperTexture.Sheet
     /// Increase Contrast and Reduce Transparency: the flat color, as every Paper surface.
     var isFlat: Bool
 
-    /// 8-bit sRGB: the sheet, its underside (a shade off it, as the fold into private's) and the cut
-    /// edge, which has to be told from a white page by day and a black one at night.
+    /// 8-bit sRGB: the sheet, its underside (a shade off it) and the cut edge, which must stand out
+    /// from a white page by day and a black one at night.
     var colors: (ground: UInt32, under: UInt32, edge: UInt32) {
         switch sheet {
         case .day: (0xFFF6E6, 0xF0E2C8, 0xE2D1B0)
@@ -30,8 +29,7 @@ nonisolated struct FrameFoldLook: Hashable, Sendable {
     }
 }
 
-/// The paper made for one look: the shared kit and that look's grain (256 KB), which goes with it. A
-/// preparation nobody waits for any more drops it as it ends.
+/// The paper made for one look: the shared kit and that look's grain (256 KB).
 ///
 /// `@unchecked Sendable`: `let`s, and Metal's textures are thread-safe.
 nonisolated final class FrameFoldPaper: @unchecked Sendable {
@@ -44,11 +42,8 @@ nonisolated final class FrameFoldPaper: @unchecked Sendable {
     }
 }
 
-/// What every frame needs that no window and no look changes: two pipelines and the grid. Made
-/// off the main thread for the first push, from the parts the splash and the Passport card share
-/// (`PaperMetal`).
-///
-/// `@unchecked Sendable`: `let`s set in `init`; Metal's objects are thread-safe.
+/// Two pipelines and the grid, the same for every window and look. Made off the main thread for the
+/// first push. `@unchecked Sendable`: `let`s set in `init`; Metal's objects are thread-safe.
 nonisolated final class FrameFoldKit: @unchecked Sendable {
     let device: MTLDevice
     let queue: MTLCommandQueue
@@ -152,7 +147,6 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
         var takes = 0.0
     }
 
-    /// The arguments work in isolated runs only.
     static let debugCold = Mutex<DebugCold>({
         let arguments = ProcessInfo.processInfo.arguments
         guard TestIsolation.isActive else { return DebugCold() }
@@ -195,11 +189,9 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     }
 }
 
-/// Draws the frame (`PaperLinkRenderer`). Lives for one motion: made at its start, stopped at rest, its
-/// drawables gone with it.
+/// Draws the frame (`PaperLinkRenderer`). Lives for one motion, its drawables gone with it.
 nonisolated final class FrameFoldRenderer: PaperLinkRenderer, @unchecked Sendable {
     enum Drive: Sendable {
-        /// Under a finger.
         case held(Double)
         case move(FrameFold.Move)
     }
@@ -219,7 +211,6 @@ nonisolated final class FrameFoldRenderer: PaperLinkRenderer, @unchecked Sendabl
         super.init(device: paper.kit.device, queue: paper.kit.queue, scale: scale, name: "PlainFrameFold")
     }
 
-    /// What to draw from the next frame on; a move starts the record again.
     func set(_ drive: Drive) {
         self.drive.withLock { $0 = drive }
         if case .move = drive { recordAgain() }
@@ -253,7 +244,7 @@ nonisolated final class FrameFoldRenderer: PaperLinkRenderer, @unchecked Sendabl
         }
         let colors = look.colors, isDay = look.sheet == .day, isCoal = look.sheet == .coal
         return FrameFoldUniforms(
-            // The eye stands as far back as over the cards' turn, so a tall window's ends do not fly at it.
+            // The eye stands far enough back that a tall window's ends do not fly at it.
             view: SIMD4(Float(size.width), Float(size.height), Float(max(size.width, size.height)) * 1.5, Float(scale)),
             // A stiff card, 1.4 pt thick: under a point it is a hairline once turned.
             paper: SIMD4(Float(width), Float(width) * 0.55, 1.4, Float(progress < 1 ? FrameFold.arrived(at: progress) : 0)),

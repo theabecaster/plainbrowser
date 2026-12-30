@@ -10,7 +10,6 @@ public nonisolated protocol PrivacyReportStoring: Sendable {
     func privacyReport() async throws -> PrivacyReportSummary
 }
 
-/// The last 30 days, loaded off the main thread.
 @MainActor
 @Observable
 public final class PrivacyReportModel {
@@ -32,10 +31,9 @@ public final class PrivacyReportModel {
     }
 }
 
-/// Host names as the report shows them: they wrap between any two characters and never gain a
-/// hyphen. Text hyphenates a long word at the large sizes ("googletagman-ager.com" reads as a
-/// different host), so a zero-width space between the characters gives every place a break and
-/// no word to hyphenate; VoiceOver and the UI tests read the host itself.
+/// Host names that wrap between any two characters and never gain a hyphen, which would read as a
+/// different host ("googletagman-ager.com"): a zero-width space between the characters. VoiceOver
+/// and the UI tests read the host itself.
 nonisolated enum HostWrapping {
     static func breakable(_ host: String) -> String {
         host.map(String.init).joined(separator: "\u{200B}")
@@ -43,7 +41,6 @@ nonisolated enum HostWrapping {
 }
 
 #if os(iOS)
-/// A host name (`HostWrapping`), read by VoiceOver as itself.
 struct HostText: View {
     let host: String
 
@@ -54,7 +51,6 @@ struct HostText: View {
     }
 }
 
-/// `ValueLabel` with a host name for its title.
 struct HostValueLabel: View {
     let host: String
     let value: String
@@ -68,7 +64,6 @@ struct HostValueLabel: View {
     }
 }
 
-/// The page's trackers, for the sheet Site Settings opens.
 public struct PageTrackersReport: Sendable {
     public let site: String
     public let trackers: [(tracker: String, hosts: [String])]
@@ -82,7 +77,6 @@ public struct PageTrackersReport: Sendable {
 }
 
 extension Wording {
-    /// "3 trackers", "1 tracker": one plural key each.
     static func trackers(_ count: Int) -> String { String(localized: "\(count) trackers") }
     static func sites(_ count: Int) -> String { String(localized: "\(count) sites") }
     static let privacyReportEmpty = String(localized: "No trackers blocked in the last 30 days.")
@@ -134,16 +128,14 @@ public struct PagePrivacyReportView: View {
         .task { await model?.load() }
     }
 
-    /// The hosts the page asked, where they say more than the tracker's name.
     private static func detail(_ item: (tracker: String, hosts: [String])) -> String? {
-        // "www.example.com" under "example.com" says nothing more.
         let others = item.hosts.filter { $0 != item.tracker && $0 != "www." + item.tracker }
         return others.isEmpty ? nil : others.joined(separator: ", ")
     }
 }
 
-/// The last 30 days: how many trackers on how many sites, then each tracker (by the sites it
-/// was blocked on) and each site (by its trackers). Pushed from Settings and from a page's report.
+/// The last 30 days: how many trackers on how many sites, then each tracker by its sites and
+/// each site by its trackers.
 public struct PrivacyReportView: View {
     @Bindable private var model: PrivacyReportModel
 
@@ -190,7 +182,6 @@ public struct PrivacyReportView: View {
     }
 }
 
-/// A tracker: its name, and the hosts the page asked under it when they differ.
 private struct TrackerRow: View {
     let name: String
     let detail: String?

@@ -6,20 +6,15 @@ import Storage
 import SwiftUI
 import UIKit
 
-/// Add Package (packages-polish, owner 2026-12-19): a code saved by hand, never sent in a chat.
-/// Type or paste the code; Plain reads it with the rules a chat uses (`PackageCodes.typed`, off
-/// the main thread) and names its carrier under it; name it; Save. A code none of the rules know
-/// is saved with no carrier, and Track searches it. A code saved already says so, and a tap opens
-/// it. The clipboard's Paste is the system's own button, shown only when Apple's detector sees a
-/// tracking number or a number there (patterns only, never the text), so iOS shows no paste alert.
+/// Add Package: a code typed or pasted, read with the rules a chat uses (`PackageCodes.typed`, off
+/// the main thread), its carrier named under it. A code none of the rules know is saved with no
+/// carrier, and Track searches it. The system's Paste button shows only when Apple's detector sees a
+/// number on the clipboard (patterns only, never the text), so iOS shows no paste alert.
 struct PackageAddView: View {
     @Bindable var model: PackagesModel
-    /// A page's code (the pill's package glyph): filled in with its carrier, the name focused,
-    /// the page kept as its source.
     let seed: PackageAddSeed?
-    /// Saved from a page: the whole sheet closes (the page's glyph fills) instead of going back.
+    /// Saved from a page: the whole sheet closes instead of going back.
     let onSaved: (() -> Void)?
-    /// A code saved already, tapped: its detail in place of this screen.
     let showPackage: (String) -> Void
     @State private var entered: String
     @State private var name = ""
@@ -37,13 +32,12 @@ struct PackageAddView: View {
         self.seed = seed
         self.onSaved = onSaved
         self.showPackage = showPackage
-        // The page's code as the carrier's page has it, read already: its carrier is the page's.
+        // The page's code is read already: its carrier is the page's.
         let text = seed?.code.key ?? ""
         _entered = State(initialValue: text)
         _read = State(initialValue: seed.map { (text, $0.code) })
     }
 
-    /// The code read from what is typed now; nil while it is read again or when it is no code.
     private var code: PackageCode? {
         guard let read, read.text == entered else { return nil }
         return read.code
@@ -104,7 +98,6 @@ struct PackageAddView: View {
                 .disabled(!canSave)
                 .accessibilityIdentifier("packages.add.save")
         })
-        // Read off the main thread as the field changes; only the newest answer counts.
         .task(id: entered) {
             let text = entered
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -127,14 +120,11 @@ struct PackageAddView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await lookAtClipboard() }
         }
-        // The keyboard comes up once the screen has arrived, never during the push: rising
-        // mid-push drops frames, and left XCUITest waiting on animations already ended (2026-12-19).
-        // From a page the code is filled in, so the name is the field to type.
+        // The keyboard comes up once the screen has arrived: rising mid-push drops frames. From a page
+        // the code is filled in, so the name is the field to type.
         .onArrival { focus = seed == nil ? .code : .name }
     }
 
-    /// The line under the code: its carrier, "Carrier unknown", "Not a tracking number", or the
-    /// package it is saved as already (a tap opens it).
     @ViewBuilder
     private func status(_ code: PackageCode?) -> some View {
         if let code, let saved = model.package(forKey: code.key) {
@@ -165,7 +155,6 @@ struct PackageAddView: View {
         }
     }
 
-    /// The name's prompt: what an empty name saves as ("UPS package"), or "Name" with no carrier.
     private var namePrompt: String {
         guard let code, code.carrier != .other else { return PackagesWording.name }
         return PackagesWording.suggestion(carrier: code.carrier, from: nil)
@@ -175,7 +164,6 @@ struct PackageAddView: View {
         guard canSave, let code else { return }
         saving = true
         let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        // An empty name saves as its prompt said: "UPS package", or "Package" with no carrier.
         let chosen = !typed.isEmpty ? typed : code.carrier == .other ? code.carrier.name : namePrompt
         Signposts.signposter.emitEvent(Signposts.packageAddSave, "\(code.carrier.rawValue, privacy: .public)")
         Task {
@@ -184,16 +172,13 @@ struct PackageAddView: View {
             let stored = await model.save(code, name: chosen, sourceURL: fromPage?.sourceURL, sourceTitle: fromPage?.sourceTitle)
             saving = false
             guard stored != nil else { return }
-            // The glyph a strip fills with says "saved" in the chat; here the list's new row and
-            // the success tap say it (Haptic's table: a save that landed). From a page, the
-            // sheet closes onto the page, whose glyph has filled.
             Haptic.success.play()
             if let onSaved { onSaved() } else { dismiss() }
         }
     }
 
-    /// The system Paste button's text: the code in it fills the field (a pasted message's other
-    /// words stay out), else what was pasted, which then reads "Not a tracking number".
+    /// The system Paste button's text: the code in it fills the field, else all of it, which then
+    /// reads "Not a tracking number".
     private func paste(_ text: String) async {
         let before = entered
         let code = await Self.recognize(text)
@@ -205,10 +190,9 @@ struct PackageAddView: View {
         focus = code == nil ? .code : .name
     }
 
-    /// Whether the clipboard holds what looks like a code, by Apple's detector's patterns only:
-    /// no text is read, so iOS shows no paste alert. An isolated test run never looks (and the
-    /// field's own Paste still works): its private board is made on each look, which posts a
-    /// change, which would look again.
+    /// Whether the clipboard holds what looks like a code, by Apple's detector's patterns only, so iOS
+    /// shows no paste alert. An isolated test run never looks: its private board is made on each look,
+    /// which posts a change, which would look again.
     private func lookAtClipboard() async {
         guard !TestIsolation.isActive else {
             offersPaste = false
@@ -220,10 +204,8 @@ struct PackageAddView: View {
             offersPaste = false
             return
         }
-        // A number too: Apple's tracking detector knows few carriers outside the US, and a
-        // number that is no code reads "Not a tracking number" once pasted.
+        // Any number too: Apple's tracking detector knows few carriers outside the US.
         let found = try? await board.detectedPatterns(for: [\.shipmentTrackingNumbers, \.number])
-        // The clipboard changed while it was looked at: the later look decides.
         guard board.changeCount == change else { return }
         offersPaste = !(found?.isEmpty ?? true)
     }

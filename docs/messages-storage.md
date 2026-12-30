@@ -997,7 +997,8 @@ Accepted limits:
   has it; its key stays, R4). The same holds for `rate_limited` and `clock_ahead`; after each of
   these a message that was not unsent is `ready` again without its bundle, so a later unsend finds one
   that never left. All of these prove the server never took the id (messages-api.md §5 looks
-  for an earlier send first). No answer proves nothing: the same bytes go again, then the unsend.
+  for an earlier send first). No answer proves nothing: the same bytes go again, then the unsend. A
+  photo or file held here for the accept (protocol §10A) with such a bundle keeps it meanwhile.
   A message in state 4 keeps it in every row
   below: where the table says failed or sent, an unsent message only loses its outbox row, and
   it has no Retry (I4). Every outcome below runs in one transaction.

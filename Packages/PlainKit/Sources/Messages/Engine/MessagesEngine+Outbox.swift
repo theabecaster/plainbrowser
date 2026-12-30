@@ -677,7 +677,7 @@ extension MessagesEngine {
                 guard s.live, s.token == token else { return .stop }
                 if case .noLocalToken = error { return .stop }
                 if error.isUnknownOutcome { return .retry(after: nil) }
-                if Self.untakenCodes.contains(error.code ?? ""), await isUnsentElseReady(item) { return .unsent }
+                if Self.untakenCodes.contains(error.code ?? ""), await dropUnsentElseReady(item) { return .unsent }
                 let wire = error.wire
                 switch error.code ?? "" {
                 case "membership_stale":
@@ -768,17 +768,20 @@ extension MessagesEngine {
 
     /// Refusals the outbox would send again after, and that prove the server never took this client
     /// id: it looks for an earlier send first (messages-api.md §5), and one ahead of its clock now
-    /// was so at every try before.
+    /// was so at every try before, as that clock only runs forward.
     private static let untakenCodes: Set<String> = [
         "membership_stale", "devices_changed", "prekey_stale", "not_found", "request_pending", "rate_limited", "clock_ahead",
     ]
 
-    /// Whether the refused message was unsent. One that was not is ready again, without its bundle:
-    /// an unsend from now on finds a message that never left, and removes it at once.
-    private func isUnsentElseReady(_ item: OutboxItem) async -> Bool {
+    /// Whether the refused message was unsent, and is gone now. One that was not is ready again,
+    /// without its bundle: an unsend from now on finds a message that never left, and removes it.
+    private func dropUnsentElseReady(_ item: OutboxItem) async -> Bool {
         guard item.kind == .message, let store else { return false }
         return await store.attempt("messages.refused") { db -> Bool in
-            if try Self.isUnsent(item, in: db) { return true }
+            if try Self.isUnsent(item, in: db) {
+                try Self.dropUnsent(item, in: db)
+                return true
+            }
             try db.execute(sql: "UPDATE outbox SET state = 1, bundle = NULL WHERE state = 2 AND \(OutboxItem.row)", arguments: item.rowArguments())
             return false
         } ?? false
@@ -1089,6 +1092,15 @@ extension MessagesEngine {
             // goes again now.
             let acceptedMeanwhile = acceptsWhileSending.remove(item.conversation) != nil
             guard await store.attempt("messages.waitForAccept", { db -> Void in
+                // Held here before a new try of a bundle with no answer yet: others may have the
+                // message, so the same bytes wait, and the unsend follows their `seq`.
+                if item.state == .sealed, try Self.isUnsent(item, in: db) {
+                    try db.execute(
+                        sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE \(OutboxItem.row)",
+                        arguments: item.rowArguments(after: Int64(now + UInt64(Self.outboxDelay(attempts: item.attempts + 1) * 1000)))
+                    )
+                    return
+                }
                 // Held, it would go when the accept comes.
                 try Self.dropUnsent(item, in: db)
                 if let actionLc = item.countdownActionLc {

@@ -1,18 +1,14 @@
 import Foundation
 
-/// Decides what each field of a form asks for.
-///
-/// Two signs, in this order:
-/// 1. The site's own `autocomplete` token (the HTML standard's autofill field names). It wins.
-/// 2. Words in the field's name, id, label, placeholder and accessibility label, in English and
-///    the common European languages. The word lists are Plain's own, not code from Chromium or
-///    Firefox.
+/// Decides what each field of a form asks for: first the site's own `autocomplete` token, then
+/// words in the field's name, id, label, placeholder and accessibility label, in English and the
+/// common European languages. The word lists are Plain's own, not code from Chromium or Firefox.
 ///
 /// A guess from words must be backed by the form: card fields need a card number beside them, and
-/// contact fields need two more contact fields, so a search box named "name" or a coupon field
-/// named "code" is never offered a fill. An email field is enough alone.
+/// contact fields two more contact fields, so a search box named "name" or a coupon field named
+/// "code" is never offered a fill. An email field is enough alone.
 ///
-/// Pure and nonisolated: the engine calls it off the main thread.
+/// Pure: the engine calls it off the main thread.
 public enum AutoFillClassifier {
     /// One match per field that asks for something Plain knows, by the field's `index`.
     public static func classify(_ fields: [AutoFillField]) -> [Int: AutoFillMatch] {
@@ -59,9 +55,9 @@ public enum AutoFillClassifier {
         case kind(AutoFillKind, section: String)
         /// A token Plain does not fill.
         case other
-        /// Nothing useful: missing, `on`, `off`, or not a token of the standard. Sites set `off`
-        /// on address and card fields to stop the browser's own list of past entries; Chromium
-        /// and Safari both still offer AutoFill there, and so does Plain.
+        /// Nothing useful: missing, `on`, `off`, or not a token of the standard. Sites set `off` to
+        /// stop the browser's own list of past entries; Chromium and Safari still offer AutoFill
+        /// there, and so does Plain.
         case none
     }
 
@@ -106,9 +102,8 @@ public enum AutoFillClassifier {
 
     // MARK: - Words
 
-    /// Lowercased, with every run of punctuation one space and `camelCase` split, so a rule can
-    /// ask for a whole word: "billingZipCode", "billing_zip-code" and "billing[zip][code]" all
-    /// read "billing zip code".
+    /// "billingZipCode", "billing_zip-code" and "billing[zip][code]" all read "billing zip code",
+    /// so a rule can ask for a whole word.
     static func normalized(_ text: String) -> String {
         var out = ""
         out.reserveCapacity(text.count + 8)
@@ -126,8 +121,8 @@ public enum AutoFillClassifier {
         return " " + out.trimmingCharacters(in: .whitespaces).folding(options: .diacriticInsensitive, locale: nil) + " "
     }
 
-    /// One kind's words. A word with spaces around it must stand alone; without, it may be part
-    /// of a longer one ("cardnumber" in "txtcardnumber1").
+    /// A word with spaces around it must stand alone; without, it may be part of a longer one
+    /// ("cardnumber" in "txtcardnumber1").
     private struct Rule {
         let kind: AutoFillKind
         let words: [String]
@@ -135,8 +130,8 @@ public enum AutoFillClassifier {
         var unless: [String] = []
     }
 
-    /// In order: the first rule that matches names the field, so the narrow kinds come first
-    /// ("name on card" before "name", "address line 2" before "address").
+    /// The first rule that matches names the field, so the narrow kinds come first ("name on card"
+    /// before "name").
     private static let rules: [Rule] = [
         Rule(kind: .cardCode, words: [
             "cvc", "cvv", "csc", "cvn", "cid ", "cv2", "security code", "securitycode", "card code", "cardcode",
@@ -245,16 +240,15 @@ public enum AutoFillClassifier {
             "account", "file", "domain", "host", "project", "team", "pet", "school", "bank", "product", "item",
             "list", "group", "street", "city", "event", "gift message",
         ]),
-        // Last: "address" alone. Sites prefix whole forms with it ("shipping_address_first_name",
-        // "enterAddressCity"), so it names a field only when no narrower word did.
+        // Last: sites prefix whole forms with "address" ("shipping_address_first_name"), so it
+        // names a field only when no narrower word did.
         Rule(kind: .line1, words: ["address", "adresse", "direccion", "indirizzo", "endereco", " adres ", "anschrift", "domicilio"],
              unless: ["email", "e mail", " mail ", " ip ", "web", "url", "mac address", "wallet", "bitcoin"]),
     ]
 
-    /// The field's name, id, label or placeholder names a card's security code. Any of the
-    /// words is enough, with none of the guess's exceptions ("postal", "promo"): a label reading
-    /// "Security code (not postal code)" must not talk its way out. Being wrong here only costs
-    /// a fill.
+    /// Any of the words is enough, with none of the guess's exceptions ("postal", "promo"): a label
+    /// reading "Security code (not postal code)" must not talk its way out. Being wrong here only
+    /// costs a fill.
     static func saysSecurityCode(_ field: AutoFillField) -> Bool {
         guard let rule = rules.first(where: { $0.kind == .cardCode }) else { return false }
         return [field.name, field.id, field.label, field.ariaLabel, field.placeholder]
@@ -282,8 +276,7 @@ public enum AutoFillClassifier {
         return nil
     }
 
-    /// A kind the words named, checked against the control: a select can't take a card number,
-    /// an email input is not a street.
+    /// A select can't take a card number, an email input is not a street.
     private static func fitted(_ kind: AutoFillKind, to field: AutoFillField) -> AutoFillKind? {
         if field.tag == "select" {
             switch kind {
@@ -304,8 +297,7 @@ public enum AutoFillClassifier {
         return kind
     }
 
-    /// Years, not months: the options' numbers go past 12 ("2029", or "29" in a two-digit list).
-    /// A list of month names, or of 1 to 12, is months.
+    /// Years, not months: the options' numbers go past 12.
     private static func listHoldsYears(_ field: AutoFillField) -> Bool {
         let numbers = field.options.compactMap { option -> Int? in
             let digits = option.filter(\.isNumber)
@@ -319,8 +311,8 @@ public enum AutoFillClassifier {
     private static func dropUnbackedGuesses(_ matches: inout [Int: AutoFillMatch], fields: [AutoFillField]) {
         let kinds = Set(matches.values.map(\.kind))
         let hasNumber = kinds.contains(.cardNumber)
-        // A payment provider's frame holds one field of the card (the expiry alone, the code
-        // alone): there the frame itself is the sign, and it has almost nothing else in it.
+        // A payment provider's frame holds one field of the card: there the frame itself is the
+        // sign, and it has almost nothing else in it.
         let isTinyForm = fields.filter(isCandidate).count <= FixedChoices.autoFillCardFrameFields
         let contactKinds = Set(matches.values.map(\.kind).filter(\.isContact).map(merged))
         for (index, match) in matches where !match.isDeclared {
@@ -335,7 +327,7 @@ public enum AutoFillClassifier {
         }
     }
 
-    /// Kinds that are one sign together: three address lines are not three signs of an address.
+    /// Three address lines are not three signs of an address.
     private static func merged(_ kind: AutoFillKind) -> AutoFillKind {
         switch kind {
         case .line1, .line2, .line3, .street: .line1
@@ -414,7 +406,7 @@ public enum AutoFillClassifier {
         }
         if fourDigitYear { return hasSeparator || !compact.contains("mmyyyy") ? .monthSlashYear4 : .monthYear4 }
         if compact.contains("mmyy"), !hasSeparator { return .monthYear2 }
-        // The form nearly every card field takes; a field that formats as you type accepts it too.
+        // The form nearly every card field takes.
         return .monthSlashYear2
     }
 

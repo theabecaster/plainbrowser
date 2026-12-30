@@ -11,11 +11,8 @@ public enum PagePackageFace: Equatable, Sendable {
 }
 
 extension ControlRules {
-    /// The package glyph in the resting pill (docs/state-rules.md §3, "Package glyph in the
-    /// pill"): `face` is the page's answer, worked out off the main thread from its address. It
-    /// shows on a page that is loading or loaded, and in the reader over it; never in a private
-    /// tab (Packages are the profile's data), on the start screen, on failed and crashed pages,
-    /// while the field is open and while Hide Items picks.
+    /// docs/state-rules.md §3, "Package glyph in the pill". `face` is worked out off the main
+    /// thread from the page's address. Never in a private tab: Packages are the profile's data.
     public func pillPackage(_ face: PagePackageFace) -> PagePackageFace {
         guard face != .hidden, state.hasPage, !state.isPrivate, !state.isEditing, !state.isHidingItems else { return .hidden }
         switch state.condition {

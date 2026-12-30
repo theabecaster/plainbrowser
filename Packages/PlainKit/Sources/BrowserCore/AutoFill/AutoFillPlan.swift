@@ -10,16 +10,15 @@ public struct AutoFillForm: Sendable, Equatable {
         matches = AutoFillClassifier.classify(fields)
     }
 
-    /// What the field at `index` can be filled from, nil when Plain fills nothing there. The
-    /// security code is never filled, so focusing it offers nothing.
+    /// Nil when Plain fills nothing there. The security code is never filled, so focusing it offers
+    /// nothing.
     public func group(at index: Int) -> AutoFillGroup? {
         guard let kind = matches[index]?.kind, kind != .cardCode else { return nil }
         return kind.isCard ? .card : .address
     }
 
-    /// The fields that go with the one at `focused`: the same group, the same section, and one
-    /// set of details. A form with a shipping and a billing address is two blocks; a kind coming
-    /// round again (a second first name, a second postal code) starts the next one.
+    /// The fields filled with the one at `focused`. A form with a shipping and a billing address is
+    /// two blocks; a kind coming round again (a second postal code) starts the next one.
     public func block(around focused: Int) -> [Int] {
         guard let group = group(at: focused), let section = matches[focused]?.section else { return [] }
         let candidates = fields.map(\.index).filter { index in
@@ -42,7 +41,7 @@ public struct AutoFillForm: Sendable, Equatable {
         return blocks.first { $0.contains(focused) } ?? []
     }
 
-    /// The form's security-code field of the block, where the keyboard goes after a card fill.
+    /// Where the keyboard goes after a card fill.
     public func securityCodeField(near focused: Int) -> Int? {
         let block = Set(block(around: focused))
         guard let section = matches[focused]?.section else { return nil }
@@ -53,8 +52,8 @@ public struct AutoFillForm: Sendable, Equatable {
     }
 }
 
-/// One field to fill: its place in the snapshot and the text for it. `values` has more than one
-/// entry for a list of choices, where the script picks the option that matches any.
+/// `values` has more than one entry for a list of choices, where the script picks the option that
+/// matches any.
 public struct AutoFillInstruction: Sendable, Equatable {
     public var field: Int
     public var values: [String]
@@ -79,14 +78,11 @@ public enum AutoFillSource: Sendable, Equatable {
 }
 
 public enum AutoFillPlan {
-    /// The fields to fill when the user picks `source` with the field at `focused` open.
-    ///
-    /// Safety rules of the fill, decided here from the script's report and checked again by the
-    /// script as it fills:
+    /// The fill's safety rules, checked again by the script as it fills:
     /// - only the focused field's block, never the whole page;
-    /// - only fields a person can see and edit: a hidden, transparent, tiny or off-page field
-    ///   gets nothing (hidden-field phishing);
-    /// - only fields that are empty, and the focused one: what the user typed stays;
+    /// - only fields a person can see and edit: a hidden, transparent, tiny or off-page field gets
+    ///   nothing (hidden-field phishing);
+    /// - only fields that are empty, and the focused one;
     /// - never the security code.
     public static func instructions(for source: AutoFillSource, in form: AutoFillForm, focused: Int) -> [AutoFillInstruction] {
         guard form.group(at: focused) == source.group else { return [] }
@@ -102,8 +98,8 @@ public enum AutoFillPlan {
             }
             let usable = values.filter { !$0.isEmpty }
             guard !usable.isEmpty else { return nil }
-            // A text field shorter than the text would cut it: a phone with its country code in a
-            // ten-digit field takes the national number; anything else that can't fit is left.
+            // Cut by the field's length: a phone with its country code takes the national number;
+            // anything else that can't fit is left.
             if field.tag != "select", let max = field.maxLength, let first = usable.first, first.count > max {
                 guard match.kind == .phone else { return nil }
                 let digits = first.filter(\.isNumber)
@@ -115,14 +111,13 @@ public enum AutoFillPlan {
     }
 }
 
-/// What a submitted form held that Plain could keep: the user typed it, the form was sent.
+/// What a submitted form held that Plain could keep.
 public enum AutoFillCapture: Sendable, Equatable {
     case address(AutoFillAddress)
-    /// Never with a security code: the script doesn't read that field and nothing here has a
-    /// place for it.
+    /// Never with a security code: the script doesn't read that field.
     case card(PaymentCard)
 
-    /// Reads a submitted form (its fields carry `value`). One of each at most: the first block's.
+    /// One of each at most: the first block's.
     public static func captures(from form: AutoFillForm) -> [AutoFillCapture] {
         var out: [AutoFillCapture] = []
         let fields = Dictionary(form.fields.map { ($0.index, $0) }, uniquingKeysWith: { first, _ in first })
@@ -152,8 +147,8 @@ public enum AutoFillCapture: Sendable, Equatable {
                 default: break
                 }
             }
-            // A name, or a part of one, with no letter in it is not a name: a page that calls
-            // its security code field a name field gets nothing kept from it.
+            // A name with no letter in it is not a name: a page that calls its security code field
+            // a name field gets nothing kept from it.
             if name.isEmpty {
                 name = [given, family].filter { $0.contains(where: \.isLetter) }.joined(separator: " ")
             }
@@ -198,8 +193,7 @@ public enum AutoFillCapture: Sendable, Equatable {
                 default: break
                 }
             }
-            // An address worth offering to keep: a street and a place. A newsletter's email or a
-            // contact form's name is not one.
+            // A newsletter's email or a contact form's name is not an address worth keeping.
             if !address.line1.isEmpty, kinds.contains(.postalCode) || kinds.contains(.city) {
                 out.append(.address(address))
             }

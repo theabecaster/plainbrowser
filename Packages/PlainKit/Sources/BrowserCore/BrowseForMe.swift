@@ -1,13 +1,12 @@
 import Foundation
 
 /// Browse for Me's rules that need no web view or model (docs/decisions.md, "Browse for Me result
-/// source"): which results page to read, which of its links are organic results, and how much of
-/// each page fits the model's context.
+/// source").
 public enum BrowseForMe {
     // MARK: Results pages
 
-    /// How to find the organic results on one engine's results page, run as CSS selectors in a
-    /// hidden web view (`Intelligence.ResultsPageReader`).
+    /// CSS selectors for the organic results, run in a hidden web view
+    /// (`Intelligence.ResultsPageReader`).
     public struct Recipe: Sendable, Equatable, Codable {
         /// The result links, in page order.
         public var links: String
@@ -20,28 +19,24 @@ public enum BrowseForMe {
         }
     }
 
-    /// One results page to read: the engine's own when Plain can parse it, else DuckDuckGo's
-    /// lite page.
     public struct ResultsPage: Sendable, Equatable {
         /// The engine's name, for the progress line ("Searching DuckDuckGo").
         public var engineName: String
         public var url: URL
         public var recipe: Recipe
-        /// The page may build its results with script (Bing); DuckDuckGo's lite page
-        /// is plain HTML, so it loads with JavaScript off.
+        /// Bing may build its results with script; DuckDuckGo's lite page is plain HTML, so it
+        /// loads with JavaScript off.
         public var needsJavaScript: Bool
         /// The engine's own hosts: links to them are navigation, never results.
         public var engineHosts: [String]
     }
 
-    /// DuckDuckGo's lite page: plain HTML, light and stable, the default source. Its results are
-    /// `a.result-link`; sponsored rows carry `result-sponsored`, and ad links go through `y.js`.
+    /// The default source: plain HTML, light and stable. Sponsored rows carry `result-sponsored`,
+    /// and ad links go through `y.js`.
     static let duckDuckGoLite = Recipe(links: "a.result-link", ads: ".result-sponsored")
 
-    /// The recipes for engines whose own results page Plain reads, by engine id. Bing's titles are
-    /// `h2`s inside the result's link, and its links go straight to the sites. Users of the engines
-    /// not here get DuckDuckGo's lite page: Google answers a hidden view with its "turn on
-    /// JavaScript" page and no results, and Brave links its results through encrypted `/go/v1#…`
+    /// By engine id. The engines not here get DuckDuckGo's lite page: Google answers a hidden view
+    /// with its "turn on JavaScript" page, and Brave links its results through encrypted `/go/v1#…`
     /// redirects that can't be read without following them.
     static let recipes: [String: (recipe: Recipe, hosts: [String])] = [
         SearchEngine.bing.id: (
@@ -50,8 +45,7 @@ public enum BrowseForMe {
         ),
     ]
 
-    /// The results pages to try for `query`, in order: the user's engine when Plain has a recipe
-    /// for it, then DuckDuckGo's lite page.
+    /// In order: the user's engine when Plain has a recipe for it, then DuckDuckGo's lite page.
     public static func resultsPages(for query: String, engine: SearchEngine) -> [ResultsPage] {
         var pages: [ResultsPage] = []
         if let (recipe, hosts) = recipes[engine.id], let url = engine.resultsURL(for: query) {
@@ -98,9 +92,8 @@ public enum BrowseForMe {
         }
     }
 
-    /// The organic results among `links`, in page order, at most `limit`: ads, the engine's own
-    /// pages and sites with no readable text (`FixedChoices.browseSkippedSites`) are out, engines'
-    /// redirect links are unwrapped, and one page per site is kept, for more points of view.
+    /// In page order, without ads, the engine's own pages and sites with no readable text
+    /// (`FixedChoices.browseSkippedSites`). One page per site is kept, for more points of view.
     public static func organicResults(
         _ links: [Link], engineHosts: [String], limit: Int = FixedChoices.browseCandidates
     ) -> [Result] {
@@ -121,8 +114,8 @@ public enum BrowseForMe {
         return results
     }
 
-    /// The destination of an engine's redirect link: DuckDuckGo's `/l/?uddg=`, Google's
-    /// `/url?q=` and Bing's `/ck/a?…&u=a1<base64>`. Other links are returned as they are.
+    /// DuckDuckGo's `/l/?uddg=`, Google's `/url?q=` and Bing's `/ck/a?…&u=a1<base64>`. Other links
+    /// are returned as they are.
     public static func unwrap(_ url: URL) -> URL? {
         guard let host = url.host()?.lowercased(),
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
@@ -144,8 +137,7 @@ public enum BrowseForMe {
         return url
     }
 
-    /// Ad clicks that go through an engine: DuckDuckGo's `y.js`, Bing's `aclick`, Google's
-    /// `/aclk` and `googleadservices.com`.
+    /// DuckDuckGo's `y.js`, Bing's `aclick`, Google's `/aclk` and `googleadservices.com`.
     static func isAdRedirect(_ url: URL) -> Bool {
         guard let host = url.host()?.lowercased() else { return false }
         let path = url.path()
@@ -160,8 +152,8 @@ public enum BrowseForMe {
         return scheme == "https" || scheme == "http"
     }
 
-    /// `host` is `domain` or under it. A domain ending in a dot ("google.") matches every
-    /// country domain of the name ("google.com", "www.google.co.uk").
+    /// A domain ending in a dot ("google.") matches every country domain of the name
+    /// ("www.google.co.uk").
     static func matches(_ host: String, _ domain: String) -> Bool {
         if domain.hasSuffix(".") {
             let name = String(domain.dropLast())
@@ -178,17 +170,14 @@ public enum BrowseForMe {
 
     // MARK: Fitting the model's context
 
-    /// How many characters of source text a prompt can carry: the context window less the
-    /// instructions, the answer's room and a margin, at a conservative characters-per-token
-    /// rate (`FixedChoices.summaryCharactersPerToken`). The model then counts the real prompt.
+    /// The context window less the instructions, the answer's room and a margin, at a conservative
+    /// characters-per-token rate. The model then counts the real prompt.
     public static func sourceCharacters(contextTokens: Int) -> Int {
         let tokens = contextTokens - FixedChoices.summaryReservedTokens - FixedChoices.summaryResponseTokens
         return max(0, Int(Double(tokens) * FixedChoices.summaryCharactersPerToken))
     }
 
-    /// Splits `budget` characters between `texts`: a short text keeps all of itself and its
-    /// unused share goes to the longer ones, so no room is wasted. Each text is cut at a
-    /// paragraph or sentence end where it can be (`excerpt`).
+    /// A short text keeps all of itself, and its unused share goes to the longer ones.
     public static func fit(_ texts: [String], budget: Int) -> [String] {
         guard !texts.isEmpty else { return [] }
         var shares = Array(repeating: 0, count: texts.count)
@@ -211,8 +200,7 @@ public enum BrowseForMe {
         return texts.indices.map { excerpt(texts[$0], limit: shares[$0]) }
     }
 
-    /// The start of `text`, at most `limit` characters, ending at the last paragraph or sentence
-    /// end that fits when one is near the limit.
+    /// Ends at the last paragraph or sentence end that fits when one is near the limit.
     public static func excerpt(_ text: String, limit: Int) -> String {
         guard text.count > limit else { return text }
         guard limit > 0 else { return "" }
@@ -226,9 +214,8 @@ public enum BrowseForMe {
         return String(cut)
     }
 
-    /// A long page brought to `limit` characters for Summarize Page: its opening (where articles
-    /// put what matters) and then paragraphs spread evenly over the rest, in their own order, so
-    /// the model covers the whole page in one pass. A page that fits is returned whole.
+    /// The page's opening (where articles put what matters), then paragraphs spread evenly over the
+    /// rest, in order, so the model covers the whole page in one pass.
     public static func condense(_ text: String, limit: Int) -> String {
         guard text.count > limit else { return text }
         let paragraphs = text.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

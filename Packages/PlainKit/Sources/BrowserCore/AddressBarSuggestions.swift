@@ -7,11 +7,10 @@ public struct PageCandidate: Hashable, Sendable {
     /// The page's `Frecency` key, or nil for a favorite never visited.
     public var frecency: Double?
     public var isFavorite: Bool
-    /// An unread page in the reading list: it ranks right after favorites
-    /// (`FixedChoices.readingListRanksInSuggestions`).
+    /// An unread page in the reading list.
     public var isSaved: Bool
-    /// How often the user picked this page after typing text that starts like the current
-    /// input (adaptive history), or nil when never. Higher is stronger.
+    /// How often the user picked this page after typing text that starts like the current input, or
+    /// nil when never. Higher is stronger.
     public var adaptiveUse: Double?
 
     public init(
@@ -92,7 +91,6 @@ public enum AddressBarSuggestions {
         case origin(PageCandidate)
     }
 
-    /// The top hit among ranked `pages` (see the type's documentation), or nil when nothing fits.
     static func topHit(in pages: [PageCandidate], typedAddress: String?) -> TopHit? {
         // Adaptive history: the page picked most for text like this.
         var picked: (index: Int, use: Double)?
@@ -128,8 +126,6 @@ public enum AddressBarSuggestions {
         String(key.prefix { $0 != "/" && $0 != "?" })
     }
 
-    /// Candidates merged by address and sorted: favorites first, then unread saved pages, then by
-    /// frecency.
     static func rankedPages(_ candidates: [PageCandidate]) -> [PageCandidate] {
         var byKey: [String: PageCandidate] = [:]
         var order: [String] = []
@@ -159,9 +155,9 @@ public enum AddressBarSuggestions {
             .map(\.1)
     }
 
-    /// The part of a URL that identifies a page for deduplication: host without `www.`, port,
-    /// path without a trailing slash, and query. Lowercased host; scheme and fragment dropped.
-    /// Storage's history query dedupes with this too, so both agree on what one page is.
+    /// What identifies a page for deduplication: host without `www.`, port, path without a trailing
+    /// slash, and query. Storage's history query dedupes with this too, so both agree on what one
+    /// page is.
     public static func addressKey(_ url: URL) -> String {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let host = components.host?.lowercased()

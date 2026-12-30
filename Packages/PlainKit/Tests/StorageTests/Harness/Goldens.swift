@@ -1,13 +1,11 @@
 import Foundation
 import Testing
 
-/// Checked-in goldens. Tests compare against the copies in the test bundle; with
-/// `PLAIN_REGENERATE_GOLDENS=1` they write the source copies instead and fail, so the diff is
-/// reviewed before it is committed.
+/// Tests compare against the copies in the test bundle; with `PLAIN_REGENERATE_GOLDENS=1` they
+/// write the source copies instead and fail, so the diff is reviewed before it is committed.
 enum Goldens {
     static var regenerating: Bool { ProcessInfo.processInfo.environment["PLAIN_REGENERATE_GOLDENS"] == "1" }
 
-    /// `Tests/StorageTests` in the source tree.
     static let sourceDirectory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 
     static func bundled(_ folder: String, _ relative: String) -> URL {
@@ -22,7 +20,6 @@ enum Goldens {
         return data
     }
 
-    /// Compares `value` with `Goldens/<relative>`, or writes it there when regenerating.
     static func check<T: Codable & Equatable>(
         _ value: T, _ relative: String, sourceLocation: SourceLocation = #_sourceLocation
     ) throws {
@@ -44,7 +41,6 @@ enum Goldens {
         Issue.record("Goldens/\(relative) differs:\n\(diff(String(decoding: data, as: UTF8.self), String(decoding: actual, as: UTF8.self)))", sourceLocation: sourceLocation)
     }
 
-    /// The first differing lines, with a little context.
     static func diff(_ expected: String, _ actual: String) -> String {
         let a = expected.split(separator: "\n", omittingEmptySubsequences: false)
         let b = actual.split(separator: "\n", omittingEmptySubsequences: false)

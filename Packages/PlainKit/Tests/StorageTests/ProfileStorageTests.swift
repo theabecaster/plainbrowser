@@ -4,9 +4,8 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// Profiles on disk: the list and each tab's profile in the main database, the archive per
-/// profile, and each extra profile's own history database (docs/decisions.md, "Profiles, no
-/// tab groups").
+/// Profiles on disk: the list and each tab's profile in the main database, the archive per profile,
+/// and each extra profile's own history database (docs/decisions.md, "Profiles, no tab groups").
 @MainActor
 @Suite struct ProfileStorageTests {
     func url(_ name: String) -> URL { URL(string: "https://\(name).example/")! }

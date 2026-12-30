@@ -5,16 +5,15 @@ import PlainTestSupport
 @testable import Storage
 import Testing
 
-/// Cold launch with 100 open tabs and 1,000 archived ones, on a file-backed DatabasePool like the
-/// app uses. The read runs off the main thread; the main thread only builds `TabStore` from it,
-/// and that part has the 5 ms budget. The archive is never read at launch.
+/// Cold launch with 100 open tabs and 1,000 archived ones, on a file-backed pool. The read runs off
+/// the main thread; the main thread only builds `TabStore` from it, and that part has the 5 ms
+/// budget.
 @MainActor
 @Suite(.serialized) struct TabSessionPerformanceTests {
     nonisolated static let openTabs = 100
     nonisolated static let archivedTabs = 1_000
     static let mainThreadBudget = Duration.milliseconds(5)
 
-    /// CPU time the calling (main) thread has used.
     nonisolated static func mainThreadCPU() -> Duration {
         .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)))
     }
@@ -37,8 +36,8 @@ import Testing
             let session = try await database.loadTabSession()
             reads.append(ContinuousClock.now - readStart)
 
-            // The main thread's CPU time for the build: the work it costs, which a loaded test
-            // Mac doesn't stretch the way it stretches wall time (the build is synchronous).
+            // CPU time, which a loaded test Mac doesn't stretch the way it stretches wall time (the
+            // build is synchronous).
             let buildStart = Self.mainThreadCPU(), buildWallStart = ContinuousClock.now
             let store = TabStore(session: session, persistence: database.tabSession)
             _ = store.selectedTabID(in: store.windows[0].id)
@@ -59,18 +58,18 @@ import Testing
               archive search "recipe" (1000 rows, FTS): \(Self.ms(search)) ms
             """)
         #expect(Self.p95(builds) < Self.mainThreadBudget)
-        // Wall time too, so a build that waits on something is caught: it waits in every run,
-        // while host load stretches only some, so the best run is held to the budget.
+        // Wall time too, so a build that waits on something is caught: it waits in every run, while
+        // host load stretches only some, so the best run is held to the budget.
         #expect(buildWalls.min()! < Self.mainThreadBudget)
     }
 
-    /// The Archive screen's read at its largest (the whole archive, 1,000 rows) and a pruning pass
-    /// that clears 500 expired tabs with their state files, both off the main thread.
+    /// The Archive screen's read at its largest, and a pruning pass that clears 500 expired tabs
+    /// with their state files.
     @Test func fullArchiveReadAndPruneAreQuick() async throws {
         var reads: [Duration] = []
         var prunes: [Duration] = []
-        // The counts are checked on every run; the timing medians need ten, so one by default and
-        // ten with PLAIN_SLOW_TESTS=1 (each run seeds 1,000 rows).
+        // The timing medians need ten runs, and each seeds 1,000 rows: one by default, ten with
+        // PLAIN_SLOW_TESTS=1.
         for _ in 0 ..< (SlowTests.enabled ? 10 : 1) {
             let folder = FileManager.default.temporaryDirectory.appending(path: "plain-archive-perf-\(UUID())")
             defer { try? FileManager.default.removeItem(at: folder) }

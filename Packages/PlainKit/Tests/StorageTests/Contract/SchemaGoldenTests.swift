@@ -4,10 +4,9 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// The schema as `sqlite_master` holds it, and the migrations GRDB recorded.
 struct SchemaSnapshot: Codable, Equatable {
-    /// `type`, `name`, `tbl_name`, `sql`, sorted by type then name (rowid order is creation order,
-    /// which a rebuilt object changes without changing the schema).
+    /// `type`, `name`, `tbl_name`, `sql`, sorted by type then name: rowid order is creation order,
+    /// which a rebuilt object changes without changing the schema.
     var objects: [[String?]]
     var migrations: [String]
 
@@ -20,8 +19,8 @@ struct SchemaSnapshot: Codable, Equatable {
     }
 }
 
-/// FTS5's own consistency check, with `rank = 1` so external content is compared too
-/// (`SearchIndexTests`), for every full-text index the schema holds.
+/// With `rank = 1`, so external content is compared too, for every full-text index the schema
+/// holds.
 enum FTSIntegrity {
     static let indexes = ["historySearch", "historyRanked", "historyLead", "tabSearch", "readingListSearch"]
 
@@ -44,7 +43,6 @@ enum FTSIntegrity {
         try Goldens.check(schema, "schema.json")
     }
 
-    /// Every index passes its integrity check on a database written through every trigger table.
     @Test func everyIndexIsConsistentAfterWrites() async throws {
         let database = try AppDatabase.inMemory()
         try await FixtureContent.write(into: database)

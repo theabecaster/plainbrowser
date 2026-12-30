@@ -16,7 +16,7 @@ import Testing
         try await database.startSyncTracking(account: "second", markingExisting: false, resetting: true, now: now)
     }
 
-    /// What a send of `entity` would carry, by both ways a send reads it; nil when nothing goes.
+    /// By both ways a send reads it; nil when nothing goes.
     private func sent(_ entity: SyncEntity, _ database: AppDatabase) async throws -> SyncPayload? {
         let single = try await database.syncSnapshot(for: entity, recordName: nil).value
         let change = SyncChange(entity: entity, changedAt: Date(), revision: 1)
@@ -42,8 +42,8 @@ import Testing
 
     // MARK: Dates ahead of the change
 
-    /// A visit dated after the change (the clock was ahead when it was made, or is behind at the
-    /// change) stays; a visit made after the change goes, without the kept one's title.
+    /// The clock was ahead when the visit was made, or is behind at the change. A visit made after
+    /// the change goes, without the kept one's title.
     @Test(arguments: [0, -7 * 86_400] as [TimeInterval])
     func aVisitDatedAheadOfTheChangeStays(clock: TimeInterval) async throws {
         let database = try AppDatabase.inMemory()
@@ -62,11 +62,10 @@ import Testing
         #expect(title == nil)
         #expect(visits.count == 1)
         #expect(visits.allSatisfy { abs($0.date.timeIntervalSince(now)) < 0.01 })
-        // Nothing left the device.
         #expect(try await database.recentVisits(limit: 10).count == 2)
     }
 
-    /// The same for a visit that came from another device of the earlier account.
+    /// It came from another device of the earlier account.
     @Test func aFetchedVisitDatedAheadOfTheChangeStays() async throws {
         let database = try AppDatabase.inMemory()
         try await database.startSyncTracking(account: "first")
@@ -79,7 +78,6 @@ import Testing
         #expect(try await sent(historyPage, database) == nil)
     }
 
-    /// An open tab last used "after" the change stays too, until it is used again.
     @Test func aTabDatedAheadOfTheChangeStaysUntilItIsUsed() async throws {
         let database = try AppDatabase.inMemory()
         try await database.startSyncTracking(account: "first")
@@ -101,7 +99,7 @@ import Testing
 
     // MARK: Edits after the change
 
-    /// Editing what was here at the change, by the person or by Plain, sends nothing.
+    /// By the person or by Plain.
     @Test func editsOfKeptItemsStay() async throws {
         let database = try AppDatabase.inMemory()
         let saved = try await database.addFavorite(url: page, title: "Kept")
@@ -124,8 +122,7 @@ import Testing
         #expect(try await sent(SyncEntity(.favoritesOrder, ""), database) == nil)
     }
 
-    /// The current account holds the same page without a note: the note kept here stays here when
-    /// the page is read later.
+    /// The account's copy has no note.
     @Test func aKeptNoteStaysWhenTheAccountHoldsTheSamePage() async throws {
         let database = try AppDatabase.inMemory()
         let item = try await database.saveForLater(SavedPage(url: page, title: "Kept", siteName: "Kept site", excerpt: "Kept note"))
@@ -140,7 +137,7 @@ import Testing
         #expect(try await database.readingListItem(for: page)?.excerpt == "Kept note")
     }
 
-    /// The same for a favorite the account holds without a title.
+    /// The account's copy has no title.
     @Test func aKeptTitleStaysWhenTheAccountHoldsTheSameFavorite() async throws {
         let database = try AppDatabase.inMemory()
         try await database.addFavorite(url: page, title: "Kept")
@@ -151,7 +148,6 @@ import Testing
         #expect(try await database.favorite(for: page)?.title == "Kept")
     }
 
-    /// The page is read here before the account's own copy of it is fetched.
     @Test func aKeptItemEditedBeforeTheFetchStays() async throws {
         let database = try AppDatabase.inMemory()
         let item = try await database.saveForLater(SavedPage(url: page, title: "Kept", excerpt: "Kept note"))
@@ -166,7 +162,6 @@ import Testing
         #expect(try await database.readingListItem(for: page)?.excerpt == "Kept note")
     }
 
-    /// Once both hold the same thing, it is the account's: edits sync as for anything else.
     @Test func anItemTheAccountHoldsAsItIsHereSyncsItsEdits() async throws {
         let database = try AppDatabase.inMemory()
         let item = try await database.saveForLater(SavedPage(url: page, title: "Kept"))
@@ -186,7 +181,7 @@ import Testing
         #expect(try await sent(favorite, database) == .favorite(url: page, title: "Edited"))
     }
 
-    /// Edited here to just what the account holds, before its copy is fetched: both are the same.
+    /// Edited before the account's copy is fetched.
     @Test func anItemEditedToWhatTheAccountHoldsSyncsItsEdits() async throws {
         let database = try AppDatabase.inMemory()
         let saved = try await database.addFavorite(url: page, title: "Kept")
@@ -199,7 +194,6 @@ import Testing
         #expect(try await sent(favorite, database) == .favorite(url: page, title: "Edited"))
     }
 
-    /// The account deletes its copy of a page whose note is kept here: the one here stays.
     @Test func aKeptItemOutlivesTheAccountsCopy() async throws {
         let database = try AppDatabase.inMemory()
         try await database.saveForLater(SavedPage(url: page, title: "Kept", excerpt: "Kept note"))
@@ -213,7 +207,7 @@ import Testing
         #expect(try await database.readingListItem(for: page)?.excerpt == "Kept note")
     }
 
-    /// A page whose only visits are kept ones is left alone in iCloud: neither sent nor deleted.
+    /// It is neither sent nor deleted.
     @Test func aPageWithOnlyKeptVisitsIsNotDeletedFromTheAccount() async throws {
         let database = try AppDatabase.inMemory()
         let now = Date()
@@ -227,7 +221,6 @@ import Testing
         let change = SyncChange(entity: historyPage, changedAt: now, revision: 1)
         let batched = try #require(try await database.syncOutboxSnapshots(for: [change]).first)
         guard case .excluded = batched.value else { Issue.record("left alone"); return }
-        // Cleared here, the page is gone and its record goes too.
         try await database.deleteHistory(for: page)
         guard case .gone = try await database.syncSnapshot(for: historyPage, recordName: "r1").value else {
             Issue.record("a page deleted here is deleted there")
@@ -235,8 +228,7 @@ import Testing
         }
     }
 
-    /// A favorite the account holds too keeps its place in the account's order; one it does not
-    /// hold is never named there.
+    /// A favorite the account holds too keeps its place in the account's order.
     @Test func theOrderNamesOnlyFavoritesTheAccountHolds() async throws {
         let database = try AppDatabase.inMemory()
         let other = URL(string: "https://b.example/")!

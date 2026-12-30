@@ -4,25 +4,21 @@ import SQLite3
 @testable import Storage
 import Synchronization
 
-/// One statement start as SQLite reports it (docs/research/own-sqlite-design.md, section 8).
 struct RawStatement: Sendable {
-    /// `sqlite3_sql`, or the `-- TRIGGER name` marker of a trigger program.
     var sql: String
-    /// `sqlite3_expanded_sql`, byte for byte (empty for a trigger marker).
     var expanded: String
-    /// `sqlite3_bind_parameter_name` for 1...count; nil for `?`.
     var parameterNames: [String?]
     var readonly: Bool
-    /// SQLite traced a statement inside another one (a trigger program's `-- TRIGGER name` and
-    /// its statements, or a virtual table's own SQL), as `-- <text>` that is not the statement's
-    /// own SQL. A top-level statement whose SQL starts with a comment is not nested.
+    /// SQLite traced a statement inside another one (a trigger program's `-- TRIGGER name` and its
+    /// statements, or a virtual table's own SQL), as `-- <text>` that is not the statement's own
+    /// SQL. A top-level statement whose SQL starts with a comment is not nested.
     var nested = false
-    /// The bindings `PlainSQLite`'s tap recorded for this execution (`TypedTap`), exactly; nil when
-    /// the tap did not see it (trigger programs, the engine's own statements).
+    /// The exact bindings `PlainSQLite`'s tap recorded; nil when it did not see the execution
+    /// (trigger programs, the engine's own statements).
     var typed: [TypedValue]? = nil
 }
 
-/// One cell read with the C API: type, and exact bytes or bits.
+/// Read with the C API: type, and exact bytes or bits.
 enum RawCell: Sendable, Equatable {
     case null
     case integer(Int64)
@@ -31,17 +27,13 @@ enum RawCell: Sendable, Equatable {
     case blob([UInt8])
 }
 
-/// The only spots of the step-0 harness that differ between GRDB and Plain's own SQLite layer:
-/// attaching a statement trace, reading cells exactly, and registering the sync tracking
-/// function on a connection the test made itself.
 enum HarnessBackend {
     final class TraceBox: Sendable {
         let handler: @Sendable (RawStatement) -> Void
         init(_ handler: @escaping @Sendable (RawStatement) -> Void) { self.handler = handler }
     }
 
-    /// Installs a raw `sqlite3_trace_v2` (`SQLITE_TRACE_STMT`) on the writer's connection.
-    /// Returns a token to pass to `detachTrace`.
+    /// A raw `sqlite3_trace_v2` (`SQLITE_TRACE_STMT`). Returns a token to pass to `detachTrace`.
     static func attachTrace(
         to writer: any DatabaseWriter, _ handler: @escaping @Sendable (RawStatement) -> Void
     ) throws -> Unmanaged<TraceBox> {
@@ -53,7 +45,7 @@ enum HarnessBackend {
         token.release()
     }
 
-    /// `attachTrace(to:)` on a raw connection. Run it where nothing else uses the connection.
+    /// Run it where nothing else uses the connection.
     static func attachTrace(
         connection: OpaquePointer, _ handler: @escaping @Sendable (RawStatement) -> Void
     ) -> Unmanaged<TraceBox> {
@@ -86,19 +78,18 @@ enum HarnessBackend {
         return box
     }
 
-    /// Removes the trace `attachTrace(connection:)` installed. The caller releases the token.
+    /// The caller releases the token.
     static func detachTrace(connection: OpaquePointer) {
         _ = sqlite3_trace_v2(connection, 0, nil, nil)
         TypedTap.unregister(connection: connection)
     }
 
-    /// Rows of `sql` with every cell's storage class and exact value (`sqlite3_column_bytes`, so
-    /// NULs survive). Column names come first.
+    /// Every cell's storage class and exact value (`sqlite3_column_bytes`, so NULs survive). Column
+    /// names come first.
     static func rawRows(_ db: Database, sql: String) throws -> (columns: [String], rows: [[RawCell]]) {
         try rawRows(connection: db.sqliteConnection, sql: sql)
     }
 
-    /// `rawRows` on a raw connection.
     static func rawRows(connection: OpaquePointer, sql: String) throws -> (columns: [String], rows: [[RawCell]]) {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK, let statement else {

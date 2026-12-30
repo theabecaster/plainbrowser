@@ -3,8 +3,7 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// Daily maintenance (expiry, the cap, adaptive history decay, stale icons, index optimize) with
-/// a fixed clock, and compaction.
+/// With a fixed clock.
 struct MaintenanceScenarios {
     func maintenance() async throws {
         let run = try ScenarioRun("Maintenance")

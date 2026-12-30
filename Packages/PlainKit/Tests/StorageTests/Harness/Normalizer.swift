@@ -1,16 +1,12 @@
 import Foundation
 
 /// Maps what differs from run to run to placeholders, the same way in `sql`, `expanded`, decoded
-/// arguments, dumps and results, so relations between them hold (docs/research/grdb-removal.md,
-/// "Scenario transcripts"):
-/// - UUIDs the code makes (record names, history delete ids, the device id) become `<uuid:N>`, in
-///   order of first appearance (`<uuid:N:lc>` when stored lowercase). Scenario UUIDs start with
-///   `00000000-0000-` and stay as they are.
-/// - Timestamps inside the run's window, SQLite-clock (`strftime('now')`) or Swift-clock
-///   (`Date()` in `History.swift` and `HistoryRecorder`), become `<now>`. Scenario dates stay
-///   far from the window. One placeholder for all: two clock reads in the same millisecond or
-///   not is not stable, so order between them is asserted by behavior tests, not here.
-/// - JSON text is re-serialized with sorted keys (it compares semantically).
+/// arguments, dumps and results, so relations between them hold:
+/// - UUIDs the code makes become `<uuid:N>`, in order of first appearance (`<uuid:N:lc>` when
+///   stored lowercase). Scenario UUIDs start with `00000000-0000-` and stay.
+/// - Timestamps inside the run's window become `<now>`. One placeholder for all: whether two clock
+///   reads fall in the same millisecond is not stable. Scenario dates stay far from the window.
+/// - JSON text is re-serialized with sorted keys.
 final class Normalizer {
     private var uuids: [String: Int] = [:]
     let window: ClosedRange<Date>
@@ -24,8 +20,8 @@ final class Normalizer {
     private static let timePattern = try! NSRegularExpression(
         pattern: "[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?")
 
-    /// JSON text re-serialized with sorted keys; anything else unchanged. Stateless, so dumps use
-    /// it before deciding whether a table changed (Foundation's `JSONEncoder` key order varies).
+    /// Anything that is not JSON stays. Stateless, so dumps use it before deciding whether a table
+    /// changed (Foundation's `JSONEncoder` key order varies).
     static func canonicalJSON(_ text: String) -> String {
         guard let first = text.first, first == "{" || first == "[",
               let object = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]),
@@ -34,7 +30,7 @@ final class Normalizer {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// A blob's hex, normalized as text when its bytes are UTF-8 (sync state, device ids).
+    /// As text when its bytes are UTF-8 (sync state, device ids).
     func blobHex(_ hex: String) -> String {
         let bytes = Exact.bytes(hex: hex)
         guard !bytes.isEmpty, let decoded = String(validating: bytes, as: UTF8.self) else { return hex }
@@ -61,7 +57,6 @@ final class Normalizer {
         return text
     }
 
-    /// A tagged cell or result leaf (`Exact`, `Reflect`).
     func cell(_ cell: String) -> String {
         guard let colon = cell.firstIndex(of: ":") else { return cell }
         let tag = cell[..<colon], rest = cell[cell.index(after: colon)...]
@@ -72,7 +67,6 @@ final class Normalizer {
             let normalized = text(decoded)
             return normalized == decoded ? cell : "\(tag):" + Exact.hex(normalized.utf8)
         case "blob":
-            // JSON blobs (other devices' tabs, sync state) compare semantically too.
             return "blob:" + blobHex(String(rest))
         case "date":
             return window.contains(Date(timeIntervalSince1970: Exact.double(bits: rest))) ? "date:<now>" : cell
@@ -87,8 +81,7 @@ final class Normalizer {
         value.mapStrings(cell)
     }
 
-    /// A tapped binding: TEXT through `text` (UUIDs and clock times), BLOB through `blobHex`;
-    /// numbers stay exact.
+    /// TEXT through `text` (UUIDs and clock times), BLOB through `blobHex`; numbers stay exact.
     func typed(_ value: TypedValue) -> TypedValue {
         switch value {
         case .text(let hex):
@@ -108,7 +101,6 @@ final class Normalizer {
         }
     }
 
-    /// SQL text with its string literals normalized; everything else byte for byte.
     func sql(_ sql: String) -> String {
         SQLLexer.tokens(sql).map { token in
             if token.kind == .blob {

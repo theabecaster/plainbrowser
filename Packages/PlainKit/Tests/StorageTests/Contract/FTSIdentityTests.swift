@@ -4,12 +4,10 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// Every full-text index in its own identity (`grdb-removal.md`, step 2, "FTS integrity"):
-/// `historySearch` and `readingListSearch` keyed by an integer primary key, `tabSearch` by the
-/// hidden rowid of a UUID-keyed table, `historyRanked` and `historyLead` by `searchOrder`. After an
-/// insert, an update and a delete, MATCH finds the row under that key (and the old text no more),
-/// and FTS5's `integrity-check` with `rank = 1` compares the index with its external content. The
-/// mid-move state (the first index still there, the ordered one partial) is its own case.
+/// Every full-text index in its own identity: `historySearch` and `readingListSearch` keyed by an
+/// integer primary key, `tabSearch` by the hidden rowid of a UUID-keyed table, `historyRanked` and
+/// `historyLead` by `searchOrder`. MATCH finds a changed row under that key, and FTS5's
+/// `integrity-check` with `rank = 1` compares the index with its external content.
 @Suite(.serialized) struct FTSIdentityTests {
     static func rowIDs(_ index: String, _ query: String, in db: Database) throws -> [Int64] {
         try Int64.fetchAll(db, sql: "SELECT rowid FROM \(index) WHERE \(index) MATCH ? ORDER BY rowid", arguments: [query])
@@ -23,8 +21,6 @@ import Testing
 
     static let date = FixtureContent.date(0)
 
-    /// History pages: the ordered indexes by `searchOrder`, and the first index (when present)
-    /// by the page's id.
     static func checkHistory(_ database: AppDatabase, firstIndex: Bool) async throws {
         let url = URL(string: "https://zebrafish.example/stripes")!
         try await database.apply([.visit(HistoryVisit(url: url, title: "Quokka diary", visitedAt: date))])
@@ -50,8 +46,8 @@ import Testing
                 #expect(try rowIDs("historySearch", "wombat", in: db) == [id])
             }
         }
-        // The address (so the lead) and the frecency change: the page moves to a new
-        // `searchOrder`, and every index follows it there, under the new text only.
+        // The address (so the lead) and the frecency change: the page moves to a new `searchOrder`,
+        // and every index follows it there.
         let oldOrder = try await database.writer.read { db throws in try key(db)["searchOrder"] as Int64 }
         try await database.writer.write { db throws in
             try db.execute(
@@ -82,7 +78,6 @@ import Testing
         #expect(left.isEmpty)
     }
 
-    /// Archived tabs: `tabSearch` by the tab table's hidden rowid (its key is a UUID).
     static func checkTabs(_ database: AppDatabase) async throws {
         let id = Fixed.id(0xF75)
         database.tabSession.enqueue(.archive([TabEntry(id: id, url: URL(string: "https://okapi.example/")!, title: "Okapi tab", createdAt: date)], at: date))
@@ -102,7 +97,6 @@ import Testing
         }
     }
 
-    /// The reading list: `readingListSearch` by the item's id.
     static func checkReadingList(_ database: AppDatabase) async throws {
         let url = URL(string: "https://axolotl.example/")!
         let item = try await database.saveForLater(SavedPage(url: url, title: "Capybara read"), at: date)
@@ -131,8 +125,8 @@ import Testing
         }
     }
 
-    /// The GRDB-written mid-move fixture: `historySearch` answers by page id while the ordered
-    /// indexes are partial (their integrity is checked only once the move ends).
+    /// `historySearch` answers by page id while the ordered indexes are partial (their integrity is
+    /// checked only once the move ends).
     @Test func midMoveEveryIndexInItsOwnIdentity() async throws {
         let folder = try TemporaryFolder("plain-fts-mid-move")
         let path = folder.url.appending(path: "Plain.sqlite")
@@ -152,7 +146,6 @@ import Testing
     }
 }
 
-/// A temporary folder removed when the value goes.
 final class TemporaryFolder: Sendable {
     let url: URL
 

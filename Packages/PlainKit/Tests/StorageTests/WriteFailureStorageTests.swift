@@ -5,10 +5,8 @@ import PlainSQLite
 import Testing
 
 /// A batch that fails to write (a full disk, an I/O error, a lock held past its wait) rolls back
-/// whole. The history and tab writers keep it and write it with the next change, instead of
-/// dropping it.
+/// whole; the history and tab writers write it with the next change.
 @Suite struct WriteFailureStorageTests {
-    /// Every insert into `table` fails until `heal`, as SQLite would fail it.
     private func failInserts(on table: String, in database: AppDatabase) async throws {
         try await database.writer.write { db in
             try db.execute(sql: "CREATE TEMP TRIGGER fail_\(table) BEFORE INSERT ON main.\(table) BEGIN SELECT RAISE(ABORT, 'injected write failure'); END")

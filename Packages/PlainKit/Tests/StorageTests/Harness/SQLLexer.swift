@@ -1,8 +1,7 @@
 import Foundation
 
-/// A small SQLite lexer: enough to line up a statement's parameters with the literals SQLite's
-/// `sqlite3_expanded_sql` put in their place, and to fold whitespace so the two backends' texts
-/// compare (docs/research/own-sqlite-design.md, section 8, "Arguments").
+/// Enough of a SQLite lexer to line up a statement's parameters with the literals
+/// `sqlite3_expanded_sql` put in their place, and to fold whitespace so two texts compare.
 struct SQLToken: Equatable {
     enum Kind: Equatable { case space, comment, string, blob, identifier, number, parameter, symbol }
     var kind: Kind
@@ -108,8 +107,8 @@ enum SQLLexer {
         return tokens
     }
 
-    /// `sql` with every run of whitespace outside literals folded to one space and the ends
-    /// trimmed. String literals are passed through `literal` (the normalizer's hook).
+    /// Whitespace outside literals folds to one space and the ends are trimmed. `literal` is the
+    /// normalizer's hook.
     static func canonical(_ sql: String, literal: (SQLToken) -> String = { $0.text }) -> String {
         var out = ""
         var pendingSpace = false
@@ -125,8 +124,7 @@ enum SQLLexer {
         return out
     }
 
-    /// The value of each parameter, by index (1-based in SQLite; element 0 here is parameter 1),
-    /// recovered by lining up `sql`'s parameter tokens with `expanded`'s literals.
+    /// Element 0 is parameter 1 (SQLite counts from 1).
     static func arguments(sql: String, expanded: String) throws -> [CapturedValue] {
         let a = tokens(sql).filter { $0.kind != .space }
         let b = tokens(expanded).filter { $0.kind != .space }

@@ -4,12 +4,10 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// The frecency-ordered history index (`HistorySearchIndex`): the same results as the first index
-/// on a large random history, a bounded plan, the triggers that keep it current, and the move of
-/// an existing history into it.
+/// The frecency-ordered history index (`HistorySearchIndex`) gives the same results as the first
+/// index on a large random history.
 @Suite(.serialized) struct SearchIndexTests {
-    /// Builds the first index (`historySearch`, as migration v2 made it) over what `database`
-    /// holds, so both indexes can answer the same queries.
+    /// `historySearch`, as migration v2 made it, so both indexes can answer the same queries.
     static func addFirstIndex(to database: AppDatabase) async throws {
         try await database.writer.write { db in
             try Schema.createSynchronizedFTS5(
@@ -17,8 +15,8 @@ import Testing
         }
     }
 
-    /// Every prefix, one to six letters, of common and rare words, two-word queries, hosts with
-    /// a dot and a path, capitals, and text with no match.
+    /// Every prefix, one to six letters, of common and rare words, two-word queries, hosts with a
+    /// dot and a path, capitals, and text with no match.
     static func queries(_ vocabulary: [String], using generator: inout SeededGenerator) -> [String] {
         var words = Array(vocabulary.prefix(30))
         for _ in 0..<30 { words.append(vocabulary[Int.random(in: 30..<vocabulary.count, using: &generator)]) }
@@ -61,7 +59,6 @@ import Testing
             return (differences, matched)
         }
         #expect(differences.isEmpty, "\(differences.prefix(5))")
-        // The comparison means something only if most queries find pages.
         #expect(matched > queries.count)
     }
 
@@ -77,8 +74,8 @@ import Testing
         #expect(range.contains { $0.contains("historyPlace_on_address") }, "\(range)")
     }
 
-    /// Pages less than one quantum apart, the more frecent one placed last in it: a window that
-    /// ends inside the quantum still finds it, as the first index does.
+    /// Pages less than one quantum apart, the more frecent one placed last: a window that ends
+    /// inside the quantum still finds it.
     @Test func pagesInOneQuantumRankByExactFrecency() async throws {
         let database = try AppDatabase.inMemory()
         try await Self.addFirstIndex(to: database)
@@ -100,17 +97,16 @@ import Testing
         }
     }
 
-    /// Many pages with words that start with "g" in their paths and titles, one address that
-    /// starts with it: the walks read leads, so they find it without reading the other pages'
-    /// postings, and agree with the first index.
+    /// One address starts with "g" and many pages only hold such words: the walks read leads, so
+    /// they find it without reading the other pages' postings.
     @Test func lettersInsideAddressesAndTitlesAreNotAddressStarts() async throws {
         let database = try AppDatabase.inMemory()
         try await Self.addFirstIndex(to: database)
         var changes: [HistoryChange] = (0..<2_000).map { .visit(visit("https://example.com/github/\($0)", "Git \($0)", at: Double($0))) }
         changes.append(.visit(visit("https://gitlab.com/", "GitLab", at: -86_400)))
         changes.append(.visit(visit("https://my-site.example/", "Mine", at: -86_400)))
-        // A first label with no ASCII letter (its lead is the whole address), and a combining
-        // mark right after a dot.
+        // A first label with no ASCII letter (its lead is the whole address), and a combining mark
+        // right after a dot.
         changes.append(.visit(visit("https://%E2%80%94.foo@example.com/", "Dash", at: -86_400)))
         changes.append(.visit(visit("https://foo.%CC%81bar@example.com/", "Mark", at: -86_400)))
         changes.append(.visit(visit("https://xn--r8jz45g.jp/", "Japan", at: -86_400)))
@@ -126,15 +122,13 @@ import Testing
         }
     }
 
-    /// "github.com/a-": the `^` phrase drops the dash, so every github.com/a… page matches it
-    /// and fails `LIKE`. The walk gives up after its scan and reads the address index, which
-    /// finds the one page that does start with the text.
+    /// "github.com/a-": the `^` phrase drops the dash, so every github.com/a… page matches it and
+    /// fails `LIKE`. The walk gives up after its scan and reads the address index.
     @Test func punctuationTheIndexDropsFallsBackToTheAddressIndex() async throws {
         let database = try AppDatabase.inMemory()
         try await Self.addFirstIndex(to: database)
         var changes: [HistoryChange] = (0..<2_000).map { .visit(visit("https://github.com/apple/\($0)", "Repo \($0)", at: Double($0))) }
         changes.append(.visit(visit("https://github.com/a-team", "The A-Team", at: -86_400)))
-        // The last scalar there is right after the text: still inside the address range.
         changes.append(.visit(visit("https://github.com/a-%F4%8F%BF%BF", "Edge", at: -2 * 86_400)))
         try await database.apply(changes)
         try await database.writer.read { db in
@@ -148,8 +142,8 @@ import Testing
         }
     }
 
-    /// Visits, titles, deletes and clears in a random order; after each step the index holds
-    /// exactly the pages, each under its current title.
+    /// In a random order; after each step the index holds exactly the pages, each under its current
+    /// title.
     @Test func triggersKeepTheIndexCurrent() async throws {
         let database = try AppDatabase.inMemory()
         var generator = SeededGenerator(seed: 11)
@@ -170,7 +164,6 @@ import Testing
             try db.execute(sql: "INSERT INTO historyRanked(historyRanked, rank) VALUES ('integrity-check', 1)")
             let places = try Row.fetchAll(db, sql: "SELECT title, frecency, searchOrder FROM historyPlace ORDER BY searchOrder")
             #expect(places.allSatisfy { ($0["searchOrder"] as Int64?) != nil })
-            // `searchOrder` order is frecency order.
             let frecencies = places.map { $0["frecency"] as Double }
             #expect(zip(frecencies, frecencies.dropFirst()).allSatisfy { $0 >= $1 })
             let indexed = try Int.fetchOne(db, sql: "SELECT count(*) FROM historyRanked") ?? -1
@@ -187,7 +180,6 @@ import Testing
 
     @Test func pagesWithTheSameFrecencyGetTheirOwnPlaces() async throws {
         let database = try AppDatabase.inMemory()
-        // One visit each at the same moment: the same frecency key.
         try await database.apply((0..<50).map { .visit(visit("https://same\($0).example/", "Same \($0)")) })
         let orders = try await database.writer.read { db in
             try Int64.fetchAll(db, sql: "SELECT searchOrder FROM historyPlace ORDER BY id")
@@ -209,8 +201,7 @@ import Testing
 
     // MARK: Moving an existing history in
 
-    /// A database as the last release left it (migrations up to v11), with `pages` pages, each
-    /// visited once.
+    /// Migrations up to v11, each page visited once.
     static func releasedDatabase(at path: URL, pages: Int) async throws {
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         let pool = try PlainSQLite.DatabasePool(path: path.path, label: "Plain.Released", prepare: { _ in })
@@ -244,15 +235,12 @@ import Testing
         let path = folder.appending(path: "Plain.sqlite")
         try await Self.releasedDatabase(at: path, pages: FixedChoices.searchIndexInlineLimit + 1_000)
 
-        // Opening migrates at once and leaves the pages to move: the first index still answers.
         var database = try await AppDatabase.openWithoutBackgroundWork(at: path)
         #expect(database.historyIndex.isMoving)
         let before = try await Self.answers(database)
         #expect(before.filter { !$0.isEmpty }.count >= 7)
 
-        // One batch, then the app quits.
         _ = try await database.writer.write { db in try HistorySearchIndex.assignOrder(limit: 700, in: db) }
-        // A visit to a page not moved yet moves it; a moved page's new title is what it is found by.
         let unmoved = try await database.writer.read { db in
             try String.fetchOne(db, sql: "SELECT url FROM historyPlace WHERE searchOrder IS NULL ORDER BY id DESC LIMIT 1")
         }
@@ -260,7 +248,6 @@ import Testing
         try await database.apply([.title("Renamed zebra", url: URL(string: "https://site0.example/page/0")!)])
         let afterWrites = try await Self.answers(database)
 
-        // The next launch carries on where the last one stopped.
         database = try await AppDatabase.openWithoutBackgroundWork(at: path)
         #expect(database.historyIndex.isMoving)
         #expect(try await Self.answers(database) == afterWrites)
@@ -279,7 +266,6 @@ import Testing
             #expect(triggers.isEmpty)
             try db.execute(sql: "INSERT INTO historyRanked(historyRanked, rank) VALUES ('integrity-check', 1)")
         }
-        // Nothing left: opening again finds the move done.
         let reopened = try await AppDatabase.openWithoutBackgroundWork(at: path)
         #expect(!reopened.historyIndex.isMoving)
     }

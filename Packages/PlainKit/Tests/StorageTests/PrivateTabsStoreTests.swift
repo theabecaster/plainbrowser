@@ -27,7 +27,6 @@ import Testing
         #expect(await store.read() == .windows(windows))
     }
 
-    /// A private split comes back as a split: its two tabs, their sides and its focused half.
     @Test func keepsSplits() async {
         let (store, folder) = makeStore()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -40,7 +39,6 @@ import Testing
         #expect(read.first?.splits?.first?.tabs == [b.id, a.id] && read.first?.splits?.first?.focused == 1)
     }
 
-    /// The last private tab gone: nothing of them stays on disk.
     @Test func noTabsLeaveNoFile() async {
         let (store, folder) = makeStore()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -51,7 +49,7 @@ import Testing
         #expect(await store.write([]), "nothing to delete is fine")
     }
 
-    /// A file that does not decode is nothing kept, never a failed launch.
+    /// Never a failed launch.
     @Test func damagedFileReadsAsNone() async throws {
         let (store, folder) = makeStore()
         defer { try? FileManager.default.removeItem(at: folder) }

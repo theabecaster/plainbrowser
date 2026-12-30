@@ -4,26 +4,18 @@ import SQLite3
 import Synchronization
 import Testing
 
-/// Joins `PlainSQLite`'s binding tap to the statement trace (design section 8, "Gate, step 1 to
-/// step 2"), by execution identity:
-/// - **Connection:** only connections a recorder traces are kept (`register`); taps on any other
-///   connection are dropped at once.
-/// - **Statement:** each tap record names its `sqlite3_stmt` (`BindingRecord.statementID`), and
-///   the trace callback receives the same pointer.
-/// - **Execution:** SQLite adds a statement's VM step count to `SQLITE_STMTSTATUS_VM_STEP` only
-///   when a `sqlite3_step` call returns, so the count is the same at the tap (before binding),
-///   at the trace of the first step, and at any further trace inside that step (S0 holds a
-///   DELETE whose triggers make SQLite trace its start twice). The next execution sees a larger
-///   count, so an execution the tap never saw finds no bindings.
+/// Joins `PlainSQLite`'s binding tap to the statement trace, by execution: the traced connection,
+/// the `sqlite3_stmt` pointer both see, and the statement's `SQLITE_STMTSTATUS_VM_STEP`. That count
+/// grows only when a `sqlite3_step` call returns, so it is the same at the tap and at every trace
+/// inside the first step, and larger at the next execution: one the tap never saw finds no
+/// bindings.
 ///
-/// **Invariant: nothing resets the VM_STEP counter.** `sqlite3_reset` keeps it; only
-/// `sqlite3_stmt_status(_, _, resetFlag)` with a nonzero flag clears it, and then a later execution
-/// would trace at an old count and take stale bindings. Every call in Sources and Tests passes 0;
-/// `StatementCounterGateTests.noCodeResetsAStatementCounter` fails on any other flag.
+/// **Nothing may reset the VM_STEP counter.** `sqlite3_reset` keeps it; `sqlite3_stmt_status` with
+/// a nonzero reset flag clears it, and a later execution would then take stale bindings.
+/// `StatementCounterGateTests.noCodeResetsAStatementCounter` fails on such a call.
 ///
-/// `TypedTap` adds one `BindingTap` listener, once, and keeps it; other suites in the process add
-/// and remove their own. It reads each record's `sqlite3_stmt`, so every record in the process
-/// must name a live statement (C8), test records included.
+/// Its `BindingTap` listener stays for the whole process and reads each record's `sqlite3_stmt`, so
+/// every record in the process must name a live statement, test records included.
 enum TypedTap {
     private struct Entry {
         var connection: UInt
@@ -52,13 +44,11 @@ enum TypedTap {
         }
     }()
 
-    /// Starts keeping tap records for `connection` (a recorder attached its trace).
     static func register(connection: OpaquePointer) {
         _ = installed
         state.withLock { $0.connections[UInt(bitPattern: connection), default: 0] += 1 }
     }
 
-    /// Stops, and forgets the connection's records, once its last recorder detached.
     static func unregister(connection: OpaquePointer) {
         let key = UInt(bitPattern: connection)
         state.withLock { state in
@@ -68,8 +58,7 @@ enum TypedTap {
         }
     }
 
-    /// The bindings of the execution SQLite is starting on `statement`, or nil when the tap did
-    /// not see that execution. Called from the trace callback.
+    /// Nil when the tap did not see that execution. Called from the trace callback.
     static func take(statement: OpaquePointer, sql: String) -> [TypedValue]? {
         let steps = sqlite3_stmt_status(statement, SQLITE_STMTSTATUS_VM_STEP, 0)
         let key = trimmed(sql)
@@ -80,7 +69,7 @@ enum TypedTap {
         }
     }
 
-    /// `Statement.sql` is trimmed (C3); `sqlite3_sql` may not be.
+    /// `Statement.sql` is trimmed; `sqlite3_sql` may not be.
     private static func trimmed(_ sql: String) -> Substring {
         let set = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ";"))
         var text = Substring(sql)
@@ -89,9 +78,8 @@ enum TypedTap {
         return text
     }
 
-    /// Bindings of an unordered step (`ordered: false`) with every `IN (?, ?, …)` list's values
-    /// sorted, as `SQLGate.sortingINLists` sorts the expanded text: their order comes from
-    /// Dictionary or Set iteration.
+    /// Every `IN (?, ?, …)` list's values sorted, as `SQLGate.sortingINLists` sorts the expanded
+    /// text: their order comes from Dictionary or Set iteration.
     static func sortingINLists(_ values: [TypedValue], sql: String) -> [TypedValue] {
         let tokens = SQLLexer.tokens(sql).filter { $0.kind != .space && $0.kind != .comment }
         var values = values

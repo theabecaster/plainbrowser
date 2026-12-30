@@ -5,8 +5,6 @@ import PlainTestSupport
 @testable import Storage
 import Testing
 
-/// Importing from another browser: merges never double, history keeps its dates and weight,
-/// and a clear wins over an import still running.
 @Suite struct ImportTests {
     private let now = Date()
     private func url(_ text: String) -> URL { URL(string: text)! }
@@ -134,7 +132,6 @@ import Testing
         let database = try AppDatabase.inMemory()
         let recorder = database.historyRecorder
         let generation = await recorder.generation
-        // A batch enqueued before the clear is cleared with the rest.
         let batch = Task {
             try await recorder.importBatch(generation: generation) { writer in
                 try await writer.write { db in
@@ -146,16 +143,13 @@ import Testing
         }
         _ = try await batch.value
         try await database.clearHistory(since: nil)
-        // One after it is never written.
         await #expect(throws: HistoryImportStopped.self) {
             try await recorder.importBatch(generation: generation) { _ in 1 }
         }
-        // An import whose generation was taken before the clear (when it began, before its
-        // favorites) writes no history.
+        // Its generation was taken before the clear.
         let stale = try await database.importHistory(
             [ImportedPage(url: url("https://c.example/"), title: nil, date: days(1))], generation: generation)
         #expect(stale == ImportWrite(added: 0, stop: .historyCleared))
-        // A fresh import starts from the new generation.
         #expect(try await database.importHistory([ImportedPage(url: url("https://b.example/"), title: nil, date: days(1))]).added == 1)
         #expect(try await database.keptCounts().historyPages == 1, "only the fresh import's page")
     }
@@ -204,8 +198,8 @@ import Testing
         #expect(counted == 0, "a visit recorded before stands for one")
     }
 
-    /// SQLite narrows the favorites before the exact match, and never drops one the exact match
-    /// keeps: folded letters, percent escapes, LIKE's own characters.
+    /// SQLite narrows the favorites before the exact match, and must not drop folded letters,
+    /// percent escapes or LIKE's own characters.
     @Test func narrowedFavoritesStillMatchLikeBefore() async throws {
         let database = try AppDatabase.inMemory()
         _ = try await database.importFavorites([
@@ -226,8 +220,7 @@ import Testing
         #expect(found[5] == ["Other"])
     }
 
-    /// The cut keeps a favorite whose address starts with the text, which the address bar makes
-    /// its top hit, even behind many favorites that match only by title.
+    /// The address bar makes it the top hit, even behind many favorites that match only by title.
     @Test func theCutKeepsAnAddressThatStartsWithTheText() async throws {
         let database = try AppDatabase.inMemory()
         var favorites = (0..<(FixedChoices.favoriteMatchLimit + 10)).map {
@@ -241,8 +234,7 @@ import Testing
         #expect(found.first?.title == "Tide table 0", "returned in the favorites' own order")
     }
 
-    /// Address starts never push a better ranked favorite out: the cut takes favorites in the
-    /// address bar's order, and only the top hit is added past it.
+    /// The cut takes favorites in the address bar's order, and only the top hit is added past it.
     @Test func addressStartsDoNotCrowdOutBetterRankedFavorites() async throws {
         let database = try AppDatabase.inMemory()
         var favorites = [ImportedFavorite(url: url("https://charts.example/"), title: "Tide charts")]
@@ -255,8 +247,7 @@ import Testing
         #expect(found.count == FixedChoices.favoriteMatchLimit)
     }
 
-    /// A top hit with a user name in its address (`https://reader@tides.example/`) still survives
-    /// the cut: the address bar's key drops the user name.
+    /// `https://reader@tides.example/`: the address bar's key drops the user name.
     @Test func theTopHitWithAUserNameSurvivesTheCut() async throws {
         let database = try AppDatabase.inMemory()
         var favorites = (0..<(FixedChoices.favoriteMatchLimit + 1)).map {
@@ -268,7 +259,7 @@ import Testing
         #expect(found.contains { $0.url == url("https://reader@tides.example/") })
     }
 
-    /// While the text is still a host, the host's own page past the cut comes with the top hit.
+    /// While the text is still a host.
     @Test func theTopHitsSitePageSurvivesTheCut() async throws {
         let database = try AppDatabase.inMemory()
         var favorites = (0..<(FixedChoices.favoriteMatchLimit + 5)).map {
@@ -283,8 +274,8 @@ import Testing
         #expect(found.contains { $0.url == url("https://www.tides.example//#top") })
     }
 
-    /// Variants of one page (fragments, `www.`, a trailing slash) count once toward the cut, as
-    /// the address bar merges them: they never crowd a different favorite out.
+    /// Fragments, `www.` or a trailing slash: they count once toward the cut, as the address bar
+    /// merges them.
     @Test func variantsOfOnePageNeverCrowdOutAnother() async throws {
         let database = try AppDatabase.inMemory()
         var favorites = (0..<(FixedChoices.favoriteMatchLimit + 10)).map {
@@ -298,16 +289,15 @@ import Testing
         #expect(found.first?.title == "Tide view 0", "the best ranked variant stands for the page")
     }
 
-    /// Favorites are read whole for each keystroke (`favoriteMatches`): an import's thousands must
-    /// still be quick.
+    /// Favorites are read whole for each keystroke (`favoriteMatches`).
     @Test func manyFavoritesStillSearchQuickly() async throws {
         let database = try AppDatabase.inMemory()
         let favorites = (0..<FixedChoices.importMaxFavorites).map {
             ImportedFavorite(url: url("https://site\($0).example/path/\($0)"), title: "Bookmark number \($0)")
         }
         _ = try await database.importFavorites(favorites)
-        // Thread CPU time: the read is synchronous on the database's queue, and host load must
-        // not fail it.
+        // Thread CPU time: the read is synchronous on the database's queue, and host load must not
+        // fail it.
         let worst = try await database.writer.read { db in
             try ["s", "si", "sit", "site1", "bookmark 12"].map { text in
                 var matched = 0
@@ -317,10 +307,8 @@ import Testing
             }.max() ?? .zero
         }
         print("favoriteMatches with \(FixedChoices.importMaxFavorites) favorites, worst keystroke: \(worst)")
-        // A guard against the full scan coming back (27 ms here before SQLite narrowed them), on
-        // the worst data there is: every favorite on one name, every keystroke matching them all.
-        // Debug build on a shared Mac (3 to 5 ms); the address bar's whole keystroke with 5,000
-        // imported favorites and 100k history pages is held to its 16 ms p95 budget by
+        // A guard against the full scan, on the worst data: every favorite on one name, every
+        // keystroke matching them all. The address bar's whole keystroke is held to its budget by
         // OmniboxPerformanceTests.
         #expect(worst < .milliseconds(10), "\(worst)")
     }

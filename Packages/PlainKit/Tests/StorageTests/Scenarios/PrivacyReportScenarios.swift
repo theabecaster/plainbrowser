@@ -3,8 +3,6 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// The Privacy Report's rows: recorded through the history writer, summarized, and removed with
-/// history deletes and clears.
 struct PrivacyReportScenarios {
     func privacyReport() async throws {
         let run = try ScenarioRun("PrivacyReport")

@@ -6,7 +6,6 @@ import Synchronization
 @testable import Storage
 import Testing
 
-/// iCloud sync's bookkeeping in the database: change tracking, applying, history deletes.
 @Suite struct SyncStorageTests {
     private let page = URL(string: "https://a.example/page")!
 
@@ -15,7 +14,6 @@ import Testing
         try await database.addFavorite(url: page, title: "A")
         try await database.clearHistory(since: nil)
         #expect(try await database.syncOutbox().isEmpty)
-        // A history delete without sync leaves no record for other devices either.
         #expect(try await database.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM syncHistoryClear") } == 0)
     }
 
@@ -41,7 +39,6 @@ import Testing
         try await database.addFavorite(url: page, title: "A")
         let entity = SyncEntity(.favorite, page.absoluteString)
         let first = try #require(try await database.pendingSyncChange(entity))
-        // Changed again at once (the same millisecond, likely): a newer revision all the same.
         let favorite = try #require(try await database.favorite(for: page))
         try await database.renameFavorite(id: favorite.id!, title: "B")
         try await database.markSyncSent(entity, revision: first.revision)
@@ -70,7 +67,6 @@ import Testing
         let clear = SyncedHistoryClear(id: "c1", url: page, from: nil, to: now)
         try await database.applySyncRecord(recordName: "c1", payload: .historyClear(clear), modifiedAt: now, systemFields: nil)
         #expect(try await database.recentVisits(limit: 10).isEmpty)
-        // A visit from before the delete, written late, stays out; a later one goes in.
         try await database.apply([.visit(HistoryVisit(url: page, title: "A", visitedAt: now.addingTimeInterval(-30)))])
         #expect(try await database.recentVisits(limit: 10).isEmpty)
         try await database.apply([.visit(HistoryVisit(url: page, title: "A", visitedAt: now.addingTimeInterval(1)))])
@@ -124,8 +120,8 @@ import Testing
     }
 
     /// The sync triggers call `plain_sync_tracking()`: a connection that does not register it (a
-    /// build from before sync, `grdb-removal.md`, "Found along the way") fails every write to a
-    /// trigger table, and the write leaves nothing behind.
+    /// build from before sync) fails every write to a trigger table, and the write leaves nothing
+    /// behind.
     @Test(arguments: ["favorite", "readingListItem", "historyVisit", "profile", "tab", "package"])
     func aTriggerWriteWithoutTheFunctionFails(_ table: String) throws {
         let queue = try InMemoryDatabase()
@@ -192,7 +188,6 @@ import Testing
         #expect(afterInsert.map(\.position) == Array(0..<20))
         #expect(try await database.syncOutbox().isEmpty)
 
-        // Delete every even-indexed record in one batched call.
         let toDelete = (0..<20).filter { $0.isMultiple(of: 2) }.map { "rec-\($0)" }
         try await database.applySyncDeletions(recordNames: toDelete)
         let remaining = try await database.favorites()
@@ -207,10 +202,9 @@ import Testing
         let a = URL(string: "https://a.example/")!
         let b = URL(string: "https://b.example/")!
         let c = URL(string: "https://c.example/")!
-        // Sort three permutations by fingerprint so initial < loser < winner.
-        // Without materializing the first order before evaluating `localWins` for the second,
-        // the second equal-timestamp record would compare against the stale initial order and
-        // wrongly overwrite the higher-fingerprint winner.
+        // Three permutations sorted by fingerprint so initial < loser < winner. Unless the first
+        // order is materialized before `localWins` runs for the second, the second equal-timestamp
+        // record compares against the stale initial order and overwrites the winner.
         let permutations = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]
             .sorted { SyncPayload.favoritesOrder($0).fingerprint < SyncPayload.favoritesOrder($1).fingerprint }
         let initial = permutations[0]
@@ -252,13 +246,11 @@ import Testing
 
     // MARK: Pre-submission bug audit (build/bug-audit-proof/findings.md)
 
-    /// M3: another device's delete of a page takes the address bar picks made until it, never a
-    /// newer one made here.
     @Test func aSyncedPageDeleteKeepsANewerPick() async throws {
         let database = try AppDatabase.inMemory()
         try await database.startSyncTracking(account: "a")
         let deletedAt = Date()
-        // Visited again after the delete (a page with no visits left goes with all its picks).
+        // A page with no visits left goes with all its picks.
         try await database.apply([
             .visit(HistoryVisit(url: page, title: "A", visitedAt: deletedAt.addingTimeInterval(-120))),
             .pick(input: "old", url: page, at: deletedAt.addingTimeInterval(-60)),
@@ -274,8 +266,6 @@ import Testing
         #expect(picks == ["new"])
     }
 
-    /// W16 (a): another device's Clear History stops a history import under way here, as a clear
-    /// made here does.
     @Test func aClearFromAnotherDeviceStopsAnImport() async throws {
         let database = try AppDatabase.inMemory()
         try await database.startSyncTracking(account: "a")
@@ -291,8 +281,8 @@ import Testing
         #expect(try await database.recentVisits(limit: 10).isEmpty)
     }
 
-    /// W16 (c): a favorite, reading list page or package kept from before a switch of account,
-    /// deleted and added again, is new: it syncs to the current account.
+    /// Kept from before the switch, then deleted and added again: it is new, so it syncs to the
+    /// current account.
     @Test func somethingDeletedAndAddedAgainAfterAnAccountSwitchSyncs() async throws {
         let database = try AppDatabase.inMemory()
         try await database.addFavorite(url: page, title: "A")
@@ -319,8 +309,7 @@ import Testing
         if case .excluded = value { true } else { false }
     }
 
-    /// D5: a history delete not sent when sync stops is held for its account, and only for it;
-    /// a purge holds nothing.
+    /// A purge holds nothing.
     @Test func unsentHistoryDeletesAreHeldForTheirAccount() async throws {
         let database = try AppDatabase.inMemory()
         try await database.startSyncTracking(account: "first")
@@ -330,26 +319,22 @@ import Testing
         try await database.stopSyncTracking()
         #expect(try await database.writer.read(clears) == 0)
         #expect(try await database.syncState(SyncSchema.heldHistoryClearsKey) != nil)
-        // Another account: not replayed, still held.
         try await database.startSyncTracking(account: "second", markingExisting: false, resetting: true)
         #expect(try await database.writer.read(clears) == 0)
         #expect(try await database.syncOutbox().allSatisfy { $0.entity.kind != .historyClear })
-        // The first account again: back in the outbox and in the deletes fetched visits meet.
         try await database.startSyncTracking(account: "first", resetting: true)
         #expect(try await database.writer.read(clears) == 1)
         #expect(try await database.syncOutbox().contains { $0.entity.kind == .historyClear })
         #expect(try await database.syncState(SyncSchema.heldHistoryClearsKey) == nil)
-        // A purge's stop holds nothing: the clear waiting in the outbox goes with the account's data.
+        // The clear waiting in the outbox goes with the account's data.
         try await database.stopSyncTrackingAfterPurge()
         #expect(try await database.syncState(SyncSchema.heldHistoryClearsKey) == nil)
-        // A purge while sync is not running drops what an earlier stop held.
         try await database.startSyncTracking(account: "first")
         try await database.clearHistory(since: nil)
         try await database.stopSyncTracking()
         #expect(try await database.syncState(SyncSchema.heldHistoryClearsKey) != nil)
         try await database.recordDevicePurge()
         #expect(try await database.syncState(SyncSchema.heldHistoryClearsKey) == nil)
-        // So does a profile database's stop for a purge.
         try await database.startSyncTracking(account: "first")
         try await database.clearHistory(since: nil)
         try await database.stopSyncTracking(holdingClears: false)
@@ -357,7 +342,7 @@ import Testing
     }
 }
 
-/// What change tracking adds to history writes (the page-load path), in memory.
+/// The cost change tracking adds to history writes (the page-load path), in memory.
 @Suite struct SyncTrackingCostTests {
     private func write(_ database: AppDatabase) async throws -> Duration {
         let clock = ContinuousClock()
@@ -386,9 +371,8 @@ import Testing
     }
 }
 
-/// The two change streams (`favoritesChanges`, `syncOutboxChanges`): what each sends and skips.
-/// Every wait is bounded, and each write waits for the value before it, so coalescing never hides
-/// a value.
+/// What `favoritesChanges` and `syncOutboxChanges` send and skip. Each write waits for the value
+/// before it, so coalescing never hides a value.
 @Suite struct ChangeStreamTests {
     private typealias Collected = StreamCollector
 
@@ -401,7 +385,6 @@ import Testing
         #expect(await lists.has(1), "the list as it is when the stream starts")
         try await database.addFavorite(url: a, title: "A")
         #expect(await lists.has(2))
-        // A commit that changes the table and leaves the list equal sends nothing.
         try await database.writer.write { db in try db.execute(sql: "UPDATE favorite SET title = 'A'") }
         try await database.addFavorite(url: b, title: "B")
         #expect(await lists.has(3))
@@ -414,14 +397,12 @@ import Testing
         let database = try AppDatabase.inMemory()
         try await database.startSyncTracking()
         let counts = Collected(database.syncOutboxChanges())
-        // The empty outbox at the start is not sent.
         let favorite = try await database.addFavorite(url: a, title: "A")
         #expect(await counts.has(1))
         // The favorite's entry is replaced: the count stays 2 and is sent again.
         try await database.renameFavorite(id: try #require(favorite.id), title: "Renamed")
         #expect(await counts.has(2))
-        // Emptied (in one transaction, so no count in between exists): nothing is sent until
-        // there is something to send again.
+        // In one transaction, so no count in between exists.
         try await database.writer.write { db in try db.execute(sql: "DELETE FROM syncOutbox") }
         try await database.markForSync(SyncEntity(.favorite, a.absoluteString))
         #expect(await counts.has(3))

@@ -13,12 +13,10 @@ import Testing
         #expect(try await database.sitePermission("camera", forSite: "https://a.example") == true)
         #expect(try await database.sitePermission("microphone", forSite: "https://a.example") == false)
         #expect(try await database.sitePermission("camera", forSite: "https://b.example") == nil)
-        // A second answer replaces the first.
         try await database.setSitePermission(false, "camera", forSite: "https://a.example")
         #expect(try await database.sitePermission("camera", forSite: "https://a.example") == false)
     }
 
-    /// Site Settings reads every answer of one site in one query.
     @Test func everyAnswerOfASite() async throws {
         let database = try AppDatabase.inMemory()
         #expect(try await database.sitePermissions(forSite: "https://a.example").isEmpty)
@@ -67,7 +65,6 @@ import Testing
         #expect(try await database.openedBlockedPages() == ["a.example", "b.example"])
         try await database.saveOpenedBlockedPages([])
         #expect(try await database.openedBlockedPages().isEmpty)
-        // Kept apart from the browser settings in the same table.
         #expect(try await database.settings() == .defaults)
     }
 
@@ -113,7 +110,6 @@ import Testing
         var stored = try await database.siteHiddenItems()
         #expect(stored["a.example"]?.selectors == ["#ad", ".promo > aside"], "kept in the order hidden")
         #expect(stored["a.example"]?.changed == 10)
-        // A second list replaces the first; an empty one forgets the site.
         try await database.setSiteHiddenItems(["#ad"], forSite: "a.example", changed: 12)
         try await database.setSiteHiddenItems([], forSite: "b.example", changed: 13)
         stored = try await database.siteHiddenItems()
@@ -123,7 +119,7 @@ import Testing
         #expect(try await database.siteHiddenItems().isEmpty, "Clear History and Data forgets them")
     }
 
-    /// An updater's database (v15) migrates with an empty table; nothing else changes.
+    /// An updater's database (v15).
     @Test func hiddenItemsMigrateFromTheLastRelease() async throws {
         let queue = try InMemoryDatabase()
         try AppDatabase.migrator.migrate(queue, upTo: "v15.closedSplitFocus")
@@ -139,7 +135,7 @@ import Testing
         #expect(kept == ["kept.example"])
     }
 
-    /// Clear History and Data forgets every site's choices; a partial clear only its kinds.
+    /// A partial clear forgets only its kinds.
     @Test func clearingForgetsEverySitesChoices() async throws {
         let database = try AppDatabase.inMemory()
         try await database.setSitePermission(false, "location", forSite: "https://a.example")
@@ -159,14 +155,12 @@ import Testing
         #expect(try await database.blockingAllowList().isEmpty)
         #expect(try await database.sitePageAppearances().isEmpty)
         #expect(try await database.cookieBannersOffSites().isEmpty)
-        // A choice made after the clear is kept as usual.
         try await database.setCookieBannersOff(true, forSite: "b.example")
         #expect(try await database.cookieBannersOffSites() == ["b.example"])
     }
 
-    /// The race: the user answers (the mark is read), Clear History and Data deletes the rows,
-    /// then the answer's write arrives. It is dropped inside the write; an answer given after the
-    /// clear is kept. A partial clear without permissions moves no mark.
+    /// The user answers (the mark is read), the clear deletes the rows, then the answer's write
+    /// arrives and is dropped inside the write. A partial clear without permissions moves no mark.
     @Test func anAnswerGivenBeforeAClearNeverLandsAfterItsDelete() async throws {
         let database = try AppDatabase.inMemory()
         let site = "https://a.example"

@@ -2,25 +2,21 @@ import Foundation
 import SQLite3
 import Testing
 
-/// The query-plan gate (design section 8): a later step hands in the SELECTs it captured (SQL and
-/// bindings), each paired with the S0 statement it replaces; every one is explained against a
-/// copy of the prescribed fixture (`Fixtures/current.sqlite`, no `ANALYZE`) and must plan exactly
-/// as S0 froze it in `Goldens/plans/plans.json`. Uses the C API only, so it outlives GRDB.
+/// Captured SELECTs, each paired with the S0 statement it stands for, are explained against a copy
+/// of `Fixtures/current.sqlite` (no `ANALYZE`) and must plan exactly as `Goldens/plans/plans.json`
+/// froze it. S0 is the recording made on GRDB.
 enum QueryPlanCheck {
     struct Plan: Codable, Equatable {
         var sql: String
-        /// `detail` of each row, indented by its depth (`id` and `parent` dropped).
         var plan: [String]
     }
 
     struct Candidate {
-        /// The S0 statement's normalized SQL (the key in `plans.json`).
         var s0SQL: String
         var sql: String
         var arguments: [Binding]
     }
 
-    /// One bound value, exact.
     enum Binding: Equatable {
         case null, integer(Int64), real(Double), text([UInt8]), blob([UInt8])
 
@@ -50,9 +46,8 @@ enum QueryPlanCheck {
         return head.hasPrefix("SELECT") || head.hasPrefix("WITH")
     }
 
-    /// Pairs the application SELECTs of `candidate` with those of `golden`, step by step and in
-    /// order (one transcript per scenario, the same steps). The bindings are the candidate's
-    /// typed arguments when it has them, else its decoded ones.
+    /// Step by step and in order (one transcript per scenario, the same steps). The bindings are
+    /// the candidate's typed arguments when it has them, else its decoded ones.
     static func candidates(golden: Transcript, candidate: Transcript) -> (pairs: [Candidate], problems: [String]) {
         var pairs: [Candidate] = []
         var problems: [String] = []
@@ -74,7 +69,6 @@ enum QueryPlanCheck {
         return (pairs, problems)
     }
 
-    /// Plans for `statements`, explained on a fresh copy of the fixture.
     static func explain(_ statements: [(sql: String, arguments: [Binding])]) throws -> [Plan] {
         let folder = FileManager.default.temporaryDirectory.appending(path: "plain-s0-plans-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -134,7 +128,6 @@ enum QueryPlanCheck {
         return Dictionary(plans.map { ($0.sql, $0.plan) }, uniquingKeysWith: { a, _ in a })
     }
 
-    /// Problems, empty when every candidate plans as S0 froze its statement.
     static func compare(_ candidates: [Candidate]) throws -> [String] {
         let frozen = try frozen()
         let plans = try explain(candidates.map { ($0.sql, $0.arguments) })

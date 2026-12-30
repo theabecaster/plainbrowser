@@ -4,8 +4,7 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// Saved packages sync like the reading list: triggers mark the outbox by the package's code, and
-/// a package fetched from another device is inserted, updated (newer wins) or deleted.
+/// Saved packages sync like the reading list: triggers mark the outbox by the package's code.
 @Suite struct PackageSyncTests {
     private let key = "1Z999AA10123456784"
     private var entity: SyncEntity { SyncEntity(.package, key) }
@@ -117,8 +116,7 @@ import Testing
             recordName: "p1", payload: .package(synced()), modifiedAt: Date(timeIntervalSince1970: 1_000), systemFields: nil)
         let package = try #require(try await database.packages().first)
         try await database.renamePackage(id: package.id, name: "Mine")
-        // An older rename from the other device loses, and the deletion of a package renamed
-        // here since keeps it (it is sent again).
+        // The deletion of a package renamed here since keeps it: it is sent again.
         try await database.applySyncRecord(
             recordName: "p1", payload: .package(synced(name: "Theirs")), modifiedAt: Date(timeIntervalSince1970: 2_000),
             systemFields: nil)
@@ -137,7 +135,7 @@ import Testing
 
     // MARK: v20.requeuePackages
 
-    /// A store the build before left, with two packages; `seed` adds what sync kept.
+    /// A store from before package sync, with two packages; `seed` adds what sync kept.
     private func marked(_ seed: [String]) async throws -> [String] {
         // Not `SteppedMigration`: the package triggers call `plain_sync_tracking()`.
         let writer = try HarnessBackend.inMemory()
@@ -160,9 +158,7 @@ import Testing
     private let tracking = "INSERT INTO syncState (key, value) VALUES ('tracking', x'01')"
 
     @Test func theUpdateMarksPackagesICloudNeverTook() async throws {
-        // AAA was refused (a name, no system fields); BBB has no record at all.
         let refused = "INSERT INTO syncRecord (kind, key, recordName) VALUES ('package', 'AAA', 'r1')"
-        // Each is dated by its own latest date.
         let received = "UPDATE package SET receivedAt = '2026-12-21 09:00:00.000' WHERE key = 'BBB'"
         #expect(try await marked([tracking, refused, received]) == ["package AAA 2026-12-19 10:00:00.000", "package BBB 2026-12-21 09:00:00.000"])
     }

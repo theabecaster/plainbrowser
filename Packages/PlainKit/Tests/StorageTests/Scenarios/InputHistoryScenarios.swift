@@ -3,7 +3,6 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// Adaptive history: picks recorded through the history writer, read by the address bar.
 struct InputHistoryScenarios {
     func inputHistory() async throws {
         let run = try ScenarioRun("InputHistory")

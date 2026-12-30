@@ -262,6 +262,59 @@ A new decision goes under its area, in a few sentences. When it replaces an olde
   - [UX audit fixes](#ux-audit-fixes)
   - [Update Plain](#update-plain)
   - [The lost page](#the-lost-page)
+- [Messages: accounts and the Passport](#messages-accounts-and-the-passport)
+  - [Messages sign-in, from the user's side](#messages-sign-in-from-the-users-side)
+  - [Messages: Apple only, open sign-up](#messages-apple-only-open-sign-up)
+  - [Sign-in on one page that reveals itself, everywhere](#sign-in-on-one-page-that-reveals-itself-everywhere)
+  - [Sign-in: every route lands, and the name Apple sends is never lost](#sign-in-every-route-lands-and-the-name-apple-sends-is-never-lost)
+  - [Passport: sign-up, the card, friends and links](#passport-sign-up-the-card-friends-and-links)
+  - [Passport from the browser plays no music](#passport-from-the-browser-plays-no-music)
+  - [The profile belongs to the account, not the device](#the-profile-belongs-to-the-account-not-the-device)
+  - [Account data follows the account: settings record and history log](#account-data-follows-the-account-settings-record-and-history-log)
+  - [Messages: account data the same on every device](#messages-account-data-the-same-on-every-device)
+  - [Messages history: complete, whatever happens to a phone or the server](#messages-history-complete-whatever-happens-to-a-phone-or-the-server)
+  - [Messages accounts and the device lifecycle](#messages-accounts-and-the-device-lifecycle)
+  - [Messages: account lifecycle edges](#messages-account-lifecycle-edges)
+  - [Messages: when Plain asks for notifications](#messages-when-plain-asks-for-notifications)
+  - [Messages: a new phone, New Message and the chat's edges](#messages-a-new-phone-new-message-and-the-chats-edges)
+  - [Messages: dev sign-in](#messages-dev-sign-in)
+  - [Messages: test friends on the dev server](#messages-test-friends-on-the-dev-server)
+  - [Phone smoke sender](#phone-smoke-sender)
+- [Messages: the engine](#messages-the-engine)
+  - [Messages engine: storage choices](#messages-engine-storage-choices)
+  - [Messages in the app: the wiring](#messages-in-the-app-the-wiring)
+  - [Messages delivery: what is sent, what retries, what the counts say](#messages-delivery-what-is-sent-what-retries-what-the-counts-say)
+  - [Messages: nothing lost without notice](#messages-nothing-lost-without-notice)
+  - [Messages trust: the stored pin](#messages-trust-the-stored-pin)
+  - [Messages trust and delivery: what a key change leaves behind](#messages-trust-and-delivery-what-a-key-change-leaves-behind)
+  - [Messages: a pin that lands during a scan](#messages-a-pin-that-lands-during-a-scan)
+  - [Messages: push environments](#messages-push-environments)
+  - [Messages: extensions](#messages-extensions)
+  - [Unsend and a delivered notification](#unsend-and-a-delivered-notification)
+  - [Messages: test races worth knowing](#messages-test-races-worth-knowing)
+- [Messages: the interface](#messages-the-interface)
+  - [Messages: the interface](#messages-the-interface-1)
+  - [Messages design pass: one look across every surface](#messages-design-pass-one-look-across-every-surface)
+  - [Messages, easy to find](#messages-easy-to-find)
+  - [Messages: the Accept row](#messages-the-accept-row)
+  - [Messages: key changes, hold only verified friends](#messages-key-changes-hold-only-verified-friends)
+  - [Forms with the keyboard up, and the Return key](#forms-with-the-keyboard-up-and-the-return-key)
+  - [The keyboard steps aside for a message's menu](#the-keyboard-steps-aside-for-a-messages-menu)
+  - [Swipes in the side pane belong to the row](#swipes-in-the-side-pane-belong-to-the-row)
+  - [Phase 0 proofs](#phase-0-proofs)
+  - [The post frame](#the-post-frame)
+- [Messages: friends, people nearby and safety](#messages-friends-people-nearby-and-safety)
+  - [Add Friends: one screen for every way to add someone](#add-friends-one-screen-for-every-way-to-add-someone)
+  - [People Nearby: Wi-Fi with Bonjour, not Bluetooth](#people-nearby-wi-fi-with-bonjour-not-bluetooth)
+  - [People Nearby without Local Network](#people-nearby-without-local-network)
+  - [Messages: profile photos](#messages-profile-photos)
+  - [Messages: safety in the app](#messages-safety-in-the-app)
+  - [Messages safety and the App Store gates](#messages-safety-and-the-app-store-gates)
+- [Plain's server](#plains-server)
+  - [Messages: production server](#messages-production-server)
+  - [Messages: promoting the server to production](#messages-promoting-the-server-to-production)
+  - [Messages: abuse limits and privacy text](#messages-abuse-limits-and-privacy-text)
+  - [App Store readiness: privacy manifests, the policy and terms pages, terms at sign-in](#app-store-readiness-privacy-manifests-the-policy-and-terms-pages-terms-at-sign-in)
 
 ## Foundations: shell, storage, build and tests
 
@@ -1876,48 +1929,323 @@ It always opens the App Store page. Nothing tells a TestFlight install from the 
 
 A page that cannot be reached offers a small game with a paper plane, started only by Play Instead. It is offered only where waiting is all there is to do (`LoadFailure.isUnreachable`), never beside a warning or a choice. Nothing is stored. It is made of Core Animation layers and one display link, because a game engine cost far more on the first frame. The world has the same height in units on every screen, so it plays the same everywhere.
 
+## Messages: accounts and the Passport
+
+The specs are the contract: `docs/messages-protocol.md`, `docs/messages-api.md`, `docs/messages-auth.md`, `docs/messages-storage.md` and `docs/messages-account-data.md`. The sections here say why, and what the specs leave open.
+
+### Messages sign-in, from the user's side
+
+Continue with Apple is the main way in, with a quieter Email beside it. Email takes a six-digit code and no password: nothing to forget, reuse or leak. The code's mail names the web host it is for, so iOS offers it only there. A new account then gets one profile step, with an optional name and a username. The screen says "username"; the code says `handle`.
+
+### Messages: Apple only, open sign-up
+
+Passkeys are not offered: a second way in beside Apple only confused people. The engine and the server keep their passkey calls, and no screen uses them. Sign-up needs no invite. The gate's code stays behind one row in the server's `settings` table, and an account cap stands whatever that row says.
+
+### Sign-in on one page that reveals itself, everywhere
+
+`PassportSignInForm` is the one form for the Passport and the intro. Each answer reveals the next part on the same page. Two places that offer the same account look the same.
+
+### Sign-in: every route lands, and the name Apple sends is never lost
+
+Apple gives a person's name only once, at the first sign-in ever. `AppleNameMemory` keeps it on the device until an account has taken it, so a sign-in that fails halfway does not lose it.
+
+### Passport: sign-up, the card, friends and links
+
+One card stays on screen from the offer to the finished Passport: blank, then filled in as the person types, then printed.
+
+- The scanner follows the app's active state from `UIApplication` notifications. In a cover shown from a hosting controller `scenePhase` never became active and the camera never started.
+- Links from outside (`/@username`, `/join`) are taken where links arrive (`PassportLinkCenter`), also at a cold launch.
+- The Passport's server follows the engine's server (`FixedChoices.MessagesServer`), never the link scheme.
+
+### Passport from the browser plays no music
+
+The sheet is a tool there. Music belongs to the intro.
+
+### The profile belongs to the account, not the device
+
+The name and photo are kept at the server in one sealed blob, under a key derived from the account key. The server sees a size and a revision, never the content. An account is "ready" only after its profile is read, so a reinstall never shows an empty name. A write names the revision it read, and the person's own save wins.
+
+### Account data follows the account: settings record and history log
+
+Two sealed stores, both under keys the account key derives:
+
+- A **settings record** by revision, for what the person chose: pins, mutes, trust, read receipts, hidden messages. Changes are operations merged on the server's revision, never a whole copy, so two phones that pin at once both keep their pin.
+- An append-only **history log**, for what the account received. Every device makes the same id for the same message, so the server keeps one copy. A new phone applies the log through the same code as live messages, so there is no seam and the order does not matter.
+
+Unsend and Delete erase the message's records, and the server never stores those ids again. A trust choice made on one phone counts on the others only for the same key. Design: `docs/messages-account-data.md`.
+
+### Messages: account data the same on every device
+
+- Every activation and reconnect starts the settings, profile and history sync, so a missed event is made good.
+- A friend's name is the newest by server time; a group's name is the newest by `seq`.
+- The server's block list is the account's. A phone puts its own blocks back only after a server restore.
+- Sign Out first sends what the account lacks, for at most 3 s (`FixedChoices.messagesSignOutFlushWait`). What could not go is kept, sealed, beside the pending sign-out and goes before the session ends.
+- An answer for a session the phone no longer holds changes nothing.
+
+### Messages history: complete, whatever happens to a phone or the server
+
+- A history record whose sender's key is not known yet waits (`history_wait`) and is tried again when that sender's list or trust changes. Only an unknown outcome, such as no answer, stops a pass; a final refusal skips one record.
+- Restored messages are unread past the account's read position, the same on every phone. The positions are read before anything is counted.
+- After a server restore, every phone sends its last 35 days again (`FixedChoices.messagesHistoryReseedWindow`). An unsent message goes as an empty place, so it does not come back.
+
+### Messages accounts and the device lifecycle
+
+- A phone without the account key waits for iCloud Keychain and then asks. It never replaces the key by itself.
+- A new key reaches iCloud Keychain only after the server has taken it, so a refused replacement cannot overwrite the real one.
+- "Sign in again" never makes an account, and never erases another account's data without asking.
+- One enrollment runs at a time, and it stops before it writes if a Sign Out came meanwhile.
+- Prekeys are saved before they are uploaded, and a retry sends the same bytes.
+- Sign Out works offline. The data goes at once, and the token is kept alone until the server confirms (`PendingSignOuts`).
+- A daily background refresh keeps prekeys ahead, so a phone that is not opened for weeks stays reachable.
+
+### Messages: account lifecycle edges
+
+- A phone whose account was deleted elsewhere learns it even while it shows "Sign in again": its ended token is kept only to ask for the account's status.
+- iOS keeps Keychain items when an app is deleted. `FreshInstallSecrets` turns the old install's token into a pending sign-out, so the old device leaves the list and does not count toward the limit.
+
+### Messages: when Plain asks for notifications
+
+Plain asks on a card right after sign-in, and once more with a line over the composer after the first message has left. Each comes before iOS's question, which can be asked only once. A no is not asked again. The answers are kept per device, because iOS's permission is per install. Quiet (provisional) delivery is not used, since it would hide a friend's message.
+
+### Messages: a new phone, New Message and the chat's edges
+
+- Every screen says in the same words where setup stands (`MessagesWording`), and gives the next step.
+- In New Message a tap on a person opens the chat. A group is its own step.
+- A failure shows on the sheet that is up, never behind it.
+- A note that is too long is cut, never the link it goes with (`MessagesNote`).
+
+### Messages: dev sign-in
+
+`POST /v1/auth/dev` makes or opens a test account from a name, for the simulator and the engine's live tests. The route exists only when the server runs as dev and has its secret, and the production configuration refuses that secret. A Release build never carries it.
+
+### Messages: test friends on the dev server
+
+`tools/plain-friends` runs friends that answer on the dev server. It is a separate Go client written from the protocol's text, so it also proves that the spec is enough to build from. Its keys are made on its own machine. It checks itself against `protocol-vectors.json`.
+
+**Dependencies:** `golang.org/x/crypto` (BSD-3-Clause), because Go's standard library has no public ChaCha20-Poly1305, and `golang.org/x/text` (BSD-3-Clause) for Unicode normalization.
+
+### Phone smoke sender
+
+`scripts/phone-smoke.sh` sends with a `smoke` mode of `tools/plain-friends`, under its own dev account and state. The running bot is not used, because one account state may be served by one process only.
+
+## Messages: the engine
+
+### Messages engine: storage choices
+
+- `MessagesService` is the only seam: plain values out, actions in. Under it is `MessagesBackend`, with the live `MessagesEngine` and an in-memory one for previews and fixtures.
+- The database belongs to the `Messages` target, not to `Storage`. The engine owns the one instance and nothing else reads it.
+- Sending is synchronous and optimistic. A message and its outbox row are committed in one transaction, under an id the caller gives, so a retry or an import can never send twice.
+- Own edits and reactions apply when they are sent. Their echo only gives them their `seq`.
+- Queue rows are processed one at a time, in arrival order.
+- A row that must be found again is matched by its `client_id` too. SQLite gives a deleted row's number to the next insert, and a seal once landed on the wrong message that way.
+
+### Messages in the app: the wiring
+
+One `MessagesService` per process, made after the first frame (`AppServices.startMessages`). Making it touches no disk, Keychain or network. `MessagesEntry` tells the shell that Messages exists.
+
+iOS hands a launch from a notification only to a delegate that is set before the launch ends, so `MessagesLaunchReceiver` holds that place until the engine is there.
+
+### Messages delivery: what is sent, what retries, what the counts say
+
+- A card carries only an https page. Any other link goes as text (`linkAsTextUnlessHTTPS`).
+- "Not Delivered" comes only after a full run of tries, and unanswered sends of the last day go again at the next connect with the same sealed bundle.
+- A sealed bundle that got no answer may be at the server. It is never dropped, also when its message is unsent meanwhile: it goes again, and the unsend follows it.
+- Read positions only move up. "Not in the unread summary" never means "read".
+- A muted chat raises no badge, except for a mention of the person or a reply to them.
+- Group notices come from the verified membership changes. They are never unread and never the list's preview.
+- A reply from a notification sends under a background task, because the send loop runs only while Plain is active.
+
+### Messages: nothing lost without notice
+
+- A message that lands in the chat on screen is read in the same transaction that sends its receipt, and only while Plain is active.
+- A notification that could not be opened carries only the chat's push reference. The engine finds the chat for it, also at a cold launch.
+- A reply from a notification that cannot be stored becomes the chat's draft, and one notification says so.
+
+### Messages trust: the stored pin
+
+A contact's pin is stored whole (`trust_record`) and read back as it was. Rebuilding it by replaying the device lists turned an accepted key change into a new question at each launch. Reading it checks the signatures and the chain's links.
+
+### Messages trust and delivery: what a key change leaves behind
+
+- Accept checks what waited, each message at its own place in the queue and in the group's membership.
+- A group commit counts only if its signer was a valid device at that place in the queue. One that cannot be checked yet waits in `held_commit`, with everything of that chat after it, and the rest of the queue goes on. The waiting is bounded in number and age.
+- A send says whom it did not reach, under the bubble. The copy for that person goes by itself after an Accept.
+- The first row of a new chat needs every member's keys. A network failure there makes the row wait; it never drops it.
+- The server's unsigned state never erases an accepted chat. Deleting travels signed.
+
+### Messages: a pin that lands during a scan
+
+A message can pin a person between a scan and Add. Add then goes on only if that pin holds the very key that was scanned.
+
+### Messages: push environments
+
+A device token belongs to the APNs host that matches how the build was **signed**, not its configuration. The app reads it from its provisioning profile (`PushEnvironment`) and sends it with the token; no profile means Apple signed the build, so production.
+
+| Build | Server | Token |
+|---|---|---|
+| Simulator | dev | sandbox |
+| Plain Dev, signed for development | dev | sandbox |
+| Plain Dev, ad hoc | dev | production |
+| TestFlight and the App Store | production | production |
+
+The entitlement files keep `aps-environment` at `development`, and Xcode's export rewrites it. With `production` in the file, a Release build for a phone does not sign. `#if DEBUG` would be wrong: a Release build signed for development would register its token at the wrong host.
+
+### Messages: extensions
+
+`PlainNotifications` and `PlainShare` are thin wrappers over `Messages/Notifications/`.
+
+- They share an App Group (the trust snapshot, avatars, the session file, handoff records) and one Keychain group with the app. The account key is never in that group.
+- The notification extension only displays. It may make a push quieter and never louder. What it cannot verify is shown as "New message", passive and silent.
+- Mute is enforced at the server and again in the extension, for a push already on its way.
+- Each pick in the Share sheet carries the session it was listed under, and Send refuses it after a sign-out.
+
+### Unsend and a delivered notification
+
+Plain has no notification filtering entitlement (`com.apple.developer.usernotifications.filtering`): Apple refused it, and Plain does not ask again. The extension must therefore always show something. Devices register with `filtering: false`, so the server sends no pushes that only clear a row; the app removes those rows itself.
+
+### Messages: test races worth knowing
+
+The engine's tests meet the same races as phones do. Wait for the end state, not for the first moment two phones agree. Hold back a message in the fake server to fix an order. Two messages in flight at once take the server's order, which may be either one.
+
+## Messages: the interface
+
+### Messages: the interface
+
+- **One seam for data.** Screens read and write through `MessagesUIModel`; `MessagesService+UI.swift` joins it to the engine and `MessagesFixtureModel` is the made-up world for tests. `FeatureUI` importing the engine would put it under every feature screen.
+- **Own bubbles are ink, not the accent.** Other people's are a paper card with a hairline. The accent stays for what can be tapped.
+- **Rows are measured off the main thread** (`ChatMeasurer`) and laid out by a plain column (`ChatCollectionLayout`). Self-sizing cells would measure text while scrolling.
+- **On a phone Messages is a child of the browser,** not a modal sheet, so a page can grow out of a card inside one view. On a wide screen it is a section of the side pane.
+- **A message's menu is one list,** and VoiceOver's actions are built from it, only when VoiceOver asks.
+- A message on its way says nothing. "Delivered" and "Read" stand under the last own message, and a failure under every message it concerns.
+
+### Messages design pass: one look across every surface
+
+`MessagesDesign` holds the title type, the avatar and the bubble's shape for the list, the chat, the Passport, the intro's sample and notifications. Destructive rows are red on paper. Send has a target of 44 pt around its smaller circle.
+
+A person's shown name comes from one rule (`ShownName`): the profile's name, else the username without Plain's own `plain.` prefix.
+
+### Messages, easy to find
+
+Three places lead to Messages: the glyph in the pill while something is unread (`ControlRules.pillMessages`), a shortcut with a badge on the start screen, and a dot on More. All show one count, `MessagesService.unreadCount`. The glyph gives way by the pill's measured width.
+
+### Messages: the Accept row
+
+A friend's key change shows as one row where it happened, in each chat with them, and folds into one line once it is accepted. It is calm on purpose: the usual cause is a new phone. The row is this device's own line: never sent, never unread, never the list's preview.
+
+- Accept carries what the row said. If the change became another kind meanwhile, the row is reworded and asks again.
+- Check Code opens the scanner. A code that matches makes the friend verified.
+- "Not delivered to …" under a bubble carries Review, which goes to the row.
+
+### Messages: key changes, hold only verified friends
+
+A verified friend's new key waits for the person's Accept. For everyone else the chat goes on, with a quiet notice in it. The choice is part of the account's settings record, so every phone of the account shows the same. The rule is in `docs/messages-protocol.md` §6.
+
+### Forms with the keyboard up, and the Return key
+
+One rule for every Messages and sign-in form: the open field and its line stay above the keyboard, and decoration gives way first, then the heading. The rule and Return's behavior: `docs/ui-reference.md`.
+
+- The room comes from the scroll view itself. A `GeometryReader` around it kept its full height with the keyboard up.
+- A sheet ends at the keyboard through `KeyboardFittingSheet`. A plain hosting controller's list keeps no room for the keyboard, and SwiftUI can count the keyboard twice.
+- A half sheet grows to the large one when its own field takes the keyboard (`KeyboardExpandingSheet`).
+- A button is whole or out of view, never half under a header or the keys.
+- Glyphs hidden behind Messages change without animation. UIKit never closes an animation out of sight, and UI tests then wait for it.
+
+### The keyboard steps aside for a message's menu
+
+The keyboard goes down for the menu and comes back when it closes, but only when it was up at the press and the action does not take the field or leave the chat.
+
+### Swipes in the side pane belong to the row
+
+A sideways swipe on a chat's row is the row's own (Pin, Read), as in Mail. The pane closes from its divider, its close button or More.
+
+### Phase 0 proofs
+
+`-PlainProofs` in an isolated Debug run opens the harness for platform embeds, and `scripts/proofs-duo.sh run-all` walks it without a person. TikTok's player starts its sound after the tap has ended, so its embed is not held for a touch by WebKit (`EmbedHostPage.holdsMediaForTap`); nothing plays before the tap all the same.
+
+### The post frame
+
+The embed of a post is state on the tab (`Tab.postFrame`), not a page. The tab's own web view stays empty under it, so none of the person's cookies, rules or page scripts meet the embed.
+
+- The embed loads when the tab is on screen and is released when it is not, and at most two exist.
+- X's embed is loaded directly, so no script of X's runs in Plain's host page.
+- A post that does not show itself in time falls back to the site.
+- Page tools (Reader, Find, Translate and the like) are absent there, since they would act on the empty page.
+
+## Messages: friends, people nearby and safety
+
+### Add Friends: one screen for every way to add someone
+
+One screen, opened the same way from everywhere: the username field, friend requests, people nearby, in person, and who was asked already.
+
+- Add stays in place and says "Requested". It never jumps into a chat.
+- Usernames are matched exactly; there is no directory of people. Lookups while typing are few (`FixedChoices.addFriendsAutoLookups`), and Return always looks up.
+- An Add sends one hidden message, because a chat with no message reached no one. It shows nothing, notifies no one and grants no trust.
+- The server makes a new chat a request when it is created. A phone that read the chat before its first message took the sender for a friend.
+
+### People Nearby: Wi-Fi with Bonjour, not Bluetooth
+
+- **No Bluetooth, for good.** `NSBluetoothAlwaysUsageDescription` in the Info.plist makes WebKit switch off Plain's page scripts ("used prohibited usage string"), and Reader, Dark Pages, Translate and more stop. Check any new usage string against WebKit's list first.
+- **Network.framework, not Multipeer Connectivity,** which Apple has deprecated. Both ends use `includePeerToPeer`, so phones also meet without a shared network.
+- **A random token on the air, a sealed card at the server.** The token changes every few minutes. The server gives out a card only to someone who is on the same screen, and never across a block.
+- **Heard means answered.** Bonjour keeps a phone that left for minutes, so a phone counts only while it answers a handshake.
+- It runs only while its section is on screen and Plain is in front. It never marks a friend verified, because a radio can be relayed.
+- The browser's list is read at a bounded rate, so a flood of names costs little (`FixedChoices+Nearby.swift`).
+
+### People Nearby without Local Network
+
+iOS may refuse Bonjour while its first question is still up. Plain advertises only once its browser is ready and makes a refused browser or listener again. The server also matches phones that ask from the same network. It keeps a keyed hash of the network, never the address. Matching by location was not built: it needs another permission and would tell the server where people are.
+
+`scripts/nearby-pair.sh` checks the whole path with two simulators.
+
+### Messages: profile photos
+
+A photo is a sealed attachment in each chat, like a card's picture. Friends keep it, so it outlives the server's 30 days. A sender uploads it again when the server's copy nears its end (`FixedChoices.messagesProfilePhotoMargin`).
+
+- The picker is the system's own and needs no permission. The square is drawn anew, so no location or camera data leaves the phone.
+- A request carries the name alone. A stranger never sends an unasked picture.
+- Every screen finds a photo by account in one place (`ProfilePhotos`).
+
+### Messages: safety in the app
+
+- There is no "who can add me" setting (`FixedChoices.messagesRequestsFromAnyone`). Anyone with the username can send one request, and Block is final.
+- The report sheet shows exactly what goes before it asks why. Only received messages can be reported, with a few around them for context.
+- The block runs after the report is stored, so the evidence is not lost to it.
+- A ban names the rule in words, never by number, and leaves Sign Out, Delete Account and asking for a review.
+
+### Messages safety and the App Store gates
+
+Report and Block are on a request too, without accepting it. Rows open what they name. Notifications read "Not set up" until iOS has asked. The support link follows the build's own server.
+
+## Plain's server
+
+### Messages: production server
+
+- Production refuses to start half configured, and the error names what is missing, never a value. Keys are parsed before the database is opened, so a bad variable leaves the running build and the schema as they were. `plain-server check-config` runs that check alone.
+- `/startz` is the deploy check: 200 once the API has opened. It reads nothing else, so an outage at Apple or the bucket never fails a deploy. `/healthz` is for the monitor and `/readyz` for alerts.
+- The client's address is read from Cloudflare's header only when the connection comes from Cloudflare.
+- Storage, mail and history each have a budget with an alert below it. How to run it: `docs/messages-operations.md`.
+
+### Messages: promoting the server to production
+
+The server goes first, then the app. `server-prod` moves only by fast-forward (`docs/messages-prod-deploy.md`). Fix forward: a build older than the schema cannot start.
+
+- During a deploy the old and the new build run together. A migration therefore only adds; a build first stops using a table and a later migration drops it.
+- A migration that was applied is never edited, because its checksum is enforced.
+- A migration that locks a busy table sets a `lock_timeout`, and `db.Migrate` tries it again.
+- `TestUpgradeFromProduction` runs the new migrations over production's state.
+
+### Messages: abuse limits and privacy text
+
+Limits are reserved in one conditional statement (`ratelimit.Reserve`), not read first and counted later. What the server keeps about a deleted account is a keyed hash, never a username. What is kept and for how long is in `docs/privacy.md`, and has to stay true.
+
+### App Store readiness: privacy manifests, the policy and terms pages, terms at sign-in
+
+- The app and each extension have their own privacy manifest. `PrivacyManifestTests` reads the sources and fails when a call has no declared reason.
+- The server serves `docs/privacy.md` and `docs/terms.md` from copies beside its code, and `TestLegalCopies` fails when one drifts.
+- One line under the sign-in buttons says that going on agrees to the terms. It needs no checkbox.
+- `ITSAppUsesNonExemptEncryption` is `NO`, because Plain encrypts only with Apple's system libraries. A crypto library of our own would change that.
+
 # Not yet reviewed
-
-## Messages phase 0 proofs: Debug-only harnesses, one zoom (2026-12-04, msg-proofs lane)
-
-- **What:** the §14 proofs that need no account (embeds, card build, card-to-tab zoom, embeds and
-  memory) as Debug-only screens behind `-PlainProofs` in isolated runs
-  (`docs/research/messages-proofs.md`, `scripts/proofs-duo.sh`). Release compiles none of it.
-- **One zoom, not two:** `TabGalleryTransition` reads its screen through `CardZoomSource`, whose
-  requirements are the gallery's own methods (no defaults, so nothing of the switcher can be
-  skipped). The gallery conforms unchanged; a conversation conforms too. Behavior-neutral for
-  the switcher (gallery A/B in the proofs doc). The card-gone case reuses the zoom's Reduce Motion
-  crossfade.
-- **`Messages` target:** the engine target the plan names (§8) exists now, holding only the Debug
-  card builder (fetching and ImageIO). Pure parsers, recognizer and host page template sit in
-  `BrowserCore/Proofs`. No dependency added.
-- **Embeds:** the pool owns the embed web views (`WebViewPool+Embeds`), at most two, each with its
-  own non-persistent store; the host page's one script runs in its own content world and only
-  listens.
-
-## Messages proofs run unattended on the Duo (2026-12-04, msg-proofs lane)
-
-- **Why:** the owner does no device check lists, so the Duo proofs needed a person to tap play
-  and judge each embed. Now `scripts/proofs-duo.sh run-all` runs every proof's XCUITest driver
-  (`PlainProofUITests`, its own `Proofs` test plan; the Smoke plan skips the class) and writes
-  `build/proofs-duo/<time>/summary.md` with §14's conditions as pass or fail, then puts the
-  Release Plain Dev back (a trap, so also on failure).
-- **Real taps, no scripts in the embed:** XCUITest's taps are touch events for WebKit, so the play
-  tap is a person's. The verdict is the screen's own: WebKit's `requestMediaPlaybackState` for
-  played, Instagram's `MEASURE` for shown, player errors (YouTube 153), a frame navigation to a
-  login page for wall, no `MEASURE` 3 s after the frame's load (Instagram) or no load in 15 s for
-  fallback. A video that loaded but did not play cannot be told from a wall drawn inside the
-  frame without looking: it is `unclassified` and the link's screenshot in the run decides.
-- **Results survive resets:** with `-PlainProofsRun <id>` results go to `tmp/PlainProofResults/<id>`
-  beside the test store, so each driver can start from `-PlainResetStore` without losing the
-  earlier ones. Earlier runs' folders go at the next run.
-- **The phone stays awake:** Plain disables its own idle timer while the proofs run (Debug,
-  isolated). No device setting is read or changed; the network type comes from `NWPathMonitor`.
-- **Not unattended:** LTE (the network is never switched) and a second region; the summary marks
-  them not run. A tap mid-zoom is skipped when XCUITest waits for the zoom to land first.
-- **The card's picture holds until the page has loaded** (it started loading and stopped, at most
-  `FixedChoices.launchPictureMaxHold`, the launch picture's rule) instead of the switcher's
-  1.5 s hold, which faded into a blank page while a post was still loading.
 
 ## Site Comments: the design, as a Debug-only prototype (2026-12-04, comments-design lane)
 
@@ -1947,264 +2275,6 @@ A page that cannot be reached offers a small game with a paper plane, started on
   links opening through the shared entry point, the Passport screen, signposts and the
   `commentsSheetMs` budget, VoiceOver focus returning to the invoking control, the haptics
   inventory rows.
-
-## Messages proofs after the Duo's first runs (2026-12-05, msg-device-fixes lane)
-
-- **A card is ready when its text is.** The card shows with its platform, author and caption
-  after one fetch; the picture is a second fetch from the platform's CDN and fades into the
-  place the card kept for it (`Motion.crossfadeDuration`, no new motion value). §14's 1.5 s is
-  for the text; the picture's time is reported apart. Why: over LTE 4 of 31 cards missed
-  1.5 s, each by its picture (up to 6.6 s), while the pictures were already small (Instagram
-  640 px, 30 to 50 KB): the wait is the second connection, not the bytes, so a smaller picture
-  would not have helped and a card held back for it reads as slow.
-- **The picture's place comes from the card's data**, before the picture: oEmbed's thumbnail
-  size, `og:image:width` and `height`, else Instagram's own shapes (square for a post, 9:16 for
-  a reel). The picture fills that place; the card never moves. A picture that never comes
-  closes its place.
-- **A card's picture is decoded at the card's size** (`LinkFetchRules.cardPixels`, 1080 px: a
-  card is at most 360 pt wide), under the 2400 px cap.
-- **TikTok's embed is not held for a touch by WebKit** (`EmbedHostPage.holdsMediaForTap`);
-  Instagram's still is. Why: TikTok's player starts the sound after the tap's own event has
-  ended, which WebKit refuses when it holds media for a touch, and the video then runs silent
-  (the Duo, 2026-12-05). "Nothing plays before the user's tap" stays a rule: TikTok's player
-  starts nothing by itself, Plain never passes `autoplay`, and the proof fails a link whose
-  player plays untapped. To be confirmed by the TikTok variants run on the Duo; if `free` does
-  not bring the sound, the rule goes back to `.all`.
-- **YouTube's rows prove its own page** (owner, 2026-12-05): the own-page proof opens each
-  YouTube link's mobile page in a normal tab; YouTube left the embed walk. TikTok's own page
-  is walked as a candidate.
-- **The diagnostics probe listens inside the embed's frame, Debug only and on request.** It
-  runs in its own content world, calls nothing and changes nothing, and is never part of a
-  pass. Why: WebKit tells nothing of a cross-origin frame's media, and one device run has to
-  settle why TikTok ran silent.
-- No dependency added.
-
-## Passport: sign-up, the card, friends and links (2026-12-05, msg-passport lane)
-
-Phase 1 of the Plain Passport (`docs/research/messages.md` §7, `docs/messages-auth.md`,
-`docs/research/messages-share-profile.md`, `docs/research/share-plain.md`). Code:
-`FeatureUI/Passport/`. Where the specs were silent:
-
-- **One card from the offer to the print.** The sign-up keeps the Passport card on screen the
-  whole way: blank on the offer, the handle written on it as it is typed, then the print (the
-  card rises, the handle types itself once more, the member line and number arrive, the stamp
-  lands with one `tap`). The plan says "the card slides up"; keeping it up from the first screen
-  shows the account as one object being filled in and saves a second layout. A tap on the card
-  ends the print at its end state; Done is live from the start.
-- **The stamp is a ring in the accent**, askew by 12°, pressed in with the print's spring. No new
-  color: Lagoon is the one accent.
-- **Handle field words.** "Handle unavailable" (placement §9) for taken and reserved. A local
-  rule that fails names itself in one short line ("Letters, numbers, . and _ only.", "Start with
-  a letter or number.", "Can't end with a dot.", "Can't have two dots in a row.", "Add a
-  letter."), so the fix is plain. Too short says nothing: the button waits. The field lowercases,
-  drops spaces and a leading `@`, and stops at 20. The check runs 0.35 s after the last key.
-- **Continue with Apple is drawn by Plain**, in Apple's look (the ink of the appearance, the
-  Apple logo, the system's capsule): the system button starts its own request, and Plain needs
-  the server's nonce first.
-- **Passkeys:** built to auth §5.1 (the local-only assertion, the "No passkey was used." dialog,
-  the code before the passkey, unknown-credential reports on definitive refusals only, the
-  rename to `@handle`). Not built: the Keychain record of an interrupted registration (auth
-  §5.1, test P11); a registration that loses its answer leaves a stray passkey until the next
-  sign-in with it.
-- **Test sign-in** shows only in Debug builds of Plain Dev (the dev server refuses it elsewhere)
-  and with the fixtures. `-PlainPassport <scenario>` (Debug) runs the whole Passport on a
-  scripted account with no server.
-- **Hosts** follow `PlainLinkScheme` (`plainbrowser.dev` is the dev service's web host and
-  scheme; everything else is prod), so Passport adds no Info.plist host key.
-- **No radio methods.** QR and link only, as the research decided (no Bluetooth, local network
-  or Nearby Interaction). The lead confirmed. **Reversed by the owner 2026-12-06:** People
-  Nearby adds Bluetooth LE (section "People Nearby", below), since moved to Wi-Fi (Bonjour).
-- **Links.** `https://<web host>/@handle#k=…`, `/join#code` and the own-scheme forms are taken
-  where links arrive (`PassportLinkCenter`): an open command from another app, the pages' Open
-  in Plain button, and a cold launch (the link waits for the browser). The AASA has no
-  `applinks` section (auth §3). Not built: stopping a `/@handle` page typed or tapped inside
-  Plain before its request; it loads the page, whose button then opens the found card.
-- **A pending invite or add link is kept in memory**, not in the Keychain (share-plain §5 asks
-  for a Keychain item): only the engine's allowlisted file may touch the Keychain. It survives
-  the sign-up in the same launch, which is the cold-launch case; it does not survive a relaunch.
-- **A typed handle nobody has** says "No one has that handle." with Invite a Friend under it
-  (share-plain §2's picker rule, applied to Add a Friend's field).
-- **Invite a Friend's value** comes from the engine's allowance (valid codes, whether it may
-  mint): "2 left" is 3 minus the valid codes; an unshared code reads "1 ready". The unshared
-  code is kept in memory for the Passport's life.
-- **Requests in the Passport:** one row with the count, only while there are any; Accept opens
-  the conversation, Delete removes the request. The Messages list's own row is msg-ui's.
-- **Messages' privacy rows** (blocked people, who can add me, read receipts) are slots
-  (`PassportHost.entries`): the Passport shows the row and presents the other lane's screen.
-- **Notifications row** shows only when they are off ("Off in Settings") or quiet ("Delivered
-  Quietly") and opens Plain's page in Settings. The one ask is
-  `PassportNotifications.askAfterFirstSend()`, for the conversation to call after a send.
-- **Camera:** the purpose string names both uses. A denied camera shows "Camera is off for
-  Plain" with Settings over the Passport, every time; a restricted one "Camera is restricted".
-  Fold or unfold while scanning presents the scanner again in the other form (full screen or
-  form sheet), which restarts the camera; share-profile §6.10 asks for no restart.
-- **Delete Account** asks for a fresh sign-in only when the server says so, with the sheet of
-  the method the account signed in with, then deletes. A cancelled sheet changes nothing.
-
-- **The scanner follows the app's active state from `UIApplication` notifications, not `scenePhase`.** In a cover presented from a hosting controller `scenePhase` never turned `.active`, so the camera never started (found on the simulator with the scan fixture, 2026-12-05). The Passport's notifications row refreshes the same way.
-- **The print's button says Continue.** The header's Done closes the Passport; the button goes on to it. Two "Done" with two outcomes was the design review's finding.
-
-## Messages engine: what phase 1 builds, and what it leaves (2026-12-05, msg-core lane)
-
-The engine below the UI: `Packages/PlainKit/Sources/Messages/` (`MessagesService` is the seam,
-`Engine/` the store, the wire client and the sync loops). The specs are the contract; these are
-the choices where they were silent, or where phase 1 does less than they describe.
-
-- **The seam.** `MessagesService` (`@Observable @MainActor`) publishes plain values
-  (`ConversationSummary`, `MessageItem`, `Friend`, `FriendRequest`) and takes actions; a
-  `MessagesBackend` protocol sits under it with two implementations, the live `MessagesEngine`
-  and the in-memory fixtures (`MessagesService.preview()`, `-PlainMessagesFixtures`). Ids on the
-  seam are lowercase UUID strings, as on the wire. Send is synchronous and optimistic (the
-  bubble's id is its client id from the tap on); everything else is `async`.
-- **The store lives in the `Messages` target, not `Storage`** (storage S4.1 says `Storage`).
-  The engine owns the single instance and nothing else reads it, and `Storage` was closed to
-  other lanes while it moved off GRDB. The schema is the spec's block byte for byte (`m1.initial`,
-  generated from `docs/messages-storage.md`; a test compares them). `m2.engine` and `m3.groups`
-  add the engine's own columns: delivered and read marks on a message, the DM's other member,
-  who added this account to a group, a sent-profile mark, the pin's verification date.
-- **Own edits and reactions are applied when they are sent**, not when their own envelope comes
-  back (storage S6.13, S6.18 draw them from the outbox until then). The own copy only gives them
-  their `seq`. Simpler to read, and the bubble never changes twice; the cost is that an edit the
-  server refuses for good stays on the sender's screen as edited.
-- **Pins are stored as the accepted chain of lists and rebuilt from it.** A rebuilt pin knows
-  which devices left but not at which queue number, so after a relaunch an envelope from a
-  removed device that was queued before its removal is held as unverified instead of accepted.
-  Phase 1 has one device per person, so this only meets a reinstall.
-- **A phone without the account key replaces the identity** (protocol §6): a reinstall on a
-  simulator, or a phone with iCloud Keychain off. Contacts see the identity change and must
-  accept it. At the 5-device cap, enrollment replaces the oldest entry without asking: in phase 1
-  every entry is a dead install of the same phone.
-- **A DM is created when the conversation is opened**, online, not as a queued outbox operation
-  (share-profile §5.2 step 5 queues it). Offline, opening a new conversation fails with
-  `.offline` and nothing is pinned.
-- **Receipts.** `delivered` goes out once per sender per queue batch; `read` on `markRead`, only
-  with the switch on and only in accepted conversations. A request tells its sender nothing.
-- **Reports** send what the reporter saw: evidence rows up to `seenThroughSeq`, counted as built
-  (10 chosen, 40 context, 50 in all; context farthest from a chosen message goes first).
-- **The server by build** (owner, 2026-12-05): `FixedChoices.MessagesServer.resolve`. Plain Dev
-  and Debug builds use `api.dev.plainbrowser.com`; the TestFlight and App Store app uses
-  `api.plainbrowser.com`. Each server has its own store folder and Keychain service. An
-  unreachable server leaves Messages signed out or offline; nothing else in Plain depends on it.
-- **Not in phase 1's engine:** photos and videos (a `media` message shows "Update Plain to see
-  this message."), the profile photo (the name is sent; the photo is kept nowhere), resend
-  requests for messages that could not be opened (they show as such), the trust snapshot and
-  handoff records for the extensions (the push and share lanes), typing, search on the seam (the
-  FTS index is kept up to date), pins, mark unread, and retrying a card picture whose download
-  failed for lack of network (built 2026-12-08: once per run, `resumeCardImages`).
-
-## Messages: dev sign-in (2026-12-05, msg-core lane)
-
-The spec has no way to make an account without Apple or a passkey, and the simulator and the
-engine's tests need two accounts that talk. `POST /v1/auth/dev` (`server/internal/auth/dev.go`)
-takes `{"secret", "name"}` and answers `SignedIn`; the same name is the same account.
-
-- **Dev only, twice over:** the route is registered only when `PLAIN_ENV=dev` and
-  `PLAIN_DEV_AUTH_SECRET` (at least 32 characters) is set; config refuses the variable in prod.
-  A wrong secret answers 404, like a server without the route.
-- **The secret is the gate:** the invite gate and the accounts-created limits are skipped; the
-  account cap and tombstones still apply. The account's method row is an `apple_identities` row
-  with sub `dev:<name>` and no refresh token, so every later path treats it as an ordinary account.
-- **In the app:** `MessagesService.signInForDevelopment(name:)` works only against the dev
-  server and only when the build carries the secret: the Info.plist key `PlainDevAuthSecret`,
-  filled from the gitignored `Config/Signing.local.xcconfig` in Debug builds only, or the
-  `PLAIN_DEV_AUTH_SECRET` environment variable in tests. A Release build, Plain Dev on a phone
-  included, never carries it and signs in with Apple.
-- `server/scripts/with-local-server.sh` runs a command against a throwaway Postgres and the Go
-  server in this mode; the engine's live tests use it (`PLAIN_MESSAGES_TEST_URL`).
-
-## Messages: test friends on the dev server (2026-12-05, msg-testers lane)
-
-So the owner has someone to talk to on the dev server, there are three test friends, `@plain.ana`,
-`@plain.robin` and `@plain.kai`. They are real accounts with real keys: every message to and from
-them is sealed and signed by protocol v1, the same as between two phones. Dev only.
-
-- **`plain-server testers [--invites n] [name ...]`** (`server/internal/ops/testers.go`) refuses
-  to run unless `PLAIN_ENV` is `dev`. It mints `n` owner invite codes (default 1) and makes each
-  friend's account: the account that the dev sign-in `friend_<name>` reaches (`auth/dev.go`),
-  holding the handle `plain.<name>`. Handles that start with `plain` are reserved (auth §6.4 rule 6),
-  so no real person can take one, and only this owner command can assign them. Running it again is
-  safe. It prints only the invite codes and the handles.
-- **`POST /v1/dev/testers`** `{"secret", "invites"}` runs the same code over HTTP, because the
-  dev container is not reachable by `railway ssh` overnight. It exists under the same condition as
-  `POST /v1/auth/dev` (dev, secret set), a wrong secret answers 404, and it returns
-  `{"invites": [...], "handles": [...]}`.
-- **Keys are made by the bot, not the command.** `tools/plain-friends` signs in with
-  `POST /v1/auth/dev`. It generates the account key, the device key and five prekey windows on its
-  own machine, then publishes them with `POST /v1/account/identity`, the app's own path. No private
-  key ever passes through the server or a terminal. If its session ends, it signs in again and
-  enrolls as a returning device (protocol §5).
-- **The bot is its own Go client of the protocol** (`tools/plain-friends/proto`), written from
-  the spec with Go's standard library: device lists and pins, prekeys, HPKE sign-then-seal,
-  opening, commits with the §10 validity table, and the bundle hash. A conformance test checks it
-  against `protocol-vectors.json` and the wire fixtures. It produces the same canonical bytes,
-  verifies every signature, opens every `ct` and refuses the tampered vectors.
-- **How a friend behaves:** it accepts every DM and group request, sends a read receipt, shows
-  typing, and replies in 3 to 5 s with short text in its own voice. About a third of the time it
-  reacts first. Sometimes it quotes your message. From its third reply on it shares post cards:
-  Instagram, YouTube, TikTok and X links from the proofs corpus, only the public ones. In each
-  conversation it misspells one message and then edits it, and later sends one "wrong chat"
-  message and unsends it. After two replies, ana starts the group "Saturday ☀️" with the owner,
-  robin and kai. Friends answer each other only once, to a group's first message, so they never
-  loop. In a group, ana always answers the owner. Each other friend answers half the time, a few
-  seconds apart.
-- **Where it runs: test Mac 1, under a LaunchAgent** (`com.plainbrowser.plain-friends`). Test Mac 1 is
-  always on, logs in by itself and restarts after a power cut. Its disk keeps each friend's keys
-  and queue position across restarts (state in `~/Library/Application Support/plain-friends`,
-  mode 0600). A Railway service would lose them on every deploy unless it had a volume. Then each
-  restart would show up as "Ana added a device." The dev sign-in secret lives only in test Mac 1's
-  login Keychain (`plain-dev-auth-secret`), and the bot reads it only to sign in.
-- **What it skips, on purpose:** attachments (`media`), resend requests, and queue-relative device
-  removal. It accepts a device key from any list it ever accepted. A friend accepts an identity
-  change or a fork by itself, as a person tapping Accept would, and logs it.
-
-
-## Phone smoke sender (2026-12-15, device-smoke-tooling lane)
-
-`scripts/phone-smoke.sh` needs a sender that scripts can drive. Chosen: a `smoke` mode of
-`tools/plain-friends` (the same Go client of the protocol), not new commands in the running bot
-and not a simulator. The bot runs as a LaunchAgent on test Mac 1 and one state may be served by one
-instance only (a second one stops the first), so commands sent into it would need a control
-channel; a simulator would take a queue slot for minutes. The smoke mode is one short run per
-command on this Mac, its own dev account (`smoke_phone`, handle `@phonesmoke`, taken by itself:
-handles starting with `plain` are the testers command's) and its own state outside the repo. It
-adds the bundle's countdown members (`countdown`, `countdown_change`), which the friends never set.
-## Messages: safety in the app (2026-12-05, msg-safety lane)
-
-Specs: `docs/messages-moderation.md` §3 to §7, `docs/messages-api.md` §8, §12, §14. Rules:
-`docs/state-rules.md`, "Messages safety". Code: `FeatureUI/MessagesSafety/`.
-
-- **No Settings > Messages (lead, 2026-12-05).** Placement §10 says "No Messages switch in
-  Settings" and the Passport holds the account. Blocked, Read Receipts and Notifications are
-  `MessagesPrivacyRows` for the Passport's list; Delete Account stays in the Passport's flow.
-- **No "who can add me" (lead approved).** Anyone with your handle or link can send one request,
-  and a group add by someone you have not accepted becomes a request. A request gets at most one
-  notification, once per person (owner, 2026-12-07; it used to never push, see "Friend-request
-  notifications") and Block is final, so a choice would add a setting without adding safety
-  (`FixedChoices.messagesRequestsFromAnyone`).
-- **What a report sends is computed and shown, not configured.** The first reported message is
-  the one long-pressed (a conversation: its latest message from someone else; a person: their
-  latest). Context is the 10 received messages each side of every reported one, nearest kept
-  when more than 40 qualify (`ReportSelection`). Only received messages with text are listed:
-  own messages could never verify (protocol §12), and the sheet shows exactly what goes, so the
-  preview is the confirmation. The sheet opens on the reported message; "Includes 10 Messages Around
-  lists the context in place, so nothing goes unseen and the long list never hides what was
-  long-pressed. A tap on a context message reports it too. Limits count items as the server
-  does: an edited message is one item plus one per edit (10 reported items from 5 people, 40
-  context items).
-- **Report and Block in one sheet.** A "Block @ana" switch while one person is reported; the
-  block runs after the report is stored, so the evidence is never lost to it. Over the daily
-  limit the switch becomes a Block button, as the spec's words promise ("You can still block.").
-- **The note is normalized on the phone** before signing: line breaks become spaces, the
-  characters the owner's tool would escape are dropped, the ends trimmed, cut to 280 scalars and
-  1,120 bytes (`ReportNote`), matching the server's check.
-- **Limit words** for the other limits name the wait from `retry_after_s`, rounded up ("in 12
-  minutes", "in 2 hours"); reports keep the spec's "tomorrow". Sends never show a limit: the
-  outbox waits.
-- **The ban notice** names the rule and its title from §3, links `plainbrowser.com/support`, and
-  offers only Sign Out and Delete Account. `GET /v1/account/status` now answers `since` as the
-  spec says (it was missing).
-- **The engine seam is a protocol** (`MessagesSafetyEngine`), which `MessagesService` meets, so
-  the sheet's model is tested against the preview engine with failures on demand.
 
 ## Site Comments: the shipping feature (2026-12-05, site-comments lane)
 
@@ -2284,1790 +2354,6 @@ prototype became the feature: `FeatureUI/SiteComments/` is out of `DEBUG`, `Shel
 - **Left for later:** the long press on a link (Plain's link menu); VoiceOver focus after a
   delete; the `commentsSheetMs` budget's perf test; the haptics inventory's rows.
 
-## Messages: push environments (2026-12-05, msg-push lane)
-
-Which APNs host a device token belongs to follows how the build was **signed**, not its
-configuration. So the app reads it from the profile it was signed with (`aps-environment` in
-`embedded.mobileprovision`, `PushEnvironment`) and sends it with the token
-(`PUT /v1/devices/me/push`, `environment`); the server stores it per device and sends each push
-to that host. No profile in the bundle means Apple re-signed the build: production.
-
-| Build | Server | Signed with | Token | APNs host |
-|---|---|---|---|---|
-| Simulator | dev | nothing | sandbox | sandbox (delivery needs a Mac with Apple silicon signed in; not relied on) |
-| Plain Dev, Debug or Release, installed by `scripts/install-duo.sh` or Xcode | dev | development profile | sandbox | `api.sandbox.push.apple.com` |
-| Plain Dev, ad hoc export | dev | distribution profile | production | `api.push.apple.com` |
-| Plain from TestFlight or the App Store | production | Apple | production | `api.push.apple.com` |
-
-- **The entitlement files keep `aps-environment` = `development`.** A development profile grants
-  only that value, so a Release Plain Dev signed for the Duo with `production` in the file fails
-  to sign. Xcode's export for TestFlight and the App Store rewrites it to `production`. So a
-  Release build installed on the Duo gets a **sandbox** token; "Release means production" holds
-  only for builds Apple or a distribution profile signs.
-- **Keys.** The dev server holds the dev APNs key and gets sandbox tokens from every
-  development-signed Plain Dev; the production server holds the production key. An APNs key
-  scoped to one environment refuses the other: an ad hoc Plain Dev (production token, dev
-  server) needs a key that covers both, or stays without push. Not needed today.
-- **One token, one device.** A token names one install. When a device registers it, any other
-  device row holding it loses it (another account signed in on this phone before, and its sign-out
-  never reached the server), so that account's messages stop alerting this phone.
-- Rejected: choosing by `#if DEBUG` (a Release build signed for development would register a
-  sandbox token as production, and APNs answers `BadDeviceToken`); a build setting per
-  configuration (the same mistake, earlier).
-
-## Messages: extensions (2026-12-05, msg-push lane)
-
-`PlainNotifications` (Notification Service Extension) and `PlainShare` (Share extension), thin
-wrappers over `Packages/PlainKit/Sources/Messages/Notifications/`. Specs:
-`docs/research/messages-notifications.md`, `docs/messages-protocol.md` §8 and §14,
-`docs/messages-storage.md` S6.20 to S6.22, `docs/research/messages-placement.md` §4.
-
-- **What they share with the app:** the App Group (`PLAIN_APP_GROUP`: the trust snapshot, its
-  avatars, the `session` file, handoff records) and one Keychain group (`PLAIN_KEYCHAIN_GROUP`:
-  device keys, prekeys, the session token, the push secret, the snapshot key; never the account
-  key). `MessagesSharedEnvironment` reads the names from each process's Info.plist. The
-  extensions also carry the app's bundle id and the server (`PlainAppBundleID`,
-  `PlainMessagesAPI`: dev for Plain Dev, production otherwise, picked by the bundle suffix).
-- **`Messages/session`** (storage S11.6 left its bytes open): UTF-8 JSON `{"v": 1, "signed_in",
-  "generation", "account_id", "device_id"}`, published by durable rename (`MessagesSessionFile`).
-  It carries the two ids auth §7.6 puts in the token item's attributes, so an extension checks
-  the snapshot against them without a Keychain attribute query.
-- **The extension only displays.** `NotificationProcessor` runs protocol §8 "Opening in the
-  NSE" and `NotificationComposer` the wording of the notifications spec §8. It may lower a push
-  (passive, silent) and never raises one: an unverifiable ping, a reaction, and a conversation
-  the snapshot says is muted (except a standing mention or reply in a muted group) are shown
-  quietly. Anything it cannot verify is "New message", passive and silent, in the server's row.
-  The generic row has no title, so iOS shows the app's name ("Plain", "Plain Dev").
-- **Mute is enforced twice:** by the server (no job, and a job dropped at send time) and again by
-  the extension from the snapshot, which covers a push already on its way when the mute was set.
-- **Communication notifications:** the extension donates an incoming `INSendMessageIntent`
-  (sender `plain:@handle`, name, avatar from the snapshot's files; a group's name and picture)
-  and updates the content from it. Needs `com.apple.developer.usernotifications.communication`
-  on the app and `INSendMessageIntent` in its `NSUserActivityTypes`; without the entitlement the
-  row shows the same title and text without the avatar.
-- **No filtering entitlement yet** (Apple grants it by request): the app registers `filtering:
-  false`, so the server sends no clear or unsend pushes. The code for both is in place and
-  tested (`NotificationDecision.clear`, `.unsend`).
-- **This lane never prompts.** The one permission prompt is the Passport's, after the first
-  send (`PassportNotifications.askAfterFirstSend()`), which then calls
-  `MessagesPush.registerIfAuthorized()`. The same check runs when Messages becomes ready and each
-  time Plain becomes active, so a grant made in the Settings app gets its token without a prompt.
-  Without permission no token is registered, and the server sends this device nothing. Nothing
-  shows while Plain is active.
-- **Clearing on this device:** when a conversation's unread count goes from above zero to zero
-  while Plain runs, its delivered rows are removed (the thread is the conversation's push ref).
-  A count that was never above zero clears nothing: after a push, the app may not have fetched
-  the message yet. The badge is the service's unread count, set only while the engine is
-  connected (before that the last push's badge is the better number). Simpler than the spec's
-  "rows with `s` ≤ the read seq", which needs the read seq from the engine; the two differ only
-  while part of a conversation is read, where the rows stay.
-- **Inline reply** is one action, Reply. It sends through `MessagesService.send`, the composer's
-  path (store and outbox), and holds the app up to 15 s until the message has left `sending`.
-  It does not mark the conversation read: only showing a message does.
-- **The Share extension writes records and never sends** (phase 1; superseded 2026-12-07 by
-  "Share sheet: Send sends": the extension builds the card, seals and posts itself). One handoff record per
-  picked conversation, durable before the sheet closes, then a Darwin notification; the app
-  imports them into its outbox when it becomes ready, at each foreground and on that
-  notification. Why not seal and send in the extension, as the spec allows: it needs the sender
-  pipeline (device lists, sealing, the outbox's retry rules) a second time in a process iOS may
-  kill at any moment, and exactly-once then rests on `bundle.bin`. With one sender the record's
-  client id is enough. Cost: a share goes out when Plain next runs, so the sheet says "Sends
-  when you open Plain" (the spec's "Queued" said less).
-- **It lists every accepted conversation, groups too.** The spec limited the extension to
-  one-to-one because it would have had to handle commits; the app sends, so a group is an
-  ordinary send. Several picks are separate sends, never a new group. A DM whose contact is
-  blocked or whose key changed is left out (fail closed).
-- **Links and text only** (`NSExtensionActivationRule`: one web URL or page, or text). Photos and
-  video come with media messages. A link is sent as a card of only its address (and the title
-  the sharing app gave), which the app completes; the extension loads nothing. (Superseded
-  2026-12-07, "Share sheet: Send sends": the extension builds the link's card itself.)
-- **Signed out:** "Sign in to Messages in Plain first." with Save for Later (S6.22, 7 days).
-  (The words are now "Open Plain and sign in to Messages to send this.", `ShareViewController`.)
-- **Import goes through `HandoffOutbox`**, one call that takes the record's own client id and
-  answers once the outbox row is durable (or the id is already known). The engine is to
-  implement it (asked of msg-core); until then `ServiceHandoffOutbox` stands in through
-  `MessagesService.send`, which makes its own id and returns before the row is durable. With
-  the stand-in a crash in the instant between the send and the record's deletion can send a
-  share twice, and one before the outbox commit can lose it. A record whose conversation this
-  device does not list is kept for the next pass and dropped at 30 days (protocol §14 rule 6).
-- **Picks belong to a session:** each listed conversation carries the session it was read under
-  (generation, account, device), and Send refuses a pick of another one, so a sign-out and
-  another sign-in while the sheet is open sends nothing.
-- **The trust state is read after the extension's fetch,** so a block, a revocation or a mute
-  published while the network was slow decides what shows.
-- Fixed values: `NotificationChoices`, `ShareChoices`, `ShareTargets.recentsLimit`,
-  `HandoffStore`'s lifetimes, each with its reason in place.
-
-## Messages engine: groups and what the extensions read (2026-12-05, msg-core lane)
-
-- **Groups on the seam** (`MessagesService+Groups.swift`): create with a name and members, add,
-  remove, make or unmake an admin, leave, rename. Each membership change is one signed commit;
-  one that loses a race is built again on the new state, once. The name is a `group_meta`
-  control message tied to the commit it follows; a group without a name shows its members.
-- **A group request is from the person who added this account** (the creator, or the actor of
-  the commit that added it), kept in `conversation.added_by_contact_id` (`m3.groups`). Deleting
-  a group request leaves the group. Leaving removes the group from this device.
-- **Queue batches are processed one at a time**, in arrival order: the stream and a queue page
-  no longer interleave on the engine's suspension points.
-- **A message and its outbox row commit in one transaction**, under an id the caller gives.
-  That is the Share extension's import (`HandoffOutbox`, storage S6.21): idempotent by client
-  id against the messages and the replay records. A card with a picture is queued at once and
-  held up to `FixedChoices.messagesCardUploadWait` for the upload; after that it goes without.
-- **The session file and the trust snapshot** (storage S11.6, protocol §14) are written by the
-  engine into the App Group: the session file at enrollment, at launch and at sign-out (the
-  generation grows only when the state changes); the snapshot whenever the trust generation
-  moved, conversations most recently active first, then the Darwin notification. Avatars are
-  not written: phase 1 keeps no profile photos. Sign Out deletes the snapshot.
-- **`MessagesService.live` uses the extensions' Keychain configuration**
-  (`MessagesSharedEnvironment`), so the token, the device key and the push secret are the same
-  items the extensions read.
-- **An unsend of a message that is on its way** (its bundle sealed, the answer unknown) clears
-  the text at once and keeps the outbox row; the unsend follows when the message has its `seq`,
-  and a message that never gets through is removed. Only an item never sealed is simply deleted,
-  and the outbox marks an item sealed before it posts it, so one removed meanwhile is not sent.
-- **A dev sign-in to an existing account counts as re-authenticated** (`/v1/auth/dev`): the
-  secret is the proof. A reinstalled simulator without its account key can replace its
-  identity, and a test account can be deleted (`deleteAccount()`), with no second step.
-
-## Messages engine: the Codex round (2026-12-05, msg-core lane)
-
-One round, twelve findings, eleven fixed:
-
-- A row that must wait no longer leaves its advanced chain in memory (the retry was taken for a
-  repeat); held envelopes are checked against the replay records; an undecryptable placeholder
-  is not made for a cleared or deleted conversation, a consumed id or a recorded failure.
-- A pin whose identity change was not accepted stays `changed` across a relaunch
-  (`ContactTrust.holdAsChanged`), with its candidate offered again.
-- An item with no answer for ten minutes fails but keeps its sealed bundle, and Retry resends
-  that bundle. An unsend made while the send was on its way also follows the own copy.
-- Parked effects leave their table only once applied, and those whose message is already here
-  are applied at the next start. Unsend removes picture files (a sweep of files no row names),
-  and a download for an unsent message stores nothing.
-- Enrollment as a new device drops bundles sealed by the old one (sealed again) and its held
-  envelopes. An answer for a session the device no longer holds is treated as no answer.
-  Delete Account erases the account key only on the server's yes.
-- **Left:** a store whose device-key hash does not match the Keychain is still deleted and the
-  device enrolls again (storage S11.1 asks for a journaled rebind that keeps the history). In
-  phase 1 this is a restore onto another phone or a wiped Keychain; the history is on the
-  server's queue only for what was not acknowledged.
-
-## Messages: the interface (2026-12-05, msg-ui lane)
-
-The list, the conversation, the composer, cards, group info, the shell's entries and Send in
-Plain. Specs: `docs/research/messages.md` §4, §5 and §8, `messages-placement.md`. Where they were
-silent:
-
-- **One seam for data.** Every screen reads and writes through `FeatureUI.MessagesUIModel`
-  (`FeatureUI/Messages/MessagesUIModel.swift`). The engine joins through one adapter,
-  `ShellUI/Messages/MessagesService+UI.swift`; the made-up world of the captures and UI tests is
-  `MessagesFixtureModel` (`-PlainMessagesDesign [standard|empty|offline]`). The app sets
-  `MessagesEntry.service` once; without it (and outside the fixtures) Messages has no entry
-  anywhere. Rejected: `FeatureUI` importing `Messages`, which would put the engine under every
-  feature screen.
-- **Own bubbles are ink, not the accent.** Deep Lagoon by day, Paper by night, the text the other
-  one; other people's are a paper card with a hairline. Ink on paper is Plain's own look, and the
-  accent stays for what can be tapped (links, Send in Plain's ring, the unread dot). Rejected:
-  iMessage's blue, which made the screen read as Apple's.
-- **Bubbles have one corner radius (18 pt), no tails.** A run reads from its spacing (2 pt inside
-  a run, 10 pt between runs), the name on its first bubble and the avatar on its last in a group.
-- **Rows are measured off the main thread and laid out by a plain column layout**
-  (`ChatMeasurer`, `ChatCollectionLayout`): scrolling assigns frames and strings and finds rows
-  by binary search. The first window (200 messages) is measured at once so the conversation
-  opens on its bubbles; the rest follows off the main thread. Not inverted: the newest window is
-  shown at its end, and older pages keep the view on the same message. Rejected: self-sizing
-  cells, which measure text while scrolling.
-- **A card's picture is decoded off the main thread at the card's size and kept in a 48 MB
-  cache**; the blurred stand-in or the empty place shows until then, and the picture fades in.
-- **Times:** a line above the first message of a day and after an hour's silence ("Today 9:41
-  AM"); each message's own time is behind a pull toward the leading edge, as in Apple's Messages.
-- **The state line** sits under the user's last message ("Delivered", "Read") and under every
-  message that did not leave ("Not sent · Retry"; the bubble is dimmed). A message on its way
-  says nothing: the bubble is there.
-- **A message's menu is the system's context menu** with the six quick reactions as a palette on
-  top, then Open and Open on <platform> (cards), Reply, Copy, Edit, Unsend. The bubble lifts in
-  its own shape. Any-emoji reactions wait for a picker (not in this build).
-- **Send is not a morph yet.** The new bubble rises 18 pt from the composer and fades in (a fade
-  under Reduce Motion). The text-into-bubble morph of the motion table is not built.
-- **Pins and "marked unread" live on the device** in the adapter until the engine has them
-  (`UserDefaults`, memory). Groups can be read and written to through the engine today, not made
-  or managed: the controls for that show only with the `.groups` capability (the fixtures have
-  it). What the engine needs is listed in the lane's report.
-- **Messages on a phone is a child of the browser, not a modal sheet**, so a post's tab can grow
-  out of its card inside one view (the switcher's zoom, `CardZoomSource`). It rises from the
-  bottom edge and leaves the same way. On wide screens it is the side pane's fourth section, and
-  a card opens in the page beside the conversation with no zoom. A fold or unfold moves Messages
-  between the two with its conversation.
-- **The post frame is not built** (superseded: built 2026-12-05, "The post frame", then "Post
-  View", 2026-12-08). A YouTube card opens YouTube's own page, as decided. Every
-  other card opens the post's own address in the child tab (what the frame's "Open on <platform>"
-  would open), through one function, `BrowserViewController.postAddress(for:)`. The frame needs
-  a tab presentation in `WebEngine` (host page, address override, restore); the embeds and
-  `EmbedHostPage` stay Debug-only until then.
-- **A post tab's way back** (conversation and message) is kept per tab in the app's defaults and
-  read at launch; ways back of tabs that are gone are dropped.
-- **The page sheet:** Messages leads the places row. Five chips do not fit as equal cells, so in
-  a row of five each takes its caption's width and an equal share of the rest (the measured fix
-  of `messages-placement.md` §1). Unread shows as a second line under the chip ("2 new"). Send in
-  Plain is one row above the keep row, on a regular page with someone to send to; it opens a
-  sheet with the page's card, a line of text, recent conversations as avatars and every
-  conversation under them, and an explicit Send. Each picked conversation gets its own message.
-  The avatar Send row of the placement plan (3 taps) is not built; this path is 4.
-- **Out of Debug:** `PostCard`, `SocialLink`, `LinkFetchRules`, `CardBuilder`, the card zoom's
-  initializer on `TabGalleryTransition`, and their signposts.
-- **After the reviews (same day):** a card's picture is never taller than 340 pt; a taller one
-  narrows its card, so one tall video does not take the conversation. On a wide screen the
-  messages and the composer share one centered column of at most 680 pt. A message that did
-  not leave is dimmed lightly (its text keeps its contrast) and its state line wraps at large
-  text, so Retry is never cut. A row's name takes its own line at the accessibility sizes.
-  Failures are said once by the Messages root, on whichever screen shows. New rows glide in
-  without a batch update (UIKit's insert animation left rows behind when a reload followed it).
-- **With the engine's groups and safety:** groups are made and managed through the engine; a
-  conversation the engine marks read-only keeps its history and its field says "You can't send
-  messages here." Report and Block come from `MessagesSafety` into a message's and a
-  conversation's menu. Send in Plain's sheet also serves Site Comments' Send in Messages with
-  the comment's ready card. The shell connects the Passport once per window
-  (`connectPassport()`): the chip while signed out, Add a Friend, the requests row, the one
-  notification ask after the first send, and the conversation the Passport opens.
-
-## The post frame (2026-12-05, msg-post-frame lane)
-
-Instagram, TikTok and X cards open in Plain's post frame inside the child tab
-(`docs/research/messages.md` §4 and §6, owner's decision of 2026-12-05); YouTube keeps its own
-page. What was decided where the spec is silent:
-
-- **A tab presentation, not a page.** The frame is state on the tab (`Tab.postFrame`,
-  `Tab.showsPostFrame`). The tab's own web view stays empty under it, so nothing of the user's
-  (cookies, content rules, page scripts) meets the embed, and the embed's web view is the pool's
-  (`WebViewPool+Embeds`, the proofs' configuration, now in every build). The pool places the
-  frame's view wherever it places the tab's web view (a pane, a swipe's preview), so every place
-  a tab shows gets the frame without a special case.
-- **Nothing loads before the post is on screen.** The embed is asked for when the tab is
-  attached and released when it is detached or closed, so a background post tab holds no web
-  content process and plays nothing. Coming back to the tab loads the embed again. With the cap
-  of two this also bounds memory: a third embed (two panes and a swipe's preview) takes the
-  oldest one's place, which then shows "Tap to reload".
-- **X's embed** is the frame `widgets.js` itself makes (`platform.twitter.com/embed/Tweet.html`),
-  loaded directly, with `dnt=true`: no script of X's runs in Plain's host page, and the height
-  comes from the frame's own resize message. It was not in the Debug proofs' walk, which is
-  unchanged (X stays out of it).
-- **Fallback signs** are the embed proof's: a post that sizes itself (Instagram, X) says its
-  height within 3 s of its frame's load, or it is not shown; TikTok's player says its own error
-  (invalid, embedding off, server, too many requests); a sign-in or consent page inside the
-  frame; nothing in 15 s. The fallback releases the embed and offers the full site and Try
-  Again. The embed is never read or scripted to learn more.
-- **Header, not a bottom row.** The frame's header has the platform's symbol (a generic SF
-  Symbol, as the card's; Plain ships no logos), the author and handle as plain text from the
-  card, and "Open in <platform>". Reply and Send from the frame (§4's bottom row) are not built:
-  Back is one tap from the conversation, and Send in Plain is in the page sheet.
-- **Open in <platform>** follows the app-links rule (`AppLinkCenter.check`: iOS is asked, only
-  a universal link opens the app). With no app, the full site loads in the tab through normal
-  navigation. Any navigation in the tab (a typed address, a link out of the embed, a favorite)
-  leaves the frame the same way.
-- **Back from the full site's first page returns to the frame**, then to the conversation. The
-  site's page stays in the tab's web view under the frame, paused; Forward is not offered from
-  the frame.
-- **Relaunch.** Each tab's frame (the post, and whether the frame or the site was its page) is
-  kept in the app's defaults (`PostFrames`, as the post tabs' ways back), read off the main
-  thread as the window is made and adopted when the tab first gets a web view. A tab whose web
-  view came first has its restore stopped. Private tabs keep nothing; cards never open in one.
-  The store keeps the 200 frames noted last, oldest dropped first (closed tabs' entries are not
-  removed one by one, since the store spans every window), and its writes run in order, so an
-  older snapshot never lands after a newer one (Codex review, 2026-12-05).
-- **Launch picture.** A tab showing the frame leaves a picture of the frame's view (Plain's
-  header over the embed, `postFrameSnapshot`) for the next launch, so a relaunch returns to the
-  frame like any last tab instead of opening search (no picture means search). The picture
-  fades once the frame has settled (shown, fallback or stopped), not on the empty site view's
-  load. The bar swipe's preview of the tab uses the same picture.
-- **Page tools.** Reader, Find, Translate, Zoom, Hide Items, Page Appearance, Desktop Site,
-  Cookie Banners, Print and Summarize are absent in the frame (`ChromeState.isPostFrame`).
-  Share, Copy Link, Favorite and Read Later use the post's real address.
-- **The switcher's card** for a tab showing the frame has no picture (it draws the site, as a
-  tab never shown): the tab's own web view is empty. Only the launch picture and the swipe
-  preview draw the frame.
-- **Not recorded in History.** The frame is not a visit to the platform's site; the full site is.
-- **Dependencies:** none added.
-
-
-## Messages in the app: the wiring (2026-12-05, msg-integrate lane)
-
-- **One `MessagesService` per process, made after the first frame** (`AppServices.startMessages`,
-  `Plain/AppMessages.swift`), or earlier by the intro's Messages step, which comes before any
-  browser. Making it touches no disk, Keychain or network. It sets `MessagesEntry.service`,
-  `MessagesUpdateEligibility.probe`, push (`MessagesPushWiring.install`), the notification ask
-  (`PassportNotifications.onAuthorized`), and the Passport's sign-in and sign-up endings, which
-  mark the Messages update intro seen and open Messages. The stream is held only while Plain is
-  active. Each window then gets the Passport, Site Comments' hooks and `/c#` link routing.
-- **The Passport's environment follows the engine's server**
-  (`PassportEnvironment.current` uses `FixedChoices.MessagesServer.resolve`), not the URL scheme:
-  a Debug build of the release bundle id talks to dev, so its relying party, links and test
-  sign-in must too. Before, such a build hid the test sign-in and named prod's host.
-- **`-PlainDevAccount <name>`** (Debug, dev server only) names the test sign-in's account; a
-  fresh name is a new account, for a sign-up walk. Without it the account is "tester" (lowercased: the server takes only `[a-z0-9_]`; review round 2).
-- **A Passport button in the Messages list's header**, after New Message
-  (`person.crop.circle`, "Passport"). Signed in, the chip opens Messages, and the empty list's
-  Add a Friend goes away with the first conversation, so nothing else reached Sign Out and
-  Delete Account (Apple 5.1.1(v)). The spec named no place; this is the smallest one, next to
-  the list's other account-wide control. The lead or owner may move it.
-- **Delete Account for a test sign-in account:** fixed on the server (see "Messages polish
-  after the live walk").
-- **Clear History and Data erases the liked hearts once**, in `FeatureSheets` (the app's hook
-  had added a second call).
-- **A notification that launches Plain reaches Messages.** iOS gives a cold launch's response
-  only to a delegate set before launch ends, so `MessagesLaunchReceiver` (Messages) is the
-  center's delegate from `didFinishLaunching` until a response comes; it then makes Messages
-  (`AppServices.startMessages`) and hands the response to `MessagesNotifications`. An inline
-  Reply in a background launch, with no window, now sends.
-- **Messages meets the first window before the launch's links open**, so a cold-start comment
-  link (`/c#`) opens its thread instead of a page. Each window meets Messages once.
-- **The Passport shows over the front window** and opens a conversation there, whichever window
-  installed it.
-
-## Messages polish after the live walk (2026-12-05, msg-polish lane)
-
-- **One rule for a person's shown name** (`MessagesCore/ShownName.swift`): the name from their
-  profile, else their handle without Plain's `plain.` namespace (handles starting with `plain` are
-  reserved for Plain's own accounts, auth §6.4 rule 6). Titles, list rows, group labels, avatar
-  initials, notifications and share targets all use it; the group title made from members uses the
-  same rule in SQL (`ShownName.sql`, tested to agree). Explicit handles (`@plain.ana`) still show
-  whole. Rejected: stripping in the views (each would differ).
-- **Delete Account for a test sign-in account works**: on the dev server, an account whose only
-  methods are dev sign-ins deletes without a fresh sign-in (`auth/delete.go`, `devOnly`). The
-  dev route's secret is the proof, and the app has no other method to reauthenticate such an
-  account with. Simpler than the app's dev flow signing in again before deleting (a second
-  session to juggle, and the secret is only in Debug builds). An account with Apple or a passkey,
-  or any account on a server without the dev route, still needs the fresh sign-in.
-- **The test friends' cards are built as the app builds them** (`tools/plain-friends/card.go`):
-  at send time, YouTube and X from their keyless oEmbed, Instagram from its Open Graph read as a
-  logged-out phone; the picture as a JPEG of at most 1,080 px, uploaded as an encrypted
-  `card_image` attachment with its 32 px stand-in, exactly as the engine's `uploadCardImage`.
-  Pinned values (author, title, YouTube's length) fill what the read does not give. TikTok left
-  the set: logged out it gives neither caption nor picture ("TikTok - Make Your Day"). The bot
-  now depends on `golang.org/x/crypto` (BSD-3-Clause, for ChaCha20-Poly1305; Go's standard
-  library has no public ChaCha20-Poly1305), checked against the protocol's attachment vector,
-  and `golang.org/x/text` (BSD-3-Clause, the server's own, for NFC: protocol §9 strings).
-- **Each friend sends its name before its first message in any conversation**, so a group shows
-  Robin and Kai, not their handles. The host's group opener counts as its line in the group, so
-  the others' answers are not answered with the opener again; the host makes one group per person
-  who talks to it, so each fresh test account gets its group.
-- **The card-to-frame zoom lands on the frame itself** (`PostFrameView.standIn`): the same header,
-  ground (paper, black for a video) and the card's picture where the post goes, held until the
-  embed is in. Before, it landed on a white page with the picture under the status bar, then
-  jumped to the frame.
-- **The post frame's fallback reads clearly:** Try Again in the header's action blue
-  (`accentTextOnGlass`), and the filled button on `Palette.accentFill` (`#2366F0`, 5.0:1 with
-  white; Lagoon gave 4.2:1).
-- **Send in Plain at the accessibility text sizes** opens at the large detent, with a one-line
-  card and a message field of at most three lines; every size has 16 pt between sections. The
-  people to send to are on screen from the start on an SE.
-- **The page sheet's row and zoom glyphs keep the grid's size** (Large) while the row's words
-  keep growing, as Settings' row icons do (ui-reference, the grids' rule).
-
-
-## Messages design pass: one look across every surface (2026-12-05, msg-design-pass)
-
-Fresh captures of the integrated Messages (list, conversation, composer, group and Info, Send in
-Plain, the post frame, Passport, safety, Site Comments, the intro's step and the update intro) on
-the iPhone 17 light and dark, an SE at accessibility XL text and the Duo's outer and inner
-screens, read together and reviewed by Codex for consistency. What changed, all in shared
-tokens or components:
-
-- **One title type.** A conversation's name in its header is New York at the headline size
-  (`MessagesDesign.titleFont`), as the list's "Messages" and every sheet's title; it was a small
-  sans semibold, so the person read as a caption, not the screen's title.
-- **One avatar.** The initial is New York semibold everywhere (`MessagesDesign.avatarInitialFont`;
-  Plain's monogram, as a site without an icon), and the Passport's friends (requests, a scan) get
-  the same wash Messages gives them (`avatarTint(forAccount:)`). The user's own profile keeps the
-  neutral fill with its edge: Passport has no account id for it.
-- **One main button.** The empty list's Add a Friend, the Passport offer's Use a Passkey and the
-  post fallback's Open in <platform> are the Passport's main button (Lagoon a step deeper,
-  headline type, a capsule). The Passport offer uses Apple's own Continue with Apple control, as
-  the intro's Messages step does: the two places offer the same two ways in with the same looks
-  (before: ink + gray in Passport, black + Lagoon in the intro).
-- **The intro's sample bubbles are the product's**: the user's in ink, the friend's a paper card
-  with its hairline, the conversation's radius and insets (`MessagesDesign`). They were Lagoon and
-  white, a look Messages does not have.
-- **The list's search field is the sheets' flat capsule** (`SheetSearchRow` in UIKit), not the
-  system's lifted glass field no other Plain sheet shows.
-- **Two pinned conversations sit together**, each at a third of the width and centered, not at the
-  screen's two ends.
-- **Destructive rows are red on paper**: Info's Leave Group and Delete Conversation and a
-  request's Delete set `Style.destructive`, as the Passport's Delete Account and Settings' Clear
-  History and Data do (the paper sheet's ink otherwise takes the role's red).
-- **Title Case labels**: "2 Requests", "Send To".
-- **Send has a 44 pt target** around its 30 pt circle (`ChatSendButton`).
-- **Large text**: paper under the Passport sign-up's buttons, so the words above scroll beneath
-  them instead of showing through; the intro's Use a Passkey wraps instead of "Use a Pass…"; a
-  reported comment shows whole at the accessibility sizes.
-
-## Messages: Apple only, open sign-up (2026-12-05, msg-signup-simple lane)
-
-The owner, after testing sign-up on the Duo: "log in confusing, why do we need passkey if we have
-the Apple login already, and what's the code I need to enter afterwards?"
-
-- **Continue with Apple is the one way in**, for sign-up and sign-in alike: the server makes the
-  account when the Apple ID has none. Use a Passkey left the Passport's offer, the onboarding and
-  update intro's Messages step, and reauthentication (Delete Account reauthenticates with Apple).
-  The engine (`Sources/Messages`) and the server keep their passkey calls as a seam for phase 2;
-  no screen uses them, and `FeatureUI`'s passkey code (the sheets, the "No passkey was used."
-  dialog, the passkey reauth) went. The Debug-only Test Sign-In stays, for the simulator.
-- **The invite gate is off in every environment** (server migration `0012_open_signup.sql`: the
-  column's default and the existing row). A data switch, not a code removal: the gate's
-  machinery and its tests stay (`gateOn()` in the flow tests), so the owner can turn it back on
-  with `UPDATE settings SET invite_gate = true`. The account cap (`max_accounts`, 200) still
-  applies: past it, `invite_required` comes with no ticket, and the app says "Messages isn't
-  taking new accounts right now." (`PassportFailure.signUpsClosed`). The moderation "away" switch
-  only acts while the gate is on, so it is dormant too.
-- **No invite step and no codes in the app.** Passport's invite stage, field, preview line
-  ("@ana invited you.") and the inviter's first composer went. Invite a Friend shares the same
-  `plainbrowser.com/get` link as Share Plain, with no mint, count or footer. An invite link
-  shared before (`/join#code`) still opens the Passport; its code is ignored.
-- **`plain-server testers` and `POST /v1/dev/testers` mint no codes by default** (`invites` 0);
-  the friends and the plain-friends bot sign in through the dev route, which never needed one.
-- Open for the owner: `FixedChoices.updateIntroMessagesShips` kept Messages' intro steps to Plain
-  Dev "until the invite gate lifts". The gate is off now; whether TestFlight gets them is a release
-  call, so the value is unchanged.
-
-## Messages UX pass: report, block, Site Comments, the intro's line, Share (2026-12-05, msg-ux-rest lane)
-
-Owner, after the Duo test: "user friendly to all users, ... not to stick to rules that in the end
-make it all confusing." Every changed line and the reason for it: `docs/research/messages-ux-pass-rest.md`.
-- **A ban names the rule, never its number.** "Reason: Harassment." A number means nothing to the
-  person reading it.
-- **The report sheet shows what goes before it asks why.** "What Plain gets" comes first, with a
-  footer that counts the message and the nearby ones. "Why are you reporting this?" comes
-  second. The spec put the categories first. People sending part of a private chat should see it
-  before they choose.
-- **The intro's privacy line in plain words.** This lane wrote "Not even Plain can read your
-  chats."; msg-signup-simple's "Only you and your friends can read them." landed first and is
-  kept, so it matches the sign-in sheet. Either way, no "End-to-end encrypted.".
-- **Site Comments names the site:** "Not run by nytimes.com." replaces "Not affiliated with
-  this site." (the line keeps the owner's place and scroll).
-
-## Share sheet: one outcome per pick; Site Comments' wait counts down (2026-12-05, share-fixes lane)
-
-The UX pass (`docs/research/messages-ux-pass-rest.md`) found three Share sheet bugs and two
-Site Comments gaps.
-- **Every pick is sent or not, whole, and on its own.** `ShareSession.send` returns a
-  `ShareResult` (sent picks, failed picks with a `ShareFailure`) instead of throwing at the first
-  failure. Each record is still written by durable rename, so a failed pick leaves nothing
-  behind, and the sheet says done only after every record that went is durable.
-- **Three causes, each in its words:** signed out (or another account) since the sheet opened;
-  the conversation left the trust snapshot since then (read again right before writing; an
-  unreadable snapshot decides nothing, the app's import checks every record); the record could
-  not be written (a full phone, most often).
-- **Review round (Codex, 6 findings, all fixed):** the session is read again before each write,
-  so a sign-out partway names the picks not written ("Messages signed out"); "gone" is judged
-  only from a snapshot under 80% of its size limit (a full one leaves old chats out); a failed
-  folder sync after the rename no longer reads as "not saved" (the record is in place, and a
-  retry would send twice); the only chat gone shows the failure, not "No conversations yet";
-  a mixed outcome holds 9 s under VoiceOver; answering a comment keeps a post limit, and only
-  the latest limit's timer lifts it.
-- **Offline is not a failure here.** The extension never goes online in phase 1: the record
-  waits and the app sends it, so an offline Send succeeds with the usual line.
-- **After a partial send the sheet stays open** with a line above the link; a pick that can be
-  tried again stays picked, a gone chat leaves the list, the sent ones are not sent again. When
-  nothing is left to try and something went, that line is the outcome and the sheet closes
-  after 4 s (`ShareChoices.outcomeHoldMs`).
-- **A failed Save for Later says so** and offers Save for Later again.
-- **The post limit's wait counts down** once a second (`TimelineView`), from the end time the
-  model keeps (`limitEnds`). A clock time ("at 12:45") was not needed.
-- **Two links to one site** are named apart for VoiceOver by their path's last part as words
-  ("nytimes.com, gift cookies", up to `FixedChoices.commentLinkSpokenWords`), or by their place
-  ("nytimes.com 2") when that part has no letters or is the same. A single link keeps its host.
-
-## Messages safety and the App Store gates (2026-12-05, fix-safety lane)
-
-Review package 4 (docs/research/messages-review-2026-12-05.md): M16, M17, M27, M28, M30, M31 and
-four minors.
-
-- **The ban notice is the Passport (M16).** A banned account's Passport (what the Messages chip
-  opens) shows the existing notice: the rule by name, "Think it's a mistake? Ask for a Review",
-  Sign Out and Delete Account. Both ask first, as on the signed-in Passport; Delete asks for the
-  same fresh sign-in (auth §7.3 lets both through while banned). While one runs it shows progress
-  and neither can be tapped again; a failed Delete says one line under them. A ban met while
-  reporting or blocking opens the Passport on the notice. The intro's Messages step keeps its one
-  line and ends, as before.
-- **The support link follows the build (M16).** `/support` on the web host of the build's own
-  server (`FixedChoices.messagesSupportURL(webHost:)`, `PassportEnvironment.supportURL`): Plain
-  Dev's goes to `dev.plainbrowser.com`, TestFlight's to `plainbrowser.com`. No host is written
-  into the notice. The server lane makes the route answer.
-- **Report and Block on a request, without accepting (M17).** Each request has a `…` menu with
-  Report… and Block @handle, the same report sheet and Block confirmation as everywhere else, shown
-  over the Passport. A blocked person's request leaves the list. A group invite reads "Sam added
-  you to Climbing Saturdays", or "… to a group" before its name has arrived; the group's name is
-  no longer shown as if it were a message.
-- **A deleted request can't be restarted without end (M17, server).** A DM request its recipient
-  deleted 3 times is not started again: the sender's later messages are accepted (the sender is
-  not told, as with a block) and reach none of the recipient's devices. Why 3: one mistaken
-  Delete, or a second try after a while, still gets through; a fourth is a pattern. The recipient
-  writing first or accepting ends it. Group re-adds are already bounded by 5 pending group
-  requests and the daily add limits.
-- **Rows open what they name (M27).** Add a Friend and the Requests row open those screens in the
-  Passport (`PassportHost.present(route:)`), not its home. Signed out, the sign-up comes first.
-- **Accept and Delete show their work (M28).** The tapped button shows a spinner, both wait while
-  it runs (a second tap can't race the first), and a failure is one line under that request:
-  offline and "too many tries" name themselves, else "Couldn't accept. Try again." / "Couldn't
-  delete. Try again."
-- **Notifications are "Not set up" until iOS asks (M30).** Never "On" before. The row's screen
-  has Turn On Notifications, which shows iOS's question once; after an answer it is Open Settings,
-  as before. Plain still asks by itself after the first send.
-- **VoiceOver acts on messages (M31).** Each message has custom actions built from its long-press
-  menu, in the menu's order (React with each quick reaction or remove yours, Reply, Copy, Edit,
-  Retry, Open, Unsend, Report…), with every link in its text first as "Open <site>". They are
-  built only when VoiceOver asks, so scrolling never pays for them. A double tap lands on the
-  bubble or the card, not on the row's empty half, so it opens what a finger would.
-- **Minors.** A report sent from the sheet and refused for the daily limit is dropped, not sent
-  later unseen; "Also block" still blocks, and the line says the person is blocked. A report
-  queued offline goes each time the event stream connects, not only at launch. A conversation's
-  Info has Report… and Block (or Unblock) rows, which show their sheet or confirmation over it.
-  Site Comments hides a person's comments only once the block went through; a failed block says
-  so and hides nothing.
-- **Codex code round (same night), all taken:** the request cap drops the sender's bundles of
-  every class, not only messages (a control bundle could reopen the deleted request on the
-  phone); a ban while a Passport screen is pushed clears the stack so the notice shows; a report
-  is posted by one sender at a time and a flush re-reads the row first (no double send, no send
-  after the sheet dropped it); over the limit with a failed Block, the footer says both.
-- **Codex design round (same night).** Taken: Block's glyph in the menu is red like its label.
-  Not taken: "invited you to" for group invites (the brief's words, and the person is already a
-  member until they decline); "Decline" for Delete (the placement spec's word, kept across Plain);
-  the privacy rows' look (a design-scene wrapper, not a screen people see); the ban link's
-  wording (unchanged existing copy).
-
-## The profile belongs to the account, not the device (2026-12-05, account-profile lane)
-
-The owner, after a reinstall lost the name: "we should have saved it for them. what kind of
-design is this, user data isn't per device." The name lived only in the device's session file
-(`StoredSession.profileName`), and the photo nowhere: the engine dropped it.
-
-- **The server keeps the profile sealed** (protocol §9A, api §4A). One opaque blob per account,
-  ChaChaPoly under a key HKDF-derived from the account key with its own label, salt the account
-  id. The server sees a revision, a time and a size, never the name or the photo. Rejected: the
-  name in the clear on the account row (the protocol's promise is that names never reach the
-  server in the clear); the name inside device lists (signed, public to every contact, and
-  rewritten only by the account key); a `sync` self copy (needs another live device, and a fresh
-  install has none).
-- **Revisions are compare-and-set; the person's save wins.** A write names the revision it read.
-  A stale background write (a name kept from before this rule) loses to the server's; the
-  person's own save is written again on top. A retried write that already landed answers 200.
-- **Ready means restored.** The account reads its profile during enrollment, before it shows as
-  ready, so the Passport, Messages and every `profile` body see the name at once. One request on
-  enrollment; nothing on an ordinary launch (phase 1 has one device per person), except a save
-  that has not reached the server yet, which is written at each start.
-- **No account key on this device** (iCloud Keychain off) already means a replaced key (protocol
-  §6, `enroll`). The old blob is then sealed under a key this device cannot hold, so the person
-  is asked for the name once, a name-only step in the sign-in (`PassportFlow.Stage.name`), and
-  the answer, empty included, is the new blob. Not Now does not ask again on this device. No key
-  transport was added: the old key is unrecoverable by design (§6 rule 5).
-- **The name from sign-up waits in the engine**, not in Passport's defaults. Apple's name travels
-  with the sign-in call and the engine keeps it with the session, which is where the account is
-  known; the handle step saves what the person typed the same way, and the engine writes it to
-  the account once the keys are made. `AppleNameMemory` shrinks to its one job no account can
-  do: Apple's name for an Apple ID whose sign-in failed before any account existed. The pending
-  slot and the per-account store are gone.
-- **A returning account's sign-in waits for ready.** The Apple or email button stays busy while
-  the device enrolls and reads the profile (at most `passportSessionWait` more), so the Passport
-  never flashes its home before the name step, and `onSignedIn` fires once the account is ready
-  (it may still turn out to need the name). Past the wait the home shows and the step follows.
-- **The handle step is the profile's answer.** A new account's name field is optional; the device
-  that sets the username writes the profile (empty name included), so a person who skipped the
-  name is never asked again.
-- **The photo is kept now**, in the blob and in a file beside the session, at most 160 KiB
-  sealed (a 320-pixel JPEG is far under). It is not yet sent to friends: `profile.avatar` needs
-  an attachment upload per conversation, left for the avatar lane.
-
-## Messages accounts and the device lifecycle: review fixes (2026-12-05, fix-accounts lane)
-
-Closes B3, M9, M10, M12, M13, M14, M15 and the account and sign-in minors of
-`research/messages-review-2026-12-05.md` (the "+tag" email ban is the server lane's).
-
-- **A phone without the account key waits, then asks; it never replaces the key by itself**
-  (B3; protocol §6 "Asking first"). Setup waits up to 60 s for iCloud Keychain ("Waiting for
-  iCloud Keychain"), then the Passport offers Check Again or Set Up on This iPhone, which
-  confirms in one plain sentence first. This replaces the account-profile entry's "no account key
-  on this device already means a replaced key": the replacement now happens only on that choice,
-  and the profile's ask-once rule still follows it. Why a minute: iCloud usually syncs within
-  seconds; longer leaves a first-time user on a spinner, and each start waits again.
-- **A sign-in carries its own 5-minute re-authentication** (auth §5.5). Asking a person who just
-  signed in to sign in again before Set Up on This iPhone (an email code twice inside the 30 s
-  resend wait) is a dead end for a first-time user; the sign-in is the same proof a reauth is.
-  Later, `reauth_required` runs the account's reauth and retries. Delete Account right after a
-  sign-in also needs no second step.
-- **The new key reaches iCloud only after the server takes it.** It waits as a device-only
-  Keychain item (`pending-account-key.<id>`), so a refused replacement can't overwrite the real
-  key on the person's other devices.
-- **Sessions ended by another device or a deletion say why** (auth §7.7): `ended_sessions` keeps
-  the token hash and reason for 90 days. A phone whose account was deleted elsewhere erases
-  everything, the account key included (M14); a replaced or removed phone keeps its data and
-  says why on "Sign in again". The 401 keeps `session_invalid` and adds `reason`, so older apps
-  behave as before.
-- **"Sign in again" never makes an account and never erases without asking** (M10). With a
-  session still on the phone, Apple and email sign-ins send `allow_create: false` (email gained
-  the flag; no account answers 404 `no_account`, "No account uses that. Sign in the way you did
-  before."). An email account's "Sign in again" opens on the email step. A sign-in that reaches
-  another account is held: "This is a different account. Messages on this device from your other
-  account will be deleted." Use This Account erases; Cancel ends the new session.
-- **One enrollment at a time, and nothing written after a Sign Out** (minors). A second resume
-  waits for the running enrollment; a session epoch moves on every sign-in and erase, and an
-  enrollment that sees it move stops before it writes (and removes a store it made).
-- **Dead list entries are removed, and only dormant ones are evicted** (M12, protocol §5
-  "Dormant entries"). The server marks signed-out entries (`signed_out`); every enrollment drops
-  them; at the cap the oldest dormant entry goes, and with none dormant setup says "Messages is
-  on too many devices". Sign Out with the account key, not on the last device, removes itself
-  from the list first.
-- **Prekeys are pending before upload and retried byte for byte** (M13, protocol §7 rule 1),
-  with the enrollment's prekeys kept beside the session until its answer is known; orphaned
-  private prekeys are deleted. Engine migration `m4.pending_prekeys`.
-- **Sign Out works offline** (M15). The data goes at once; the token is kept alone
-  (`sign-out-token`) and each start or background wake removes the push token, then ends the
-  session, until the server confirms.
-- **An update is not a fresh install** (M9). Messages' own files in Application Support (the
-  session file or the store) mean this install signed in before: the fresh-install mark is set
-  and nothing is deleted.
-- **Background refresh** (minor). A daily `BGAppRefreshTask` (`<bundle id>.messages-refresh`,
-  the `fetch` background mode) keeps prekeys ahead and finishes a pending sign-out, so a phone
-  not opened for weeks stays reachable. iOS decides when it runs; an app never opened gets few
-  wakes, which is the accepted limit.
-- **Account-state minors.** A ban that reaches the open stream is checked with
-  `GET /v1/account/status` instead of being shown as "Sign in again"; a banned phone asks again
-  at each activation, so an unban is noticed. "Update required" is kept for the process's life,
-  so later events can't flip the screen back. An error for a token the phone no longer holds
-  never ends the current session. A Delete Account whose answer was lost counts as done once the
-  phone learns `account_deleted`.
-- **Design round (Codex, captures).** Taken: Cancel on every destructive confirmation; "Check
-  Again" instead of "Keep Waiting"; the wait's line says iCloud is bringing the key; the friend
-  rows (scan, share, add, requests) hide while setup waits, since they need this phone's keys.
-  Not taken: naming both accounts in "This is a different account" (a signed-out phone no longer
-  shows the old handle; left for the profile lane), and moving the session-end line above the
-  sign-in buttons (the shared sign-in form's layout, owned by signup-reveal).
-
-## Messages trust and delivery: what a key change leaves behind (2026-12-05, fix-trust lane)
-
-Review package 3 (docs/research/messages-review-2026-12-05.md): B4, M1, M2, M3, M6 and the six
-trust and groups minors.
-
-- **The pin is stored whole and read back as it was** (`contact.trust_record`, migration
-  `m4.trust`). A relaunch used to rebuild a pin by replaying its stored chain through the list
-  rules from the first list, so an accepted key replacement became a candidate again: the friend
-  was `changed` once more, with no banner, and messages both ways stopped (B4). The record keeps
-  the accepted chain, the history, every removal with its queue place or time, the retired keys,
-  the candidate with its positions, and the deleted mark. Reading it checks each list's signature
-  and the chain's links and that the pinned key is the head's; a record that fails falls back to
-  the stored chain, now taken as accepted as it stands (never replayed). `contact_device` also
-  gets `removed_at_q` and `removal_learned_at`, the spec's columns, which were never written. Any
-  change to a pin is saved, also an `unchanged` outcome: a `device_list` row that settles a
-  removal first learned out of band (minor). Rejected: filling the spec's columns alone (the
-  candidate chain, its per-version positions and the retired keys have no columns).
-- **Accept releases what waited** (M1). `acceptCandidate` applies waiting commits, then checks
-  held envelopes again, each at its own place: its queue number for the sender's device and its
-  `seq` for the membership version (`Opening.Place`), as protocol §10 rule 3 says. Before, a
-  re-check ran against the current list and the current receive state, so in a group that had
-  moved on every held message failed `not_member` and was deleted. A held envelope is deleted only
-  when a check at its own place fails; one whose conversation cannot be read now stays.
-- **A commit row's actor key is only the queue-relative one** (M2). The fallback to "any device
-  this account ever had" let a removed (or stolen) device's key move a group, add a reader
-  included. When no trusted key is found after a list fetch, the row is not applied and not
-  dropped either (it used to be consumed and skipped, losing the group's later messages): it is
-  stored in `held_commit` at its place in the queue and acknowledged, so the rest of the queue goes
-  on. Later commits of that conversation wait behind it, and every envelope after it waits in
-  `held_envelope` (reason 2), whatever version it names, so nothing is checked against the chain
-  as it stood before the commit. A `device_list` row, an Accept or the next start applies them in
-  order (`MembershipChain.applyCommitRow(admitted:)` takes the row's own `seq`). Only what can
-  still become valid waits: a commit whose signature no known key of the device verifies, or that
-  a device removed before the row's place signed (a revoked key), is refused and the
-  conversation says "Can't verify this group." Waiting is bounded: 64 commits per conversation
-  and 30 days (`FixedChoices.messagesHeldCommitsPerConversation`, `messagesHeldCommitMaxAge`),
-  past which the conversation can't be verified. Rejected: leaving the row unacknowledged, which
-  would stop every conversation's queue behind one friend's unaccepted key change. Gap fills
-  (rule 4) keep the chain rule, as the protocol says.
-- **"Not delivered to Ana"** (M3, and the restore minor). The accounts a send leaves out are saved
-  with the message (`message_exclusion`) and shown under the bubble, in the failed color, on every
-  such message, with no action: it goes by itself. A DM whose other side waits for Accept keeps the
-  message whole in the outbox (nothing goes to only this account's own devices); Accept sends it
-  under its own id. A message that reached everyone else (a group, or a DM sent while the server
-  showed an older list) gets a copy for that account alone after Accept, or when the account
-  publishes a list again, inside the 7-day resend window; an unsend or edit of the original
-  follows to its copies. A copy is a whole `message` bundle as the server requires (api §5 check
-  7): this account's own devices get a self copy (known here by its id, so no second bubble) and
-  every other member is named excluded. The kept text is erased with the message, and once the
-  copy lands or the window ends. Wording: the protocol's "Not delivered to Ana" stays (Codex's
-  design round offered "Delivery to Ana paused"; the spec's words were kept so the line reads the
-  same wherever the protocol shows it). Known limit: a reaction or reply to a copy does not link back to the
-  original on the sender's side. A 409 `devices_changed` that carries a list this device refuses
-  (a server restored to an older list), or a key change, leaves that account out of the send
-  instead of resealing to it four times and then failing for everyone (api §14).
-- **A new chat survives a network blip** (M6). The first row of a conversation needs every
-  member's pin and their list history; a fetch that fails for want of the network (no answer,
-  5xx, 401, 429) makes the row wait and come again. Before, the failure was swallowed, the chain
-  could not verify, and the row was dropped for good.
-- **A group name names the state it is sealed at** (minor). A `group_meta` queued before a
-  membership change, or resealed after a 409, named the old commit, so every device refused it.
-  The outbox rebinds it at seal time (`MessagesEngine.sealedContent`).
-- **The server's unsigned `conversation_state` never erases history** (minor). Api §8: the server
-  deletes nothing but a request still pending, and an accepted conversation never becomes a
-  request again. So `deleted` clears only a request, and neither `request` nor `deleted` moves an
-  accepted conversation (two rows in a row cannot either); deleting a whole conversation travels
-  signed, as a `sync` self copy.
-- **"Verified" is the key that was scanned** (minor). A Passport check stages the pinned key (or
-  the candidate's exact head list) it matched; Add acts only while it is still that one and ends
-  the attempt otherwise. `verified_at` is cleared whenever a pin leaves `verified`.
-- **The notification extension's copy follows device lists** (minor): a queue batch that changed
-  trust without touching a conversation writes the trust snapshot at once.
-- **Not built here**: the conversation row "Ana's identity changed." with Accept and the composer's
-  "Accept to send" (placement §5). Built since: "Messages: the Accept row" (2026-12-06).
-- **Codex rounds 2 and 3** (security): an envelope's bindings to its row are checked before it
-  waits; held envelopes are deduplicated and capped at 1000 per conversation
-  (`messagesHeldEnvelopesPerConversation`; past it, "couldn't be opened"); a conversation stored
-  unverifiable is never rebuilt by a later row; what waited goes with its conversation; recovery
-  fills a membership gap and runs again on each connect while commits wait; an existing replay
-  record stops every effect (storage R1), and every re-check runs in line with the queue. Known
-  limit: a copy's self copy shows a second bubble on this account's other devices (phase 1 has
-  one device per person).
-
-## Messages delivery: what is sent, what retries, what the counts say (2026-12-05, fix-delivery lane)
-
-Review package 5 (`docs/research/messages-review-2026-12-05.md`: M4, M5, M7, M8, M22, M23, M24,
-M29 and the sending and interface minors).
-
-- **A link that is not https goes as text.** A card carries only an https page (protocol §9
-  `card`), and every device refuses any other card, so the engine turns such a card into its
-  address in the text (`linkAsTextUnlessHTTPS`, every path: composer, Send in Plain, the Share
-  extension's records). The composer and Send in Plain build no card for an http page.
-- **An inline reply sends from the background.** The send loop runs only while Plain is active, so
-  a reply from a notification runs the outbox itself (`sendDueNow`) under a background task
-  (`UIApplication.beginBackgroundTask`) for up to `NotificationChoices.replyWait`. One drain runs
-  at a time; a second asks the first to look again; the wait's deadline cancels the drain. Boot is
-  one shared task, so a background launch's first call waits for the store instead of being
-  dropped, and a reply to a conversation the queue has not brought yet (the push showed its first
-  message) reads the queue first.
-- **"Not Delivered" needs real tries, and comes back by itself.** An item gives up for want of an
-  answer only after a full run of the backoff ladder past `messagesOutboxGiveUpAfter`, so a
-  message written before Plain was closed gets its tries. When the stream connects, unanswered
-  failures from the last `messagesOutboxAutoRetryWithin` (a day) go again with their stored
-  bundle; older ones wait for Retry.
-- **A send the store did not take shows "Not Delivered".** The service keeps what it carried, so
-  Retry stores it again and Delete takes the bubble away; nothing sits on "Sending" with nothing
-  behind it.
-- **What a connect repairs** (`didConnect`): the unanswered sends above, the push token when the
-  server has not confirmed it (`pushSentKey`, cleared on failure), read positions the server has
-  not confirmed (a refusal is final, no answer is tried again), and the unread summary.
-- **The unread summary moves read positions up, never down** (storage S6.12, a subset). The
-  summary now also carries `reads`, the account's read position in each of its conversations
-  (api §7), because a conversation with nothing unread is left out of the counts and a device
-  that was away would never learn it was read. Rejected: reading "left out" as "read" (a message
-  that came while muted, or whose count expired after 30 days, is not counted and would be marked
-  read without anyone reading it; Codex round 1). An older server without `reads` still moves the
-  listed conversations. The list keeps its own counts (S6.11's server-count caption is not built:
-  one number is less confusing). A message at or below the read position never counts as unread.
-- **A muted conversation raises no badge.** Its row keeps its count (notifications §5); the
-  service's `unreadCount`, the chip and the app badge leave it out. Mentions in a muted group are
-  not counted either (simpler; noted for the notifications lane).
-- **Group notices.** Joins, removals, leaves and the group's creation come from the stored,
-  verified membership changes (`membership_change`, each at its conversation `seq`), placed
-  among the messages when a window is read: nothing new is stored, and history from before this
-  account joined is not shown. A new name is a `system` row (storage kind 3) written when its
-  `group_meta` applies, so it has its place too; `system` rows are never unread, never the list's
-  preview, never given read receipts. Admin changes are not shown (quiet by design).
-- **A read-only composer says why**: "You were removed from this group.", "You left this group."
-  (left from another device: the last change is this account's own), "Can't verify this group."
-- **The composer counts down** from `messagesComposerCountdownFrom` (200) characters left of the
-  4,000, as "120 / left" stacked in Send's own column (a bare number made a first-time user guess;
-  words beside it would cover the text); past the limit it reads "23 / over" in red and Send dims
-  and stays off. The read-only reason keeps the secondary text's contrast (the field is no longer
-  dimmed) and shrinks, then truncates, in a narrow column (Codex design round). Send's target is a
-  44-point square around its 30-point circle, routed by the composer (the field clipped it).
-- **Drafts follow the conversation across screens.** The interface's model keeps the draft as
-  this process last wrote it, and a conversation reloads its field from it each time it comes on
-  screen, so the Duo's other screen never puts older text back after a fold. A refused edit comes
-  back into the field (never lost); a reply started during an edit brings the waiting draft back.
-- **A notification's tap lands.** On a cold launch the open waits (up to
-  `NotificationChoices.openWait`) for the window, the account and the conversation, then any
-  presented sheet closes first and the chat opens; signed out, Messages' chip path (the Passport)
-  takes it.
-- **Send in Plain** lists only conversations that can be sent to, and says "Sent to Ana" only
-  once the messages left (else "Waiting to send" after `messagesSendConfirmWait`, or "Not sent to
-  Ana").
-- **Smaller ones.** The connection line says "Messages can't be reached right now." when the
-  phone has a network (a path monitor tells offline from unreachable); Add People stops at the
-  group's room (32 people) and says so; the member list reloads when the group's size changes; a
-  quote of an older message reads back up to `messagesQuoteSearchPages` pages to find it; the
-  list re-lays every row when the text size changes; a group's new name counts when the info
-  sheet is swiped away.
-- **Not built: Unsend removing the other person's notification.** It needs Apple's notification
-  filtering entitlement (`com.apple.developer.usernotifications.filtering`), which Plain does not
-  have; devices register with `filtering: false` and the server sends no clear pushes. Request the
-  entitlement first.
-
-## Messages: production server (2026-12-05, fix-prod-server lane)
-
-Package 1 of `docs/research/messages-review-2026-12-05.md`, server code only. The lead makes the
-Railway service, database, bucket, domains and DNS by `docs/messages-prod-deploy.md`.
-
-- **Prod refuses to start half-configured (M32).** `PLAIN_ENV` is required everywhere (no silent
-  dev default). In prod, Load also requires the Sign in with Apple key, the APNs key, the bucket,
-  the Resend key (mail `off` refused), `PLAIN_TRUST_PROXY=1`, a valid `PLAIN_SUPPORT_EMAIL` (so
-  `/support` and the ban notice's appeal link never 404 there: the server half of M16),
-  `PLAIN_DB_VOLUME_BYTES` and host routing; the error names what is missing, never a value.
-  `apns_off` in `/readyz` is the second line. `GET_PLAIN_URL` stays optional by share-plain's
-  rule (an unset link never stops the service).
-- **`/startz` is the deploy check (M33).** 200 only once the API opened, which happens after the
-  migrations, the database check and any restore step. It reads no other check, so a bucket or
-  APNs outage never fails a deploy. `/healthz` stays the liveness answer for the monitor. Runbook:
-  fix forward; a rollback past a migration cannot start (operations 9.6).
-- **Disk and archive checks (M34)** as operations 9.2 wrote them: `pg_database_size` over 85 % of
-  the volume; `pg_stat_archiver` failing more recently than archiving, 60 evaluations in a row. A
-  database that never archived reports nothing.
-- **`expire_history` (M19)**, daily, `devices/history.go`. "Ever a member" is the member list
-  (deleted accounts stay there) plus `former_members`; the commit signer is read from the commit
-  bytes, and an unreadable commit keeps the history. Candidates are walked in pages, so ones that
-  must stay never hold later ones back; each deletion takes `reports` in SHARE mode and checks
-  again, so a report committing at that moment keeps the keys. The account's device rows go with its list
-  history (the migration's own rule: kept while the history is). Attachment rows stay for their
-  own 30-day life.
-- **The sign-up cap counts accounts with a handle (M20).** Creation counts `state = 'active'`
-  accounts under the counter row's lock (which still serializes creations and still counts every
-  account). No counter rewrite, so a build still serving during the deploy cannot skew it. Chosen
-  over expiring pending accounts in hours: a person who signs in and comes back tomorrow keeps
-  their account. Setting a handle is never refused for the cap, so it can be passed by the
-  accounts waiting at the handle step (≤ 50 a day). `accounts_cap` at 90 % is the alert. Residual, accepted for the alpha: someone who completes handles can still fill the cap in
-  days; the alert gives the owner time to raise the cap or turn the gate on.
-- **Email abuse (M21).** One code row per address and purpose (a new table,
-  `email_purpose_codes`, so the build still serving during the deploy keeps its own
-  `email_codes`; a later migration drops that), so a sign-in never replaces a Delete Account
-  code. The 30-second wait is checked first and counts nothing, not even the source's 20 starts
-  an hour or the account's re-check limit; 5 codes an hour and
-  10 a day per address and purpose, counted only when sent. Wrong codes count per address, purpose
-  and source, so a stranger's guesses never lock the owner out (guessing stays ≤ 5 tries per code,
-  ≤ 50 a day in 10^6). A daily send budget for the whole service (`PLAIN_MAIL_DAILY_BUDGET`, 90:
-  under Resend's free 100) answers `email_unavailable` past it; `email_budget` at 80 %. Residual:
-  someone who knows an address can still use up its 10 codes for a day, and five wrong guesses
-  from anyone still end the code the owner holds (they ask for a new one). Closing that needs a
-  per-start secret the app sends back at finish: a client change, deferred to the account lane.
-- **A ban covers an address's other forms.** Tags for the address as typed and its canonical form
-  (no `+tag`; Gmail without dots, googlemail as gmail). The sign-in identity stays as typed.
-- **`account_deleted` leaves the delete transaction.** `finish_deletes` runs the reconcile, then
-  the fan-out, which sets `notified_at` (operations 5.1 as written; the delete transaction now
-  locks only its own queues). Its audience includes conversations the account was removed from
-  meanwhile (`former_members`). `deletes` in `/readyz` after an hour unnotified.
-- **A global attachment storage budget**, `PLAIN_STORAGE_BUDGET_BYTES`, default 50 GiB (about
-  $0.75 a month, far under the $20 cap): past it reserve answers the existing `429 quota` with an
-  hour's wait (no new client code); `storage` at 90 %. Soft: two reserves at once may both pass.
-- **`/c`** is one static page (site-comments §9): Open in Plain hands the fragment to the app as
-  `<scheme>://open?url=https://plainbrowser.com/c#<host>/<id>`, after a shape check; the app's own
-  `SiteCommentLink` rules decide.
-- **Client address behind Cloudflare.** `CF-Connecting-IP` is read only with
-  `PLAIN_TRUST_CLOUDFLARE=1` and only when the edge address Railway saw is in Cloudflare's
-  published ranges (embedded, 2026-12-05). Both conditions, never the header alone.
-- **Routing (B2).** The Worker on `plainbrowser.com/*` passes every path but `/` and `/a/*` to
-  Railway with the Host kept; the apex `CNAME` is proxied (SSL mode Full, Railway's rule);
-  `api.` stays DNS-only for the stream. Steps in the deploy checklist.
-- **Codex code round (security focus), taken:** the new code table instead of a new key on the
-  old one (deploy overlap); the cap counted in the gate instead of a counter rewrite (same
-  reason); paging in `expire_history`; the `reports` lock before deleting keys; former groups in
-  the deletion fan-out; source and re-check limits counted only after the wait. **Deferred:** a
-  per-start secret so a stranger's wrong guesses cannot end the owner's code (needs the app).
-
-## Account data follows the account: settings record and history log (2026-12-05, fix-history lane)
-
-Review package 6; design in `docs/messages-account-data.md`, bytes in protocol §9B and §9C, wire
-in api §4B and §4C. Owner: "for the chat history accounts need to sync across devices and ensure
-it doesn't break apart and make conversations incoherent."
-
-- **Two stores, both sealed under keys the account key derives.** A settings record by revision
-  (like the profile) for what a person chooses, and an append-only history log for what the
-  account received. A record answers "what is the value now" for a new phone; a log answers "what
-  happened" without replaying settings history. Messages travel as before; the log only fills
-  what a device's queue missed, so one idempotent apply path makes backfill and live sync the
-  same thing (no seam at enrollment).
-- **The log keeps envelopes as opened, not rebuilt messages.** Every own device that accepted a
-  row makes the same record id (HMAC over conversation, `seq`, sender, device, client id), so the
-  server keeps one copy and dedupes with `ON CONFLICT DO NOTHING`. Applying a record runs the
-  existing rules (`seq` order, newest reaction, text edits by `seq`, parked effects, `cleared_seq`
-  and replay keys), so the order the records come in does not change the result.
-- **Older history goes up once as snapshots.** Messages stored before this build become one
-  snapshot record each (marked at migration time, `history_seed`), so the first new phone gets
-  the old chats too. A snapshot only fills a missing message; an edit at or below its last edit
-  `seq` is not applied twice.
-- **Unsend and Delete forget.** The erased messages' record ids go to `POST /v1/history/forget`;
-  the server never stores those ids again. Each message row now keeps its author device for this.
-- **Settings are operations merged on the server's revision**, never a snapshot overwrite: two
-  phones that pin at once both keep their pin. `cleared` takes the maximum.
-- **Read Receipts are Off until a phone has read the account's choice** (M18). Others' Read
-  shows only while the switch is On; Off drops `read` receipts still queued. A device that held Off
-  before this build writes Off when the record has none.
-- **Pins and "marked unread" moved into the engine**, out of `UserDefaults` and memory. Pins a
-  phone kept move to the account once it is ready.
-- **Trust follows the account.** A verified mark made on one phone marks the same key verified on
-  the others; an identity change accepted on one is accepted on the others when the candidate key
-  matches. A device change on the same key (a fork) is never accepted this way: it stays each
-  phone's own question.
-- **Names reach friends' new devices (M25).** A `device_list` row that grows a friend's list, and
-  an accepted key change, send this account's `profile` again to every conversation with them, and
-  the group's name from each admin of a named group they share. Adding people sends the name at the
-  new version.
-- **The profile photo picker is hidden** (`FixedChoices.profilePhotoToFriends`, M26): friends do
-  not receive the photo yet, and a photo only one's own devices show would mislead. A photo
-  already set can be removed. (Closed 2026-12-07: friends receive it, see "Messages: profile
-  photos".)
-- **Costs.** 64 MiB of log per account (oldest trimmed, `floor` reported), 8 GiB per server
-  (507 `history_full`, sends unaffected), settings ≤ 64 KiB. About $2 a month at the worst case of
-  the server cap; a tester base costs cents.
-- **Deferred:** keeping card pictures past the server's 30 days for history (a per-account keep
-  budget, design §5); the group-name and verified-mark paths have no fake-server test (the fake
-  server is DM-only and has no scanner).
-
-## Forms with the keyboard up, and the Return key (2026-12-05, fix-keyboard-layouts lane)
-
-- **Chosen:** one rule for every Messages and sign-in form (docs/ui-reference.md, "Forms with the
-  keyboard up"): the open field and its line stay above the keyboard; where the whole form fits
-  over the keyboard it all stays in view (the intro's Not Now with it); what gives way first is
-  decoration, then the heading. On a phone the intro's dawn window closes to a band while a
-  Messages field is open (`IntroLayout.windowHeight(typing:)`), and the heading steps aside where
-  it can't fit with the form (the sheet and the intro), instead of being cut in half at the scroll
-  view's edge. List notes (both reports) scroll themselves clear (`revealsAboveKeyboard`).
-- **Why:** the owner saw the fields "collapse weird" on the Duo's outer screen, where the keyboard
-  takes most of the height; captures with the keyboard up (`KeyboardCaptureTests`, every matrix
-  row) found Not Now under the keys on the intro, "Your Profile" cut under the dawn window, the
-  sheet's heading cut under its header, and both reports' notes under the keyboard. One shared
-  rule from the scroll view's own room, never a per-device size.
-- **Why not hide Not Now or move it to the top row:** the top row holds Skip (the whole intro);
-  two ways out side by side read as the same thing. Not Now stays the form's last control, kept in
-  view when the form fits and a scroll away when it doesn't (AX sizes, phones on their side).
-- **Return key (owner):** Next moves on, the last field's Return performs the action, and when the
-  action can't run the keyboard stays and the line says why. The username's Return during its
-  availability check continues once it is free (`PassportFlow.submitHandle`). A hardware Return
-  sends in both composers, Shift-Return makes a new line; the on-screen Return makes a new line,
-  as in Messages. Marked text (Japanese input) keeps Return to confirm it in the chat composer.
-- **Matrix:** two rows added, `17-ax3` and `duo-outer-ax3`, for an accessibility text size with
-  the keyboard up on the standard phone and the outer screen.
-- **The room over the keyboard comes from the scroll view** (`visibleRoom`, its container less its
-  insets), not a GeometryReader around it: in the Passport sheet the reader kept its full height
-  with the keyboard up, so the heading stayed and was cut. The form scrolls again whenever that
-  room changes (the keyboard rising or settling) and whenever it grows (a line, the spam line);
-  each newer scroll cancels the one waiting.
-- **The hidden bar's Messages glyph and dots change without animation** (2026-12-07,
-  fix-composer-return). On a phone Messages is a full-screen surface over the bar (alpha 0).
-  Reading a conversation there changed the unread count, and the pill's glyph fade and More's dot
-  (`AddressPill.updateLeadingGlyphs`, `UnreadBadge.setShown`) animated out of sight: UIKit never
-  closed their animation states, so XCUITest waited 60 s before each later step and
-  `KeyboardReturnTests.testComposerReturn` ran past its 2 minutes on the iPhone 17 (the Duo shows
-  Messages beside the bar and was fine). Found with `-PlainIdleProbe`; the same on `perf-baseline`,
-  so not from the send fix. `applyMessagesEntry` now runs under `performWithoutAnimation` while
-  the surface is shown, and both fades honor `UIView.areAnimationsEnabled`. Nothing a user could
-  see changed.
-- **Hardware Return is a key command** (`ComposerTextView.keyCommands`, priority over the text
-  system, refused while text is being composed) and, in SwiftUI, `onKeyPress` with the first
-  responder asked about marked text (`KeyboardComposition`). Known gap: the test Macs' simulator
-  hands a typed hardware key to the window and to no text view while the on-screen keyboard is up,
-  so `KeyboardReturnTests` skips its hardware half there; the device pass checks it on the Duo or
-  an iPad with a keyboard.
-- **The report sheet ends at the keyboard** (`KeyboardFittingSheet`: the hosting view's bottom on
-  `keyboardLayoutGuide`): presented as a plain `UIHostingController` form sheet, its list kept no
-  room for the keyboard and the note stayed under it on every phone.
-- **Messages sheets with a medium detent open to the large one** when their own field takes the
-  keyboard (`KeyboardExpandingSheet`): at AX3 on the Duo's outer screen the group's name sat
-  under the keyboard in the half sheet.
-- **Codex rounds:** code round 1 (four findings, all fixed: composed text and a hardware Return in
-  Site Comments, stale delayed scrolls, the spam line's growth, the heading check's padding); code
-  round 2 on the follow-ups (the sheet's observer across deinit isolation, Command/Control-Return
-  left to the system; both fixed); design on
-  the contact sheets (no blocking issues; Not Now is a scroll away, peeking over the keyboard, where
-  the form doesn't fit; Site Comments' "−12" over-limit count is left to that screen's lane).
-
-## Messages test flakes: one test race, three engine races (2026-12-05, fix-history-flake lane)
-
-- **`aNewPhoneGetsTheHistory` was a test race, not a sync bug.** Ben's reply and Ana's next
-  message were in flight at once; the server gave Ana's the earlier `seq` about 1 run in 10. Every
-  phone, and a new phone reading the log, showed that same order; the test expected the other one.
-  Ana now answers once she has Ben's reply. `messagesInFlightTogetherTakeTheServersOrder` holds
-  Ben's bundles so the reversed order is checked on every phone.
-- **An outbox item is named by its row number and its client id.** `outbox.id` and `message.id`
-  are rowids, and SQLite gives a deleted row's number to the next insert. A message unsent while
-  it was being sealed, then another message: the seal wrote the first one's bundle into the second
-  one's row, so the unsent message reached the friend and the new one never left, though it showed
-  Sent. Every write on an item's row now also matches its `client_id` (never reused), and its
-  message writes check the message's `client_id` read with the item.
-- **A reply that races its conversation's arrival is not dropped.** The stream could store the
-  conversation between the reply's first try and the check for it; the reply was then refused. It
-  now reads the queue and tries once more whenever the first try fails.
-- **A stopped stream takes no more rows.** A row that reached the stream while it was busy with
-  another was still taken after Plain went to the background. It now waits for the queue.
-- **The convergence test waits for the end state** (Ben's Read on every phone), not the first
-  moment Ana's phones agree, when Delivered could still be on its way.
-
-## Messages: the Accept row (2026-12-06, fix-accept-row lane)
-
-A friend's key change (a new phone without the account key, a reset, a reinstall) held their
-messages until the user scanned or opened their code. Owner: build the in-chat row now; "make it
-fit into our style … as seamless as possible; if not, ensure it is elegant and makes sense to the
-user." Research: `docs/research/messages-key-change.md`.
-
-- **One row where it happened, in every conversation shared with them.** The moment a contact
-  moves to `changed`, each active DM or group with them gets a `key_notice` row (`m5.key-notice`)
-  at the conversation's `ingest_seq`: after the last message this device has, before its own that
-  wait. A second list from the same change adds nothing. The row is this device's own line: never
-  sent, never in the history log, never unread or the list's preview.
-- **While it waits:** a quiet card in the middle of the column (paper card, a key mark): "Ana's
-  identity changed." and one plain line, "Usually a new phone or a reinstall. Accept, and waiting
-  messages go through." **Accept** (filled) and **Check Code** (plain). Calm on purpose: every other
-  messenger shows a key change as one quiet line, and the usual cause is harmless. A device change
-  on the same key (a server fork) reads "Ana's devices changed." with Accept only: no code settles
-  it.
-- **Accept** is protocol §6's plain Accept (`acceptCandidate`, unverified): held messages show at
-  their place in the queue, what waited for them goes, and the trust choice goes to the account's
-  settings record. **Check Code** opens the Passport's scanner; a code that matches the new key
-  offers Accept there, which pins it verified.
-- **Settled on every device:** any path out of `changed` (Accept here, a scan, the trust choice
-  from another phone) sets `accepted_at`, and the card folds into one line, "You accepted Ana's new
-  key.", with a check. Pending is read, not stored: a row waits only while it is its person's
-  newest and the contact is still `changed`.
-- **The DM's composer** keeps working and says what sending waits for: "Waiting for you to accept
-  Ana's new key" in place of "Message". A group sends to everyone else meanwhile, as before ("Not
-  delivered to Ana" under the bubble).
-- **The list** shows a key mark (`person.badge.key.fill`, the accent) in the row's state slot,
-  after a failed send and before waiting, muted and pinned; VoiceOver reads "Ana's identity
-  changed."
-- **Delete** drops settled rows with the messages and moves a waiting one to where the history now
-  starts, so Accept is there when the conversation comes back.
-- **Accessibility:** the card's words read as one element with Accept and Check Code as its
-  actions; the buttons are their own elements too (Voice Control). Dynamic Type: the buttons stack
-  when side by side would not fit; the card caps at `FixedChoices.messagesKeyChangeMaxWidth` on
-  the Duo's wide screen.
-- **Signposts:** `messages.acceptKey`, `messages.checkCode`.
-- **Codex code round (security focus), taken:** Accept carries what the row said, and the engine
-  accepts only while the candidate is still that kind (a device change that became a new key is
-  reworded and asks again, never accepted under "devices changed"); a contact still `changed` gets
-  its waiting row in any active conversation that lacks one (stored before rows existed, a request
-  accepted later), found by the list read and written only then. Accepted limit: a second new key
-  that replaces the first before Accept is accepted by the same tap, as protocol §6's Accept
-  always did (same words, unverified either way; Check Code is the verified path).
-- **Codex design round, taken:** the composer's line never ends in an ellipsis: where "Waiting for
-  you to accept Ana's new key" does not fit (the Duo's side pane, accessibility text sizes) it
-  reads "Accept to send" (placement §5's words), and VoiceOver reads the whole line. **Not
-  taken:** "security code" for "identity" and "key" (placement and protocol name it "identity
-  changed", and the lead's brief fixed the three lines); a quieter "Not delivered to Ana" (fix-
-  delivery's line, used for every left-out send); preview text in the list row (the owner asked
-  for a symbol, not words); renaming Check Code (the brief's name).
-
-## Messages: when Plain asks for notifications (2026-12-06, notif-permission lane)
-
-- **Owner (2026-12-06):** "the notifications permission is kind of hidden." Research:
-  `docs/research/notification-permission.md`.
-- **Chosen:** a Turn On card in the one-page sign-in flow, right after the sign-up's print, and
-  after a sign-in to an existing account too (a new device is where the permission is new). It
-  shows a friend's message as the notification will look, "Know when friends message you.",
-  **Turn On** (then iOS's question) and **Not Now**. Same card on the Passport sheet and on the
-  intro's Messages step, so onboarding and the update intro follow one rule. Never before sign-in,
-  never on another intro step. The sheet closed on the card counts as no answer.
-- **The second chance:** one line over the composer, "Know when Ana replies." ("…the group
-  replies." in a group) with Turn On and ×, after a message the person sent has left. It replaces
-  the old direct iOS prompt after the first send (no warning, an alert over the conversation).
-- **After a no:** the Passport's row says "Off" (was "Off in Settings") and opens Plain's
-  notification settings (`openNotificationSettingsURLString`). Nothing asks again.
-- **Per device, not the account:** the counts (`Passport.notifications.stepAnswers`,
-  `.lineShows`, in `TestIsolation.defaults`) live on the device. The permission and iOS's one-time
-  question belong to this install: a no on the iPhone says nothing about the iPad, and an account
-  setting would keep a new device from ever being asked. They are not user data, so the account
-  rule does not apply; they survive sign-out, so a second sign-up on the same phone is not asked
-  again.
-- **State:** iOS's answer is read when the app makes Messages (launch, or the intro's step), each
-  time Plain becomes active, as a sign-in flow opens, and after every Turn On
-  (`PassportNotificationsAsk`). Unknown counts as "don't ask".
-- **Provisional: not used** (`FixedChoices.notificationsProvisional`): quiet delivery hides a
-  friend's message.
-- **Turn On, not Continue:** the HIG's single-button pre-alert rule names camera, microphone,
-  location, contacts, calendar and tracking, not notifications. Push can't be required (4.5.4), so
-  a way past the card is right. iOS's alert follows at once and is where the choice is made.
-- **Registration:** a grant runs the existing path (`PassportNotifications.onAuthorized`, which is
-  `MessagesPush.registerIfAuthorized`).
-- **Signpost:** `passport.notifications` (turnOn, notNow, line, lineTurnOn, lineClose).
-- **Codex code round, taken (3 minor, none blocking):** iOS's answer still unread when the print
-  ends or a sign-in lands is read first, then the card decides; the conversation's line shows only
-  while that conversation is on screen; the line goes when iOS answers elsewhere (the Passport's
-  row, Settings).
-- **Codex design round, taken:** no Done beside Not Now on the sheet's card (a swipe down still
-  closes it, counting nothing). **Not taken:** an "Example" label on the preview banner (the
-  intro's conversation picture uses the same made-up Ana with no label, and the heading frames
-  it); tighter spacing (the buttons stay low in one hand's reach, as on every sign-in part); a
-  "Change in Settings" line under the Off row (the brief fixes the row as "Off", and its sheet
-  says Open Settings).
-
-## Messages: a new phone, New Message and the chat's edges (2026-12-06, r2-new-phone-ui lane)
-
-Round 2's package 4 (docs/research/messages-review-2026-12-06.md §7) and the owner's New Message
-routing.
-
-- **A new phone says where setup stands everywhere (N4).** One set of words
-  (`MessagesWording.setupTitle`/`setupDetail`, by `ChatSetup`) on the Passport's setup rows, the
-  intro's Messages step and the Messages list: what is happening and what to do, never an empty
-  silence. Publishing counts as setup too: Scan, Share My Link and Add a Friend wait for all of it,
-  not only for the choice. The intro shows the status over Continue, with Check Again (or Try
-  Again) for a choice; Set Up on This iPhone stays on the Passport, behind its confirmation and
-  fresh sign-in. The list shows a setup line over what was restored, or the setup in the empty
-  list's place, with Open Passport for a choice. Add a Friend asked for from Messages while setting
-  up opens the Passport on its setup rows (`PassportCoordinator.open`).
-- **New Message opens at once (owner, 2026-12-06).** A tap on a person opens the conversation with
-  them, as in iMessage; there is no Start step. A group is its own step: New Group (the first row,
-  with two or more friends) turns the rows into checkmarks under the optional name, titled New
-  Group with Back and Create; Create needs two people. The routing is one pure type
-  (`PeoplePicking`), tested without a screen. The sheet stays up while the conversation is made:
-  a failure keeps the picks and the name (review §4), and its line shows on the sheet.
-- **A failure line shows on top (review §4).** `MessagesViewController.say` puts the line on the
-  sheet that is up (Info, New Message), not behind it. Back in the group name field is a new try,
-  so a rename that failed can be sent again with the same name.
-- **The way to a held key change (N6).** "Not delivered to Leo" carries Review (and a VoiceOver
-  action). It goes to the key change row with Accept, reading earlier pages until the row is in,
-  at most `FixedChoices.messagesKeyChangeSearchPages` (100 pages, about 6,000 messages); further
-  back, one line says to scroll up. Chosen over pinning the row: the row's content belongs to the
-  r2-trust-policy lane, and the footer is where a person sees that something waits.
-- **A read-only chat keeps no draft (N11).** The composer drops its text and card when it turns
-  read-only and refuses text and Send while it is; the conversation clears the saved draft, and the
-  list never says "Draft" on a read-only row (the adapter clears it once).
-- **A long note never cuts the link (M7).** `MessagesNote` joins a note and what it goes with,
-  keeping the link (or a shared text) whole and cutting the note at a character's end. Send in
-  Plain and the share extension cut the note as it is typed or pasted and say "Your note was
-  shortened to fit."
-- **Pinned tiles carry the row's marks (review §4):** Not sent, else a key change waiting for
-  Accept, on the avatar's lower corner over the paper's color.
-- **"Can't verify this group. Start a new one."** The next step (protocol §10 rule 9: nothing
-  brings such a group back; a new group does).
-- **Update Plain (review §4)** under "Update Plain to use Messages." opens Plain's App Store page
-  for every install (`FixedChoices.passportUpdateURLs`; 2026-12-20, see "Leftovers" below).
-- **The Name screen (M26 leftover):** "Name" while `profilePhotoToFriends` is off; "Name and
-  Photo" again since 2026-12-07.
-- **Site Comments on a phone setting up (review §4):** `SiteCommentsAccount.settingUp`, one line
-  in the composer's place ("Messages is still setting up on this iPhone. You can comment once it's
-  ready."), no Reply, Like or Report until then. A failed next page says so at the foot with Try
-  Again; the counter past the limit is spoken as "n characters over the limit".
-- **Send in Plain to 5 or more chats (review §4):** the confirmation holds each chat's thread while
-  it watches (`MessagesServiceModel.holdThreads`); the adapter kept 4, so every read of a fifth
-  made a thread that had not loaded yet, and the line always ended on "Waiting to send".
-- **Codex code round, taken:** Review goes to the named person's row (another person's waiting
-  row only as a fallback); a New Message sheet closed while its conversation is made moves
-  nothing; held threads go back to the few kept, never the one on screen.
-- **Codex design round, taken:** the missing key in plain words ("Your messages haven't come
-  from your other device", with what to check); no Not Now beside Continue while a signed-in
-  phone sets up; New Group's line stays in place ("Pick 2 or more people.", then "3 people").
-  **Not taken:** Set Up on This iPhone on the intro (it signs the other device out and needs a
-  confirmation and a fresh sign-in, which the Passport has; the list's line leads there); a route
-  from the wait (the wait is bounded and ends in the choice); a caption under the pinned mark (the
-  row's own mark, and the tile opens the chat with the row); the key change card's words (the
-  r2-trust-policy lane's); "Search People" for "To" (the convention of every messages app);
-  placeholder contrast (the shared sheet search row, not this lane's).
-- **The member list follows swaps (review §4):** it is read again whenever the group's row changes
-  (size, admin, title, activity) or a new join or leave line shows in the history on screen, and a
-  change during a read reads once more after it.
-
-## Messages: abuse limits and privacy text (2026-12-06, r2-abuse-privacy lane, review round 2 package 8)
-
-- **Email sends reserve atomically (N18).** Each allowance of a send (the source's hour and day,
-  the account's re-checks, the address's hour and day, the service's day) is taken in one
-  conditional upsert (`ratelimit.Reserve`) and given back when no code goes out. Before, the
-  source and address limits were looked at, then counted after the send, so concurrent starts
-  passed together.
-- **A source sends 5 codes an hour and 10 a day** (was 20 an hour, no day cap: one source could
-  use the whole 90). Shared addresses (offices, carrier NAT) are the cost; IPv6 phones get a /64
-  each, and a person needs one or two codes a day.
-- **The last 20 of the day's budget are for re-checks.** A re-check is `reauth` (Delete Account)
-  or a sign-in to an address that already has an account ("Sign in again", a new phone): the
-  person has an account to lose access to. The server tells them apart from the address, so the
-  app needs no change. New addresses stop at 70 (of 90) with `email_unavailable`; re-checks go on
-  to 90. Accepted: once the new-address part is used up, whether an address has an account shows
-  in the answer (204 or 503). That window is the alert's case, and each source still has only 10
-  sends a day. `email_budget` now alerts at 80 % of the new-address part, which fills first.
-- **A failed send keeps every allowance counted** (Codex round): the provider may have counted it,
-  and a source retrying through an outage must still stop at its 5 an hour. Only the code row goes,
-  so the 30-second wait does not hold the retry back.
-- **The 50 a day counts accounts that get a handle (N19).** The limit is checked when an account
-  is made and counted at its first handle, in the handle's transaction; it never refuses there, so
-  an account made just before the limit still finishes (the overshoot is bounded by the source's
-  5 a day). Sign-ups that stop at the handle step no longer close sign-up. A dev sign-in's account
-  is not counted, as before. Past the limit the answer is `429 signups_paused` with the seconds to
-  the UTC day's end, and the Passport says "New accounts are paused for now. Try again tomorrow."
-  (`PassportFailure.signUpsPausedToday`); older builds read the code as "Couldn't sign in."
-  `accounts_day` alerts at 80 %.
-- **Report evidence checks class against kind (N20).** An `edit` is a `control` envelope, so its
-  item verifies with class control; `text`, `card` and `media` need class message. A ban can rest
-  on an edit alone.
-- **Group requests stop after 3 deletions from one account** (M17's group leftover). A leave
-  while still a request counts in `group_declines(account_id, requester)`; at 3, that requester's
-  create or add naming the account answers `not_allowed`, the same "Couldn't add @ana." as a
-  block. Refusing, rather than adding silently as the DM rule does, because a group's member list
-  is signed and shown to everyone: there is no hidden way to add someone. Accepting the requester
-  ends it, as for DMs. The table has no foreign keys, like `accepted` (Codex round): a key check
-  would lock an `accounts` row after the commit's identity locks, the reverse of Delete Account's
-  order, and a requester deleted since would make the leave fail. A requester that is gone is not
-  counted; Delete Account removes an account's rows both ways, and the daily `expire_reports` job
-  sweeps rows an older build left during a deploy and hashes any case handle such a build wrote.
-- **A pending case keeps the handle only as a keyed hash.** `pending_cases.handle_tag` =
-  HMAC-SHA256(`TOMBSTONE_KEY`, "plain-case-handle-v1\0" || handle); `handle` stays only for a row
-  the previous build writes during a deploy, and a ban hashes that one. A ban after deletion puts
-  `handle_tag` in the `banned/` object instead of the handle.
-- **Used invites forget deleted accounts.** Delete Account removes every invite the account made,
-  used or not, and clears `used_by` where it was the invitee. Migration 0019 does the same for
-  accounts deleted before.
-- **`email_codes` is dropped** (0019). No build since 0015 reads or writes it (production's
-  `e7990a79` included), so the drop is safe during the deploy overlap. The plan stays additive:
-  a build first stops using a table, a later migration drops it.
-- **Readiness checks have deadlines.** Each check gets 10 seconds, and `/readyz` reports
-  `checks_stalled` when no evaluation finished in 3 minutes, so a database network stall can no
-  longer leave the last green answer standing.
-- **Migration 0019** adds a table and a nullable column, drops an unused table and clears links,
-  under `lock_timeout = 5s` (db.Migrate tries a timed-out migration again, as for 0018). It is
-  numbered after r2-prod-promote's 0018 (the account-data cascade and the `history_space` alert
-  are that lane's, so this lane adds neither).
-- **`privacy.md`** names the server's encrypted copies of the account's history, settings and
-  profile, and that invites no longer link a deleted account.
-
-## Messages: nothing lost without notice (2026-12-06, r2-not-lost lane)
-
-Review round 2 (`docs/research/messages-review-2026-12-06.md`), package 2: N2, N3, N5 and four
-minors.
-
-- **N2, Read for what lands on screen.** A message that arrives in the conversation on screen
-  now gets a `read` receipt. Receipts wait for the end of the queue batch, like `delivered`: one
-  `read` per sender, and a message read as it landed gets no separate `delivered` (`read` sets
-  both on the sender's side). The read position moves in that same transaction, not when the
-  message is stored (Codex round 1): a quit in between leaves the message unread, and the next
-  read of the chat sends its receipt, so it is never read without one. Only while Plain is active: a
-  message a background reply's queue read takes is not read by anyone yet. The switch and the
-  request rule are the same as `markRead`'s.
-- **N3, generic notification rows.** A row the extension could not open carries no conversation
-  id, only its push ref (thread). The app used to look it up in the loaded list, which is empty at
-  a cold launch, and computed the refs on the main thread. Now the engine finds it: it waits for
-  its boot, computes the refs off the main thread, and reads the queue once when the conversation
-  is not stored yet (a group whose first message came by push). A tap opens it; no match leaves
-  Plain where it opens. An inline reply is stored and sent as before. If it cannot be stored, it
-  becomes the chat's draft, appended after any draft there in one transaction, and one row says
-  "Reply not sent" / "It's saved as a draft in the chat." (a tap opens the chat). A reply whose
-  chat is not found yet (offline at a cold launch, the chat's first message only seen by push)
-  waits in the store (`engine_value` `notification.replies`, erased with the store) and becomes
-  the chat's draft on the next connect, after the queue is read; it goes after 30 days, like the
-  queue row that would bring the chat (`FixedChoices.messagesWaitingReplyKeep`). Only with no
-  store at all (not set up on this phone) is the row's body the reply itself. No optimistic bubble
-  for a notification reply: the store's change reloads an open thread, and nothing can sit on
-  "Sending" with nothing behind it. Codex round 1 asked for the waiting store and the atomic
-  append; both taken.
-- **N5, unsend after no answer.** A sealed bundle that got no answer may be on the server. It is
-  never dropped: an unsend before the message has its `seq` keeps the bundle, including one that
-  gave up ("Not Delivered" for `no_answer`), which goes again at once. A send that gives up after
-  it was unsent keeps its bundle too, and goes again on the next connect
-  (`requeueUnanswered`). The resend gets the `seq` (or the self copy brings it), and the unsend
-  follows. Only a refusal, which the server answered, still removes it.
-- **Stream handle.** Each stream run has a number; a cancelled run that ends after the next one
-  started leaves its handle and the connection state alone.
-- **Last acknowledgement.** `didConnect` acknowledges the committed cursor when the last ack's
-  answer was lost. The stored mark only grows (the connect's and a batch's can cross).
-- **"Visible" after the background.** `setActive(true)` reads what came meanwhile in the
-  conversation still on screen and starts its signal again; before the stream is up it retries
-  every second (`FixedChoices.messagesVisibleRetry`), so the first push back is held.
-- **Muted mention.** A muted group still alerts for a mention of you or a reply to you
-  (notifications §5), so those unread messages count in the badge (`unreadMentions`, read only for
-  a muted group). A muted DM still counts nothing. This replaces "mentions in a muted group are not
-  counted either" in the delivery entry above.
-
-## Messages: promoting the server to production (2026-12-06, r2-prod-promote lane)
-
-Round 2's package 1 (`docs/research/messages-review-2026-12-06.md`: B1, N1, N17, two deploy
-minors). B1 closes when the lead promotes `server-prod` (`docs/messages-prod-deploy.md` §9).
-
-- **Keys parsed in `config.Load` (N1).** Both `.p8` keys and the Apple team and key ids are
-  checked before the database is opened, so a bad variable stops the start with nothing
-  migrated and the old build untouched. Before, the key failed in `app.Start` after the
-  migrations, and the old build could not restart on the newer schema. `app.Start` also refuses
-  unparsed keys and a prod start with no bucket before touching the database.
-  `cmd/plain-server`'s test reproduces production's 12-06 log line and checks the database
-  stays empty. `plain-server check-config` runs the check alone, with no database.
-- **Forms a key variable may take:** the PEM as downloaded, with literal `\n` for line breaks,
-  base64 of the whole file, or the bare base64 body. Railway's single-line variables lose line
-  breaks; accepting the common forms costs nothing and an error names the variable, never the
-  value. Not accepted: a PEM whose breaks became spaces (rare, and ambiguous to repair).
-- **History read budgets (N17).** Per UTC day, counted in KiB in `rate_counters` (per account,
-  and under the nil account id for the service): 256 MiB per account (four full restores of the
-  64 MiB log), 4 GiB for the service (about $6 a month of egress at $0.05/GB, inside the $20
-  cap). A read charges its page's largest size to both counters atomically before it runs (an
-  upsert that passes only while under the budget) and gets the unused part back after (Codex
-  round: checking first and counting after let concurrent reads all pass). Concurrent reads pass
-  a budget by at most one page, and a read whose charge fails is never sent. Past either budget,
-  429 `quota` until the UTC day ends. The app needs no change: a failed read keeps its cursor
-  and reads on at the next catch-up or `history` event, signed in (engine test
-  `historyWaitsOutTheDailyBudget`). Alerts: `history_reads` at 80 % of the service's budget, and
-  `history_space` at 90 % of the 8 GiB stored-history cap (round 2's minor "no alert when the
-  8 GiB history total fills"). A failed refund is logged; the reader keeps the full charge.
-- **0018 cascades account data (deploy minor).** A new migration, not an edit of 0017: dev has
-  applied 0017, and an edited migration fails its checksum. `ON DELETE CASCADE` on the four
-  0017 tables lets the old build's Delete Account work during the deploy overlap; the current
-  build still deletes them itself first. Adding a foreign key locks `accounts` against writes,
-  so 0018 sets `lock_timeout = 3s` and `db.Migrate` retries a migration that hits it (8 tries,
-  under a minute), instead of stalling the old build's sign-ups or failing the deploy half-way.
-  The dry run's 0001-0015 are pinned to production's checksums (`productionSums`).
-- **`server-prod` moves only by fast-forward from `origin/messages`** after the checklist
-  (`docs/messages-prod-deploy.md` §9): server first, then the client; fix forward, never restart
-  or roll back to a build older than the schema. The dry run is `TestUpgradeFromProduction`:
-  migrations 1-15 (production's state, same files, checksums enforced), then the rest, the old
-  build refused, its Delete Account checked. `prodVersion` moves with each promotion.
-
-## People Nearby: add people around you over Bluetooth (2026-12-06, nearby-add lane)
-
-**Transport superseded the same day:** Bonjour over Wi-Fi, not CoreBluetooth ("People Nearby:
-Wi-Fi with Bonjour, not Bluetooth", below). The token, card, server and row stand.
-
-The owner asked for Bluetooth adding at close range, seamless and on the Passport, never pushy.
-This reverses "No radio methods" (2026-12-02, Passport). Research and design:
-`docs/research/nearby.md`; wire §8A.
-
-- **CoreBluetooth, not MultipeerConnectivity or Nearby Interaction.** LE advertising and scanning
-  answer "who is here" on every supported device with one prompt and speak to Android later;
-  Multipeer adds a Local Network prompt and plaintext discovery info; Nearby Interaction needs a
-  token exchanged first and UWB on both ends.
-- **One quiet row, "People Nearby", that opens in place** under Share My Link and Add a Friend.
-  No banner, badge or prompt: it waits to be tapped. iOS is asked for Bluetooth only after the
-  row's one-line explanation and Continue; a no shows one line and Open Settings.
-- **Runs only while open, on screen and in front.** No background mode. The drop-down, the
-  Passport's home being visible (a pushed screen stops it) and Plain being active must all hold;
-  closing ends the token at the server. Scan continuous 20 s, then 4 s on and 4 s off; advertising
-  stays on. Values in `FixedChoices+Nearby.swift`.
-- **A random token on the radio, a sealed card at the server.** The phone publishes the token's
-  hash and a card sealed under a key only the token gives (name, handle, key fingerprint), then
-  advertises the token as the local name. The server resolves a hash only for a caller that is on
-  the view itself, never across a block, 600 ids and 60 publishes an hour, and only for 10
-  minutes; the token rotates every 4. Chosen over GATT-only cards (anyone with a BLE tool reads
-  every card; no sign-in, block or limit can apply) and over server-only tokens (the server would
-  hold the name). The server sees who resolved whom and stores none of it. An id stays reserved
-  for an hour after it ends, so nobody who heard a token can publish it as theirs.
-- **Add is the existing flow:** the same check as a typed handle, with the fingerprint from the
-  person's own card, so a key the server swapped shows as a mismatch on the found card. A new
-  person or a friend opens the conversation; any other state opens the found card, which says
-  why. Never "verified": a radio can be relayed, a QR on a screen in front of you can't.
-  Not built: a `met` notice to the other phone (the scan's "@ana scanned your code" row); the
-  first message makes the request as it does for a typed handle.
-- **Breaker's ideas, not its code** (the owner's own app; its licence is the owner's). No code was
-  copied, so no licence entry is needed: one serial queue for CoreBluetooth, no system power
-  alert, an advertisement that names nobody, a GATT read when the name did not arrive, a scan
-  duty cycle, an RSSI floor, no background mode.
-- **A new `Nearby` module** (engine layer, no UIKit): the transport protocol and its Bluetooth
-  implementation, the server directory over Messages' session, and the session's rules, tested on
-  macOS against a scripted radio and server. FeatureUI's `PassportNearby` and `NearbySection` are
-  the Passport's part. The crypto (`NearbyCard`) is in MessagesCore.
-- **Migration 0021** adds `nearby_presence` without foreign keys (as `group_declines`): Delete
-  Account ends and anonymizes the account's rows, and `expire_nearby` sweeps every 10 minutes.
-
-## Messages history: complete, whatever happens to a phone or the server (2026-12-06, r2-history lane)
-
-Review round 2, package 3 (`docs/research/messages-review-2026-12-06.md` N7, N8 and the history
-minors). Owner's rule: chat history syncs across all of an account's devices and never breaks
-apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol §9C and api §4C.
-
-- **Unknown sender device (N7):** a history record from a device this phone never learned is no
-  longer marked seen and dropped. Once per pass per sender the phone fetches the sender's current
-  list, then every earlier list page by page (was: the first 100 only, and only lists older than
-  the pin). A record whose sender's new key or list waits for Accept is parked in `history_wait`
-  and tried again when that sender's pin changes (`writePin` marks it ready: a list, Accept).
-- **Final refusals (N8):** 404 (an account deleted more than 90 days ago, keys removed) or a device
-  no list of the chain names skips the record and the log reads on. Only an unknown outcome (no
-  answer, 5xx, 401, 429) stops the pass. Before, the first record of a purged account stopped the
-  restore for good, in every chat.
-- **`ingest_seq`:** a record from the log no longer moves it (a chain read back from the store
-  admits rows up to it, so later queue rows looked old). The list's `latestSeq` and the key-change
-  row's place use `max(ingest_seq, last_seq)`, as before for what the screen shows.
-- **Restored unread (rule):** others' messages from the log count as unread past the account's
-  read position, the same on every device. The pass reads `GET /v1/unread` `reads` before it
-  recounts, so old history never flashes a badge. Rejected: "never unread before enrollment" (a
-  chat unread on the old phone looked read on the new one: the account's state split by device).
-  Snapshots follow the same rule. The fake server now keeps `account_read` and answers `reads`.
-- **Snapshots on a message that is here** add what is newer (receipts, an edit past the last
-  applied `seq`, newer reactions): after a restore the edit's own record may be gone. A receipt
-  from an account gone with its keys still applies from the log (no words; the record is the
-  account's own).
-- **Server restore:** a `head` below the cursor resets it to 0. A device that signs in again under
-  a new device id (every phone after a restore) also reads from 0 and sends its last 35 days
-  (`FixedChoices.messagesHistoryReseedWindow`, over the 34-day `restore_too_old`) as snapshots.
-  Unsent messages go as a new record kind 3, an **unsent place** (no words, its own id label
-  `plain.historyunsent.v1`): the unsend forgot the snapshot id, which the server never stores
-  again. Older readers skip kind 3.
-- **Parked effects** expire 61 days after they were parked (storage S13.3), via a new
-  `pending_effect.parked_at` (store migration `m6.history-wait`).
-- **Upload debounce:** 3 s (`FixedChoices.messagesHistoryUploadDelay`), so a burst of stream rows
-  is one request. Start and forget still flush at once.
-- **Server caps (migration 0020):** each record is charged blob + 256 bytes for its row; caps count
-  only what a write adds after duplicates (a retry at the cap is never 507); the forget cap counts
-  only new ids. The whole-server total is a running sum in 16 shards (`history_space`, kept by a
-  trigger on `history_logs`), so uploads take no global lock and scan nothing. The migration locks
-  `history_logs` against writes while it backfills; the previous build's uploads during the deploy
-  overlap count blob bytes only (256 bytes a record of drift for minutes: accepted). Concurrent uploads
-  can pass the 8 GiB cap together by their own batches: accepted for a safety cap. The read byte
-  budget in the same file is the prod-promote lane's.
-- **Not changed:** `MessagesEngine+Receive.swift`'s commit path still reads only the first page of
-  an actor's list history (package 6 owns group trust).
-
-## Messages: account lifecycle edges (2026-12-06, r2-lifecycle lane, review round 2 package 7)
-
-Closes N15, N16 and the account minors of `docs/research/messages-review-2026-12-06.md` that no
-other lane owns.
-
-- **N15, a deletion reaches a phone at "Sign in again":** `ended_sessions` gains `account_id`
-  (migration 0022, nullable, safe in the deploy overlap: the old build writes rows without it,
-  which a deletion then cannot reach, for those minutes only; a trigger on the account row's
-  delete turns rows over for a deletion the old build makes). Rows a device-list change writes
-  carry the id; Delete Account turns them into `account_deleted` from its own time and clears the
-  id. The phone keeps the ended token as a check credential (`SecretItem.endedSession`, app group
-  only, never sent for anything else) and asks `GET /v1/account/status` with it at each start
-  while it shows "Sign in again". Chosen over a new random credential: the token's hash is already
-  the row's key, and a dead token authorizes nothing. Rejected: keeping rows longer than 90 days
-  to cover a phone ended earlier than that (more retained linkage for a rare case).
-- **N16, the Delete limit:** checked first, then reserved atomically (`ratelimit.Reserve`, its
-  own statement, once per request) only by an attempt that passed the re-check, before the
-  bucket write; a rollback keeps the reservation, so a reused grant or concurrent attempts stay
-  within 3. Counting the committed deletion itself would count
-  nothing: the account is gone. Refused and cancelled re-checks never count. `PassportFailure.rateLimited`
-  now carries `retry_after_s`, and every Passport limit line names the real wait with
-  `MessagesLimit.when` ("in 11 hours"), never "a few minutes".
-- **Sign Out erases first:** the token is kept as a pending sign-out (Keychain item plus
-  `signouts.json`, now in `PendingSignOuts`), then the erase, then the server side in the
-  background: device removal, push off, sign-out. A session whose token is pending at launch was
-  cut short by a crash, so boot finishes the erase. Pending passes run one after another, and the
-  first pass of a Sign Out does the device removal before any other pass can end that session.
-  `leavingTask` lets tests wait for the background part. Coordination: the r2-account-data lane
-  owns flushing unsynced settings and history before this erase (offline Sign Out).
-- **Confirmed only on 2xx or 401:** 426 (and 404 or anything else on the sign-out call) keeps
-  the token pending. On the push-off call, 403 (unbound session) and 404 go on to the sign-out.
-- **Reinstall ghosts:** `FreshInstallSecrets` keeps the deleted install's session token as a
-  pending sign-out before it deletes the device items, and drops a leftover check credential.
-  Every enrollment waits for pending sign-outs first, so the old entry reads as signed out and
-  the new enrollment removes it instead of counting it toward "too many devices".
-- **Dev name:** verified fixed by r2-abuse-privacy ("tester", lowercase).
-- **Codex should-fix declined:** enrollment waits for one pass over pending sign-outs, not for
-  their confirmation. Waiting for confirmation could block setup for good on a token the server
-  never confirms (a dead end); a failed pass leaves the old entry dormant, as before.
-- **Not covered:** sign-out tokens kept by an install that is then deleted before they are
-  confirmed stay as orphaned Keychain items (the list went with the app; the Keychain has no
-  listing call here). The server keeps the device as dormant and drops it after 35 days.
-
-## Messages: a pin that lands during a scan (2026-12-06, fix-trust-flake lane)
-
-- **`aChangeHeldForAnAcceptNeverAgesOut` failed about 1 run in 3 on a loaded test Mac:** `add`
-  threw `.notAllowed`. Ben's check of Ana's code ran before her DM's create commit reached his
-  stream, so it was a "not a contact" check. The stream then pinned Ana (`requirePins`, `tofu`)
-  before Add, and Add's first-contact path refused any pin that existed. Not from the r2-history /
-  r2-trust-policy merge; the window was there before.
-- **The same happens to a person:** Ana's message request lands while Ben's found card is up. Add
-  failed with "Couldn't check @ana's code." though nothing about her key had changed.
-- **Decided:** Add on a "not a contact" check goes on when a pin appeared since the check and holds
-  the very key that was checked (not `changed`): the pin becomes `verified` for a scan with a
-  code, as for a contact. A pin of another key, or a `changed` one, still ends the attempt, so the
-  seal is only ever for the scanned key (share-profile §5.2 step 6). The stored pin is read into
-  the cache first, so nothing awaits between that test and the save.
-- **Test:** `aPinThatLandsDuringTheScanKeepsTheAdd` puts the pin between check and Add on every
-  run, with the scanned key (Add goes on, verified on the account) and with another key (refused,
-  nothing verified).
-- **Other intermittent failures found while looping the suite (20 runs required clean):**
-  - **A deleted chat stayed in another phone's list (engine).** Delete reaches the account's other
-    phones two ways: the deleting phone's `sync` message and the settings record's `cleared`. The
-    record hid the chat; the `sync` message only cleared it. When the `sync` message came first,
-    the record then found the chat already cleared and skipped it, so an empty chat stayed listed.
-    The `sync` path now hides it the same way (`hideCleared`, used by both). Either path keeps the
-    chat listed while a message of this phone is still on its way there (no `seq` yet), so its
-    send stays visible (Codex). `aDeleteThatArrivesBeforeTheRecordHidesTheChat` holds the record
-    back so the `sync` message always comes first.
-  - **`lostPrekeyAnswerRetriesTheSameKeys` (test race):** sign-up starts both phones' loops even
-    with `activate: false`, and each loop's start-up prekey upkeep runs before its stream opens.
-    Ben's ran late, after the test moved the clock 8 days, and counted as a third upload. The test
-    now waits for both streams before moving the clock.
-  - **`cryptoRoundTripThroughTheStore` (test race):** a relaunched engine publishes its account
-    state before its conversation list (`addContinuation`), so the test waits for the list.
-  - **`historyFromBeforeTheLogComesAlong` (test race):** the test wrote the snapshot seeds, then
-    dropped the server's log. A flush already running could take the seeds and send the snapshot
-    before the drop, which then erased it, and nothing was left to send. The log now goes first.
-  - **The new-phone trust tests (test race):** Ana's new phone could send before it learned Ben's
-    new phone. The real server refuses a message that leaves out a current device (api §5 rule 7)
-    and the sender reseals; the scripted server does not check. The tests wait until Ana's phone
-    knows Ben's new device.
-
-## Messages: account data the same on every device (2026-12-06, r2-account-data lane)
-
-Round-2 package 5 (review N9, N10, the sync and late-error minors). The owner's rule: user data
-belongs to the account, and every device stays coherent.
-
-- **The profile (N9).** Every activation and reconnect reads it again, at most every 30 s
-  (`FixedChoices.messagesProfileRecheck`, inside the server's 120 reads an hour). The server sends
-  `profile` `{"revision"}` to the account's other streams on a stored write (auth `ProfileStep`,
-  wired to `devices.ProfileChanged`; no event for a repeat or a conflict). A `profile` body from
-  another phone of the account that names another name is also a cue, for a server without the
-  event. The phone that learns the name re-announces it, so it never sends the old one.
-- **Deletion (N10).** `fix-trust-flake` gave both paths one hide rule (`hideCleared`). Here both
-  paths call one step, `applyClear`. The reinstall half needed no other change; a test proves it
-  with the history log refilling the chat before the record is read.
-- **Names and group names.** A friend's name keeps the newest by the envelope's server time `at`
-  (`contact.name_at`); `seq` does not compare across conversations. A group name keeps the newest
-  by `seq` (`conversation.title_seq`). Store migration `m7.name-versions`. Every group name is
-  kept as a line; a line shows only where its name differs from the one before it in `seq` order
-  (`StoredNotice.repeated`; the message window's query leaves repeats out, so they never take its
-  place). So a name sent again to someone added, or to a member's new device,
-  adds no line, and the lines end the same whatever order the names came in.
-- **Own reactions and edits from two phones at once.** The server's order decides, on every
-  phone. A self copy whose reaction another phone of the account replaced takes the newest-wins
-  rule. An own edit with a higher `seq` than one another phone applied meanwhile sets its words
-  again. Neither applies while a later edit or reaction of this phone is still being sent. Settle
-  gives an own reaction its `seq`, and never restores the words of a message already unsent.
-- **Outbox wake (found by the test).** The next wake time ignored any item that was due but
-  queued behind an earlier item of its conversation. So when the earlier item failed, its retry
-  was never woken until something else woke the outbox. Now only future waits count.
-- **Blocks.** The server's list is the account's. It is read after every enrollment and when the
-  queue lost rows to its expiry, and the phone takes it, unblocks included. `GET /v1/blocks` now
-  answers `restores` (the restore count `k`). A phone puts back the blocks it holds only when
-  `restores` went up since its last read (operations 7.5), or when the server is older and sends
-  no `restores`. If a Block or Unblock runs, or the blocks change, while the list is being
-  fetched, the phone fetches it again and never puts a block back from the older copy.
-- **Retries.** Activation starts the settings, profile and history sync as before (settings
-  first, so a new phone knows the account's trust before its queue meets a contact). Every
-  reconnect starts them again, so a failed write or a missed event is settled. Settings sync is
-  now one reusable round, `settingsRound`.
-- **Offline sign-out.** On r2-lifecycle's order (keep the token, erase, then the server in the
-  background), Sign Out first sends what the account lacks, for at most 3 s
-  (`FixedChoices.messagesSignOutFlushWait`), so the erase never hangs. Whatever cannot go is kept
-  beside the pending sign-out token in `signout-<id>.json`: settings operations, sealed history
-  records, forget ids, and a sealed saved profile. No plaintext is kept besides conversation ids.
-  The retry sends these with that session before it ends it. While anything is left, the server
-  sign-out and the removal from the device list wait, so the session stays usable. A missing
-  answer, or three conflicts in a row, keeps them for the next try.
-- **Restored unread.** The conversations the history log touched wait in `history.recount` until
-  `GET /v1/unread` answers, now or at a later connect. A failed read never counts old history as
-  unread.
-- **Read Receipts row.** It shows the value in force: Off on a new phone until the record is read,
-  or until the person chooses on that phone (`settings.receipts-chosen`).
-- **Late errors.** Every listed call passes the token it used. `handleSessionError` drops an
-  answer for another session, except `upgrade_required`, which covers the whole build.
-- **Fake server.** It now has blocks with `block` rows and a restore count, the `profile` event
-  (with a switch to turn it off), per-account transport failures, and later group commits (until
-  now it answered "exists"; round 2 §8).
-- **Tests:** `aRenameReachesTheAccountsOtherPhones`, `namesAndGroupNamesKeepTheNewest`,
-  `twoPhonesReactingAndEditingAtOnceAgree`, `blocksFollowTheServersList`,
-  `failedWritesGoAgainOnReconnect`, `anOfflineSignOutKeepsWhatWasNotSent`,
-  `restoredUnreadWaitsForTheReadPosition`, `theReadReceiptsRowShowsWhatIsInForce`,
-  `aLateErrorFromAnOldSessionLeavesTheNewOne`, `aDeletedChatStaysGoneAfterAReinstall`. Each
-  failed with its fix taken out. Go: `TestAccountProfileEvent`, and `restores` in the blocks
-  flow.
-- **Deploy overlap:** no migration. An older client ignores the `profile` event and the
-  `restores` member. A newer client against an older server takes the union of blocks and reads
-  the profile at each connect.
-
-## People Nearby: hidden until it needs no Bluetooth usage string (2026-12-06)
-
-The final iOS batch found that `NSBluetoothAlwaysUsageDescription` in `Plain/Info.plist` makes
-WebKit turn off Plain's page scripts ("[In-App Browser Privacy] … used prohibited usage string").
-Dark Pages, Reader, Hide Items, Translate, Summaries and Messages' post frames all stop. A bisect
-over `messages` landed on the nearby-add merge, and the key alone causes it. The key is removed and
-People Nearby is wired only when the key is present, so the row stays hidden and nothing calls
-CoreBluetooth without its usage string. The code, server routes and tests stay. Next step is the
-owner's call: move the transport to one with no prohibited string, or leave People Nearby out.
-
-## Messages UI polish from the final iOS batch (2026-12-06, ui-polish lane)
-
-- **The keyboard was counted twice in the sign-in.** A scroll trace on the iPhone 17 (17 and
-  17-dark alike) showed the Passport sheet's scroll view shortened for the number pad (716 to 448
-  pt) and also inset by the pad's whole height (302 pt). The form read 84 pt of room, judged that
-  it did not fit, and SwiftUI's own scroll to the focused field put the code at the top of that
-  phantom strip, so Continue with Apple went under the header. Timing decided whether that scroll
-  landed, which is why it showed in dark on one run and light on another. The intro's Messages
-  step had the same double count on the iPhone SE (104 pt read, about 350 real), which left Not
-  Now half over the keys. Fix: the Passport sheet is a `KeyboardFittingSheet` (its content ends at
-  the keyboard's top, and SwiftUI makes no room of its own), and the intro's steps view ends at the
-  keyboard's top the same way (`keyboardLayoutGuide`, `safeAreaRegions = .container`). No other
-  intro step has a field; a floating keyboard moves nothing.
-- **Not Now is whole or under the keys; nothing is half under the header.** Where the whole form
-  doesn't fit over the keyboard but the open field and everything under it do
-  (`PassportFormFit.tailFits`), the field sits at the top of the room with all under it in view,
-  Not Now included, and the controls over it go wholly out of view: the form makes the room for
-  that scroll under itself (a whole room since ui-polish-2), since Continue with Apple was left half under the
-  intro's dawn window (Codex design round). Otherwise (the accessibility sizes) the field sits at
-  the top with its line and controls, and Not Now steps out of sight while the keyboard is up
-  (its room kept, so nothing moves; Skip is the way out meanwhile).
-- **The address on the code step wraps.** It is no longer a text field in that step: it is the
-  address as text, a tap on it or Change goes back to the email, and at the accessibility sizes
-  Change moves under it, so the whole address reads ("ana@exa…" at AX3).
-- **Info opens tall in a short window.** Below 800 pt of window height (the iPhone SE, the Duo's
-  two screens) Info opens at full height, and so it does at the accessibility text sizes (as Send in Plain); half held only the avatar
-  (`FixedChoices.messagesInfoTallBelowHeight`).
-- **New Group's Return creates.** With two or more people picked, Return on the name is Create;
-  with fewer it closes the keyboard (owner's Return rule).
-- **A row's swipe in the side pane is the row's.** On the Duo's inner screen a swipe toward the
-  edge on a Messages row closed the whole pane instead of showing Pin and Read. The pane's swipe
-  now ignores touches on a list's row. This was the "list goes missing" in capture 1 on duo-inner:
-  an app bug, not a test fault. The later failure (a trailing swipe, a tap, then a leading swipe
-  still closed the pane) was a test fault, found and closed by the ui-polish-2 lane (below).
-- **Tests:** `KeyboardLayoutTests` (the sheet's top and field, the intro's Not Now),
-  `KeyboardReturnTests.testNewGroupNameReturn`, `SidePaneTests.testARowsSwipeTowardTheEdgeKeepsThePane`,
-  unit tests `returnOnTheGroupNameCreatesWithTwoPeople`, `infoOpensTallInAShortWindow` and
-  `SidePaneSwipeTests`. The captures' message menu press is shared (`openOwnMessageMenu`): on a
-  plain own message, clear of Jump to Latest, which had caught the press on the iPhone SE.
-  `testComposerReturn` finds Ana as a tile or a row (rows at the accessibility sizes).
-- **The Passport's privacy rows never wait for the blocked list.** Read Receipts and Notifications
-  showed no value on the Duo's inner screen in dark (People Nearby captures) while light showed
-  "Off" and "Not set up". Their values waited for `isLoaded`, which is set only after the blocked
-  list, a server call, comes back; a slow call left both rows blank, and which capture hit it was
-  timing. Each value now shows once its own read lands (`readReceiptsLoaded`,
-  `notificationsLoaded`), and the Read Receipts switch waits only for its own value. Test:
-  `privacyValuesNeverWaitForTheBlockedList`.
-
-## Messages UI polish, round 2 (2026-12-06, ui-polish-2 lane)
-
-- **The side pane closing in capture 1 was the test, and the seam closes over a row on purpose.**
-  A diagnostic (every close path noted on the window) showed the divider closing the pane, not
-  the pane's swipe. The capture's `list.tap()` landed on the swiped row's own Mute (the first row
-  sits at the list's middle on the Duo's inner screen), so the row stayed swiped, its frame read
-  150 pt to the leading side, and XCUITest's `swipeRight` from that frame began 5 pt inside the
-  pane: on the divider's 44 pt strip, whose drag toward the edge closes the pane. The tests now
-  put actions away with a tap on the row's own content, placed from the list's own corner
-  (an offset from the app's corner missed the screen in landscape), and wait for the row to be
-  back in place before the next swipe (`putRowActionsAway`; capture 1 asserts it). Past that step capture 1
-  also needed Info's list scrolled on itself (a swipe on the app went sideways in landscape). Decision on the Codex minor (the pane's own swipe does
-  nothing on a row): kept. On iPadOS a list row's sideways swipe is the row's (Mail, Messages),
-  and a column closes from its divider, grabbed anywhere along it. Plain's seam strip runs the
-  pane's whole height, rows included, so a drag from the row's leading edge toward the edge still
-  closes the pane, as in Mail; the close button and More's Hide Side Pane remain. Tests:
-  `SidePaneTests.testARowsSwipeTowardTheEdgeKeepsThePane` (the capture's order restored); the
-  divider's drag to close is `SidePaneDividerTests`', and the diagnostic run showed the strip
-  taking a drag over a row.
-- **The composer is never wider than the conversation.** Past the menu in capture 1, Send sat at
-  x 979 on the 950 pt inner screen: the composer's width matched the conversation only at
-  priority 750, which a reply's quote or a card's caption on one long line (compression
-  resistance 750) could beat, so the whole composer grew past the side pane's edge. A required
-  cap at the conversation's width keeps it inside; the long line truncates.
-- **Continue with Apple is never half under the header.** A scroll trace (Duo inner, SE at AX3)
-  showed two causes: the room made under the form for the field-at-top scroll came from the
-  field's measured top, which lags a part still arriving (the code), so the scroll stopped short
-  (Apple 11 pt under the Duo's header); and at AX3 the scroll to the field's top landed short of
-  it with the form taller than the room. Fixes: the room under the form is a whole room, so the
-  field always reaches the top; and while a field is open and the form can't all be in view,
-  Continue with Apple steps out of sight (opacity 0, no touches, out of VoiceOver; its room kept
-  so nothing moves), as Not Now does, back with the keyboard down. Where the whole form fits
-  (tall phones, the Duo's email step) it stays in view. The SE's code step, terms line included,
-  scrolls Apple wholly away; the test now types digits and checks again.
-- **The keyboard steps aside for a message's menu**, as in Messages: a press on a message while
-  typing puts the keyboard down for the menu and brings it back when the menu closes, unless the
-  action takes the field (Reply, Edit), opens something over the conversation, or leaves it
-  (Open, Open on). On the Duo's inner screen the field no longer read as first responder once
-  the menu showed, so the step is decided by the focus at the press; the return tries a few
-  times while the menu's window may still hold the focus. Test: `MessageMenuKeyboardTests` (it
-  fails without the change: "the keyboard goes down for the menu").
-  The rule, as in iMessage: the keyboard comes back only when the composer held it at the press
-  (the keys up for typing, a draft or not); with it down, closing a menu never raises it. A
-  draft is not required: iMessage keeps keys that were up whether or not anything was typed.
-  The "composer takes the keyboard back" seen on the Duo's inner pane (2026-12-19) was the hold
-  tests' close tap at a fixed place landing on the menu's Reply, which rightly takes the field;
-  the tests now tap clear of the menu (`closeMessageMenu`) and assert no field holds the keys
-  after a close (`MessageHoldTests/testAClosedMenuLeavesTheKeyboardDown`,
-  `testAKeyboardUpBeforeAHoldComesBack`).
-- **People Nearby's capture on the Duo's inner sheet**: a test fault. Asking whether the row was
-  hittable while it had no frame yet failed the test ("Activation point invalid"), and a whole
-  `swipeDown` passed the row to the Passport's top, so the collapse tap never came. The test reads
-  the row's frame first, brings it back by short drags (down when it is out of the list's tree),
-  taps it for certain and checks it collapsed.
-- **New Group's capture** swiped a people row that could be out of the list's tree (iPhone SE):
-  it swipes a row in view, else the sheet's middle.
-- **Sign-in's code step keeps the address** it went to over the code where both and all under them
-  fit (the iPhone SE); elsewhere the code goes to the top.
-- **The Edit shot has a message that offers Edit**: Run club's last message is the user's and ten
-  minutes old in the made-up data (`MessagesFixtures`), and `testKeyboard5Chat` takes Edit there.
-- **Test faults from the ui-polish lane's last commits**: the intro's Not Now test waited for Not
-  Now, which is out of the accessibility tree at the accessibility sizes; it waits for the code.
-
-## People Nearby: Wi-Fi with Bonjour, not Bluetooth (2026-12-06, nearby-mpc lane)
-
-The owner chose to rebuild the transport without Bluetooth rather than leave People Nearby out
-(entry above). Research: `docs/research/nearby.md`.
-
-- **Network.framework Bonjour, not Multipeer Connectivity.** The iOS 27 SDK deprecates every
-  Multipeer class ("Use Network Framework instead"), and TN3151 says to avoid it in new code.
-  `NWListener` advertises `_plain-nearby._tcp` under the token, and `NWBrowser` finds it. Both use
-  `includePeerToPeer`, so two phones meet on a shared Wi-Fi network or on Apple's peer-to-peer
-  Wi-Fi. Wi-Fi Aware needs pairing first; Nearby Interaction needs a token exchanged first.
-- **Info.plist:** `NSBonjourServices` lists `_plain-nearby._tcp`. The Local Network string now
-  names People Nearby, since its prompt shows that string. Neither is on WebKit's prohibited
-  list (`DefaultWebBrowserChecks.mm`, main c489f044eb). The Bluetooth key stays out for good.
-  Proven on iPhone 17 (simulator, test Mac 1) before building: with the new keys, Dark Pages tests
-  and the post-frame captures (frame-*) passed and the log had no "prohibited usage string" line
-  among 42,062 WebKit lines. The same app with the Bluetooth key added logged it at once.
-- **Wired on the transport, not a key:** the row shows when `BonjourNearbyTransport.isAvailable`
-  (the Local Network string and the service listed), so Release ships it visible and working,
-  never dormant (guideline 2.5.19, store-ready B7). CoreBluetooth and its transport are deleted.
-  A Release build for iOS (test Mac 2, 2026-12-06) links no CoreBluetooth in the app or any
-  extension, with no `CBCentralManager`, `CBPeripheralManager` or `CBUUID` symbol (`otool -L`,
-  `nm -m`), so upload validation can't ask for a Bluetooth string (ITMS-90683, store-ready B4).
-- **Privacy manifest:** the transport's required-reason APIs are UserDefaults (the "asked" mark,
-  CA92.1) and `systemUptime` (check timing, 35F9.1). store-ready's `Plain/PrivacyInfo.xcprivacy`
-  already declares both.
-- **Permission:** iOS can't say whether Local Network is allowed (TN3179). The explanation shows
-  until the person has continued once (a UserDefaults mark). A refusal comes from the browser
-  (`kDNSServiceErr_PolicyDenied`) as "Local Network is off for Plain." with Open Settings. The
-  Bluetooth-only "restricted" state is gone.
-- **Presence by answer, not signal.** Bonjour has no RSSI and keeps a phone that walked off for
-  minutes, so a found phone counts as heard only when it answers a bare TCP handshake, every
-  10 s, at most 4 at once, 5 s timeout, at most 64 phones followed. Its listener closes every
-  connection unread. The −82 dBm floor, the scan duty cycle and the GATT read are gone. Advertising
-  keeps peer-to-peer Wi-Fi up anyway, so pausing the browser would save little.
-- **"Nearby" widens to one network.** On a shared Wi-Fi network anyone with the view open shows,
-  even across a big office. Mutual presence, sign-in, blocks and rate limits still hold. The
-  device test plan checks range.
-- **Privacy on the air:** the instance name is the token; no TXT record and no Multipeer display
-  name. Each token gets a fresh listener, so a fresh port. The phone's Bonjour host record and
-  addresses still tie successive tokens together for someone listening while the view is open.
-  Rotation limits what the server will name, not on-air linking; the Bluetooth build had the same
-  limit. The device plan records what the host record shows.
-- **Bounded against a flood** (Codex privacy round): the browser's list is read at most once a
-  second, at most 128 new names per read. Phones that answered lately are checked first, then
-  newcomers; one that missed 3 checks in a row is checked every 60 s and gives up its place first
-  when 64 are followed. The listener takes 16 connections a second (`newConnectionLimit`, topped
-  up each second). Values in `FixedChoices+Nearby.swift`.
-- **Own names are never heard:** the browser also finds this phone's service, and a rotated name
-  can linger, so the transport skips its last 8 names, kept across sessions. Without that, a
-  phone could resolve its own old token (the server excludes the caller, so it would not list
-  itself, but it would spend a request).
-
-## App Store readiness: privacy manifests, the policy and terms pages, terms at sign-in (2026-12-06, store-ready lane)
-
-An audit of `messages` against Apple's current rules (`docs/app-store-readiness.md` has every
-item, its status and its source). What changed in code:
-
-- **Privacy manifests.** No target had a `PrivacyInfo.xcprivacy`, and App Store Connect has
-  refused uploads that use required-reason APIs without one since 2024-05-01. The app and each
-  extension now have one (each extension is its own executable, so the app's does not cover it).
-  Reasons, from what the linked code calls: UserDefaults `CA92.1` everywhere; file timestamps
-  `C617.1` (app, Notifications, Share) and `3B52.1` (the app's import reads a picked file's size);
-  system boot time `35F9.1` (the app: the intro music's clock, Nearby's timers). No disk space or
-  keyboard APIs. `PrivacyManifestTests` reads each target's sources and fails when a call has no
-  reason. The app's manifest also lists the collected data types, the same table as the App
-  Store privacy answers.
-- **`/privacy` and `/terms`.** Both 404'd, so the App Store privacy policy URL had nothing behind
-  it and moderation §3's "published at plainbrowser.com/terms" was not true. The server's web
-  host now serves `docs/privacy.md` and the new `docs/terms.md`, rendered from a small Markdown
-  subset at start (`server/internal/web/legal.go`). The server keeps copies next to the code
-  (`go:embed` cannot reach `docs/`); `TestLegalCopies` fails when a copy drifts. They go live
-  with the next server deploy (the Cloudflare Worker already passes every path but `/` and
-  `/a/*` to Railway).
-- **The policy** now names who else handles data (Railway, Cloudflare, Resend, Apple), says Plain
-  is not for children under 13, how to ask about or delete your data, and where to write
-  (guideline 5.1.1(i) asks for the third parties and the deletion path). The contact is the
-  support page's address, not GitHub issues.
-- **Terms of use** (`docs/terms.md`): moderation §3's ten rules, "Plain does not tolerate
-  objectionable content or abusive users", report and block, the 24-hour promise, the license,
-  the minimum age (13) and contact. A draft for the lawyer's read (moderation §14).
-- **Agreeing to the terms (guideline 1.2).** Under the sign-in buttons, on the Passport's sheet
-  and in the intro's Messages step: "By continuing, you agree to the Terms of Use and Privacy
-  Policy.", the two names links to the build's own web host. Every account is made through that
-  form, so nobody posts in Messages or Site Comments without having seen it. Chosen over a
-  checkbox: one line, no extra step, and the standard wording App Review accepts.
-- **Settings > About** links Privacy Policy, Terms of Use and Support (5.1.1(i): the policy
-  inside the app; 1.2: contact one tap away).
-- **Export compliance.** `ITSAppUsesNonExemptEncryption` stays `NO`: Messages and iCloud sync
-  encrypt only with Apple's operating system (CryptoKit, Security), which Apple's table lists as
-  "No documentation required in App Store Connect". A crypto library of our own would change it.
-- **Review round (Codex, 1 round).** Accepted: Photos or Videos and Product Interaction are
-  declared (a report carries a card's picture; likes, read positions and limit counters are
-  kept), Contacts is a plain Yes, the policy says reported messages are readable on the server,
-  the permissions line names the code scanner and dictation, the terms bar explicit content in
-  public comments (rule 11), and dormant People Nearby is a blocker under 2.5.19, not a watch
-  item. Left: the terms line's links are found by their English names (Plain ships English only).
-
 ## Site Comments: the word filter seeded, and matched by whole words (2026-12-06, word-filter lane)
 
 Closes App Store readiness B5 (guideline 1.2 asks for "a method for filtering objectionable
@@ -4104,180 +2390,6 @@ replaces "The word filter ships empty." above.
   one-letter word next to dotted letters, and a Hangul filler appended to a word.
 - **Changing the list:** edit `blocked-words.txt` and deploy; `TestBlockedWordsFileLoads` pins
   the count, so update it with the list.
-
-## Add Friends: one screen for every way to add someone (2026-12-07, add-friends-ux lane)
-
-- **Owner (2026-12-07), after the TestFlight build:** "the adding friends is a bit cumbersome…
-  that whole adding friends part is a bit confusing", and People Nearby "more present". Audit,
-  research and proposal: `docs/research/add-friends-redesign.md`; mockups
-  `docs/research/add-friends-mockups.html`. Approved as proposed, with three choices: Add stays in
-  place ("Requested" with Message, no jump into the chat); the word is "Username" on screen
-  (`handle` in code); the Messages header has Add Friends and New Message leading and the user's
-  own picture (the Passport) trailing.
-- **One screen, opened the same way from everywhere** (`FeatureUI/AddFriends/`): the Username
-  field, its result row, Friend Requests, Nearby, In Person, Requested. It is the Passport sheet's
-  first screen when a Messages control opens it (`PassportCoordinator.root`), pushed from the
-  Passport's single Add Friends row. Folded into it: the Passport's Scan a Code, Share My Link, Add
-  a Friend, Requests and People Nearby rows, the Add a Friend screen, the Requests screen and the
-  typed-handle found card. Invite a Friend went: the link's page already offers Get Plain.
-- **Answered in the row, kept until the screen closes:** no timed removal, which would race a tap
-  and move VoiceOver's focus (Codex design round 1).
-- **Search budget:** exact usernames only (no directory of people). Automatic lookups after a 1 s
-  pause on 3+ characters, at most 10 per screen (`FixedChoices.addFriendsAutoLookups`); Return
-  always looks up; answers are cached for the screen. The server's 60-an-hour limit stays.
-- **The person card replaces the found card** for scans and links: no title, no seal. A scan still
-  pins `verified`. A code that doesn't match offers Scan Again, never Add. A key change shows only
-  in the conversation, except a scan that matched the new key (Check Code's path), which keeps
-  Accept.
-- **An Add sends one hidden message.** The server makes a DM a request only with its first message
-  bundle (api §8), so an Add with nothing sent reached no one (proved by the live test
-  `anAddWithNoMessageIsARequest`, which failed before). The Add now sends a `met` with a fresh
-  number no phone shows (protocol §9: renders as nothing, never notifies, grants no trust; a scan
-  sends its code's number as before), and a DM the Add created fresh lists at once as a request this
-  account sent (`createDM(asksFirst:)`; every way to accept needs that DM, whose id is fixed).
-  The request's one message is spent, so a typed "hi" waits for the accept, as after a scan.
-- **An online phone saw an Add as an empty conversation.** The server lists a DM's members as
-  accepted until the first message (api §8); a phone that read the DM's commit before the `met`
-  listed it as accepted, and a later request row never makes an accepted conversation a request.
-  Now a request row does move a DM the other side made that this account never answered (no
-  message of its own, its contact not accepted): nothing of the account's own is hidden by it
-  (`neverAnswered`). The same race hit any first message to an online phone (the live test
-  `twoAccountsTalk` failed on `messages` before). Replying in a DM request accepts it on the
-  device too, as the server does with that bundle.
-- **The server makes a new DM a request at its creation** (lead, 2026-12-07: "Add with no message,
-  or the DM's arrival, must always surface as a request until accepted"). A phone that read the
-  DM before the first message listed the creator as a friend, and the engine never turns a stored
-  conversation back into a request; the engine alone could not tell "accepted" from "no message
-  yet" (a second device of an account that accepted reads the same state). So
-  `POST …/commits` for a DM create puts the other member in `request` (generation 1, counted
-  against the creator's new-request limit, refused with `rate_limited` at the 21st of a day) unless
-  it accepted the creator before; the first message is the request's one message. Flow tests:
-  `TestDMRequests`, `TestRequestAndGroupLimits`. The engine's request-row rule stays as a backstop
-  for a server without this change. Needs the server deployed with the app.
-- **People Nearby moves into Add Friends** as a section, driven straight by `NearbySession`: off
-  until Turn On (once; kept in `plain.addFriends.nearbyOff`), then on whenever Add Friends is on top
-  and Plain in front, paused under a sheet over it (a person card, the scanner). The transport,
-  server and session are the nearby-v2 lane's; its live adds and accepts plug into the rows.
-- **Requested people can be invited to a group** (`MessagesUIModel.requested`): the group invite
-  reaches them as a request (api §8), and the engine already holds their pin from the Add.
-- **Site Comments:** "Add @leo" (Add Friends with Leo found) or "Message @leo" for a friend, in the
-  comment's menu, signed in.
-- **The `/@username` page** says "Message @abe on Plain." and "Have Plain? Open it. New here? Get
-  it, then come back to this page." It never claims the person "wants" anything: a link can be
-  forwarded.
-## Messages: profile photos (2026-12-07, profile-photo lane)
-
-The owner asked for profile pictures ("there isn't a way to add a picture now"). The photo was
-hidden (M26) because friends never received it. Now they do, end to end encrypted, and the picker
-is back (`FixedChoices.profilePhotoToFriends` on; the screen is "Name and Photo" again).
-
-- **Setting it.** The profile screen's avatar and its "Add Photo" / "Change Photo" button open one
-  menu: Choose Photo (the system's out-of-process picker: no permission, and no Photos usage
-  string, which WebKit would treat as prohibited and turn page scripts off), Take Photo (the
-  system camera, front first; `NSCameraUsageDescription` is not on WebKit's list, checked against
-  `DefaultWebBrowserChecks.mm` on main, 2026-12-07; its string now names the profile photo), and
-  Remove Photo. A photo opens in a crop circle (move and pinch, as Contacts does; the circle is
-  always covered, zoom up to 4x). The kept square is 320 px JPEG within 64 KiB (the quality steps
-  down until it fits). Decoding, cropping and encoding run off the main thread. The square is
-  drawn anew and written with no metadata, so the location and camera data a picked photo carries
-  (the picker says "Location Included") never leave the phone.
-- **Wording (Codex design round):** "Change Photo" once there is one (the menu replaces or
-  removes; it does not adjust), and the footer "Friends see your name and photo." The crop keeps
-  iOS's own "Move and Scale".
-- **Your own phones** get it through the account's sealed profile (ProfileSeal, protocol §9A),
-  which already carried the photo. Only the phone where the person saved it tells conversations;
-  the account's other phones show it (one upload per conversation, not one per phone).
-- **Friends** get it with the `profile` message (protocol §9): the photo is a sealed attachment
-  of that conversation (fresh key, ChaCha20-Poly1305 chunks, the card-picture path and bucket,
-  kind `image`); the body carries its ref. `no_avatar: true` says the photo was removed; a profile
-  without either says nothing about it (one sent before its photo could go, or by an older build),
-  and friends keep what they show. The newest word wins by the envelope's server time, as names do.
-- **Simplest design that outlives the server's 30 days: friends keep it, senders re-upload.** A
-  friend fetches the photo once, keeps it (an attachment row of kind 3, `contact.avatar_attachment_id`;
-  the shown photo stays until a newer one has arrived) and never needs the server's copy again.
-  A sender keeps, per conversation, the ref it sent, the photo's hash and the server's deletion
-  time. A profile sent again (a new member, a friend's new phone, M25) reuses that ref while it
-  has 7 days left (`messagesProfilePhotoMargin`) and uploads a fresh copy otherwise. A connect, at
-  most every 6 hours (`messagesProfilePhotoCheck`), sends the photo again to conversations whose
-  ref is inside the margin, so a ref read later (a friend's phone back from weeks away, the history
-  log) still finds a file. No server change and no per-account budget: the server's lifetime and
-  quotas stay as they are. Rejected: a per-account photo the server keeps (a new endpoint and
-  table, an authorization model for "who may read my photo" that conversations already give).
-- **A request** refuses attachments (`request_pending`): the name goes alone (`profile_sent` 2,
-  "photo owed"), and the photo follows the first message from the other side, or the next check.
-  So a stranger's request shows an initial, never an unsolicited picture.
-- **New members** of a group get every member's name and photo: a commit that adds people makes
-  each member's phones send their profile to the group again (the ref already sent, when it is
-  still good).
-- **Shown everywhere from one place.** `ProfilePhotos` (Messages) holds the photo file per
-  account, the user's own included; the engine publishes it with the lists. `ChatAvatarView` (the
-  list, the chat header, members, the people picker) and `PassportAvatar` (the Passport, requests,
-  People Nearby, Add Friends, scanned codes) look there by account, so a row that knows only an
-  account shows the photo. Their APIs did not change (the add-friends lane uses them). Pictures
-  decode off the main thread once per photo and size (`AvatarImages`, 120 kept), and a photo that
-  arrives while an avatar shows fades in. Without a photo: the initial on the person's wash, as
-  before. People not yet friends (Nearby, a found handle) have no photo here: none was sent.
-- **Notifications** show the friend's photo as the sender's picture: a copy of at most 64 KiB in
-  the App Group named by its SHA-256 (protocol §14), named in the trust snapshot; it leaves when
-  the photo is removed, and Sign Out deletes the folder.
-- **Privacy.** The server sees an attachment's size (to the byte) and when it was uploaded, as for
-  card pictures; never the photo or which profile it belongs to.
-- **Tests:** `ProfilePhotoTests` (fake server with attachments): a photo reaches a friend, the
-  friend's later phone and the sender's own second phone; change and remove; a member added after
-  the server's copy is gone; the re-upload before expiry; a request's refusal; the snapshot and
-  App Group copy. The fake server gained attachments (reserve, upload, finalize, download, expiry).
-
-## People Nearby, second build: why it found nobody, and finding people without Local Network (2026-12-07, nearby-v2 lane)
-
-The owner's first real test (two iPhones, TestFlight 2612062316, one home Wi-Fi) stayed on
-"Looking…" forever. Evidence and design: `docs/research/nearby.md`, "The owner's test" and the
-sections after it; wire §8A.
-
-- **Cause.** Production's log shows both phones published (`PUT /v1/nearby` 200, 43 s together
-  on the view, both fresh installs) and **never asked `resolve`**, so neither heard the other.
-  Two simulators on the same code found each other in a second. The difference is Local Network
-  privacy, which the simulator lacks: iOS may refuse Bonjour while its first alert is still up
-  (TN3179), and the first build never made a refused browser or listener again. The most likely
-  cause, not seen on a phone yet: the device plan's step 1 checks it on a fresh install.
-- **Fixes.** Advertise only after the browser is ready (Local Network proven allowed); remake a
-  refused browser every 2 s and a failed, refused or unregistered listener; after 20 s with
-  nobody, say "No one nearby yet." with what to try instead of a pulse that never ends. The
-  transport now runs on small protocols over Network.framework (`BonjourStack`), so these rules
-  are tested against scripted parts; each test fails without its fix.
-- **Matched by network, no permission.** On Wi-Fi or wired (never cellular), the app asks
-  `POST /v1/nearby/around` with its live id; the server answers the other live rows that asked
-  from the same network (IPv4 address or IPv6 /64) in the last 15 s. The row keeps an HMAC of the
-  network under the rate key, never the address, and forgets it when the row ends or expires.
-  Those people show by handle (their card needs their token). Chosen over doing nothing on a
-  refusal: it costs no prompt and no data the server did not already see. Migration 0023 adds
-  two nullable columns, safe during the deploy overlap; an older server's 404 stops the asks.
-- **Location: evaluated, not built.** A server match on coarse location would cover people on
-  different networks whose phones can't reach each other over peer-to-peer Wi-Fi, a small gap.
-  It costs a second prompt, the account's whereabouts at the server while the view is open, and
-  strangers in a dense city; Telegram removed its People Nearby in 2024 after abuse. Revisit only
-  if the device plan shows two phones on different networks don't meet.
-- **Live adds.** Add sends `met` with the person's meet code (from their published id); their
-  phone shows "Wants to add you" with Accept while People Nearby is shown. Add on someone who
-  already added you accepts, so two people who both tap Add are friends. The adder sees Friends
-  when `request_accepted` arrives (`MessagesService.accepts`). Never "verified".
-- **One API for any screen** (`PassportNearby`: `setShown`, `relation`, `incoming`, `add`,
-  `accept`, `open`; `NearbySession`: `phase`, `people`, `isQuiet`, `onLocalNetwork`), so the
-  add-friends redesign (`add-friends-ux` lane) can put People Nearby on Add a Friend and a
-  presence line on the Passport without touching the transport. The Passport's drop-down stays
-  as it was, with the new row states.
-- **Codex privacy round** (all taken): one public address is not one network (CGNAT, VPN exits),
-  so `around` also needs the phone's hash of its local subnet; a trigger forgets the network
-  whenever any build ends a row; `met` counts only in the DM between the two; live adds show
-  only while shown and only from someone found nearby (the server can compute a meet code);
-  "Friends" only once the server says they accepted; the browser's list is read once a second,
-  not on every change.
-- **A Messages race found on the way:** a DM reaches the other phone before its first message
-  makes it a request at the server, and a stored conversation never turns back into a request,
-  so the other phone lists the person as a friend and never shows a request. People Nearby asks
-  the server before offering Accept; the Messages list itself is not changed here (reported to
-  the lead).
-- **Two-simulator test**, `scripts/nearby-pair.sh`: two fresh dev accounts find each other, add
-  and accept. Debug only (the test sign-in is Debug only).
 
 ## Messages: photos, videos and files; Undo Send for 2 minutes (media-send, owner 2026-12-07)
 

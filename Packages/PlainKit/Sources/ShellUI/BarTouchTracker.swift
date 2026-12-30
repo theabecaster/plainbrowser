@@ -2,11 +2,9 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Knows whether a finger is on the phone bar (the pill or a capsule), so a change of the bar's
-/// shape can wait for the lift: Forward joining or leaving Back's capsule moves the pill's end,
-/// and nothing may change width under a touch (docs/research/phone-bar.md). It only watches: it
-/// never recognizes, never takes a touch from a button, a menu or the bar's swipes, and no other
-/// recognizer can end it early.
+/// Knows whether a finger is on the phone bar (the pill or a capsule), so a change of the bar's shape can
+/// wait for the lift: nothing may change width under a touch. It only watches: it never recognizes, never
+/// takes a touch, and no other recognizer can end it early.
 final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
     /// The views whose touches count.
     var tracked: [UIView] = []
@@ -61,7 +59,7 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, T
         guard touches.isEmpty else { return }
         // Nothing to recognize: back to possible for the next touch.
         state = .failed
-        // A finger it had let go of (`letGo`) lifts unheard: that lift was told already.
+        // A finger let go of earlier (`letGo`) lifts unheard: that lift was told already.
         if wasDown { onLift?() }
     }
 

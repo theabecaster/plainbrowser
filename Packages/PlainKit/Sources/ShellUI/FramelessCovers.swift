@@ -3,9 +3,9 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// Where the system's vertical bar stands, by the window's size: the screen it was last seen on. A Duo folded
-/// while frameless comes to a screen whose bar Plain holds off, and the system does not say then that there is
-/// one. Kept on the device, since Plain may have started on the other screen.
+/// Where the system's vertical bar stands, by the window's size. A Duo folded while frameless comes to a screen
+/// whose bar Plain holds off, and the system does not say then that there is one. Kept on the device, since
+/// Plain may have started on the other screen.
 @MainActor
 enum FramelessColumns {
     private static let key = "framelessColumns"
@@ -22,13 +22,12 @@ enum FramelessColumns {
     }
 }
 
-/// The pictures that make one movement of the vertical bar's column going and coming (the closed
-/// Duo). The system draws that bar outside Plain's views and only turns it on or off, and the page
-/// takes its new width in one step. So a picture of the column slides out to the window's edge, or in
-/// from it, and the page as it was stays over the page until its lines are where the reader had them.
+/// The pictures that make one movement of the vertical bar's column going and coming (the closed Duo). The
+/// system draws that bar outside Plain's views and only turns it on or off, and the page takes its new width in
+/// one step. So a picture of the column slides out to the window's edge, or in from it, and the page as it was
+/// stays over the page until its lines are where the reader had them.
 ///
-/// They take no touch: a finger anywhere on them takes them away before UIKit picks its view, and
-/// lands on what is under them.
+/// A finger anywhere on them takes them away before UIKit picks its view, and lands on what is under them.
 final class FramelessCovers {
     /// The window's size they were made for.
     let size: CGSize
@@ -45,7 +44,7 @@ final class FramelessCovers {
     private var fades = false
     private var isPageReady = false
     private var observer: (any NSObjectProtocol)?
-    /// Nothing of it is on screen any more: the owner lets go of the pictures.
+    /// Nothing of it is on screen any more.
     var onGone: (() -> Void)?
 
     /// Call it before anything changes: it takes what is on screen. Nil where there is nothing to take.
@@ -151,7 +150,6 @@ final class FramelessCovers {
         if !isShowing { remove() }
     }
 
-    /// All of it, now.
     func remove() {
         takeDown()
         onGone?()
@@ -164,7 +162,6 @@ final class FramelessCovers {
         column.removeFromSuperview()
     }
 
-    /// Some of it is on screen.
     var isShowing: Bool { page?.superview != nil || column.superview != nil }
 
     /// The column as it was on the way in, for the way back.

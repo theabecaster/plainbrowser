@@ -4,10 +4,9 @@ import FeatureUI
 import Messages
 import UIKit
 
-/// `-PlainOnScreenProbe` with `-PlainMessagesFixtures`: a UI test posts "dev.plain.onScreen.arrive"
-/// (Darwin) and a message comes for the chat in front, with its push, judged by the app's own rule
-/// and the service's own word on what is on screen. The marker `onScreenProbe` says what each part
-/// holds (`ChatOnScreenTests`).
+/// `-PlainOnScreenProbe` with `-PlainMessagesFixtures`: a UI test posts "dev.plain.onScreen.arrive" (Darwin)
+/// and a message comes for the chat in front, with its push, judged by the app's own rule. The marker
+/// `onScreenProbe` says what each part holds (`ChatOnScreenTests`).
 extension BrowserViewController {
     func startOnScreenProbeIfAsked() {
         guard TestIsolation.isActive, ProcessInfo.processInfo.arguments.contains("-PlainOnScreenProbe"), OnScreenProbe.browser == nil else { return }

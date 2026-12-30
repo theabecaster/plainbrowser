@@ -2,8 +2,7 @@
 import BrowserCore
 import UIKit
 
-/// The UI tests' record of how the phone bar placed Forward (StateRulesTests): whether a change
-/// waited for a finger on the bar, and when Forward came in or left. A test cannot look at the bar
+/// The UI tests' record of how the phone bar placed Forward (StateRulesTests). A test cannot look at the bar
 /// while it holds a finger on it, so it reads what happened after the lift. Off in a normal launch.
 public enum BarLog {
     /// The launch argument that turns the log on, in an isolated test run only.
@@ -51,12 +50,9 @@ public enum BarLog {
 
     // MARK: Back and Forward as drawn
 
-    /// While the log is on: every frame, Back and Forward as drawn (their presentation layers, in
-    /// the window) while both show in the bar's split shape (the top bar, the phone bar's row).
-    /// Back must lead Forward (left of it in left-to-right, right of it in right-to-left) and the
-    /// two must share a center line, in every frame of every transition: a frame that breaks
-    /// either records `swap` or `misaligned` once, until the two are right again (owner,
-    /// 2026-12-02: "the back and forward buttons were swapped for a second and misaligned").
+    /// While the log is on: looks at Back and Forward in every frame as drawn (their presentation layers) while
+    /// both show in the bar's split shape. Back must lead Forward and the two must share a center line; a frame
+    /// that breaks either records `swap` or `misaligned` once, until the two are right again.
     static func watchOrder(of bar: ButtonBar) {
         guard isOn, orderWatch == nil else { return }
         let watch = OrderWatch(bar: bar)

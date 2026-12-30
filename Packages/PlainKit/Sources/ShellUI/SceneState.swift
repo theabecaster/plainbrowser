@@ -2,13 +2,12 @@
 import BrowserCore
 import UIKit
 
-/// Per-window state that comes back with its scene (the window id, the sidebar's state). It lives
-/// in the scene's `UISceneSession.userInfo`, which the system keeps for the owner's next launch.
-/// An isolated test run (`TestIsolation`) keeps it in the test defaults instead, per scene, so a
-/// test never changes what the owner's windows restore.
+/// Per-window state that comes back with its scene (the window id, the sidebar's state), in the scene's
+/// `UISceneSession.userInfo`. An isolated test run (`TestIsolation`) keeps it in the test defaults instead,
+/// so a test never changes what the user's windows restore.
 ///
-/// It is also the one place that reads the app's scene sessions and destroys one, so a window a
-/// test opened never comes back in the owner's app (`isTestSession`).
+/// It is also the one place that reads the app's scene sessions and destroys one, so a window a test opened
+/// never comes back in the user's app (`isTestSession`).
 public enum SceneState {
     public static func string(forKey key: String, in session: UISceneSession) -> String? {
         if TestIsolation.isActive { return TestIsolation.defaults.string(forKey: isolatedKey(key, session)) }
@@ -37,13 +36,11 @@ public enum SceneState {
         Set(UIApplication.shared.openSessions.compactMap { string(forKey: key, in: $0) })
     }
 
-    /// The app's open scene sessions.
     public static var openSessions: Set<UISceneSession> { UIApplication.shared.openSessions }
 
-    /// Marks a scene session a test run made (a window it asked for with New Window or Open in New
-    /// Window), so the owner's next normal launch destroys it. Only sessions made for Plain's own
-    /// new-window request are marked: the owner's sessions, which the system reconnects for a test
-    /// run, never are. The mark is the only thing an isolated run writes to a session.
+    /// Marks a scene session a test run made, so the next normal launch destroys it. Only sessions made for
+    /// Plain's own new-window request are marked, never the user's, which the system reconnects for a test run.
+    /// The mark is the only thing an isolated run writes to a session.
     static func markTestSession(_ session: UISceneSession) {
         guard TestIsolation.isActive else { return }
         var info = session.userInfo ?? [:]

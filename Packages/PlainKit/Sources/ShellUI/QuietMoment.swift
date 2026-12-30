@@ -3,10 +3,9 @@ import BrowserCore
 import DesignSystem
 import Foundation
 
-/// Runs idle main-thread work at the first quiet moment: no finger on the window, and
-/// `MainThreadQuiet`'s own rule (no touch, scroll or launch animation for
-/// `FixedChoices.mainThreadQuietAfterTouch`). Past `mainThreadQuietLongestWait` the rule gives
-/// way, but a finger still on the window never does: the work then runs as it lifts.
+/// Runs idle main-thread work at the first quiet moment: no finger on the window, and `MainThreadQuiet`'s
+/// own rule. Past `mainThreadQuietLongestWait` the rule gives way, but a finger still on the window never
+/// does: the work then runs as it lifts.
 @MainActor
 struct QuietMoment {
     /// A finger is on the window now.

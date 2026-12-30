@@ -3,23 +3,18 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// A bottom sheet sized to its content: one detent at the content's height (never past the
-/// screen's room; the content scrolls beyond it), the grabber, and the same form on a phone on its
-/// side, where it takes at most `FixedChoices.compactHeightSheetFraction` of the room so the page
-/// shows above it. UIKit draws a sheet full screen in compact height unless it prefers the edge
-/// (`prefersEdgeAttachedInCompactHeight`, default false): the page sheet then covered the whole
-/// window with paper on an iPhone on its side, its rows at the top, and a tap outside it landed on
-/// it (fix-page-sheet-landscape, 2026-12-11). Edge-attached, it keeps its height, its grabber, the
-/// swipe down and the tap outside, as upright.
+/// A bottom sheet sized to its content: one detent at the content's height (never past the screen's room;
+/// the content scrolls beyond it) and the grabber. On a phone on its side it takes at most
+/// `FixedChoices.compactHeightSheetFraction` of the room, so the page shows above it: UIKit draws a sheet
+/// full screen in compact height unless `prefersEdgeAttachedInCompactHeight` is set.
 ///
-/// Upright, a sheet that would fill the room stops `FixedChoices.fittedSheetTopGap` short of its
-/// top, so its handle sits clear of the strip where iOS starts its own pull-down
-/// (sheet-handle-room, 2026-12-21). It also stays below the system's clock and battery ring where
-/// they stand in a side column (the Duo's outer screen): iOS draws them over the sheet, and on a
-/// tall one they hid Reload (duo-ax-layout, 2026-12-21).
+/// Upright, a sheet that would fill the room stops `FixedChoices.fittedSheetTopGap` short of its top, so
+/// its handle sits clear of the strip where iOS starts its own pull-down. It also stays below the system's
+/// clock and battery ring where they stand in a side column (the Duo's outer screen): iOS draws them over
+/// the sheet.
 ///
-/// Every content-sized UIKit sheet goes through here. Sheets with a `.large` detent (Messages'
-/// Info, Send in Plain, a person's card) grow to the whole screen by design and keep UIKit's form.
+/// Every content-sized UIKit sheet goes through here. Sheets with a `.large` detent grow to the whole
+/// screen by design and keep UIKit's form.
 extension UISheetPresentationController {
     static let fittedIdentifier = Detent.Identifier("fitted")
 
@@ -39,9 +34,9 @@ extension UISheetPresentationController {
         prefersEdgeAttachedInCompactHeight = true
     }
 
-    /// The most a sheet's detent may be in `window` with its top below what the system draws there.
-    /// The sheet's controller reads it in its layout pass too and asks for the detent again when it
-    /// changes (`PageSheetController`): UIKit does not watch what a detent reads.
+    /// The most a sheet's detent may be in `window` with its top below what the system draws there. UIKit does
+    /// not watch what a detent reads, so the sheet's controller asks for the detent again when this changes
+    /// (`PageSheetController`).
     static func roomBelowSystemItems(in window: UIWindow?) -> CGFloat? {
         guard let window else { return nil }
         return roomBelowSystemItems(

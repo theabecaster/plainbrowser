@@ -7,10 +7,9 @@ import PerfSignposts
 import TipKit
 import UIKit
 
-/// The one-time tips that teach a newer gesture to someone who never saw it in the intro (an
-/// update) or forgot it: each at the moment it helps, never as a what's-new screen
-/// (docs/state-rules.md, "Teaching gestures"). They share TipKit's store with `TabsMenuTip`, and
-/// at most one tip of any kind shows per launch.
+/// The one-time tips that teach a newer gesture to someone who missed it in the intro or forgot it, each at
+/// the moment it helps (docs/state-rules.md, "Teaching gestures"). They share TipKit's store with
+/// `TabsMenuTip`, and at most one tip of any kind shows per launch.
 enum FeatureTips {
     /// A tip showed in this process: no second one until the next launch.
     @MainActor private(set) static var shownThisLaunch = false
@@ -40,10 +39,10 @@ enum FeatureTips {
         } catch {
             logger.error("TipKit configure failed: \(String(describing: error), privacy: .public)")
         }
-        // The intro already taught the pinch on this phone: the tip would repeat it.
+        // The intro already taught the pinch on this phone.
         if IntroTaught.pinchToSummarize { PinchToSummarizeTip().invalidate(reason: .actionPerformed) }
-        // TipKit works out a tip's eligibility on its own time: a tip read for the first time in a
-        // launch is still pending, so its answer is followed from here and read when it counts.
+        // TipKit works out a tip's eligibility on its own time: a tip read for the first time in a launch is
+        // still pending, so its answer is followed from here.
         Task { for await shows in PinchToSummarizeTip().shouldDisplayUpdates { pinchTipDue = shows } }
         Task { for await shows in SplitDragTip().shouldDisplayUpdates { splitTipDue = shows } }
     }
@@ -74,8 +73,7 @@ struct PinchToSummarizeTip: Tip {
     var message: Text? { Text("Pinch in on a page to summarize it.") }
     var image: Image? { Image(systemName: "hand.pinch") }
 
-    /// `FixedChoices.pinchTipMenuSummaries` earlier summaries from the menu (a literal: TipKit's
-    /// rule takes no variable).
+    /// `FixedChoices.pinchTipMenuSummaries` as a literal: TipKit's rule takes no variable.
     var rules: [Rule] {
         [#Rule(Self.summarizedFromMenu) { $0.donations.count >= 2 }]
     }
@@ -104,8 +102,7 @@ struct PinchToSummarizeTip: Tip {
     }
 }
 
-/// Tabs moved by dragging in the strip or the sidebar, where a split can show: dropping one on
-/// another makes a split.
+/// Tabs moved by dragging in the strip or the sidebar: dropping one on another makes a split.
 struct SplitDragTip: Tip {
     /// A tab dragged to a new place in the strip or the sidebar, where a split can show.
     static let tabDragged = Tips.Event(id: "tabDraggedWhereSplitCanShow")
@@ -114,14 +111,14 @@ struct SplitDragTip: Tip {
     var message: Text? { Text("Hold it over a tab to show the two side by side.") }
     var image: Image? { Image(systemName: "rectangle.split.2x1") }
 
-    /// `FixedChoices.splitTipDrags` drags (a literal: TipKit's rule takes no variable).
+    /// `FixedChoices.splitTipDrags` as a literal: TipKit's rule takes no variable.
     var rules: [Rule] {
         [#Rule(Self.tabDragged) { $0.donations.count >= 3 }]
     }
 
     var options: [any TipOption] { [MaxDisplayCount(1)] }
 
-    /// Two tabs became a split by a drag: the tip's lesson is learned.
+    /// Two tabs became a split by a drag.
     static func splitByDrag() {
         let tip = SplitDragTip()
         guard TabsMenuTip.isEnabled, tip.status != .invalidated(.actionPerformed) else { return }
@@ -130,8 +127,7 @@ struct SplitDragTip: Tip {
     }
 }
 
-/// Shows `SplitDragTip` over the strip or the sidebar right after a tab drag lands there, once
-/// TipKit says its time has come.
+/// Shows `SplitDragTip` over the strip or the sidebar right after a tab drag lands there.
 @MainActor final class SplitTipPresenter {
     private weak var popover: UIViewController?
 

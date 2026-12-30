@@ -3,11 +3,8 @@ import DesignSystem
 import UIKit
 
 /// Browse for Me in the search sheet: the first item in the suggestion list while typing a search
-/// (docs/state-rules.md §6). A tap reads the top results for what is typed and writes a summary on
-/// the phone.
-///
-/// Shown with its place while the text would search, and gone with no leftover space otherwise,
-/// fading in and out like a regular suggestion row.
+/// (docs/state-rules.md §6). A tap reads the top results for what is typed and writes a summary on the
+/// phone. It takes no space while the text would not search.
 final class BrowseForMeRow: UIControl {
     private let icon = UIImageView()
     private let title = UILabel()
@@ -24,8 +21,8 @@ final class BrowseForMeRow: UIControl {
         icon.image = UIImage(systemName: "binoculars")
         icon.tintColor = Palette.accentOnPaper
         icon.contentMode = .center
-        // The symbol stops growing where its 24 pt column still holds it; past that it was cut at
-        // the sheet's edge and ran into the words, which keep growing.
+        // The symbol stops growing where its 24 pt column still holds it; past that it is cut at the sheet's
+        // edge and runs into the words, which keep growing.
         icon.maximumContentSizeCategory = .extraExtraExtraLarge
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
         title.text = String(localized: "Browse for Me")

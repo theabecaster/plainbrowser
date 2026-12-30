@@ -2,10 +2,8 @@
 import DesignSystem
 import UIKit
 
-/// A bar button whose menu reports its opening and its end to `MenuPresence`, so what pops up on
-/// its own (the Page Appearance offer) waits while the menu is open instead of showing behind it.
-/// The bar's buttons with a menu (Tabs, New Tab, Back, Forward, More; the pill's Reload and Page
-/// Appearance) are these, on top as below.
+/// A bar button whose menu reports its opening and its end to `MenuPresence`, so what pops up on its own
+/// (the Page Appearance offer) waits while the menu is open instead of showing behind it.
 class MenuReportingButton: UIButton {
     /// This button's menu shows or is still shrinking away (until its dismissal has finished).
     private(set) var showsMenu = false

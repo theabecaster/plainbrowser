@@ -8,9 +8,8 @@ import Synchronization
 import WebEngine
 import WebKit
 
-// Adapters between the engine-layer seams (WebEngine, ContentBlocking, Reader) and Storage. They
-// live in the shell because it is the one layer that sees both sides: Storage never imports the
-// engine, and engine targets never import each other.
+// Adapters between the engine-layer seams (WebEngine, ContentBlocking, Reader) and Storage. They live in the
+// shell because it is the one layer that sees both sides.
 
 /// Permission answers (camera, microphone, location, motion) remembered per site in Storage.
 nonisolated final class StorageSitePermissionStore: SitePermissionStore {
@@ -113,10 +112,9 @@ nonisolated struct StorageSiteAllowListStore: SiteAllowListStore {
 /// `ContentBlocker` already has `UserContentRules`' two methods.
 extension ContentBlocker: UserContentRules {}
 
-/// Content blocking for one window's pool. The pool's seam (`UserContentRules`) carries a
-/// controller, a page and whether the web view is private (its blocking choice is then the
-/// private session's); this adds whether Cookie Banner Blocking is off for the page (the cookie
-/// lists stay out). The session sets that question once its cookie banners exist.
+/// Content blocking for one window's pool. To the pool's seam (`UserContentRules`) it adds whether Cookie
+/// Banner Blocking is off for the page (the cookie lists stay out). The session sets that question once its
+/// cookie banners exist.
 final class SessionContentRules: UserContentRules {
     let blocker: ContentBlocker
     /// Whether Cookie Banner Blocking is off for the page (private: the private session's choice).
@@ -146,9 +144,9 @@ final class SessionContentRules: UserContentRules {
     var trackerJudge: (any TrackerJudging)? { blocker.trackerJudge }
 }
 
-/// Adds Reader's readerable check to every tab's controller. The check's source is read off the
-/// main thread after launch; controllers made before that (the warm web view) get it when it is
-/// ready, from their next page on; the session asks the pages that already loaded.
+/// Adds Reader's readerable check to every tab's controller. The check's source is read off the main thread
+/// after launch; controllers made before that (the warm web view) get it from their next page on, and the
+/// session asks the pages that already loaded.
 final class ReaderPageScripts: PageScripts {
     let extractor: ReaderExtractor
     private let waiting = NSHashTable<WKUserContentController>.weakObjects()
@@ -166,7 +164,6 @@ final class ReaderPageScripts: PageScripts {
     static var debugHold: (@MainActor () async -> Void)?
     #endif
 
-    /// Reads the check, then installs it in every controller made while it was being read.
     func prepare() async {
         #if DEBUG
         await Self.debugHold?()

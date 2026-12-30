@@ -2,14 +2,11 @@ import BrowserCore
 import CoreGraphics
 import Foundation
 
-// The side pane's section picker as plain values, free of UIKit so `swift test` checks every
-// width on macOS (owner, 2026-12-07: "the tab switcher titles looks squished in portrait"). The
-// picker measures its glyphs and its words, asks for a layout at the room it has, and only applies
-// the frames it gets back: nothing is ever drawn narrower than its own size.
+// Plain values free of UIKit, so `swift test` checks every width on macOS.
 
-/// Where each segment sits in the picker's track for one selection and one width: the selected
-/// segment carries its word beside its glyph where the room allows, the others keep the glyph
-/// alone, and the word is left out (never squeezed) when the room is short.
+/// Where each segment sits in the picker's track for one selection and one width: the selected segment
+/// carries its word beside its glyph where the room allows, the others keep the glyph alone. The word is
+/// left out, never squeezed, when the room is short.
 struct SidePanePickerLayout: Equatable {
     /// One segment's span along the track, from the track's leading edge.
     struct Span: Equatable {
@@ -54,9 +51,8 @@ struct SidePanePickerLayout: Equatable {
             widths = Array(repeating: slot, count: count)
             showsLabel = false
         } else {
-            // The pane at its narrowest beside Expand and Close: the glyphs share the room equally
-            // (about 37 pt each at 250 pt; the system's segmented control packs the same way),
-            // never narrower than the glyph with `glyphClearance` on each side.
+            // The pane at its narrowest beside Expand and Close: the glyphs share the room equally, never narrower
+            // than the glyph with `glyphClearance` on each side.
             let floor = ceil(glyph + 2 * Self.glyphClearance)
             let share = count > 0 ? (room / CGFloat(count)).rounded(.down) : 0
             widths = Array(repeating: max(floor, share), count: count)
@@ -77,11 +73,9 @@ struct SidePanePickerLayout: Equatable {
         return CGFloat(max(count, 0)) * slot + 2 * inset
     }
 
-    /// Each segment's touch area along the track: its span, with the track's end insets given to
-    /// the first and the last, so the areas tile the whole track edge to edge with no dead gap.
-    /// The picker gives each the header's full height (44 pt), for touch, the pointer and
-    /// VoiceOver alike: at the narrowest pane a segment is about 37 pt wide, under the 44 pt
-    /// target, so it keeps the full height and its neighbours' edges (design review, 2026-12-07).
+    /// Each segment's touch area along the track: its span, with the track's end insets given to the first and
+    /// the last, so there is no dead gap. At the narrowest pane a segment is about 37 pt wide, under the 44 pt
+    /// target, so the picker gives each the header's full height.
     var touchSpans: [Span] {
         spans.enumerated().map { index, span in
             let start = index == 0 ? 0 : span.x

@@ -3,8 +3,8 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// The app's side of `Haptic` (DesignSystem can't see BrowserCore): the timing Plain decides, and
-/// the UI tests' haptic log. The scene calls both; nothing else runs in a normal launch.
+/// The app's side of `Haptic` (DesignSystem can't see BrowserCore): the timing Plain decides, and the UI
+/// tests' haptic log.
 public enum HapticSetup {
     /// The timing from `FixedChoices`. Idempotent: every scene may call it.
     public static func configure() {
@@ -25,9 +25,8 @@ public enum HapticSetup {
     private static var log: [String] = []
     private static var count = 0
 
-    /// With `-PlainHapticLog` in an isolated run: records every haptic that passed the gates and
-    /// shows them on a tiny accessibility element in `window`. Nothing otherwise, so the recorder
-    /// stays nil in the perf gate and in the owner's app.
+    /// With `-PlainHapticLog` in an isolated run: records every haptic that passed the gates and shows them on
+    /// a tiny accessibility element in `window`. Nothing otherwise.
     public static func installLog(in window: UIWindow, arguments: [String] = ProcessInfo.processInfo.arguments) {
         guard TestIsolation.isActive, arguments.contains(logArgument) else { return }
         if Haptic.recorder == nil { Haptic.recorder = record }

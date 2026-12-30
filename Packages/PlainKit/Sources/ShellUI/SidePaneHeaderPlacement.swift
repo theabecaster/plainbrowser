@@ -2,17 +2,11 @@ import BrowserCore
 import CoreGraphics
 import Foundation
 
-// Where the side pane's header sits against the top bar and the system's status items, as plain
-// values free of UIKit so `swift test` checks every width on macOS. Owner, 2026-12-09, the Duo's
-// inner screen in landscape with the pane open: "the side pane top bar wastes too much space; it
-// should be on the same line as the address bar on top and have the phone status icons work with
-// our design". The header shares the bar's row with the status items, ending before them, wherever
-// the room beside them holds it; docs/decisions.md, "The side pane's header on the status line".
+// Plain values free of UIKit, so `swift test` checks every width on macOS.
 
-/// The side pane's header: the picker and its two buttons (expand and close), placed against the
-/// top bar's row (`TopChromeGeometry`) and the status items' corner. One row, never split: where
-/// it does not fit beside the items it sits under them, whole (design review, 2026-12-09: expand
-/// and close alone beside the clock read as the system's and left the picker under them).
+/// The side pane's header (the picker, expand and close) placed against the top bar's row
+/// (`TopChromeGeometry`) and the status items' corner. One row, never split: where it does not fit beside
+/// the items it sits under them, whole (docs/decisions.md, "The side pane's header on the status line").
 struct SidePaneHeaderPlacement: Equatable {
     enum Arrangement: String, Equatable {
         /// Nothing over the column: the header on the top bar's row.
@@ -46,9 +40,9 @@ struct SidePaneHeaderPlacement: Equatable {
     ///   - rightToLeft: the layout runs right to left (the column's trailing edge is its left).
     ///   - headerWidth: the header's width with the picker's glyphs at full size (no word) and
     ///     both buttons, from the column's leading edge (`SidePaneController.headerRoom`).
-    ///   - holdsBelow: the divider is moving and the header is under the items: it stays there
-    ///     until the pane rests, so a drag across the line moves it once, at the rest, not back
-    ///     and forth; a drag that narrows still takes it down as soon as it no longer fits.
+    ///   - holdsBelow: the divider is moving and the header is under the items: it stays there until the
+    ///     pane rests, so a drag across the line moves it once. A drag that narrows still takes it down as
+    ///     soon as it no longer fits.
     static func make(
         geometry: TopChromeGeometry, shown: CGRect, barOverColumn: Bool, rightToLeft: Bool,
         headerWidth: CGFloat, holdsBelow: Bool = false

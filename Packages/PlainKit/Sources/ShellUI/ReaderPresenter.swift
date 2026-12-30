@@ -9,13 +9,12 @@ import WebKit
 /// The reader view: a web view the pool makes for the `plain-reader:` page, shown over the tab's
 /// page in the same container, so Back or Hide Reader returns to the page exactly as it was.
 ///
-/// Only reader pages load in it. A tapped link closes the reader and opens in the tab
-/// (`onOpenLink`); anything else is cancelled. Each presenter (one per pane) has its own slot in
-/// the pool, which owns the web view; the slot is released when the reader closes.
+/// Only reader pages load in it. A tapped link closes the reader and opens in the tab (`onOpenLink`);
+/// anything else is cancelled. Each presenter (one per pane) has its own slot in the pool, which owns the
+/// web view.
 final class ReaderPresenter: NSObject, WKNavigationDelegate {
     private(set) var webView: WKWebView?
     private var handler: ReaderSchemeHandler?
-    /// This pane's place for the reader web view in the pool.
     private let slot = WebViewPool.AuxiliarySlot()
     private weak var pool: WebViewPool?
     /// A link in the article was tapped: open it in the tab.
@@ -25,8 +24,7 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
     private var insets: (obscured: UIEdgeInsets, minimum: UIEdgeInsets, maximum: UIEdgeInsets)?
 
     var isShowing: Bool { webView != nil }
-    /// The address of the article on screen (Site Comments' page capsule sends it with Reader
-    /// open); nil once the reader closes.
+    /// The address of the article on screen (Site Comments' page capsule sends it); nil once the reader closes.
     private(set) var articleURL: URL?
 
     isolated deinit {

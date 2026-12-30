@@ -3,8 +3,8 @@ import FeatureUI
 import Foundation
 import Messages
 
-// Where a saved package was mentioned (docs/research/tracking-codes.md §8.2), as the Packages
-// detail reads it: the engine's local index, in the interface's types.
+// Where a saved package was mentioned, as the Packages detail reads it: the engine's local index, in the
+// interface's types.
 extension MessagesServiceModel {
     func packageMentions(key: String) async -> [PackageMentionItem] {
         await service.packageMentions(key: key).compactMap { found in

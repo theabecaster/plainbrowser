@@ -4,32 +4,23 @@ import DesignSystem
 import TabGalleryUI
 import UIKit
 
-/// The ground of the system's vertical bar (the Duo's outer screen): the full-height column beside
-/// the page that holds the status items and the page buttons' group, which the system draws.
+/// The ground of the system's vertical bar (the Duo's outer screen): the full-height column beside the page
+/// that holds the status items and the page buttons' group. The system draws nothing behind them.
 ///
-/// The system draws nothing behind the bar's items, so the column showed Plain's root background,
-/// a flat slab cut straight against the page. A floating glass panel stood there for a day; owner,
-/// 2026-11-29: "that background is not proper ... it's kind of pointless. It got added because I
-/// asked you to make the actual sidebar background more translucent in the color it currently
-/// shows in each respective theme. Make it a better feel than the solid color". So the column
-/// itself is the surface now, edge to edge (the screen rounds its own corners), and it is
-/// translucent in the theme's color: Paper by day, Deep Lagoon by night, Coal in a private tab,
-/// each as a veil at partial alpha over the page's own edge color (what WebKit shows past the
-/// page's end), with a little more of the page's color let through beside the page. Over a white
-/// page the paper reads lighter and softer, over a dark page a shade deeper, and the page meets a
-/// short ramp instead of a hard step. The hue stays the theme's.
+/// The column is a surface from edge to edge, translucent in the theme's color (Paper by day, Deep Lagoon by
+/// night, Coal in a private tab): a veil over the page's own edge color, with a little more of that color let
+/// through beside the page, so the page meets a short ramp instead of a hard step.
 ///
-/// The page never runs under the column (owner): only its color does. Nothing moves behind the
-/// veil, so there is no blur to pay for: one flat layer, one blended veil and a fixed gradient,
-/// changed only when the page's color, the theme or the column does. Under Increase Contrast or
-/// Reduce Transparency the veil is solid.
+/// The page never runs under the column; only its color does. Nothing moves behind the veil, so there is no
+/// blur to pay for: one flat layer, one blended veil and a fixed gradient. Under Increase Contrast or Reduce
+/// Transparency the veil is solid.
 final class VerticalBarGround: UIView {
     /// The theme's color over the page's: textured Paper (Deep Lagoon by night), or Coal.
     private let veil = UIView()
     /// More of the page's color beside the page, fading into the column.
     private let seam = CAGradientLayer()
-    /// The start screen's wash carried under the column, so it does not stop in a hard line at
-    /// the page's edge: over the veil, at the start screen's height (`setStartWash`).
+    /// The start screen's wash carried under the column, so it does not stop in a hard line at the page's edge
+    /// (`setStartWash`).
     private let wash = CAGradientLayer()
     /// The start screen's top and bottom in the column; nil where none shows.
     private var washSpan: ClosedRange<CGFloat>?
@@ -50,7 +41,7 @@ final class VerticalBarGround: UIView {
         veil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         Paper.apply(to: veil)
         addSubview(veil)
-        // No actions of its own: it is laid out, and its colors change with the ground's (`apply`).
+        // No actions of its own: its colors change with the ground's (`apply`).
         seam.actions = [
             "bounds": NSNull(), "position": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(),
             "colors": NSNull(), "hidden": NSNull(),
@@ -76,7 +67,7 @@ final class VerticalBarGround: UIView {
 
     @objc private func reduceTransparencyChanged() { apply() }
 
-    /// The veil is solid: nothing of the page's color shows (Increase Contrast, Reduce Transparency).
+    /// The veil is solid (Increase Contrast, Reduce Transparency).
     var isSolid: Bool {
         traitCollection.accessibilityContrast == .high || UIAccessibility.isReduceTransparencyEnabled
     }
@@ -104,8 +95,8 @@ final class VerticalBarGround: UIView {
         apply()
     }
 
-    /// The color at the page's edge, or nil where no page shows (the start screen, the switcher):
-    /// the ground is then the theme's alone. `bleed`: how much of it the seam starts at.
+    /// The color at the page's edge, or nil where no page shows (the start screen, the switcher): the ground is
+    /// then the theme's alone. `bleed`: how much of it the seam starts at.
     func setPageColor(_ color: UIColor?, bleed: Double = FixedChoices.verticalBarSeam.bleed) {
         guard color != pageColor || CGFloat(bleed) != self.bleed else { return }
         pageColor = color
@@ -159,14 +150,13 @@ final class VerticalBarGround: UIView {
         let page = solid ? nil : pageColor.map { Self.opaque($0.resolvedColor(with: traitCollection)) }
         backgroundColor = solid ? nil : page ?? (isPrivate ? Palette.privateBarGround : Palette.background)
         seam.isHidden = page == nil
-        // The start screen's own glow, as it draws it (Coal's in a private tab).
         wash.isHidden = washSpan == nil
         if washSpan != nil { wash.colors = EmptyTabView.glowColors(private: isPrivate, traits: traitCollection) }
         guard let page else { return }
         // An eased ramp: most of the bleed is in the first few points beside the page.
         let colors = [1, 0.42, 0.12, 0].map { page.withAlphaComponent(bleed * $0).cgColor }
-        // With the ground: inside a UIKit animation the seam's colors take its duration, so the
-        // seam never shows the last page's color after the ground has changed.
+        // Inside a UIKit animation the seam's colors take its duration, so the seam never shows the last page's
+        // color after the ground has changed.
         let duration = UIView.inheritedAnimationDuration
         if duration > 0, let old = seam.colors, window != nil {
             let fade = CABasicAnimation(keyPath: "colors")

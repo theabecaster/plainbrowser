@@ -5,9 +5,8 @@ import UIKit
 /// presented the Passport, not whichever window is in front (`AppMessages`). Generic over the
 /// browser type so the order of the checks is tested on plain view controllers.
 public enum PresenterBrowserLookup {
-    /// In order: a browser in `presenter`'s window; one in its window's scene; the scene's own
-    /// browser (`sceneBrowser`, its scene delegate's); else the first browser up `presenter`'s
-    /// parents and presenters, or the first browser a navigation controller there holds.
+    /// In order: a browser in `presenter`'s window; one in its window's scene; `sceneBrowser` (its scene
+    /// delegate's); else the first browser among `presenter`'s parents and presenters.
     @MainActor
     public static func browser<Browser: UIViewController>(
         for presenter: UIViewController?,

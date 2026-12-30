@@ -1,8 +1,8 @@
 /// What to do at each look at the system's find bar while it is open (`watchFindBar`).
 ///
-/// UIKit can lose the bar: a keyboard that wakes with Command-F, or goes, makes it rebuild the
-/// keyboard's area, which holds the bar. It takes the bar out and puts it back without the keys, counts
-/// it as closed, and the bar's own Close does nothing (iOS 27.2). Asked for again, it works again.
+/// UIKit can lose the bar (iOS 27.2): a keyboard that wakes with Command-F, or goes, makes it rebuild the
+/// keyboard's area, which holds the bar. It takes the bar out and puts it back without the keys, counts it as
+/// closed, and the bar's own Close does nothing. Asked for again, it works again.
 struct FindBarWatch {
     enum Step { case wait, askAgain, end }
 

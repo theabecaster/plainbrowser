@@ -3,44 +3,33 @@ import DesignSystem
 import SwiftUI
 import UIKit
 
-/// How the page sheet's popover arrives and leaves on a wide screen (owner, 2026-11-29: "needs to
-/// show with a nice animation that matches our style").
+/// How the page sheet's popover arrives and leaves on a wide screen.
 ///
-/// It grows out of the button: the whole presentation (card, arrow and the system's shadow, which
-/// is a view of its own beside the card) scales up about the arrow's tip on `Motion.popoverOpen`,
-/// solid within a few frames, and its content fades in and settles a moment after the card. It
-/// leaves the same way back, faster (`Motion.popoverClose`). The popover itself stays the
-/// system's: its place, the tap outside, keyboard avoidance and accessibility are untouched.
+/// It grows out of the button: the whole presentation scales up about the arrow's tip on
+/// `Motion.popoverOpen`, and its content fades in and settles a moment after the card. It leaves the same
+/// way back, faster (`Motion.popoverClose`). The popover itself stays the system's.
 ///
-/// Every animation is an explicit Core Animation one on a transform or an opacity: the layers'
-/// own values never change (identity, 1), so UIKit can lay the popover out at any time, nothing
-/// is laid out per frame, hit testing sees the popover where it rests (a tap during the growth
-/// lands on what it shows), and the motion runs in the render server from the tap's own commit.
-/// A close reads where the layers are on screen and leaves from there, so a tap mid-open closes
-/// from where the popover is.
+/// Every animation is an explicit Core Animation one: the layers' own values never change, so UIKit can lay
+/// the popover out at any time, hit testing sees it where it rests, and the motion runs in the render
+/// server. A close starts from where the layers are on screen.
 ///
-/// What moves is the presentation's container view (API), not one of UIKit's own popover views:
-/// the shadow is drawn by a view beside the card, and scaling the card alone left it behind as a
-/// full-size grey box for the first frames and after the close (frame strips, iPad Pro). The
-/// container holds only this presentation (the popover, its shadow and an invisible dimming
-/// view). The tip comes from Plain's own `PaperPopoverBackground`; without it (a bottom sheet,
-/// or a popover drawn some other way) the popover fades in as the system's does (`fadeIn`) and
-/// closes under the system's fade alone.
+/// What moves is the presentation's container view, which holds only this presentation: the shadow is drawn
+/// by a view beside the card, and scaling the card alone leaves it behind as a full-size grey box. Without
+/// Plain's `PaperPopoverBackground` (a bottom sheet) the popover fades in (`fadeIn`) and closes under the
+/// system's fade alone.
 @MainActor
 enum PagePopoverMotion {
     static let key = "pagePopover"
 
-    /// What the motion moves: `card`, the presentation's container view (the whole popover with
-    /// its shadow); `tip`, the arrow's tip measured from the card's anchor, the point it scales
-    /// about.
+    /// What the motion moves: `card`, the presentation's container view; `tip`, the arrow's tip measured from
+    /// the card's anchor, the point it scales about.
     struct Parts {
         let card: UIView
         let tip: CGPoint
     }
 
-    /// The popover around `content` in `container`, or nil when it is not the shape the motion
-    /// expects: no container, `content` not in it, no `PaperPopoverBackground` in it, or no size
-    /// yet. Nil as a bottom sheet.
+    /// The popover around `content` in `container`, or nil when it is not the shape the motion expects: no
+    /// `PaperPopoverBackground` in it, no size yet, or a bottom sheet.
     static func parts(of content: UIView, in container: UIView?) -> Parts? {
         guard let container, content.isDescendant(of: container) else { return nil }
         if container.bounds.isEmpty { container.layoutIfNeeded() }
@@ -68,15 +57,13 @@ enum PagePopoverMotion {
         return nil
     }
 
-    /// What fades in when `parts` finds nothing: the container (the popover with its shadow, as
-    /// the system's own fade shows it), else `content` itself.
+    /// What fades in when `parts` finds nothing: the container (the popover with its shadow), else `content`.
     static func fallbackView(of content: UIView, in container: UIView?) -> UIView {
         guard let container, content.isDescendant(of: container) else { return content }
         return container
     }
 
-    /// The system's appearance in place of the growth: a fade of `layer`, the Reduce Motion
-    /// crossfade's length.
+    /// The system's appearance in place of the growth: a fade of `layer`.
     static func fadeIn(_ layer: CALayer) {
         let appear = fade(from: 0, to: 1, duration: Motion.crossfadeDuration)
         appear.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -121,9 +108,8 @@ enum PagePopoverMotion {
         CATransaction.commit()
     }
 
-    /// The popover shrinking back into `tip`, from wherever it is on screen, and fading. The
-    /// system's own fade of the popover runs under it; these stay on the layers until the
-    /// popover is gone.
+    /// The popover shrinking back into `tip`, from wherever it is on screen, and fading. The system's own fade
+    /// runs under it; these stay on the layers until the popover is gone.
     static func close(card: CALayer, content: CALayer, tip: CGPoint) {
         let shrink = spring(Motion.popoverClose, keyPath: "transform")
         shrink.fromValue = card.presentation()?.transform ?? CATransform3DIdentity
@@ -133,17 +119,14 @@ enum PagePopoverMotion {
         let leave = fade(from: card.presentation()?.opacity ?? 1, to: 0, duration: Motion.popoverLeaveFade)
         hold(leave)
         card.add(leave, forKey: key + ".opacity")
-        // Gone in the model too: UIKit takes the held animations off a frame before it removes the
-        // popover, which showed it once at full size under the system's last bit of fade (1/20
-        // speed strips, iPad Pro). The container and the sheet's view leave with this
-        // presentation; the next one starts from new ones.
+        // Gone in the model too: UIKit takes the held animations off a frame before it removes the popover,
+        // which would show it once at full size.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         card.opacity = 0
         content.opacity = 0
         CATransaction.commit()
-        // A close mid-open: the content finishes its fade in and settle from where it is, without
-        // a jump.
+        // A close mid-open: the content finishes its fade in and settle from where it is.
         let appear = fade(from: content.presentation()?.opacity ?? 1, to: 1, duration: Motion.popoverLeaveFade)
         hold(appear)
         content.add(appear, forKey: key + ".opacity")

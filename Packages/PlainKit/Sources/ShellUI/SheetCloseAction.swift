@@ -1,9 +1,8 @@
 #if canImport(UIKit)
 import UIKit
 
-/// A feature sheet's close action, kept for that sheet only (Codex review, ci-green-3): a sheet
-/// dismissed another way (a notification's sheet put in its place) leaves nothing behind for the
-/// next sheet's close to run.
+/// A feature sheet's close action, kept for that sheet only: a sheet dismissed another way leaves nothing
+/// behind for the next sheet's close to run.
 struct SheetCloseAction {
     private weak var owner: UIViewController?
     private var action: (() -> Void)?

@@ -4,17 +4,15 @@ import Foundation
 import Network
 import os
 
-/// Where the Messages phase 0 proofs keep their results and state (docs/research/messages-proofs.md):
-/// the isolated run's folder (`TestIsolation`, `-PlainTestStore` on the device), never the
-/// owner's. Every read and write runs here, off the main thread.
+/// Where the Messages proofs keep their results and state: the isolated run's folder (`TestIsolation`,
+/// `-PlainTestStore` on the device), never the user's. Every read and write runs here, off the main thread.
 actor ProofLog {
-    /// `-PlainProofsRun <id>` (the unattended run, `scripts/proofs-duo.sh run-all`): results go to
-    /// a folder of that run's own, beside the test store, so a driver's `-PlainResetStore` between
-    /// proofs empties the proofs' state but never the results already written.
+    /// `-PlainProofsRun <id>` (the unattended run, `scripts/proofs-duo.sh run-all`): results go to a folder of
+    /// that run's own, so a driver's `-PlainResetStore` between proofs never empties them.
     static let runArgument = "-PlainProofsRun"
 
     enum Place: Sendable {
-        /// Results: JSON and CSV the lead pulls.
+        /// Results: JSON and CSV to pull from the device.
         case results
         /// State that a reset must empty: the zoom's openers, the memory run's marker.
         case state
@@ -129,17 +127,15 @@ actor ProofLog {
     }
 }
 
-/// Where a run happened: the network and region, written with every result (§14 asks for two
-/// regions and LTE).
+/// Where a run happened: the network and region, written with every result.
 nonisolated struct ProofContext: Codable, Sendable {
     var network: String
     var region: String
     var note: String
     var system: String
     var date: Date
-    /// How the proofs measure, bumped when a measure changes meaning, so the summary never
-    /// scores an older result by today's rules. 2: playing needs sound, the memory proof counts
-    /// live seconds, a back zoom records its card's shift.
+    /// How the proofs measure, bumped when a measure changes meaning, so the summary never scores an older
+    /// result by today's rules.
     var harness = ProofContext.harnessVersion
 
     static let harnessVersion = 2

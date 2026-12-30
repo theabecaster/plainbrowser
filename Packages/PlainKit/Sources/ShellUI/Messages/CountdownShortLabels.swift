@@ -2,10 +2,9 @@ import Foundation
 import Intelligence
 import Messages
 
-/// The countdown card's short text maker the app gives Messages (owner, 2026-12-14): Apple's
-/// on-device model where this OS has it, nothing elsewhere (the card then cuts the text at a
-/// word). It lives here because ShellUI already joins Intelligence and Messages; neither knows
-/// the other.
+/// The countdown card's short text maker: Apple's on-device model where this OS has it, nothing elsewhere
+/// (the card then cuts the text at a word). It lives here because Intelligence and Messages don't know
+/// each other.
 public enum CountdownShortLabels {
     public static func onDevice() -> (any CountdownLabelShortening)? {
         #if canImport(FoundationModels)

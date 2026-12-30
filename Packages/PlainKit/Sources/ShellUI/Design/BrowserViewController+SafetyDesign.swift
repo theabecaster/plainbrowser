@@ -4,8 +4,8 @@ import Messages
 import SwiftUI
 import UIKit
 
-/// Messages' safety screens on the preview engine, for captures (Debug only), until msg-ui's menus
-/// open them for real. `-PlainDesign safety:<screen>`:
+/// Messages' safety screens on the preview engine, for captures (Debug only).
+/// `-PlainDesign safety:<screen>`:
 ///
 /// - `report`: the report sheet for Ana's last message, with a category picked.
 /// - `reportEmpty`: a person with nothing to report (Block only).

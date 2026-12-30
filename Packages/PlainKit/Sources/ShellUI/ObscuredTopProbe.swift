@@ -1,9 +1,9 @@
 #if DEBUG && canImport(UIKit)
 import UIKit
 
-/// Debug only (`-PlainObscuredProbe`, StickyHeaderTests): a hidden label "obscured.probe" holds
-/// the page's obscured top as Plain last set it and the web view's own, every 0.2 s, so the test
-/// tells Plain's fault from WebKit's fixed layer lagging behind (docs/feedback.md, WebKit).
+/// Debug only (`-PlainObscuredProbe`, StickyHeaderTests): a hidden label "obscured.probe" holds the page's
+/// obscured top as Plain last set it and the web view's own, every 0.2 s, so the test tells Plain's fault
+/// from WebKit's fixed layer lagging behind.
 extension BrowserViewController {
     func installObscuredTopProbe() {
         guard ProcessInfo.processInfo.arguments.contains("-PlainObscuredProbe"),

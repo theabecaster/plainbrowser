@@ -3,17 +3,13 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// The phone bar's grabber, inside the pill's glass at its top inner edge (lead, 2026-12-11,
-/// variant B): the idiom of a sheet's grabber, which sits inside the surface it moves. It says the
-/// bar pulls up. It only draws: no touches (the bar's swipe up is the gesture, More's hold the tabs
-/// menu, the page sheet's All Tabs the tap), and no element of its own for VoiceOver (the address
-/// carries the tab count and Show All Tabs).
+/// The phone bar's grabber, inside the pill's glass at its top inner edge, as a sheet's grabber sits inside
+/// the surface it moves: it says the bar pulls up. It only draws: no touches, and no element of its own for
+/// VoiceOver (the address carries the tab count and Show All Tabs).
 ///
-/// On the bar's material, never over the page, in the bar's own ink at low contrast. It yields to
-/// the host's text: where the text at the user's size would come within
-/// `FixedChoices.pillGrabberClearance` of it, it hides (measured from the host's font, never by
-/// device). Part of the pill's layer tree but not of the host's drawing: the collapse fades it with
-/// the capsules (alpha only, `setFade`), gone before the pill is small.
+/// It yields to the host's text: where the text at the user's size would come within
+/// `FixedChoices.pillGrabberClearance` of it, it hides (measured from the host's font, never by device).
+/// The collapse fades it with the capsules (`setFade`), gone before the pill is small.
 final class PillGrabber: UIView {
     private var isWanted = false
     private var fits = true
@@ -76,8 +72,7 @@ final class PillGrabber: UIView {
     }
 
     private func applyLook() {
-        // The sheet grabber's quiet ink on paper glass (dynamic: appearance and contrast); the
-        // private glyph's dimmed light on Coal.
+        // The sheet grabber's quiet ink on paper glass; the private glyph's dimmed light on Coal.
         backgroundColor = isPrivate ? Palette.privateGlyphDimmed : Palette.sheetGrabber
     }
 }

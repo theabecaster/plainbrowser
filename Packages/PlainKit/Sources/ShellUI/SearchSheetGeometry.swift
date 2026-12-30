@@ -2,27 +2,24 @@ import BrowserCore
 import CoreGraphics
 import Foundation
 
-// The search sheet's open and close as plain values, free of UIKit so `swift test` checks them on
-// macOS. Measured from Arc Search on the Duo's outer screen, frame by frame
-// (docs/research/arc-address-expand.md); the numbers that are Plain's own say so.
+// Plain values free of UIKit, so `swift test` checks them on macOS.
 
 /// Where the open search sheet sits and how its parts follow one progress value (0 closed: the
 /// resting pill; 1 open).
 enum SearchSheetGeometry {
-    /// The open sheet's top edge as a share of the screen's height (`FixedChoices`).
+    /// The open sheet's top edge as a share of the screen's height.
     static var topShare: CGFloat { CGFloat(FixedChoices.searchSheetTopShare) }
-    /// Under this height the sheet starts right under the safe area (`FixedChoices`).
+    /// Under this height the sheet starts right under the safe area.
     static var shortScreen: CGFloat { CGFloat(FixedChoices.searchSheetShortScreen) }
     /// The sheet's top never comes closer to the safe area's top than this.
     static let topMargin: CGFloat = 8
-    /// The field's distance under the sheet's top edge (Arc Search: 16 pt); the handle sits in it.
+    /// The field's distance under the sheet's top edge; the handle sits in it.
     static let fieldInset: CGFloat = 16
-    /// The bar's buttons ride up with the sheet and are gone by this progress (Arc Search: its
-    /// bar icons are gone about 100 ms into a 280 ms move).
+    /// The bar's buttons ride up with the sheet and are gone by this progress.
     static let barFadeEnd: CGFloat = 0.35
-    /// A release less open than this collapses the sheet (`FixedChoices`).
+    /// A release less open than this collapses the sheet.
     static var collapseProgress: CGFloat { CGFloat(FixedChoices.searchSheetCollapseProgress) }
-    /// A flick this fast decides the release (`FixedChoices`).
+    /// A flick this fast decides the release.
     static var flickVelocity: CGFloat { CGFloat(FixedChoices.searchSheetFlickVelocity) }
 
     /// The open sheet's top edge, from the root view's top.
@@ -61,9 +58,8 @@ enum SearchSheetGeometry {
         return (1 - min(max(progress / turn, 0), 1), min(max((progress - turn - turnGap) / 0.2, 0), 1))
     }
 
-    /// The progress under a finger that has moved `translation` points down from where it took
-    /// the sheet at `start`, over a `travel`-point move. It never passes fully open: a pull up on
-    /// the open sheet has nowhere to go.
+    /// The progress under a finger that has moved `translation` points down from where it took the sheet at
+    /// `start`, over a `travel`-point move. It never passes fully open.
     static func progress(start: CGFloat, translation: CGFloat, travel: CGFloat) -> CGFloat {
         guard travel > 0 else { return start }
         return min(max(start - translation / travel, 0), 1)

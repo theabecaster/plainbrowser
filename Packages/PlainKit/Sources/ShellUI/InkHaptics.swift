@@ -4,15 +4,14 @@ import DesignSystem
 import FeatureUI
 import UIKit
 
-/// Private's ink, felt (docs/ui-reference.md, "Haptics", signature motions): two taps on the surface's
-/// own moments (`InkFillView.foot`, `InkFillView.top`). In: a soft one as it starts to rise, a lighter
-/// one as it settles at the top. Out: the lighter one first, then the soft one as the last of it runs
-/// out. The two ways differ by order, not by strength.
+/// Private's ink, felt (docs/ui-reference.md, "Haptics"): two taps on the surface's own moments
+/// (`InkFillView.foot`, `InkFillView.top`). In: a soft one, then a lighter one. Out: the lighter one first.
+/// The two ways differ by order, not by strength.
 @MainActor
 final class InkHaptics {
     let player = HapticFigurePlayer()
 
-    /// The figure for `ink` as it plays. Nil where nothing is ahead.
+    /// The figure for `ink` as it plays; nil where nothing is ahead.
     static func figure(for ink: InkFillView) -> HapticFigure? {
         let foot = ink.foot.map { HapticFigure.Tap(time: $0 - ink.start, style: .soft, intensity: FixedChoices.inkHapticPour) }
         let top = ink.top.map { HapticFigure.Tap(time: $0 - ink.start, style: .light, intensity: FixedChoices.inkHapticSettle) }
@@ -26,7 +25,7 @@ final class InkHaptics {
         InkFillView.warm(now: true)
     }
 
-    /// Plays the figure with `ink`, on the ink's own clock; whatever was playing is over.
+    /// Plays the figure on the ink's own clock, in place of whatever was playing.
     func play(with ink: InkFillView, in view: UIView) {
         cancel()
         guard !Haptic.isSuppressed, let figure = Self.figure(for: ink) else { return }

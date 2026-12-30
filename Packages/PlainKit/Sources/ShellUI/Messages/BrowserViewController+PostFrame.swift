@@ -3,22 +3,18 @@ import BrowserCore
 import UIKit
 import WebEngine
 
-/// The tabs' post frames, kept across a relaunch (docs/research/messages.md §4: "restoring the
-/// tab after a relaunch restores the frame from the stored card and URL"): by tab, the post and
-/// whether the frame or the full site was the tab's page. One store for every window. Private
-/// tabs keep nothing.
+/// The tabs' post frames, kept across a relaunch: by tab, the post and whether the frame or the full site was
+/// the tab's page. One store for every window. Private tabs keep nothing.
 @MainActor
 enum PostFrames {
-    /// Every frame, in order. Read element by element (`LossyList`), so a frame of a platform a
-    /// later build adds never costs the others.
+    /// Every frame, in order. Read element by element (`LossyList`), so a frame of a platform this build does not
+    /// know never costs the others.
     private static let key = "messages.postFrames.2"
-    /// The frames builds before 2026-12-08 can decode (`SavedPostFrame.firstPlatforms`): they
-    /// read the whole list or nothing. Read here too: it holds what an earlier build changed
-    /// since this one last ran (a TestFlight build installed over this one, then this again).
+    /// The frames the first builds can decode (`SavedPostFrame.firstPlatforms`): they read the whole list or
+    /// nothing. Read here too: it holds what an earlier build changed since this one last ran.
     private static let firstKey = "messages.postFrames"
-    /// The most frames kept: past it the oldest noted go first. Closed tabs' entries are never
-    /// removed one by one (the store spans every window), so recency bounds the store, and a
-    /// frame noted recently is never lost to old ones.
+    /// The most frames kept: past it the oldest noted go first. Closed tabs' entries are never removed one by one
+    /// (the store spans every window), so recency bounds the store.
     private static let limit = 200
     /// The post viewer's pages (`EngineTabs.makeDetachedTab`): tabs in no list, so nothing of
     /// theirs is kept for a relaunch until "Open as Tab" makes one a tab.
@@ -29,19 +25,17 @@ enum PostFrames {
     private static var isLoaded = false
     private static var load: Task<Void, Never>?
     private static var needsSave = false
-    /// The last write: each write waits for the one before, so an older snapshot never lands
-    /// after a newer one.
+    /// The last write: each waits for the one before, so an older snapshot never lands after a newer one.
     private static var writing: Task<Void, Never>?
 
-    /// One stored frame, in the order kept.
     nonisolated private struct Entry: Codable, Sendable {
         var id: UUID
         var frame: SavedPostFrame
     }
 
-    /// Gives `pool` the last launch's frames, read once, off the main thread. Asked for as the
-    /// window is made, so the frames are there before the saved tabs get their web views; a tab
-    /// that got one first is handled by the pool (`restorePostFrames`).
+    /// Gives `pool` the last launch's frames, read once, off the main thread. Asked for as the window is made, so
+    /// the frames are there before the saved tabs get their web views; a tab that got one first is handled by the
+    /// pool (`restorePostFrames`).
     static func restore(into pool: WebViewPool) {
         if isLoaded { return pool.restorePostFrames(saved) }
         let reading = load ?? Task {
@@ -67,9 +61,9 @@ enum PostFrames {
         }
     }
 
-    /// The full list, with the first builds' frames as `first` has them: an earlier build run
-    /// since wrote only that key, so its changes to those frames win, and the frames it added
-    /// come last (the most recent). Without the full list, `first` is all there is.
+    /// The full list, with the first builds' frames as `first` has them: an earlier build run since wrote only
+    /// that key, so its changes win, and the frames it added come last. Without the full list, `first` is all
+    /// there is.
     nonisolated private static func merge(full: [Entry]?, first: [Entry]?) -> [Entry] {
         guard let full else { return first ?? [] }
         guard let first else { return full }
@@ -95,7 +89,7 @@ enum PostFrames {
         save()
     }
 
-    /// Written off the main thread, in order: the encoding is not the main thread's work.
+    /// Written off the main thread, in order.
     private static func save() {
         // Not before the last launch's frames are in: they would be written over.
         guard isLoaded else { return needsSave = true }
@@ -115,8 +109,8 @@ enum PostFrames {
 }
 
 extension BrowserViewController {
-    /// The post frame's place in this window: the pool gets the view a frame shows and the last
-    /// launch's frames, and tells when a tab's frame changes.
+    /// The post frame's place in this window: the pool gets the view a frame shows and the last launch's frames,
+    /// and tells when a tab's frame changes.
     func startPostFrames() {
         #if DEBUG
         // UI tests: a local stand-in for the platforms (`PostViewTestSite`).
@@ -141,10 +135,9 @@ extension BrowserViewController {
     }
 
     #if DEBUG
-    /// `-PlainPostFrame <address>` (Debug builds, isolated runs: captures and UI tests): once
-    /// launch has settled, a shared post opens as a card's tap opens it, without a conversation.
-    /// `-PlainPostFrameAuthor <name>` is the card's author; `-PlainPostFrameKill` ends the
-    /// embed's process once the post shows, for a look at "Tap to reload".
+    /// `-PlainPostFrame <address>` (Debug builds, isolated runs): once launch has settled, a shared post opens as
+    /// a card's tap opens it, without a conversation. `-PlainPostFrameAuthor <name>` is the card's author;
+    /// `-PlainPostFrameKill` ends the embed's process once the post shows, for a look at "Tap to reload".
     func startPostFrameIfRequested() {
         let arguments = ProcessInfo.processInfo.arguments
         func value(after name: String) -> String? {
@@ -153,7 +146,7 @@ extension BrowserViewController {
         }
         guard TestIsolation.isActive, let address = value(after: "-PlainPostFrame"), let url = URL(string: address) else { return }
         let card = PostCard(url: url, platform: SocialLink(url)?.platform, authorName: value(after: "-PlainPostFrameAuthor"))
-        // The launch's search field and its keyboard close: the post is the screen.
+        // The launch's search field and its keyboard close.
         if isEditingAddress { endAddressEditing() }
         let tab = session.tabs.newTab(url: Self.postAddress(for: card))
         openPost(card, in: tab)

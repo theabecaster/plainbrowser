@@ -3,17 +3,15 @@ import Foundation
 import PerfSignposts
 import Storage
 
-/// Each profile's history database for one window (docs/decisions.md, "Profiles, no tab
-/// groups"): Personal's is the main database; every other profile's opens from
-/// `ProfileDataLocation` the first time it is needed, off the main thread, and stays open for the
-/// launch. Nothing opens for a person who never makes a second profile.
+/// Each profile's history database for one window (docs/decisions.md, "Profiles, no tab groups"): Personal's
+/// is the main database; every other profile's opens from `ProfileDataLocation` the first time it is needed,
+/// off the main thread, and stays open for the launch.
 @MainActor
 public final class ProfileDatabases {
     private let main: @Sendable () async -> AppDatabase?
     private let location: ProfileDataLocation
     private var opened: [ProfileID: Task<AppDatabase?, Never>] = [:]
-    /// Profiles deleted in this launch: never opened again (a late sync callback would otherwise
-    /// make a deleted profile's folder anew).
+    /// Profiles deleted in this launch, never opened again: a late sync callback would make the folder anew.
     private var removed: Set<ProfileID> = []
     /// The memory release under way for a profile's database; removing the profile waits for it.
     private var releasing: [ProfileID: Task<Void, Never>] = [:]
@@ -55,10 +53,9 @@ public final class ProfileDatabases {
         return databases
     }
 
-    /// Frees what SQLite holds in memory in the main database and every profile database already
-    /// open (`AppDatabase.releaseMemory`), one after another, off the main thread; never opens one.
-    /// A profile is checked again just before its release starts, so a profile removed meanwhile is
-    /// skipped, and `remove` waits for a release already under way for it. `release` is for tests.
+    /// Frees what SQLite holds in memory in every database already open, one after another, off the main
+    /// thread; never opens one. A profile is checked again just before its release starts, and `remove` waits
+    /// for a release already under way for it. `release` is for tests.
     func releaseMemory(_ release: @escaping @Sendable (AppDatabase) async -> Void = { await $0.releaseMemory() }) async {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.databaseMemoryRelease, id: signposter.makeSignpostID())
@@ -66,7 +63,6 @@ public final class ProfileDatabases {
         if let main = await main() { await release(main) }
         for id in Array(opened.keys) {
             guard let task = opened[id], !removed.contains(id), let database = await task.value,
-                  // Checked again after the wait: removed, or reopened as another database, it is skipped.
                   !removed.contains(id), opened[id] == task
             else { continue }
             let running = Task { await release(database) }
@@ -89,8 +85,8 @@ public final class ProfileDatabases {
         await location.remove(id)
     }
 
-    /// Deletes data of profiles no longer in the list (a deletion the app could not finish). The
-    /// list is read after the folders are found, so a profile made meanwhile keeps its data.
+    /// Deletes data of profiles no longer in the list (a deletion the app could not finish). The list is read
+    /// after the folders are found, so a profile made meanwhile keeps its data.
     func removeLeftovers(keeping profiles: () -> [ProfileID]) async {
         let stored = await location.storedProfiles()
         let live = Set(profiles())

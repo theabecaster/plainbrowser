@@ -2,11 +2,10 @@
 import DesignSystem
 import UIKit
 
-/// The search field's gradient border (`Palette.focusRim`). As the field opens it comes out of the
-/// place the finger touched, softly, and runs to both ends in its own time (`Motion.fieldBorder`):
-/// the field is most of the way there before the eye finds the border. Closing, it fades with the
-/// field over about 130 ms, so it is never seen on the pill as it lands. The render server plays both,
-/// and at rest it is a plain stroke with nothing over it.
+/// The search field's gradient border (`Palette.focusRim`). As the field opens it comes out of the place the
+/// finger touched and runs to both ends in its own time (`Motion.fieldBorder`). Closing, it fades with the
+/// field, so it is never seen on the pill as it lands. The render server plays both, and at rest it is a plain
+/// stroke with nothing over it.
 final class FocusRim: UIView {
     /// How the border comes in.
     enum Entrance { case bloom, fade, atOnce }
@@ -36,7 +35,7 @@ final class FocusRim: UIView {
     private var isGrowing: Bool { veil.animation(forKey: Self.growthKey) != nil }
 
     static let width: CGFloat = 2
-    /// The veil's soft end: a third of a phone's field, so no end of the line is ever seen.
+    /// The veil's soft end: so long that no end of the line is ever seen.
     static let softEnd: CGFloat = 72
 
     override init(frame: CGRect) {
@@ -93,15 +92,14 @@ final class FocusRim: UIView {
         if leavesFrom == nil { leavesFrom = max(progress, 0.01) }
     }
 
-    /// The border's opacity on the way out: gone with a fifth of the way left, which the field reaches
-    /// in 130 ms of its 300. Any shorter it reads as a blink.
+    /// The border's opacity on the way out: gone with a fifth of the way left. Any shorter it reads as a blink.
     static func leaving(_ progress: CGFloat, from: CGFloat) -> CGFloat {
         min(max((progress / from - 0.2) / 0.7, 0), 1)
     }
 
-    /// Runs the border from the finger to both ends, from `start` in media time. The render server
-    /// has it whole from here: typing, or a busy main thread, holds none of it up.
-    /// `atCommit`: from the coming commit instead, as the glass it belongs to.
+    /// Runs the border from the finger to both ends, from `start` in media time. The render server has it whole
+    /// from here, so a busy main thread holds none of it up. `atCommit`: from the coming commit instead, as the
+    /// glass it belongs to.
     func grow(at start: CFTimeInterval, atCommit: Bool = false) {
         guard entrance == .bloom, growthWaits || (isGrowing && growthStart > CACurrentMediaTime()) else { return }
         growthWaits = false
@@ -135,7 +133,7 @@ final class FocusRim: UIView {
     /// `next`: 0 resting, 1 open. `moving`: a motion's ends are read or played, not a rest.
     func setProgress(_ next: CGFloat, moving: Bool) {
         let next = min(max(next, 0), 1)
-        // Asked as it leaves either end, not at every step: a setting may change while it is open.
+        // Asked as it leaves either end: a setting may change while it is open.
         if progress == 0 || progress == 1, next != progress {
             entrance = Self.entrance(
                 highContrast: traitCollection.accessibilityContrast == .high,
@@ -161,7 +159,7 @@ final class FocusRim: UIView {
         let reach = max(origin, 1 - origin) * max(openWidth, bounds.width) + Self.softEnd
         let widens = isGrowing && abs(veil.bounds.width - 2 * reach) > 0.5
         veil.bounds = CGRect(x: 0, y: 0, width: 2 * reach, height: max(veil.bounds.height, bounds.height))
-        // The window changed under it: it runs on to the new ends in the time it had left.
+        // The window changed under it: it runs on to the new ends in the time left.
         if widens, let seen = veil.presentation()?.bounds.width {
             let left = growthStart + Motion.fieldBorder - CACurrentMediaTime()
             if left > 0.02 { grow(from: seen, over: left, begin: 0, timing: CAMediaTimingFunction(name: .easeOut)) }
@@ -182,8 +180,7 @@ final class FocusRim: UIView {
         drawStroke()
     }
 
-    /// The stroke follows the glass's size; drawn only while it shows (the focus), so the bar's
-    /// collapse, which never shows it, never draws it. A border of a layer, not a path: its ends
+    /// The stroke follows the glass's size; drawn only while it shows. A border of a layer, not a path: its ends
     /// stay round at every size the render server draws between two steps.
     func drawStroke() {
         guard alpha > 0 || isMoving, stroke.frame != bounds else { return }

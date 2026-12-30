@@ -3,9 +3,8 @@ import FeatureUI
 import Foundation
 import Messages
 
-// A chat's gallery (docs/research/chat-gallery-design.md) as the interface reads it: the engine's
-// pages and pins, in the interface's types. Hide and Hide Media set on this device count before
-// the store has them, as the conversation's own reads do.
+// A chat's gallery as the interface reads it: the engine's pages and pins, in the interface's types. Hide
+// and Hide Media set on this device count before the store has them, as the conversation's own reads do.
 extension MessagesServiceModel {
     func galleryPage(_ tab: ChatGalleryTab, in conversation: UUID, after cursor: ChatGalleryCursor?, includeHidden: Bool) async -> ChatGalleryPage {
         let chat = Self.string(conversation)
@@ -13,7 +12,7 @@ extension MessagesServiceModel {
             Self.tab(tab), conversationID: chat, after: cursor.map { GalleryCursor(sortKey: $0.sortKey, messageRow: $0.row, position: $0.position) },
             includeHidden: includeHidden
         )
-        // Mapped off the main thread (AGENTS.md; lead): a read again maps every loaded page.
+        // Off the main thread: a read again maps every loaded page.
         let items = await Self.mapped(page.items, ahead: aheadMarks(), includeHidden: includeHidden)
         return ChatGalleryPage(items: items, next: page.next.map { ChatGalleryCursor(sortKey: $0.sortKey, row: $0.messageRow, position: $0.position) })
     }

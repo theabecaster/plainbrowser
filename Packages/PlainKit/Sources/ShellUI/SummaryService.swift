@@ -6,12 +6,12 @@ import Reader
 import UIKit
 import WebEngine
 
-/// The browser's side of the on-device model: whether it can run (so the rules show Browse for Me
-/// and Summarize Page or leave them out), and the pieces each summary run is made of.
+/// The browser's side of the on-device model: whether it can run (so the rules show Browse for Me and
+/// Summarize Page or leave them out), and the pieces each summary run is made of.
 ///
-/// The answer is read off the main thread at start and each time the app becomes active, since
-/// Apple Intelligence can be turned on, or its model finish downloading, while Plain is away.
-/// Until the first answer the entries stay out: no entry appears and then vanishes.
+/// The answer is read off the main thread at start and each time the app becomes active, since Apple
+/// Intelligence can be turned on, or its model finish downloading, while Plain is away. Until the first
+/// answer the entries stay out, so none appears and then vanishes.
 final class SummaryService {
     let model: any SummaryModel
     private(set) var availability: AIAvailability = .modelNotReady
@@ -32,8 +32,8 @@ final class SummaryService {
             model = ScriptedSummaryModel(availability: .deviceNotEligible)
             return
         }
-        // UI tests and screenshots: a scripted model and scripted pages, no network, no Apple
-        // Intelligence (the simulator's would be the Mac's).
+        // UI tests and screenshots: a scripted model and scripted pages, since a simulator's Apple
+        // Intelligence would be the Mac's.
         if arguments.contains("-PlainTestSummaries") {
             // Slower when the test leaves the app mid-summary, so the summary is still on its way.
             let leaves = arguments.contains("-PlainAIGoesAwayInBackground")
@@ -67,7 +67,6 @@ final class SummaryService {
         #endif
     }
 
-    /// Reads the first answer and follows the app becoming active.
     func start() {
         guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(
@@ -76,9 +75,8 @@ final class SummaryService {
             MainActor.assumeIsolated { self?.refresh() }
         }
         #if DEBUG
-        // `-PlainAIGoesAwayInBackground` (with `-PlainTestSummaries`): the scripted model stops
-        // being ready while Plain is in the background, as a model whose assets went away would,
-        // so a UI test can check what an open summary and the entries do on the way back.
+        // `-PlainAIGoesAwayInBackground` (with `-PlainTestSummaries`): the scripted model stops being ready
+        // while Plain is in the background, so a UI test can check the way back.
         if ProcessInfo.processInfo.arguments.contains("-PlainAIGoesAwayInBackground"), let scripted = model as? ScriptedSummaryModel {
             backgroundObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -107,8 +105,7 @@ final class SummaryService {
                 languageGeneration += 1
                 onAvailabilityChange()
             }
-            // The model downloading or preparing can finish while Plain is open: look again now
-            // and then, so the entries appear by themselves without a trip out of the app.
+            // The model downloading or preparing can finish while Plain is open: look again now and then.
             guard answer == .modelNotReady else { return }
             try? await Task.sleep(for: FixedChoices.aiNotReadyRecheck)
             guard !Task.isCancelled, UIApplication.shared.applicationState == .active else { return }
@@ -118,16 +115,15 @@ final class SummaryService {
 
     var isAvailable: Bool { availability.isAvailable }
 
-    /// The model's answer per language (`Locale.Language.minimalIdentifier`), and the checks on
-    /// their way.
+    /// The model's answer per language (`Locale.Language.minimalIdentifier`).
     private var languageSupport: [String: Bool] = [:]
     private var languageChecks: Set<String> = []
     /// Bumped when the model's answer changes: a check started before then is dropped.
     private var languageGeneration = 0
 
-    /// Whether the model writes in `language`: a dictionary read, cheap enough for every rules
-    /// pass. Nil while unknown, and the first ask starts a check off the main thread; a "no"
-    /// recomputes the rules, so Summarize Page leaves the menu (a "yes" changes nothing).
+    /// Whether the model writes in `language`: a dictionary read, cheap enough for every rules pass. Nil while
+    /// unknown, and the first ask starts a check off the main thread; a "no" recomputes the rules, so Summarize
+    /// Page leaves the menu.
     func supports(_ language: Locale.Language) -> Bool? {
         guard isAvailable else { return nil }
         let key = language.minimalIdentifier

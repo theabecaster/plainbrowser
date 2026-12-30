@@ -2,10 +2,9 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// The browser's own view. It hears of each touch before UIKit picks the view the touch goes to,
-/// so anything Plain shows on its own over the page (the taught swipe up) can get out of the way
-/// in that frame and leave the touch to what is under it at rest (`SwitcherHint.touchLanding`, `stopFramelessDip`).
-/// It changes nothing about where a touch goes.
+/// The browser's own view. It hears of each touch before UIKit picks the view the touch goes to, so
+/// anything Plain shows on its own over the page can get out of the way in that frame
+/// (`SwitcherHint.touchLanding`, `stopFramelessDip`). It changes nothing about where a touch goes.
 final class BrowserRootView: UIView {
     var touchLanding: (() -> Void)?
 
@@ -15,8 +14,7 @@ final class BrowserRootView: UIView {
         static let swipeUp = Lessons(rawValue: 1), dip = Lessons(rawValue: 2)
     }
 
-    /// Set only while something of that kind is waiting or on screen. Empty, every hit test costs this one
-    /// check and nothing else: no call, no allocation.
+    /// Set only while something of that kind is waiting or on screen: empty, every hit test costs this one check.
     var lessons: Lessons = []
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -25,8 +23,8 @@ final class BrowserRootView: UIView {
     }
 }
 
-/// Knows whether a finger is anywhere on the browser's screen. It only watches: it never
-/// recognizes, never delays a touch and never takes one from the page, a button or a gesture.
+/// Knows whether a finger is anywhere on the browser's screen. It only watches: it never recognizes, never
+/// delays a touch and never takes one.
 final class ScreenTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
     private var touches = Set<UITouch>()
     var isDown: Bool { !touches.isEmpty }

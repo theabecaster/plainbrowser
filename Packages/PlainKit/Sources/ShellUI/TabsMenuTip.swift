@@ -5,15 +5,15 @@ import PerfSignposts
 import TipKit
 import UIKit
 
-/// The one-time hint that the tabs slot has a long-press menu (docs/state-rules.md §3, "Teaching
-/// the long press"). Every item in that menu is also in More, so the long press is a shortcut;
-/// the tip teaches it once, to someone who already uses the Tabs button, then never again.
+/// The one-time hint that the tabs slot has a long-press menu (docs/state-rules.md §3, "Teaching the long
+/// press"). Every item in that menu is also in More, so it is taught once, to someone who already uses the
+/// Tabs button.
 struct TabsMenuTip: Tip {
     /// The gallery opened from a tap on the Tabs button.
     static let galleryOpenedByTap = Tips.Event(id: "galleryOpenedByTap")
 
-    /// The phone bar has no "+" (`ControlRules.usesPhoneBar`): there the menu's first item is the
-    /// bar's New Tab, so the tip names it. One tip either way (the same identity and count).
+    /// The phone bar has no "+" (`ControlRules.usesPhoneBar`): there the menu's first item is the bar's New
+    /// Tab, so the tip names it. One tip either way (the same identity and count).
     var namesNewTab = false
 
     var title: Text { Text(namesNewTab ? "Touch and Hold for New Tab and More" : "Touch and Hold for More") }
@@ -32,8 +32,7 @@ struct TabsMenuTip: Tip {
 
     var options: [any TipOption] { [MaxDisplayCount(FixedChoices.tabsTipDisplays)] }
 
-    /// The menu opened: the tip has done its job, or was never needed. Retires it once: later
-    /// opens find it invalidated already and say nothing.
+    /// The menu opened: the tip has done its job, or was never needed.
     static func menuOpened() {
         let tip = TabsMenuTip()
         guard tip.status != .invalidated(.actionPerformed) else { return }
@@ -41,10 +40,9 @@ struct TabsMenuTip: Tip {
         tip.invalidate(reason: .actionPerformed)
     }
 
-    /// Tips stay off under UI tests and perf runs (any `-Plain…` launch argument), where a popover
-    /// would cover the buttons the tests tap.
-    /// Debug builds take `-PlainShowTip pinch|split`: that one tip shows whenever its moment
-    /// comes, in an isolated store, for the captures.
+    /// Tips stay off under UI tests and perf runs (any `-Plain…` launch argument), where a popover would cover
+    /// the buttons the tests tap. Debug builds take `-PlainShowTip pinch|split`: that one tip shows whenever
+    /// its moment comes, in an isolated store, for the captures.
     static var isEnabled: Bool {
         let arguments = ProcessInfo.processInfo.arguments
         #if DEBUG
@@ -53,8 +51,8 @@ struct TabsMenuTip: Tip {
         return !arguments.contains { $0.hasPrefix("-Plain") }
     }
 
-    /// TipKit's datastore: the app's own normally; in an isolated test run a temporary folder, so
-    /// a test that ever turns tips on never counts toward, or uses up, the owner's tip.
+    /// TipKit's datastore: the app's own normally; in an isolated test run a temporary folder, so a test never
+    /// uses up the user's tip.
     static var configuration: [Tips.ConfigurationOption] {
         guard let folder = TestIsolation.folder("Tips") else { return [] }
         // TipKit refuses a datastore folder that isn't there yet.
@@ -109,8 +107,8 @@ final class TabsTipPresenter {
               !browser.framelessUI.ownsChrome,
               // Never at a Tabs that rests beside Messages.
               !browser.rules.barRestsForMessages,
-              // The phone bar's grabber has no button to point at, and the tip's words would be
-              // new ones: there the grabber, the sheet's Show All Tabs and the taught motion teach
+              // The phone bar's grabber has no button to point at: there the grabber, the sheet's Show All Tabs
+              // and the taught motion teach the way.
               // the way (lead, 2026-12-11).
               !browser.rules.tabsSlotIsGrabber,
               FeatureTips.claimLaunchSlot() else { return }

@@ -2,13 +2,12 @@
 import DesignSystem
 import UIKit
 
-/// A glyph button that can wear the unread dot at its symbol's top trailing corner, where iOS
-/// puts a bar button's indicator badge: the pill's Messages glyph.
+/// A glyph button that can wear the unread dot at its symbol's top trailing corner: the pill's Messages
+/// glyph.
 ///
-/// The dot lives in another view (`setDot(_:host:)`), held to the button by constraints: inside
-/// the pill's interactive glass a button's own content is drawn in the glass's adaptive style,
-/// which on Coal turned the system red to a dark maroon (captures, 2026-12-07). The dot's holder
-/// takes the button's opacity, so it fades with it.
+/// The dot lives in another view (`setDot(_:host:)`), held to the button by constraints: inside the pill's
+/// interactive glass a button's own content is drawn in the glass's adaptive style, which on Coal turns the
+/// system red to a dark maroon. The dot's holder takes the button's opacity, so it fades with it.
 final class GlyphDotButton: UIButton {
     private let holder = UIView()
     private(set) var dot: UnreadDot?
@@ -42,8 +41,8 @@ final class GlyphDotButton: UIButton {
         didSet { holder.alpha = alpha }
     }
 
-    /// The dot's offset from the button's center: the symbol's top trailing corner, pulled in a
-    /// quarter of the dot so it overlaps the symbol's edge as the system's indicator does.
+    /// The dot sits at the symbol's top trailing corner, pulled in a quarter of the dot so it overlaps the
+    /// symbol's edge as the system's indicator does.
     override func layoutSubviews() {
         super.layoutSubviews()
         guard let dot, let image = imageView?.frame, !image.isEmpty else { return }

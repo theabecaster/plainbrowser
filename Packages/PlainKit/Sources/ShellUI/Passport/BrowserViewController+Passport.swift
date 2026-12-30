@@ -5,9 +5,8 @@ import MessagesCore
 import PerfSignposts
 import UIKit
 
-/// The Passport in the shell (docs/research/messages.md §7): the account behind the avatar in
-/// Messages, and the place Passport links land (`plainbrowser.com/@handle`, `/join#code`, and
-/// Plain's own scheme), from anywhere, a cold launch included.
+/// The Passport in the shell: the account behind the avatar in Messages, and the place Passport links land
+/// (`plainbrowser.com/@handle`, `/join#code`, and Plain's own scheme), a cold launch included.
 extension BrowserViewController {
     /// Once, when the window's Messages engine exists: the Passport can then be shown from the
     /// chip, the avatar or a link.
@@ -16,12 +15,11 @@ extension BrowserViewController {
     public func installPassport(messages: MessagesService, presenter: (() -> UIViewController?)? = nil) {
         let presenter = presenter ?? { [weak self] in self?.navigationController ?? self }
         PassportHost.shared.install(messages: messages, presenter: presenter)
-        // Messages' privacy rows (Blocked, Read Receipts, Notifications) are the safety lane's:
-        // the Passport shows the rows and presents their screens.
+        // The Passport shows Messages' privacy rows (Blocked, Read Receipts, Notifications) and presents
+        // their screens.
         PassportHost.shared.entries = {
-            // Your Name in Comments: the comment where it stands, as a card's tap with no page (the
-            // Passport gives way first), in the window the Passport is over: the front one when the
-            // row is tapped, never the one that installed it (Codex code round 33, item 1).
+            // Your Name in Comments opens in the window the Passport is over: the front one when the row is
+            // tapped, never the one that installed it.
             MessagesSafety.passportEntries(
                 messages: messages,
                 openComment: Self.frontOpener(BrowserViewController.self, presenter: presenter) { $0.openCommentFromPassport($1) }
@@ -52,8 +50,8 @@ extension BrowserViewController {
         }
     }
 
-    /// A Your Name in Comments row tapped (design §1.4a): a tab at the site's root, the comment
-    /// sheet at the comment. The Passport and its list give way first (`openCommentMention`).
+    /// A Your Name in Comments row tapped: a tab at the site's root, the comment sheet at the comment. The
+    /// Passport and its list give way first (`openCommentMention`).
     func openCommentFromPassport(_ target: CommentMentionTarget) {
         let ticket = sidePaneTicket()
         openCommentMention(
@@ -67,10 +65,9 @@ extension BrowserViewController {
         PassportHost.shared.present()
     }
 
-    /// Settings' first row (docs/ui-reference.md, "Settings"): the Passport's own account, and a
-    /// tap that shows the Passport over Settings. A sign-in there comes back to Settings, not
-    /// to Messages: the person was in Settings. Nil while the Passport isn't installed (no
-    /// Messages in this build or launch), so the row is never a dead one.
+    /// Settings' first row (docs/ui-reference.md, "Settings"): the Passport's own account, and a tap that shows
+    /// the Passport over Settings. A sign-in there comes back to Settings, not to Messages. Nil while the
+    /// Passport isn't installed, so the row is never a dead one.
     func settingsPassport() -> SettingsPassport? {
         guard let service = PassportHost.shared.installedService else { return nil }
         return SettingsPassport(service: service) {

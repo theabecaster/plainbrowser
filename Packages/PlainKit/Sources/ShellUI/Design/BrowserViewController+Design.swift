@@ -1,14 +1,11 @@
 #if canImport(UIKit) && DEBUG
 import UIKit
 
-/// Design prototypes inside Plain Dev (Debug builds only; nothing of this is in Release): screens
-/// built from Plain's own components on fake data, to judge a design on a real screen.
+/// Design prototypes inside Plain Dev (Debug builds only): screens built from Plain's own components on
+/// fake data.
 ///
 /// - `-PlainDesign safety:<screen>`: Messages' safety screens on the preview engine (`SafetyDesign`).
 /// - `-PlainDesignDelay <s>`: the wait before the screen shows (default 1).
-///
-/// Site Comments' prototype lived here until it became the feature; its states are now
-/// `-PlainTestComments <state>` (`SiteComments/`).
 enum DesignPrototypes {
     static let argument = "-PlainDesign"
 

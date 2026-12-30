@@ -5,12 +5,10 @@ import Foundation
 import PerfSignposts
 import UIKit
 
-/// The private tabs' lock, one for the app, as the private tabs are the app's
-/// (docs/decisions.md, "Private tabs lock when you leave"). It locks when the app goes to the
-/// background and when no window shows private any more (Safari: "when Safari isn't running in
-/// the foreground, when you switch away from Private Browsing, and when the device locks"), and
-/// only while a private tab has a page and the device has a passcode. Each window draws its own
-/// locked screen (`PrivateShield`) from `isLocked` and hears `didChange`.
+/// The private tabs' lock, one for the app (docs/decisions.md, "Private tabs lock when you leave"). As in
+/// Safari, it locks when the app goes to the background and when no window shows private any more, and only
+/// while a private tab has a page and the device has a passcode. Each window draws its own locked screen
+/// (`PrivateShield`) from `isLocked` and hears `didChange`.
 @MainActor
 public final class PrivateLock {
     /// Posted (object: the lock) when `isLocked` changes, and when an ask ends with the lock still closed.
@@ -63,16 +61,14 @@ public final class PrivateLock {
         return locked
     }
 
-    /// A window's screen shows private tabs, or stopped showing them. The last window to stop
-    /// locks them (switching away from private, as Safari), once the change has settled: a step
-    /// on the way that only passes through no private screen (closing a private tab clears the
-    /// page before the next private tab shows, in the same turn) is not leaving private.
+    /// A window's screen shows private tabs, or stopped showing them. The last window to stop locks them, once
+    /// the change has settled: closing a private tab clears the page before the next private tab shows, in the
+    /// same turn, and that is not leaving private.
     func window(_ window: AnyObject, showsPrivate: Bool) {
         let id = ObjectIdentifier(window)
         if showsPrivate {
-            // Private coming back on screen: a lock media held closes now if nothing plays. Not
-            // when it only passed through no private screen in this turn (a private tab closing):
-            // the user never left.
+            // Private coming back on screen: a lock media held closes now if nothing plays. Not when it only
+            // passed through no private screen in this turn: the user never left.
             if showing.insert(id).inserted, !leaveCheckScheduled { retryHeldLock() }
         } else if showing.remove(id) != nil, showing.isEmpty, !leaveCheckScheduled {
             leaveCheckScheduled = true
@@ -84,8 +80,8 @@ public final class PrivateLock {
         }
     }
 
-    /// A window is about to show private: whether it is locked. A lock media held closes now if nothing
-    /// plays any more, before anything private shows.
+    /// A window is about to show private: whether it is locked. A lock media held closes now, before anything
+    /// private shows, if nothing plays any more.
     func isLockedOnEntering() -> Bool {
         if showing.isEmpty { retryHeldLock() }
         return isLocked
@@ -99,15 +95,14 @@ public final class PrivateLock {
     func closes(leaving window: AnyObject?) -> Bool {
         guard showing.subtracting(window.map { [ObjectIdentifier($0)] } ?? []).isEmpty else { return false }
         if FixedChoices.privateLockWaitsForMedia, privateMediaPlays() { return false }
-        // One question to the system, at the tap; which biometry there is does not matter here.
+        // One question to the system, at the tap.
         return !owner.lacksPasscode()
     }
 
     /// A check that the window really left private waits for the end of this turn.
     private var leaveCheckScheduled = false
 
-    /// Private tabs from the last launch are back (`PrivateTabsKeeper`): they come back locked
-    /// when the device can lock them (a passcode is set), else open, as Safari's do.
+    /// Private tabs from the last launch are back (`PrivateTabsKeeper`): locked when a passcode is set, else open.
     func lockRestoredTabs() {
         lock(reason: "relaunch")
     }
@@ -115,8 +110,8 @@ public final class PrivateLock {
     /// Bumped by every event that locks: an unlock that was asking before it is stale.
     private var generation = 0
 
-    /// A lock private media held off: tried again now (the app returning, private shown again).
-    /// If the flags still say something plays, WebKit is asked, then it is tried once more.
+    /// Tries a lock private media held off again. If the flags still say something plays, WebKit is asked, then it
+    /// is tried once more.
     private func retryHeldLock() {
         guard heldByMedia else { return }
         heldByMedia = false
@@ -134,8 +129,8 @@ public final class PrivateLock {
     private func lock(reason: StaticString) {
         generation += 1
         guard !locked else { return }
-        // Safari: private windows don't lock while they play audio or video. The next return
-        // (or leaving again) locks once nothing plays.
+        // As in Safari, private windows don't lock while they play audio or video. The next return (or leaving
+        // again) locks once nothing plays.
         if FixedChoices.privateLockWaitsForMedia, privateMediaPlays(), hasPrivatePages() {
             heldByMedia = true
             Signposts.signposter.emitEvent(Signposts.privateLock, "held by media")
@@ -170,7 +165,7 @@ public final class PrivateLock {
         case .cancelled: Signposts.signposter.emitEvent(Signposts.privateLock, "cancelled")
         case .failed: Signposts.signposter.emitEvent(Signposts.privateLock, "failed")
         }
-        // The app left, or the last window left private, while the sheet was up: that lock stands.
+        // The app or the last window left private while the sheet was up: that lock stands.
         guard asked == generation else { return .cancelled }
         guard outcome == .unlocked else { return outcome }
         guard await isWanted(), asked == generation, isLocked else { return .cancelled }

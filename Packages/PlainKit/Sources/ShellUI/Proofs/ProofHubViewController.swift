@@ -4,8 +4,8 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// The Messages phase 0 proofs' list (docs/research/messages-proofs.md): the run's note, then
-/// the four proofs. A Debug harness, plain system list. Results go to the isolated run's folder.
+/// The Messages proofs' list: the run's note, then the proofs. A Debug harness. Results go to the isolated
+/// run's folder.
 final class ProofHubViewController: UITableViewController {
     private weak var browser: BrowserViewController?
     private let proofs: ProofsController

@@ -6,10 +6,9 @@ import UIKit
 
 /// Plain's windows (UIScene multi-window): "Open in New Window" and switching between windows.
 ///
-/// The iPhone Duo's inner screen takes new windows the iPad way; its outer screen and other iPhones
-/// do not (Apple's multi-window talk for the Duo, docs/research/duo-pane-windows.md). Plain offers
-/// a new window only where the window is regular in both size classes and the app may have more
-/// than one scene; the request still handles the system saying no.
+/// The iPhone Duo's inner screen takes new windows the iPad way; its outer screen and other iPhones do not.
+/// Plain offers one only where the window is regular in both size classes and the app may have more than
+/// one scene; the request still handles the system saying no.
 public enum Windows {
     /// The activity a new window is asked for with: the page to open and whether it is private.
     public static let activityType = "dev.abrahamgonzalez.plainbrowser.window"

@@ -7,11 +7,9 @@ import Storage
 import UIKit
 import WebEngine
 
-/// What every window of the app shares (per-window browser state with app-wide stores,
-/// docs/plan.md, section 6): the tabs in every window, the per-site choices (desktop or mobile,
-/// zoom, dark pages, cookie banners, pop-ups, blocking off) and the content blocker. The app makes one;
-/// each scene's `BrowserSession` uses it, so a choice made in one window holds in the others and
-/// two windows never write over each other's tabs.
+/// What every window of the app shares: the tabs in every window, the per-site choices and the content
+/// blocker. The app makes one; each scene's `BrowserSession` uses it, so a choice made in one window holds
+/// in the others and two windows never write over each other's tabs.
 ///
 /// Each store loads once, off the main thread, for the first window that starts.
 public final class AppStores {
@@ -31,7 +29,6 @@ public final class AppStores {
     public let privateLock = PrivateLock()
     /// Saved addresses and cards (the Keychain; in memory in an isolated test run).
     public let autoFill: any AutoFillStoring = KeychainAutoFillStore.make()
-    /// Frees the open databases' memory on a memory warning and on entering the background.
     private let memoryRelease: DatabaseMemoryRelease
     private var loading: Task<Bool, Never>?
     private var preparingBlocker: Task<Void, Never>?
@@ -63,12 +60,11 @@ public final class AppStores {
         // test server's unsigned passes by their structure (`WalletPassReader.standIn`).
         if ProcessInfo.processInfo.arguments.contains("-PlainTestWalletPasses") { downloads.walletPasses = .standIn }
         #endif
-        // Storage never sees UIKit: the app tells every open database when to free its memory.
         memoryRelease = DatabaseMemoryRelease(
             events: [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification]
         ) { await profileDatabases.releaseMemory() }
-        // A private tab with a page is what the lock hides; empty private tabs have nothing to.
-        // A first load on its way or a failed one counts: its address shows.
+        // Only a private tab with a page has something to hide. A first load on its way or a failed one
+        // counts: its address shows.
         privateLock.hasPrivatePages = { [tabs] in
             tabs.store.tabs.values.contains { $0.isPrivate && $0.url != nil } || tabs.showsPrivateAddress
         }
@@ -96,8 +92,8 @@ public final class AppStores {
         return await task.value
     }
 
-    /// Compiles or looks up the rule lists once, in the background: about 1 ms when compiled, a
-    /// first launch compiles them for several seconds while pages load without them.
+    /// Compiles or looks up the rule lists once, in the background. A first launch compiles them for several
+    /// seconds while pages load without them.
     func prepareBlocker() {
         guard preparingBlocker == nil else { return }
         // After the priority list, each compile waits for a quiet main thread: WebKit parses the

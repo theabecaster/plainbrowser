@@ -5,19 +5,15 @@ import Foundation
 import PerfSignposts
 import UIKit
 
-/// Settings > Appearance on screen: every window of every scene (the browser, its sheets and
-/// menus, the intro) gets the choice as its `overrideUserInterfaceStyle`, and System is
-/// `.unspecified`, so the windows follow iOS. Web views follow their window, so sites with a dark
-/// design switch with the app (`WebViewPool.interfaceStyle` covers pages off screen).
+/// Settings > Appearance on screen: every window of every scene gets the choice as its
+/// `overrideUserInterfaceStyle` (System is `.unspecified`). Web views follow their window
+/// (`WebViewPool.interfaceStyle` covers pages off screen).
 ///
-/// The database is the one store of the setting. It opens after the first frame, so a copy of
-/// the last applied choice is kept in user defaults and read as a scene connects (one defaults
-/// read, like the intro's flag): the first frame already has the user's colors instead of
-/// flashing the system's and switching a moment later. The database value replaces the copy as
-/// soon as it is read.
+/// The database is the one store of the setting, but it opens after the first frame. A copy of the last
+/// applied choice is kept in user defaults and read as a scene connects, so the first frame already has the
+/// user's colors.
 public enum AppAppearance {
-    /// The user-defaults key of the launch copy, in `TestIsolation.defaults`: a test suite in an
-    /// isolated run, so tests never change the owner's copy.
+    /// The user-defaults key of the launch copy, in `TestIsolation.defaults`, so tests never change the user's.
     static let launchKey = "PlainAppearance"
     /// The choice to show before the database is read: the last one applied.
     public static func launchAppearance(defaults: UserDefaults = TestIsolation.defaults) -> Appearance {
@@ -32,13 +28,12 @@ public enum AppAppearance {
         }
     }
 
-    /// Gives a new window the launch choice before it shows, so it never draws in other colors.
+    /// Gives a new window the launch choice before it shows.
     public static func prepare(_ window: UIWindow) {
         window.overrideUserInterfaceStyle = current ?? style(for: launchAppearance())
     }
 
-    /// The style last applied in this process, so windows made later (a new scene, the browser
-    /// after the intro) match the ones on screen.
+    /// The style last applied in this process, so windows made later match the ones on screen.
     private static var current: UIUserInterfaceStyle?
 
     /// Applies `appearance` to every window of every connected scene and keeps the launch copy.
@@ -56,7 +51,7 @@ public enum AppAppearance {
             let before = window.traitCollection.userInterfaceStyle
             let resolved = style == .unspecified ? window.windowScene?.traitCollection.userInterfaceStyle : style
             guard window.isHidden == false, resolved != before else {
-                // Nothing visible changes: no crossfade, just follow the new choice.
+                // Nothing visible changes: no crossfade.
                 window.overrideUserInterfaceStyle = style
                 continue
             }

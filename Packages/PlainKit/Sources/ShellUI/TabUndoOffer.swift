@@ -1,8 +1,8 @@
 import Foundation
 
-/// When the browser itself answers an undo or a redo of a tab change (a close, a split) that the
-/// system would send to the page: a web view holding the keys has an undo manager of its own,
-/// empty outside a form, and the system asks only that one.
+/// When the browser itself answers an undo or a redo of a tab change that the system would send to the
+/// page: a web view holding the keys has its own undo manager, empty outside a form, and the system asks
+/// only that one.
 @MainActor
 enum TabUndoOffer {
     case undo, redo

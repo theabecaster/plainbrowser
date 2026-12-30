@@ -94,8 +94,7 @@ final class SideTabs: SideTabsDataSource {
         host?.combineCandidates(for: tab) ?? []
     }
 
-    /// Close Split from the entry's menu: both tabs as one close, with the Reopen toast (the
-    /// strip's and the sidebar's close is ⌘W's).
+    /// Close Split from the entry's menu: both tabs as one close, with the Reopen toast.
     func closeSplit(_ id: UUID) {
         host?.closeSplit(id, offer: .toast)
     }
@@ -133,10 +132,9 @@ extension EngineTabs {
         return entry.isPrivate ? .privateTabs : .profile(entry.profileID)
     }
 
-    /// The window's tabs as the gallery and the sidebar show them.
     func galleryItems(private isPrivate: Bool, profile: ProfileID? = nil) -> [TabGalleryItem] {
-        // Every tab is a card and a row, an empty one too (docs/state-rules.md, principle 7). A
-        // list holding only its fallback has none: it has no tab of the user's (principle 1).
+        // Every tab is a card and a row, an empty one too (docs/state-rules.md, principle 7). A list holding
+        // only its fallback has none (principle 1).
         guard loneFallback(private: isPrivate, profile: profile) == nil else { return [] }
         let favicons = pool.favicons
         return entries(private: isPrivate, profile: profile).map { entry in
@@ -149,7 +147,7 @@ extension EngineTabs {
                 url: url,
                 isPrivate: entry.isPrivate,
                 thumbnailRevision: entry.thumbnail?.revision ?? 0,
-                // Bumps when the site's icon arrives, so the row and the card show it.
+                // Bumps when the site's icon arrives.
                 faviconRevision: FaviconService.site(of: url).map { favicons.revision(site: $0, scope: scope) } ?? 0,
                 isPinned: entry.isPinned
             )

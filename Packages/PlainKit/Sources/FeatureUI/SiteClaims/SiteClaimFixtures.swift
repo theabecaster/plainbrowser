@@ -3,10 +3,9 @@ import BrowserCore
 import Foundation
 import Messages
 
-/// Site claims on fake data, for UI tests and captures (Debug builds only): the claim screen's
-/// states, the owner's thread and the Passport's Sites. Nothing reaches a network.
+/// Site claims on fake data, for UI tests and captures (Debug builds only). Nothing reaches a
+/// network.
 @MainActor enum SiteClaimFixtures {
-    /// A claim in one of its states, for `host`.
     enum State: String, CaseIterable, Sendable {
         case pending, still, wrong, alias, unreadable, taken, missing, active, expired, ended
     }
@@ -38,7 +37,6 @@ import Messages
         SiteClaims(account: Account(), calls: Calls(list: list, refuses: refuses, found: found))
     }
 
-    /// The account the claims belong to. `SiteClaims` keeps it.
     private final class Account: SiteClaimsAccount {
         let sessionAccountID: String? = SiteCommentsFixtures.account(1)
     }

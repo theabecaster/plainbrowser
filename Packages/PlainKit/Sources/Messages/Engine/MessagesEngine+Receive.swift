@@ -1149,7 +1149,7 @@ extension MessagesEngine {
             let page: Wire.CommitsResponse = try await authed { token throws(APIError) in try await self.api.call("GET", path, token: token) }
             let parsed = page.commits.compactMap { c in (try? c.parsed()).map { MembershipChain.Fetched(seq: c.seq, commit: $0) } }
             out += parsed
-            guard page.commits.count == 100, let last = parsed.last?.commit.commit.newVersion, last > cursor else { break }
+            guard page.commits.count == 100, let last = parsed.last?.commit.commit.newVersion, last > cursor, last < through ?? .max else { break }
             cursor = last
         }
         return out

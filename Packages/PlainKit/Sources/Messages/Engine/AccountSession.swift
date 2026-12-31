@@ -352,6 +352,9 @@ final class AccountSession {
     let seenBox = SeenSettingsBox()
     var seenSettings: SeenSettings? { get { seenBox.value } set { seenBox.value = newValue } }
     var chains: [ID16: MembershipChain] = [:]
+    /// What the server said about the commits up to a version that a waiting envelope names
+    /// (`chainAhead`): each version is asked for once.
+    var commitsAhead: [ID16: (through: UInt64, commits: [MembershipChain.Fetched])] = [:]
 
     // Writes the disk refused, tried again later (`MessagesEngine+OwedWrites`).
     /// The last draft of a conversation, until the store has it.

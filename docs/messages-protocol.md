@@ -1224,7 +1224,13 @@ Rules:
    skipped (a returning device gets the head commit again at enrollment). The server orders every commit and envelope of a conversation by `seq` into each
    device's queue, so an honest server never delivers anything else; any other version is refused
    (`not_member`, or `membership_fork` for the same version with another hash). Pending and held
-   envelopes are re-checked against the version that covered their own `seq`.
+   envelopes are re-checked against the version that covered their own `seq`. Where a waiting
+   envelope of a group names a later version than the receive state, the commits up to it are
+   fetched first (rule 4) and those before the row's `seq` applied. The rows behind one waiting
+   envelope share one answer a session: a final refusal, or no such commit, leaves them judged by
+   the chain as it is, and commits that do not verify refuse them as `membership_fork`. A failure
+   that may pass keeps the row for the next try, and a commit whose actor waits for Accept keeps it
+   until then.
 4. **Gaps.** When rows expired (`expired_through` passed rows the device never processed), or the
    device's account rejoins after a removal (it got no commits while removed), a `commit` row can
    arrive whose `pred_version` is above the receive state. The device then fetches the missing

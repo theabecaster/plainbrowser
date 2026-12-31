@@ -212,7 +212,7 @@ if [[ $host == (device|duo) ]]; then
   if [[ -z $PLAIN_DEVICE || -z $duo_id ]]; then echo "plain-remote: $phone_env needs PLAIN_DEVICE and PLAIN_DUO_DEVICE" >&2; exit 2; fi
   if [[ $host == device && $PLAIN_DEVICE == $duo_id ]]; then echo "plain-remote: refused, the device host points at the owner's Duo" >&2; exit 2; fi
   if [[ $host == device ]]; then
-    phone_host=${PLAIN_PHONE_HOST-$(sed -n 's/^PLAIN_PHONE_HOST="\{0,1\}\([A-Za-z0-9._@-]*\).*/\1/p' $phone_env | head -1)}
+    phone_host=${PLAIN_PHONE_HOST-$(source $phone_env >/dev/null 2>&1; print -r -- ${PLAIN_PHONE_HOST:-})}
     if [[ -n $phone_host ]]; then
       (( $(build_index "$phone_host") )) || { echo "plain-remote: PLAIN_PHONE_HOST is not a test Mac (${build_alias[*]})" >&2; exit 2; }
       kind=build hostlock=plain-device.lock
@@ -510,16 +510,16 @@ exit 1'
 # desktop session, because an ssh session has no unlocked login keychain and codesign fails in it. A
 # one-off LaunchAgent with a name of its own, its files in a folder of its own in the tmp folder, never
 # in ~/Library/LaunchAgents. Shows the output as it comes (stdout and stderr together) and exits with
-# the command's status. $2 the watchdog's code, $3 the agent's, $4 the seconds from TERM to KILL, $5 the lane.
+# the command's status. $2 the watchdog's code, $3 the agent's, $4 the seconds from TERM to KILL.
 # The agent lives on the byte it gets here every second (the hb pipe): when this process ends, even by
 # KILL, the agent stops its command and removes itself and the folder. It has half of $4 for that, so
 # that a TERM here is done before the job's own watchdog sends the KILL.
 desk='zmodload zsh/system zsh/parameter || exit 1
-cmd=$1 dog=$2 agent=$3 kw=$4 lane=$5 me=gui/$UID half=$(( $4 > 1 ? $4 / 2 : 1 ))
+cmd=$1 dog=$2 agent=$3 kw=$4 me=gui/$UID half=$(( $4 > 1 ? $4 / 2 : 1 ))
 trap "" PIPE
 launchctl print $me >/dev/null 2>&1 || { echo "plain-remote: no desktop session on this Mac: someone must be logged in there" >&2; exit 1; }
 d=$(mktemp -d ${PLAIN_REMOTE_TMP:-/tmp}/plain-desk.XXXXXX) || exit 1
-name=plain.desk.$lane.${d##*.}
+name=plain.desk.${d##*.}
 drain() { while sysread -i $o -o 1; do :; done; }
 finish() {
   trap "" HUP INT TERM
@@ -556,7 +556,8 @@ while true; do
   (( SECONDS != beat )) && { print -nu $hb .; beat=$SECONDS; }
   if ! alive && [[ ! -e $d/rc ]] && { [[ -s $d/pid ]] || (( SECONDS - began > 60 )); }; then
     echo "plain-remote: the job in the desktop session $([[ -s $d/pid ]] && echo ended without a result || echo did not start)" >&2
-    [[ -s $d/job ]] && kill -KILL -- -$(<$d/job) 2>/dev/null
+    # Its command may live on: stopped as the watchdog stops one whose client is gone.
+    [[ -s $d/job ]] && plain_kill=$half perl $d/dog $(<$d/job) 1 </dev/null 2>/dev/null
     finish; exit 1
   fi
   sleep 0.2
@@ -576,9 +577,12 @@ end_group() {
   while kill -0 -- -$jp 2>/dev/null && (( n++ < half * 5 )); do sleep 0.2; done
   kill -KILL -- -$jp 2>/dev/null
 }
-trap "end_group; exit 143" TERM
+gone() { rm -rf -- $d; trap - TERM; launchctl bootout gui/$UID/$name; exit 1; }
+trap "[[ -n \$jp ]] && plain_kill=$half perl $d/dog \$jp 1 </dev/null 2>/dev/null; exit 143" TERM
 sysopen -r -o nonblock,cloexec -u hb $d/hb || exit 1
 print $$ >$d/pid
+# Nothing starts before the first byte: desk may have ended meanwhile.
+sysread -t 60 -i $hb x || gone
 source $d/env
 perl -e "setpgrp(0, 0); exec @ARGV or exit 127" zsh -lc "$(<$d/cmd)" & jp=$!
 print $jp >$d/job
@@ -590,9 +594,7 @@ end_group
 print $r >$d/rc.new && mv $d/rc.new $d/rc
 # desk reads rc and boots this agent out. The pipe closes instead when desk is gone: clean up here.
 while sysread -t 120 -i $hb x; do :; done
-rm -rf -- $d
-trap - TERM
-launchctl bootout gui/$UID/$name'
+gone'
 
 # Runs inside a slot (sh, the same on every Mac): drops this lane's priority mark on the host,
 # runs the command in a login shell (for Homebrew's PATH), then logs the job.
@@ -647,7 +649,23 @@ release() {
   reaplock '\''[ -f "$2/.plain-lane" ] && touch "$2/.plain-lane"; rm -f "$1"'\''
   lease=""
 }
+# What a phone job left in the desktop session (its desk killed outright): its agent gets the time to
+# stop its command, then agent and files go, before the phone and the slot are free. Only the job
+# that holds the phone calls it, so every such folder is its own or a dead job of before it.
+sweep() {
+  [ -n "$desk" ] || return 0
+  for f in "$t"/plain-desk.*; do
+    n=0
+    while [ -s "$f/pid" ] && kill -0 "$(cat "$f/pid" 2>/dev/null)" 2>/dev/null && [ $n -lt "$kill_wait" ]; do sleep 1; n=$((n + 1)); done
+    [ -d "$f" ] || continue
+    launchctl bootout "gui/$(id -u)/plain.desk.${f##*.}" 2>/dev/null
+    rm -rf "$f"
+  done
+}
 done_job() {
+  sweep
+  # The results are whole: the client may fetch them and remove the folder.
+  [ -n "$desk" ] && [ -d "${PLAIN_REMOTE_OUT:-}" ] && : >"$PLAIN_REMOTE_OUT/.done"
   release
   [ -n "$build" ] && { read -r bp bs <"$build"; } 2>/dev/null && [ "$bp" = $$ ] && rm -f "$build"
   end=$(date +%s); h=$label
@@ -667,14 +685,15 @@ if [ -z "$here" ]; then
   reaplock '\'': >"$1"; [ -f "$2/.plain-lane" ] && touch "$2/.plain-lane"; true'\'' || { lease=""; echo "plain-remote: no lease" >&2; exit 1; }
 fi
 cd "$dir" || { echo "plain-remote: no folder $dir" >&2; done_job 1; exit 1; }
-# The folder for the results on a test Mac; one nobody brought home goes after a day.
-if [ -z "$here" ] && [ -n "${PLAIN_REMOTE_OUT:-}" ]; then
+sweep
+# The folder for a phone job'\''s results; one nobody brought home goes after a day.
+if [ -n "$desk" ] && [ -n "${PLAIN_REMOTE_OUT:-}" ]; then
   mkdir -p "$PLAIN_REMOTE_OUT"
-  find "${PLAIN_REMOTE_OUT%/*}" -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null
+  find "$HOME/plain-lanes/$lane/build/device-out" -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null
 fi
 if [ -n "$watch" ] && [ -n "$dog" ]; then
   set -- zsh -lc "$cmd"
-  [ -n "$desk" ] && set -- /bin/zsh -fc "$desk" desk "$cmd" "$dog" "$agent" "$kill_wait" "$lane"
+  [ -n "$desk" ] && set -- /bin/zsh -fc "$desk" desk "$cmd" "$dog" "$agent" "$kill_wait"
   exec 3<&0
   perl -e "setpgrp(0, 0); exec @ARGV or exit 127" "$@" </dev/null 3<&- & jp=$!
   plain_kill=$kill_wait perl -e "$dog" "$jp" "$watch" <&3 3<&- & dp=$!
@@ -978,12 +997,17 @@ home="" out="" poller=""
 if [[ -n $phone_host && -n ${PLAIN_REMOTE_OUT:-} ]]; then
   home=$PLAIN_REMOTE_OUT; [[ $home == /* ]] || home=$src/$home
   mkdir -p $home || exit 1
-  # An answer from an earlier run is never taken for this one's.
+  # An answer from an earlier run is never taken for this one's, and one that still goes on (a cut's
+  # reinstall) writes here no more: the folder is the newest run's (.owner).
+  print -r -- $queued.$$ >$home/.owner
   rm -f $home/verdict $home/restore
 fi
+owner() { [[ $(cat $home/.owner 2>/dev/null) == $queued.$$ ]]; }
+# 0: the verdict is home; 1: there is none yet; 2: no answer, or the folder is another run's now.
 fetch_verdict() {
-  local v=$($sshq "$1" "cat \$HOME/$out/verdict" </dev/null 2>/dev/null)
-  [[ -n $v ]] || return 1
+  local v=$($sshq "$1" "cat \$HOME/$out/verdict 2>/dev/null || echo none" </dev/null 2>/dev/null)
+  [[ $v == none ]] && return 1
+  [[ -n $v ]] && owner || return 2
   print -r -- $v >$home/.verdict.$$ && mv -f $home/.verdict.$$ $home/verdict
 }
 # While the job runs: the verdict comes home as soon as it is there. It ends with this client.
@@ -995,9 +1019,15 @@ bring_home() {
   [[ -n $phone_host ]] || return 0
   [[ -n $home ]] || { echo "plain-remote: what the job wrote stays on ${label[$1]}, in plain-lanes/$lane (PLAIN_REMOTE_OUT=<dir> brings a folder home)" >&2; return 0; }
   unwatch
+  # After a lost connection the job may still be ending there: its folder is whole once .done is in it.
+  local st="" until=$(( EPOCHSECONDS + 2 * kill_wait + 30 ))
+  while st=$($sshq "$1" "cd \$HOME/$out 2>/dev/null || { echo none; exit; }; [ -e .done ] && echo done || echo running" </dev/null 2>/dev/null)
+    [[ $st != (done|none) ]] && (( EPOCHSECONDS < until )); do sleep $beat; done
+  [[ $st == none ]] && return 0
   fetch_verdict $1
-  if rsync -az --timeout=300 "$1:$out/" "$home/"; then $sshq "$1" "rm -rf \$HOME/$out" </dev/null 2>/dev/null
-  else echo "plain-remote: could not bring the results home; they are on ${label[$1]}, in $out" >&2; fi
+  if (( $? < 2 )) && owner && rsync -az --timeout=300 --exclude /.done --exclude /verdict "$1:$out/" "$home/" && [[ $st == done ]]; then
+    $sshq "$1" "rm -rf \$HOME/$out" </dev/null 2>/dev/null
+  else echo "plain-remote: the results are not all home (no answer, or a newer run has the folder); they are on ${label[$1]}, in $out" >&2; fi
   return 0
 }
 synced=()

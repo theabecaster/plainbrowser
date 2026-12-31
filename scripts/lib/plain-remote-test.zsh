@@ -1165,10 +1165,10 @@ test_phone() {
   phone_env duo-1 duo-1 mac2; job r2 device
   check "the Duo's id is refused, set or not" wait_for "finished r2 && [[ \$(rc_of r1)\$(rc_of r2) == 22 ]] && grep -q \"owner's Duo\" $T/out.r1 && grep -q \"owner's Duo\" $T/out.r2" 30
   phone_env test-1 "" mac2; job r3 device; wait_for "finished r3" 30
-  phone_env test-1 duo-1 mac9; job r4 device
+  phone_env test-1 duo-1 mac2/other; job r4 device
   check "so are a missing id and an unknown host" wait_for "finished r4 && [[ \$(rc_of r3)\$(rc_of r4) == 22 ]]" 30
   check "none of them ran" eval "! grep -q start:r $T/events"
-  phone_env test-1 duo-1 mac2; job u1 duo ${show}u1
+  phone_env test-1 duo-1 "'mac2'"; job u1 duo ${show}u1
   check "the duo host stays here" wait_for "finished u1 && [[ \"\$(<$T/env.u1)\" == '1 duo duo-1 [] $T/repo' && ! -e $T/agents.log ]]" 30
   # Set: on the test Mac, in its desktop session, in a build place, holding the phone.
   export PLAIN_SIM_SLOTS="mac2=1"
@@ -1225,13 +1225,16 @@ test_phone_gone() {
   # The shell that waits for the agent is killed outright: the agent ends its command and itself.
   job gd device BG=2; check "desk killed: the job runs" wait_for "started gd && [[ -s $T/child.gd ]]" 30
   d=($T/hosts/fake1/tmp/plain-desk.*(N)); kill -KILL $(<$d[1]/desk)
-  check "desk killed: its command and child end" wait_for "job_gone gd" 60
+  check "desk killed: the phone is free only once its command and child end" eval 'until phone_free fake1; do sleep 0.1; done; job_gone gd'
   check "desk killed: the agent removes itself and its files" wait_for "phone_clean fake1" 60
   # The agent killed outright: the job ends, not with 0.
-  job ga device BG=1; check "agent killed: the job runs" wait_for "started ga && [[ -s $T/child.ga ]]" 30
+  job ga device BG=2; check "agent killed: the job runs" wait_for "started ga && [[ -s $T/child.ga ]]" 30
   d=($T/hosts/fake1/tmp/plain-desk.*(N)); kill -KILL $(<$d[1]/pid)
   check "agent killed: the job says so" wait_for "finished ga && [[ \$(rc_of ga) == 1 ]] && grep -q 'ended without a result' $T/out.ga" 60
   check "agent killed: its command and child end" wait_for "job_gone ga && phone_clean fake1" 30
+  # Files of a job that died with everything around it go with the next one.
+  mkdir $T/hosts/fake1/tmp/plain-desk.dead; go gn; job gn device
+  check "a dead job's files go with the next one" wait_for "finished gn && [[ \$(rc_of gn) == 0 ]] && phone_clean fake1" 30
 }
 # What a phone job wrote comes home: the verdict while it still runs, the rest at its end, after a
 # pass, a failure and a phone away. The TestFlight gate (phone-gate.zsh) reads it as from this Mac.
@@ -1249,6 +1252,22 @@ test_phone_home() {
   check "and goes from the test Mac" eval "[[ -z \$(find $T/hosts/fake2/home/plain-lanes/v1/build/device-out -type f) ]]"
   go n1; job n1 device
   check "with no folder asked for, it says where the files are" wait_for "finished n1 && grep -q 'stays on mac2' $T/out.n1" 30
+  # A run that goes on after its verdict never writes over a newer one's folder.
+  job w1 device 'PRE=print w1 >$PLAIN_REMOTE_OUT/verdict; print w1 >$PLAIN_REMOTE_OUT/late' PLAIN_REMOTE_OUT=build/r2
+  check "the older run runs" wait_for "started w1" 30
+  job w2 device 'PRE=print w2 >$PLAIN_REMOTE_OUT/verdict' PLAIN_REMOTE_OUT=build/r2
+  check "the newer one waits" wait_for "phone_waits w2 fake2" 30
+  go w1; check "the older one ends" wait_for "finished w1" 60
+  check "its results stay there, and it says so" eval "[[ ! -e $T/repo/build/r2/verdict && ! -e $T/repo/build/r2/late ]] && grep -q 'not all home' $T/out.w1"
+  go w2; check "the newer one's verdict is there" wait_for "finished w2 && [[ \$(<$T/repo/build/r2/verdict) == w2 ]]" 60
+  # The connection goes while the job runs: what it wrote until it was stopped still comes home, whole.
+  export PLAIN_REMOTE_KILL=6
+  job c1 device "PRE=true" BG=1 PLAIN_REMOTE_OUT=build/r3
+  check "the job runs, its connection goes" wait_for "started c1 && [[ -s $T/child.c1 ]]" 30
+  local there=($T/hosts/fake2/home/plain-lanes/c1/build/device-out/*(N)); print part >$there[1]/part
+  : >$T/cut.fake2
+  check "what it wrote comes home, and goes there" wait_for "finished c1 && [[ \$(rc_of c1) != 0 && \$(<$T/repo/build/r3/part) == part && ! -e $there[1] ]]" 60
+  rm -f $T/cut.fake2
   # The gate through the installed queue.
   mkdir -p $HOME/.claude/scripts $T/hosts/fake2/home/scripts; cp $queue $HOME/.claude/scripts/plain-remote.zsh
   print -r -- '#!/bin/zsh

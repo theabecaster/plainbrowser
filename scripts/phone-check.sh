@@ -78,7 +78,11 @@ if [[ $free == <-> ]] && (( free < 1000 )); then
 fi
 
 since=$(date +%s)
-[[ ${PLAIN_NO_XCODEGEN:-} == 1 && -d Plain.xcodeproj ]] || xcodegen generate --quiet
+# Never on: a project left from an earlier job would build, and answer for other code.
+if ! [[ ${PLAIN_NO_XCODEGEN:-} == 1 && -d Plain.xcodeproj ]] && ! xcodegen generate --quiet; then
+  verdict "fail the check did not build: xcodegen could not make the project"
+  exit 1
+fi
 rm -rf $OUT/phone-check.xcresult
 bounded 480 xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Debug -destination "id=$PLAIN_DEVICE" \
   -derivedDataPath build/phone-check-debug -allowProvisioningUpdates -allowProvisioningDeviceRegistration \

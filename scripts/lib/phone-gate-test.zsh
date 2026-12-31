@@ -84,6 +84,10 @@ run full-gate 'print -r -- "$2 $PHONE_TEST_VERDICT" > $1/verdict; exit 3'
 check "and the cut goes on, loudly" '[[ $(<$T/full-gate.rc) == 0 ]] && grep -q "!!! PHONE CHECK NOT RUN: the test iPhone is full: 3 MB free" $T/full-gate.out'
 phone room 1000
 check "a phone with room goes on to the build, without coverage" '[[ -e $T/room.built ]] && grep -q -- "-enableCodeCoverage NO" $T/room.built'
+print 'exit 1' >> $T/bin/xcodegen
+phone noproject 1000
+check "no project made: said as a build, and nothing runs" '[[ $(<$T/noproject.rc) == 1 && $(<$T/noproject/verdict) == "t fail the check did not build"* && ! -e $T/noproject.built ]]'
+print '#!/bin/sh' > $T/bin/xcodegen
 phone silent ""
 check "so does a phone that does not say" '[[ -e $T/silent.built ]]'
 for plan in $here/../../PlainUITests/*.xctestplan; do

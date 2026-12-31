@@ -214,13 +214,15 @@ worktree, with the phone here. On a test Mac:
 
 - The job takes one of the host's build places and the phone's lock there (`/tmp/plain-device.lock`).
   A job that waits for the phone keeps no other job from a place.
-- It runs in that Mac's desktop session, as a one-off LaunchAgent (`plain.desk.<lane>.<random>`, its
-  files in `/tmp/plain-desk.<random>`): over ssh the login keychain is locked, and `codesign` fails
-  with `errSecInternalComponent`. Nothing is installed; when the job ends, is stopped or loses its
-  client, the agent and all it started go. Its output comes back as one stream.
+- It runs in that Mac's desktop session, as a one-off LaunchAgent (`plain.desk.<random>`, its files in
+  `/tmp/plain-desk.<random>`): over ssh the login keychain is locked, and `codesign` fails with
+  `errSecInternalComponent`. Nothing is installed; when the job ends, is stopped or loses its client,
+  the agent, its command and its files go before the phone is free (after a crash of all of them, the
+  next phone job removes the files). Its output comes back as one stream.
 - `PLAIN_REMOTE_OUT=<dir>` brings results home. The command writes to `"$PLAIN_REMOTE_OUT"`; the
   folder arrives in `<dir>` when the job ends, whatever its exit, and a file named `verdict` in it as
-  soon as it is written. Everything else stays in the lane on the test Mac: copy it with `rsync`, also
+  soon as it is written. When it cannot (no answer, or a newer run took `<dir>`), the queue says where
+  the results are; they stay there for a day. Everything else stays in the lane on the test Mac: copy it with `rsync`, also
   the row `scripts/perf-gate.sh --device` adds to the lane's `docs/perf-log.md`, before the lane's next job.
 - `scripts/phone-smoke.sh` does not run there (`docs/testing.md`, "Phone smoke").
 

@@ -140,6 +140,34 @@ import Testing
         await stop(w, other)
     }
 
+    /// A photo sent into a group request waits for the accept; taken out, it is not sent and says so.
+    @Test func aPhotoHeldInAGroupRequestIsNotSentAfterTheRemoval() async throws {
+        let w = try await world(friend: false)
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        try await reaches(w.home, w.group, [.request])
+        let media = MediaTests(), picks = MediaTests.Picks()
+        let photo = await media.send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: w.home, in: w.group)
+        let store = try #require(await w.home.engine.store)
+        let mark: @Sendable () async -> String? = {
+            (try? await store.read { db in try String.fetchOne(db, sql: "SELECT last_error FROM outbox WHERE state = 6") }) ?? nil
+        }
+        try await eventually("the photo is held") { await mark() == MessagesEngine.uploadHeld }
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .remove([w.benID]))
+        try await reaches(w.home, w.group, [.request, .left])
+        await w.home.engine.setActive(false)
+        try await eventually("offline") { await w.home.probe.connection != .connected }
+        try await online(w.home)
+        try await eventually("it says it was not sent") { await media.item(photo, on: w.home, in: w.group)?.delivery == .failed }
+        let asked = await server.count("POST /v1/attachments")
+        await w.home.engine.setActive(false)
+        try await eventually("offline") { await w.home.probe.connection != .connected }
+        try await online(w.home)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(await server.count("POST /v1/attachments") == asked)
+        #expect(await w.ana.said(in: w.group).isEmpty)
+        await stop(w)
+    }
+
     // MARK: Put back in
 
     /// The person who puts the account back decides, as at a first add: someone it has not accepted

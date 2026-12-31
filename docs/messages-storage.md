@@ -1422,10 +1422,10 @@ and the session token are this-device-only Keychain items.
      nothing. The step is noted in `store-check`, for the device it was met under. The next launch
      repairs and checks with `integrity_check`: `quick_check` passes over an index with a wrong entry,
      and fails on a search index that a rebuild cures. A repair cures wrong entries; it cannot cure an
-     index page that is overwritten whole. Well: the note goes. Not well: the note
-     says so, and the store is used as before. If the same kind of step fails on it again in a later
-     launch, the launch after that one resets. A step that goes through whole, its look and its
-     write, removes its note.
+     index page that is overwritten whole. Well: the note goes. Not well: the note says so, and the
+     store is used as before. If the same kind of step fails on it again, in that launch or a later
+     one, the next launch resets. So a repair and the reset are always a launch apart. A step that
+     goes through whole, its look and its write, removes its note.
   3. **The reset** runs inside the lifecycle gate, at most once a launch. Each step can run again:
      1. write the marker `store-reset`. While it is there, or cannot be read,
         `MessagesStore.open(directory:)` refuses every caller;

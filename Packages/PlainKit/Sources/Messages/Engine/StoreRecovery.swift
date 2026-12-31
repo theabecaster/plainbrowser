@@ -25,7 +25,7 @@ enum StoreRecovery {
         case failed
         /// A repair was tried and the fault stayed.
         case repaired
-        /// The same kind of step failed on it again in a launch after the repair.
+        /// The same kind of step failed on it again after the repair.
         case failedAgain
     }
 
@@ -87,11 +87,11 @@ enum StoreRecovery {
         }
 
         /// False when nothing changed.
-        mutating func workFailed(_ work: Work, notedNow: Bool) -> Bool {
+        mutating func workFailed(_ work: Work) -> Bool {
             switch stage(of: work) {
             case nil: stages[work.rawValue] = .failed
-            case .repaired where !notedNow: stages[work.rawValue] = .failedAgain
-            default: return false
+            case .repaired: stages[work.rawValue] = .failedAgain
+            case .failed, .failedAgain: return false
             }
             return true
         }
@@ -359,11 +359,12 @@ extension MessagesEngine {
     }
 
     /// A step of `work` failed. Only the two codes of damage are noted, and only for the store in
-    /// use.
+    /// use. Right after a repair the ordinary looks run again, so one that did not help is known in
+    /// the same launch; what a launch notes leads to a repair or a reset in the next one only.
     func noteStoreFailure(_ work: StoreRecovery.Work, _ error: any Error, in store: SessionStore) {
         guard StoreRecovery.isDamage(error), let s = scope, s.live, store.sameLease(s.store), let device = s.stored?.deviceID else { return }
         var note = loadStoreNote() ?? StoreRecovery.Note(device: device)
-        guard note.workFailed(work, notedNow: storeWorkNotedNow.contains(work)) else { return }
+        guard note.workFailed(work) else { return }
         storeWorkNotedNow.insert(work)
         saveStoreNote(note)
     }
@@ -383,9 +384,7 @@ extension MessagesEngine {
         switch result {
         case .unknown: return
         case .sound: note.stages = [:]
-        case .faulty:
-            storeWorkNotedNow.formUnion(StoreRecovery.Work.allCases.filter { note.stage(of: $0) == .failed })
-            note.repairLeftFault()
+        case .faulty: note.repairLeftFault()
         }
         saveStoreNote(note)
     }

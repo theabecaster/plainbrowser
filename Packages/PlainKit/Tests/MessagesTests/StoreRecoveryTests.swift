@@ -80,9 +80,10 @@ import Testing
         let cloud = InMemorySecretStore()
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-store-recovery-\(UUID().uuidString)")
 
-        func launch() async -> TestDevice {
+        func launch(_ prepare: (@Sendable (MessagesEngine) async -> Void)? = nil) async -> TestDevice {
             await TestDevice.make(
-                transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud, keyWait: 0.1
+                transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, cloud: cloud, keyWait: 0.1,
+                prepare: prepare
             )
         }
 
@@ -245,13 +246,13 @@ import Testing
         let bytes = try Data(contentsOf: old.phone.store)
         let marker = old.phone.url("store-reset")
 
-        let second = await old.phone.launch()
         switch trouble {
         case .noAccess: try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: old.phone.store.path)
-        case .openFails: await second.engine.setStoreOpenFailuresRemaining(100)
+        case .openFails: break
         case .markerUnreadable: FileRead.FaultSeam.fail(marker)
         case .keyUnreadable: old.phone.secrets.refusesRead = { $0 == .deviceKey }
         }
+        let second = await old.phone.launch { if trouble == .openFails { await $0.setStoreOpenFailuresRemaining(100) } }
         await second.engine.setActive(true)
         #expect(await !second.probe.account.isReady)
         #expect(await second.engine.store == nil)
@@ -277,8 +278,7 @@ import Testing
         defer { old.phone.remove() }
         try Self.damage(old.phone.store, .noise)
 
-        let second = await old.phone.launch()
-        await second.engine.setStoreResetStopsAfter(step)
+        let second = await old.phone.launch { await $0.setStoreResetStopsAfter(step) }
         await second.engine.setActive(true)
         #expect(await !second.probe.account.isReady)
         #expect(old.phone.has("store-reset"))
@@ -325,8 +325,7 @@ import Testing
         defer { old.phone.remove() }
         try Self.damage(old.phone.store, .noise)
 
-        let second = await old.phone.launch()
-        await second.engine.setSessionFileWriteFails(true)
+        let second = await old.phone.launch { await $0.setSessionFileWriteFails(true) }
         await second.engine.setActive(true)
         #expect(await !second.probe.account.isReady)
         #expect(try old.phone.secrets.deviceKey() != nil)
@@ -367,8 +366,7 @@ import Testing
         }
         try Self.damage(old.phone.store, .noise)
 
-        let third = await old.phone.launch()
-        await third.engine.setStoreResetStopsAfter(stop)
+        let third = await old.phone.launch { await $0.setStoreResetStopsAfter(stop) }
         await third.engine.boot()
         if stop != nil {
             try await Self.quit(third)
@@ -460,8 +458,8 @@ import Testing
         #expect(try await Self.raw(url) { db in try db.int("SELECT count(*) FROM contact WHERE account_id = 'other'") } == 1)
     }
 
-    /// The whole road, for a page under each of the two looks: noted, repaired, met again in a later
-    /// launch, and only then made again.
+    /// The whole road, for a page under each of the two looks: noted, repaired and met again in the
+    /// next launch, and made again in the third.
     @Test(.timeLimit(.minutes(4)), arguments: [("replay", R.Work.queue), ("outbox", R.Work.outbox)])
     func aPageThatHoldsAllWorkEndsInANewStore(table: String, work: R.Work) async throws {
         let old = try await Self.chatted()
@@ -469,7 +467,7 @@ import Testing
         try await Self.damage(table: table, of: old.phone.store)
         _ = await old.ben.send("held", in: old.chat)
 
-        for stage in [R.Stage.failed, .repaired, .failedAgain] {
+        for stage in [R.Stage.failed, .failedAgain] {
             let boot = await old.phone.launch()
             await boot.engine.setActive(true)
             try await eventually("noted as \(stage)") { old.phone.note?.stage(of: work) == stage }

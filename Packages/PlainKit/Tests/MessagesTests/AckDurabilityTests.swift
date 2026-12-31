@@ -35,7 +35,7 @@ import Testing
     }
 
     private func relaunch(_ p: Phones) async throws -> TestDevice {
-        await p.ben.engine.setActive(false)
+        try await p.ben.engine.killForTest(p.server)
         await p.ben.probe.stop()
         let back = await TestDevice.make(transport: p.server, baseURL: Pair.base, secret: "x", secrets: p.benSecrets, directory: p.directory)
         try await eventually("Ben is back") { await back.probe.account.isReady }
@@ -65,7 +65,7 @@ import Testing
         #expect(await card(p.ben, p.conversation)?.imageFile == nil)
 
         let back = try await relaunch(p)
-        try await eventually("the new run fetches it", seconds: 20) { await p.server.waitingCount("/v1/attachments/") == 2 }
+        try await eventually("the new run fetches it", seconds: 20) { await p.server.waitingCount("/v1/attachments/") == 1 }
         await p.server.release("/v1/attachments/")
         try await eventually("the picture is there", seconds: 20) { await card(back, p.conversation)?.imageFile != nil }
         await back.engine.setActive(false)
@@ -83,10 +83,9 @@ import Testing
         try await eventually("Ben has the photo's message", seconds: 20) { await p.ben.texts(in: p.conversation).last == "media:1:look" }
         try await eventually("the fetch waits") { await p.server.waitingCount("/v1/attachments/") >= 1 }
         try await eventually("acknowledged") { await p.server.queuedEnvelopes("ben") == 0 }
-        let before = await p.server.waitingCount("/v1/attachments/")
 
         let back = try await relaunch(p)
-        try await eventually("the new run fetches it", seconds: 20) { await p.server.waitingCount("/v1/attachments/") > before }
+        try await eventually("the new run fetches it", seconds: 20) { await p.server.waitingCount("/v1/attachments/") >= 1 }
         await p.server.release("/v1/attachments/")
         try await eventually("the photo is stored", seconds: 20) {
             let item = await back.engine.messages(conversationID: p.conversation, limit: 50).items.last
@@ -96,5 +95,24 @@ import Testing
         await back.probe.stop()
         await p.ana.engine.setActive(false)
         await p.ana.probe.stop()
+    }
+}
+
+extension MessagesEngine {
+    /// The process is gone: nothing of this run reads or writes its folder again. Leaving the front is
+    /// not enough, since its downloads go on and would share their files with the next run's.
+    fileprivate func killForTest(_ server: FakeServer) async throws {
+        let ended = current, base = ended.store?.base
+        let loads = ended.loadTasks.values.map(\.task), pictures = ended.pictureDownloads.values.map(\.task)
+        #expect(!loads.isEmpty || !pictures.isEmpty, "a download is under way")
+        active = false
+        ended.retire()
+        // Its held requests end unanswered; the next run's are held again.
+        while await server.waitingCount("/v1/attachments/") > 0 { await server.releaseNext("/v1/attachments/") }
+        try await within("the old run's downloads to end") {
+            for task in loads { await task.value }
+            for task in pictures { _ = await task.result }
+        }
+        base?.close()
     }
 }

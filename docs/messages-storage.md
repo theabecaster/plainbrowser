@@ -910,9 +910,17 @@ Accepted limits:
   (protocol §11 rule 2). A message stored later, above `cleared_seq`, makes the conversation
   active again.
 - **S6.7 Cursor.** The same transaction sets `account.queue_committed = max(queue_committed,
-  last queue number of the batch)`; it never decreases. Invariant: every queue number at or below
+  last queue number of the batch)`; within one queue it never decreases. Invariant: every queue number at or below
   `queue_committed` is complete (its attachments as durable `remote` rows, S6.4). A crash before `COMMIT` loses the
   batch and nothing was acknowledged.
+  The queue can begin again at 1: the server is behind this phone (a restore), or the phone signs in
+  again and keeps its store. One transaction then sets both numbers to 0, and in it the trigger
+  `queue_begins` raises the queue's count (`engine_value` `queue.count`, from 1) and clears the
+  prekeys' `watermark`s, which the server names again. A place that outlives its queue is kept with that count: a removal and the rows
+  of a waiting change in `trust_record` (`n` beside `q`), `held_envelope.queue_count` and
+  `held_commit.queue_count`. Places compare by the count, then the number; one stored before there
+  were counts has 0. A row taken now is later than every stored place. The columns, which
+  triggers fill, are `m29.queue-count`.
 - **S6.8 Acknowledgement after commit.** After `COMMIT` returns, the ingest actor acknowledges up
   to `queue_committed` (no attachment holds it, S6.4), and only when that is above `queue_acked`. It never acknowledges above `queue_committed`. On the
   server's answer it stores `queue_acked = max(queue_acked, floor)` in its next write. A crash
@@ -1341,9 +1349,8 @@ and the session token are this-device-only Keychain items.
     sign-in is: read the own list, enroll, re-send blocks (wire §8), then push registration, the
     stream and the queue. The engine registers new device keys (protocol,
     auth), then in one transaction: sets the new `device_id`, `device_key_hash`,
-    `queue_committed = 0`, `queue_acked = 0`; deletes `own_prekey` and `queue_hold`; makes every
-    device removal final (`removed` 2, `removed_at_q` 0) and sets every `candidate_q` to 0
-    (queue numbers start again, and an old position must never make a removed device valid); deletes every outbox row in state `accepted` (an edit or reaction the server took whose own
+    `queue_committed = 0`, `queue_acked = 0`; deletes `own_prekey` and `queue_hold`; with
+    it the queue's count rises (S6.7); deletes every outbox row in state `accepted` (an edit or reaction the server took whose own
     envelope went with the old queue: the pending drawing goes, the effect may be missing on this
     phone, and it is never sent again; limit L4); deletes
     every other outbox item; for one of kind `message`, its message is marked failed ("Not

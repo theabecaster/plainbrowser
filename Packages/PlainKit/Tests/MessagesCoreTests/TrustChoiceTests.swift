@@ -141,7 +141,7 @@ struct TrustChoiceTests {
         let entry = TrustEntry(first.list.accountKey, .checked), late = MessagesRules.pendingRemovalFinalMs + 2
         let held = try #require(try TrustRule.decide(pin: pin, event: .record(evidence: .init()), context: context(entry)).pin)
         let accepted = try #require(try TrustRule.decide(pin: ContactTrust(record: held.record()), event: .accept(shown: second.listHash), context: context(entry)).pin)
-        for q: UInt64 in [1, 49, 50, 99, 200] {
+        for q: QueuePlace in [1, 49, 50, 99, 200] {
             for device in [one, two] { #expect(accepted.senderDevice(device, queue: q, nowMs: late) == .unknown) }
             #expect(accepted.senderDevice(id(0x13), queue: q, nowMs: late) == pin.senderDevice(id(0x13), queue: q, nowMs: late))
         }

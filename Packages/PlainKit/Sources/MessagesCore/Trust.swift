@@ -3,10 +3,32 @@ import Foundation
 /// A contact's key state (protocol §5 "Pinning").
 public enum KeyState: String, Sendable { case tofu, verified, changed }
 
+/// A row's place in this phone's queue. The queue can begin again at 1, so places compare by how
+/// often it had begun, then by the row's number.
+public struct QueuePlace: Comparable, Hashable, Sendable {
+    /// 0: stored by a build that did not count.
+    public var count: UInt64
+    public var number: UInt64
+
+    public init(count: UInt64, number: UInt64) {
+        self.count = count
+        self.number = number
+    }
+
+    /// Before every row.
+    static let start = QueuePlace(count: 0, number: 0)
+
+    /// A row taken now: rows are taken in order, so it is later than every place already stored,
+    /// whatever counts those have. Never stored itself.
+    public static func arriving(_ number: UInt64) -> QueuePlace { QueuePlace(count: .max, number: number) }
+
+    public static func < (a: QueuePlace, b: QueuePlace) -> Bool { (a.count, a.number) < (b.count, b.number) }
+}
+
 /// When a device's removal takes effect for receiving (protocol §5 "Verification over time").
 public enum Removal: Equatable, Sendable {
-    /// The queue number of the `device_list` row that removed it.
-    case atQueue(UInt64)
+    /// The place of the `device_list` row that removed it.
+    case atQueue(QueuePlace)
     /// Learned out of band: used for sending at once, pending for receiving until the row arrives;
     /// final 30 days after it was learned.
     case pending(learnedAtMs: UInt64)
@@ -14,19 +36,19 @@ public enum Removal: Equatable, Sendable {
 
 /// How a list reached this device.
 public enum ListSource: Equatable, Sendable {
-    case queueRow(q: UInt64)
+    case queueRow(QueuePlace)
     /// First contact, a 409 or a fetch.
     case outOfBand(nowMs: UInt64)
 
     var removal: Removal {
         switch self {
-        case .queueRow(let q): .atQueue(q)
+        case .queueRow(let place): .atQueue(place)
         case .outOfBand(let now): .pending(learnedAtMs: now)
         }
     }
 }
 
-/// Where each list of an offer came from. A `device_list` row gives its queue number to the list it
+/// Where each list of an offer came from. A `device_list` row gives its queue place to the list it
 /// carried and to no other: every other list is out of band until its own row comes.
 struct ListPlaces {
     let source: ListSource
@@ -342,7 +364,7 @@ public struct ContactTrust: Equatable, Sendable {
 
     /// The `device_list` row for a list accepted out of band: its removals get their place in the
     /// queue.
-    private mutating func settleRemovals(of list: SignedDeviceList, at q: UInt64) {
+    private mutating func settleRemovals(of list: SignedDeviceList, at q: QueuePlace) {
         guard list.list.version > 1, let before = held(version: list.list.version - 1) else { return }
         let after = Set(list.list.devices.map(\.deviceID))
         for d in before.list.devices where !after.contains(d.deviceID) {
@@ -434,7 +456,7 @@ public struct ContactTrust: Equatable, Sendable {
         let rows = removals.compactMap { if case .atQueue(let q) = $0 { q } else { nil } }
         let times = removals.compactMap { if case .pending(let at) = $0 { at } else { nil } }
         guard let row = rows.min() else { return times.min().map { .outOfBand(nowMs: $0) } }
-        return .queueRow(q: times.isEmpty ? row : 0)
+        return .queueRow(times.isEmpty ? row : .start)
     }
 
     /// Accept (or Verify, after a code comparison): the candidate becomes the pin. Every device of
@@ -625,7 +647,7 @@ public struct ContactTrust: Equatable, Sendable {
 
     // MARK: lookups
 
-    private func isRemoved(_ device: ID16, atQueue q: UInt64, nowMs: UInt64) -> Bool {
+    private func isRemoved(_ device: ID16, atQueue q: QueuePlace, nowMs: UInt64) -> Bool {
         switch removed[device] {
         case nil: false
         case .atQueue(let r): r <= q
@@ -635,7 +657,7 @@ public struct ContactTrust: Equatable, Sendable {
 
     /// Opening step 5. `queue` nil is an envelope that did not come from the queue: only the
     /// current accepted list counts.
-    public func senderDevice(_ device: ID16, queue: UInt64?, nowMs: UInt64) -> SenderDeviceLookup {
+    public func senderDevice(_ device: ID16, queue: QueuePlace?, nowMs: UInt64) -> SenderDeviceLookup {
         if state == .changed {
             guard let key = candidate?.head.list.device(device)?.deviceKey else { return .unknown }
             return .candidate(key)
@@ -648,10 +670,10 @@ public struct ContactTrust: Equatable, Sendable {
         return .trusted(key)
     }
 
-    /// The key that signed a `commit` row at queue number `q`, by the same rule as envelopes. Nil
+    /// The key that signed a `commit` row at its queue place, by the same rule as envelopes. Nil
     /// while `changed`: a commit is never checked against an identity the user has not accepted, so
     /// the row waits.
-    public func commitActorKey(_ device: ID16, queue: UInt64, nowMs: UInt64) -> Bytes32? {
+    public func commitActorKey(_ device: ID16, queue: QueuePlace, nowMs: UInt64) -> Bytes32? {
         guard state != .changed, case .trusted(let key) = senderDevice(device, queue: queue, nowMs: nowMs) else { return nil }
         return key
     }
@@ -688,10 +710,20 @@ extension ContactTrust {
         var sig: Data
     }
 
-    /// A `ListSource` and a `Removal` share the same two shapes: a queue number, or a time.
+    /// A `ListSource` and a `Removal` share the same two shapes: a queue place, or a time.
     private struct PlaceRecord: Codable {
         var q: UInt64?
+        /// The queue's count. Left out when 0, as builds that do not count wrote it; those leave it
+        /// unread.
+        var n: UInt64?
         var at: UInt64?
+
+        init(_ place: QueuePlace) {
+            q = place.number
+            n = place.count == 0 ? nil : place.count
+        }
+
+        init(at time: UInt64) { at = time }
     }
 
     private struct CandidateRecord: Codable {
@@ -728,7 +760,7 @@ extension ContactTrust {
         func list(_ l: SignedDeviceList) -> ListRecord { ListRecord(dl: l.dl, sig: l.sig) }
         func place(_ s: ListSource) -> PlaceRecord {
             switch s {
-            case .queueRow(let q): PlaceRecord(q: q)
+            case .queueRow(let place): PlaceRecord(place)
             case .outOfBand(let now): PlaceRecord(at: now)
             }
         }
@@ -737,7 +769,7 @@ extension ContactTrust {
             chain: chain.map(list), history: history.map(list),
             removed: Dictionary(uniqueKeysWithValues: removed.map { device, removal in
                 switch removal {
-                case .atQueue(let q): (device.uuidString, PlaceRecord(q: q))
+                case .atQueue(let place): (device.uuidString, PlaceRecord(place))
                 case .pending(let at): (device.uuidString, PlaceRecord(at: at))
                 }
             }),
@@ -773,7 +805,7 @@ extension ContactTrust {
             return out
         }
         func place(_ p: PlaceRecord) throws -> ListSource {
-            if let q = p.q { return .queueRow(q: q) }
+            if let q = p.q { return .queueRow(QueuePlace(count: p.n ?? 0, number: q)) }
             if let at = p.at { return .outOfBand(nowMs: at) }
             throw TrustRecordError.malformed
         }

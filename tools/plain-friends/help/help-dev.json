@@ -16974,6 +16974,18 @@
      "text": "New messages keep arriving after you leave Plain and come right back."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Messages keeps its place in order when you sign in again on the same phone."
+    }
+   ]
   }
  ]
 }

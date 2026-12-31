@@ -4,6 +4,11 @@ import Foundation
 @testable import MessagesCore
 import PlainSQLite
 
+extension ListSource {
+    /// Of a phone whose queue never began again.
+    static func queueRow(q: UInt64) -> ListSource { .queueRow(QueuePlace(count: 1, number: q)) }
+}
+
 // Shorthands for the trust events tests send through `settleTrust`, as the app does.
 extension MessagesEngine {
     /// A state no event makes.

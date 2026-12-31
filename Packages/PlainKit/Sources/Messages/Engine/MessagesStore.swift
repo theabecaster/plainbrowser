@@ -742,6 +742,27 @@ final class MessagesStore: Sendable {
             try db.execute(sql: "ALTER TABLE reaction ADD COLUMN evidence BLOB")
             try db.execute(sql: "ALTER TABLE reaction ADD COLUMN keep_until INTEGER")
         }
+        m.registerMigration("m29.queue-count") { db in
+            // Places of two queues tell apart by the queue's count (S6.7); 0 is before there were
+            // counts. Triggers, so it also counts under a build that does not know of it.
+            let now = "(SELECT CAST(CAST(value AS TEXT) AS INTEGER) FROM engine_value WHERE key = 'queue.count')"
+            try db.setEngineValue("queue.count", Data("1".utf8))
+            try db.execute(sql: """
+                CREATE TRIGGER queue_begins AFTER UPDATE OF queue_committed ON account WHEN NEW.queue_committed < OLD.queue_committed BEGIN
+                  UPDATE engine_value SET value = CAST(CAST(\(now) + 1 AS TEXT) AS BLOB) WHERE key = 'queue.count';
+                  -- A number of the queue before; the server names its retired prekeys again.
+                  UPDATE own_prekey SET watermark = NULL WHERE watermark IS NOT NULL;
+                END;
+                """)
+            for table in ["held_envelope", "held_commit"] {
+                try db.execute(sql: """
+                    ALTER TABLE \(table) ADD COLUMN queue_count INTEGER NOT NULL DEFAULT 0;
+                    CREATE TRIGGER \(table)_queue_count AFTER INSERT ON \(table) BEGIN
+                      UPDATE \(table) SET queue_count = \(now) WHERE id = NEW.id;
+                    END;
+                    """)
+            }
+        }
         return m
     }
 
@@ -972,6 +993,12 @@ extension Database {
         } else {
             try execute(sql: "DELETE FROM engine_value WHERE key = ?", arguments: [key])
         }
+    }
+
+    /// How often this phone's queue has begun, the present one included. The `queue_begins` trigger
+    /// raises it when `queue_committed` goes back.
+    func queueCount() throws -> Int64 {
+        try engineValue("queue.count").flatMap { Int64(String(decoding: $0, as: UTF8.self)) } ?? 1
     }
 
     func contactID(_ account: ID16, nowMs: UInt64) throws -> Int64 {

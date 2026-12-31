@@ -161,7 +161,7 @@ import Testing
         try await eventually("gone on ana3") { await ana3.probe.conversations.contains { $0.id == chat } == false }
         let ana4 = try await phone(of: ana1, name: "ana")
         try await eventually("ana4 settled") { await ana4.engine.readReceiptsOn() }
-        #expect(await ana4.probe.conversations.contains { $0.id == chat } == false)
+        try await eventually("gone on ana4") { await ana4.probe.conversations.contains { $0.id == chat } == false }
         #expect(await ana4.texts(in: chat).isEmpty)
         _ = await ben.send("still there?", in: chat)
         try await eventually("back on ana4") { await ana4.texts(in: chat) == ["still there?"] }

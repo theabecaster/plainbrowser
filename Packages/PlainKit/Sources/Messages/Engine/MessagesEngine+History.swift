@@ -560,6 +560,7 @@ extension MessagesEngine {
             arguments: [conversationRow, authorRow, entry.client.bytes]
         ) else { return nil }
         try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [row["id"] as Int64])
+        try dropUnanswered(entry.client, answered: false, in: db)
         try recountUnread(conversationRow, in: db)
         try relist(conversationRow, in: db)
         return ForgetTarget(
@@ -1389,6 +1390,8 @@ extension MessagesEngine {
                 sql: "DELETE FROM pending_effect WHERE (parked_at > 0 AND parked_at < ?) OR (parked_at = 0 AND sent_at < ?)", arguments: [cutoff, cutoff]
             )
         }
+        let nowMs = nowMs
+        await store?.attempt("messages.expireUnanswered") { db -> Void in try Self.expireUnansweredSends(nowMs: nowMs, in: db) }
         // A reaction's envelope, kept for a report, goes at its 30 days, as a message's.
         let now = Int64(nowMs)
         await store?.attempt("messages.expireReactionEvidence") { db -> Void in
@@ -1469,11 +1472,8 @@ extension MessagesEngine {
         case .envelope(let e):
             let h = e.header
             let replayed = (try? await store.read { db in
-                try db.int(
-                    "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
-                    [h.senderAccount.uuidString, h.senderDevice.uuidString, h.clientID.bytes]
-                )
-            } ?? nil) != nil
+                try Self.isReplayed(account: h.senderAccount.uuidString, device: h.senderDevice.uuidString, client: h.clientID.bytes, in: db)
+            }) ?? false
             guard !replayed, let bodyJSON = try? StrictJSON.parse(e.body), let body = try? Body.parse(bodyJSON) else {
                 await markSeen(id)
                 return false
@@ -1683,6 +1683,13 @@ extension MessagesEngine {
             try Self.noteForget([copy], keys: keys, in: db)
             return (nil, true, false)
         }
+        // The message was unsent here: its own copy settles it (S6.15), a snapshot never. Only the
+        // snapshot leaves the log, which may have to bring that copy.
+        if s.author == ownAccount, try Self.isUnansweredUnsent(s.client, in: db) {
+            try db.execute(sql: "INSERT OR IGNORE INTO history_forget (record_id) VALUES (?)", arguments: [id])
+            return (nil, true, false)
+        }
+        if try db.int("SELECT 1 FROM history_forget WHERE record_id = ?", [id]) != nil { return (nil, false, false) }
         let conversationID: Int64 = conversation["id"]
         let author = try db.contactID(s.author, nowMs: now)
         if let existing = try db.int("SELECT id FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationID, author, s.client.bytes]) {

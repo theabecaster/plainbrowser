@@ -478,7 +478,9 @@ UIKit, no WebKit). The UI talks to one class and never sees the store, the netwo
 - **Engine:** `MessagesEngine` (an actor, `Engine/`) behind the `MessagesBackend` protocol.
   `MessagesStore` is `messages.sqlite` on PlainSQLite with the schema of
   `docs/messages-storage.md`; `MessagesAPI` the typed wire client over a `MessagesTransport`
-  seam (URLSession, or a scripted server in tests); `SecretStore` (MessagesCore) the Keychain.
+  seam (URLSession, or a scripted server in tests). The stream, the transfers and the other
+  requests have a session each, and the requests get a new one after a time-out on a dead
+  connection (`RequestSessions`); `SecretStore` (MessagesCore) the Keychain.
 - **Receive:** the event stream while the app is active, the queue on every connect. Each row is
   opened and checked by MessagesCore (`Envelope.open`, `Opening.check`, `MembershipChain`,
   `ContactTrust`), then its effect, its replay record and the queue cursor commit in one

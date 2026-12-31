@@ -52,16 +52,19 @@ extension MessagesTransport {
 /// No cookies, no cache and no credentials store: the token travels only in the header Messages
 /// sets (docs/messages-auth.md §7.1).
 final class URLSessionTransport: MessagesTransport {
-    private let session: URLSession
-    private let sessionRouter: SessionRouter
+    let requests: RequestSessions
     private let streamSession: URLSession
     private let streamRouter: SessionRouter
     /// One request may run for many minutes on a slow link (a 100 MB video).
     private let transferSession: URLSession
     private let transferRouter: SessionRouter
 
-    /// `protocolClasses`: tests only, a stub in place of the network.
-    init(protocolClasses: [AnyClass]? = nil) {
+    /// All for tests: `protocolClasses`, a stub in place of the network; `eachRequestSession`, called
+    /// with the configuration of each new request session; `now`, the clock of their renewal.
+    init(
+        protocolClasses: [AnyClass]? = nil, eachRequestSession: (@Sendable (URLSessionConfiguration) -> Void)? = nil,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
+    ) {
         func configuration(resourceTimeout: TimeInterval) -> URLSessionConfiguration {
             let c = URLSessionConfiguration.ephemeral
             if let protocolClasses { c.protocolClasses = protocolClasses }
@@ -75,9 +78,12 @@ final class URLSessionTransport: MessagesTransport {
             c.waitsForConnectivity = false
             return c
         }
-        let sessionRouter = SessionRouter()
-        self.sessionRouter = sessionRouter
-        session = URLSession(configuration: configuration(resourceTimeout: FixedChoices.messagesRequestTimeout * 3), delegate: sessionRouter, delegateQueue: nil)
+        // URLSession copies it for each session.
+        let request = configuration(resourceTimeout: FixedChoices.messagesRequestTimeout * 3)
+        requests = RequestSessions(now: now) { router in
+            eachRequestSession?(request)
+            return URLSession(configuration: request, delegate: router, delegateQueue: nil)
+        }
         let streaming = configuration(resourceTimeout: FixedChoices.messagesStreamMaxAge)
         // No byte for this long ends the stream.
         streaming.timeoutIntervalForRequest = FixedChoices.messagesStreamSilence
@@ -90,26 +96,21 @@ final class URLSessionTransport: MessagesTransport {
     }
 
     deinit {
-        session.invalidateAndCancel()
+        requests.cancelAll()
         streamSession.invalidateAndCancel()
         transferSession.invalidateAndCancel()
     }
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        // Countdowns count in server time.
-        ServerTime.shared.observe(http)
-        return (data, http)
+        try await data(for: request, limit: .max)
     }
 
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
         let handler = BoundedDataHandler(limit: limit)
-        let session = self.session
-        let router = self.sessionRouter
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                handler.start(task: session.dataTask(with: request), router: router, continuation: continuation)
+                let (task, router) = requests.task(with: request)
+                handler.start(task: task, router: router, continuation: continuation)
             }
         } onCancel: { handler.cancel() }
     }
@@ -159,6 +160,94 @@ final class URLSessionTransport: MessagesTransport {
     }
 }
 
+/// The session the requests go to. URLSession goes on putting requests on a connection that went
+/// dead, and only a new session is sure to open another. So a request that timed out without a byte,
+/// while no other request to its host heard anything either, makes the next ones use a new session,
+/// whatever their host.
+final class RequestSessions: @unchecked Sendable {
+    private let lock = NSLock()
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private let make: (SessionRouter) -> URLSession
+    private(set) var session: URLSession!
+    private var router: SessionRouter!
+    /// When each open request of `session` began, by its task's identifier.
+    private var begun: [Int: ContinuousClock.Instant] = [:]
+    /// The last byte of any answer in `session`, by host and port: each has its own connections.
+    private var heardAt: [String: ContinuousClock.Instant] = [:]
+    private var renewedAt: ContinuousClock.Instant?
+    /// Until their open requests have ended.
+    private var retired: [URLSession] = []
+
+    fileprivate init(now: @escaping @Sendable () -> ContinuousClock.Instant, make: @escaping (SessionRouter) -> URLSession) {
+        self.now = now
+        self.make = make
+        open()
+    }
+
+    private func open() {
+        router = SessionRouter(requests: self)
+        session = make(router)
+        begun = [:]
+        heardAt = [:]
+    }
+
+    private static func origin(of task: URLSessionTask) -> String {
+        let url = task.originalRequest?.url
+        return "\(url?.host() ?? ""):\(url?.port ?? 443)"
+    }
+
+    var retiredCount: Int { lock.withLock { retired.count } }
+
+    /// Made under the lock: a task made in a session that was invalidated is an exception.
+    fileprivate func task(with request: URLRequest) -> (URLSessionDataTask, SessionRouter) {
+        lock.withLock {
+            let task = session.dataTask(with: request)
+            begun[task.taskIdentifier] = now()
+            return (task, router)
+        }
+    }
+
+    fileprivate func heard(_ task: URLSessionTask, in session: URLSession) {
+        let origin = Self.origin(of: task)
+        lock.withLock {
+            if session === self.session { heardAt[origin] = now() }
+        }
+    }
+
+    /// Before the request's caller hears of it, so its next try is already in the new session.
+    fileprivate func ended(_ task: URLSessionTask, in session: URLSession, error: (any Error)?) {
+        let origin = Self.origin(of: task)
+        let small = (task.originalRequest?.httpBody?.count ?? 0) <= FixedChoices.messagesSessionSmallRequestBytes
+        let old = lock.withLock { () -> URLSession? in
+            guard session === self.session, let start = begun.removeValue(forKey: task.taskIdentifier),
+                  (error as? URLError)?.code == .timedOut, task.response == nil, task.countOfBytesReceived == 0
+            else { return nil }
+            // Another request was answered meanwhile: the connection lives, and is only slow.
+            let heard = heardAt[origin]
+            if let heard, heard >= start { return nil }
+            let now = now()
+            // A small request passes on any link that lives, so one that times out where another
+            // was answered means a second dead connection: the limit is not for it.
+            if let renewedAt, now - renewedAt < FixedChoices.messagesSessionRenewalInterval, !(small && heard != nil) { return nil }
+            renewedAt = now
+            retired.append(session)
+            open()
+            return session
+        }
+        // Its open requests end by themselves, and a late answer still arrives.
+        old?.finishTasksAndInvalidate()
+    }
+
+    fileprivate func closed(_ session: URLSession) {
+        lock.withLock { retired.removeAll { $0 === session } }
+    }
+
+    fileprivate func cancelAll() {
+        let all: [URLSession] = lock.withLock { retired + [session] }
+        for session in all { session.invalidateAndCancel() }
+    }
+}
+
 private protocol TaskHandler: AnyObject, Sendable {
     func didReceive(response: URLResponse) -> URLSession.ResponseDisposition
     func didReceive(data: Data, task: URLSessionDataTask)
@@ -168,6 +257,10 @@ private protocol TaskHandler: AnyObject, Sendable {
 private final class SessionRouter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var handlers: [Int: any TaskHandler] = [:]
+    /// Nil for the stream's and the transfers' session. Weak: a session keeps its delegate.
+    private weak let requests: RequestSessions?
+
+    init(requests: RequestSessions? = nil) { self.requests = requests }
 
     func register(_ handler: any TaskHandler, for task: URLSessionTask) {
         lock.withLock { handlers[task.taskIdentifier] = handler }
@@ -185,16 +278,31 @@ private final class SessionRouter: NSObject, URLSessionDataDelegate, @unchecked 
         _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
+        requests?.heard(dataTask, in: session)
         completionHandler(handler(for: dataTask)?.didReceive(response: response) ?? .allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        requests?.heard(dataTask, in: session)
         handler(for: dataTask)?.didReceive(data: data, task: dataTask)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        requests?.ended(task, in: session, error: error)
         remove(for: task)?.didComplete(task: task, error: error)
     }
+
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: (any Error)?) {
+        requests?.closed(session)
+    }
+
+    #if DEBUG
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard requests != nil, let last = metrics.transactionMetrics.last else { return }
+        let answer = last.responseStartDate.map { String(format: "answered after %.2f s", $0.timeIntervalSince(metrics.taskInterval.start)) } ?? "no answer"
+        MessagesEngine.log.debug("request: reused connection \(last.isReusedConnection), \(answer, privacy: .public)")
+    }
+    #endif
 }
 
 private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
@@ -221,6 +329,8 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
             return true
         }
         guard shouldStart else {
+            // Never resumed, it would keep a retired session open.
+            task.cancel()
             continuation.resume(throwing: CancellationError())
             return
         }
@@ -255,7 +365,7 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
         lock.withLock {
             self.http = http
             let hint = http.expectedContentLength > 0 ? Int(http.expectedContentLength) : min(limit, 1 << 16)
-            data.reserveCapacity(min(limit, hint))
+            data.reserveCapacity(min(limit, hint, 4 << 20))
         }
         return .allow
     }
@@ -263,7 +373,7 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
     func didReceive(data chunk: Data, task: URLSessionDataTask) {
         let over = lock.withLock { () -> Bool in
             guard failure == nil else { return true }
-            if data.count + chunk.count > limit {
+            if chunk.count > limit - data.count {
                 failure = URLError(.dataLengthExceedsMaximum)
                 return true
             }

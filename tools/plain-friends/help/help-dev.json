@@ -16940,6 +16940,18 @@
      "text": "Long messages and group messages now get through on a very weak connection."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "After the connection drops, a message now goes out much sooner."
+    }
+   ]
   }
  ]
 }

@@ -963,6 +963,7 @@ extension MessagesEngine {
                 ) != nil {
                     // The text goes now, and the unsend follows when the message has its `seq`.
                     try Self.eraseMessage(ref.rowID, in: db)
+                    try Self.markUnansweredUnsent(ref.clientID, in: db)
                     try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind IN (1, 3)", arguments: [ref.rowID])
                     // One that gave up tries again now, as Retry would.
                     try db.execute(
@@ -977,6 +978,7 @@ extension MessagesEngine {
                     sql: "INSERT OR IGNORE INTO replay (sender_account, sender_device, client_id, sent_at) VALUES (?, ?, ?, ?)",
                     arguments: [own.account.uuidString, own.device.uuidString, ref.clientID.bytes, Int64(now)]
                 )
+                try Self.markUnansweredUnsent(ref.clientID, in: db)
                 try db.execute(sql: "DELETE FROM outbox WHERE message_id = ?", arguments: [ref.rowID])
                 try db.execute(sql: "DELETE FROM message WHERE id = ?", arguments: [ref.rowID])
                 try Self.relist(ref.conversationRow, in: db)

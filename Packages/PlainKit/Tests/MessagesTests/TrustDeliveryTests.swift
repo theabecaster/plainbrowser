@@ -92,6 +92,65 @@ import Testing
         await ana2.probe.stop()
     }
 
+    /// Ana's key changed, so a group message left her out and goes to her as a copy of its own once
+    /// Ben accepts. Unsent before the copy's answer or after it, the copy gets one unsend too.
+    @Test(arguments: [true, false]) func anUnsentGroupMessageIsUnsentForAMemberItLeftOut(_ beforeTheAnswer: Bool) async throws {
+        let bundles = "/v1/bundles"
+        let server = FakeServer()
+        var phones: [TestDevice] = []
+        for name in ["ana", "ben", "cy"] {
+            let d = await TestDevice.make(transport: server, baseURL: Self.base, secret: "x")
+            try await d.signUp(name: name, handle: name)
+            await d.engine.setActive(true)
+            phones.append(d)
+        }
+        let (ana, ben, cy) = (phones[0], phones[1], phones[2])
+        let anaID = await ana.accountID
+        let anaAccount = try #require(ID16(uuidString: anaID))
+        let group = try await ben.engine.createGroup(name: "Trip", memberAccountIDs: [anaID, await cy.accountID])
+        for d in [ana, cy] { try await d.acceptRequest(group) }
+        // Verified, so her next key waits for him.
+        let key = try #require(try ana.secrets.accountKey(anaAccount))
+        let scan = try await ben.engine.check(handle: "ana", k: SafetyNumber.codeFingerprint(accountKey: key.publicKey), scanned: true)
+        _ = try await ben.engine.add(scan, n: nil)
+        await ana.engine.setActive(false)
+        await ana.probe.stop()
+        let ana2 = try await Pair.replaceKey(of: "ana", on: server)
+        try await eventually("Ben sees the change") { await ben.engine.pin(of: anaAccount)?.state == .changed }
+
+        let id = await ben.send("oops", in: group)
+        try await eventually("Not delivered to ana") { await ben.item("oops", in: group)?.notDeliveredTo == ["ana"] }
+        try await eventually("Cy has it") { await cy.texts(in: group).contains("oops") }
+        await server.hold(bundles, of: "ben")
+        await ben.engine.acceptCandidate(anaAccount, verified: false)
+        try await eventually("the copy is on its way") {
+            let sealed = await count(ben, "SELECT count(*) FROM outbox WHERE kind = 0 AND state = 2")
+            let waiting = await server.waitingCount(bundles)
+            return sealed == 1 && waiting > 0
+        }
+        if beforeTheAnswer { try await ben.engine.unsend(messageID: id, conversationID: group) }
+        await server.release(bundles)
+        try await eventually("the copy has its place") { await count(ben, "SELECT count(*) FROM message_exclusion WHERE copy_seq IS NOT NULL") == 1 }
+        if !beforeTheAnswer {
+            try await eventually("Ana has it") { await ana2.texts(in: group).contains("oops") }
+            try await ben.engine.unsend(messageID: id, conversationID: group)
+        }
+        try await eventually("nothing on its way") { await count(ben, "SELECT count(*) FROM outbox") == 0 }
+        let own = UInt64(await count(ben, "SELECT max(seq) FROM message WHERE state = 4"))
+        let copy = UInt64(await count(ben, "SELECT max(copy_seq) FROM message_exclusion"))
+        #expect(await server.acceptedRetracts.sorted() == [own, copy].sorted())
+        for d in [cy, ana2] {
+            try await eventually("unsent") {
+                let texts = await d.texts(in: group)
+                return texts.contains("<unsent>") && !texts.contains("oops")
+            }
+        }
+        for d in [ben, cy, ana2] {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+    }
+
     /// Neither applied nor dropped: the rest of the queue goes on, and it applies when the device's
     /// list arrives.
     @Test func aCommitFromAnUnknownDeviceWaitsForItsList() async throws {

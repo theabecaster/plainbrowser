@@ -157,7 +157,9 @@ extension MessagesEngine {
                 sql: "INSERT OR IGNORE INTO replay (sender_account, sender_device, client_id, sent_at) VALUES (?, ?, ?, ?)",
                 arguments: [fields.senderAccount.uuidString, fields.senderDevice.uuidString, fields.clientID.bytes, Int64(header.senderTs)]
             )
-            let claimed = db.changesCount > 0 || heldID == -1
+            let fresh = db.changesCount > 0 || heldID == -1
+            let waited = fields.senderAccount == own.account ? try Self.takeUnanswered(fields.clientID, in: db) : nil
+            let claimed = fresh || waited?.unsent == true
             if let history {
                 // Not `ingest_seq`: that is the queue's own place, which a membership chain read
                 // back from the store trusts (a record from the log moving it would make later
@@ -202,6 +204,45 @@ extension MessagesEngine {
                 db, sql: "SELECT id, state, cleared_seq, kind FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]
             ) else { return result }
             let conversationID: Int64 = conversation["id"]
+            // The copy of an unsent message: the unsend follows it, from a chat deleted on another
+            // device too, and its words stay away. A place with its `seq` has had its unsend.
+            if let waited, waited.unsent {
+                result.forget.append(ForgetTarget(
+                    conversation: fields.conversationID, seq: fields.seq, author: fields.senderAccount, device: fields.senderDevice,
+                    client: fields.clientID
+                ))
+                let row = try Row.fetchOne(
+                    db, sql: "SELECT id, state, seq FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?",
+                    arguments: [conversationID, try db.contactID(fields.senderAccount, nowMs: now), fields.clientID.bytes]
+                )
+                if let row {
+                    if (row["state"] as Int64) == StoredMessageState.unsent.rawValue, (row["seq"] as Int64?) != nil { return result }
+                    let id: Int64 = row["id"]
+                    try db.execute(
+                        sql: "UPDATE message SET seq = ?, sort_key = ?, server_at = ? WHERE id = ?",
+                        arguments: [Int64(fields.seq), Int64(fields.seq), Int64(fields.at), id]
+                    )
+                    try Self.eraseMessage(id, in: db)
+                    try db.execute(sql: "DELETE FROM outbox WHERE message_id = ? AND kind IN (0, 1, 3)", arguments: [id])
+                    try Self.bumpConversation(conversationID, seq: fields.seq, unread: false, in: db)
+                    result.changed = true
+                }
+                var content = OutboxContent(
+                    body: BodyEncoder.unsend(target: fields.clientID, targetSeq: fields.seq),
+                    envelopeClass: EnvelopeClass.control.rawValue, audience: .members, retractSeq: fields.seq
+                )
+                if waited.countdown {
+                    content.countdownChange = .init(
+                        key: CountdownBody.key(conversation: fields.conversationID, sender: fields.senderAccount, clientID: fields.clientID), unsend: true
+                    )
+                }
+                try Self.enqueue(
+                    content, kind: .unsend, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: conversationID,
+                    messageID: row.map { $0["id"] as Int64 }, nowMs: now, in: db
+                )
+                result.wake = true
+                return result
+            }
             // A deleted conversation keeps old messages from returning (R4).
             if fields.seq <= UInt64(conversation["cleared_seq"] as Int64) { return result }
             let author = try db.contactID(fields.senderAccount, nowMs: now)
@@ -406,7 +447,7 @@ extension MessagesEngine {
                         try Self.keepSentAttachments(message: id, in: db)
                         try Self.bumpConversation(conversationID, seq: fields.seq, unread: false, in: db)
                         // Unsent while it was on its way: the unsend follows it now.
-                        if fromThisDevice, (existing["state"] as Int64) == StoredMessageState.unsent.rawValue,
+                        if fromMe, (existing["state"] as Int64) == StoredMessageState.unsent.rawValue,
                            try db.int("SELECT 1 FROM outbox WHERE message_id = ? AND kind = 2", [id]) == nil {
                             var content = OutboxContent(
                                 body: BodyEncoder.unsend(target: fields.clientID, targetSeq: fields.seq),
@@ -1585,6 +1626,7 @@ extension MessagesEngine {
         // The caller forgets the chat's records in the history log itself, with every message's.
         if let server = (try String.fetchOne(db, sql: "SELECT server_id FROM conversation WHERE id = ?", arguments: [id])).flatMap(ID16.init(uuidString:)) {
             try forgetGroupWords(id, server: server, through: nil, keys: nil, in: db)
+            try dropUnanswered(conversation: server, in: db)
         }
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ?", arguments: [id])
         try db.execute(sql: "DELETE FROM outbox WHERE conversation_id = ?", arguments: [id])

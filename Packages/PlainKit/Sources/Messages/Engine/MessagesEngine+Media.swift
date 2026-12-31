@@ -600,6 +600,8 @@ extension MessagesEngine {
         var nextAttemptAt: Int64 = 0
         /// A whole upload of it was cut: it goes in parts.
         var isCut = false
+        /// Its upload was replaced as often as it may be; only the person's Retry starts the count over.
+        var isRefused = false
 
         /// Prepared, and to go up again.
         func again() -> UploadItem {
@@ -613,7 +615,11 @@ extension MessagesEngine {
 
     private func endsTooSoon(_ item: UploadItem) -> Bool {
         guard item.state == .finalized, let end = item.expiresAt else { return false }
-        return end <= Int64(sampledServerNowMs ?? nowMs) + Int64(FixedChoices.messagesUploadedObjectMargin * 1000)
+        return endsTooSoon(UInt64(clamping: end))
+    }
+
+    func endsTooSoon(_ end: UInt64) -> Bool {
+        Int64(clamping: end) <= Int64(sampledServerNowMs ?? nowMs) + Int64(FixedChoices.messagesUploadedObjectMargin * 1000)
     }
 
     enum UploadError: Error {
@@ -663,7 +669,7 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT id, position, kind, state, file_name, mime, width, height, duration_ms, title, thumb, prepared, attempts, server_id, key, sha256,
-                      byte_size, expires_at, next_attempt_at, whole_cut FROM attachment WHERE message_id = ? AND direction = 1 ORDER BY position
+                      byte_size, expires_at, next_attempt_at, whole_cut, replaced FROM attachment WHERE message_id = ? AND direction = 1 ORDER BY position
                     """,
                 arguments: [message]
             ).compactMap { r -> UploadItem? in
@@ -673,7 +679,7 @@ extension MessagesEngine {
                     id: r["id"], position: r["position"], kind: kind, state: state, fileName: name, mime: r["mime"], width: r["width"], height: r["height"],
                     durationMs: r["duration_ms"], title: r["title"], thumb: r["thumb"], prepared: (r["prepared"] as Int64) == 1,
                     attempts: r["attempts"], serverID: r["server_id"], key: r["key"], sha256: r["sha256"], size: r["byte_size"], expiresAt: r["expires_at"],
-                    nextAttemptAt: r["next_attempt_at"], isCut: (r["whole_cut"] as Int64) == 1
+                    nextAttemptAt: r["next_attempt_at"], isCut: (r["whole_cut"] as Int64) == 1, isRefused: (r["replaced"] as Int64) >= Int64(FixedChoices.messagesUploadReplacements)
                 )
             }
             return (items, m["client_id"], m["server_id"], m["outbox_id"])
@@ -717,7 +723,10 @@ extension MessagesEngine {
         }
         let way = UploadProgress(sizes: items.map(\.size))
         var refs: [UploadItem] = []
-        for (index, item) in items.enumerated() {
+        // An open upload first: an earlier item that goes up again may need its place.
+        let isOpen = items.map { $0.state != .finalized && $0.serverID != nil }
+        for index in items.indices.filter({ isOpen[$0] }) + items.indices.filter({ !isOpen[$0] }) {
+            let item = items[index]
             if Task.isCancelled || !s.live { return }
             if item.state == .finalized {
                 refs.append(item)
@@ -788,6 +797,7 @@ extension MessagesEngine {
                 return
             }
         }
+        refs.sort { $0.position < $1.position }
         guard !Task.isCancelled, s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
         // The others took their time: look at those from earlier once more.
         if items.contains(where: { endsTooSoon($0) }) { return await upload(message: message, client: expected, task: task) }
@@ -864,6 +874,8 @@ extension MessagesEngine {
             s.places.hold(place(of: item, message: message, client: client))
             return try await goOnInParts(item, token: token, progress: progress)
         }
+        // The app ended before that was the message's end.
+        if item.isRefused { throw UploadError.final("refused") }
         let goesInParts = item.isCut && sendingFolder() != nil
         let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
         let afterPrepareFinish = prepareAfterFinishForTest // test seam
@@ -962,6 +974,8 @@ extension MessagesEngine {
         if goesInParts, !isUp { try takePlace(place(of: item, message: message, client: client), by: id) }
         progress(.sealing)
         let earlier = takeOpenReserve(current)
+        // What was up went meanwhile: it is sealed and reserved anew.
+        if goesInParts, isUp, earlier == nil { try takePlace(place(of: item, message: message, client: client), by: id) }
         var open: OpenReserve
         if let earlier {
             open = earlier
@@ -1253,7 +1267,9 @@ extension MessagesEngine {
             return
         }
         let ladder = FixedChoices.messagesTransferRetries
-        let attempts = (uploadGotFurther(item.id) ? 0 : Int(item.attempts)) + 1
+        // The server has more of it than when a try was last counted.
+        let isFurther = reach.map { $0.bytes > $0.counted } ?? false
+        let attempts = (isFurther ? 0 : Int(item.attempts)) + 1
         if attempts > ladder.count {
             let outbox = try? await store.read { db in try db.int("SELECT id FROM outbox WHERE message_id = ? AND kind = 0 AND state = 6", [message]) }
             if let outbox = outbox ?? nil, let client = ID16(uuidString: messageID) {
@@ -1261,14 +1277,14 @@ extension MessagesEngine {
             }
             return
         }
-        await rest(item, message: message, messageID: messageID, attempts: Int64(attempts), until: max(nowMs + UInt64(ladder[attempts - 1] * 1000), notBefore), isCut: isCut)
+        await rest(item, message: message, messageID: messageID, attempts: Int64(attempts), until: max(nowMs + UInt64(ladder[attempts - 1] * 1000), notBefore), isCut: isCut, counts: true)
     }
 
-    private func rest(_ item: UploadItem, message: Int64, messageID: String, attempts: Int64, until next: UInt64, isCut: Bool = false) async {
+    private func rest(_ item: UploadItem, message: Int64, messageID: String, attempts: Int64, until next: UInt64, isCut: Bool = false, counts: Bool = false) async {
         let reach = scope?.uploadReach[item.id]
         let clientBytes = ID16(uuidString: messageID)?.bytes ?? Data()
         // Lost, the wake below still comes; the ladder's step is counted again next time.
-        await store?.attempt("messages.uploadRetry") { db -> Void in
+        let stored = await store?.attempt("messages.uploadRetry") { db -> Void in
             // By its client id: a row number can be taken again after a delete.
             guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [message, clientBytes]) != nil else { return }
             try Self.noteTry(of: item.id, isCut: isCut, reach: reach, in: db)
@@ -1277,6 +1293,7 @@ extension MessagesEngine {
                 arguments: [attempts, Int64(next), item.id, message]
             )
         }
+        if counts, stored != nil, let reach { noteCounted(reach, of: item.id) }
         // The bar waits where it stood: the next try goes on from there.
         wakeTransfers(at: next)
     }

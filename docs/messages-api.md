@@ -1117,24 +1117,28 @@ once each of its objects is `final`.
   503 the next ones are at most `messagesPartCrowdedBytes`.
 - No answer, 400, `idempotency_in_progress`, 429 and 5xx on a part: the retry ladder, then the question.
   The ladder starts over when the server has more than when a try was last counted. A `Retry-After` on a
-  part, a question or a `DELETE` holds all of these, and no reserve; a full quota holds no part.
+  part, a question or a `DELETE` holds all of these, and no reserve; one on a finalize holds finalizes
+  and reserves, and no part. A full quota holds no part.
 - 404 or 405: everything is kept, no try is counted, and the server is asked once more after
   `messagesPartsUnknownWait`: while one build replaces another, some requests meet the older one.
-- The upload is replaced, sealed under a fresh key, after a second 404 or 405, `gone`,
-  `checksum_mismatch`, two `part_conflict` in a row, or when a part is missing and the sealed file is
-  gone or damaged. After `messagesUploadReplacements` of these the item is "Not Delivered"; a reconnect
+- The upload is replaced, sealed under a fresh key, after a second 404 or 405 with no part stored in
+  between, `gone`, `checksum_mismatch`, two `part_conflict` in a row, a `size` that is not the sealed
+  file's, an object that was `final` already and ends within `messagesUploadedObjectMargin`, or when a
+  part is missing and the sealed file is gone or damaged. After `messagesUploadReplacements` of these the item is "Not Delivered"; a reconnect
   does not bring it back, and Retry starts the count over.
 - Finalize while the parts are put together is asked again after each of `messagesPartsFinalWaits`, then
-  on the ladder. After `not_uploaded` the gap is sent.
+  on the ladder. After `not_uploaded` the gap is sent; a second time without more than the server ever
+  had, on the ladder.
 - An upload that ends on the phone (replaced, given up, its message deleted or unsent) gets one `DELETE`,
   best effort. After a sign-out there is none.
 - **Places.** At most `messagesUploadPlaces` items go up in parts, and at most one is larger than
   `messagesUploadSmallBytes`. An item has its place from before it is sealed and reserved until it is
   finalized or its upload ends, also between tries and after a relaunch; the others wait with nothing
   sealed, and no try is counted. A free place and each turn to send a part go to the smallest (by size;
-  by bytes left), and every `messagesUploadFairTurn`th to the one that waited longest. When none is free,
+  by bytes left; the part's size is set at its turn), and every `messagesUploadFairTurn`th to the one that waited longest. When none is free,
   the upload of a message that is "Not Delivered" or waits for an accept is given up; never one that
-  still has tries. Whole PUTs take no place.
+  still has tries. Whole PUTs take no place. Of one message, an open upload goes before an earlier item
+  that has to go up again.
 - Parts, their question and their finalize have connections of their own, so a text never waits behind
   a part on its connection.
 - Before each part, a text, reaction, edit or unsend that would go now goes first, for at most

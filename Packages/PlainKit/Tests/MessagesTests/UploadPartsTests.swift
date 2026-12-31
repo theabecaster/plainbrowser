@@ -7,6 +7,13 @@ import Synchronization
 import Testing
 
 extension MessagesEngine {
+    /// The folder as a kill leaves it. Between two writes: leaving the screen folds the log into the
+    /// database, and a copy made meanwhile would miss what was just written.
+    fileprivate func copyForTest(_ folder: URL, to copy: URL) async throws {
+        let store = try #require(await self.store)
+        try await store.write { _ in try FileManager.default.copyItem(at: folder, to: copy) }
+    }
+    fileprivate var isGrantingForTest: Bool { scope?.grantingPlaces.isRunning == true }
     /// Sealed objects on the phone: kept ones, and those of a reserve.
     fileprivate func sealedForTest() -> Int {
         let kept = sendingFolder().flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? []
@@ -15,6 +22,8 @@ extension MessagesEngine {
         return Set((kept + reserved).compactMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.systemFileNumber] as? Int }).count
     }
     fileprivate var placesForTest: UploadPlaces? { scope?.places }
+    /// The staged files between two tries.
+    fileprivate var idleReservesForTest: [URL] { scope?.openReserves.values.filter { $0.idleSince != nil }.compactMap(\.file) ?? [] }
     fileprivate func showTransferForTest(_ message: String, _ share: Double) { transferShown[message] = share }
 }
 
@@ -194,7 +203,7 @@ extension MessagesEngine {
         let copy = folder.appending(path: "again")
         await s.pair.ana.engine.setActive(false)
         await s.pair.ana.probe.stop()
-        try FileManager.default.copyItem(at: folder.appending(path: "ana"), to: copy)
+        try await s.pair.ana.engine.copyForTest(folder.appending(path: "ana"), to: copy)
         if step.hasSuffix("restored") { try FileManager.default.removeItem(at: copy.appending(path: "Attachments/Sending")) }
         await s.server.dropCancelledRequests()
         let clock = s.pair.clock
@@ -338,10 +347,149 @@ extension MessagesEngine {
     }
 
     @Test(.timeLimit(.minutes(2))) func aPartTheServerLostIsSentAgain() async throws {
-        let s = try await send { await $0.loseAPart() }
+        let s = try await send { await $0.loseParts(1) }
         try await arrives(s)
         #expect(await s.server.resumableReserves == 1)
         #expect(await s.server.partLog.filter { $0.range.lowerBound == 0 }.count == 2)
+        await s.pair.stop()
+    }
+
+    /// One that is lost again and again takes the ladder, which ends.
+    @Test(.timeLimit(.minutes(2))) func aServerThatKeepsLosingAPartEndsTheTries() async throws {
+        let s = try await send { await $0.loseParts(.max) }
+        try await eventually("Not Delivered", seconds: 60) { await isNotDelivered(s) }
+        #expect(await s.server.resumableReserves == 1)
+        await s.pair.stop()
+    }
+
+    /// The server named another length than the one counted from the row: the file was sealed in chunks
+    /// of another build.
+    @Test(.timeLimit(.minutes(2)), arguments: [true, false]) func anUploadOfAnotherLengthIsReplaced(isWhole: Bool) async throws {
+        let s = try await send {
+            await $0.loseAnswer(Self.part, times: 1)
+            await $0.hold(Self.ask)
+        }
+        try await eventually("the question") { await s.server.waitingCount(Self.ask) == 1 }
+        let upload = try #require(await s.uploads().first)
+        await s.server.setUploadSize(upload, AttachmentCipher.sealedLength(plaintextLength: 100_000) + 16, isWhole: isWhole)
+        await s.server.release(Self.ask)
+        try await arrives(s)
+        #expect(await s.server.resumableReserves == 2)
+        await s.pair.stop()
+    }
+
+    /// The object was final long before the phone heard of it.
+    @Test(.timeLimit(.minutes(2)), arguments: [true, false]) func anObjectThatEndsSoonIsNotSent(endsSoon: Bool) async throws {
+        let s = try await send { await $0.hold(Self.part) }
+        try await eventually("the first part") { await s.server.waitingCount(Self.part) == 1 }
+        await s.server.loseAnswer("/finalize", times: 1)
+        await s.server.hold(Self.ask)
+        await s.server.release(Self.part)
+        try await eventually("the question") { await s.server.waitingCount(Self.ask) == 1 }
+        let upload = try #require(await s.uploads().first)
+        if endsSoon { await s.server.setObjectEnd(upload, s.pair.clock.now + 3_600_000) }
+        await s.server.release(Self.ask)
+        try await arrives(s)
+        #expect(await s.server.resumableReserves == (endsSoon ? 2 : 1))
+        await s.pair.stop()
+    }
+
+    /// The app ended between the last replacement and the message's end.
+    @Test(.timeLimit(.minutes(2))) func theLastReplacementHoldsAfterARelaunch() async throws {
+        let s = try await send { await $0.hold(Self.part) }
+        try await eventually("the first part") { await s.server.waitingCount(Self.part) == 1 }
+        await s.server.dropCancelledRequests()
+        await s.ana.stopTransfers()
+        let store = try #require(await s.ana.store)
+        try await store.write { db in
+            try db.execute(
+                sql: "UPDATE attachment SET state = 10, server_id = NULL, key = NULL, sha256 = NULL, replaced = ? WHERE direction = 1",
+                arguments: [FixedChoices.messagesUploadReplacements]
+            )
+        }
+        // As the sweep of the next launch does.
+        try await s.removeFiles("Sending")
+        await s.server.release(Self.part)
+        await s.ana.startDueTransfers()
+        try await eventually("Not Delivered") { await isNotDelivered(s) }
+        #expect(await s.server.resumableReserves == 1)
+        await s.ana.retry(messageID: s.id, conversationID: s.pair.conversation)
+        try await arrives(s)
+        #expect(await s.server.resumableReserves == 2)
+        await s.pair.stop()
+    }
+
+    /// Whether the question is answered or not.
+    @Test(.timeLimit(.minutes(2))) func partsThatStayUnknownEndTheUpload() async throws {
+        let s = try await send { await $0.refuse(Self.part, times: 2, status: 404, code: "not_found") }
+        try await arrives(s)
+        #expect(await s.asks() >= 1)
+        #expect(await s.server.resumableReserves == 2)
+        await s.pair.stop()
+    }
+
+    /// A file that can't be read for now is no damaged one.
+    @Test(.timeLimit(.minutes(2))) func aFileOutOfReachIsNotReplaced() async throws {
+        let s = try await send {
+            await $0.loseAnswer(Self.part, times: 1)
+            await $0.hold(Self.ask)
+        }
+        try await eventually("the question") { await s.server.waitingCount(Self.ask) == 1 }
+        let folder = try #require(await s.ana.attachmentsFolder()).appending(path: "Sending")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+        await s.server.releaseOne(Self.ask)
+        try await eventually("the next question") { await s.asks() == 2 }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        await s.server.release(Self.ask)
+        try await arrives(s)
+        #expect(await s.server.resumableReserves == 1)
+        await s.pair.stop()
+    }
+
+    /// Progress has counted only once the ladder's step is stored.
+    @Test(.timeLimit(.minutes(2))) func aStepThatIsNotStoredCountsNoProgress() async throws {
+        let s = try await send {
+            await $0.loseAnswer(Self.part, times: 1)
+            await $0.hold(Self.ask)
+        }
+        try await eventually("the question") { await s.server.waitingCount(Self.ask) == 1 }
+        let store = try #require(await s.ana.store)
+        try await store.write { db in
+            try db.execute(sql: "UPDATE attachment SET attempts = 4 WHERE direction = 1")
+            try db.execute(sql: """
+                CREATE TEMP TRIGGER no_step BEFORE UPDATE OF attempts ON main.attachment
+                BEGIN SELECT abs(-9223372036854775807 - 1); END
+                """)
+        }
+        await s.server.refuse(Self.part, times: 2, status: 500, code: "internal")
+        await s.server.releaseOne(Self.ask)
+        try await eventually("the next question") { await s.asks() == 2 }
+        try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.no_step") }
+        await s.server.releaseOne(Self.ask)
+        try await eventually("the one after it") { await s.asks() == 3 }
+        #expect(try await s.int("SELECT attempts FROM attachment WHERE direction = 1") == 1)
+        await s.server.release(Self.ask)
+        try await arrives(s)
+        await s.pair.stop()
+    }
+
+    /// The server's time on a finalize is for finalizes and reserves, and holds no part.
+    @Test(.timeLimit(.minutes(2))) func theServersTimeOnAFinalizeHoldsNoPart() async throws {
+        let over = Flag(), hold = ClockHold(bound: .seconds(60))
+        hold.set { !over.isSet }
+        defer { over.set() }
+        let s = try await send(before: { await $0.hold(Self.part) }, beforeSleep: { if $0 > 1_000 { await hold.wait() } })
+        try await eventually("the first part") { await s.server.waitingCount(Self.part) == 1 }
+        await s.server.refuse("/finalize", times: 1, status: 503, code: "unavailable", retryAfter: 3_600)
+        await s.server.release(Self.part)
+        try await eventually("refused") {
+            guard await s.server.refusalsLeft("/finalize") == 0 else { return false }
+            return await s.ana.uploadCount == 0
+        }
+        #expect(await s.ana.reserveWait(bytes: 0) != nil)
+        #expect(await s.ana.reserveWait(bytes: 0, key: MessagesEngine.partWaitsKey) == nil)
+        over.set()
+        try await arrives(s)
         await s.pair.stop()
     }
 
@@ -452,7 +600,7 @@ extension MessagesEngine {
 
     /// The sealed file of a message that is Not Delivered stays for Retry as long as the server keeps
     /// the parts. One that still has tries asks the server.
-    @Test(.timeLimit(.minutes(2)), arguments: ["not yet", "ended", "held", "has tries"]) func anEndedUploadIsGivenUp(when: String) async throws {
+    @Test(.timeLimit(.minutes(2)), arguments: ["not yet", "ended", "ended, restored", "held", "has tries"]) func anEndedUploadIsGivenUp(when: String) async throws {
         let s = try await sendUntilNotDelivered()
         let store = try #require(await s.ana.store)
         if when == "held" || when == "has tries" {
@@ -463,8 +611,10 @@ extension MessagesEngine {
         let far = when == "not yet" ? ends - 60_000 : ends + 1
         // Server time runs on the device's own clock, which the test's does not move.
         await s.ana.config.serverTime.observe(serverMs: UInt64(far))
+        // A backup brings the row and no file.
+        if when == "ended, restored" { try await s.removeFiles("Sending") }
         await s.ana.sweepAttachmentFiles()
-        let isGivenUp = when == "ended" || when == "held"
+        let isGivenUp = when.hasPrefix("ended") || when == "held"
         #expect(await s.files("Sending").isEmpty == isGivenUp)
         #expect(try await s.int("SELECT count(*) FROM attachment WHERE direction = 1 AND state = 10 AND server_id IS NULL AND key IS NULL AND expires_at IS NULL") == (isGivenUp ? 1 : 0))
         if isGivenUp {
@@ -795,13 +945,118 @@ extension MessagesEngine {
         let from = try #require(log.firstIndex(of: false)), to = try #require(log.lastIndex(of: false))
         let ofLarge = log[from ... to].filter { $0 }.count, ofSmall = to - from + 1 - ofLarge
         #expect(ofSmall >= 8)
+        #expect(ofLarge >= 2)
         #expect(ofLarge * 3 <= ofSmall + 3, "\(ofLarge) of the large one beside \(ofSmall)")
         await pair.stop()
     }
 
+    /// The link changed while it waited for its turn.
+    @Test(.timeLimit(.minutes(2))) func aPartIsAsLargeAsTheLinkIsAtItsTurn() async throws {
+        let pair = try await Pair.make()
+        let picks = MediaTests.Picks()
+        try await media.introduce(pair)
+        try await allInParts(pair)
+        await pair.server.hold(Self.part)
+        let first = try await sendFile("first.bin", bytes: 4 << 20, pair, picks)
+        try await eventually("the first part") { await pair.server.waitingCount(Self.part) == 1 }
+        let pace = await pair.ana.engine.partPace
+        for _ in 0 ..< 5 { pace.stored(1 << 20, in: .milliseconds(100)) }
+        let second = try await sendFile("second.bin", bytes: 3 << 20, pair, picks)
+        try await eventually("it waits for its turn") { await pair.ana.engine.partTurn.waitingForTest == 1 }
+        pace.lost()
+        await pair.server.release(Self.part)
+        for id in [first, second] {
+            try await eventually("Ben has it", seconds: 60) { MediaTests.file(await media.item(id, on: pair.ben, in: pair.conversation)) != nil }
+        }
+        let log = await pair.server.partLog, one = try #require(log.first)
+        let after = try #require(log.first { $0.id != one.id })
+        #expect(after.range.count < 1 << 18)
+        await pair.stop()
+    }
+
+    /// Two photos, and the first one's object ended while the second was open: what is open goes first,
+    /// since the other may need its place, and the message keeps its order.
+    @Test(.timeLimit(.minutes(2))) func anOpenUploadGoesBeforeOneThatGoesAgain() async throws {
+        let pair = try await Pair.make()
+        let picks = MediaTests.Picks()
+        try await media.introduce(pair)
+        try await allInParts(pair)
+        let photos = [picks.photo(1200, 900), picks.photo(900, 1200)].map { OutgoingAttachment(kind: .photo, file: $0) }
+        await pair.server.hold(Self.part)
+        let id = await media.send(photos, from: pair.ana, in: pair.conversation)
+        let engine = pair.ana.engine, store = try #require(await engine.store)
+        try await eventually("the second is open") {
+            let done = try? await store.read { db in try db.int("SELECT count(*) FROM attachment WHERE direction = 1 AND state = 12") }
+            if done == 0 { await pair.server.releaseOne(Self.part) }
+            let waits = await pair.server.waitingCount(Self.part)
+            return done == 1 && waits == 1
+        }
+        await pair.server.dropCancelledRequests()
+        await engine.stopTransfers()
+        try await store.write { db in
+            try db.execute(sql: "UPDATE attachment SET expires_at = 1 WHERE direction = 1 AND state = 12")
+            try db.execute(sql: "UPDATE attachment SET state = 10 WHERE direction = 1 AND state = 11")
+        }
+        await pair.server.hold(Self.ask)
+        await pair.server.release(Self.part)
+        await engine.startDueTransfers()
+        try await eventually("the open one is asked for") { await pair.server.waitingCount(Self.ask) == 1 }
+        #expect(await pair.server.reserveTimes.count == 2)
+        await pair.server.release(Self.ask)
+        try await eventually("Ben has both", seconds: 60) {
+            MediaTests.media(await media.item(id, on: pair.ben, in: pair.conversation)).map { $0.width > $0.height } == [true, false]
+        }
+        #expect(await pair.server.reserveTimes.count == 3)
+        await pair.stop()
+    }
+
+    /// Its staged file went while it was thought to be up: it is sealed anew, and needs a place.
+    @Test(.timeLimit(.minutes(2))) func anUploadSealedAnewNeedsAPlace() async throws {
+        let rests = Flag(), over = Flag(), hold = ClockHold(bound: .seconds(60))
+        hold.set { rests.isSet && !over.isSet }
+        defer { over.set() }
+        let pair = try await Pair.make(beforeSleep: { _ in await hold.wait() })
+        let picks = MediaTests.Picks()
+        try await media.introduce(pair)
+        await pair.server.setTakesParts(true)
+        await pair.server.fail("PUT /bucket/", times: 1)
+        await pair.server.hold(Self.part)
+        let first = try await sendFile("first.bin", bytes: 9 << 20, pair, picks)
+        try await eventually("the first has the place") { await pair.server.waitingCount(Self.part) == 1 }
+        rests.set()
+        await pair.server.fail("PUT /bucket/", times: 1)
+        let second = try await sendFile("second.bin", bytes: 9 << 20, pair, picks), engine = pair.ana.engine
+        try await eventually("the second was cut") { await engine.idleReservesForTest.count == 1 }
+        for file in await engine.idleReservesForTest { try FileManager.default.removeItem(at: file) }
+        over.set()
+        try await eventually("it waits") { await engine.placesForTest?.waiting.count == 1 }
+        await pair.server.release(Self.part)
+        for id in [first, second] {
+            try await eventually("Ben has it", seconds: 60) { MediaTests.file(await media.item(id, on: pair.ben, in: pair.conversation)) != nil }
+        }
+        #expect(await pair.server.openUploadsMost == 1)
+        await pair.stop()
+    }
+
+    /// The row went, and another has its number.
+    @Test(.timeLimit(.minutes(2))) func givingUpTakesNoOtherUploadsPlace() async throws {
+        let s = try await send { await $0.hold(Self.part) }
+        try await eventually("the first part") { await s.server.waitingCount(Self.part) == 1 }
+        let row = try #require(try await s.int("SELECT id FROM attachment WHERE direction = 1"))
+        let store = try #require(await s.ana.store)
+        // Not one that tries: that is another reason to leave it.
+        try await store.write { db in try db.execute(sql: "UPDATE outbox SET last_error = ? WHERE kind = 0 AND state = 6", arguments: [MessagesEngine.uploadHeld]) }
+        #expect(await !s.ana.giveUpUpload(row: row, serverID: ID16.random().uuidString))
+        #expect(await s.ana.placesForTest?.held.count == 1)
+        try await store.write { db in try db.execute(sql: "UPDATE outbox SET last_error = NULL WHERE kind = 0 AND state = 6") }
+        await s.server.release(Self.part)
+        try await arrives(s)
+        await s.pair.stop()
+    }
+
     /// A place goes with a message that is Not Delivered when another needs it, and one that still
     /// tries keeps its own, also after a relaunch.
-    @Test(.timeLimit(.minutes(2)), arguments: ["not delivered", "still tries", "still tries, relaunched"]) func aPlaceIsTakenOnlyFromOneThatRests(how: String) async throws {
+    @Test(.timeLimit(.minutes(2)), arguments: ["not delivered", "not delivered, not stored at first", "still tries", "still tries, relaunched"]) func aPlaceIsTakenOnlyFromOneThatRests(how: String) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "upload-places-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let over = Flag(), hold = ClockHold(bound: .seconds(90))
@@ -820,7 +1075,16 @@ extension MessagesEngine {
         #expect(await pair.server.resumableReserves == 2)
         #expect(await pair.ana.engine.placesForTest?.held.count == 2)
         let store = try #require(await pair.ana.engine.store)
-        if how != "not delivered" {
+        let rests = how.hasPrefix("not delivered")
+        if how.hasSuffix("not stored at first") {
+            try await store.write { db in
+                try db.execute(sql: """
+                    CREATE TEMP TRIGGER no_end BEFORE UPDATE OF server_id ON main.attachment WHEN NEW.server_id IS NULL
+                    BEGIN SELECT abs(-9223372036854775807 - 1); END
+                    """)
+            }
+        }
+        if !rests {
             // They wait for their next try.
             let later = Int64(pair.clock.now) + 3_600_000
             try await store.write { db in
@@ -837,7 +1101,7 @@ extension MessagesEngine {
             await pair.ana.probe.stop()
             await pair.ana.engine.stopTransfers()
             let copy = folder.appending(path: "again"), clock = pair.clock
-            try FileManager.default.copyItem(at: folder.appending(path: "ana"), to: copy)
+            try await pair.ana.engine.copyForTest(folder.appending(path: "ana"), to: copy)
             await pair.server.release("POST /v1/attachments")
             // A connect makes them due: they ask, and hear nothing.
             await pair.server.hold(Self.ask)
@@ -846,11 +1110,18 @@ extension MessagesEngine {
             )
             await device.engine.setActive(true)
         } else {
-            if how == "not delivered" { await pair.server.refuse(Self.part, times: 0, status: 500, code: "internal") }
+            if rests { await pair.server.refuse(Self.part, times: 0, status: 500, code: "internal") }
             ids.append(try await sendFile("2.bin", bytes: 20_000, pair, picks))
         }
+        if how.hasSuffix("not stored at first") {
+            try await eventually("nothing was given up") {
+                let waits = await pair.ana.engine.placesForTest?.waiting.count == 1
+                return await !pair.ana.engine.isGrantingForTest && waits
+            }
+            try await store.write { db in try db.execute(sql: "DROP TRIGGER temp.no_end") }
+        }
         let engine = device.engine
-        if how == "not delivered" {
+        if rests {
             let third = ids[2]
             try await eventually("Ben has the third", seconds: 60) { MediaTests.file(await media.item(third, on: pair.ben, in: pair.conversation)) != nil }
             try await eventually("one was given up") { await pair.server.count("DELETE /v1/attachments/") == 1 }

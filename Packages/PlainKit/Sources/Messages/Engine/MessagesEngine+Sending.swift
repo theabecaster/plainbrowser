@@ -59,7 +59,9 @@ extension MessagesEngine {
     func keptSealed(_ object: SealedObject) async throws -> URL? {
         guard let s = scope, s.live, let folder = sendingPath() else { throw CancellationError() }
         let file = folder.appending(path: Self.sendingName(row: object.row, serverID: object.serverID))
-        guard MediaPreparer.size(of: file) == object.size else { return nil }
+        do {
+            guard try RestOfObject.length(of: file) == object.size else { return nil }
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile { return nil }
         guard !s.checkedSending.contains(object.serverID) else { return file }
         let isWhole = try await Task.detached(priority: .utility) {
             try AttachmentCipher.isObject(file, size: object.size, sha256: object.sha256)
@@ -81,7 +83,11 @@ extension MessagesEngine {
     func sweepSending() async {
         guard let s = scope, let store = s.store, let folder = sendingPath() else { return }
         @Sendable func files() -> [URL] { (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] }
-        guard !files().isEmpty else { return }
+        if files().isEmpty {
+            // A restored backup brings the rows alone.
+            let open = try? await store.read { db in try db.int("SELECT 1 FROM attachment WHERE direction = 1 AND state IN (10, 11) AND server_id IS NOT NULL LIMIT 1") }
+            guard open ?? nil != nil else { return }
+        }
         // Listed inside the write: a file gets its name in the same write as its row (`keepSealed`).
         let now = Int64(sampledServerNowMs ?? nowMs)
         await store.attempt("messages.sweepSending") { db -> Void in

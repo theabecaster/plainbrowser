@@ -11,6 +11,7 @@ import Testing
         func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
             (Data("ok".utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        func partData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) { (Data("part".utf8), try await data(for: request).1) }
         func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
             let head = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
             // The continuation is held to keep the stream open: a dropped one finishes it at once,
@@ -27,7 +28,7 @@ import Testing
         DebugNetwork.offline.store(false, ordering: .relaxed)
         let (data, _) = try await DebugOfflineTransport(base: Base()).data(for: request)
         #expect(data == Data("ok".utf8))
-        #expect(try await DebugOfflineTransport(base: Base()).partData(for: request).0 == data)
+        #expect(try await DebugOfflineTransport(base: Base()).partData(for: request).0 == Data("part".utf8))
     }
 
     @Test func callsFailWhileOffline() async {

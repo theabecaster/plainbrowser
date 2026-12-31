@@ -428,9 +428,9 @@ actor FakeServer: MessagesTransport {
     /// So many finalizes find the object still being put together.
     private var assemblyAsks = 0
     func setAssemblyAsks(_ asks: Int) { assemblyAsks = asks }
-    /// The next whole upload loses its first part before it is put together.
-    private var losesAPart = false
-    func loseAPart() { losesAPart = true }
+    /// So many times a whole upload loses its first part before it is put together.
+    private var lostParts = 0
+    func loseParts(_ times: Int) { lostParts = times }
     /// Each part that was stored, and how many downloads met an object that is not final.
     private(set) var partLog: [(id: ID16, range: Range<Int>)] = []
     private(set) var notReadyAnswers = 0
@@ -445,6 +445,11 @@ actor FakeServer: MessagesTransport {
     private var beforeUploadRequest: (@Sendable () async -> Void)?
     func setBeforeUploadRequest(_ hook: @escaping @Sendable () async -> Void) { beforeUploadRequest = hook }
     func setUploadEnd(_ id: ID16, _ ends: UInt64) { attachments[id]?.ends = ends }
+    func setUploadSize(_ id: ID16, _ size: Int, isWhole: Bool) {
+        attachments[id]?.size = size
+        if isWhole { attachments[id]?.bytes = Data(count: size) }
+    }
+    func setObjectEnd(_ id: ID16, _ ends: UInt64) { attachments[id]?.expiresAt = ends }
     func endUpload(_ id: ID16) { attachments[id]?.isGone = true }
     func forgetUpload(_ id: ID16) { attachments[id] = nil }
 
@@ -1807,8 +1812,8 @@ actor FakeServer: MessagesTransport {
             guard let id = ID16(uuidString: parts[2]), var a = attachments[id], a.owner == session.name else { return error(404, "not_found") }
             if a.unit != nil, a.bytes == nil {
                 if a.isGone { return error(410, "gone") }
-                if losesAPart, a.isWhole {
-                    losesAPart = false
+                if lostParts > 0, a.isWhole {
+                    lostParts -= 1
                     a.parts[0] = nil
                     attachments[id] = a
                 }

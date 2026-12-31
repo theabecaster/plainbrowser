@@ -140,6 +140,50 @@ import Testing
         await stop(w, other)
     }
 
+    /// Plain ends between the row that adds the account and the one that takes it out. `taps`: the
+    /// person taps Accept in between, when the server already counts them out.
+    @Test(arguments: [false, true]) func aGroupLostBetweenTwoStartsEndsClosed(taps: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-former-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let w = try await world(friend: false, directory: directory)
+        let away = try await device(w.away), group = try #require(ID16(uuidString: w.group))
+        try await w.away.engine.closeForTest()
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        _ = await w.ana.send("one", in: w.group)
+        try await eventually("one") { await w.home.said(in: w.group) == ["one"] }
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .remove([w.benID]))
+        try await reaches(w.home, w.group, [.request, .left])
+        _ = await w.dan.send("behind", in: w.dm)
+        try await eventually("behind") { await w.home.said(in: w.dm) == ["before", "behind"] }
+
+        await server.endQueue(of: away, atFirstCommitOf: group)
+        #expect(await w.away.engine.drainQueue())
+        #expect(await states(w.away, w.group) == [.request])
+        await w.away.probe.stop()
+        try #require(await w.away.engine.store).close()
+
+        let back = await phone(w.away.secrets, directory: directory)
+        try await eventually("Plain starts again") { await back.probe.account.isReady }
+        try await eventually("the request shows") { await isRequest(back, w.group, from: await w.ana.accountID) }
+        if taps {
+            let bundles = await server.requests(forAccount: "ben").filter { $0 == "POST /v1/bundles" }.count
+            await #expect(throws: (any Error).self) { try await back.engine.accept(requestID: w.group) }
+            #expect(await states(back, w.group) == [.request])
+            #expect(await server.requests(forAccount: "ben").filter { $0 == "POST /v1/bundles" }.count == bundles)
+        }
+        await server.endQueue(of: away, atFirstCommitOf: nil)
+        try await online(back)
+        try await eventually("the message behind") { await back.said(in: w.dm) == ["before", "behind"] }
+        try await reaches(back, w.group, [.request, .left])
+        #expect(await back.said(in: w.group) == ["one"])
+        try await eventually("no request shows") { await !isRequest(back, w.group, from: await w.ana.accountID) }
+        #expect(await back.probe.conversations.first { $0.id == w.group }?.isReadOnly == true)
+        #expect(await server.requests(forAccount: "ben").contains { $0.hasPrefix("POST /v1/conversations/\(w.group)/accept") } == taps)
+        try await eventually("everything is acknowledged") { await server.queuedRows(of: away) == 0 }
+        await stop(w, back)
+    }
+
     /// A photo sent into a group request waits for the accept; taken out, it is not sent and says so.
     @Test func aPhotoHeldInAGroupRequestIsNotSentAfterTheRemoval() async throws {
         let w = try await world(friend: false)

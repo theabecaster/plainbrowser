@@ -373,10 +373,17 @@ actor FakeServer: MessagesTransport {
     /// The `Range` of each download from the bucket, "" for the whole object.
     private(set) var ranges: [String] = []
     private(set) var bytesServed = 0
+    /// Runs once with the next download's file, before the transport looks at it.
+    private var beforeDownload: (@Sendable (URL) throws -> Void)?
+    func beforeNextDownload(_ run: @escaping @Sendable (URL) throws -> Void) { beforeDownload = run }
 
     func download(
         _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse {
+        if let run = beforeDownload {
+            beforeDownload = nil
+            try run(destination)
+        }
         let start = resuming ? try RestOfObject.length(of: destination) : 0
         let (body, answer) = try await data(for: RestOfObject.asked(request, from: start))
         guard answer.statusCode == 200 || answer.statusCode == 206 else { return answer }

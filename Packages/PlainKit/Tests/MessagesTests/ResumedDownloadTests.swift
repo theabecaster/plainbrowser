@@ -263,6 +263,18 @@ import Testing
         await sent.pair.stop()
     }
 
+    /// The file fills between the look at its size and the request: a 416, though nothing is gone.
+    @Test(arguments: [true, false]) func aFileThatFilledMeanwhileIsNotARefusal(isTheObject: Bool) async throws {
+        let sent = try await sendFile()
+        let object = try #require(await sent.pair.server.attachments[sent.object]?.bytes)
+        let bytes = isTheObject ? object : object + Data([0])
+        await sent.pair.server.beforeNextDownload { try bytes.write(to: $0) }
+        await load(sent)
+        try await arrives(sent)
+        #expect(await sent.pair.server.ranges == ["bytes=\(bytes.count)-"] + (isTheObject ? [] : [""]))
+        await sent.pair.stop()
+    }
+
     /// The rest of an object of another size is not joined to the part.
     @Test func theRestOfAnotherSizeStartsFromZero() async throws {
         let sent = try await sendFile()

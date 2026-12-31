@@ -532,7 +532,8 @@ func TestGroupCommits(t *testing.T) {
 	if len(rows) != 2 || rows[1]["kind"] != "commit" || rows[1]["seq"] != float64(4) {
 		t.Fatalf("the removed member's rows: %v", rows)
 	}
-	e.want(e.call("GET", "/v1/conversations/"+conv.String(), btok, nil), 404, "not_found")
+	// It reads the conversation as of its removal (former_member_flow_test.go).
+	e.want(e.call("GET", "/v1/conversations/"+conv.String(), btok, nil), 200, "")
 	// The removed member still reads the chain through its removal, and no
 	// further; it gets no commits from commit errors.
 	r = e.want(e.call("GET", "/v1/conversations/"+conv.String()+"/commits", btok, nil), 200, "")
@@ -597,6 +598,7 @@ func TestGroupCommits(t *testing.T) {
 		ActorAccount: dan.account, Members: members(admin(dan.account))})
 	e.want(e.call("POST", path, dtok, body), 404, "not_found")
 	e.want(e.call("GET", "/v1/conversations/"+conv.String()+"/commits", dtok, nil), 404, "not_found")
+	e.want(e.call("GET", "/v1/conversations/"+conv.String(), dtok, nil), 404, "not_found")
 }
 
 // Golden: docs/messages-fixtures/bundle-request.json through POST

@@ -665,20 +665,35 @@ address: nothing is mailed; `team status` shows the state.
 ### 9.8 Checking uploads in parts on dev
 
 `plain-friends parts` sends real uploads through dev's edge, server and bucket. It takes the dev
-server or one on the same machine, and refuses every other host. Its two accounts are its own: the
-first run makes them (one dev sign-in each), later runs reuse the sessions in the state directory.
-It prints ids, times and counts, no token, key, address or account.
+server or one on the same machine, and refuses every other host. On dev it acts as two of the test
+friends (`plain-friends`) with the state they saved, and never makes an account. It prints ids, times
+and counts, no token, key, address or account.
+
+Run it on the Mac that holds the friends' state, `~/Library/Application Support/plain-friends`, with
+the friends stopped (`launchagent.sh uninstall` keeps the state; `install` starts them again).
 
 ```sh
 cd tools/plain-friends && go build -o /tmp/plain-friends .
-/tmp/plain-friends parts a                  # one step first; then the rest, or: parts all
-/tmp/plain-friends parts b c d e h i
-/tmp/plain-friends parts f                  # not twice in one clock hour
-/tmp/plain-friends parts -times 2 g         # memory: read it between START and END
-/tmp/plain-friends parts cleanup            # after a run that was killed; also lists what is final
+/tmp/plain-friends parts -as ana,kai a              # one step first; then the rest, or: all
+/tmp/plain-friends parts -as ana,kai b c d e h i
+/tmp/plain-friends parts -as ana,kai f              # not twice in one clock hour; the second name sends
+/tmp/plain-friends parts -as ana,kai -times 2 g     # memory: read it between START and END
+/tmp/plain-friends parts -as ana,kai cleanup        # after a run that was killed; also lists what is final
 ```
 
-The dev sign-in secret comes from `PLAIN_DEV_AUTH_SECRET` or the Keychain, as for the test friends.
+- **It refuses**, with exit 2 and before any request: dev without `-as`, two equal names, a name
+  without saved state, a halted friend, and a friend that runs. A friend runs when its heartbeat is
+  under 3 minutes old, or its process lives, and it did not say it stopped: after a kill, wait 3 minutes.
+- **There is no lock.** A friend started during a run does not notice it. The run looks at the
+  heartbeats before each step and each write of a friend's state, and stops there. Do not start one.
+- **A session that has ended** is signed in again once for each friend, and the output says so. As
+  when the friend does it, that is a new device and the friend's earlier one goes. The dev sign-in
+  would make a missing account, so it is used only when the server gave a reason for the end or the
+  other friend finds the account. When neither helps, start the friends once, stop them, run it again.
+  The dev sign-in secret comes from `PLAIN_DEV_AUTH_SECRET` or the Keychain, as for the friends.
+- **Their chat** is used as it is; without one it is made, with one message in it. Nothing is deleted.
+- **On a server on this machine** it can go without `-as`: it makes two accounts of its own there.
+  `-as` then needs `-state`, so the friends' dev sessions never go to another server.
 
 | Step | What | Part requests | Other requests |
 |---|---|---|---|
@@ -687,7 +702,7 @@ The dev sign-in secret comes from `PLAIN_DEV_AUTH_SECRET` or the Keychain, as fo
 | c | A part cut in the middle, one cut before its answer, then going on | 7 | 5 |
 | d | The smallest object; says what shows of the bucket's SHA-256 | 1 | 5 |
 | e | 503 with `Retry-After`, four wrong `Content-Range`, 4 KiB at 5,120 and at 819 bit/s | 8 | 6 |
-| f | 2,048 parts of 4 KiB, timed; the second account sends them | 2,048 | 15 |
+| f | 2,048 parts of 4 KiB, timed; the second friend sends them | 2,048 | 15 |
 | g | 100 MiB in 104 parts, each time | 104 | 5 |
 | h | Giving up while parts are written, listed and deleted | 280 | 2 |
 | i | A direct upload, as apps 1.0 and 1.1.0 make it | 2 | 5 |

@@ -153,3 +153,134 @@ func TestPartsHourLimit(t *testing.T) {
 		t.Error("an hour that is over still counts")
 	}
 }
+
+// partsFriends saves the state of invented friends, as a friend does.
+func partsFriends(t *testing.T, names ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, n := range names {
+		st, err := loadState(dir, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.AccountID, st.DeviceID, st.AccountKeySeed, st.DeviceKeySeed = proto.NewV4(), proto.NewV4(), seed(), seed()
+		st.Session, st.Bound = "invented", true
+		if err := st.save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func files(t *testing.T, dir string) string {
+	t.Helper()
+	list, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := ""
+	for _, e := range list {
+		b, _ := os.ReadFile(filepath.Join(dir, e.Name()))
+		out += fmt.Sprintf("%s %x\n", e.Name(), b)
+	}
+	return out
+}
+
+// What is refused is refused before anything is sent or written.
+func TestPartsAsRefusals(t *testing.T) {
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits.Add(1); w.WriteHeader(500) }))
+	defer srv.Close()
+	dir := partsFriends(t, "moss", "fern", "halted")
+	st, err := loadState(dir, "halted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Halted = "ack_ahead"
+	if err := st.save(); err != nil {
+		t.Fatal(err)
+	}
+	before := files(t, dir)
+	run := func(what string, args ...string) {
+		t.Helper()
+		for _, last := range []string{"all", "cleanup"} {
+			var out bytes.Buffer
+			if code := partsRun(append(args, last), &out); code != 2 || !strings.HasPrefix(out.String(), "refused:") {
+				t.Errorf("%s, %s: exit %d, %s", what, last, code, out.String())
+			}
+		}
+		if after := files(t, dir); after != before {
+			t.Errorf("%s: the state directory changed", what)
+		}
+	}
+	run("dev without -as", "-state", dir)
+	for _, as := range []string{"moss,moss", "moss", "moss,fern,ivy", "moss,", "../moss,fern", "Moss,fern", "moss, fern"} {
+		run("-as "+as, "-as", as, "-state", dir)
+		run("-as "+as, "-as", as, "-state", dir, "-server", srv.URL)
+	}
+	run("a local server and the default state", "-as", "moss,fern", "-server", srv.URL)
+	run("no saved state", "-as", "moss,ivy", "-state", dir, "-server", srv.URL)
+	run("halted", "-as", "halted,moss", "-state", dir, "-server", srv.URL)
+	beat := func(state string, age time.Duration, pid int) {
+		t.Helper()
+		b := fmt.Sprintf(`{"updated": %q, "pid": %d, "state": %q}`, time.Now().Add(-age).UTC().Format(time.RFC3339Nano), pid, state)
+		if err := os.WriteFile(filepath.Join(dir, "fern.heartbeat.json"), []byte(b), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before = files(t, dir)
+	}
+	args := []string{"-as", "moss,fern", "-state", dir, "-server", srv.URL}
+	beat("connected", time.Minute, 0)
+	run("a fresh heartbeat", args...)
+	beat("signing in", time.Hour, os.Getpid())
+	run("an old heartbeat of a live process", args...)
+	if n := hits.Load(); n != 0 {
+		t.Errorf("%d requests were sent", n)
+	}
+	for _, c := range []struct {
+		state string
+		age   time.Duration
+		pid   int
+	}{{"stopped", 0, os.Getpid()}, {"connected", time.Hour, 0}} {
+		beat(c.state, c.age, c.pid)
+		var out bytes.Buffer
+		n := hits.Load()
+		if code := partsRun(append(args, "a"), &out); code != 1 || hits.Load() == n {
+			t.Errorf("%+v: exit %d, %s", c, code, out.String())
+		}
+	}
+}
+
+// A friend that starts beside a run: the next save is refused and leaves the
+// file as the friend has it.
+func TestPartsAsSaveBesideAFriend(t *testing.T) {
+	dir := partsFriends(t, "moss", "fern")
+	p := &partsCheck{out: io.Discard}
+	if err := p.open("http://127.0.0.1:1", dir, []string{"moss", "fern"}); err != nil {
+		t.Fatal(err)
+	}
+	st := p.who[0].st
+	for i := range 2 { // the guard stays in place after a save
+		st.LastQ = int64(5 + i)
+		if err := st.save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := loadState(dir, "moss")
+	if err != nil || got.LastQ != 6 {
+		t.Fatalf("not saved: %v", err)
+	}
+	b := fmt.Sprintf(`{"updated": %q, "state": "signing in"}`, time.Now().UTC().Format(time.RFC3339Nano))
+	if err := os.WriteFile(filepath.Join(dir, "fern.heartbeat.json"), []byte(b), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := files(t, dir)
+	st.LastQ = 9
+	var no partsRefusal
+	if err := st.save(); !errors.As(err, &no) || files(t, dir) != before {
+		t.Errorf("saved beside a friend: %v", err)
+	}
+	if err := p.step(context.Background(), partsSteps[0]); !errors.As(err, &no) {
+		t.Errorf("a step ran beside a friend: %v", err)
+	}
+}

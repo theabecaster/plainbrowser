@@ -662,7 +662,7 @@ import Testing
         let phone = try await Phone.make()
         await phone.server.writeSettings("ana", Data([version]) + Data(repeating: 7, count: 1100))
         let new = try await phone.secondPhone()
-        try await eventually("its connect's work is done") { await new.engine.loopsWorkEnded }
+        try await phone.settle(new)
         #expect(await new.engine.settingsRetryAt == nil)
         await phone.server.fail(Self.path, times: 1, of: "ana")
         #expect(await !new.engine.syncSettings())
@@ -705,7 +705,7 @@ import Testing
         phone.time.release()
         let other = try await phone.secondPhone()
         try await eventually("it has the chat") { await other.probe.conversations.contains { $0.id == phone.conversation } }
-        try await eventually("its connect's work is done") { await other.engine.loopsWorkEnded }
+        try await phone.settle(other)
         phone.time.hold()
         let streams = await phone.server.count("GET /v1/events")
         await phone.server.hold("PUT \(Self.path)", of: "ana")
@@ -796,9 +796,19 @@ private struct Phone: Sendable {
         _ = await ana.send("hi", in: conversation)
         try await eventually("hi is sent") { await ana.item("hi", in: conversation)?.delivery ?? .sending >= .sent }
         try await eventually("nothing waits") { await phone.waiting().isEmpty }
-        try await eventually("the connect's work is done") { await ana.engine.loopsWorkEnded }
+        try await phone.settle(ana)
         time.hold()
         return phone
+    }
+
+    /// Everything `device` asked for is answered. A late answer, to an acknowledgement or a history
+    /// upload, is a sign that the server is back, and brings an owed settings pass forward.
+    func settle(_ device: TestDevice) async throws {
+        let id = try #require(await device.engine.own?.device)
+        try await eventually("nothing it asked for is open") {
+            guard await server.queuedRows(of: id) == 0 else { return false }
+            return await device.engine.owesNothing()
+        }
     }
 
     var reach: ServerReach { ana.engine.liveReach.withLock { $0 } }
@@ -847,7 +857,7 @@ private struct Phone: Sendable {
     func newPhoneWithoutSettings() async throws -> TestDevice {
         await server.fail("/v1/account/settings", times: 1_000_000, of: "ana")
         let new = try await secondPhone()
-        try await eventually("its connect's work is done") { await new.engine.loopsWorkEnded }
+        try await settle(new)
         // `find` ends this one too.
         await server.fail("/v1/account/settings", times: 0, of: "ana")
         await lose()
@@ -951,6 +961,13 @@ private extension MessagesEngine {
     var watchesPath: Bool { scope?.pathTask?.isCancelled == false }
     var settingsRetryAt: Int64? { scope?.settingsRetry.map { Int64($0.at) } }
     func signInAnewForTest() { current.stored?.tokenID = "another" }
+    /// The queue's events are applied and acknowledged, their history is uploaded, and no work runs.
+    func owesNothing() async -> Bool {
+        let isDone = try? await store?.read { db in
+            try db.int("SELECT queue_acked >= queue_committed AND NOT EXISTS (SELECT 1 FROM history_out) FROM account WHERE id = 1") == 1
+        }
+        return isDone == true && loopsWorkEnded
+    }
     var settingsAreSettled: Bool { scope?.settingsRetry == nil && !settingsSyncing }
     func leavingEndsTheRetry(signsOut: Bool) async throws -> Bool {
         let left = current

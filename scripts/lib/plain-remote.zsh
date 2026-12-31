@@ -8,12 +8,15 @@
 #         auto:<mac1|mac2> -> a slot on this Mac if free (not while the owner uses it), else the first free slot on
 #                             <preferred>, then on the other test Macs (shared queue)
 #         local -> wait for a slot on this Mac (in arrival order, polled every 20 s)
-#         device -> the test iPhone wired to this Mac (owner, 2026-12-07): one job at a time on
-#                   the phone, its own lock (/tmp/plain-device.lock), run in the worktree. It does
-#                   not take this Mac's slot. The job reads the phone's id from scripts/local.env.
+#         device -> the test iPhone: one job at a time on the phone (/tmp/plain-device.lock on the
+#                   Mac that runs it), its id from the main checkout's scripts/local.env.
+#                   PLAIN_PHONE_HOST there names the test Mac that reaches the phone: the job syncs to
+#                   it, takes a build slot and the phone's lock, and runs in that Mac's desktop
+#                   session (see desk). Not set (or empty in the environment): it runs in the worktree
+#                   on this Mac, and takes no slot.
 #         duo -> the owner's iPhone Duo wired to this Mac (owner, 2026-12-08): same as device,
-#                its own lock (/tmp/plain-duo.lock), PLAIN_PHONE=duo. Only when the owner says
-#                it is free; Plain Dev only on it.
+#                always on this Mac, its own lock (/tmp/plain-duo.lock), PLAIN_PHONE=duo. Only
+#                when the owner says it is free; Plain Dev only on it.
 #         fold -> Device Hub fold/rotate jobs (the Duo's inner rows): this Mac's slots, or a test
 #                 Mac named in PLAIN_FOLD_HOSTS, whichever frees first. None is named by default:
 #                 on 2026-12-17 Device Hub could not be driven on either test Mac (-1712).
@@ -93,6 +96,10 @@
 #                          take a host's build-only slot (PLAIN_SIM_SLOTS, below), and on a host
 #                          that has one it takes only that slot. Default sim: a job that does not
 #                          say so may run a simulator and takes a simulator slot.
+#   PLAIN_REMOTE_OUT=<dir>  device jobs: the folder here for the job's results (absolute, or under the
+#                          worktree). The command writes to "$PLAIN_REMOTE_OUT": on a test Mac that is
+#                          a folder there, brought back here however the job ends, its `verdict` file
+#                          as soon as it is written.
 # A job ends with its client (2026-12-15): while it runs, the client sends a heartbeat on the job's
 # stdin (the ssh connection), and a watchdog beside the job on the host stops the job's whole
 # process tree (its own process group, and every process started under it, by pid) when that
@@ -191,6 +198,27 @@ slots=${PLAIN_REMOTE_SLOTS:-1} sync=${PLAIN_REMOTE_SYNC:-1}
 wait_limit=${PLAIN_REMOTE_WAIT:-0} try_once=${PLAIN_REMOTE_TRY:-0} kind=${PLAIN_REMOTE_KIND:-sim}
 [[ $slots == (1|2) && $wait_limit == <-> ]] || { echo "plain-remote: PLAIN_REMOTE_SLOTS is 1 or 2, PLAIN_REMOTE_WAIT seconds" >&2; exit 2; }
 [[ $kind == (sim|build) ]] || { echo "plain-remote: PLAIN_REMOTE_KIND is sim or build" >&2; exit 2; }
+# The phone jobs: the ids come from the main checkout's local.env, never a lane copy, and the
+# "device" host can never reach the owner's Duo (a stale PLAIN_DEVICE put a lane job on it).
+# phone_host: the test Mac that reaches the test iPhone (PLAIN_PHONE_HOST; the environment wins, empty
+# too), or empty: the job runs here. hostlock: the lock such a job holds there beside its slot.
+phone_host="" hostlock=""
+if [[ $host == (device|duo) ]]; then
+  [[ -n $src ]] || { echo "plain-remote: device needs a git worktree" >&2; exit 2; }
+  phone_env=${PLAIN_REPO:-$HOME/plainbrowser}/scripts/local.env
+  test_id=$(sed -n 's/^PLAIN_DEVICE=\([A-Za-z0-9-]*\).*/\1/p' $phone_env | head -1)
+  duo_id=$(sed -n 's/^PLAIN_DUO_DEVICE=\([A-Za-z0-9-]*\).*/\1/p' $phone_env | head -1)
+  if [[ $host == duo ]]; then export PLAIN_DEVICE=$duo_id; else export PLAIN_DEVICE=$test_id; fi
+  if [[ -z $PLAIN_DEVICE || -z $duo_id ]]; then echo "plain-remote: $phone_env needs PLAIN_DEVICE and PLAIN_DUO_DEVICE" >&2; exit 2; fi
+  if [[ $host == device && $PLAIN_DEVICE == $duo_id ]]; then echo "plain-remote: refused, the device host points at the owner's Duo" >&2; exit 2; fi
+  if [[ $host == device ]]; then
+    phone_host=${PLAIN_PHONE_HOST-$(sed -n 's/^PLAIN_PHONE_HOST="\{0,1\}\([A-Za-z0-9._@-]*\).*/\1/p' $phone_env | head -1)}
+    if [[ -n $phone_host ]]; then
+      (( $(build_index "$phone_host") )) || { echo "plain-remote: PLAIN_PHONE_HOST is not a test Mac (${build_alias[*]})" >&2; exit 2; }
+      kind=build hostlock=plain-device.lock
+    fi
+  fi
+fi
 # What the job needs on a host: s one slot that may run a simulator, b one slot of any kind (a
 # build job: no simulator), w the whole host (both slots).
 need=s; [[ $kind == build ]] && need=b; (( slots == 2 )) && need=w
@@ -228,6 +256,7 @@ if [[ $host == auto:* ]]; then
       for h in $build_ssh; do (( ${hosts[(Ie)$h]} )) || hosts+=($h); done
     fi
   fi
+elif [[ -n $phone_host ]]; then hosts=(${build_ssh[$(build_index "$phone_host")]})
 elif [[ $host != (local|device|duo|linux|actions) ]]; then
   i=$(build_index "$host")
   if (( i )); then hosts=(${build_ssh[i]})
@@ -286,7 +315,8 @@ ticket=$(( prio ? 0 : 1 )).$arrived.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n'
 # again if it is gone), removes tickets nobody refreshed for $3 seconds (their job is dead), and
 # prints:
 #   held  another lane's priority mark (under 3 h old) is there and this job is not priority
-#   busy  another job runs in this job's checkout ($4, this Mac only; for actions, in its lane)
+#   busy  another job runs in this job's checkout ($4; for actions, in its lane; for a phone job, on
+#         the phone)
 #   go    this job gets a free slot when the jobs with live tickets ahead of it, oldest first, each
 #         take a free slot they can use (a simulator job one of the first $5 slots, a build job any
 #         or, on a host with a cap ($5 under its slots), only a build-only one); a whole-host job
@@ -295,7 +325,8 @@ ticket=$(( prio ? 0 : 1 )).$arrived.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n'
 #   wait  otherwise
 # $1 this job's ticket, $2 local1 or local2 (this Mac's one or two slots), actions<n> (the n slots for
 # GitHub's Macs, on this Mac) or sim (a test Mac's two),
-# $3 dead after seconds, $4 the checkout's lock (local only), $5 the host's simulator slots.
+# $3 dead after seconds, $4 a lock the job holds beside its slot (this Mac: the checkout's; a phone job
+# on a test Mac: the phone's, a name in that Mac's tmp folder), $5 the host's simulator slots.
 # $6 empty: the question asked while waiting. s, b or w: asked by inner from inside the slot it holds
 # (s a simulator slot, b a build-only one, w both), the answer that decides: the same rule, with
 # that slot counted as free and as this job's. A go is so never used after the line changed: a job
@@ -311,6 +342,7 @@ ticket=$(( prio ? 0 : 1 )).$arrived.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n'
 # ticket back under the same name. PLAIN_REMOTE_GATE_HOOK is for the queue's tests only.
 gate='t=${PLAIN_REMOTE_TMP:-/tmp} me=$1 pool=$2 stale=$3 colock=${4:-} cap=${5:-2} hk=${6:-} own=${7:-}; q=$t/plain-queue
 case $pool in local*) q=$q/local ;; actions*) q=$q/actions ;; esac
+case $colock in ""|/*) ;; *) colock=$t/$colock ;; esac
 num() { case $1 in ""|*[!0-9]*) return 1 ;; esac; }
 # Sets p, w (queued), u (random), n (need), l (lane) from a ticket name; false for any other file.
 parse() { p=${1%%.*}; r=${1#*.}; w=${r%%.*}; r=${r#*.}; u=${r%%.*}; r=${r#*.}; n=${r%%.*}; l=${r#*.}
@@ -474,6 +506,94 @@ for (1 .. ($ENV{plain_kill} || 30)) { last unless kill(0, -$job) || left(); slee
 kill "KILL", -$job; kill "KILL", left();
 exit 1'
 
+# desk (zsh, on a test Mac, in place of the job's login shell): runs the command $1 in the Mac's
+# desktop session, because an ssh session has no unlocked login keychain and codesign fails in it. A
+# one-off LaunchAgent with a name of its own, its files in a folder of its own in the tmp folder, never
+# in ~/Library/LaunchAgents. Shows the output as it comes (stdout and stderr together) and exits with
+# the command's status. $2 the watchdog's code, $3 the agent's, $4 the seconds from TERM to KILL, $5 the lane.
+# The agent lives on the byte it gets here every second (the hb pipe): when this process ends, even by
+# KILL, the agent stops its command and removes itself and the folder. It has half of $4 for that, so
+# that a TERM here is done before the job's own watchdog sends the KILL.
+desk='zmodload zsh/system zsh/parameter || exit 1
+cmd=$1 dog=$2 agent=$3 kw=$4 lane=$5 me=gui/$UID half=$(( $4 > 1 ? $4 / 2 : 1 ))
+trap "" PIPE
+launchctl print $me >/dev/null 2>&1 || { echo "plain-remote: no desktop session on this Mac: someone must be logged in there" >&2; exit 1; }
+d=$(mktemp -d ${PLAIN_REMOTE_TMP:-/tmp}/plain-desk.XXXXXX) || exit 1
+name=plain.desk.$lane.${d##*.}
+drain() { while sysread -i $o -o 1; do :; done; }
+finish() {
+  trap "" HUP INT TERM
+  launchctl bootout $me/$name >/dev/null 2>&1
+  local n=0
+  while launchctl print $me/$name >/dev/null 2>&1 && (( n++ < 25 )); do sleep 0.2; done
+  rm -rf -- $d
+}
+alive() { [[ -s $d/pid ]] && kill -0 $(<$d/pid) 2>/dev/null; }
+stop() {
+  trap "" HUP INT TERM
+  exec {hb}>&-
+  local n=0
+  while [[ ! -e $d/rc ]] && alive && (( n++ < kw * 3 )); do sleep 0.2; done
+  drain; finish; exit $1
+}
+mkfifo $d/hb && : >$d/out && sysopen -rw -o cloexec -u hb $d/hb && sysopen -r -o cloexec -u o $d/out || { rm -rf -- $d; exit 1; }
+trap "stop 129" HUP; trap "stop 130" INT; trap "stop 143" TERM
+print $$ >$d/desk; print -r -- $cmd >$d/cmd; print -r -- $dog >$d/dog; print -r -- $agent >$d/agent
+{ for v in ${(k)parameters[(R)*export*]}; do [[ $v == (PLAIN_*|LANG|LC_*|HOME) ]] && print -r -- "export $v=${(qq)${(P)v}}"; done
+  print -r -- "cd -- ${(qq)PWD}"; } >$d/env
+print -r -- "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\"><dict><key>Label</key><string>$name</string><key>ProgramArguments</key><array>
+<string>/bin/zsh</string><string>-f</string><string>$d/agent</string><string>$d</string><string>$name</string><string>$half</string>
+</array><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string></dict></plist>" >$d/job.plist
+launchctl bootstrap $me $d/job.plist || { echo "plain-remote: the desktop session did not take the job" >&2; finish; exit 1; }
+began=$SECONDS beat=-1
+while true; do
+  # rc is looked at before the output is read, so nothing written before it is lost.
+  over=0; [[ -e $d/rc ]] && over=1
+  drain
+  (( over )) && break
+  (( SECONDS != beat )) && { print -nu $hb .; beat=$SECONDS; }
+  if ! alive && [[ ! -e $d/rc ]] && { [[ -s $d/pid ]] || (( SECONDS - began > 60 )); }; then
+    echo "plain-remote: the job in the desktop session $([[ -s $d/pid ]] && echo ended without a result || echo did not start)" >&2
+    [[ -s $d/job ]] && kill -KILL -- -$(<$d/job) 2>/dev/null
+    finish; exit 1
+  fi
+  sleep 0.2
+done
+r=$(<$d/rc)
+finish
+exit $r'
+# The agent itself (zsh, started by launchd): $1 its folder, $2 its name, $3 the seconds from TERM to
+# KILL. The command runs in a process group of its own beside the same watchdog as every job.
+desk_agent='zmodload zsh/system
+d=$1 name=$2 half=$3 jp=""
+exec </dev/null >>$d/out 2>&1
+end_group() {
+  [[ -n $jp ]] || return 0
+  kill -TERM -- -$jp 2>/dev/null || return 0
+  local n=0
+  while kill -0 -- -$jp 2>/dev/null && (( n++ < half * 5 )); do sleep 0.2; done
+  kill -KILL -- -$jp 2>/dev/null
+}
+trap "end_group; exit 143" TERM
+sysopen -r -o nonblock,cloexec -u hb $d/hb || exit 1
+print $$ >$d/pid
+source $d/env
+perl -e "setpgrp(0, 0); exec @ARGV or exit 127" zsh -lc "$(<$d/cmd)" & jp=$!
+print $jp >$d/job
+plain_kill=$half perl $d/dog $jp 120 <&$hb 2>/dev/null & dp=$!
+wait $jp; r=$?
+# A watchdog that is stopping the command ignores this and finishes first.
+kill $dp 2>/dev/null; wait $dp 2>/dev/null
+end_group
+print $r >$d/rc.new && mv $d/rc.new $d/rc
+# desk reads rc and boots this agent out. The pipe closes instead when desk is gone: clean up here.
+while sysread -t 120 -i $hb x; do :; done
+rm -rf -- $d
+trap - TERM
+launchctl bootout gui/$UID/$name'
+
 # Runs inside a slot (sh, the same on every Mac): drops this lane's priority mark on the host,
 # runs the command in a login shell (for Homebrew's PATH), then logs the job.
 # It never exits 75 itself, so a 75 from lockf around it always means "slot taken, nothing ran":
@@ -507,8 +627,10 @@ if [ "${plain_kind:-}" = build ] && [ -n "$own" ]; then
 fi
 # With a watchdog (plain_watch, the grace, and plain_dog, its code; a queue copy from before
 # 2026-12-15 sends neither): the command runs in a process group of its own, the watchdog beside it.
-watch=${plain_watch:-} dog=${plain_dog:-} kill_wait=${plain_kill:-30}
-unset plain_gate plain_pool plain_cap plain_kind plain_colock plain_watch plain_dog plain_kill
+watch=${plain_watch:-} dog=${plain_dog:-} kill_wait=${plain_kill:-30} desk=${plain_desk:-} agent=${plain_agent:-}
+# A phone job on a test Mac holds the phone now: its place in the phone line goes.
+case ${plain_colock:-} in ""|/*) ;; *) rm -f "$t/$plain_colock.line/$ticket" ;; esac
+unset plain_gate plain_pool plain_cap plain_kind plain_colock plain_watch plain_dog plain_kill plain_desk plain_agent
 rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
 [ -n "$ticket" ] && touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/.used.$ticket" 2>/dev/null
 [ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null
@@ -534,7 +656,8 @@ done_job() {
   echo "plain-remote: $h slot $slot: waited $((start - queued))s, ran $((end - start))s, exit $1" >&2
 }
 jp="" dp=""
-stop_job() { [ -n "$dp" ] && kill "$dp" 2>/dev/null; [ -n "$jp" ] && kill -TERM -"$jp" 2>/dev/null; jp="" dp=""; }
+# A job in the desktop session is waited for: its agent ends before the phone and the slot are free.
+stop_job() { [ -n "$dp" ] && kill "$dp" 2>/dev/null; [ -n "$jp" ] && kill -TERM -"$jp" 2>/dev/null; [ -n "$desk" ] && [ -n "$jp" ] && wait "$jp" 2>/dev/null; jp="" dp=""; }
 trap "stop_job; done_job 129; exit 129" HUP
 trap "stop_job; done_job 130; exit 130" INT
 trap "stop_job; done_job 143; exit 143" TERM
@@ -544,9 +667,16 @@ if [ -z "$here" ]; then
   reaplock '\'': >"$1"; [ -f "$2/.plain-lane" ] && touch "$2/.plain-lane"; true'\'' || { lease=""; echo "plain-remote: no lease" >&2; exit 1; }
 fi
 cd "$dir" || { echo "plain-remote: no folder $dir" >&2; done_job 1; exit 1; }
+# The folder for the results on a test Mac; one nobody brought home goes after a day.
+if [ -z "$here" ] && [ -n "${PLAIN_REMOTE_OUT:-}" ]; then
+  mkdir -p "$PLAIN_REMOTE_OUT"
+  find "${PLAIN_REMOTE_OUT%/*}" -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null
+fi
 if [ -n "$watch" ] && [ -n "$dog" ]; then
+  set -- zsh -lc "$cmd"
+  [ -n "$desk" ] && set -- /bin/zsh -fc "$desk" desk "$cmd" "$dog" "$agent" "$kill_wait" "$lane"
   exec 3<&0
-  perl -e "setpgrp(0, 0); exec @ARGV or exit 127" zsh -lc "$cmd" </dev/null 3<&- & jp=$!
+  perl -e "setpgrp(0, 0); exec @ARGV or exit 127" "$@" </dev/null 3<&- & jp=$!
   plain_kill=$kill_wait perl -e "$dog" "$jp" "$watch" <&3 3<&- & dp=$!
   exec 3<&-
   wait "$jp"; r=$?
@@ -569,6 +699,7 @@ exit $r'
 # A simulator job ($2 = s) tries only the host's first plain_cap slots. A build job (b) on a host
 # with a cap (plain_cap 1) tries only the build-only slot, so a simulator job never waits behind a
 # build while a slot is free (2026-12-15); on a host without one it tries slot 2 first.
+# A phone job (plain_colock, the phone's lock) takes that lock first, then the slot.
 # $1 inner, $2 need (s, b, w), $3 the started-path (a name in the host's tmp folder), $4 the host's
 # alias, $5 the job's ticket, then inner's folder, lane, queued, command
 outer='inner=$1 n=$2 ran=${PLAIN_REMOTE_TMP:-/tmp}/$3 label=$4 ticket=$5 t=${PLAIN_REMOTE_TMP:-/tmp}; shift 5
@@ -587,7 +718,8 @@ if [ "$n" = w ]; then
 fi
 order="1 2"; [ "$n" = b ] && order="2 1"; [ "${plain_cap:-2}" = 1 ] && { [ "$n" = s ] && order=1; [ "$n" = b ] && order=2; }
 # A slot that an older job needs (inner: 77 with .stale, nothing ran) leaves the next one to try.
-for s in $order; do /usr/bin/lockf -s -t 0 -k "$t/plain-sim-$s.lock" /bin/sh -c "$inner" inner $s "$@" "$ran" "$label" "$ticket"; r=$?
+phone=${plain_colock:+$t/$plain_colock}
+for s in $order; do ${phone:+/usr/bin/lockf -s -t 0 -k "$phone"} /usr/bin/lockf -s -t 0 -k "$t/plain-sim-$s.lock" /bin/sh -c "$inner" inner $s "$@" "$ran" "$label" "$ticket"; r=$?
   [ $r -eq 77 ] && [ -e "$ran.stale" ] && { rm -f "$ran.stale"; continue; }
   [ $r -ne 75 ] && ended $r; done
 busy'
@@ -689,12 +821,13 @@ fi
 # A host whose last gate got no answer (down) is skipped: its ticket there runs out in 90 s, and
 # starting on a healthy host never waits for a host that does not answer.
 drop_tickets() {
-  local keep=${1:-} h pids=()
+  local keep=${1:-} h beside pids=()
   [[ -n $dropper ]] && { wait $dropper 2>/dev/null; dropper=""; }
   for h in $ticketed; do
     [[ $h == $keep ]] && continue
     (( ${down[(Ie)$h]} )) && continue
-    on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2/$1"; [ -z "$3" ] || rm -f "$3.line/$1"' $ticket ${${(M)h:#local}:+$line} ${${(M)h:#local}:+$colock} & pids+=($!)
+    beside=$hostlock; [[ $h == local ]] && beside=$colock
+    on_host $h 't=${PLAIN_REMOTE_TMP:-/tmp}; rm -f "$t/plain-queue$2/$1"; case $3 in "") ;; /*) rm -f "$3.line/$1" ;; *) rm -f "$t/$3.line/$1" ;; esac' $ticket "${${(M)h:#local}:+$line}" "$beside" & pids+=($!)
   done
   for h in $pids; do wait $h 2>/dev/null; done
   ticketed=(${keep:+$keep})
@@ -734,7 +867,7 @@ ask_gate() {
   asking=1
   if [[ $h == local ]]; then v=$(on_host $h "$gate" $ticket $pool $stale "$colock" $local_cap)
   else
-    v=$(on_host $h "$gate" $ticket sim $stale "" ${cap[$h]})
+    v=$(on_host $h "$gate" $ticket sim $stale "$hostlock" ${cap[$h]})
     if [[ -z $v ]]; then (( ${down[(Ie)$h]} )) || down+=($h); else down=(${down:#$h}); fi
   fi
   # The gate of a priority job writes its mark there: it is cleaned up with the others.
@@ -826,18 +959,9 @@ if [[ $host == linux ]]; then
     sleep $poll
   done
 fi
-# The test iPhone: one job at a time, in the worktree itself. 75 = taken.
-if [[ $host == device || $host == duo ]]; then
+# A phone wired to this Mac: one job at a time, in the worktree itself. 75 = taken.
+if [[ $host == duo || ( $host == device && -z $phone_host ) ]]; then
   phonelock=$qtmp/plain-device.lock; phone=test; [[ $host == duo ]] && { phonelock=$qtmp/plain-duo.lock; phone=duo; }
-  [[ -n $src ]] || { echo "plain-remote: device needs a git worktree" >&2; exit 2; }
-  # The phone id comes from the main checkout's local.env, never a lane copy, and the "device"
-  # host can never reach the owner's Duo (a stale PLAIN_DEVICE put a lane job on it, 2026-12-14).
-  phone_env=${PLAIN_REPO:-$HOME/plainbrowser}/scripts/local.env
-  test_id=$(sed -n 's/^PLAIN_DEVICE=\([A-Za-z0-9-]*\).*/\1/p' $phone_env | head -1)
-  duo_id=$(sed -n 's/^PLAIN_DUO_DEVICE=\([A-Za-z0-9-]*\).*/\1/p' $phone_env | head -1)
-  if [[ $host == duo ]]; then export PLAIN_DEVICE=$duo_id; else export PLAIN_DEVICE=$test_id; fi
-  if [[ -z $PLAIN_DEVICE || -z $duo_id ]]; then echo "plain-remote: $phone_env needs PLAIN_DEVICE and PLAIN_DUO_DEVICE" >&2; exit 2; fi
-  if [[ $host == device && $PLAIN_DEVICE == $duo_id ]]; then echo "plain-remote: refused, the device host points at the owner's Duo" >&2; exit 2; fi
   while true; do
     ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
     rm -f $ran
@@ -849,6 +973,33 @@ if [[ $host == device || $host == duo ]]; then
     sleep $poll
   done
 fi
+# The results of a phone job on a test Mac: home is the caller's folder, out the job's there.
+home="" out="" poller=""
+if [[ -n $phone_host && -n ${PLAIN_REMOTE_OUT:-} ]]; then
+  home=$PLAIN_REMOTE_OUT; [[ $home == /* ]] || home=$src/$home
+  mkdir -p $home || exit 1
+  # An answer from an earlier run is never taken for this one's.
+  rm -f $home/verdict $home/restore
+fi
+fetch_verdict() {
+  local v=$($sshq "$1" "cat \$HOME/$out/verdict" </dev/null 2>/dev/null)
+  [[ -n $v ]] || return 1
+  print -r -- $v >$home/.verdict.$$ && mv -f $home/.verdict.$$ $home/verdict
+}
+# While the job runs: the verdict comes home as soon as it is there. It ends with this client.
+watch_verdict() { trap - EXIT; zmodload zsh/system; local me=$sysparams[pid]
+  while [[ $(ps -o ppid= -p $me 2>/dev/null | tr -d ' ') == $$ ]]; do fetch_verdict $1 && break; sleep $beat; done; }
+unwatch() { [[ -n $poller ]] || return 0; pkill -TERM -P $poller 2>/dev/null; kill $poller 2>/dev/null; wait $poller 2>/dev/null; poller=""; }
+# However the job ended: the verdict first, then the rest; the folder there goes once it is all here.
+bring_home() {
+  [[ -n $phone_host ]] || return 0
+  [[ -n $home ]] || { echo "plain-remote: what the job wrote stays on ${label[$1]}, in plain-lanes/$lane (PLAIN_REMOTE_OUT=<dir> brings a folder home)" >&2; return 0; }
+  unwatch
+  fetch_verdict $1
+  if rsync -az --timeout=300 "$1:$out/" "$home/"; then $sshq "$1" "rm -rf \$HOME/$out" </dev/null 2>/dev/null
+  else echo "plain-remote: could not bring the results home; they are on ${label[$1]}, in $out" >&2; fi
+  return 0
+}
 synced=()
 # Removes lanes whose .plain-lane mark is over 2 days old (no job since) and that hold no live
 # lease (.leases/<lane>.<pid>, one per running job). Under the lock it checks again and moves the
@@ -890,6 +1041,8 @@ waiting_traps
 # test Mac answers. The test Macs get theirs (with the same arrival time, so the same place) just
 # before their first gate, still before this job's first try there.
 put_tickets local
+# A phone job outlives its worktree: scripts/tf.sh removes it once the verdict is home.
+[[ -n $phone_host ]] && cd /
 remote_put=0
 quick=0
 while true; do
@@ -953,9 +1106,20 @@ while true; do
     running_traps
     # A record name of its own for every try: an answer is only ever read for the try it is about.
     ran=plain-queue-rec.$lane.$queued.$$.$(( ++tries ))
+    # What a phone job gets there: the phone's lock, the desktop session, the phone's names and ids
+    # (phone-check.sh refuses the Duo by itself too), the folder for its results.
+    extra=""
+    if [[ -n $phone_host ]]; then
+      extra="plain_colock=$hostlock plain_desk=${(qq)desk} plain_agent=${(qq)desk_agent} PLAIN_ON_DEVICE=1 PLAIN_PHONE=test PLAIN_DEVICE=$PLAIN_DEVICE PLAIN_DUO_DEVICE=$duo_id PLAIN_PHONE_HOST=${label[$h]}"
+      if [[ -n $home ]]; then
+        out=plain-lanes/$lane/build/device-out/$queued.$$.$tries
+        extra+=" PLAIN_REMOTE_OUT=\$HOME/$out"
+        watch_verdict $h & poller=$!
+      fi
+    fi
     # The heartbeat goes on its stdin (see the top). ssh gives up on a dead connection after about
     # the same grace as the watchdog.
-    ssh -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=$(( (grace + 29) / 30 )) "$h" "stale=$stale plain_watch=$grace plain_kill=$kill_wait plain_dog=${(qq)dog} plain_cap=${cap[$h]} plain_kind=$kind plain_pool=sim plain_gate=${(qq)gate} /bin/sh -c ${(qq)outer} outer ${(qq)inner} $need $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}" < <(beats)
+    ssh -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=$(( (grace + 29) / 30 )) "$h" "stale=$stale plain_watch=$grace plain_kill=$kill_wait plain_dog=${(qq)dog} plain_cap=${cap[$h]} plain_kind=$kind plain_pool=sim plain_gate=${(qq)gate} $extra /bin/sh -c ${(qq)outer} outer ${(qq)inner} $need $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}" < <(beats)
     r=$?
     # 75: busy, or the command itself exited 75 (then it ran: pass it on, never run it again).
     if (( r == 75 )); then
@@ -970,12 +1134,14 @@ while true; do
       [[ -n $st ]] && $sshq "$h" "rm -f \${PLAIN_REMOTE_TMP:-/tmp}/$ran \${PLAIN_REMOTE_TMP:-/tmp}/$ran.busy \${PLAIN_REMOTE_TMP:-/tmp}/$ran.rc" 2>/dev/null
       if [[ $st == ran ]]; then
         ticketed=()
+        bring_home $h
         echo "plain-remote: ran on ${label[$h]}" >&2; exit 75
       fi
       [[ $st == busy ]] || { echo "plain-remote: ${label[$h]}: no record of whether the job ran after exit 75; it may have, not retrying" >&2; exit 1; }
     fi
     # 255: ssh failed, perhaps before the job started: its ticket there goes at exit (cleanup).
-    if (( r != 75 )); then (( r == 255 )) || ticketed=(); [[ ${#waiton} -gt 1 ]] && echo "plain-remote: ran on ${label[$h]}" >&2; exit $r; fi
+    if (( r != 75 )); then (( r == 255 )) || ticketed=(); bring_home $h; [[ ${#waiton} -gt 1 ]] && echo "plain-remote: ran on ${label[$h]}" >&2; exit $r; fi
+    unwatch
     waiting_traps
     put_tickets
     remark

@@ -16,7 +16,7 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one simulator per screen class and setting from the Mac's set, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
 | `scripts/tf.sh before\|status\|phone\|record` | The lead's side of the TestFlight pipeline. See "TestFlight". |
 | `scripts/ci.sh` | One job on a GitHub-hosted Mac. Only the queue's `actions` host calls it. See "GitHub Actions". |
-| `scripts/phone-check.sh [--out <dir>] [--no-reinstall]` | The phone check on the test iPhone, through the queue's `device` host: live motion, a held message's haptics, a countdown's Live Activity and the scanner's camera, each proven by the app's hardware counts. `scripts/testflight.sh` runs it beside every archive and stops the upload on a failure. Writes `<dir>/verdict` (pass, fail or away), then puts a normal Plain Dev back. See `docs/testing.md`, "The phone check". |
+| `scripts/phone-check.sh [--out <dir>] [--no-reinstall]` | The phone check on the test iPhone, through the queue's `device` host: live motion, a held message's haptics, a countdown's Live Activity and the scanner's camera, each proven by the app's hardware counts. `scripts/testflight.sh` runs it beside every archive and stops the upload on a failure. Writes `<dir>/verdict` (pass, fail or away; `<dir>` is the queue's `PLAIN_REMOTE_OUT` unless given), then puts a normal Plain Dev back. See `docs/testing.md`, "The phone check". |
 | `scripts/phone-smoke.sh [--tap-in]` | The phone smoke: Messages' notification extension and countdowns on the spare test iPhone, from a scripted sender on the dev server, through the queue's `device` host. Before a Messages feature's first TestFlight. See `docs/testing.md`, "Phone smoke". |
 | `scripts/shot.sh <name>` | Screenshots every active display of the device into `build/shots/<name>-<display>.png` (the Duo's two, or a single-display iPhone's one). |
 
@@ -56,7 +56,8 @@ lines.
 ## Test Macs
 
 Every build, test and perf job runs on a test Mac (test Mac 1 or test Mac 2), or in one of this
-Mac's shared slots, so the owner can keep working here. Every job goes through the shared queue,
+Mac's shared slots, so the owner can keep working here. Phone jobs (`device`) run on the test Mac named
+by `PLAIN_PHONE_HOST` ("Device setup", below). Every job goes through the shared queue,
 `~/.claude/scripts/plain-remote.zsh <host> <lane> '<command>'`: two job slots per test Mac (and one
 or two on this Mac, `local`, nice'd), taken in arrival order, one job per lane at a time, build and tests
 batched into one job. `scripts/check.sh` uses it for you.
@@ -200,10 +201,28 @@ needs up to two of the account's 5 Macs, one after the other.
 
 ## Device setup
 
-The device is the spare test iPhone (an iPhone 14 Pro) wired to the owner's Mac; device jobs go
-through the queue's `device` host (`~/.claude/scripts/plain-remote.zsh device <lane> '<cmd>'`), one
-at a time. The owner's own Duo is never used unless he says it is free; then Plain Dev only,
-launched silently, no settings changed, nothing deleted (the queue's `duo` host).
+The device is the spare test iPhone (an iPhone 14 Pro); device jobs go through the queue's `device`
+host (`~/.claude/scripts/plain-remote.zsh device <lane> '<cmd>'`), one at a time. The owner's own Duo
+is never used unless he says it is free; then Plain Dev only, launched silently, no settings changed,
+nothing deleted (the queue's `duo` host, always on the owner's Mac).
+
+`PLAIN_PHONE_HOST` in the main checkout's `scripts/local.env` names the test Mac that runs the device
+jobs, so they need nothing from the owner's Mac but its queue. That Mac must be paired with the phone
+(cable or Wi-Fi), have a development certificate of our team in its login keychain, and be logged in on
+its screen. Not set, or `PLAIN_PHONE_HOST=` before one command: the job runs on this Mac, in the
+worktree, with the phone here. On a test Mac:
+
+- The job takes one of the host's build places and the phone's lock there (`/tmp/plain-device.lock`).
+  A job that waits for the phone keeps no other job from a place.
+- It runs in that Mac's desktop session, as a one-off LaunchAgent (`plain.desk.<lane>.<random>`, its
+  files in `/tmp/plain-desk.<random>`): over ssh the login keychain is locked, and `codesign` fails
+  with `errSecInternalComponent`. Nothing is installed; when the job ends, is stopped or loses its
+  client, the agent and all it started go. Its output comes back as one stream.
+- `PLAIN_REMOTE_OUT=<dir>` brings results home. The command writes to `"$PLAIN_REMOTE_OUT"`; the
+  folder arrives in `<dir>` when the job ends, whatever its exit, and a file named `verdict` in it as
+  soon as it is written. Everything else stays in the lane on the test Mac: copy it with `rsync`, also
+  the row `scripts/perf-gate.sh --device` adds to the lane's `docs/perf-log.md`, before the lane's next job.
+- `scripts/phone-smoke.sh` does not run there (`docs/testing.md`, "Phone smoke").
 
 The device scripts read the phone's UDID from `PLAIN_DEVICE`, or from `scripts/local.env`
 (gitignored):

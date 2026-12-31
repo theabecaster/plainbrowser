@@ -147,9 +147,31 @@ while (1) {
   syswrite(STDOUT, $b) or exit 0;
 }
 EOF
+# launchctl: the desktop session of a fake host. An agent runs in a session of its own, with none of
+# its starter's environment, until it is booted out; its pid is in agents/<name>, and agents.log names
+# all that ever ran. While logged-out exists nobody is logged in.
+mkdir -p $T/agents
+cat >$T/bin/launchctl <<EOF
+#!/bin/zsh
+n=\${2##*/} A=$T/agents
+case \$1 in
+  print) [[ \$2 == gui/<-> ]] && { [[ ! -e $T/logged-out ]]; exit; }; [[ -e \$A/\$n ]] ;;
+  bootstrap)
+    [[ \$3 != */LaunchAgents/* ]] || exit 1
+    n=\$(plutil -extract Label raw \$3) args=(\${(f)"\$(plutil -extract ProgramArguments json -o - \$3 | jq -r '.[]')"})
+    env -i PATH=$T/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME=/var/empty perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' \$args </dev/null >/dev/null 2>&1 &
+    print \$! >\$A/\$n; print \$n >>$T/agents.log ;;
+  bootout)
+    [[ -e \$A/\$n ]] || exit 3
+    p=\$(<\$A/\$n); kill \$p 2>/dev/null
+    for i in {1..50}; do kill -0 \$p 2>/dev/null || break; sleep 0.1; done
+    rm -f \$A/\$n; kill -KILL -- -\$p 2>/dev/null; true ;;
+esac
+EOF
+chmod +x $T/bin/launchctl
 export PATH=$T/bin:$PATH HOME=$T/hosts/local/home PLAIN_REMOTE_TMP=$T/hosts/local/tmp
 export PLAIN_BUILD_HOSTS="mac1=fake1 mac2=fake2" PLAIN_LOCAL_SLOTS=2 PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
-unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_REMOTE_GATE_HOOK PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL PLAIN_ACTIONS_SLOTS PLAIN_ACTIONS_DENY
+unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_REMOTE_GATE_HOOK PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL PLAIN_ACTIONS_SLOTS PLAIN_ACTIONS_DENY PLAIN_PHONE_HOST PLAIN_REMOTE_OUT PLAIN_DEVICE PLAIN_DUO_DEVICE PLAIN_REPO PLAIN_PHONE PLAIN_ON_DEVICE
 # The need field of the one-slot tickets the tests make by hand (an older copy under test may
 # spell it another way: PLAIN_REMOTE_TEST_ONE).
 one=${PLAIN_REMOTE_TEST_ONE:-s}
@@ -211,7 +233,7 @@ free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tm
 reset_hosts() {
   local h
   stop_all
-  unset PLAIN_REMOTE_GATE_HOOK PLAIN_SIM_SLOTS PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL
+  unset PLAIN_REPO PLAIN_REMOTE_GATE_HOOK PLAIN_SIM_SLOTS PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL
   export PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
   [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/hooked $T/b-dead $T/stop $T/ssh.log $T/eat-ran $T/stall-sync $T/stall.pid $T/stall-gate $T/gate.pid $T/drop-ack $T/down.* $T/hang.* $T/hung.* $T/mute.* $T/cut.* $T/child.* $T/cmdpid.* $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
@@ -1112,7 +1134,139 @@ test_owner_here() {
   check "a local job still runs here" wait_for "finished o4 && [[ \$(rc_of o4) == 0 ]]" 60
 }
 
-all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone client_silent wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions)
+# The phone jobs. phone_env <test id> <Duo id> [<phone host>] writes the main checkout's local.env.
+phone_env() {
+  export PLAIN_REPO=$T/main; mkdir -p $PLAIN_REPO/scripts
+  print -l "PLAIN_DEVICE=$1   # the test iPhone" "PLAIN_DUO_DEVICE=$2" ${3:+PLAIN_PHONE_HOST=$3} >$PLAIN_REPO/scripts/local.env
+}
+phone_free() { /usr/bin/lockf -s -t 0 -k $T/hosts/$1/tmp/plain-device.lock true; }
+agents() { local a=($T/agents/*(N)); print ${#a}; }
+phone_waits() { local f=($T/hosts/$2/tmp/plain-device.lock.line/*.$1(N)); (( ${#f} )); }
+# Nothing of a phone job is left on host $1: agent, files, phone, ticket (the phone's line too), lease.
+phone_clean() {
+  local left=($T/agents/*(N) $T/hosts/$1/tmp/plain-desk.*(N) $T/hosts/$1/tmp/plain-device.lock.line/*(N))
+  (( ! ${#left} )) && phone_free $1 && [[ $(tickets $1)$(leases $1) == 00 ]]
+}
+test_phone() {
+  local show='PRE=print -r -- "$PLAIN_ON_DEVICE $PLAIN_PHONE $PLAIN_DEVICE [${PLAIN_PHONE_HOST:-}] $PWD" >'$T/env.
+  # Not set: here, in the worktree, no agent. An empty one in the environment wins over local.env.
+  phone_env test-1 duo-1
+  job d1 device ${show}d1; check "not set: it runs" wait_for "started d1" 30
+  check "not set: it holds the phone here" eval "! phone_free local && phone_free fake2"
+  go d1; check "not set: it ends" wait_for "finished d1 && [[ \$(rc_of d1) == 0 ]]" 30
+  check "not set: in the worktree, on the test phone" eval "[[ \"\$(<$T/env.d1)\" == '1 test test-1 [] $T/repo' ]]"
+  phone_env test-1 duo-1 mac2
+  go d2; job d2 device ${show}d2 PLAIN_PHONE_HOST=
+  check "set to nothing in the environment: here too" wait_for "finished d2 && [[ \"\$(<$T/env.d2)\" == '1 test test-1 [] $T/repo' ]]" 30
+  check "and no agent ran" eval "[[ ! -e $T/agents.log ]]"
+  # Refused, set or not: the Duo's id, an id missing, a host that is no test Mac.
+  go r1 r2 r3 r4 u1
+  phone_env duo-1 duo-1; job r1 device; wait_for "finished r1" 30
+  phone_env duo-1 duo-1 mac2; job r2 device
+  check "the Duo's id is refused, set or not" wait_for "finished r2 && [[ \$(rc_of r1)\$(rc_of r2) == 22 ]] && grep -q \"owner's Duo\" $T/out.r1 && grep -q \"owner's Duo\" $T/out.r2" 30
+  phone_env test-1 "" mac2; job r3 device; wait_for "finished r3" 30
+  phone_env test-1 duo-1 mac9; job r4 device
+  check "so are a missing id and an unknown host" wait_for "finished r4 && [[ \$(rc_of r3)\$(rc_of r4) == 22 ]]" 30
+  check "none of them ran" eval "! grep -q start:r $T/events"
+  phone_env test-1 duo-1 mac2; job u1 duo ${show}u1
+  check "the duo host stays here" wait_for "finished u1 && [[ \"\$(<$T/env.u1)\" == '1 duo duo-1 [] $T/repo' && ! -e $T/agents.log ]]" 30
+  # Set: on the test Mac, in its desktop session, in a build place, holding the phone.
+  export PLAIN_SIM_SLOTS="mac2=1"
+  job h1 device ${show}h1; check "set: it runs" wait_for "started h1" 30
+  check "set: one agent, and the phone held there, not here" eval "[[ \$(agents) == 1 ]] && ! phone_free fake2 && phone_free local"
+  go h1; check "set: it ends" wait_for "finished h1 && [[ \$(rc_of h1) == 0 ]]" 30
+  check "set: there, on the test phone, with the host's alias" eval "[[ \"\$(<$T/env.h1)\" == '1 test test-1 [mac2] $T/hosts/fake2/home' ]]"
+  check "set: in the build-only place" eval "[[ \$(cut -f1-3 $T/hosts/fake2/home/plain-lanes/.queue.log | tr '\t' ' ') == 'h1 mac2 2' ]]"
+  check "set: nothing is left" phone_clean fake2
+  # The output comes as it is written, in order, and the command's status is the job's.
+  local s
+  for s in 3 75 143; do
+    print $s >$T/exit.x$s; go x$s; job x$s device "PRE=echo one; echo two >&2; echo three"
+    check "exit $s passes through" wait_for "finished x$s && [[ \$(rc_of x$s) == $s ]]" 30
+  done
+  check "with its output in order" eval "[[ \$(grep -xE 'one|two|three' $T/out.x3 | tr '\n' ' ') == 'one two three ' ]]"
+  check "each ran once" eval "[[ \$(ran_count x3)\$(ran_count x75)\$(ran_count x143) == 111 ]]"
+  : >$T/logged-out; go lo; job lo device
+  check "nobody logged in: it says so, and never runs" wait_for "finished lo && [[ \$(rc_of lo) == 1 ]] && grep -q 'no desktop session' $T/out.lo && ! started lo" 30
+  rm -f $T/logged-out
+}
+# One phone job at a time, in arrival order, on a Mac with two places; the one that waits for the
+# phone keeps no other job from the second place.
+test_phone_turns() {
+  phone_env test-1 duo-1 mac1
+  job p1 device; check "the first runs" wait_for "started p1" 30
+  job p2 device; check "the second waits for the phone" wait_for "phone_waits p2 fake1" 30
+  job p3 device; check "so does the third" wait_for "phone_waits p3 fake1" 30
+  go o; job o mac1
+  check "another job takes the free place meanwhile" wait_for "finished o && [[ \$(rc_of o) == 0 ]] && ! started p2" 30
+  kill -TERM $(<$T/pid.p3)
+  check "a phone job withdrawn while it waits leaves no ticket" wait_for "finished p3 && ! phone_waits p3 fake1" 60
+  go p1 p2
+  check "the second runs after the first" wait_for "finished p1 && finished p2 && [[ \$(rc_of p1)\$(rc_of p2) == 00 ]]" 60
+  check "never both at once" eval "[[ \$(grep -xE '(start|end):p[12]' $T/events | tr '\n' ' ') == 'start:p1 end:p1 start:p2 end:p2 ' ]]"
+  check "the withdrawn one never ran" eval "! started p3"
+  check "nothing is left" wait_for "phone_clean fake1" 30
+}
+# A phone job withdrawn while it runs: the agent, its command (a child that ignores TERM too), its
+# files, the phone and the place all go, however the client or the job's own shell ends.
+test_phone_gone() {
+  export PLAIN_REMOTE_BEAT=1 PLAIN_REMOTE_KILL=6
+  phone_env test-1 duo-1 mac1
+  local how name d
+  for how in TERM KILL cut; do
+    name=g$how
+    job $name device BG=2; check "$how: the job runs" wait_for "started $name && [[ -s $T/child.$name ]]" 30
+    if [[ $how == cut ]]; then : >$T/cut.fake1; else kill -$how $(<$T/pid.$name); fi
+    check "$how: its command and child end" wait_for "job_gone $name" 60
+    check "$how: no agent, file, lock, ticket or lease is left" wait_for "phone_clean fake1" 60
+    check "$how: the place is free" wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/fake1/tmp/plain-sim-2.lock true" 30
+    rm -f $T/cut.fake1
+  done
+  # The shell that waits for the agent is killed outright: the agent ends its command and itself.
+  job gd device BG=2; check "desk killed: the job runs" wait_for "started gd && [[ -s $T/child.gd ]]" 30
+  d=($T/hosts/fake1/tmp/plain-desk.*(N)); kill -KILL $(<$d[1]/desk)
+  check "desk killed: its command and child end" wait_for "job_gone gd" 60
+  check "desk killed: the agent removes itself and its files" wait_for "phone_clean fake1" 60
+  # The agent killed outright: the job ends, not with 0.
+  job ga device BG=1; check "agent killed: the job runs" wait_for "started ga && [[ -s $T/child.ga ]]" 30
+  d=($T/hosts/fake1/tmp/plain-desk.*(N)); kill -KILL $(<$d[1]/pid)
+  check "agent killed: the job says so" wait_for "finished ga && [[ \$(rc_of ga) == 1 ]] && grep -q 'ended without a result' $T/out.ga" 60
+  check "agent killed: its command and child end" wait_for "job_gone ga && phone_clean fake1" 30
+}
+# What a phone job wrote comes home: the verdict while it still runs, the rest at its end, after a
+# pass, a failure and a phone away. The TestFlight gate (phone-gate.zsh) reads it as from this Mac.
+test_phone_home() {
+  export PLAIN_REMOTE_BEAT=1
+  phone_env test-1 duo-1 mac2
+  mkdir -p $T/repo/build/r1; print old >$T/repo/build/r1/verdict
+  job v1 device 'PRE=print -r -- "t pass x=1" >$PLAIN_REMOTE_OUT/verdict; mkdir $PLAIN_REMOTE_OUT/deep; print more >$PLAIN_REMOTE_OUT/deep/log; until [ -e '$T/go.more' ] || [ -e '$T/stop' ]; do sleep 0.1; done' PLAIN_REMOTE_OUT=build/r1
+  check "the job runs" wait_for "started v1" 30
+  check "an older verdict is gone" eval "[[ ! -e $T/repo/build/r1/verdict ]]"
+  go v1
+  check "the verdict is home while the job runs" wait_for "[[ \$(cat $T/repo/build/r1/verdict 2>/dev/null) == 't pass x=1' ]] && ! finished v1" 60
+  go more
+  check "the rest comes at its end" wait_for "finished v1 && [[ \$(rc_of v1) == 0 && \$(<$T/repo/build/r1/deep/log) == more ]]" 60
+  check "and goes from the test Mac" eval "[[ -z \$(find $T/hosts/fake2/home/plain-lanes/v1/build/device-out -type f) ]]"
+  go n1; job n1 device
+  check "with no folder asked for, it says where the files are" wait_for "finished n1 && grep -q 'stays on mac2' $T/out.n1" 30
+  # The gate through the installed queue.
+  mkdir -p $HOME/.claude/scripts $T/hosts/fake2/home/scripts; cp $queue $HOME/.claude/scripts/plain-remote.zsh
+  print -r -- '#!/bin/zsh
+read -r code words <$HOME/say
+print -r -- "$4 $words" >$2/verdict; print evidence >$2/evidence.txt; exit $code' >$T/hosts/fake2/home/scripts/phone-check.sh
+  chmod +x $T/hosts/fake2/home/scripts/phone-check.sh
+  source ${self:h}/phone-gate.zsh
+  local say want
+  for say want in "0 pass motion=600" "0 PASS motion=600" "1 fail 1 of 4 failed" "1 FAIL 1 of 4 failed" "3 away the phone is locked" "0 NOT RUN: the phone is locked"; do
+    print -r -- $say >$T/hosts/fake2/home/say
+    ( cd $T/repo; unset PHONE_GATE_PID; PLAIN_PHONE_GATE_MAX=120
+      phone_gate_start build/gate lane; phone_gate_wait; r=$?; wait $PHONE_GATE_PID; print "gate:$r job:$?" ) >$T/out.gate 2>&1
+    check "the gate hears \"$say\" from the test Mac" eval "grep -qF -- '${want#* }' $T/out.gate && grep -qx 'gate:${want%% *} job:${say%% *}' $T/out.gate && [[ \$(<$T/repo/build/gate/evidence.txt) == evidence ]]"
+    rm -rf $T/repo/build/gate
+  done
+}
+
+all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone client_silent wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions phone phone_turns phone_gone phone_home)
 (( $# )) && all=(${(u)@})
 at_once=${PLAIN_REMOTE_TEST_JOBS:-12}
 [[ $at_once == <1-> ]] || { print -u2 "PLAIN_REMOTE_TEST_JOBS is a whole number"; exit 2; }
@@ -1126,7 +1280,7 @@ if (( ${#all} == 1 || at_once == 1 )); then
 else
   # Each test in a run of its own, the longest first. Its output is printed whole when it ends.
   typeset -A running
-  long=(actions client_gone client_silent wait_sync linux)
+  long=(actions phone_gone client_gone client_silent wait_sync linux)
   todo=(${(@)long:*all} ${(@)all:|long})
   while (( ${#todo} + ${#running} )); do
     while (( ${#todo} && ${#running} < at_once )); do

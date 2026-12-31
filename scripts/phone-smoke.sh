@@ -8,7 +8,8 @@
 # that Plain Dev is terminated (and launched again at the end if it was running).
 #
 # Run it through the queue's device host, never by hand:
-#   ~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in] [--after-zero] [--out <dir>]'
+#   PLAIN_PHONE_HOST= ~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in] [--after-zero] [--out <dir>]'
+# PLAIN_PHONE_HOST= keeps it on this Mac, where the sender's keys are; the phone must answer here.
 #
 # Steps (each PASS, FAIL or NOT OBSERVABLE, with evidence in <out>):
 #   A  Plain Dev terminated, a message: the extension (PlainNotifications) runs.
@@ -31,9 +32,13 @@
 set -uo pipefail
 source "${0:A:h}/lib/common.zsh"
 # The environment wins over scripts/local.env: above all the phone the queue checked (PLAIN_DEVICE).
-env_to=${PLAIN_SMOKE_TO:-} env_device=${PLAIN_DEVICE:-}
+env_to=${PLAIN_SMOKE_TO:-} env_device=${PLAIN_DEVICE:-} on_test_mac=${PLAIN_PHONE_HOST:-}
 [[ -f scripts/local.env ]] && source scripts/local.env
 PLAIN_SMOKE_TO=${env_to:-${PLAIN_SMOKE_TO:-}} PLAIN_DEVICE=${env_device:-${PLAIN_DEVICE:-}}
+if [[ -n $on_test_mac && ${PLAIN_ON_DEVICE:-} == 1 ]]; then
+  print -u2 "phone-smoke: not from a test Mac, the sender's keys are on the owner's Mac only: with the phone on this Mac's cable or Wi-Fi, queue it with PLAIN_PHONE_HOST= (empty)"
+  exit 2
+fi
 require_device
 
 TAP_IN=0 AFTER_ZERO=0 OUT="" MIN=2  # --tap-in: 4 (room for the tap before the cancel)

@@ -47,6 +47,20 @@ check "a verdict from another cut is never read" '[[ $(<$T/stale.rc) == 0 ]] && 
 run dead 'exit 7'
 check "a check that dies without a verdict goes on, loudly" '[[ $(<$T/dead.rc) == 0 ]] && grep -q "ended without a verdict (exit 7" $T/dead.out'
 
+# A queue that runs the check on another Mac gives it a folder of its own there (PLAIN_REMOTE_OUT) and
+# brings home what it writes; the gate's command must write there, with nothing said about the project.
+mkdir -p $T/home/.claude/scripts $T/tree/scripts $T/there
+print -r -- 'home=$PLAIN_REMOTE_OUT; unset PLAIN_NO_XCODEGEN; PLAIN_REMOTE_OUT=$PHONE_TEST_THERE zsh -c "$3"; r=$?
+cp $PHONE_TEST_THERE/* $home/; exit $r' > $T/home/.claude/scripts/plain-remote.zsh
+print -r -- '#!/bin/zsh
+print -r -- "$4 ${PHONE_TEST_SAY}${PLAIN_NO_XCODEGEN:+ old project}" > $2/verdict' > $T/tree/scripts/phone-check.sh
+chmod +x $T/tree/scripts/phone-check.sh
+for say in "pass motion=600" "fail 1 of 4 failed" "away the phone is locked"; do
+  unset PLAIN_PHONE_CHECK_CMD PHONE_GATE_PID
+  ( cd $T/tree && export HOME=$T/home PHONE_TEST_THERE=$T/there PHONE_TEST_SAY=$say && phone_gate_start $T/far lane && phone_gate_wait > $T/far.out 2>&1; print $? > $T/far.rc )
+  check "a check on another Mac: \"$say\" is heard" '[[ $(<$T/far.rc) == $([[ $say == fail* ]] && print 1 || print 0) ]] && grep -qF -- "${say#* }" $T/far.out && ! grep -q "old project" $T/far.out'
+done
+
 # The phone check itself on made-up phones: a full one is not run (never failed) and nothing is
 # built for it; one with room, or one that does not say, goes on to the build (which ends at once).
 mkdir $T/bin

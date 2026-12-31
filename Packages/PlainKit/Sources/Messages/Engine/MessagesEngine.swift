@@ -48,6 +48,8 @@ struct MessagesEngineConfiguration: Sendable {
     var historyUploadDelay: TimeInterval = FixedChoices.messagesHistoryUploadDelay
     /// Typing's own waits: real time, apart from `sleep`, whose test double jumps the clock.
     var typingWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// An element each time the network path comes back or changes. Nil: nothing is watched (tests).
+    var networkReturns: (@Sendable () -> AsyncStream<Void>)? = nil
     /// Nil leaves no journal attached until `attachCountdownIntakeJournal(_:)` is called.
     var countdownJournalDirectory: URL? = nil
     /// Tests inject their own, so they never race with `ServerTime.shared`.
@@ -317,6 +319,8 @@ actor MessagesEngine: MessagesBackend {
 
     let config: MessagesEngineConfiguration
     let api: MessagesAPI
+    /// The live session's, for answers, which come in outside the actor.
+    nonisolated let liveReach: Mutex<ServerReach>
     nonisolated let apiBaseURL: URL
     nonisolated let engineID: UUID
     nonisolated let clientHeader: String
@@ -338,7 +342,7 @@ actor MessagesEngine: MessagesBackend {
         case adoptSameAccount, adoptOtherAccount, erase, ended, startFresh
     }
 
-    var current: AccountSession
+    var current: AccountSession { didSet { liveReach.withLock { [reach = current.reach] in $0 = reach } } }
     private var generations: UInt64 = 0
     /// Extra bumps for countdown session-epoch changes (ban, unban) that do not call
     /// `replaceSession`.
@@ -1888,6 +1892,8 @@ actor MessagesEngine: MessagesBackend {
         engineID = id
         clientHeader = config.clientHeader
         let engineBox = WeakEngineBox()
+        let first = AccountSession(key: SessionKey(engine: id, generation: 0))
+        liveReach = Mutex(first.reach)
         api = MessagesAPI(
             baseURL: config.baseURL ?? config.server.apiBaseURL,
             clientHeader: config.clientHeader,
@@ -1897,11 +1903,21 @@ actor MessagesEngine: MessagesBackend {
                 let engine = engineBox.ref.withLock { $0.engine }
                 guard let engine else { return true }
                 return await engine.refusesAuthenticatedRequest()
+            },
+            onAnswer: { request in
+                guard let engine = engineBox.ref.withLock({ $0.engine }) else { return }
+                let reach = engine.liveReach.withLock { $0 }
+                guard reach.answered(request) else { return }
+                MessagesEngine.$bound.withValue(nil) {
+                    LifecycleGateContext.$heldEngines.withValue([]) {
+                        _ = Task { await engine.serverReturned(for: reach) }
+                    }
+                }
             }
         )
         countdownEffectsStore = CountdownAccountEffectsStore(storeDirectory: config.directory)
         countdownIntakeJournal = config.countdownJournalDirectory.map { CountdownIntakeJournal(directory: $0) }
-        current = AccountSession(key: SessionKey(engine: id, generation: 0))
+        current = first
         engineBox.ref.withLock { $0.engine = self }
     }
 
@@ -2981,6 +2997,7 @@ actor MessagesEngine: MessagesBackend {
                 Task(priority: .background) { await self.findPackageMentionsInBackground() }
                 Task(priority: .background) { await self.dropGonePins() }
                 await resume()
+                await serverMayBeBack()
                 // What came meanwhile is read in the conversation on screen, and its signal runs
                 // again. One may leave, or Plain go again, while another is read.
                 for visible in visibleConversations where active && visibleConversations.contains(visible) {
@@ -2994,6 +3011,9 @@ actor MessagesEngine: MessagesBackend {
             }
         } else {
             timesLeft += 1
+            // Before anything suspends: a quick return to the front starts its own.
+            scope?.pathTask?.cancel()
+            scope?.pathTask = nil
             await withSession(orElse: ()) {
                 await syncOpenChatLoads()
                 // Before the stream goes: "stopped" to whoever sees this account typing.
@@ -3319,6 +3339,8 @@ actor MessagesEngine: MessagesBackend {
         outboxTask = nil
         outboxWake?.finish()
         outboxWake = nil
+        scope?.pathTask?.cancel()
+        scope?.pathTask = nil
         disarmServerTimeObserverForOutbox()
         cancelCountdownInFlightResetRetry(clearObligation: token == nil)
         cancelCountdownHoldRetry(resetAttempts: token == nil)

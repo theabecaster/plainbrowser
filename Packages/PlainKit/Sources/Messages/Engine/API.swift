@@ -83,6 +83,9 @@ struct MessagesAPI: Sendable {
     /// The one fence for authenticated requests: true fails them locally with
     /// `APIError.noLocalToken`, without touching the network.
     var refusesToken: (@Sendable () async -> Bool)? = nil
+    /// Runs at each answer of Plain's server, with its request. A 5xx can come from what stands in
+    /// front of it, and a redirect's end from anywhere.
+    var onAnswer: (@Sendable (URLRequest) -> Void)? = nil
 
     private struct ErrorHead: Decodable {
         let error: String
@@ -146,6 +149,7 @@ struct MessagesAPI: Sendable {
         if serverTime !== ServerTime.shared {
             serverTime.observe(response)
         }
+        if response.statusCode < 500, response.url?.host() == baseURL.host() { onAnswer?(request) }
         guard (200..<300).contains(response.statusCode) else {
             throw Self.error(status: response.statusCode, data: data, response: response)
         }

@@ -19,7 +19,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -593,6 +595,101 @@ func TestS3RoundTrip(t *testing.T) {
 	})
 }
 
+// Each page is handed over by itself, may be deleted at once, and the first
+// error ends the listing.
+func TestS3ListPagesOneAtATime(t *testing.T) {
+	forStyles(t, func(t *testing.T, f *fakeS3, s *S3) {
+		ctx := context.Background()
+		for i := range 5 {
+			if err := s.Put(ctx, fmt.Sprintf("p/%d", i), nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var sizes []int
+		if err := s.ListPages(ctx, "p/", func(page []Object) error {
+			sizes = append(sizes, len(page))
+			for _, o := range page {
+				if err := s.Delete(ctx, o.Key); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil || fmt.Sprint(sizes) != "[2 2 1]" {
+			t.Fatalf("%v %v", sizes, err)
+		}
+		if left, _ := s.List(ctx, "p/"); len(left) != 0 {
+			t.Fatalf("%v", left)
+		}
+		for i := range 5 {
+			_ = s.Put(ctx, fmt.Sprintf("p/%d", i), nil)
+		}
+		stop, calls := errors.New("stop"), 0
+		if err := s.ListPages(ctx, "p/", func([]Object) error { calls++; return stop }); !errors.Is(err, stop) || calls != 1 {
+			t.Fatalf("%v after %d pages", err, calls)
+		}
+	})
+}
+
+// PutStream sends a body it does not hold, for longer than the client's
+// timeout if need be, and stores the announced bytes or nothing.
+func TestS3PutStream(t *testing.T) {
+	forStyles(t, func(t *testing.T, f *fakeS3, s *S3) {
+		ctx := context.Background()
+		body := bytes.Repeat([]byte("0123456789abcdef"), 1<<14)
+		sum := sha256.Sum256(body)
+		size := int64(len(body))
+		if err := s.PutStream(ctx, trickyKeys[2], size, sum[:], bytes.NewReader(body)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Get(ctx, trickyKeys[2]); err != nil || !bytes.Equal(got, body) {
+			t.Fatalf("%d bytes, %v", len(got), err)
+		}
+		if info, err := s.Head(ctx, trickyKeys[2]); err != nil || !bytes.Equal(info.SHA256, sum[:]) {
+			t.Fatalf("%+v %v", info, err)
+		}
+		broken := errors.New("broken")
+		other := bytes.Clone(body)
+		other[5] ^= 1
+		for name, r := range map[string]io.Reader{
+			"other bytes": bytes.NewReader(other),
+			"too short":   bytes.NewReader(body[:len(body)-1]),
+			"breaks off":  io.MultiReader(bytes.NewReader(body[:1<<17]), iotest.ErrReader(broken)),
+		} {
+			if err := s.PutStream(ctx, "bad", size, sum[:], r); err == nil {
+				t.Errorf("%s: stored", name)
+			}
+			if _, err := s.Get(ctx, "bad"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		n := f.count()
+		for _, err := range []error{s.PutStream(ctx, "a//b", size, sum[:], bytes.NewReader(body)), s.PutStream(ctx, "k", 0, sum[:], bytes.NewReader(nil)),
+			s.PutStream(ctx, "k", size, sum[:5], bytes.NewReader(body))} {
+			if err == nil {
+				t.Error("a bad argument passed")
+			}
+		}
+		if f.count() != n {
+			t.Error("a bad argument made a request")
+		}
+		s.http.Timeout = 50 * time.Millisecond
+		slow := io.MultiReader(bytes.NewReader(body[:1<<17]), readerFunc(func([]byte) (int, error) { time.Sleep(200 * time.Millisecond); return 0, io.EOF }), bytes.NewReader(body[1<<17:]))
+		if err := s.PutStream(ctx, "slow", size, sum[:], slow); err != nil {
+			t.Fatalf("a slow body: %v", err)
+		}
+		short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		wait := readerFunc(func([]byte) (int, error) { <-short.Done(); return 0, short.Err() })
+		if err := s.PutStream(short, "never", size, sum[:], wait); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
 func TestS3ListPagesAndPrefix(t *testing.T) {
 	forStyles(t, func(t *testing.T, f *fakeS3, s *S3) {
 		ctx := context.Background()
@@ -1016,4 +1113,41 @@ func FuzzURIEncode(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Many reads at once, again and again, go over the connections they have.
+func TestS3KeepsItsConnections(t *testing.T) {
+	var opened atomic.Int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(20 * time.Millisecond)
+		_, _ = w.Write(make([]byte, 4096))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	s, err := NewS3(S3Config{Endpoint: srv.URL, Region: "auto", Bucket: testBucket, AccessKey: testAccess, SecretKey: testSecret, PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.http.CloseIdleConnections()
+	for range 10 {
+		var wg sync.WaitGroup
+		for range idleConns {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := s.Get(context.Background(), "parts/a"); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	if n := opened.Load(); n > 2*idleConns {
+		t.Fatalf("%d connections for %d reads at once", n, idleConns)
+	}
 }

@@ -2,7 +2,7 @@
 
 Esta es una traducción de cortesía. Si hay alguna diferencia, rige la versión en inglés: https://plainbrowser.com/terms
 
-Actualizado el 28 de diciembre de 2026.
+Actualizado el 31 de diciembre de 2026.
 
 Estos términos se aplican cuando usas Mensajes y Comentarios del sitio de Plain. Navegar con Plain no requiere una cuenta ni ningún acuerdo más allá de la licencia de la app. Al crear o usar una cuenta, aceptas estos términos.
 

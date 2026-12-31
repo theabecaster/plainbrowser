@@ -601,7 +601,7 @@ func (t *Team) cmdNewDevice(o *cliOut) error {
 // policy's date in the same commit; the sentences must carry chatReadMarker
 // (TestChatReadPolicyFollowsThePublishedPolicy holds the three together). A var
 // only so tests can set it.
-var chatReadPolicy = "2026-12-28"
+var chatReadPolicy = "2026-12-31"
 
 // chatReadMarker is a phrase the owner's reading-log sentences carry. If the
 // wording changes, change the marker with chatReadPolicy.

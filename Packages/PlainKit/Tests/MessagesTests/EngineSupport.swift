@@ -353,9 +353,13 @@ struct Pair {
         let pictureWait = ClockHold()
         // Waits are recorded and pass on the test clock, so a retry ladder runs in milliseconds.
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
-            if let beforeSleep { await beforeSleep(seconds) }
+            if let beforeSleep {
+                await beforeSleep(seconds)
+                // A wait cancelled while held moves no time, or it would end the others still held.
+                if Task.isCancelled { return }
+            }
             sleeps.record(seconds)
-            // A wait cancelled while held moves no time, or it would end a card's wait still held.
+            // The same for a card's wait.
             if await pictureWait.wait(), Task.isCancelled { return }
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))

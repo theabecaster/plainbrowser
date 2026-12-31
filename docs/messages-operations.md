@@ -50,7 +50,7 @@ loses nothing (7.7).
 | Dedup keys, idempotency keys, `unread_items` | Postgres | 37 days; 24 hours; 30 days (wire §7) |
 | Conversations, member lists, commits | Postgres | `expire_history`: when no account that was ever a member (named in any of its commits) exists any more, so a former member can still read its queue's commits and download what was shared before it left |
 | Blocks, `accepted` pairs, requests | Postgres | Unblock; Delete Account of either side |
-| Attachment rows and objects | Postgres, bucket | Section 8 |
+| Attachment rows and objects, with the ranges and SHA-256 of an unfinished upload's encrypted parts | Postgres, bucket | Section 8 |
 | Reports, `sanctions`, tombstones, pending cases, `ops_log`, invites | Postgres | Moderation 8 and 9 |
 | `rate_counters`, upload counters | Postgres | 2 days; 7 days |
 | `deletion_list` rows | Postgres | 35 days |
@@ -157,6 +157,8 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 |---|---|---|
 | `tick` | 60 s | Nothing. Sets `server_state.tick = now()` (7.3) |
 | `attachments` | 60 s | Section 8.1 |
+| `assemble` | 60 s, and at once after an upload's last part | Nothing. Writes each whole upload in parts as its final object (8.1, "Parts"). Beside the other jobs (`Job.Leased`), 2 uploads at once; a run takes new ones for 5 minutes and ends within 6 |
+| `attachment_parts` | 60 s | Section 8.1, "Parts". Beside the other jobs (`Job.Leased`): one upload can hold 2,048 objects |
 | `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
 | `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` |
 | `reconcile_bans` | 1 h | Writes a banned account's missing tombstone rows (every tag of its sign-in methods, what its ban wrote), never removes one; it brings back rows the tag-only key lost before migration 0044 (moderation 7.5). A deleted account's rows are left: its object may be a stale one of an earlier ban. Makes each `banned/` object agree with the database (the truth outside a restore) where it records the ban: a live account's missing or stale object is written again (its time, rule, and its tombstones' and methods' tags), the object of a live account that is not banned is removed, and a deleted account with tombstones gets a lost object written again, or the tombstone tags an object lacks added to it (a restore rebuilds tombstones from the objects). A deleted account with no tombstones is never touched: its object may be the ban's only record (`auth/banreconcile.go`; moderation-cli "Known residual") |
@@ -448,9 +450,11 @@ The wire spec (§9) owns reserve, finalize, download and the row states `reserve
 Each step is its own transaction over at most 500 rows.
 
 1. **Stale reservations.** Rows `reserved`, or `finalizing` with an attempt older than 10
-   minutes, whose reservation is older than 1 hour: set `failed` and `failed_at = now()`
+   minutes, whose reservation is older than 1 hour, an upload in parts only once it is 7 days old
+   or, not whole, had no new part for 1 hour (24 hours once an eighth of it or 1 MiB is stored): set `failed` and `failed_at = now()`
    (conditionally on the state and attempt id read), and in the same transaction subtract the
-   reservation from its upload counter, once.
+   reservation from its upload counter, once; not one that stored a part, or reserving and giving
+   up in turn would pass the day quota.
 2. **Expiry.** Rows `final` with `finalized_at + 30 days <= now()`: set `failed`, `failed_at =
    now()`. Downloads already answer `410 gone` from that instant, whether or not the job has
    run (wire §9).
@@ -458,8 +462,31 @@ Each step is its own transaction over at most 500 rows.
    it (wire §9); 2xx or "not found" marks it.
 4. **Objects.** For rows `failed` whose objects are not yet marked gone: delete the staging
    object and the final object. A 2xx or "not found" answer for both sets `objects_gone_at`;
-   anything else leaves the row for the next pass.
+   anything else leaves the row for the next pass. An upload in parts comes once its parts are
+   gone, so the storage budget counts it until then.
 5. **Rows.** Delete rows with `objects_gone_at` more than 24 hours old.
+
+**Parts** (wire §9 "Parts") lie under `parts/<random>/`, one object each. The `assemble` job reads
+an upload's parts in order, at most 4 MiB and 64 parts ahead, and streams them into the final object
+in one PUT whose signature names the reserved SHA-256; nothing is written to disk. The process makes
+at most 128 of these reads at once. A read that fails is made once more. An attempt holds a lease of
+100 seconds from `attempt_at`, and renews it every 15 seconds while bytes move, for at most 5 minutes;
+one that stands still ends 100 seconds after its last byte. It stops at once when a renewal finds the upload ended or
+with another attempt. An attempt counts as dead 2 minutes after `attempt_at`, so none starts while
+another may still write; one the server's stop cuts off is given back at once. An attempt that failed
+is made again every minute, from the start, until the upload ends; the process remembers it and takes
+the uploads without a failed attempt first. While one upload takes long, the other assembler goes on
+looking for new ones. A PUT that got no answer may still be stored later: every PUT of an upload names
+the same length and SHA-256, so the bytes are the same, and the sweep (8.2) removes one that comes
+after the upload's end. Step 4 waits those 2 minutes for an
+upload in parts, so an attempt its end overtook leaves no object. No attempt starts after the
+upload's end; one that runs then may finish. A retry looks for the final object first and, if the
+store reports the reserved size and SHA-256 for it, only makes the row final.
+
+For an upload that is
+`final` or `failed`, the `attachment_parts` job lists that prefix and deletes what it finds, then
+sets `parts_gone_at` and deletes the ranges. It waits for a part still being written, at most 2
+minutes. Every key names the part's place and hash, so no write replaces another part.
 
 Delete Account sets the account's rows to `failed` (5.1), so its files go at the next pass.
 
@@ -473,6 +500,7 @@ database can make it delete a live file.
 |---|---|---|
 | The final-object prefix | 31 days, unless a `final` row that has not expired names the object | A final object's life is 30 days from finalize. A row can only spare an object, never condemn one. The job is daily, so an object with no such row is gone at most 32 days after it was written |
 | The staging prefix | 1 day | A staging object lives 1 hour |
+| `parts/` | 8 days | An upload in parts ends after 7 days |
 | `deleted/`, `removed/` | 35 days | 6.3 |
 | `banned/`, `restores/` | never | |
 
@@ -526,7 +554,7 @@ data and nothing about reports.
 | `db` | A `SELECT 1` failed or took over 5 seconds | Database service |
 | `bucket` | A list of the `banned/` prefix failed at 3 evaluations in a row | Bucket credentials. Until fixed, Delete Account and ban answer errors |
 | `job` | A job's `last_ok_at` is older than 3 times its interval plus 5 minutes | That job's `last_error` |
-| `objects` | A `failed` attachment row has waited over 1 hour for its objects to go | Bucket errors |
+| `objects` | A `failed` attachment row has waited over 1 hour for its objects or parts to go | Bucket errors |
 | `deletes` | A `deletion_list` row has had `notified_at` null for over 1 hour (a reconcile that fails shows as `job`) | The log |
 | `apns` | APNs refused the provider token, or over half of at least 20 pushes failed in the last 10 minutes | The key |
 | `apns_off` | Prod runs with no push provider. Config refuses to start prod without the key, so this is the second line | `PLAIN_APNS_*` |
@@ -538,7 +566,7 @@ data and nothing about reports.
 | `accounts_day` | Today's new accounts with a handle reach 80 % of the 500 a day (auth §11). Past it, a new account answers `429 signups_paused` until the UTC day ends | Look for a sign-up wave in the log; raise the limit, or turn the invite gate on |
 | `archive` | `pg_stat_archiver.last_failed_time` is later than `last_archived_time`, for the last 60 evaluations | The Backups tab; restores are at risk |
 | `disk` | `pg_database_size` is over 85 % of the setting `PLAIN_DB_VOLUME_BYTES` | Grow the volume; find the growth |
-| `errors` | Over 5 % of at least 100 API requests in the last 10 minutes answered 5xx | The log, by route |
+| `errors` | Over 5 % of at least 100 API requests in the last 10 minutes answered 5xx. A 503 by design (`not_ready` of an upload in parts, wire §9) counts neither as a request nor as a failure, so many of them hide nothing | The log, by route |
 
 ### 9.3 The owner's routine
 
@@ -634,6 +662,81 @@ tried again at the next run with the same text and the same Resend idempotency k
 place, and is recorded done only once a send answered. No
 address: nothing is mailed; `team status` shows the state.
 
+### 9.8 Checking uploads in parts on dev
+
+`plain-friends parts` sends real uploads through dev's edge, server and bucket. It takes the dev
+server or one on the same machine, and refuses every other host. On dev it acts as two of the test
+friends (`plain-friends`) with the state they saved, and never makes an account. It prints ids, times
+and counts, no token, key, address or account.
+
+The friends run on test Mac 1 as a service, from a build that may be older than the heartbeat. The
+program then **does not see that they run**, so stop the service first, by hand. Run the program
+there, with their state (`~/Library/Application Support/plain-friends`), then start the service
+again. These two commands keep its binary; `launchagent.sh uninstall` would delete it. A restart of
+the Mac starts the service too.
+
+```sh
+launchctl bootout gui/$(id -u)/com.plainbrowser.plain-friends
+pgrep -fl plain-friends                             # shows no friends any more
+```
+
+```sh
+cd tools/plain-friends && go build -o /tmp/plain-friends .
+/tmp/plain-friends parts -as ana,kai a              # one step first; then the rest, or: all
+/tmp/plain-friends parts -as ana,kai b c d e h i
+/tmp/plain-friends parts -as ana,kai f              # not twice in one clock hour; the second name sends
+/tmp/plain-friends parts -as ana,kai -times 2 g     # memory: read it between START and END
+/tmp/plain-friends parts -as ana,kai cleanup        # after a run that was killed; also lists what is final
+```
+
+```sh
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.plainbrowser.plain-friends.plist
+tools/plain-friends/launchagent.sh status           # running again
+```
+
+- **It refuses**, with exit 2 and before any request: dev without `-as`, two equal names, a name
+  without saved state, a halted friend, and a friend that runs. A friend runs when its heartbeat is
+  under 3 minutes old, or its process lives, and it did not say it stopped: after a kill, wait 3 minutes.
+  Without a heartbeat file, as with an older build, it goes on.
+- **There is no lock.** A friend started during a run does not notice it. The run looks at the
+  heartbeats before each step and each write of a friend's state, and stops there. Do not start one.
+- **A session that has ended** is signed in again once for each friend, and the output says so. As
+  when the friend does it, that is a new device and the friend's earlier one goes. The dev sign-in
+  would make a missing account, so it is used only when the server gave a reason for the end or the
+  other friend finds the account. When neither helps, start the friends once, stop them, run it again.
+  The dev sign-in secret comes from `PLAIN_DEV_AUTH_SECRET` or the Keychain, as for the friends.
+- **Their chat** is used as it is; without one it is made, with one message in it. Nothing is deleted.
+- **On a server on this machine** it can go without `-as`: it makes two accounts of its own there.
+  `-as` then needs `-state`, so the friends' dev sessions never go to another server.
+
+| Step | What | Part requests | Other requests |
+|---|---|---|---|
+| a | 1 MiB in 16 parts, final, downloaded by the other account, compared | 16 | 5 |
+| b | A repeat, other bytes for a stored range, an overlap; then a whole with another hash | 12 | 9 |
+| c | A part cut in the middle; one cut before its answer, which may be kept or not (it prints which); then going on | 7 | 5 |
+| d | The smallest object; says what shows of the bucket's SHA-256 | 1 | 5 |
+| e | 503 with `Retry-After`, four wrong `Content-Range`, 4 KiB at 5,120 and at 819 bit/s | 8 | 6 |
+| f | 2,048 parts of 4 KiB, timed; the second friend sends them | 2,048 | 15 |
+| g | 100 MiB in 104 parts, each time | 104 | 5 |
+| h | Giving up while parts are written, listed and deleted | 280 | 2 |
+| i | A direct upload, as apps 1.0 and 1.1.0 make it | 2 | 5 |
+
+- **Limit:** 2,400 part requests for one account in a UTC clock hour. The program counts its own and
+  refuses a step that could pass it. `all` with one `g` needs about 430 and 2,048.
+- **Time:** e takes 47 s and h 16 s wherever it runs. The rest depends on the line: f is 512 round
+  trips one after another (about 1.5 minutes at 150 ms), g is 200 MiB of traffic each time, up and down.
+- **Watch:** the service's memory during g; the log for `level` ERROR (a bucket whose HEAD lacks the
+  SHA-256 shows only there and as a step that is "not final after 6m0s") and for the job `assemble`.
+- **Stop:** Ctrl-C. It gives up what is open and lists the rest. It stops by itself at the first failure.
+- **What stays:** final objects cannot be given up; they expire after 30 days (about 111 MiB from `all`).
+- **Nothing left under `parts/`:** two minutes after the end the bucket lists no key with that prefix,
+  and this answers 0 and 0:
+
+```sql
+SELECT count(*) FILTER (WHERE parts_gone_at IS NULL), (SELECT count(*) FROM attachment_parts)
+FROM attachments WHERE parts_unit IS NOT NULL;
+```
+
 ## 10. Failure handling
 
 | Failure | Behavior |
@@ -660,8 +763,8 @@ address: nothing is mailed; `team status` shows the state.
 | `seq` floor after restore number `k` | `k × 2^40`; at most 8,000 restores |
 | Scheduler and check evaluation | 60 s |
 | Reconcile and `account_deleted` fan-out | Within 10 minutes |
-| Stale reservation | 1 hour; `finalizing` attempt 10 minutes (wire) |
-| Attachment life | 30 days; age sweep at 31 days; staging sweep at 1 day |
+| Stale reservation | 1 hour; `finalizing` attempt 10 minutes (wire); an upload in parts 7 days, or without a new part 1 hour, 24 hours once an eighth or 1 MiB is stored |
+| Attachment life | 30 days; age sweep at 31 days; staging sweep at 1 day, parts at 8 days |
 | `failed` attachment rows | Deleted 24 hours after their objects are gone |
 | Old database after a restore | Retired within 3 days |
 | Drill | Before phase 1, before public, after any change to 7.3 or 7.4 |

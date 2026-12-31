@@ -32,6 +32,11 @@ const (
 	notifyMax = 7900
 	// streamBuffer is each stream's event buffer (wire §6 server rule 2).
 	streamBuffer = 256
+	// hintBuffer is each stream's buffer of hints. One more is dropped: the
+	// client asks later anyway.
+	hintBuffer = 32
+	// eventReady says an upload in parts became its object (assemble.go).
+	eventReady = "attachment_ready"
 )
 
 // streamEvent is an event handed to a stream by the hub.
@@ -51,6 +56,9 @@ type stream struct {
 	// consumer: it closes with resync.
 	events   chan streamEvent
 	overflow atomic.Bool
+	// hints holds attachment_ready events, apart, so they never take the
+	// room of the others: a full one loses the hint, not the stream.
+	hints chan streamEvent
 }
 
 func (st *stream) wake() {
@@ -199,10 +207,17 @@ func (h *Hub) dispatch(channel, payload string) {
 		dev, rest, ok := strings.Cut(payload, " ")
 		name, data, ok2 := strings.Cut(rest, " ")
 		id, err := ids.Parse(dev)
-		if !ok || !ok2 || err != nil || (name != "typing" && name != "read" && name != "history" && name != "settings" && name != "profile" && name != "join" && name != "join_ended") {
+		if !ok || !ok2 || err != nil || (name != "typing" && name != "read" && name != "history" && name != "settings" && name != "profile" && name != "join" && name != "join_ended" && name != eventReady) {
 			return
 		}
 		for st := range h.byDevice[id] {
+			if name == eventReady {
+				select {
+				case st.hints <- streamEvent{name: name, data: []byte(data)}:
+				default:
+				}
+				continue
+			}
 			select {
 			case st.events <- streamEvent{name: name, data: []byte(data)}:
 			default:

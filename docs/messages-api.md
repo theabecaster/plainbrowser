@@ -310,7 +310,7 @@ account's devices accepted, kept once per record id, numbered per account by `po
 | Method and path | Body | Answer |
 |---|---|---|
 | `POST /v1/history/records` | `{"records": [{"id": "<16 bytes, base64url>", "blob": "<base64url>"}]}`, 1 to 100 | 200 `{"head", "floor", "stored"}`. An id already stored or forgotten is skipped; new ones take the next `pos`. 400 `malformed` for an id not 16 bytes or a blob under 45 or over 32,829 bytes or not version 1. 507 `history_full` when what the write adds (after skipping ids already stored, and after the account's own trim) would take the server's total past its cap; a retry of records already stored is never 507 |
-| `GET /v1/history/records?after=pos&limit=n` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), from one snapshot. 429 `quota` past the day's read budget (below), with `retry_after_s` to the end of the UTC day |
+| `GET /v1/history/records?after=pos&limit=n&bytes=b` | — | 200 `{"records": [{"pos", "id", "blob"}], "head", "floor"}`: records above `after`, ascending, `limit` 1 to 500 (default 200), `bytes` optional (§6 "Page size in bytes"), from one snapshot. 429 `quota` past the day's read budget (below), with `retry_after_s` to the end of the UTC day |
 | `POST /v1/history/forget` | `{"ids": [...]}`, 1 to 200 | 204, never 507 since migration 0027. The records go and their ids are not stored again. Forgotten ids are bounded at 200,000 per account, counting only ids not forgotten before: at the bound, the account's ids forgotten more than 90 days ago (past the queue's 30-day row life and the 35-day snapshot re-upload window) make room; if none are that old, the records still go and only the new ids are not remembered, so a late copy could be stored again (the app forgets it again when it sees it). Before 0027 the bound answered 507 `history_full` and deleted nothing; the app drops a batch refused that way, so it never holds back later forgets |
 
 - **Caller:** a bound session (`NeedBound`); 403 `device_required` otherwise. Each account sees
@@ -330,7 +330,8 @@ account's devices accepted, kept once per record id, numbered per account by `po
   cost on the wire: 256 MiB per account (`PLAIN_HISTORY_READ_ACCOUNT_BYTES`, four full restores of
   the 64 MiB cap) and 4 GiB for the whole service (`PLAIN_HISTORY_READ_TOTAL_BYTES`, egress inside
   the cost cap). A read charges its page's largest size before it runs and gets the unused part
-  back after, so concurrent reads pass a budget by at most one page. Past either, reads answer 429 `quota` until the UTC day ends; uploads, forgets and
+  back after, so concurrent reads pass a budget by at most one page. A page that was read counts with
+  what it holds, whether or not the client stayed for it. Past either, reads answer 429 `quota` until the UTC day ends; uploads, forgets and
   everything else go on. The app keeps its cursor and reads on at a later catch-up or `history`
   event, signed in, with no error shown: history arrives late, never lost. `/readyz` shows
   `history_reads` from 80 % of the service's budget (operations 9.2).
@@ -594,11 +595,23 @@ except by acknowledgement, expiry, or revocation of the device; anything withdra
 
 | Method and path | Answer |
 |---|---|
-| `GET /v1/queue?after=q&limit=n` | `{"rows": [...], "head": h, "expired_through": x, "retired_prekeys": [{"prekey_id", "watermark"}]}`: rows with number > `after`, ascending, `limit` 1 to 500 (default 200). All four members come from one `REPEATABLE READ` snapshot. `expired_through`: the expiry job deletes only a contiguous prefix: the largest `x` such that every
+| `GET /v1/queue?after=q&limit=n&bytes=b` | `{"rows": [...], "head": h, "expired_through": x, "retired_prekeys": [{"prekey_id", "watermark"}]}`: rows with number > `after`, ascending, `limit` 1 to 500 (default 200), `bytes` optional ("Page size in bytes" below). All four members come from one `REPEATABLE READ` snapshot. `expired_through`: the expiry job deletes only a contiguous prefix: the largest `x` such that every
 unacknowledged row ≤ `x` is older than 30 days; all rows ≤ `expired_through` are gone, none above
 it were expired. `retired_prekeys` lists this device's retired prekeys not yet 31 days past `not_after` |
 | `GET /v1/queue/rows/{q}` | The one row, for the NSE's fetch hint (protocol §8). 404 `not_found` if acknowledged or expired. Does not acknowledge |
 | `POST /v1/queue/ack` `{"through": q}` | 200 `{"acked_through": q}`. Deletes rows ≤ `q`. Lower than the stored value: no change. Above `head`: 400 `ack_ahead` |
+
+**Page size in bytes.** `bytes` (once, 1,024 to 1,048,576, else 400 `malformed`) is the largest
+answer body the client wants, JSON and base64 included. The page then ends before the first row that
+would pass it, or at `limit`. It always holds at least one whole row when one is waiting, so a single
+large row can exceed `bytes`. While the last row's `q` is below `head`, the client asks again; an
+empty page ends the read, also below `head`. Without `bytes`, only `limit` ends a page.
+`GET /v1/history/records` (§4C) takes it the same way, with `pos` for `q`; there an empty page below
+`head` is normal, since forgetting the newest records leaves `head` where it was.
+
+A server that does not know `bytes` ignores it. A client that sends it must therefore take any page
+`limit` allows, however much larger than it asked for, and lower `limit` when such a page does not
+get through.
 
 Rules:
 
@@ -1314,7 +1327,7 @@ bundle (protocol §14), so the dedup key answers.
 | Own profile (§4A) | blob ≤ 163,840 bytes; `GET` 120 and `PUT` 30 an hour per account |
 | Settings (§4B) | blob ≤ 65,536 bytes; `GET` 240 and `PUT` 120 an hour per account |
 | History log (§4C) | 100 records a request, blob ≤ 32,829 bytes; 64 MiB per account, 8 GiB per server; writes 1,200 and reads 600 an hour per account |
-| Queue page | 500 rows |
+| Queue page | 500 rows; `bytes` 1,024 to 1,048,576, optional (§6), also for a history page |
 | Stream | 1 per device (by generation); 256 events buffered; heartbeat 25 s; rollover 14 min |
 | Attachments | image 25 MiB, video 100 MiB (encrypted); 1 GiB and 200 a day per account; upload URL 5 min; download URL 5 min; staging 1 h; final 30 days |
 | Queue rows | 30 days |

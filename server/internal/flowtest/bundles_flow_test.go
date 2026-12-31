@@ -682,7 +682,7 @@ func TestBundleFixtureEndToEnd(t *testing.T) {
 	if err := e.app.Pool.QueryRow(t.Context(), `SELECT kind, q FROM queue_rows WHERE device_id = $1`, benPhone).Scan(&kind, &q); err != nil {
 		t.Fatal(err)
 	}
-	page, ok, err := e.app.Devs.ReadQueue(t.Context(), benPhone, 0, 10)
+	page, ok, err := e.app.Devs.ReadQueue(t.Context(), benPhone, 0, 10, 0)
 	if err != nil || !ok || len(page.Rows) != 1 {
 		t.Fatalf("%v %v %d", err, ok, len(page.Rows))
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
@@ -108,6 +110,39 @@ func TestErrorsCheck(t *testing.T) {
 		t.Fatal("fired at exactly 5 %")
 	}
 	record(1, 503)
+	if codes := check(context.Background()); !reflect.DeepEqual(codes, []string{"errors"}) {
+		t.Fatalf("%v", codes)
+	}
+}
+
+// Six failures in a hundred requests show, however many answers by design
+// come between them.
+func TestErrorsCheckMixedTraffic(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	stats := &httpx.Stats{}
+	var answer error
+	mw := &httpx.Middleware{Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }, Stats: stats}
+	h := mw.Wrap(httpx.Handler(func(w http.ResponseWriter, _ *http.Request) error {
+		if answer == nil {
+			w.WriteHeader(http.StatusNoContent)
+		}
+		return answer
+	}))
+	send := func(n int, err error) {
+		answer = err
+		for range n {
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/x", nil))
+		}
+	}
+	byDesign := &httpx.Error{Status: 503, Code: "not_ready", Expected: true}
+	check := ErrorsCheck(stats, func() time.Time { return now })
+	send(1000, byDesign)
+	if codes := check(context.Background()); codes != nil {
+		t.Fatalf("answers by design alone: %v", codes)
+	}
+	send(94, nil)
+	send(6, httpx.ErrInternal)
+	send(1000, byDesign)
 	if codes := check(context.Background()); !reflect.DeepEqual(codes, []string{"errors"}) {
 		t.Fatalf("%v", codes)
 	}

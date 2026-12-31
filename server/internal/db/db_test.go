@@ -560,6 +560,56 @@ func TestUpgradeFromProduction(t *testing.T) {
 	if tombstoneKey {
 		checkTombstoneKey(t, pool, stoned, sharer, tagA, tagB)
 	}
+	checkAttachmentParts(t, pool)
+}
+
+// checkAttachmentParts is TestUpgradeFromProduction's check of 0053 during
+// the overlap: production's build (its statements, devices/attachments.go,
+// attachments_jobs.go and devices.go at ecb52de25) reserves without the new
+// columns, and its Delete Account and cleanup go through on an upload in
+// parts, whose ranges leave with the row.
+func checkAttachmentParts(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+	account, device, conv := [16]byte{0xAC, 7}, [16]byte{0xDE, 7}, [16]byte{0xC0, 7}
+	direct, parts := [16]byte{0xA7, 1}, [16]byte{0xA7, 2}
+	run := func(what, sql string, args ...any) int64 {
+		t.Helper()
+		tag, err := pool.Exec(ctx, sql, args...)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		return tag.RowsAffected()
+	}
+	insert := `INSERT INTO attachments (id, account_id, device_id, conversation_id, kind, size, sha256, staging_key, state, reserved_at, request_generation)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'reserved', $9, $10)`
+	now := time.Now()
+	run("the old build's account", `INSERT INTO accounts (id, created_at, state, webauthn_user_id) VALUES ($1, now(), 'pending_handle', $2)`, account, append(make([]byte, 15), 7))
+	run("the old build's reserve", insert, direct, account, device, conv, "image", 10, []byte{1}, "staging/a", now, nil)
+	var plain bool
+	if err := pool.QueryRow(ctx, `SELECT parts_unit IS NULL AND parts_bytes = 0 AND ends_at IS NULL FROM attachments WHERE id = $1`, direct).Scan(&plain); err != nil || !plain {
+		t.Fatalf("the old build's row reads as an upload in parts: %v", err)
+	}
+	run("a reserve in parts", insert, parts, account, device, conv, "image", 8192, []byte{2}, "staging/b", now, nil)
+	run("its columns", `UPDATE attachments SET parts_unit = 4096, parts_bytes = 4096, ends_at = now() + interval '1 day' WHERE id = $1`, parts)
+	run("its part", `INSERT INTO attachment_parts (attachment_id, start, length, sha256, claim, claimed_at, stored_at) VALUES ($1, 0, 4096, $2, $1, now(), now())`, parts, []byte{3})
+	// Delete Account.
+	if n := run("the old Delete Account's attachments", `UPDATE attachments SET state = 'failed', failed_at = coalesce(failed_at, $2), account_id = NULL
+		WHERE account_id = $1`, account, now); n != 2 {
+		t.Fatalf("%d rows failed", n)
+	}
+	run("the old Delete Account's counters", `DELETE FROM upload_counters WHERE account_id = $1`, account)
+	run("the old Delete Account's account", `DELETE FROM accounts WHERE id = $1`, account)
+	// Its cleanup job, a day later.
+	run("the old build's objects step", `UPDATE attachments SET objects_gone_at = $2 WHERE id = ANY($1) AND state = 'failed'`, [][16]byte{direct, parts}, now)
+	if n := run("the old build's rows step", `DELETE FROM attachments WHERE id IN (SELECT id FROM attachments
+		WHERE state = 'failed' AND objects_gone_at < $1 LIMIT $2)`, now.Add(time.Second), 500); n != 2 {
+		t.Fatalf("%d rows deleted", n)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM attachment_parts`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("%d ranges outlived their row: %v", left, err)
+	}
 }
 
 // checkTombstoneKey is TestUpgradeFromProduction's check of 0044, for a

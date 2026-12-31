@@ -289,12 +289,18 @@ type noBucket struct{}
 
 var errNoBucket = errors.New("no bucket is configured (PLAIN_BUCKET_*)")
 
-func (noBucket) Put(context.Context, string, []byte) error             { return errNoBucket }
+func (noBucket) Put(context.Context, string, []byte) error { return errNoBucket }
+func (noBucket) PutStream(context.Context, string, int64, []byte, io.Reader) error {
+	return errNoBucket
+}
 func (noBucket) Get(context.Context, string) ([]byte, error)           { return nil, errNoBucket }
 func (noBucket) Delete(context.Context, string) error                  { return errNoBucket }
 func (noBucket) List(context.Context, string) ([]bucket.Object, error) { return nil, errNoBucket }
-func (noBucket) Head(context.Context, string) (bucket.Info, error)     { return bucket.Info{}, errNoBucket }
-func (noBucket) Copy(context.Context, string, string) error            { return errNoBucket }
+func (noBucket) ListPages(context.Context, string, func([]bucket.Object) error) error {
+	return errNoBucket
+}
+func (noBucket) Head(context.Context, string) (bucket.Info, error) { return bucket.Info{}, errNoBucket }
+func (noBucket) Copy(context.Context, string, string) error        { return errNoBucket }
 func (noBucket) PresignPut(string, int64, []byte, time.Duration) (string, map[string]string, error) {
 	return "", nil, errNoBucket
 }

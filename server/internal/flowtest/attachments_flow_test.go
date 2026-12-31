@@ -97,9 +97,10 @@ func TestAttachments(t *testing.T) {
 	}
 	fin := "/v1/attachments/" + id + "/finalize"
 	get := "/v1/attachments/" + id
-	// Before the upload: not_uploaded, and never final: gone for readers.
+	// Before the upload: not_uploaded, and not ready for readers.
+	e.want(e.call("GET", get, btok, nil), 503, "not_ready")
 	e.want(e.call("POST", fin, atok, nil), 409, "not_uploaded")
-	e.want(e.call("GET", get, btok, nil), 410, "gone")
+	e.want(e.call("GET", get, btok, nil), 503, "not_ready")
 	// Only the reserving account and device finalize; to others it does
 	// not exist.
 	e.want(e.call("POST", fin, btok, nil), 404, "not_found")
@@ -183,6 +184,123 @@ func TestAttachments(t *testing.T) {
 	e.bindAlive(atok)
 	e.want(e.call("GET", get, btok, nil), 410, "gone")
 	e.want(e.call("POST", fin, atok, nil), 410, "gone")
+}
+
+// releasedAppDownload is what apps 1.0 and 1.1.0 make of an answer to
+// GET /v1/attachments/{id} (MessagesEngine+Media.swift, `load`): a 5xx or 429
+// is asked again on releasedAppLadder, 410 ends the photo for good.
+func releasedAppDownload(status int) string {
+	switch {
+	case status == 200:
+		return "load"
+	case status >= 500 || status == 429:
+		return "retry"
+	case status == 410:
+		return "expired"
+	}
+	return "failed"
+}
+
+// releasedAppLadder is messagesTransferRetries of 1.0 and 1.1.0.
+var releasedAppLadder = []time.Duration{2 * time.Second, 10 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
+
+// Wire §9 "Download": while the upload can still finish the answer is 503
+// not_ready, which the released apps ask again after; 410 comes only once it
+// cannot finish.
+func TestAttachmentNotReady(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, anaPK, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	cat, _, ctok := e.signUp("cat")
+	cat.first(ctok)
+	dan, _, dtok := e.signUp("dan")
+	dan.first(dtok)
+	e.friends(ana, ben, cat)
+	g, r := e.group(ad, ana, ben, cat)
+	e.want(r, 200, "")
+	reserve := func(fill byte) (id, url string, hs map[string]string, bl blob) {
+		t.Helper()
+		bl = newBlob(g.id, "image", 64, fill)
+		r, url, hs := e.reserve(atok, bl)
+		e.want(r, 200, "")
+		return r.Body["attachment_id"].(string), url, hs, bl
+	}
+	id, url, hs, bl := reserve(1)
+	get := "/v1/attachments/" + id
+	notReady := func(token string) {
+		t.Helper()
+		r := e.want(e.call("GET", get, token, nil), 503, "not_ready")
+		if r.Header.Get("Retry-After") != "10" || r.Body["retry_after_s"] != float64(10) {
+			t.Fatalf("%v %v", r.Header, r.Body)
+		}
+	}
+	// Members, the sender too; to anyone else it does not exist.
+	notReady(btok)
+	notReady(atok)
+	e.want(e.call("GET", get, dtok, nil), 404, "not_found")
+	remove, _ := e.signCommit(ad, &protocol.Commit{Conversation: g.id, Kind: protocol.KindGroup, Op: protocol.OpRemove, PredVersion: 1,
+		PredHash: g.hash, ActorAccount: ana.account, Targets: []ids.ID{cat.account},
+		Members: members(admin(ana.account), member(ben.account))})
+	e.want(e.call("POST", "/v1/conversations/"+g.id.String()+"/commits", atok, remove), 200, "")
+	e.want(e.call("GET", get, ctok, nil), 404, "not_found")
+
+	// A reader that keeps asking raises no alarm and hides none: it is
+	// counted neither as a request nor as a failure.
+	total0, failed0 := e.app.Stats.Last10Min(e.clock.Now())
+	for range 120 {
+		e.want(e.call("GET", get, btok, nil), 503, "not_ready")
+	}
+	if total, failed := e.app.Stats.Last10Min(e.clock.Now()); total != total0 || failed != failed0 {
+		t.Fatalf("%d failed of %d requests, before %d of %d", failed, total, failed0, total0)
+	}
+
+	// The released app: retries, and has the photo at the first try after
+	// the upload finished, whether the row is reserved or finalizing.
+	for i, wait := range releasedAppLadder {
+		if i == 2 {
+			e.want(e.call("POST", get+"/finalize", atok, nil), 409, "not_uploaded")
+			if s := e.text(`SELECT state FROM attachments WHERE id = $1`, id); s != "finalizing" {
+				t.Fatal(s)
+			}
+		}
+		if i == 4 {
+			if err := e.bucket.Upload(url, hs, bl.body); err != nil {
+				t.Fatal(err)
+			}
+			notReady(btok) // uploaded, not finalized
+			e.want(e.call("POST", get+"/finalize", atok, nil), 200, "")
+		}
+		got, want := releasedAppDownload(e.call("GET", get, btok, nil).Status), "retry"
+		if i == 4 {
+			want = "load"
+		}
+		if got != want {
+			t.Fatalf("try %d: %s, want %s", i, got, want)
+		}
+		e.clock.Advance(wait)
+	}
+
+	// Abandoned: 410 once the job has failed the row, never before.
+	id, _, _, _ = reserve(2)
+	get = "/v1/attachments/" + id
+	e.clock.Advance(59 * time.Minute)
+	e.run("attachments")
+	notReady(btok)
+	e.clock.Advance(2 * time.Minute)
+	e.run("attachments")
+	if got := releasedAppDownload(e.want(e.call("GET", get, btok, nil), 410, "gone").Status); got != "expired" {
+		t.Fatal(got)
+	}
+	// A deleted account's upload can never finish.
+	id, _, _, _ = reserve(3)
+	get = "/v1/attachments/" + id
+	notReady(btok)
+	e.passkeyReauth(anaPK, atok)
+	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")
+	e.want(e.call("GET", get, btok, nil), 410, "gone")
 }
 
 // Wire §8, §9 (owner, 2026-12-07): a DM request's one message may carry its

@@ -30,12 +30,18 @@ const (
 	downloadURLLife    = 5 * time.Minute
 	attachmentLife     = 30 * 24 * time.Hour
 	finalizeAttemptAge = 2 * time.Minute
-	stagingPrefix      = "staging/"
-	finalPrefix        = "final/"
+	// A photo on an ordinary link is final within seconds of its reserve.
+	notReadyRetryS = 10
+	stagingPrefix  = "staging/"
+	finalPrefix    = "final/"
 )
 
 var (
-	errGone             = httpx.E(http.StatusGone, "gone", "no longer available")
+	errGone = httpx.E(http.StatusGone, "gone", "no longer available")
+	// errNotReady answers a download while the upload can still finish. Not
+	// 410: the apps take that as gone for good, and any 5xx as "ask again".
+	errNotReady = &httpx.Error{Status: http.StatusServiceUnavailable, Code: "not_ready", Message: "the upload has not finished",
+		RetryAfter: notReadyRetryS, Expected: true}
 	errNotUploaded      = httpx.E(http.StatusConflict, "not_uploaded", "the upload has not arrived")
 	errChecksumMismatch = httpx.E(http.StatusUnprocessableEntity, "checksum_mismatch", "the uploaded object differs from the reservation")
 	errFinalizing       = &httpx.Error{Status: http.StatusConflict, Code: "idempotency_in_progress", Message: "a finalize is running", RetryAfter: 1}
@@ -97,6 +103,8 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 		Size           int64  `json:"size"`
 		SHA256         string `json:"sha256"` // standard base64, as S3 expects
 		Kind           string `json:"kind"`
+		// Resumable asks for an upload in parts (parts.go).
+		Resumable bool `json:"resumable"`
 	}
 	if httpx.DecodeJSON(raw, &req) != nil {
 		return httpx.ErrMalformed
@@ -202,6 +210,11 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 				return nil, errStorageFull
 			}
 		}
+		if req.Resumable {
+			if err := checkOpenUploads(ctx, tx, sess.Account, req.Size); err != nil {
+				return nil, err
+			}
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO upload_counters (account_id, day, bytes, n) VALUES ($1, $2, $3, 1)
 			ON CONFLICT (account_id, day) DO UPDATE SET bytes = upload_counters.bytes + $3, n = upload_counters.n + 1`,
 			sess.Account, day, req.Size); err != nil {
@@ -217,6 +230,16 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'reserved', $9, $10)`, id, sess.Account, *sess.Device, req.ConversationID, req.Kind,
 			req.Size, sum, staging, now, requestGen); err != nil {
 			return nil, err
+		}
+		if req.Resumable {
+			u := upload{Unit: partUnit(req.Size), EndsAt: now.Add(partsLife)}
+			if _, err := tx.Exec(ctx, `UPDATE attachments SET parts_unit = $2, ends_at = $3 WHERE id = $1`, id, u.Unit, u.EndsAt); err != nil {
+				return nil, err
+			}
+			// expires_at can stand in the message before the upload ends: the
+			// object's life counts from its finalize, so it is never shorter.
+			return map[string]any{"attachment_id": id, "expires_at": now.Add(attachmentLife).UnixMilli(),
+				"parts": map[string]any{"unit": u.Unit, "max": u.maxPart(), "ends_at": u.EndsAt.UnixMilli()}}, nil
 		}
 		url, headers, err := s.Bucket.PresignPut(staging, req.Size, sum, uploadURLLife)
 		if err != nil {
@@ -291,13 +314,14 @@ type attachment struct {
 	AttemptAt   *time.Time
 	FinalizedAt *time.Time
 	ExpiresAt   *time.Time
+	PartsUnit   *int64 // set: the upload arrives in parts
 }
 
-const attachmentColumns = `id, account_id, device_id, size, sha256, staging_key, state, attempt, attempt_at, finalized_at, expires_at`
+const attachmentColumns = `id, account_id, device_id, size, sha256, staging_key, state, attempt, attempt_at, finalized_at, expires_at, parts_unit`
 
 func scanAttachment(row pgx.Row) (*attachment, error) {
 	var a attachment
-	err := row.Scan(&a.ID, &a.Account, &a.Device, &a.Size, &a.SHA256, &a.Staging, &a.State, &a.Attempt, &a.AttemptAt, &a.FinalizedAt, &a.ExpiresAt)
+	err := row.Scan(&a.ID, &a.Account, &a.Device, &a.Size, &a.SHA256, &a.Staging, &a.State, &a.Attempt, &a.AttemptAt, &a.FinalizedAt, &a.ExpiresAt, &a.PartsUnit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -352,7 +376,25 @@ func (s *Service) HandleFinalize(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		case "failed":
 			return errGone
-		case "finalizing":
+		}
+		// Parts are put together by the server, not by this call.
+		if a.PartsUnit != nil {
+			u, err := ownUpload(ctx, tx, sess, id, "")
+			if err != nil {
+				return err
+			}
+			if err := u.open(s.now()); err != nil {
+				return err
+			}
+			if u.whole() {
+				if s.PartsWhole != nil {
+					s.PartsWhole()
+				}
+				return errFinalizing
+			}
+			return errNotUploaded
+		}
+		if a.State == "finalizing" {
 			if a.AttemptAt != nil && now.Sub(*a.AttemptAt) < finalizeAttemptAge {
 				return errFinalizing
 			}
@@ -474,7 +516,12 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// Past 30 days or never final: gone, whether or not the job has run.
+	// A row in either state can still become final; the job fails it once it
+	// no longer can.
+	if state == "reserved" || state == "finalizing" {
+		return errNotReady
+	}
+	// Failed, or past 30 days whether or not the job has run.
 	if state != "final" || expires == nil || !expires.After(now) {
 		return errGone
 	}

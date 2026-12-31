@@ -23,7 +23,8 @@ import (
 func testHub() *Hub { return NewHub(nil, slog.New(slog.NewTextHandler(io.Discard, nil))) }
 
 func testStream(device, session ids.ID, gen int64) *stream {
-	return &stream{device: device, session: session, gen: gen, kick: make(chan struct{}, 1), events: make(chan streamEvent, streamBuffer)}
+	return &stream{device: device, session: session, gen: gen, kick: make(chan struct{}, 1), events: make(chan streamEvent, streamBuffer),
+		hints: make(chan streamEvent, hintBuffer)}
 }
 
 func kicked(st *stream) bool {
@@ -106,6 +107,30 @@ func TestHubDispatch(t *testing.T) {
 	}
 	if h.Listening() || len(h.HealthCheck()(nil)) != 1 {
 		t.Fatal("a hub that never listened reports healthy")
+	}
+}
+
+// attachment_ready is a hint: a slow stream loses it, and never its place or
+// another event's.
+func TestReadyNeverOverflows(t *testing.T) {
+	h := NewHub(nil, slog.New(slog.DiscardHandler))
+	dev := ids.NewV4()
+	st := testStream(dev, ids.NewV4(), 1)
+	h.add(st)
+	send := func(n int, event string) {
+		for range n {
+			h.dispatch(chanEphemeral, dev.String()+event)
+		}
+	}
+	send(128, ` attachment_ready {"attachment_id":"x"}`)
+	send(129, " typing {}")
+	if len(st.events) != 129 || st.overflow.Load() {
+		t.Fatalf("%d of 129 ordinary events after 128 hints, overflow %v", len(st.events), st.overflow.Load())
+	}
+	send(streamBuffer-129, " typing {}")
+	send(1, ` attachment_ready {"attachment_id":"x"}`)
+	if len(st.events) != streamBuffer || len(st.hints) != hintBuffer || st.overflow.Load() || kicked(st) {
+		t.Fatalf("%d events, %d hints, overflow %v", len(st.events), len(st.hints), st.overflow.Load())
 	}
 }
 

@@ -55,20 +55,46 @@ extension MessagesEngine {
     /// the chat: a phone from before this table learns the record's last delete as applied, so a
     /// chat it started again since stays. A delete with no id (an older sender's) only marks the
     /// chat as deleted, and is never new.
+    ///
+    /// Below the cutoff already applied it deletes nothing, and the other way it comes can carry a
+    /// higher one (the record keeps the largest). So on a chat that is here and not deleted, its id
+    /// is only marked (`notAppliedYet`) and is new again then, until a delete takes the chat
+    /// (`settleDeletes`). An id with any other cutoff was seen, applied or not.
     @discardableResult
     nonisolated static func noteChatDelete(_ conversation: ID16, _ deleteID: String?, through: UInt64, in db: Database) throws -> Bool {
         let id = deleteID.flatMap(ID16.init(uuidString:))?.uuidString ?? ""
         let knewOne = try db.int("SELECT 1 FROM chat_delete WHERE conversation = ? LIMIT 1", [conversation.uuidString]) != nil
+        let noted = try db.int("SELECT through FROM chat_delete WHERE conversation = ? AND delete_id = ?", [conversation.uuidString, id])
+        let isNew = !id.isEmpty && knewOne && (noted ?? notAppliedYet) == notAppliedYet
+        let isBelow = try isNew && db.int(
+            "SELECT 1 FROM conversation WHERE server_id = ? AND state != ? AND cleared_seq > ?",
+            [conversation.uuidString, StoredConversationState.deleted.rawValue, Int64(clamping: through)]
+        ) != nil
         try db.execute(
             sql: "INSERT OR IGNORE INTO chat_delete (conversation, delete_id, through) VALUES (?, ?, ?)",
-            arguments: [conversation.uuidString, id, Int64(clamping: through)]
+            arguments: [conversation.uuidString, id, isBelow ? notAppliedYet : Int64(clamping: through)]
         )
-        let fresh = !id.isEmpty && db.changesCount > 0 && knewOne
+        guard !isBelow else { return false }
         try db.execute(
             sql: "UPDATE chat_delete SET through = max(through, ?) WHERE conversation = ? AND delete_id = ?",
             arguments: [Int64(clamping: through), conversation.uuidString, id]
         )
-        return fresh
+        return isNew
+    }
+
+    /// Below every cutoff, so it never counts as one, and an older Plain takes the id as seen.
+    private nonisolated static let notAppliedYet: Int64 = -1
+
+    /// In the write that deletes the chat here, whatever deleted it: the deletes that came before
+    /// are done with it, so none takes the chat once it is started again.
+    nonisolated static func settleDeletes(_ conversation: Int64, in db: Database) throws {
+        try db.execute(
+            sql: """
+                UPDATE chat_delete SET through = c.cleared_seq FROM conversation c
+                WHERE c.id = ? AND chat_delete.conversation = c.server_id AND chat_delete.through = ?
+                """,
+            arguments: [conversation, notAppliedYet]
+        )
     }
 
     /// A chat this phone does not hold was deleted: the delete counts once the chat begins

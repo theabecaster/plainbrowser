@@ -1529,7 +1529,8 @@ extension MessagesEngine {
     ///
     /// `deleteID`: the delete's own id (`noteChatDelete`). One this phone has not seen is a new
     /// delete, applied though its cutoff is the one already applied (a chat started again here,
-    /// then deleted on another phone at the same point). One seen before changes nothing again.
+    /// then deleted on another phone at the same point). One applied before changes nothing again;
+    /// one that came below the cutoff already applied is looked at anew with a higher one.
     ///
     /// `late`: a message of this phone has only now, by its send's answer, a `seq` that the delete
     /// already applied covers.
@@ -1671,5 +1672,6 @@ extension MessagesEngine {
             try retireDeletions(server, through: UInt64(row["cleared_seq"] as Int64), in: db)
             try dropWaiting(server, through: UInt64(row["cleared_seq"] as Int64), in: db)
         }
+        try settleDeletes(id, in: db)
     }
 }

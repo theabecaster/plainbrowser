@@ -1201,8 +1201,8 @@ extension MessagesEngine {
             let galleryPins = ((record["gallery_pins"] as? [String: Any]) ?? [:]).compactMapValues { $0 as? [String] }
             let galleryPinTimes = Self.galleryPinTimes(in: record)
             hiddenChanged.formUnion(try Self.applyGalleryPins(galleryPins, times: galleryPinTimes, pending: pending, in: db))
-            // The chats a delete reached here (`applyClear` changes nothing at or below the delete
-            // already applied).
+            // The chats a delete reached here (`applyClear` changes nothing below the delete
+            // already applied, nor at it for an id applied before).
             var deleted = Set<String>()
             var removedByConversation: [ID16: [ID16]] = [:]
             var teamHelp = false
@@ -1410,6 +1410,7 @@ extension MessagesEngine {
                 """,
             arguments: [id, id]
         )
+        if db.changesCount > 0 { try settleDeletes(id, in: db) }
     }
 
     /// The group's last commit that put this account in is after its delete.

@@ -470,6 +470,12 @@ actor FakeServer: MessagesTransport {
         streams = [:]
     }
 
+    /// On the streams open now, which go on.
+    func tellExpired(through place: UInt64) {
+        let meta: [String: Any] = ["head": place, "expired_through": place, "retired_prekeys": [], "generation": streamConnects]
+        for (_, list) in streams { for c in list.values { c.yield(event("meta", meta, id: nil)) } }
+    }
+
     /// Under a new queue number.
     func replayLastEnvelope(to account: String) {
         guard let a = accounts[account], let device = a.devices.keys.first,

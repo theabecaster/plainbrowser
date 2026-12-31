@@ -302,6 +302,44 @@ import Testing
             await d.probe.stop()
         }
     }
+
+    /// A page with no row in it: the place moves, is acknowledged, and the blocks are read again.
+    @Test func aPageOfOnlyAnExpiryMovesThePlace() async throws {
+        let pair = try await open(), server = pair.server, ben = pair.ben.engine, blocks = "GET /v1/blocks"
+        let device = try #require(await ben.own?.device)
+        try await ben.closeForTest()
+        for text in ["one", "two"] { _ = await pair.ana.send(text, in: pair.conversation) }
+        try await eventually("both wait") { await server.queuedRows(of: device) == 2 }
+        await server.expireQueue(of: device)
+        let old = await ben.committedQueue(), read = await server.requests(forAccount: "ben").filter { $0 == blocks }.count
+        #expect(await ben.drainQueue())
+        let end = await marks(pair.ben)
+        #expect(end == (old + 2, old + 2))
+        #expect(await server.ackPlaces["ben"]?.last == old + 2)
+        try await eventually("the blocks are read again") { await server.requests(forAccount: "ben").filter { $0 == blocks }.count == read + 1 }
+        #expect(await pair.ben.texts(in: pair.conversation) == ["hi"])
+        await pair.stop()
+    }
+
+    /// The open stream still tells what expired in the old numbers.
+    @Test func anExpiryOfTheOldNumbersMovesNoNewPlace() async throws {
+        let pair = try await open(), server = pair.server, ben = pair.ben.engine
+        let device = try #require(await ben.own?.device), old = await ben.committedQueue()
+        await server.takeBackQueue(of: device, by: 2)
+        #expect(await ben.drainQueue() == false)
+        #expect(await ben.committedQueue() == 0)
+        await server.hold("GET /v1/queue", of: "ben")
+        await server.tellExpired(through: old)
+        await server.dropStreams()
+        // Asked for from the place left by what that stream told.
+        try await eventually("the queue is asked again") { await server.waitingCount("GET /v1/queue") == 1 }
+        for text in ["one", "two", "three"] { _ = await pair.ana.send(text, in: pair.conversation) }
+        try await eventually("all wait") { await server.queuedRows(of: device) == 3 }
+        await server.release("GET /v1/queue")
+        try await settled(pair, "three")
+        #expect(await pair.ben.texts(in: pair.conversation) == ["hi", "one", "two", "three"])
+        await pair.stop()
+    }
 }
 
 private extension MessagesEngine {

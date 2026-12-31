@@ -67,7 +67,7 @@ extension MessagesEngine {
         let read = !pendingRead.isEmpty
         guard await storeReceipts() else { return }
         if read { await publishAll() }
-        await sendDueReadPositions()
+        await sendReadPositionsNow()
         wakeOutbox()
     }
 

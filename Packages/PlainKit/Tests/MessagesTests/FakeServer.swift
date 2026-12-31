@@ -392,6 +392,11 @@ actor FakeServer: MessagesTransport {
         first.resume()
     }
     func waitingCount(_ path: String) -> Int { waiting[path]?.count ?? 0 }
+    /// A held request the phone gave up on never arrives, once released: it had not left the phone.
+    private var dropsCancelled = false
+    func dropCancelledRequests() { dropsCancelled = true }
+    /// The place each acknowledgement named as it left the phone, by account.
+    private(set) var ackPlaces: [String: [UInt64]] = [:]
     /// Bundles with an envelope for one of these accounts wait until released: holds one message
     /// while everything else goes.
     private var heldRecipients: Set<String> = []
@@ -827,6 +832,9 @@ actor FakeServer: MessagesTransport {
         }
         if let name = accountName(for: request) {
             requestsByAccount[name, default: []].append("\(method) \(path)")
+            if path == "/v1/queue/ack", let body = request.httpBody, let ack = try? Wire.decode(Wire.AckRequest.self, from: body) {
+                ackPlaces[name, default: []].append(ack.through)
+            }
         }
         if method == "POST", path == "/v1/auth/sign-out",
            let header = request.value(forHTTPHeaderField: "Authorization"), header.hasPrefix("Bearer ")
@@ -853,6 +861,7 @@ actor FakeServer: MessagesTransport {
         if let client = request.value(forHTTPHeaderField: "Plain-Client") { requestsBy[client, default: []].append("\(method) \(path)") }
         if let key = heldPaths.first(where: { "\(method) \(path)".contains($0.key) && ($0.value == nil || $0.value == session(request)?.name) })?.key {
             await withCheckedContinuation { waiting[key, default: []].append($0) }
+            if dropsCancelled, Task.isCancelled { throw URLError(.cancelled) }
         }
         if path == "/v1/bundles", !heldRecipients.isEmpty, let data = request.httpBody, let b = try? Wire.decode(Wire.BundleRequest.self, from: data),
            let name = heldRecipients.first(where: { n in accounts[n].map { a in b.envelopes.contains { a.devices[$0.deviceID] != nil } } ?? false }) {

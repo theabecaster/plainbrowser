@@ -327,7 +327,7 @@ extension MessagesEngine {
             return .failed
         }
         do {
-            let written: ProfileWire.Written = try await api.call(
+            let written: ProfileWire.Written = try await api.waitingForTheBody.call(
                 "PUT", "/v1/account/profile", token: token, body: ProfileWire.Write(base: base, blob: Wire.B64(blob))
             )
             guard s.live else { return .failed }

@@ -79,6 +79,7 @@ struct MessagesAPI: Sendable {
     /// Shorter than the transport's own, where someone watches the request (the Share extension's
     /// send).
     var timeout: TimeInterval? = nil
+    private(set) var waitsForItsBody = false
     /// The one fence for authenticated requests: true fails them locally with
     /// `APIError.noLocalToken`, without touching the network.
     var refusesToken: (@Sendable () async -> Bool)? = nil
@@ -89,6 +90,14 @@ struct MessagesAPI: Sendable {
     }
 
     struct Empty: Codable, Sendable {}
+
+    /// For what a person waits for: a larger body gets the time a slow link needs for it. Anything else
+    /// (history, prekeys) keeps the usual limit, since it holds up the texts on the same connection.
+    var waitingForTheBody: MessagesAPI {
+        var api = self
+        api.waitsForItsBody = true
+        return api
+    }
 
     func request(_ method: String, _ path: String, token: String?, body: Data? = nil, idempotencyKey: String? = nil) async throws(APIError) -> URLRequest {
         var request = URLRequest(url: URL(string: baseURL.absoluteString + path)!)
@@ -105,6 +114,7 @@ struct MessagesAPI: Sendable {
         if let idempotencyKey { request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key") }
         if let body {
             request.httpBody = body
+            if waitsForItsBody, timeout == nil { request.timeoutInterval = FixedChoices.messagesRequestTimeout(bytes: body.count) }
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         return request

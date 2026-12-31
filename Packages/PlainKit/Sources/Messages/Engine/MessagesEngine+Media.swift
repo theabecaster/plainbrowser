@@ -387,20 +387,22 @@ extension MessagesEngine {
         }
         guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
         let now = Int64(nowMs)
+        let furthest = Int64(ReserveWaits.furthest(from: nowMs))
         let due = try? await readStore.read { db -> (uploads: [Int64], loads: [Int64], next: Int64?) in
-            // Messages with an item due, and ones whose every item is up but whose body was never
+            // Messages with no item waiting for its next try, and ones whose every item is up but whose body was never
             // written (a crash between the last finalize and that write).
             let uploads = try Int64.fetchAll(
                 db,
                 sql: """
                     SELECT o.message_id FROM outbox o WHERE o.kind = 0 AND o.state = 6 AND o.message_id IS NOT NULL
                       AND o.last_error IS NOT '\(Self.uploadHeld)' AND (
-                      EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11) AND a.next_attempt_at <= ?)
+                      EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11))
+                        AND NOT EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11) AND a.next_attempt_at > ? AND a.next_attempt_at <= ?)
                       OR NOT EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11))
                         AND EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1)
                     ) ORDER BY o.message_id
                     """,
-                arguments: [now]
+                arguments: [now, furthest]
             )
             let loads = try Int64.fetchAll(
                 db,
@@ -518,6 +520,10 @@ extension MessagesEngine {
     private enum UploadError: Error {
         /// The network or the server for now: tried again on the ladder.
         case transient
+        /// The same, and not before the server's time.
+        case later(UInt64)
+        /// Not asked: the server's time for it (`ReserveWaits`) has not come. No try.
+        case waits(UInt64)
         /// It can never go (too large, refused): "Not Delivered".
         case final(String)
         /// The other side has not accepted the request (wire §9 `request_pending`): the message
@@ -566,7 +572,8 @@ extension MessagesEngine {
         // this.
         defer { if Task.isCancelled, s.live { emitTransfer(conversation: conversation.uuidString, message: messageID, nil) } }
         // An item waiting out its retry holds the message: none of them tries before it is due.
-        if let wait = read.items.filter({ $0.state != .finalized }).map(\.nextAttemptAt).max(), wait > Int64(nowMs) {
+        if let wait = read.items.filter({ $0.state != .finalized }).map(\.nextAttemptAt).max(), wait > Int64(nowMs),
+           wait <= Int64(ReserveWaits.furthest(from: nowMs)) {
             wakeTransfers(at: UInt64(wait))
             return
         }
@@ -597,6 +604,14 @@ extension MessagesEngine {
             } catch UploadError.transient {
                 if Task.isCancelled || !s.live { return }
                 await retryLater(item, message: message, messageID: messageID, conversation: conversation, left: left)
+                return
+            } catch UploadError.later(let time) {
+                if Task.isCancelled || !s.live { return }
+                await retryLater(item, message: message, messageID: messageID, conversation: conversation, left: left, notBefore: time)
+                return
+            } catch UploadError.waits(let time) {
+                if Task.isCancelled || !s.live { return }
+                await rest(item, message: message, messageID: messageID, attempts: item.attempts, until: time)
                 return
             } catch UploadError.final(let reason) {
                 if Task.isCancelled || !s.live { return }
@@ -769,6 +784,8 @@ extension MessagesEngine {
             )
             emit(.messagesChanged(conversationID: conversation.uuidString))
         }
+        if let time = await reserveWait(bytes: AttachmentCipher.sealedLength(plaintextLength: Int(item.size))) { throw UploadError.waits(time) }
+        guard s.live else { throw CancellationError() }
         progress(.sealing)
         // A fresh key each try: a key is never reused (protocol §9).
         let key = Crypto.random32()
@@ -791,9 +808,12 @@ extension MessagesEngine {
         }
         guard s.live else { throw CancellationError() }
         progress(.uploading(0))
+        if let hook = uploadSealedForTest { await hook() } // test seam
         let accepts = s.acceptCounts[conversation] ?? 0
         do {
             try Task.checkCancellation()
+            // Another item may have been refused since this one was sealed.
+            if let time = await reserveWait(bytes: sealed.size) { throw UploadError.waits(time) }
             // Files go in the 100 MiB size class: the server never learns an object is a file.
             let reserved = try await reserveAttachment(
                 Wire.AttachmentReserveRequest(
@@ -813,6 +833,8 @@ extension MessagesEngine {
             guard (200..<300).contains(response.statusCode) else {
                 throw (500..<600).contains(response.statusCode) || response.statusCode == 403 ? UploadError.transient : UploadError.final("refused")
             }
+            if let time = await reserveWait(bytes: 0) { throw UploadError.waits(time) }
+            try Task.checkCancellation()
             let final: Wire.AttachmentFinalizeResponse = try await api.call(
                 "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: token
             )
@@ -855,6 +877,11 @@ extension MessagesEngine {
                 }
                 throw UploadError.stopped
             }
+            if case .http(let status, let code, _, let wait?) = error, wait > 0, status == 429 || status >= 500 {
+                let time = nowMs + UInt64(wait * 1000)
+                await noteReserveWait(until: time, bytes: code == "quota" ? sealed.size : 0)
+                throw UploadError.later(time)
+            }
             if error.isUnknownOutcome { throw UploadError.transient }
             if case .http(let status, let code, _, _) = error {
                 // Over the day's quota or the service's budget: later. A refusal of the object:
@@ -892,10 +919,30 @@ extension MessagesEngine {
         return ref
     }
 
-    /// A transient failure: the item tries again on the ladder, and the message fails past it. When
-    /// Plain left the screen since this try began (`left`), or is away, iOS cut it short: no step
-    /// of the ladder, and it starts again when Plain is back.
-    private func retryLater(_ item: UploadItem, message: Int64, messageID: String, conversation: ID16, left: Int) async {
+    private nonisolated static let reserveWaitsKey = "uploads.reserve-waits"
+
+    /// Until when the server wants no reserve of `bytes`. A read that failed holds nothing back.
+    private func reserveWait(bytes: Int) async -> UInt64? {
+        guard let store else { return nil }
+        let data = try? await store.read { db in try db.engineValue(Self.reserveWaitsKey) }
+        return data.flatMap { try? JSONDecoder().decode(ReserveWaits.self, from: $0) }?.until(bytes: bytes, now: nowMs)
+    }
+
+    private func noteReserveWait(until: UInt64, bytes: Int) async {
+        let now = nowMs
+        // Lost, this item still waits (`retryLater`); others ask, and are told the same.
+        await store?.attempt("messages.reserveWait") { db -> Void in
+            var waits = try db.engineValue(Self.reserveWaitsKey).flatMap { try? JSONDecoder().decode(ReserveWaits.self, from: $0) } ?? ReserveWaits()
+            waits.add(until: until, bytes: bytes, now: now)
+            try db.setEngineValue(Self.reserveWaitsKey, try JSONEncoder().encode(waits))
+        }
+    }
+
+    /// A transient failure: the item tries again on the ladder, and the message fails past it. The
+    /// tries are this item's alone: the message's other items have their own. When Plain left the
+    /// screen since this try began (`left`), or is away, iOS cut it short: no step of the ladder,
+    /// and it starts again when Plain is back.
+    private func retryLater(_ item: UploadItem, message: Int64, messageID: String, conversation: ID16, left: Int, notBefore: UInt64 = 0) async {
         guard let store else { return }
         if wasCutShort(since: left) {
             let clientBytes = ID16(uuidString: messageID)?.bytes ?? Data()
@@ -922,15 +969,18 @@ extension MessagesEngine {
             }
             return
         }
-        let next = nowMs + UInt64(ladder[attempts - 1] * 1000)
+        await rest(item, message: message, messageID: messageID, attempts: Int64(attempts), until: max(nowMs + UInt64(ladder[attempts - 1] * 1000), notBefore))
+    }
+
+    private func rest(_ item: UploadItem, message: Int64, messageID: String, attempts: Int64, until next: UInt64) async {
         let clientBytes = ID16(uuidString: messageID)?.bytes ?? Data()
         // Lost, the wake below still comes; the ladder's step is counted again next time.
-        await store.attempt("messages.uploadRetry") { db -> Void in
+        await store?.attempt("messages.uploadRetry") { db -> Void in
             // By its client id: a row number can be taken again after a delete.
             guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [message, clientBytes]) != nil else { return }
             try db.execute(
-                sql: "UPDATE attachment SET attempts = ?, next_attempt_at = ?, state = CASE WHEN state = 11 THEN 10 ELSE state END WHERE message_id = ? AND direction = 1 AND state IN (10, 11)",
-                arguments: [attempts, Int64(next), message]
+                sql: "UPDATE attachment SET attempts = ?, next_attempt_at = ?, state = 10 WHERE id = ? AND message_id = ? AND state IN (10, 11)",
+                arguments: [attempts, Int64(next), item.id, message]
             )
         }
         // The bar waits where it stood: the next try goes on from there.

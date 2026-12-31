@@ -394,6 +394,8 @@ actor FakeServer: MessagesTransport {
         return answer
     }
 
+    /// When each reserve of an attachment came, on the server's clock (`useClock`).
+    private(set) var reserveTimes: [UInt64] = []
     /// The silence limit of each upload to the bucket.
     private(set) var uploadTimeouts: [TimeInterval] = []
     /// The size and silence limit of each request with a body, by method and path.
@@ -871,6 +873,7 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if method == "POST", path == "/v1/attachments" { reserveTimes.append(nowMs()) }
         if let body = request.httpBody { bodyLimits["\(method) \(path)", default: []].append((body.count, request.timeoutInterval)) }
         if method == "POST", path == "/v1/bundles", let body = request.httpBody,
            let bundle = try? Wire.decode(Wire.BundleRequest.self, from: body) {

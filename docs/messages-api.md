@@ -962,8 +962,12 @@ the server never sees a type or a name. The client seals a file to disk chunk by
 it from the file, so a 100 MB video is never in memory; each try is sealed under a fresh key and
 reserves again. A transient failure (network, 5xx, 429, `not_uploaded`) retries on
 `FixedChoices.messagesTransferRetries` and on each reconnect; past it the message shows "Not
-Delivered" with Retry. Downloads stream to a file with the ref's sealed `size` as the limit,
-check the SHA-256 over the whole object before opening a chunk, and refuse the object whole on any
+Delivered" with Retry. Each item of a message counts its own tries. A 429 or 5xx with `Retry-After`
+sets a time before which no reconnect, Retry or relaunch asks again, and no other item: it is looked
+at right before each reserve and finalize. `quota` refuses by size, so it holds only objects at least
+as large as the one refused. A stored time further off than any the server or the ladder can ask for
+(the device's clock went back) is over. Downloads stream to a file with the ref's sealed `size` as
+the limit, check the SHA-256 over the whole object before opening a chunk, and refuse the object whole on any
 mismatch. One that was cut keeps its bytes and asks for the rest with `Range: bytes=<n>-` (the
 presigned URL signs only the host): a 206 counts only when its `Content-Range` starts at n and
 names the ref's size, and one that ends before the object does is followed by a request for what is

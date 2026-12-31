@@ -1166,6 +1166,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: called when a file is here whole, before it is opened.
     var incomingBeforeOpenForTest: (@Sendable () async -> Void)? // test seam
     func setIncomingBeforeOpenForTest(_ hook: (@Sendable () async -> Void)?) { incomingBeforeOpenForTest = hook } // test seam
+    /// Tests: called when a photo or file is sealed, before its reserve.
+    var uploadSealedForTest: (@Sendable () async -> Void)? // test seam
+    func setUploadSealedForTest(_ hook: (@Sendable () async -> Void)?) { uploadSealedForTest = hook } // test seam
     /// Tests: called when an upload that reached media preparation finishes.
     var prepareAfterFinishForTest: (@Sendable () -> Void)? // test seam
     func setPrepareAfterFinishForTest(_ hook: (@Sendable () -> Void)?) { prepareAfterFinishForTest = hook } // test seam

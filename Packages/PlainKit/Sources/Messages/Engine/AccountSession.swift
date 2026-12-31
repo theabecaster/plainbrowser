@@ -469,6 +469,9 @@ final class AccountSession {
     var openReserves: [String: OpenReserve] = [:]
     /// The server ids of the kept sealed files whose hash this launch has seen to be right.
     var checkedSending: Set<String> = []
+    var places = UploadPlaces()
+    /// `again`: asked for while it ran, which may have read the rows before.
+    var grantingPlaces: (isRunning: Bool, again: Bool) = (false, false)
     /// Open uploads in parts by row, and when the server first did not know one, by its server id.
     var uploadReach: [Int64: UploadReach] = [:]
     var unknownUploads: [String: UInt64] = [:]
@@ -877,6 +880,7 @@ final class AccountSession {
         for running in uploadTasks.values { running.task.cancel() }
         uploadTasks = [:]
         openReserves = [:]
+        places = UploadPlaces()
         for upload in pictureUploads.values { upload.task.cancel() }
         pictureUploads = [:]
         for download in pictureDownloads.values { download.task.cancel() }

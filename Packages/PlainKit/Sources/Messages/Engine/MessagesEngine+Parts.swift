@@ -43,11 +43,19 @@ extension MessagesEngine {
             var stored = fresh.flatMap { StoredParts(size: object.size, unit: $0.unit, max: $0.max) }
             if stored != nil { progress(.stored(0)) }
             var isComplete = false, conflicts = 0, asks = 0
+            // Kept from part to part; not while the server is asked, nor after a failure.
+            var turn: UUID?
+            defer { if let turn { partTurn.give(turn) } }
+            func endTurn() {
+                if let turn { partTurn.give(turn) }
+                turn = nil
+            }
             while true {
                 try Task.checkCancellation()
                 guard s.live else { throw CancellationError() }
                 if !isComplete, stored == nil {
                     // Twice without a part that was stored in between leads nowhere.
+                    endTurn()
                     asks += 1
                     guard asks <= 2 else { throw UploadError.transient }
                     let answer = try await askForParts(object, token: token)
@@ -65,6 +73,7 @@ extension MessagesEngine {
                     }
                 }
                 if isComplete {
+                    endTurn()
                     guard let final = try await finalizeParts(id, token: token) else {
                         // The server lost a part.
                         (isComplete, stored) = (false, nil)
@@ -74,6 +83,8 @@ extension MessagesEngine {
                     s.uploadReach[object.row] = nil
                     s.unknownUploads[serverID] = nil
                     dropSending(row: object.row, serverID: serverID)
+                    s.places.end(item.fileName)
+                    grantPlaces()
                     progress(.done)
                     return done
                 }
@@ -83,12 +94,17 @@ extension MessagesEngine {
                 }
                 guard let file = try await keptSealed(object) else { throw await replaceUpload(object) }
                 do {
+                    let last = turn
+                    turn = nil
+                    turn = try await partTurn.take(left: object.size - (stored?.bytes ?? 0), after: last)
                     let answer = try await sendPart(range, of: object, from: file, token: token)
                     stored?.add(range)
                     (conflicts, asks) = (0, 0)
                     isComplete = answer.complete
                     let bytes = min(Int(clamping: answer.receivedBytes), object.size)
-                    noteStored(object, bytes: bytes, ends: (sampledServerNowMs ?? nowMs) + UInt64(FixedChoices.messagesPartsKeep * 1000))
+                    // A part never moves the end earlier.
+                    let ends = UploadReach.end(bytes: bytes, of: object.size, now: sampledServerNowMs ?? nowMs)
+                    noteStored(object, bytes: bytes, ends: max(ends, s.uploadReach[object.row]?.ends ?? 0))
                     progress(.uploading(Double(bytes) / Double(object.size)))
                 } catch let error as APIError where error.code == "part_conflict" {
                     conflicts += 1
@@ -117,8 +133,7 @@ extension MessagesEngine {
     }
 
     private func sendPart(_ range: Range<Int>, of object: SealedObject, from file: URL, token: String) async throws -> Wire.AttachmentPartResponse {
-        try await partTurn.take()
-        defer { partTurn.give() }
+        await letTextsGo()
         if let time = await reserveWait(bytes: 0, key: Self.partWaitsKey) { throw UploadError.waits(time) }
         let body = try await Task.detached(priority: .utility) {
             let input = try FileHandle(forReadingFrom: file)
@@ -146,6 +161,16 @@ extension MessagesEngine {
             default: break
             }
             throw error
+        }
+    }
+
+    /// Texts go between two parts. One that never gets through, or texts without a gap, hold a part only
+    /// so long.
+    private func letTextsGo() async {
+        guard let s = scope, let store = s.store else { return }
+        let since = ContinuousClock.now
+        while !Task.isCancelled, s.live, ContinuousClock.now - since < .seconds(config.historyHoldLimit), await isTextFirst(s, store: store) {
+            try? await Task.sleep(for: FixedChoices.messagesPartTextLook)
         }
     }
 
@@ -200,7 +225,7 @@ extension MessagesEngine {
             return
         }
         reach.bytes = max(reach.bytes, bytes)
-        reach.ends = max(reach.ends, ends)
+        reach.ends = ends
         s.uploadReach[object.row] = reach
     }
 
@@ -221,30 +246,119 @@ extension MessagesEngine {
         )
     }
 
+    // MARK: Places
+
+    func place(of item: UploadItem, message: Int64, client: Data) -> UploadPlaces.Item {
+        UploadPlaces.Item(
+            name: item.fileName, row: item.id, size: AttachmentCipher.sealedLength(plaintextLength: Int(item.size)), message: message, client: client
+        )
+    }
+
+    /// Before the item is sealed and reserved. Without a free place it throws, and the item starts again
+    /// when it gets one.
+    func takePlace(_ item: UploadPlaces.Item, by id: UUID) throws {
+        guard let s = scope, s.live, !Task.isCancelled else { throw CancellationError() }
+        s.places.wait(item)
+        if s.places.grant().contains(where: { $0 != item.name }) { kickTransfers() }
+        guard s.places.enter(item.name, by: id) else {
+            grantPlaces()
+            throw UploadError.placeless
+        }
+    }
+
+    /// Hands free places to those that wait, and takes one from a message that is "Not Delivered" or
+    /// held for an accept. In a task of its own: whoever freed the place may be cancelled.
+    func grantPlaces() {
+        guard let s = scope, s.live, !s.places.waiting.isEmpty || !s.places.held.isEmpty else { return }
+        guard !s.grantingPlaces.isRunning else {
+            s.grantingPlaces.again = true
+            return
+        }
+        s.grantingPlaces.isRunning = true
+        _ = Self.$bound.withValue(s.key) {
+            Task {
+                repeat {
+                    scope?.grantingPlaces.again = false
+                    await grantPlacesOnce()
+                } while scope?.grantingPlaces.again == true
+                scope?.grantingPlaces.isRunning = false
+            }
+        }
+    }
+
+    private func grantPlacesOnce() async {
+        // Those a Retry came for meanwhile.
+        var refused: Set<String> = []
+        while let s = scope, s.live, let store = s.store {
+            let before = s.places, names = Array(before.held.keys) + before.waiting.map(\.name)
+            guard let rows = try? await store.read({ db in
+                try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT file_name, server_id, EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = attachment.message_id AND o.kind = 0 AND o.state = 6
+                          AND o.last_error IS NOT '\(Self.uploadHeld)') AS tries
+                        FROM attachment WHERE direction = 1 AND state IN (10, 11) AND file_name IN (\(names.map { _ in "?" }.joined(separator: ",")))
+                        """,
+                    arguments: StatementArguments(names)
+                ).map { (name: $0["file_name"] as String, serverID: $0["server_id"] as String?, tries: ($0["tries"] as Int64) == 1) }
+            }), s.live else { return }
+            let found = Dictionary(rows.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+            // Only what was so before the read: a try may have moved on since.
+            for (name, place) in before.held {
+                guard let now = s.places.held[name], now.by == place.by, now.isOpen == place.isOpen else { continue }
+                let row = found[name]
+                if row == nil || (place.isOpen ? row?.serverID == nil : place.by == nil && row?.tries == false) { s.places.end(name) }
+            }
+            for item in before.waiting where found[item.name]?.tries != true && s.places.waiting.contains(item) { s.places.end(item.name) }
+            if !s.places.grant().isEmpty { kickTransfers() }
+            let idle = Set(rows.filter { !$0.tries && $0.serverID != nil }.map(\.name)).subtracting(refused)
+            guard let item = s.places.toGiveUp(among: idle), let serverID = found[item.name]?.serverID else { return }
+            await giveUpUpload(row: item.row, serverID: serverID)
+            refused.insert(item.name)
+        }
+    }
+
     // MARK: Uploads that end
 
-    /// Gives an open upload up: its row, its sealed file and the server's parts. The item stays, and
-    /// goes up again from its prepared file.
+    /// Gives an open upload up: its row, its sealed file, its place and the server's parts. The item
+    /// stays, and goes up again from its prepared file. Nothing happens to one that still has tries.
     func giveUpUpload(row: Int64, serverID: String) async {
         guard await clearUpload(row: row, serverID: serverID, isReplaced: false) != nil else { return }
+        endOpenUpload(row: row, serverID: serverID)
+    }
+
+    private func endOpenUpload(row: Int64, serverID: String) {
         dropSending(row: row, serverID: serverID)
+        scope?.places.end(row: row)
         endUploads()
+        grantPlaces()
     }
 
     /// Nothing of the upload can be used any more: another takes its place, so many times.
     private func replaceUpload(_ object: SealedObject) async -> UploadError {
         // Not stored: the next try meets the same answer.
         guard let count = await clearUpload(row: object.row, serverID: object.serverID, isReplaced: true) else { return .transient }
-        dropSending(row: object.row, serverID: object.serverID)
-        endUploads()
+        endOpenUpload(row: object.row, serverID: object.serverID)
         return count >= FixedChoices.messagesUploadReplacements ? .final("refused") : .replaced
     }
 
-    /// How often the item's upload was replaced; nil when that was not stored. The trigger notes the
+    /// How often the item's upload was replaced; nil when that was not stored, or when one to give up
+    /// is sending again. The trigger notes the
     /// server's id for its end.
     private func clearUpload(row: Int64, serverID: String, isReplaced: Bool) async -> Int64? {
         guard let s = scope, let store = s.store else { return nil }
-        let count = await store.attempt("messages.endUpload") { db -> Int64 in
+        let count = await store.attempt("messages.endUpload") { db -> Int64? in
+            if !isReplaced {
+                // Retry may have come since it was picked.
+                let tries = try db.int(
+                    """
+                    SELECT 1 FROM attachment a JOIN outbox o ON o.message_id = a.message_id AND o.kind = 0
+                    WHERE a.id = ? AND a.server_id = ? AND o.state = 6 AND o.last_error IS NOT '\(Self.uploadHeld)'
+                    """,
+                    [row, serverID]
+                )
+                guard tries == nil else { return nil }
+            }
             try db.execute(
                 sql: """
                     UPDATE attachment SET server_id = NULL, key = NULL, sha256 = NULL, expires_at = NULL, replaced = replaced + ?
@@ -253,7 +367,7 @@ extension MessagesEngine {
                 arguments: [isReplaced ? 1 : 0, row, serverID]
             )
             return try db.int("SELECT replaced FROM attachment WHERE id = ?", [row]) ?? 0
-        }
+        } ?? nil
         guard count != nil, s.live else { return count }
         s.uploadReach[row] = nil
         s.unknownUploads[serverID] = nil

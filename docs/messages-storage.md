@@ -1711,10 +1711,11 @@ and the session token are this-device-only Keychain items.
   once per launch; a missing or damaged one is replaced under a fresh key. It is deleted once no
   outgoing row in state 10 or 11 names its server id. The upload is given up (its values leave the row,
   the file goes, the server gets one `DELETE`) once its end has passed while its message is "Not
-  Delivered" or waits for an accept; one that still has tries asks the server instead. A restored phone
+  Delivered" or waits for an accept, or when another item needs its place (api §9 "Places"); one that still has
+  tries asks the server instead. A restored phone
   has the row and not the file: what the server has whole is finalized, anything else replaced. Where
-  the folder can't be excluded from the backup, the object goes up whole. Engine migration `m30.upload-parts` adds `whole_cut` (a whole
-  upload was cut), `replaced` (how often the upload was replaced) and the table `upload_end`: the
+  the folder can't be excluded from the backup, the object goes up whole. Engine
+  migration `m30.upload-parts` adds `whole_cut` (a whole upload was cut), `replaced` (how often the upload was replaced) and the table `upload_end`: the
   server ids of uploads that ended before they were finalized, which triggers write when such a row
   is deleted or gets another server id. It only adds, so the write floor stays.
 

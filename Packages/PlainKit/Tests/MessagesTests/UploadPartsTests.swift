@@ -3,9 +3,18 @@ import Foundation
 @testable import Messages
 import MessagesCore
 import PlainSQLite
+import Synchronization
 import Testing
 
 extension MessagesEngine {
+    /// Sealed objects on the phone: kept ones, and those of a reserve.
+    fileprivate func sealedForTest() -> Int {
+        let kept = sendingFolder().flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? []
+        let reserved = scope?.openReserves.values.compactMap(\.file) ?? []
+        // One that is being kept has two names for a moment.
+        return Set((kept + reserved).compactMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.systemFileNumber] as? Int }).count
+    }
+    fileprivate var placesForTest: UploadPlaces? { scope?.places }
     fileprivate func showTransferForTest(_ message: String, _ share: Double) { transferShown[message] = share }
 }
 
@@ -50,9 +59,10 @@ extension MessagesEngine {
 
     /// Ana sends a file whose whole upload is cut. `before` sets the server up for what follows.
     private func send(
-        folder: URL? = nil, before: (FakeServer) async -> Void = { _ in }, beforeSleep: (@Sendable (TimeInterval) async -> Void)? = nil
+        folder: URL? = nil, before: (FakeServer) async -> Void = { _ in }, beforeSleep: (@Sendable (TimeInterval) async -> Void)? = nil,
+        configureAna: (@Sendable (inout MessagesEngineConfiguration) -> Void)? = nil
     ) async throws -> Sending {
-        let pair = try await Pair.make(beforeSleep: beforeSleep, folder: folder)
+        let pair = try await Pair.make(beforeSleep: beforeSleep, folder: folder, configureAna: configureAna)
         let picks = MediaTests.Picks()
         try await media.introduce(pair)
         await pair.server.setTakesParts(true)
@@ -88,6 +98,7 @@ extension MessagesEngine {
         #expect(await s.server.notReadyAnswers == 0, "the message went before its object was final")
         #expect(await s.server.partsAtOnce.most <= 1)
         #expect(await s.files("Sending").isEmpty)
+        #expect(await s.ana.placesForTest?.held.isEmpty == true, "a place that nobody has any more")
     }
 
     private func isNotDelivered(_ s: Sending) async -> Bool {
@@ -567,21 +578,378 @@ extension MessagesEngine {
         #expect(pace.bytes == 2 * 4096)
     }
 
+    /// The one with the least left goes first, and every fourth turn the one that waited longest. One
+    /// that goes on is among them.
+    @Test(.timeLimit(.minutes(1))) func turnsGoToTheSmallestAndNowAndThenToTheOldest() async throws {
+        let turn = PartTurn(), order = Mutex<[String]>([])
+        func upload(_ name: String, left: Int, parts: Int) -> Task<Void, any Error> {
+            Task {
+                var mine: UUID?
+                for part in 0 ..< parts {
+                    mine = try await turn.take(left: left - part, after: mine)
+                    order.withLock { $0.append(name) }
+                }
+                if let mine { turn.give(mine) }
+            }
+        }
+        let gate = try await turn.take(left: 0)
+        let large = upload("L", left: 1000, parts: 4)
+        try await eventually("the large one waits") { turn.waitingForTest == 1 }
+        let small = upload("s", left: 100, parts: 7)
+        try await eventually("both wait") { turn.waitingForTest == 2 }
+        turn.give(gate)
+        try await large.value
+        try await small.value
+        // The gate's was the first pick.
+        #expect(order.withLock { $0 }.joined() == "ssLsssLssLL")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aTurnThatEndedFreesNoOther() async throws {
+        let turn = PartTurn(), mine = Flag()
+        let old = try await turn.take(left: 1)
+        turn.give(old)
+        let now = try await turn.take(left: 1)
+        let next = Task {
+            let id = try await turn.take(left: 1)
+            mine.set()
+            turn.give(id)
+        }
+        try await eventually("it waits") { turn.waitingForTest == 1 }
+        turn.give(old)
+        #expect(turn.waitingForTest == 1 && !mine.isSet)
+        turn.give(now)
+        try await next.value
+    }
+
     /// One that is cancelled leaves the line, and the next still gets its turn.
     @Test(.timeLimit(.minutes(1))) func aCancelledOneLeavesTheLine() async throws {
-        let turn = PartTurn(), mine = Flag()
-        try await turn.take()
-        let gone = Task { try await turn.take() }
-        let next = Task {
-            try await turn.take()
-            mine.set()
-        }
+        let turn = PartTurn()
+        let first = try await turn.take(left: 1)
+        let gone = Task { try await turn.take(left: 1) }
+        try await eventually("it waits") { turn.waitingForTest == 1 }
+        let next = Task { try await turn.take(left: 2) }
+        try await eventually("both wait") { turn.waitingForTest == 2 }
         gone.cancel()
         await #expect(throws: CancellationError.self) { try await gone.value }
-        #expect(!mine.isSet)
-        turn.give()
-        try await next.value
-        turn.give()
-        try await turn.take()
+        turn.give(first)
+        turn.give(try await next.value)
+        // One cancelled before it asks keeps nothing, and its last turn ends.
+        let last = try await turn.take(left: 1)
+        let late = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return try await turn.take(left: 1, after: last)
+        }
+        late.cancel()
+        await #expect(throws: CancellationError.self) { try await late.value }
+        turn.give(try await turn.take(left: 1))
+    }
+
+    // MARK: Places
+
+    private func item(_ name: String, _ size: Int, row: Int64 = 0) -> UploadPlaces.Item {
+        UploadPlaces.Item(name: name, row: row, size: size, message: row, client: Data(name.utf8))
+    }
+
+    private func grants(_ places: inout UploadPlaces, _ names: [String], at location: SourceLocation = #_sourceLocation) {
+        let granted = places.grant()
+        #expect(granted == names, sourceLocation: location)
+    }
+
+    private var ready: UploadPlaces {
+        var places = UploadPlaces()
+        places.isReady = true
+        return places
+    }
+
+    @Test func twoGoAtOnceAndOneOfThemMayBeLarge() {
+        var places = ready
+        let large = 90 << 20
+        for n in 0 ..< 6 { places.wait(item("L\(n)", large)) }
+        grants(&places, ["L0"])
+        places.wait(item("s", 1 << 20))
+        grants(&places, ["s"])
+        grants(&places, [])
+        #expect(places.held.count == 2 && places.waiting.count == 5)
+        places.end("s")
+        grants(&places, [])
+        places.end("L0")
+        grants(&places, ["L1"])
+    }
+
+    @Test func aStreamOfPhotosDoesNotStopAVideo() {
+        var places = ready
+        places.wait(item("video", 90 << 20))
+        for n in 0 ..< 2 { places.wait(item("p\(n)", 1000)) }
+        var order = places.grant()
+        for n in 2 ..< 8 {
+            places.wait(item("p\(n)", 1000))
+            places.end(places.held.keys.filter { $0 != "video" }.sorted()[0])
+            order += places.grant()
+        }
+        #expect(order.firstIndex(of: "video") == FixedChoices.messagesUploadFairTurn - 1)
+    }
+
+    @Test func aTryThatEndsLateLeavesTheNextOnesPlace() {
+        var places = ready
+        let old = UUID(), new = UUID()
+        places.wait(item("a", 1))
+        grants(&places, ["a"])
+        places.enter("a", by: old)
+        places.enter("a", by: new)
+        let late = places.leave("a", by: old, keeps: false)
+        #expect(!late && places.held["a"]?.by == new)
+        let kept = places.leave("a", by: new, keeps: true)
+        #expect(!kept && places.held["a"] != nil)
+        places.enter("a", by: new)
+        let isFree = places.leave("a", by: new, keeps: false)
+        #expect(isFree && places.held.isEmpty)
+        let isIn = places.enter("a", by: new)
+        #expect(!isIn)
+    }
+
+    @Test func nobodyGetsAPlaceBeforeTheKeptUploadsHaveTheirs() {
+        var places = UploadPlaces()
+        places.wait(item("new", 1))
+        grants(&places, [])
+        places.hold(item("a", 1))
+        places.hold(item("b", 1))
+        places.isReady = true
+        grants(&places, [])
+        #expect(places.isWaiting(message: 0, client: Data("new".utf8)))
+    }
+
+    @Test func onlyAPlaceThatHelpsIsTakenAway() {
+        var places = ready
+        places.hold(item("video", 90 << 20, row: 1))
+        places.hold(item("photo", 1, row: 2))
+        #expect(places.toGiveUp(among: ["video", "photo"]) == nil)
+        places.wait(item("other video", 50 << 20))
+        #expect(places.toGiveUp(among: ["photo"]) == nil)
+        #expect(places.toGiveUp(among: ["video", "photo"])?.name == "video")
+        #expect(places.toGiveUp(among: []) == nil)
+    }
+
+    /// From now on every item goes in parts from its first try.
+    private func allInParts(_ pair: Pair) async throws {
+        await pair.server.setTakesParts(true)
+        let store = try #require(await pair.ana.engine.store)
+        try await store.write { db in
+            try db.execute(sql: """
+                CREATE TEMP TRIGGER all_in_parts AFTER INSERT ON main.attachment WHEN NEW.direction = 1
+                BEGIN UPDATE attachment SET whole_cut = 1 WHERE id = NEW.id; END
+                """)
+        }
+    }
+
+    private func sendFile(_ name: String, bytes: Int, _ pair: Pair, _ picks: MediaTests.Picks) async throws -> String {
+        let file = picks.folder.appending(path: name)
+        try Data(count: bytes).write(to: file)
+        return await media.send([OutgoingAttachment(kind: .file, file: file, name: name)], from: pair.ana, in: pair.conversation)
+    }
+
+    /// However many wait, two are sealed and reserved, and of large ones one.
+    @Test(.timeLimit(.minutes(3)), arguments: [(51, 20_000, 2), (6, 9 << 20, 1)])
+    func manyUploadsTakeFewPlaces(count: Int, bytes: Int, most: Int) async throws {
+        let pair = try await Pair.make()
+        let picks = MediaTests.Picks()
+        try await media.introduce(pair)
+        try await allInParts(pair)
+        let sealed = Mutex(0), engine = pair.ana.engine
+        await pair.server.setBeforeUploadRequest {
+            let now = await engine.sealedForTest()
+            sealed.withLock { $0 = max($0, now) }
+        }
+        await pair.server.hold(Self.part)
+        var ids: [String] = []
+        for n in 0 ..< count { ids.append(try await sendFile("\(n).bin", bytes: bytes, pair, picks)) }
+        try await eventually("the others wait") { await engine.placesForTest?.waiting.count == count - most }
+        await pair.server.release(Self.part)
+        for id in ids {
+            try await eventually("Ben has it", seconds: 120) { MediaTests.file(await media.item(id, on: pair.ben, in: pair.conversation)) != nil }
+        }
+        #expect(await pair.server.resumableReserves == count)
+        #expect(await pair.server.openUploadsMost == most)
+        #expect(sealed.withLock { $0 } == most)
+        #expect(await engine.placesForTest?.held.isEmpty == true)
+        #expect(await pair.server.count("PUT /bucket/") == 0)
+        await pair.stop()
+    }
+
+    /// While both have something to send, the smaller one gets three of four turns.
+    @Test(.timeLimit(.minutes(2))) func theSmallerUploadGoesFirst() async throws {
+        let pair = try await Pair.make()
+        let picks = MediaTests.Picks()
+        try await media.introduce(pair)
+        try await allInParts(pair)
+        await pair.server.hold(Self.part)
+        let large = try await sendFile("large.bin", bytes: 20 << 20, pair, picks)
+        try await eventually("the first part") { await pair.server.waitingCount(Self.part) == 1 }
+        let first = try #require(await pair.server.attachments.first { $0.value.unit != nil }?.key)
+        let small = try await sendFile("small.bin", bytes: 7 << 20, pair, picks)
+        try await eventually("both have a place") { await pair.ana.engine.partTurn.waitingForTest == 1 }
+        await pair.server.release(Self.part)
+        for id in [small, large] {
+            try await eventually("Ben has it", seconds: 60) { MediaTests.file(await media.item(id, on: pair.ben, in: pair.conversation)) != nil }
+        }
+        let log = await pair.server.partLog.map { $0.id == first }
+        let from = try #require(log.firstIndex(of: false)), to = try #require(log.lastIndex(of: false))
+        let ofLarge = log[from ... to].filter { $0 }.count, ofSmall = to - from + 1 - ofLarge
+        #expect(ofSmall >= 8)
+        #expect(ofLarge * 3 <= ofSmall + 3, "\(ofLarge) of the large one beside \(ofSmall)")
+        await pair.stop()
+    }
+
+    /// A place goes with a message that is Not Delivered when another needs it, and one that still
+    /// tries keeps its own, also after a relaunch.
+    @Test(.timeLimit(.minutes(2)), arguments: ["not delivered", "still tries", "still tries, relaunched"]) func aPlaceIsTakenOnlyFromOneThatRests(how: String) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "upload-places-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let over = Flag(), hold = ClockHold(bound: .seconds(90))
+        hold.set { !over.isSet }
+        defer { over.set() }
+        let pair = try await Pair.make(beforeSleep: { if $0 > 1_000 { await hold.wait() } }, folder: folder)
+        let picks = MediaTests.Picks()
+        try await media.introduce(pair)
+        try await allInParts(pair)
+        await pair.server.refuse(Self.part, times: 1_000, status: 500, code: "internal")
+        var ids: [String] = []
+        for n in 0 ..< 2 { ids.append(try await sendFile("\(n).bin", bytes: 20_000, pair, picks)) }
+        for id in ids {
+            try await eventually("Not Delivered", seconds: 60) { await media.item(id, on: pair.ana, in: pair.conversation)?.delivery == .failed }
+        }
+        #expect(await pair.server.resumableReserves == 2)
+        #expect(await pair.ana.engine.placesForTest?.held.count == 2)
+        let store = try #require(await pair.ana.engine.store)
+        if how != "not delivered" {
+            // They wait for their next try.
+            let later = Int64(pair.clock.now) + 3_600_000
+            try await store.write { db in
+                try db.execute(sql: "UPDATE outbox SET state = 6, last_error = NULL WHERE kind = 0 AND state = 3")
+                try db.execute(sql: "UPDATE attachment SET next_attempt_at = ? WHERE direction = 1 AND state = 10", arguments: [later])
+            }
+        }
+        var device = pair.ana
+        if how == "still tries, relaunched" {
+            await pair.server.hold("POST /v1/attachments")
+            ids.append(try await sendFile("2.bin", bytes: 20_000, pair, picks))
+            try await eventually("it waits") { await pair.ana.engine.placesForTest?.waiting.count == 1 }
+            await pair.ana.engine.setActive(false)
+            await pair.ana.probe.stop()
+            await pair.ana.engine.stopTransfers()
+            let copy = folder.appending(path: "again"), clock = pair.clock
+            try FileManager.default.copyItem(at: folder.appending(path: "ana"), to: copy)
+            await pair.server.release("POST /v1/attachments")
+            // A connect makes them due: they ask, and hear nothing.
+            await pair.server.hold(Self.ask)
+            device = await TestDevice.make(
+                transport: pair.server, baseURL: Pair.base, secret: "x", secrets: pair.ana.secrets, directory: copy, sleep: pair.sleep, now: { clock.now }
+            )
+            await device.engine.setActive(true)
+        } else {
+            if how == "not delivered" { await pair.server.refuse(Self.part, times: 0, status: 500, code: "internal") }
+            ids.append(try await sendFile("2.bin", bytes: 20_000, pair, picks))
+        }
+        let engine = device.engine
+        if how == "not delivered" {
+            let third = ids[2]
+            try await eventually("Ben has the third", seconds: 60) { MediaTests.file(await media.item(third, on: pair.ben, in: pair.conversation)) != nil }
+            try await eventually("one was given up") { await pair.server.count("DELETE /v1/attachments/") == 1 }
+            #expect(await engine.placesForTest?.held.count == 1)
+            #expect(await pair.server.resumableReserves == 3)
+        } else {
+            try await eventually("it waits") { await engine.placesForTest?.waiting.count == 1 }
+            // What takes a place away asks once more whether its message still tries.
+            let row = try #require(try await store.read { db in
+                try Row.fetchOne(db, sql: "SELECT id, server_id FROM attachment WHERE direction = 1 AND server_id IS NOT NULL AND state = 10").map {
+                    (id: $0["id"] as Int64, serverID: $0["server_id"] as String)
+                }
+            })
+            await engine.giveUpUpload(row: row.id, serverID: row.serverID)
+            #expect(await engine.placesForTest?.held.count == 2)
+            #expect(await pair.server.resumableReserves == 2)
+            #expect(await pair.server.count("DELETE /v1/attachments/") == 0)
+        }
+        if how == "still tries, relaunched" {
+            await engine.setActive(false)
+            await engine.stopTransfers()
+            await pair.server.release(Self.ask)
+            await device.probe.stop()
+        }
+        await pair.stop()
+    }
+
+    /// Deleting the messages that hold the places lets the next one go.
+    @Test(.timeLimit(.minutes(2))) func aDeletedMessageLeavesItsPlace() async throws {
+        let pair = try await Pair.make()
+        let picks = MediaTests.Picks()
+        try await media.introduce(pair)
+        try await allInParts(pair)
+        await pair.server.hold(Self.part)
+        var ids: [String] = []
+        for n in 0 ..< 3 { ids.append(try await sendFile("\(n).bin", bytes: 20_000, pair, picks)) }
+        try await eventually("one waits") { await pair.ana.engine.placesForTest?.waiting.count == 1 }
+        #expect(await pair.server.resumableReserves == 2)
+        for id in ids.prefix(2) { await pair.ana.engine.deleteLocally(messageID: id, conversationID: pair.conversation) }
+        await pair.server.release(Self.part)
+        let third = ids[2]
+        try await eventually("Ben has the last", seconds: 60) { MediaTests.file(await media.item(third, on: pair.ben, in: pair.conversation)) != nil }
+        #expect(await pair.ana.engine.placesForTest?.held.isEmpty == true)
+        await pair.stop()
+    }
+
+    // MARK: Texts
+
+    /// What would go now goes between two parts, and one that never gets through holds a part only so
+    /// long.
+    @Test(.timeLimit(.minutes(2)), arguments: [true, false]) func aTextGoesBetweenTwoParts(getsThrough: Bool) async throws {
+        let s = try await send(before: { await $0.hold(Self.part) }, configureAna: { $0.historyHoldLimit = getsThrough ? 60 : 0.3 })
+        try await eventually("a part") { await s.server.waitingCount(Self.part) == 1 }
+        await s.server.hold("POST /v1/bundles")
+        let hi = try #require(await s.ana.messages(conversationID: s.pair.conversation, limit: 50).items.first { $0.text == "hi" }?.id)
+        try await s.ana.react(emoji: "👍", messageID: hi, conversationID: s.pair.conversation)
+        try await eventually("the reaction is on its way") { await s.server.waitingCount("POST /v1/bundles") == 1 }
+        let before = await s.server.partsBesideBundles
+        await s.server.release(Self.part)
+        if getsThrough {
+            try await eventually("the part is stored") { await s.server.partLog.count == 1 }
+            // Long enough for several parts: none may leave while the reaction is on its way.
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(await s.server.partsBesideBundles == before)
+        } else {
+            try await eventually("all parts went beside it") {
+                await s.server.partLog.reduce(0) { $0 + $1.range.count } == AttachmentCipher.sealedLength(plaintextLength: 100_000)
+            }
+        }
+        await s.server.release("POST /v1/bundles")
+        try await arrives(s)
+        await s.pair.stop()
+    }
+
+    // MARK: The end
+
+    /// Counted from the last part by the server's rule, and as the server names it when it is asked,
+    /// also when that is earlier.
+    @Test(.timeLimit(.minutes(2)), arguments: ["few parts", "an eighth", "named"]) func anUploadEndsWhenTheServerEndsIt(how: String) async throws {
+        let s = try await send { await $0.hold(Self.part) }
+        for _ in 0 ..< (how == "few parts" ? 1 : 4) {
+            let count = await s.server.partLog.count
+            try await eventually("a part") { await s.server.waitingCount(Self.part) == 1 }
+            await s.server.releaseOne(Self.part)
+            try await eventually("it is stored") { await s.server.partLog.count == count + 1 }
+        }
+        try await eventually("the next") { await s.server.waitingCount(Self.part) == 1 }
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        if how == "named" {
+            await s.server.setUploadEnd(try #require(await s.uploads().first), now + 1_800_000)
+            await s.server.refuse(Self.part, times: 100, status: 500, code: "internal")
+        } else {
+            await s.server.fail("/parts", times: 100)
+        }
+        await s.server.release(Self.part)
+        try await eventually("Not Delivered", seconds: 60) { await isNotDelivered(s) }
+        let ends = try #require(try await s.int("SELECT expires_at FROM attachment WHERE direction = 1 AND state = 10"))
+        let hours = how == "few parts" ? 1 : how == "an eighth" ? 24 : 0.5
+        #expect(abs(Double(ends) - Double(now) - hours * 3_600_000) < 600_000, "\((Double(ends) - Double(now)) / 3_600_000) h")
+        await s.pair.stop()
     }
 }

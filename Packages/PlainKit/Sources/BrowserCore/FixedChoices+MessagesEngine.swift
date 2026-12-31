@@ -502,9 +502,23 @@ extension FixedChoices {
     public static let messagesPartsUnknownWait: TimeInterval = 120
     /// So many uploads of one photo or file may end without an object; then it is Not Delivered.
     public static let messagesUploadReplacements = 3
-    /// The longest the server keeps an upload that gets no new part. A photo that is Not Delivered
-    /// keeps its sealed file no longer.
+    /// How long the server keeps an upload after a part (api §9): briefly, then for a day once the
+    /// lesser of this share and these bytes is stored. A photo that is Not Delivered keeps its sealed
+    /// file no longer.
+    public static let messagesPartsKeepFew: TimeInterval = 3600
     public static let messagesPartsKeep: TimeInterval = 24 * 3600
+    public static let messagesPartsKeepShare = 8
+    public static let messagesPartsKeepBytes = 1 << 20
+    /// So many photos and files go up in parts at once, each with a sealed copy on the phone, and one of
+    /// them at most is larger than this: a long video leaves room for a photo, and the server's limit on
+    /// open uploads is never near.
+    public static let messagesUploadPlaces = 2
+    public static let messagesUploadSmallBytes = 8 << 20
+    /// The smallest upload goes first, and every so many times the one that waited longest: a stream of
+    /// photos never stops a video.
+    public static let messagesUploadFairTurn = 4
+    /// A part waits for texts that would go now, at most `messagesHistoryHoldLimit`, and looks this often.
+    public static let messagesPartTextLook: Duration = .milliseconds(100)
     /// An upload of `bytes` may hear nothing for this long. URLSession takes a whole photo at once
     /// and hears nothing while it drains, so the limit is the time it needs at 20 kbit/s. No less
     /// than any request's; no more than 2 minutes, since a dead link holds the chat's later messages

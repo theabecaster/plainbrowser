@@ -437,6 +437,14 @@ actor FakeServer: MessagesTransport {
     private(set) var resumableReserves = 0
     /// The most requests with a part at once.
     private(set) var partsAtOnce = (now: 0, most: 0)
+    /// The most uploads in parts that were open at once, asked at each reserve.
+    private(set) var openUploadsMost = 0
+    /// Parts that came while a bundle was held.
+    private(set) var partsBesideBundles = 0
+    /// Runs before each reserve and each part is answered.
+    private var beforeUploadRequest: (@Sendable () async -> Void)?
+    func setBeforeUploadRequest(_ hook: @escaping @Sendable () async -> Void) { beforeUploadRequest = hook }
+    func setUploadEnd(_ id: ID16, _ ends: UInt64) { attachments[id]?.ends = ends }
     func endUpload(_ id: ID16) { attachments[id]?.isGone = true }
     func forgetUpload(_ id: ID16) { attachments[id] = nil }
 
@@ -1079,6 +1087,8 @@ actor FakeServer: MessagesTransport {
         requests.append("\(method) \(path)")
         if method == "POST", path == "/v1/attachments" { reserveTimes.append(nowMs()) }
         let isPart = method == "PUT" && path.hasSuffix("/parts")
+        if isPart, waiting["POST /v1/bundles"]?.isEmpty == false { partsBesideBundles += 1 }
+        if isPart || (method == "POST" && path == "/v1/attachments"), let beforeUploadRequest { await beforeUploadRequest() }
         if isPart { partsAtOnce = (partsAtOnce.now + 1, max(partsAtOnce.most, partsAtOnce.now + 1)) }
         defer { if isPart { partsAtOnce.now -= 1 } }
         if let body = request.httpBody { bodyLimits["\(method) \(path)", default: []].append((body.count, request.timeoutInterval)) }
@@ -1770,6 +1780,7 @@ actor FakeServer: MessagesTransport {
                 resumableReserves += 1
                 let unit = max(4096, (size + 2047) / 2048 + 4095) / 4096 * 4096, ends = nowMs() + 3_600_000
                 attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha, unit: unit, ends: ends)
+                openUploadsMost = max(openUploadsMost, attachments.values.filter { $0.unit != nil && $0.bytes == nil && !$0.isGone }.count)
                 let answer: [String: Any] = [
                     "attachment_id": id.uuidString, "expires_at": nowMs() + attachmentLife,
                     "parts": ["unit": unit, "max": (1 << 20) / unit * unit, "ends_at": ends],

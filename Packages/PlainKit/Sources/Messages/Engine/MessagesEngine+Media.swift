@@ -346,14 +346,29 @@ extension MessagesEngine {
             // kick meanwhile never runs it twice. Not stored: tried again at the next kick, and
             // nothing starts before it (a row left loading would never load).
             s.transfersRecovered = true
-            guard await startStore.attempt("messages.recoverTransfers", { db -> Void in
+            guard let open = await startStore.attempt("messages.recoverTransfers", { db -> [UploadPlaces.Item] in
                 try db.execute(sql: "UPDATE attachment SET state = 0 WHERE state = 1")
                 // One that died in a whole upload goes on in parts.
                 try db.execute(sql: "UPDATE attachment SET state = 10, whole_cut = CASE WHEN server_id IS NULL THEN 1 ELSE whole_cut END WHERE state = 11")
-            }) != nil else {
+                return try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT a.id, a.file_name, a.byte_size, m.id AS message, m.client_id FROM attachment a JOIN message m ON m.id = a.message_id
+                        WHERE a.direction = 1 AND a.state IN (10, 11) AND a.server_id IS NOT NULL AND a.file_name IS NOT NULL
+                        """
+                ).map {
+                    UploadPlaces.Item(
+                        name: $0["file_name"], row: $0["id"], size: AttachmentCipher.sealedLength(plaintextLength: Int($0["byte_size"] as Int64)),
+                        message: $0["message"], client: $0["client_id"]
+                    )
+                }
+            }) else {
                 s.transfersRecovered = false
                 return
             }
+            // Before anything new gets one.
+            for item in open { s.places.hold(item) }
+            s.places.isReady = true
             await sweepAttachmentFiles()
             await resumeCardImages()
         }
@@ -425,7 +440,7 @@ extension MessagesEngine {
         let key = s.key
         // What iOS cut short waits for the return, whatever else asks for transfers meanwhile.
         if active { s.cutUploads = [] }
-        for (message, client) in due.uploads where !s.cutUploads.contains(message) {
+        for (message, client) in due.uploads where !s.cutUploads.contains(message) && !s.places.isWaiting(message: message, client: client) {
             if s.uploadTasks[message]?.client == client {
                 s.uploadTasks[message]?.lookAgain = true
                 continue
@@ -439,6 +454,7 @@ extension MessagesEngine {
         }
         for row in due.loads where s.loadTasks[row] == nil && !s.loadQueue.contains(row) { s.loadQueue.append(row) }
         startQueuedLoads()
+        grantPlaces()
         if let next = due.next { wakeTransfers(at: UInt64(next)) }
     }
 
@@ -499,6 +515,7 @@ extension MessagesEngine {
         }
         await sweepOpenReserves()
         endUploads()
+        grantPlaces()
     }
 
     // MARK: Reserves without an answer
@@ -606,6 +623,8 @@ extension MessagesEngine {
         case cut
         /// Its upload in parts ended without an object: another one starts, and no try is counted.
         case replaced
+        /// It waits for a place (`UploadPlaces`), with nothing sealed or reserved.
+        case placeless
         /// The same, and not before the server's time.
         case later(UInt64)
         /// Not asked: the server's time for it (`ReserveWaits`) has not come. No try.
@@ -706,7 +725,7 @@ extension MessagesEngine {
             }
             let kind = item.kind
             do {
-                let done = try await upload(item, message: message, folder: folder, conversation: conversation, left: left) { [weak self] step in
+                let done = try await upload(item, message: message, client: expected, folder: folder, conversation: conversation, left: left) { [weak self] step in
                     let mayGoBack = if case .stored = step { true } else { false }
                     Task {
                         guard let self else { return }
@@ -736,6 +755,13 @@ extension MessagesEngine {
                 if s.transferShown[messageID] != nil { s.transferShown[messageID] = 0 }
                 let wait = FixedChoices.messagesTransferRetries.first ?? 0
                 await rest(item, message: message, messageID: messageID, attempts: item.attempts, until: nowMs + UInt64(wait * 1000))
+                return
+            } catch UploadError.placeless {
+                guard !Task.isCancelled, s.live else { return }
+                // Lost, it starts again all the same (`startDueTransfers` looks for both states).
+                await s.store?.attempt("messages.placelessUpload") { db -> Void in
+                    try db.execute(sql: "UPDATE attachment SET state = 10 WHERE id = ? AND file_name = ? AND state = 11", arguments: [item.id, item.fileName])
+                }
                 return
             } catch UploadError.later(let time) {
                 if Task.isCancelled || !s.live { return }
@@ -826,7 +852,7 @@ extension MessagesEngine {
     /// finalized. A try after one whose reserve or finalize got no answer repeats that request
     /// (`OpenReserve`).
     private func upload(
-        _ item: UploadItem, message: Int64, folder: URL, conversation: ID16, left: Int, progress: @escaping @Sendable (UploadProgress.Step) -> Void
+        _ item: UploadItem, message: Int64, client: Data, folder: URL, conversation: ID16, left: Int, progress: @escaping @Sendable (UploadProgress.Step) -> Void
     ) async throws -> UploadItem {
         guard let s = scope, let startStore = s.store, let token = s.token else { throw UploadError.transient }
         let sessionKey = s.key
@@ -834,7 +860,10 @@ extension MessagesEngine {
         let rowID = item.id
         let now = nowMs
         let original = item.fileName
-        if item.serverID != nil { return try await goOnInParts(item, token: token, progress: progress) }
+        if item.serverID != nil {
+            s.places.hold(place(of: item, message: message, client: client))
+            return try await goOnInParts(item, token: token, progress: progress)
+        }
         let goesInParts = item.isCut && sendingFolder() != nil
         let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
         let afterPrepareFinish = prepareAfterFinishForTest // test seam
@@ -925,8 +954,12 @@ extension MessagesEngine {
         // One that may be up is finalized first, which needs no room: only what holds every request
         // holds it.
         let isUp = s.openReserves[current]?.object != nil
+        let id = UUID()
+        s.places.enter(current, by: id)
+        defer { if s.places.leave(current, by: id, keeps: s.openReserves[current] != nil) { grantPlaces() } }
         if let time = await reserveWait(bytes: isUp ? 0 : AttachmentCipher.sealedLength(plaintextLength: Int(item.size))) { throw UploadError.waits(time) }
         guard s.live else { throw CancellationError() }
+        if goesInParts, !isUp { try takePlace(place(of: item, message: message, client: client), by: id) }
         progress(.sealing)
         let earlier = takeOpenReserve(current)
         var open: OpenReserve
@@ -983,10 +1016,12 @@ extension MessagesEngine {
                 } catch let error as APIError {
                     if let code = error.code, Self.objectEnded.contains(code) {
                         dropOpenReserve(current)
-                        return try await upload(item, message: message, folder: folder, conversation: conversation, left: left, progress: progress)
+                        return try await upload(item, message: message, client: client, folder: folder, conversation: conversation, left: left, progress: progress)
                     }
                     guard error.code == "not_uploaded", open.file != nil else { throw error }
                     if goesInParts, !open.isInParts {
+                        // Without a place the sealed file goes too.
+                        try takePlace(place(of: item, message: message, client: client), by: id)
                         // The same sealed bytes, asked for in parts: another request, so another key.
                         open = OpenReserve(
                             idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString, key: open.key, size: open.size, sha256: open.sha256,
@@ -1017,6 +1052,7 @@ extension MessagesEngine {
                         asksAgain = true
                         throw UploadError.transient
                     }
+                    s.places.hold(place(of: item, message: message, client: client))
                     s.openReserves[current] = nil
                     (item.serverID, item.key, item.sha256) = (object.serverID, open.key, open.sha256.raw)
                     item.size = Int64(AttachmentCipher.plaintextLength(objectLength: open.size) ?? Int(item.size))
@@ -1024,12 +1060,15 @@ extension MessagesEngine {
                     return try await goOnInParts(item, token: token, fresh: isRepeated ? nil : parts, progress: progress)
                 }
                 try Task.checkCancellation()
+                // An older server: nothing of it goes in parts.
+                s.places.end(current)
+                grantPlaces()
                 guard s.live, let upload = reserved.upload else { throw s.live ? UploadError.transient : CancellationError() }
                 // The first answer, given again, names an address that lives 5 minutes. Only then: a
                 // clock that is wrong must not refuse every address.
                 if isRepeated, upload.expiresAt <= sampledServerNowMs ?? nowMs {
                     dropOpenReserve(current)
-                    return try await self.upload(item, message: message, folder: folder, conversation: conversation, left: left, progress: progress)
+                    return try await self.upload(item, message: message, client: client, folder: folder, conversation: conversation, left: left, progress: progress)
                 }
                 guard let url = URL(string: upload.url), url.scheme == "https" else { throw UploadError.transient }
                 var put = URLRequest(url: url)
@@ -1496,6 +1535,7 @@ extension MessagesEngine {
         }
         if let hook = uploadFailedForTest { await hook() } // test seam
         await sweepOpenReserves()
+        grantPlaces()
         await publishAll()
         // Last, with nothing awaited after it: a late tick must not start the bar again.
         emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)

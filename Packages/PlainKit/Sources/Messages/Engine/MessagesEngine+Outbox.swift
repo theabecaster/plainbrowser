@@ -182,7 +182,7 @@ extension MessagesEngine {
             )
             return (uploads, next)
         }
-        guard let next = waiting?.next else { return waiting?.uploads.contains { !s.cutUploads.contains($0) } ?? false }
+        guard let next = waiting?.next else { return waiting?.uploads.contains { !s.cutUploads.contains($0) && !s.places.isWaiting(message: $0) } ?? false }
         // The loop is asked again, never a second one started: a rest that ended in the background
         // woke nobody.
         if next <= Int64(now), s.live, !s.draining { wakeOutbox() }

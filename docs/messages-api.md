@@ -1108,7 +1108,7 @@ so does one the app was ended in. Finalize is asked first; on `not_uploaded` the
 reserved again with `resumable`, under another key. An `upload` in the answer means an older server: it
 gets the whole PUT. The upload is kept on the phone before its first part leaves (storage S12.7), so
 every later try, also after a relaunch, begins with `GET …/parts`: `complete` is finalized, and needs no
-local file; else the first gap is sent, one part under way at a time. The message's bundle goes only
+local file; else the first gap is sent, one part under way at a time ("Places", below). The message's bundle goes only
 once each of its objects is `final`.
 
 - A part is as large as the link carries in `messagesPartAim`, at most `messagesPartGrowth` times the
@@ -1128,8 +1128,17 @@ once each of its objects is `final`.
   on the ladder. After `not_uploaded` the gap is sent.
 - An upload that ends on the phone (replaced, given up, its message deleted or unsent) gets one `DELETE`,
   best effort. After a sign-out there is none.
+- **Places.** At most `messagesUploadPlaces` items go up in parts, and at most one is larger than
+  `messagesUploadSmallBytes`. An item has its place from before it is sealed and reserved until it is
+  finalized or its upload ends, also between tries and after a relaunch; the others wait with nothing
+  sealed, and no try is counted. A free place and each turn to send a part go to the smallest (by size;
+  by bytes left), and every `messagesUploadFairTurn`th to the one that waited longest. When none is free,
+  the upload of a message that is "Not Delivered" or waits for an accept is given up; never one that
+  still has tries. Whole PUTs take no place.
+- Before each part, a text, reaction, edit or unsend that would go now goes first, for at most
+  `messagesHistoryHoldLimit`. Texts behind the photo in its own chat still wait for it.
 - "Not Delivered" keeps the upload, so Retry goes on from the stored parts, until its end has
-  passed: the `ends_at` last heard, or `messagesPartsKeep` after a part stored since.
+  passed (the `ends_at` last heard, or counted from a part stored since) or another item needs its place.
 
 Downloads stream to a file with the ref's sealed `size` as the limit, check the SHA-256 over the whole object before opening a chunk,
 and refuse the object whole on any mismatch. One that was cut keeps its bytes and asks for the rest

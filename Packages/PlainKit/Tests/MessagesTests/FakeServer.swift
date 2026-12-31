@@ -1285,6 +1285,10 @@ actor FakeServer: MessagesTransport {
             // nothing.
             if session.device == device { return (200, ["version": Self.listVersion(me.list)]) }
             if signedByRetiredKey(body["list"]) { return error(400, "bad_signature") }
+            // A bound session enrolls only with a list that removes its own device.
+            if path == "/v1/devices", let own = session.device,
+               Self.listDevices(body["list"] as? [String: Any]).contains(own) || !Self.listDevices(me.list).contains(own)
+            { return error(403, "forbidden") }
             if path.hasSuffix("replace"), let lie = liesOnReplace.removeValue(forKey: session.name) {
                 lie()
                 truth[me.id] = me.list
@@ -1874,6 +1878,7 @@ extension FakeServer {
     }
 
     func devicesOf(_ name: String) -> Set<ID16> { Self.listDevices(accounts[name]?.list) }
+    func accountID(of name: String) -> ID16? { accounts[name]?.id }
 
     /// No reason is given.
     func expireSessions(of name: String) {

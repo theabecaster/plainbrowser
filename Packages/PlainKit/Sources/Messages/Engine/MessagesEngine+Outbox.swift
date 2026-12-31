@@ -283,7 +283,7 @@ extension MessagesEngine {
             let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false)
             let skipCountdown = skipCountdownActions
             let receiptsLast = sendsInARow < FixedChoices.messagesSendsBeforeReceipt
-            let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?, waitingForClockSample: Bool, hasPendingCountdown: Bool) in
+            let due = await outboxLook(in: store) { db -> (item: OutboxItem?, next: Int64?, waitingForClockSample: Bool, hasPendingCountdown: Bool) in
                 let allowedCountdownLc: Int64?
                 let waitingForClockSample: Bool
                 let hasPendingCountdown: Bool
@@ -429,6 +429,7 @@ extension MessagesEngine {
                 retryOutboxAfterWriteFailure()
                 return
             }
+            if case .gone = outcome {} else { noteStoreSuccess(.outbox, in: store) }
         }
     }
 
@@ -976,7 +977,7 @@ extension MessagesEngine {
     private func dropUnsentElseReady(_ item: OutboxItem) async -> Bool {
         guard item.kind == .message, let store else { return false }
         let now = nowMs
-        return await store.attempt("messages.refused") { db -> Bool in
+        return await outboxWrite("messages.refused", in: store) { db -> Bool in
             let unsent = try Self.isUnsent(item, in: db)
             try Self.dropUnsent(item, nowMs: now, in: db)
             if unsent { return true }
@@ -1019,13 +1020,32 @@ extension MessagesEngine {
         )
     }
 
+    /// What is due, part of the write that follows: a page it cannot read holds every send as surely.
+    private func outboxLook<T: Sendable>(in store: SessionStore, _ body: @escaping @Sendable (Database) throws -> T) async -> T? {
+        do { return try await store.read(body) } catch {
+            noteStoreFailure(.outbox, error, in: store)
+            return nil
+        }
+    }
+
+    private func outboxWrite<T: Sendable>(
+        _ site: StaticString, in store: SessionStore, _ body: @escaping @Sendable (Database) throws -> T
+    ) async -> T? {
+        switch await store.attemptReporting(site, body) {
+        case .success(let value): return value
+        case .failure(let error):
+            noteStoreFailure(.outbox, error, in: store)
+            return nil
+        }
+    }
+
     enum StoredBundle: Sendable { case stored, gone, changed, unsent, failed }
 
     /// `.gone` when the item is no longer in the outbox, `.changed` when it is still ready but
     /// holds other content than it was sealed from, `.unsent` when its message was unsent meanwhile.
     private func storeBundle(_ item: OutboxItem, _ data: Data) async -> StoredBundle {
         guard let store else { return .gone }
-        let stored = await store.attempt("messages.storeBundle") { db -> StoredBundle in
+        let stored = await outboxWrite("messages.storeBundle", in: store) { db -> StoredBundle in
             if try Self.isUnsent(item, in: db) { return .unsent }
             // Content that changed during the seal is never sealed from the old: it is read again.
             try db.execute(
@@ -1061,7 +1081,7 @@ extension MessagesEngine {
             let at = known ? serverAt : now
             let keys = item.kind == .message ? accountDataKeys() : nil
             // Marked sent only with everything that follows from the answer, in one transaction.
-            guard let settled = await store.attempt("messages.settleSent", { db -> (removedEdit: ID16?, cleared: [ForgetTarget], chatGone: Bool) in
+            guard let settled = await outboxWrite("messages.settleSent", in: store, { db -> (removedEdit: ID16?, cleared: [ForgetTarget], chatGone: Bool) in
                 var removedLinkClient: ID16?
                 // Set when another device deleted the chat with this message in it.
                 var clearedThrough: UInt64?
@@ -1256,7 +1276,7 @@ extension MessagesEngine {
                item.lastError != OutboxItem.prekeyWait {
                 guard await markFailed(item, error: "no_answer") else { return false }
             } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter, tried {
-                guard await store.attempt("messages.dropOldReceipt", { db -> Void in
+                guard await outboxWrite("messages.dropOldReceipt", in: store, { db -> Void in
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                 }) != nil else { return false }
             } else {
@@ -1273,7 +1293,7 @@ extension MessagesEngine {
                 if isNetwork, isBack, item.lastError == nil || item.lastError == OutboxItem.noNetwork {
                     next = bringForward(item.clientID, from: next, now: now, spread: config.random()) ?? next
                 }
-                guard await store.attempt("messages.outboxBackoff", { [next, isNetwork] db -> Void in
+                guard await outboxWrite("messages.outboxBackoff", in: store, { [next, isNetwork] db -> Void in
                     try db.execute(
                         sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ?, last_error = iif(?, coalesce(last_error, ?), nullif(last_error, ?)) WHERE \(OutboxItem.row)",
                         arguments: item.rowArguments(after: Int64(next), isNetwork, OutboxItem.noNetwork, OutboxItem.noNetwork)
@@ -1292,7 +1312,7 @@ extension MessagesEngine {
                 changed = false
             }
         case .waitForKey(let excluded):
-            guard await store.attempt("messages.waitForKey", { db -> Void in
+            guard await outboxWrite("messages.waitForKey", in: store, { db -> Void in
                 try Self.dropUnsent(item, nowMs: now, in: db)
                 try db.execute(sql: "UPDATE outbox SET state = 0, bundle = NULL WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                 if let actionLc = item.countdownActionLc {
@@ -1311,7 +1331,7 @@ extension MessagesEngine {
             // The accept came while this was on its way: the refusal is older than it, so the item
             // goes again now.
             let acceptedMeanwhile = acceptsWhileSending.remove(item.conversation) != nil
-            guard await store.attempt("messages.waitForAccept", { db -> Void in
+            guard await outboxWrite("messages.waitForAccept", in: store, { db -> Void in
                 // Held here before a new try of a bundle with no answer yet: others may have the
                 // message, so the same bytes wait, and the unsend follows their `seq`.
                 if item.state == .sealed, try Self.isUnsent(item, in: db) {
@@ -1357,7 +1377,7 @@ extension MessagesEngine {
             }
             #endif
             if item.kind == .receipt || item.kind == .control {
-                guard await store.attempt("messages.dropRefusedControl", { db -> Void in
+                guard await outboxWrite("messages.dropRefusedControl", in: store, { db -> Void in
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                     if toPlainTeam {
                         try db.execute(sql: "INSERT OR REPLACE INTO team_send (client_id, state, at) VALUES (?, 2, ?)", arguments: [item.clientID.bytes, Int64(now)])
@@ -1371,7 +1391,7 @@ extension MessagesEngine {
                 guard await markFailed(item, error: why) else { return false }
             }
         case .unsent:
-            guard await store.attempt("messages.dropUnsent", { db -> Void in try Self.dropUnsent(item, nowMs: now, in: db) }) != nil else { return false }
+            guard await outboxWrite("messages.dropUnsent", in: store, { db -> Void in try Self.dropUnsent(item, nowMs: now, in: db) }) != nil else { return false }
         case .notStored:
             if let actionLc = item.countdownActionLc {
                 let reset = await resetCountdownActionInFlight(item, actionLc: actionLc)
@@ -1476,7 +1496,7 @@ extension MessagesEngine {
         let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false)
         Self.log.error("outbox item failed: \(Self.publicCode(error), privacy: .public)")
         let now = nowMs
-        return await store.attempt("messages.markFailed") { db -> Void in
+        return await outboxWrite("messages.markFailed", in: store) { db -> Void in
             if item.countdownActionLc != nil, error != "no_answer" {
                 try CountdownActionStore.updateSentStateByClientID(
                     accountTag: accountTag,

@@ -297,18 +297,11 @@ extension MessagesEngine {
     /// Kept from an earlier attempt, else made now and kept with the session, so `enroll` reuses it
     /// (protocol §5, "Returning").
     private func joinDeviceKey() throws -> DeviceKey {
-        guard let s = scope, var stored = s.stored else { throw MessagesError.notSignedIn }
+        guard let stored = scope?.stored else { throw MessagesError.notSignedIn }
         // An enrolled phone's device key is in the list: never one made over it.
         guard !stored.enrolled else { throw MessagesError.server(code: "already_enrolled") }
         if stored.deviceID != nil, stored.enrollmentKey != nil, let key = try config.secrets.deviceKey() { return key }
-        let key = DeviceKey()
-        try config.secrets.store(key)
-        stored.deviceID = ID16.random().uuidString
-        stored.enrollmentKey = Identifiers.makeClientID(nowMs: nowMs).uuidString
-        stored.enrollmentPrekeys = nil
-        s.stored = stored
-        saveSession()
-        return key
+        return try makeEnrollingDevice().key
     }
 
     /// Opens the answer, checks it, keeps the key and enrolls. False: it did not open or check (the
@@ -387,9 +380,9 @@ extension MessagesEngine {
             // key, the one the code named and the other device waits for.
             if s.stored?.enrollmentKey == nil || s.stored?.deviceID == nil {
                 guard (try? config.secrets.deviceKey())??.publicKey == join.code.deviceKey else { break }
+                s.stored?.retireDevice()
                 s.stored?.deviceID = ID16.random().uuidString
                 s.stored?.enrollmentKey = Identifiers.makeClientID(nowMs: nowMs).uuidString
-                s.stored?.enrollmentPrekeys = nil
                 saveSession()
             }
             do {

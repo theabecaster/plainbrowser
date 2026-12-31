@@ -651,6 +651,7 @@ extension MessagesEngine {
             stored = .cancelled
         } catch {
             if !(error is StoreRetired) { Self.logFailure("messages.storeMessage", error) }
+            noteStoreFailure(.outbox, error, in: writeStore)
             return .failed
         }
         switch stored {

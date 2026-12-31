@@ -91,6 +91,12 @@ struct StoredSession: Codable, Sendable, Equatable {
     var deviceID: String?
     /// The enrollment's idempotency key, kept until the server's answer is known.
     var enrollmentKey: String?
+    /// The version of the newest list sent with `deviceID` as its new device.
+    var enrollmentListVersion: UInt64?
+    /// Devices this phone was before `deviceID`, which the account's list may still hold. Every
+    /// enrollment list leaves them out: the server refuses one in which the session's own device
+    /// stays. Kept until the new device is in the store, or the list can hold them no more.
+    var retiringDevices: [RetiringDevice]?
     var enrolled = false
     var banned = false
     var bannedRule: Int?
@@ -125,6 +131,28 @@ struct StoredSession: Codable, Sendable, Equatable {
     /// with no id, or from another session, names no token's owner.
     var tokenID: String?
 
+    /// The next device id is a new one. One made and never sent is in no list and is not kept.
+    mutating func retireDevice() {
+        if let deviceID, enrollmentKey == nil || enrollmentPrekeys != nil {
+            // Sent by a build that kept no version: only success drops it.
+            let version = enrollmentListVersion ?? (enrollmentKey == nil ? 0 : .max)
+            var retiring = (retiringDevices ?? []) + [RetiringDevice(id: deviceID, listVersion: version)]
+            // The first is the one the list held when this began.
+            if retiring.count > FixedChoices.messagesRetiringDevices { retiring.remove(at: 1) }
+            retiringDevices = retiring
+        }
+        deviceID = nil
+        enrollmentKey = nil
+        enrollmentPrekeys = nil
+        enrollmentListVersion = nil
+    }
+
+    /// Lists only go up by one, so one that reached a device's version without it never takes it.
+    mutating func dropRetired(listVersion: UInt64, listHolds: (String) -> Bool) {
+        retiringDevices?.removeAll { $0.listVersion <= listVersion && !listHolds($0.id) }
+        if retiringDevices?.isEmpty == true { retiringDevices = nil }
+    }
+
     /// When the session that scanned ended: a key a scan brought has nothing left to serve, and
     /// without its checkpoint no later session of the account takes it up again, whatever happened
     /// to the note that deletes it.
@@ -139,6 +167,12 @@ struct StoredSession: Codable, Sendable, Equatable {
     /// A new name or photo the conversations are still owed because a write failed
     /// (`MessagesEngine.resumeProfileAnnounce`).
     var profileAnnounceOwed: ProfileAnnounceOwed?
+}
+
+struct RetiringDevice: Codable, Sendable, Equatable {
+    var id: String
+    /// The newest list it was sent for; 0 for one the list already had.
+    var listVersion: UInt64
 }
 
 /// Of the account's name and photo (`announceProfile`).
@@ -513,12 +547,27 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: the session file's writes fail (a full disk).
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
+    /// Tests: so many writes of it go through, then they fail.
+    var sessionFileWritesLeft: Int?
+    func setSessionFileWritesLeft(_ count: Int?) { sessionFileWritesLeft = count }
     /// Tests: fails the next `n` reads of `session.json`.
     var sessionFileReadFailuresRemaining = 0 // test seam
     func setSessionFileReadFailuresRemaining(_ count: Int) { sessionFileReadFailuresRemaining = count } // test seam
     /// Tests: removing `session.json` fails.
     var sessionFileRemoveFails = false
     func setSessionFileRemoveFails(_ value: Bool) { sessionFileRemoveFails = value }
+    /// Of `StoreRecovery`, for this launch.
+    var storeWasReset = false
+    var storeWorkNotedNow: Set<StoreRecovery.Work> = []
+    var storeNote: StoreRecovery.Note?
+    #if DEBUG
+    /// The reset ends after this step, as if the app had stopped there.
+    var storeResetStopsAfter: Int?
+    func setStoreResetStopsAfter(_ step: Int?) { storeResetStopsAfter = step }
+    /// What a repair answers, without doing one.
+    var storeRepairAnswer: StoreRecovery.RepairResult?
+    func setStoreRepairAnswer(_ answer: StoreRecovery.RepairResult?) { storeRepairAnswer = answer }
+    #endif
     /// Tests: removing store files fails.
     var storeFileRemoveFails = false
     func setStoreFileRemoveFails(_ value: Bool) { storeFileRemoveFails = value }
@@ -2150,7 +2199,7 @@ actor MessagesEngine: MessagesBackend {
 
     // MARK: Session file and boot
 
-    private var sessionURL: URL? { config.directory?.appending(path: "session.json") }
+    var sessionURL: URL? { config.directory?.appending(path: "session.json") }
     /// When there is no folder (tests).
     private var memorySession: Data?
 
@@ -2160,6 +2209,10 @@ actor MessagesEngine: MessagesBackend {
     func saveSession() -> Bool {
         guard let s = scope else { return false }
         guard let session = s.stored else { return true }
+        if let left = sessionFileWritesLeft {
+            if left == 0 { sessionFileWriteFails = true }
+            sessionFileWritesLeft = left == 0 ? nil : left - 1
+        }
         if sessionFileWriteFails {
             s.blocksOwedSaved = false
             return false
@@ -2429,6 +2482,8 @@ actor MessagesEngine: MessagesBackend {
             current.stored = nil
             sessionFileUnreadable = true
         }
+        if sessionFileUnreadable { await recoverDamagedSession() } else { resetLedgerDamageCount(.session) }
+        if pendingSignOutIntentUnreadable { recoverDamagedSignOutIntent() } else { resetLedgerDamageCount(.signOutIntent) }
         if needsPendingDeletesRecovery {
             await recoverDamagedPendingDeletes()
         }
@@ -2585,6 +2640,10 @@ actor MessagesEngine: MessagesBackend {
             } ?? false
             endNotice = (pendingDelete || cachedPendingFolderErase || signOutQuarantined) ? nil : stored.ended
         }
+        // Whatever the session is now: an enrolled one would meet it when it opens its store, any
+        // other never.
+        await finishStoreReset()
+        guard current.key == startKey, current.live else { return }
         // Noted by a sign-out the app stopped in, or one that met a locked phone.
         forgetNotedJoinedKeys()
         // One whose account is a pending deletion, or whose folder erase is still owed, is never
@@ -2820,16 +2879,8 @@ actor MessagesEngine: MessagesBackend {
             current.stored?.enrolled = false
             return
         }
-        var opened: MessagesStore?
-        do {
-            let raw = try openStore(expectedAccount: account)
-            opened = raw
-            current.provisionalStores.append(raw)
-            let row = try await raw.read { db in
-                try Row.fetchOne(db, sql: "SELECT account_id, device_key_hash FROM account WHERE id = 1")
-                    .map { (accountID: $0["account_id"] as String?, keyHash: $0["device_key_hash"] as Data?) }
-            }
-            guard current.key == bootKey, current.live else { return }
+        switch await openStoreOrRecover({ try openStore(expectedAccount: account) }) {
+        case .opened(let raw, let row):
             if current.store != nil {
                 current.provisionalStores.removeAll { $0 === raw }
                 raw.close()
@@ -2881,11 +2932,9 @@ actor MessagesEngine: MessagesBackend {
                     }
                 }
             }
-        } catch {
-            if let raw = opened, current.key == bootKey, current.live {
-                current.provisionalStores.removeAll { $0 === raw }
-                raw.close()
-            }
+        case .reset, .retired:
+            break
+        case .failed(let error):
             Self.logFailure("messages.storeOpen", error)
             if current.key == bootKey, current.live {
                 if let messagesError = error as? MessagesError, messagesError == .server(code: "store_account_mismatch") {
@@ -2907,6 +2956,7 @@ actor MessagesEngine: MessagesBackend {
             current.provisionalStores = []
             for opened in provisional { opened.close() }
             _ = removeStoreFiles(expected: expected)
+            do { try removeStoreRecoveryFiles() } catch { Self.logFailure("messages.storeReset", error) }
             storeOpenUnreadable = false
             current.stored?.enrolled = false
             Self.$bound.withValue(expected) { saveSession() }

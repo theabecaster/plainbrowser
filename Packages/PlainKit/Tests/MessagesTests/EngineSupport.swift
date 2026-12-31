@@ -178,6 +178,7 @@ struct TestDevice: Sendable {
         now: (@Sendable () -> UInt64)? = nil,
         shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4,
         enrollRetry: TimeInterval? = nil, bootHold: (@Sendable () async -> Void)? = nil,
+        prepare: (@Sendable (MessagesEngine) async -> Void)? = nil,
         serverTime: ServerTime = ServerTime(),
         signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait,
         countdownLabelShortener: (any CountdownLabelShortening)? = nil,
@@ -212,6 +213,8 @@ struct TestDevice: Sendable {
         let engine = MessagesEngine(config)
         // Before anything boots the engine: an enrolled phone's store opens only once this returns.
         if let bootHold { await engine.setBootHold(bootHold) }
+        // The probe boots it: a fault set after `make` may come too late.
+        if let prepare { await prepare(engine) }
         let probe = Probe()
         await probe.attach(engine)
         return TestDevice(engine: engine, probe: probe, secrets: secrets)

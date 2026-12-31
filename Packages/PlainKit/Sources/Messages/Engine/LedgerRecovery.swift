@@ -13,15 +13,19 @@ enum LedgerParseError: Error, Equatable, Sendable {
 
 /// Recovered by themselves after `FixedChoices.damagedLedgerRecoveryAttempts` consecutive boots
 /// with `LedgerParseError.damaged`. `forget-local-key` is left out on purpose: kept and skipped,
-/// never recovered.
+/// never recovered. The last two are only counted with them (`SessionRecovery`).
 enum RecoverableLedgerFile: String, Sendable {
     case pendingDeletes = "pending-deletes.json"
     case forgetJoinedKey = "forget-joined-key"
+    case session = "session.json"
+    case signOutIntent = "pending-signout-intent"
 
     var logName: StaticString {
         switch self {
         case .pendingDeletes: "pending-deletes.json"
         case .forgetJoinedKey: "forget-joined-key"
+        case .session: "session.json"
+        case .signOutIntent: "pending-signout-intent"
         }
     }
 
@@ -453,30 +457,25 @@ extension MessagesEngine {
             break
         }
         let rawStore: MessagesStore
-        do {
-            rawStore = try MessagesStore.open(directory: directory)
-        } catch {
+        let row: AccountRow?
+        switch await openStoreOrRecover({ try MessagesStore.open(directory: directory) }) {
+        case .opened(let store, let found):
+            (rawStore, row) = (store, found)
+            current.provisionalStores.removeAll { $0 === store }
+        case .reset, .retired:
+            // A damaged store held nothing that could be read.
+            Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_store_unavailable")
+            return .nothing
+        case .failed(let error):
             Self.logFailure("messages.ledgerRecovery", error)
             Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_store_unavailable")
             return .failed
         }
-        let verifiedDevice: ID16?
-        do {
-            let row = try await rawStore.read { db in
-                try Row.fetchOne(db, sql: "SELECT account_id, device_id, device_key_hash FROM account WHERE id = 1")
-                    .map { (accountID: $0["account_id"] as String?, deviceID: $0["device_id"] as String?, keyHash: $0["device_key_hash"] as Data?) }
-            }
-            let verified = row?.accountID == account.uuidString
-                && row?.keyHash == Crypto.sha256(deviceKey.publicKey.raw).raw
-            verifiedDevice = verified
-                ? (stored.deviceID.flatMap(ID16.init(uuidString:)) ?? row?.deviceID.flatMap(ID16.init(uuidString:)))
-                : nil
-        } catch {
-            rawStore.close()
-            Self.logFailure("messages.ledgerRecovery", error)
-            Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_store_unavailable")
-            return .failed
-        }
+        let verified = row?.accountID == account.uuidString
+            && row?.keyHash == Crypto.sha256(deviceKey.publicKey.raw).raw
+        let verifiedDevice = verified
+            ? (stored.deviceID.flatMap(ID16.init(uuidString:)) ?? row?.deviceID.flatMap(ID16.init(uuidString:)))
+            : nil
         guard let device = verifiedDevice else {
             rawStore.close()
             Self.logLedgerRecovery(file: file.logName, step: "flush_history", outcome: "skipped_store_mismatch")
@@ -643,25 +642,9 @@ extension MessagesEngine {
         guard storeRemoved, photoRemoved, extraRemoved, sharedRemoved, dataAbsent else {
             return false
         }
-
-        // Clear in-memory cached state derived from the erased local store and photo.
-        current.own = nil
-        current.deviceKey = nil
-        current.trust = TrustCache()
-        current.seenSettings = nil
-        current.chains = [:]
-        current.offered = [:]
-        current.dataKeys = nil
-        current.cachedAccountKey = nil
-        current.prekeyCache = [:]
-        current.lastSettings = nil
+        forgetStoreCaches()
         current.profilePhoto = nil
         current.profilePhotoLoaded = false
-        current.photosPublished = nil
-        current.photoCheckAt = nil
-        current.transfersRecovered = false
-        current.stagingFolder = nil
-        current.commentsDeletingKnown = nil
 
         // An active session needs fresh enrollment, so Messages makes the store again and reloads
         // from the server while staying signed in.

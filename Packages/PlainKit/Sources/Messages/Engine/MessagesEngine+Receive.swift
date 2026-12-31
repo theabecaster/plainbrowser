@@ -676,7 +676,8 @@ extension MessagesEngine {
                         if let existing = stagedChains[e.conversationID] {
                             candidateChain = existing
                         } else {
-                            candidateChain = await chain(of: e.conversationID)
+                            // One that cannot be read now leaves the row to `handle`, which waits.
+                            candidateChain = try? await storedChain(of: e.conversationID)
                         }
                         guard s.live, s.token == used, startStore.sameLease(s.store) else {
                             ok = false
@@ -1143,13 +1144,14 @@ extension MessagesEngine {
     private func fetchCommits(_ conversation: ID16, after: UInt64, through: UInt64?) async throws(APIError) -> [MembershipChain.Fetched] {
         var out = [MembershipChain.Fetched]()
         var cursor = after
-        for _ in 0..<50 {
+        // Every page: with one left out, the row that asked would be filed and never applied.
+        while true {
             let path = "/v1/conversations/\(conversation.uuidString)/commits?after=\(cursor)&limit=100" + (through.map { "&through=\($0)" } ?? "")
             let page: Wire.CommitsResponse = try await authed { token throws(APIError) in try await self.api.call("GET", path, token: token) }
             let parsed = page.commits.compactMap { c in (try? c.parsed()).map { MembershipChain.Fetched(seq: c.seq, commit: $0) } }
             out += parsed
-            guard page.commits.count == 100, let last = parsed.last else { break }
-            cursor = last.commit.commit.newVersion
+            guard page.commits.count == 100, let last = parsed.last?.commit.commit.newVersion, last > cursor, last < through ?? .max else { break }
+            cursor = last
         }
         return out
     }
@@ -1370,6 +1372,11 @@ extension MessagesEngine {
             // Kept: the chain is rebuilt from these after Plain starts again. A history that does
             // not link to the pin (out of order, a gap) adds nothing.
             if try await !addEarlierLists(lists, to: account) { historyIncomplete = true }
+            // The device may be in a list after the pin instead (no row tells of it where no chat is
+            // shared): decided like any other newer list.
+            if let newest = lists.last, newest.list.version > t.head.list.version {
+                try await offerList(newest, of: account, source: .outOfBand(nowMs: nowMs))
+            }
         }
         guard s.live else { return nil }
         var chainToBuild = fetched
@@ -1605,7 +1612,8 @@ extension MessagesEngine {
                 // Stored, as a gap filled for a held envelope is: a commit that took this account
                 // out of the group is acted on now, not only when its own row comes.
                 let moved = c, account = own.account, leavingKeys = accountDataKeys(), at = nowMs, sessionKey = s.key
-                await writeStore.attempt("messages.saveFilledChain") { db -> Void in try self.saveChain(moved, in: db, nowMs: at, own: account, keys: leavingKeys, sessionKey: sessionKey) }
+                // Not stored, the message waits: it would move the queue past them.
+                try await writeStore.write("messages.saveFilledChain") { db in try self.saveChain(moved, in: db, nowMs: at, own: account, keys: leavingKeys, sessionKey: sessionKey) }
                 guard s.live else { return nil }
                 chain = c
                 s.chains[conversation] = c
@@ -1830,7 +1838,14 @@ extension MessagesEngine {
         var stopped = Set<String>()
         for held in rows where !stopped.contains(held.conversation) {
             guard s.live else { return moved }
-            guard let conversation = ID16(uuidString: held.conversation), var chain = await chain(of: conversation) else {
+            let named = ID16(uuidString: held.conversation)
+            let stored: MembershipChain?
+            do { stored = if let named { try await storedChain(of: named) } else { nil } } catch {
+                // Not read now, which is not gone: all of it waits for the next resume.
+                stopped.insert(held.conversation)
+                continue
+            }
+            guard let conversation = named, var chain = stored else {
                 guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return moved }
                 // A conversation that is gone or can't be verified applies nothing more.
                 stopped.insert(held.conversation)
@@ -1930,6 +1945,8 @@ extension MessagesEngine {
             }
         }) ?? []
         var touched = Set<ID16>()
+        // Asked for once a pass, not once for each envelope.
+        var unread = Set<ID16>()
         for held in rows {
             guard s.live else { return }
             guard let conversation = ID16(uuidString: held.conversation), let account = ID16(uuidString: held.sender),
@@ -1937,7 +1954,13 @@ extension MessagesEngine {
                   let h = try? EnvelopeHeader(parsing: header)
             else { continue }
             // Its conversation is not readable now (not yet stored, or "Can't verify"): it stays.
-            guard let chain = await chain(of: conversation) else { continue }
+            guard !unread.contains(conversation) else { continue }
+            let stored: MembershipChain?
+            do { stored = try await storedChain(of: conversation) } catch {
+                unread.insert(conversation)
+                continue
+            }
+            guard let chain = stored else { continue }
             // Still behind a commit that waits, or that cannot be read now: it stays.
             guard (try? await hasHeldCommits(conversation)) == false else { continue }
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }

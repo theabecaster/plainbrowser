@@ -1854,6 +1854,7 @@ extension MessagesEngine {
         _ = try Self.mergeReactions(value.reactions, into: messageID, nowMs: now, in: db)
         if fromMe { try Self.markCoveredRead(messageID, conversation: conversationID, author: author, seq: s.seq, in: db) }
         try Self.bumpConversation(conversationID, seq: s.seq, unread: false, in: db)
+        try Self.reopenDeleted(conversationID, own: ownAccount, in: db)
         try db.execute(
             sql: "UPDATE message SET reply_to_id = ? WHERE conversation_id = ? AND reply_to_author_id = ? AND reply_to_client_id = ? AND reply_to_id IS NULL",
             arguments: [messageID, conversationID, author, s.client.bytes]

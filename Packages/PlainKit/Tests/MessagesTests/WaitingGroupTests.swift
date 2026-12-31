@@ -168,6 +168,24 @@ import Testing
         }
     }
 
+    /// Both are later than the deletion, which leaves no message here.
+    @Test func anEditPastTheDeletionWaitsOnForItsMessage() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, group.invitation, try group.said("old", by: group.first))
+            let place = group.seq
+            let message = try group.said("before the edit")
+            let client = try #require((message["client_id"] as? String).flatMap(ID16.init(uuidString:)))
+            // Another phone of the friend, so it is known here.
+            let edit = try group.envelope(BodyEncoder.editText(target: client, text: "edited"), .control, .none, from: nil, group.first)
+            await take(phone, message, edit)
+            await hearDeleted(group, through: place)
+            #expect(try await group.state() == .deleted)
+            await take(phone, await group.listRow())
+            #expect(await group.said() == ["edited"])
+        }
+    }
+
     // MARK: A group that is not here
 
     /// The commit it waits behind goes by age; what came later has its own time.

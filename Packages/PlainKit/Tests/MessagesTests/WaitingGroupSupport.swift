@@ -99,6 +99,7 @@ struct WaitingPhone: Sendable {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("waiting-\(UUID().uuidString)")
         let me = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", directory: directory,
+            // The engine's own waits, shortened: no check waits by it.
             sleep: { _ in try? await Task.sleep(for: .milliseconds(5)) }, now: { clock.now }
         )
         try await me.signUp(name: "ben", handle: "ben")
@@ -156,12 +157,7 @@ struct WaitingPhone: Sendable {
 
     /// The deletion does not wait for its words to leave the log.
     func isGone(_ word: String, within seconds: Double) async -> Bool {
-        let end = ContinuousClock.now + .seconds(seconds)
-        while !files(with: word).isEmpty {
-            guard ContinuousClock.now < end else { return false }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return true
+        (try? await eventually("the word is gone", seconds: seconds) { files(with: word).isEmpty }) != nil
     }
 }
 

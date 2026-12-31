@@ -567,18 +567,8 @@ extension MessagesEngine {
                     try Self.recordCardImage(ref, messageID: messageID, nowMs: now, in: db)
                     result.image = messageID
                 }
-                // A new message brings a deleted conversation back, without what was cleared; a group
-                // this account is out of by now comes back as left.
                 if (conversation["state"] as Int64) == StoredConversationState.deleted.rawValue {
-                    try db.execute(
-                        sql: """
-                            UPDATE conversation SET state = CASE WHEN kind = 0 OR EXISTS (
-                              SELECT 1 FROM member m JOIN contact p ON p.id = m.contact_id
-                              WHERE m.conversation_id = conversation.id AND m.left_version IS NULL AND p.account_id = ?) THEN 0 ELSE 2 END
-                            WHERE id = ? AND state = 3
-                            """,
-                        arguments: [own.account.uuidString, conversationID]
-                    )
+                    try Self.reopenDeleted(conversationID, own: own.account, in: db)
                 }
                 // A message on screen is read at the end of the batch: its read position and its
                 // `read` receipt move in one transaction (`flushReceipts`), so a quit in between
@@ -1592,9 +1582,8 @@ extension MessagesEngine {
         var words: [ForgetTarget] = []
         if try db.int("SELECT state FROM conversation WHERE id = ?", [id]) == StoredConversationState.deleted.rawValue {
             words = try forgetGroupWords(id, server: server, through: nil, keys: nil, in: db)
-            // No draft and no pending effect stays for a chat started again.
+            // No draft stays for a chat started again.
             try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
-            try db.execute(sql: "DELETE FROM pending_effect WHERE conversation_id = ?", arguments: [id])
         }
         try recountUnread(id, in: db)
         return forget + words
@@ -1637,6 +1626,20 @@ extension MessagesEngine {
             arguments: [id]
         )
         for photo in photos { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [photo]) }
+    }
+
+    /// A new message brings a deleted conversation back, without what was cleared; a group this
+    /// account is out of by now comes back as left.
+    nonisolated static func reopenDeleted(_ id: Int64, own: ID16, in db: Database) throws {
+        try db.execute(
+            sql: """
+                UPDATE conversation SET state = CASE WHEN kind = 0 OR EXISTS (
+                  SELECT 1 FROM member m JOIN contact p ON p.id = m.contact_id
+                  WHERE m.conversation_id = conversation.id AND m.left_version IS NULL AND p.account_id = ?) THEN 0 ELSE 2 END
+                WHERE id = ? AND state = 3
+                """,
+            arguments: [own.uuidString, id]
+        )
     }
 
     /// Every message goes; replay keys and `cleared_seq` keep them gone.

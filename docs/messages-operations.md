@@ -457,7 +457,7 @@ Each step is its own transaction over at most 500 rows.
 
 1. **Stale reservations.** Rows `reserved`, or `finalizing` with an attempt older than 10
    minutes, whose reservation is older than 1 hour, an upload in parts only once it is 7 days old
-   or, not whole, had no new part for 24 hours: set `failed` and `failed_at = now()`
+   or, not whole, had no new part for 1 hour (24 hours once an eighth of it or 1 MiB is stored): set `failed` and `failed_at = now()`
    (conditionally on the state and attempt id read), and in the same transaction subtract the
    reservation from its upload counter, once; not one that stored a part, or reserving and giving
    up in turn would pass the day quota.
@@ -572,7 +572,7 @@ data and nothing about reports.
 | `accounts_day` | Today's new accounts with a handle reach 80 % of the 500 a day (auth §11). Past it, a new account answers `429 signups_paused` until the UTC day ends | Look for a sign-up wave in the log; raise the limit, or turn the invite gate on |
 | `archive` | `pg_stat_archiver.last_failed_time` is later than `last_archived_time`, for the last 60 evaluations | The Backups tab; restores are at risk |
 | `disk` | `pg_database_size` is over 85 % of the setting `PLAIN_DB_VOLUME_BYTES` | Grow the volume; find the growth |
-| `errors` | Over 5 % of at least 100 API requests in the last 10 minutes answered 5xx. A 503 by design (`not_ready`, wire §9) counts neither as a request nor as a failure, so many of them hide nothing | The log, by route |
+| `errors` | Over 5 % of at least 100 API requests in the last 10 minutes answered 5xx. A 503 by design (`not_ready` of an upload in parts, wire §9) counts neither as a request nor as a failure, so many of them hide nothing | The log, by route |
 
 ### 9.3 The owner's routine
 
@@ -771,7 +771,7 @@ FROM attachments WHERE parts_unit IS NOT NULL;
 | `seq` floor after restore number `k` | `k × 2^40`; at most 8,000 restores |
 | Scheduler and check evaluation | 60 s |
 | Reconcile and `account_deleted` fan-out | Within 10 minutes |
-| Stale reservation | 1 hour; `finalizing` attempt 10 minutes (wire); an upload in parts 7 days, or 24 hours without a new part |
+| Stale reservation | 1 hour; `finalizing` attempt 10 minutes (wire); an upload in parts 7 days, or without a new part 1 hour, 24 hours once an eighth or 1 MiB is stored |
 | Attachment life | 30 days; age sweep at 31 days; staging sweep at 1 day, parts at 8 days |
 | `failed` attachment rows | Deleted 24 hours after their objects are gone |
 | Old database after a restore | Retired within 3 days |

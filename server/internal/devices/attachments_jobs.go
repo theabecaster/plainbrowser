@@ -95,16 +95,18 @@ func (s *Service) RunAttachments(ctx context.Context) error {
 	now := s.now()
 	// 1. Stale reservations: reserved, or finalizing with an attempt older
 	// than 10 minutes, whose reservation is older than 1 hour; an upload in
-	// parts at its own end, or idle and not whole. Failed conditionally on the state and attempt read, and the reservation
-	// leaves its upload counter once.
+	// parts at its own end (upload.end). Failed conditionally on the state and
+	// attempt read, and the reservation leaves its upload counter once.
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `UPDATE attachments a SET state = 'failed', failed_at = $1, counted = false
 			FROM (SELECT id, counted AS was FROM attachments WHERE reserved_at < $2 AND (state = 'reserved'
 				OR (state = 'finalizing' AND (attempt_at IS NULL OR attempt_at < $3)))
-				AND (parts_unit IS NULL OR ends_at <= $1 OR parts_bytes < size AND coalesce(last_part_at, reserved_at) <= $5)
+				AND (parts_unit IS NULL OR ends_at <= $1 OR parts_bytes < size AND coalesce(last_part_at, reserved_at) <=
+					CASE WHEN parts_bytes * $6 >= size OR parts_bytes >= $7 THEN $5::timestamptz ELSE $8 END)
 				ORDER BY reserved_at LIMIT $4 FOR UPDATE SKIP LOCKED) p
 			WHERE a.id = p.id
-			RETURNING a.account_id, a.size, a.reserved_at, p.was AND a.last_part_at IS NULL`, now, now.Add(-staleReservation), now.Add(-staleAttempt), attachmentBatch, now.Add(-partsIdle))
+			RETURNING a.account_id, a.size, a.reserved_at, p.was AND a.last_part_at IS NULL`, now, now.Add(-staleReservation), now.Add(-staleAttempt), attachmentBatch,
+			now.Add(-partsIdle), int64(partsEarnShare), int64(partsEarnMost), now.Add(-partsNew))
 		if err != nil {
 			return err
 		}

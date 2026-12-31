@@ -965,8 +965,17 @@ deletion time.
   the range: 409 `idempotency_in_progress`, for at most 2 minutes.
 - `GET …/parts` says what arrived, as joined ranges `[start, end)`. A client asks after every
   lost answer and every restart and sends the rest, in parts of any size the grid allows.
-- An unfinished upload ends at `ends_at`, 7 days after its reserve, or once no new part came for 24
-  hours; then it is 410 `gone`.
+- An unfinished upload ends at `ends_at`; then it is 410 `gone`, and what it held is free again within
+  minutes. That is 1 hour after the reserve, as for a direct upload, and each new part moves it: to 1
+  hour after that part, or to 24 hours once an eighth of the size or 1 MiB is stored, whichever is
+  less. 7 days after the reserve it ends in any case. A repeated part moves nothing. When all parts are
+  in, `ends_at` is the 7 days.
+- `ends_at` in `GET …/parts` is the end as it stands now. A client counts on it: a stored part never
+  moves it earlier; only a part the store lost can. A part counts when it is stored, not when it is
+  sent: one still on its way at the end is 410 and not kept. The reserve's `ends_at` is the first of
+  these moments. A repeated reserve under the same key answers it again, so it can lie in the past
+  while the upload goes on, or belong to one that ended: a client asks `GET …/parts`, and after 410
+  reserves under a new key.
 - `DELETE` gives an upload up, at any time before it is `final` (then 409 `already_final`), and may be
   repeated. A direct upload is 404. The size leaves the day quota if no part was stored; the
   reservation stays counted.
@@ -997,9 +1006,10 @@ media-polish): `GET /v1/attachments/{id}` with the shared session token, then th
 for the first photo of a `media` push up to 4 MiB sealed, with the same checks. The server sees
 one more download, from a device it already pushed to; nothing else changes.
 
-**Download.** A presigned GET valid 5 minutes (authorization in §3). While the row is `reserved` or
-`finalizing`, so the upload can still finish: 503 `not_ready` with `Retry-After` (10 s) and
-`retry_after_s`. `failed`, or past 30 days: 410 `gone` ("No longer available"). A client asks again
+**Download.** A presigned GET valid 5 minutes (authorization in §3). Not `final`, or past 30 days: 410
+`gone` ("No longer available"). An upload in parts whose row is `reserved` or `finalizing` can still
+finish, and its message may come first: 503 `not_ready` with `Retry-After` (10 s) and
+`retry_after_s`. A direct upload never answers that: its message goes after its finalize. A client asks again
 after a 503 and never after a 410. Apps 1.0 and 1.1.0 take any 5xx here as a passing failure: a
 photo is asked for again after 2, 10, 30, 120 and 600 s and then waits for a tap; a card's picture
 after 2, 15 and 60 s and at the next connect; a notification stays text.
@@ -1320,7 +1330,7 @@ whose card moved is not started again and not counted by `DeviceStartsPerHour`.
 | 422 | `checksum_mismatch` | §9 | Encrypt and upload again once, then "Not Delivered" |
 | 426 | `upgrade_required` | any | "Update Plain to use Messages." |
 | 429 | `rate_limited`, `quota` | any | Wait `retry_after_s`, then retry; the outbox shows "Waiting to send" |
-| 503 | `not_ready` | §9 | The attachment's upload has not finished: ask again after `retry_after_s` |
+| 503 | `not_ready` | §9 | The attachment's upload in parts has not finished: ask again after `retry_after_s` |
 | 5xx | `internal`, `unavailable` | any | Retry with the backoff of §6 |
 
 Auth's endpoints answer with auth §10's codes (a malformed body there is `bad_request`).
@@ -1365,7 +1375,7 @@ bundle (protocol §14), so the dedup key answers.
 | Queue page | 500 rows; `bytes` 1,024 to 1,048,576, optional (§6), also for a history page |
 | Stream | 1 per device (by generation); 256 events buffered; heartbeat 25 s; rollover 14 min |
 | Attachments | image 25 MiB, video 100 MiB (encrypted); 1 GiB and 200 a day per account; upload URL 5 min; download URL 5 min; staging 1 h; final 30 days |
-| Attachment parts | 1 MiB a part, 2,048 parts; 4 at once and 2,400 requests an hour per account; 64 MiB of bodies at once for all; 50 uploads and 512 MiB unfinished per account; 7 days, 24 h without a new part |
+| Attachment parts | 1 MiB a part, 2,048 parts; 4 at once and 2,400 requests an hour per account; 64 MiB of bodies at once for all; 50 uploads and 512 MiB unfinished per account; 7 days; without a new part 1 h, 24 h once an eighth or 1 MiB is stored |
 | Queue rows | 30 days |
 | Dedup keys | 37 days; idempotency keys 24 h |
 | Invites, reports | moderation spec |

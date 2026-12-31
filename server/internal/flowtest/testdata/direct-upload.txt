@@ -18,6 +18,36 @@ Date: <new>
 Plain-Request-Id: <new>
 {"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"4096","x-amz-checksum-sha256":"yax7BiSCT4RPbH89UPq5dBqJFOh4Rn6Nqu3KFDo02Qs="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=1"}}
 
+== image: download before it is final
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== image: download before it is final, by its sender
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== image: download before it is final, by an outsider
+GET /v1/attachments/<attachment>
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
 == image: finalize before the upload
 POST /v1/attachments/<attachment>/finalize
 409
@@ -27,6 +57,26 @@ Content-Type: application/json
 Date: <new>
 Plain-Request-Id: <new>
 {"error":"not_uploaded","message":"the upload has not arrived"}
+
+== image: download after that finalize
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== image: download between upload and finalize
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
 
 == image: finalize
 POST /v1/attachments/<attachment>/finalize
@@ -88,6 +138,36 @@ Date: <new>
 Plain-Request-Id: <new>
 {"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"4096","x-amz-checksum-sha256":"yax7BiSCT4RPbH89UPq5dBqJFOh4Rn6Nqu3KFDo02Qs="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=2"}}
 
+== video: download before it is final
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== video: download before it is final, by its sender
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== video: download before it is final, by an outsider
+GET /v1/attachments/<attachment>
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
 == video: finalize before the upload
 POST /v1/attachments/<attachment>/finalize
 409
@@ -97,6 +177,26 @@ Content-Type: application/json
 Date: <new>
 Plain-Request-Id: <new>
 {"error":"not_uploaded","message":"the upload has not arrived"}
+
+== video: download after that finalize
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== video: download between upload and finalize
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
 
 == video: finalize
 POST /v1/attachments/<attachment>/finalize
@@ -158,6 +258,36 @@ Date: <new>
 Plain-Request-Id: <new>
 {"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"4096","x-amz-checksum-sha256":"yax7BiSCT4RPbH89UPq5dBqJFOh4Rn6Nqu3KFDo02Qs="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=3"}}
 
+== card_image: download before it is final
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== card_image: download before it is final, by its sender
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== card_image: download before it is final, by an outsider
+GET /v1/attachments/<attachment>
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
 == card_image: finalize before the upload
 POST /v1/attachments/<attachment>/finalize
 409
@@ -167,6 +297,26 @@ Content-Type: application/json
 Date: <new>
 Plain-Request-Id: <new>
 {"error":"not_uploaded","message":"the upload has not arrived"}
+
+== card_image: download after that finalize
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== card_image: download between upload and finalize
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
 
 == card_image: finalize
 POST /v1/attachments/<attachment>/finalize
@@ -268,4 +418,559 @@ Date: <new>
 Plain-Request-Id: <new>
 Retry-After: 43201
 {"error":"quota","message":"the day's upload quota is used","retry_after_s":43201}
+
+== never finished: reserve
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 309
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"64","x-amz-checksum-sha256":"qnJeUanY6air4876aFYdGaSwbG8VJuRuOlWiOu91PHM="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=5"}}
+
+== tried and never finished: reserve
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 309
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"64","x-amz-checksum-sha256":"qnJeUanY6air4876aFYdGaSwbG8VJuRuOlWiOu91PHM="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=6"}}
+
+== tried and never finished: finalize
+POST /v1/attachments/<attachment>/finalize
+409
+Cache-Control: no-store
+Content-Length: 63
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_uploaded","message":"the upload has not arrived"}
+
+== never finished: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== never finished, after 59 minutes: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== never finished, after 59 minutes: download by its sender
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== never finished, after 59 minutes: finalize
+POST /v1/attachments/<attachment>/finalize
+409
+Cache-Control: no-store
+Content-Length: 63
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_uploaded","message":"the upload has not arrived"}
+
+== never finished, after 59 minutes
+row: finalizing account t staging gone f objects gone f
+objects: 3
+quota: 6 of 12480 bytes
+
+== tried and never finished, after 59 minutes: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== tried and never finished, after 59 minutes: download by its sender
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== tried and never finished, after 59 minutes: finalize
+POST /v1/attachments/<attachment>/finalize
+409
+Cache-Control: no-store
+Content-Length: 63
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_uploaded","message":"the upload has not arrived"}
+
+== tried and never finished, after 59 minutes
+row: finalizing account t staging gone f objects gone f
+objects: 3
+quota: 6 of 12480 bytes
+
+== never finished, after 59 minutes: the same reserve again
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 309
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"64","x-amz-checksum-sha256":"qnJeUanY6air4876aFYdGaSwbG8VJuRuOlWiOu91PHM="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=5"}}
+
+== never finished, after the hour, before the cleanup: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== never finished, after the hour, before the cleanup: download by its sender
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== never finished, after the hour, before the cleanup
+row: finalizing account t staging gone f objects gone f
+objects: 3
+quota: 6 of 12480 bytes
+
+== tried and never finished, after the hour, before the cleanup: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== tried and never finished, after the hour, before the cleanup: download by its sender
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== tried and never finished, after the hour, before the cleanup
+row: finalizing account t staging gone f objects gone f
+objects: 3
+quota: 6 of 12480 bytes
+
+== never finished, after the hour and the cleanup: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== never finished, after the hour and the cleanup: download by its sender
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== never finished, after the hour and the cleanup: finalize
+POST /v1/attachments/<attachment>/finalize
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== never finished, after the hour and the cleanup
+row: failed account t staging gone f objects gone t
+objects: 3
+quota: 4 of 12352 bytes
+
+== tried and never finished, after the hour and the cleanup: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== tried and never finished, after the hour and the cleanup: download by its sender
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== tried and never finished, after the hour and the cleanup: finalize
+POST /v1/attachments/<attachment>/finalize
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== tried and never finished, after the hour and the cleanup
+row: failed account t staging gone f objects gone t
+objects: 3
+quota: 4 of 12352 bytes
+
+== never finished, after the next cleanup: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== never finished, after the next cleanup: download by its sender
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== never finished, after the next cleanup: finalize
+POST /v1/attachments/<attachment>/finalize
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== never finished, after the next cleanup
+row: failed account t staging gone f objects gone t
+objects: 3
+quota: 4 of 12352 bytes
+
+== tried and never finished, after the next cleanup: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== tried and never finished, after the next cleanup: download by its sender
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== tried and never finished, after the next cleanup: finalize
+POST /v1/attachments/<attachment>/finalize
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== tried and never finished, after the next cleanup
+row: failed account t staging gone f objects gone t
+objects: 3
+quota: 4 of 12352 bytes
+
+== never finished, a day later: download
+GET /v1/attachments/<attachment>
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
+== never finished, a day later: download by its sender
+GET /v1/attachments/<attachment>
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
+== never finished, a day later: finalize
+POST /v1/attachments/<attachment>/finalize
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
+== never finished, a day later
+row: none
+objects: 3
+quota: 4 of 12352 bytes
+
+== tried and never finished, a day later: download
+GET /v1/attachments/<attachment>
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
+== tried and never finished, a day later: download by its sender
+GET /v1/attachments/<attachment>
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
+== tried and never finished, a day later: finalize
+POST /v1/attachments/<attachment>/finalize
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
+== tried and never finished, a day later
+row: none
+objects: 3
+quota: 4 of 12352 bytes
+
+== late finalize: reserve
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 309
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1796479561000,"headers":{"Content-Length":"64","x-amz-checksum-sha256":"qnJeUanY6air4876aFYdGaSwbG8VJuRuOlWiOu91PHM="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796479561000\u0026n=7"}}
+
+== late finalize: download before
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== late finalize: finalize
+POST /v1/attachments/<attachment>/finalize
+200
+Cache-Control: no-store
+Content-Length: 93
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","expires_at":1799074921000,"size":64}
+
+== late finalize: download
+GET /v1/attachments/<attachment>
+200
+Cache-Control: no-store
+Content-Length: 147
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"expires_at":1799074921000,"url":"memory://get/final%2F<attachment>?expires=1796483221000","url_expires_at":1796483221000}
+
+== after 30 days: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== after 30 days: finalize
+POST /v1/attachments/<attachment>/finalize
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== after 30 days
+row: failed account t staging gone t objects gone t
+objects: 0
+quota: 4 of 12352 bytes, 1 of 64 bytes
+
+== block: reserve
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 309
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1799075221000,"headers":{"Content-Length":"64","x-amz-checksum-sha256":"qnJeUanY6air4876aFYdGaSwbG8VJuRuOlWiOu91PHM="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1799075221000\u0026n=8"}}
+
+== block: finalize
+POST /v1/attachments/<attachment>/finalize
+200
+Cache-Control: no-store
+Content-Length: 93
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","expires_at":1801666921000,"size":64}
+
+== block, open: reserve
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 309
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1799075221000,"headers":{"Content-Length":"64","x-amz-checksum-sha256":"qnJeUanY6air4876aFYdGaSwbG8VJuRuOlWiOu91PHM="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1799075221000\u0026n=9"}}
+
+== blocked: download
+GET /v1/attachments/<attachment>
+200
+Cache-Control: no-store
+Content-Length: 147
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"expires_at":1801666921000,"url":"memory://get/final%2F<attachment>?expires=1799075221000","url_expires_at":1799075221000}
+
+== blocked: download of the open one
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== blocked: reserve
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 310
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1799075221000,"headers":{"Content-Length":"64","x-amz-checksum-sha256":"qnJeUanY6air4876aFYdGaSwbG8VJuRuOlWiOu91PHM="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1799075221000\u0026n=10"}}
+
+== account deleted, final: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== account deleted, final
+row: failed account f staging gone t objects gone f
+objects: 3
+quota: none
+
+== account deleted, open: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== account deleted, open
+row: failed account f staging gone f objects gone f
+objects: 3
+quota: none
+
+== account deleted, after the cleanup: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== account deleted, after the cleanup
+row: failed account f staging gone t objects gone t
+objects: 1
+quota: none
+
+== account deleted, open, after the cleanup
+row: failed account f staging gone f objects gone t
+objects: 1
+quota: none
 

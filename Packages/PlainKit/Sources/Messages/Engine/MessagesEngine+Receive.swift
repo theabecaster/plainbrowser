@@ -1278,7 +1278,7 @@ extension MessagesEngine {
         }
         let conversation = row.conversationID
         if var chain = try await storedChain(of: conversation) {
-            let floor = chain.lastRowSeq
+            let floor = chain.lastRowSeq, version = chain.receiveState.version
             // Rows behind a commit that waits, wait with it, in order.
             if try await hasHeldCommits(conversation) {
                 try await holdCommit(row, commit, after: floor)
@@ -1288,6 +1288,7 @@ extension MessagesEngine {
                 try await holdCommit(row, commit, after: floor)
                 return nil
             }
+            let readmitted = try await readmission(after: version, in: chain)
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
             let applied = chain
             let unverifiable = chain.unverifiable
@@ -1300,7 +1301,7 @@ extension MessagesEngine {
                     if unverifiable {
                         try db.execute(sql: "UPDATE conversation SET state = ? WHERE id = ?", arguments: [StoredConversationState.unverifiable.rawValue, id])
                     } else {
-                        try self.saveChain(applied, in: db, nowMs: now, own: account, keys: leavingKeys, sessionKey: sessionKey)
+                        try self.saveChain(applied, in: db, nowMs: now, own: account, keys: leavingKeys, readmitted: readmitted, sessionKey: sessionKey)
                         try db.execute(sql: "UPDATE conversation SET ingest_seq = max(ingest_seq, ?) WHERE id = ?", arguments: [Int64(row.seq), id])
                     }
                 }
@@ -1612,8 +1613,12 @@ extension MessagesEngine {
                 // Stored, as a gap filled for a held envelope is: a commit that took this account
                 // out of the group is acted on now, not only when its own row comes.
                 let moved = c, account = own.account, leavingKeys = accountDataKeys(), at = nowMs, sessionKey = s.key
+                let readmitted = try await readmission(after: version, in: moved)
+                guard s.live, startStore.sameLease(s.store) else { return nil }
                 // Not stored, the message waits: it would move the queue past them.
-                try await writeStore.write("messages.saveFilledChain") { db in try self.saveChain(moved, in: db, nowMs: at, own: account, keys: leavingKeys, sessionKey: sessionKey) }
+                try await writeStore.write("messages.saveFilledChain") { db in
+                    try self.saveChain(moved, in: db, nowMs: at, own: account, keys: leavingKeys, readmitted: readmitted, sessionKey: sessionKey)
+                }
                 guard s.live else { return nil }
                 chain = c
                 s.chains[conversation] = c
@@ -1864,8 +1869,12 @@ extension MessagesEngine {
                 await writeStore.attempt("messages.dropUnreadableHeld") { db -> Void in try db.execute(sql: "DELETE FROM held_commit WHERE id = ?", arguments: [held.id]) }
                 continue
             }
-            let outcome: CommitRowOutcome?
-            do { outcome = try await applyCommit(commit, seq: held.seq, q: held.q, to: &chain, admitted: true) } catch {
+            let outcome: CommitRowOutcome?, readmitted: Readmission?
+            let version = chain.receiveState.version
+            do {
+                outcome = try await applyCommit(commit, seq: held.seq, q: held.q, to: &chain, admitted: true)
+                readmitted = outcome == nil ? nil : try await readmission(after: version, in: chain)
+            } catch {
                 // No network: it waits for the next list or Accept, or the next start.
                 stopped.insert(held.conversation)
                 continue
@@ -1890,7 +1899,7 @@ extension MessagesEngine {
                     try db.execute(sql: "UPDATE conversation SET state = ? WHERE id = ?", arguments: [StoredConversationState.unverifiable.rawValue, id])
                     try Self.dropHeld(held.conversation, in: db)
                 } else {
-                    try self.saveChain(applied, in: db, nowMs: now, own: account, keys: leavingKeys, sessionKey: sessionKey)
+                    try self.saveChain(applied, in: db, nowMs: now, own: account, keys: leavingKeys, readmitted: readmitted, sessionKey: sessionKey)
                 }
             }
             guard s.live else { return moved }
@@ -1994,9 +2003,14 @@ extension MessagesEngine {
                     let moved = c, account = own.account
                     let leavingKeys = accountDataKeys()
                     let sessionKey = s.key
+                    let readmitted: Readmission?
+                    do { readmitted = try await readmission(after: version, in: moved) } catch { continue }
+                    guard s.live, startStore.sameLease(s.store) else { return }
                     // Stored before it counts: a failed write leaves the chain and the envelope as
                     // they were, for the next re-check.
-                    guard await writeStore.attempt("messages.saveFilledChain", { db -> Void in try self.saveChain(moved, in: db, nowMs: now, own: account, keys: leavingKeys, sessionKey: sessionKey) }) != nil
+                    guard await writeStore.attempt("messages.saveFilledChain", { db -> Void in
+                        try self.saveChain(moved, in: db, nowMs: now, own: account, keys: leavingKeys, readmitted: readmitted, sessionKey: sessionKey)
+                    }) != nil
                     else {
                         if s.live { s.chains[conversation] = nil }
                         continue

@@ -139,4 +139,92 @@ import Testing
         try await eventually("everything is acknowledged") { await server.queuedRows(of: away) == 0 }
         await stop(w, other)
     }
+
+    // MARK: Put back in
+
+    /// The person who puts the account back decides, as at a first add: someone it has not accepted
+    /// asks again.
+    @Test(arguments: [true, false]) func beingPutBackAsksAsAFirstAddDoes(friend: Bool) async throws {
+        let w = try await world(friend: friend)
+        let first: StoredConversationState = friend ? .active : .request
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        for d in [w.away, w.home] { try await reaches(d, w.group, [first]) }
+        try await w.away.engine.closeForTest()
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .remove([w.benID]))
+        try await reaches(w.home, w.group, [first, .left])
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        try await reaches(w.home, w.group, [first, .left, first])
+        _ = await w.ana.send("again", in: w.group)
+        try await online(w.away)
+        try await reaches(w.away, w.group, [first, .left, first])
+        let anaID = await w.ana.accountID
+        for d in [w.away, w.home] {
+            try await eventually("again") { await d.said(in: w.group).contains("again") }
+            #expect(await states(d, w.group) == [first, .left, first])
+            try await eventually("where it shows") {
+                let asks = await isRequest(d, w.group, from: anaID), listed = await isListed(d, w.group)
+                return asks == !friend && listed == friend
+            }
+        }
+        if !friend {
+            try await w.home.engine.accept(requestID: w.group)
+            for d in [w.away, w.home] { try await reaches(d, w.group, [.request, .left, .request, .active]) }
+        }
+        await stop(w)
+    }
+
+    /// Accepted before the removal: that accept holds for the person who had asked, not for another.
+    @Test(arguments: [true, false]) func anEarlierAcceptHoldsForThePersonWhoAsked(bySamePerson: Bool) async throws {
+        let w = try await world(friend: false)
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .promote([w.cyID]))
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        try await reaches(w.home, w.group, [.request])
+        try await w.home.engine.accept(requestID: w.group)
+        for d in [w.away, w.home] { try await reaches(d, w.group, [.request, .active]) }
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .remove([w.benID]))
+        for d in [w.away, w.home] { try await reaches(d, w.group, [.request, .active, .left]) }
+        let adder = bySamePerson ? w.ana : w.cy
+        try await adder.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        for d in [w.away, w.home] {
+            try await reaches(d, w.group, [.request, .active, .left, bySamePerson ? .active : .request])
+            if !bySamePerson { try await eventually("Cy asks") { await isRequest(d, w.group, from: w.cyID) } }
+        }
+        await stop(w)
+    }
+
+    /// A phone that left the group itself holds it as deleted.
+    @Test(arguments: [true, false]) func aGroupThisPhoneLeftComesBack(friend: Bool) async throws {
+        let w = try await world(friend: friend)
+        let first: StoredConversationState = friend ? .active : .request
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        for d in [w.away, w.home] { try await reaches(d, w.group, [first]) }
+        try await w.home.engine.changeGroup(conversationID: w.group, change: .leave)
+        try await reaches(w.away, w.group, [first, .left])
+        try await reaches(w.home, w.group, [first, .deleted])
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        try await reaches(w.away, w.group, [first, .left, first])
+        try await reaches(w.home, w.group, [first, .deleted, first])
+        await stop(w)
+    }
+
+    /// The rows of the removal and of the add expired: a message names the commits it needs.
+    @Test func beingPutBackIsLearnedFromAMessageToo() async throws {
+        let w = try await world(friend: true)
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .promote([w.cyID]))
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        for d in [w.away, w.home] { try await reaches(d, w.group, [.active]) }
+        let away = try await device(w.away)
+        try await w.away.engine.closeForTest()
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .remove([w.benID]))
+        try await w.cy.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        try await reaches(w.home, w.group, [.active, .left, .request])
+        await server.expireQueue(of: away)
+        _ = await w.ana.send("later", in: w.group)
+        try await eventually("later") { await w.home.said(in: w.group) == ["later"] }
+        try await online(w.away)
+        try await eventually("later, on the phone that was away") { await w.away.said(in: w.group) == ["later"] }
+        try await reaches(w.away, w.group, [.active, .request])
+        try await eventually("Cy asks") { await isRequest(w.away, w.group, from: w.cyID) }
+        await stop(w)
+    }
 }

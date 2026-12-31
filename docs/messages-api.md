@@ -807,6 +807,9 @@ Client rules **[app]**:
 - **Group requests.** Adding `a` to a group by `b` without `accepted(a, b)` makes `a`'s membership
   a request: `a` is a member (so the chain holds) and its rows are queued without pushes. Accept
   ends it. Deleting a group request is a signed `leave` commit by `a` (others see "Ana left").
+  Adding `a` again after it was taken out decides afresh, by who adds it now. **[app]** So a phone
+  that holds the group asks `GET /v1/conversations/{id}` for its own state at such an add, as at a
+  first one; with 404 `not_found` it is a request.
   An account may hold at most 5 group requests from accounts it has not accepted; a further add is
   403 `not_allowed`.
 - A request's envelopes never push (notifications spec §5). A new request queues one push of

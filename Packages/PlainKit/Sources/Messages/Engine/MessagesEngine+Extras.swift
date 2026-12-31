@@ -525,6 +525,8 @@ extension MessagesEngine {
             await store.attempt("messages.reportSent") { db -> Void in try db.execute(sql: "DELETE FROM report_outbox WHERE report_id = ?", arguments: [id.bytes]) }
         }
         do {
+            // One kept for later goes before the event stream opens, so it holds that up no longer.
+            let api = throwing ? api.waitingForTheBody : api
             try await api.send(api.request("POST", "/v1/reports", token: token, body: bytes))
             await remove()
             return true

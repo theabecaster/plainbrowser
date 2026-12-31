@@ -2642,7 +2642,7 @@ Making a video smaller, sealing and uploading are shares of one progress that ne
 
 ### Receiving photos and videos, and leaving Plain while one goes
 
-The loading bar is the sending bar. Large videos load by themselves only in the open chat and on a free network. After Plain is left, iOS gives it about 30 seconds; a transfer cut short starts again on return and takes no step of the retries. An upload may hear nothing for as long as its size needs on a slow link (`FixedChoices.messagesUploadTimeout`), since the system reports it as sent while it still drains. Uploads that go on longer would need a background session, long-lived upload addresses and a server change.
+The loading bar is the sending bar. Large videos load by themselves only in the open chat and on a free network. After Plain is left, iOS gives it about 30 seconds; a transfer cut short starts again on return and takes no step of the retries. An upload may hear nothing for as long as its size needs on a slow link (`FixedChoices.messagesUploadTimeout`), since the system reports it as sent while it still drains. A bundle, a saved profile and a report sent from its sheet have the same for their own size (`FixedChoices.messagesRequestTimeout(bytes:)`), up to the 60 s the server allows. The accepted cost: on a dead link a bundle over 7,200 bytes holds the later messages of every chat for up to 60 s instead of 20. History, prekeys and all else keep 20 s. Uploads that go on longer would need a background session, long-lived upload addresses and a server change.
 
 ### The joins around the viewer and the keyboard
 

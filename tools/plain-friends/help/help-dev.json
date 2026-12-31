@@ -16916,6 +16916,18 @@
      "text": "Photos now get through on slow connections that used to cut them off."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A message you receive on a weak connection now shows as soon as it is on your phone."
+    }
+   ]
   }
  ]
 }

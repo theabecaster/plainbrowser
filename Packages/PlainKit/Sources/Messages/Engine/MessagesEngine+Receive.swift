@@ -89,6 +89,7 @@ extension MessagesEngine {
             // The history log, behind the queue (docs/messages-account-data.md §4.4): read now, so
             // a stream the server refuses never holds it back, and again once the stream is open.
             Task { await self.readHistory() }
+            let resets = queueResetCount
             let cursor = await committedQueue()
             guard !Task.isCancelled, active, let connectSession = scope,
                   connectSession.live, connectSession.streamRun == run, connectSession.token == token
@@ -140,7 +141,7 @@ extension MessagesEngine {
                         await self.didConnect(reconnect: reconnect)
                         self.connectWorks -= 1
                     }
-                    end = await readStream(chunks)
+                    end = await readStream(chunks, resets: resets)
                 } else {
                     // A refusal already received for the live originating session (or a 426) counts
                     // even if backgrounding cancelled this task. On a 401 any joined key is revoked
@@ -246,7 +247,7 @@ extension MessagesEngine {
 
     enum StreamEnd { case rollover, resync, replaced, revoked, dropped }
 
-    private func readStream(_ chunks: AsyncThrowingStream<Data, any Error>) async -> StreamEnd {
+    private func readStream(_ chunks: AsyncThrowingStream<Data, any Error>, resets: Int) async -> StreamEnd {
         var parser = Wire.EventStreamParser()
         do {
             for try await chunk in chunks {
@@ -256,7 +257,7 @@ extension MessagesEngine {
                     if Task.isCancelled { return .dropped }
                     switch event {
                     case .row(let row):
-                        guard await process([row]) else { return .dropped }
+                        guard await process([row], resets: resets) else { return .dropped }
                     case .meta(let meta):
                         await noteRetired(meta.retiredPrekeys)
                         if await committedQueue() < meta.expiredThrough { await skipExpired(through: meta.expiredThrough) }
@@ -303,9 +304,13 @@ extension MessagesEngine {
         return UInt64((try? await store.read { db in try db.int("SELECT queue_committed FROM account WHERE id = 1") } ?? 0) ?? 0)
     }
 
+    private var queueResetCount: Int { scope?.queueResets ?? 0 }
+
     private func resetQueueCursor() async {
         guard let s = scope, let store = s.store else { return }
         s.queueResets += 1
+        // Before the write below, so a row's transaction either ran ahead of it or is refused.
+        queuePositionMoved.withLock { $0 = true }
         // Lost, the next drain does it before it asks for a page: by then the new numbers may have
         // passed the old place, and nothing would tell.
         s.queueResetOwed = true
@@ -414,7 +419,7 @@ extension MessagesEngine {
                     // A page fetched as one account is never written into another's store.
                     guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
                 }
-                let applied = await process(page.rows, expecting: (token: token, store: startStore))
+                let applied = await process(page.rows, resets: resets, expecting: (token: token, store: startStore))
                 guard applied else {
                     if !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) {
                         await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: false, in: startStore.base)
@@ -467,8 +472,9 @@ extension MessagesEngine {
     }
 
     /// In order, then acknowledges. False: a row could not be processed now (the network was needed
-    /// and missing); the cursor stays before it.
-    func process(_ rows: [Wire.QueueRow], expecting: (token: String, store: SessionStore)? = nil) async -> Bool {
+    /// and missing); the cursor stays before it. `resets`: `queueResets` when the rows were asked
+    /// for: rows are taken at the queue position they were asked at.
+    func process(_ rows: [Wire.QueueRow], resets: Int, expecting: (token: String, store: SessionStore)? = nil) async -> Bool {
         guard let s = scope else { return false }
         let key = s.key
         // One batch at a time, in arrival order: the stream and a queue page never interleave.
@@ -477,22 +483,24 @@ extension MessagesEngine {
             Task { [weak self] () -> Bool in
                 _ = await previous?.value
                 guard let self else { return false }
-                return await self.processIfCurrent(rows, expecting: expecting)
+                return await self.processIfCurrent(rows, resets: resets, expecting: expecting)
             }
         }
         s.processGate = Self.$bound.withValue(key) { Task { _ = await task.value } }
         return await task.value
     }
 
-    private func processIfCurrent(_ rows: [Wire.QueueRow], expecting: (token: String, store: SessionStore)?) async -> Bool {
+    private func processIfCurrent(_ rows: [Wire.QueueRow], resets: Int, expecting: (token: String, store: SessionStore)?) async -> Bool {
         // A batch queued under one account never starts under another.
         guard let s = scope else { return false }
         // A page fetched as one account is never written into another's store.
         if let expecting, s.token != expecting.token || !expecting.store.sameLease(s.store) { return false }
-        return await processNow(rows)
+        guard !s.queueResetOwed, s.queueResets == resets else { return false }
+        queuePositionMoved.withLock { $0 = false }
+        return await processNow(rows, resets: resets)
     }
 
-    private func processNow(_ rows: [Wire.QueueRow]) async -> Bool {
+    private func processNow(_ rows: [Wire.QueueRow], resets: Int) async -> Bool {
         guard !rows.isEmpty else { return true }
         // The session these rows are read under: a late error never ends a newer one.
         guard let s = scope, let startStore = s.store, let used = s.token else { return false }
@@ -581,7 +589,7 @@ extension MessagesEngine {
                 _ ops: [QueueBatchOp], chains: [ID16: MembershipChain]
             ) async throws -> (lastQ: UInt64, touched: Set<ID16>, notified: Set<ID16>) {
                 guard let lastQ = ops.last?.q else { return (0, [], []) }
-                guard s.live, s.token == used, let writeStore = s.store, startStore.sameLease(writeStore) else {
+                guard s.live, s.token == used, s.queueResets == resets, let writeStore = s.store, startStore.sameLease(writeStore) else {
                     throw StoreRetired()
                 }
                 let parkedOwn = s.own
@@ -595,6 +603,7 @@ extension MessagesEngine {
                 let beforeCommitHook = queueBatchBeforeCommitForTest
                 #endif
                 let results = try await writeStore.write { db -> [(PreparedApply, ApplyResult, ID16, ID16, Bool)] in
+                    try self.checkQueuePosition()
                     var applied: [(PreparedApply, ApplyResult, ID16, ID16, Bool)] = []
                     for op in ops {
                         switch op {
@@ -767,7 +776,7 @@ extension MessagesEngine {
                         touched.formUnion(flushed.touched)
                         unnotifiedCommitted.subtract(flushed.notified)
                     }
-                    guard s.live, s.token == used, startStore.sameLease(s.store) else {
+                    guard s.live, s.token == used, s.queueResets == resets, startStore.sameLease(s.store) else {
                         ok = false
                         break
                     }
@@ -836,7 +845,7 @@ extension MessagesEngine {
                 if let hook = queueRowBeforeHandle { await hook() }
                 // Right before `handle`, with no suspension in between, so a session switch
                 // mid-batch never writes a row into another account's store.
-                guard s.live, s.token == used, startStore.sameLease(s.store) else {
+                guard s.live, s.token == used, s.queueResets == resets, startStore.sameLease(s.store) else {
                     ok = false
                     break
                 }
@@ -872,22 +881,25 @@ extension MessagesEngine {
         // A batch whose session changed leaves everything after the loop to the new account's own
         // work.
         guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
-        await ackCommitted(through: cursor)
+        // What is committed is shown before any request of this batch: a stalled link holds only the
+        // requests. The read state and the late cards settle first, so nothing is shown and then
+        // taken back.
+        let reads = !s.pendingRead.isEmpty
+        let hasReceipts = await storeReceipts()
         guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
-        await flushReceipts()
-        guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
-        // What this batch accepted goes to the account's history log, with the batches after it.
-        scheduleHistoryFlush()
         if !touched.isEmpty {
             // A mention card of a comment deleted within its window, arriving late as a copy from
             // another of the account's phones, is taken back now.
-            await takeBackLateMentionCards()
+            await takeBackLateMentionCards(untilCovered: true)
             guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
             await publishAll()
             guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
             for conversation in touched { emit(.messagesChanged(conversationID: conversation.uuidString)) }
             notifyCountdownDrained()
-            wakeOutbox()
+        } else if hasReceipts, reads {
+            // Owed reads, stored with this batch: the unread counts they moved show now.
+            await publishAll()
+            guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
         } else {
             // A device list or a deleted account changes what the extensions trust, with no
             // conversation to publish: their copy is written now.
@@ -901,19 +913,30 @@ extension MessagesEngine {
             guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
             await typingEnded(by: account, in: conversation)
         }
+        guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+        await ackCommitted(through: cursor, resets: resets)
+        guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+        await sendDueReadPositions()
+        guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+        // What this batch accepted goes to the account's history log, with the batches after it.
+        scheduleHistoryFlush()
+        if hasReceipts || !touched.isEmpty { wakeOutbox() }
         return ok
     }
 
     /// Acknowledges what is committed (rule 1). A failed acknowledgement repeats with the next
     /// batch, and on the next connect. `through`: the batch's cursor; nil reads the committed
-    /// cursor.
-    func ackCommitted(through: UInt64? = nil) async {
+    /// cursor. `resets`: `queueResets` when the batch's rows were asked for. An acknowledgement, its
+    /// answer and its rows belong to the same queue position.
+    func ackCommitted(through: UInt64? = nil, resets: Int? = nil) async {
         guard let s = scope, let startStore = s.store, let token = s.token else { return }
+        let resets = resets ?? s.queueResets
+        guard !s.queueResetOwed, s.queueResets == resets else { return }
         let marks = try? await startStore.read { db in
             try Row.fetchOne(db, sql: "SELECT queue_committed, queue_acked FROM account WHERE id = 1")
                 .map { (committed: UInt64($0["queue_committed"] as Int64), acked: UInt64($0["queue_acked"] as Int64)) }
         }
-        guard s.live, s.token == token, startStore.sameLease(s.store) else { return }
+        guard s.live, s.token == token, startStore.sameLease(s.store), !s.queueResetOwed, s.queueResets == resets else { return }
         guard let marks = marks ?? nil else { return }
         // Never past what is committed: a row whose effect did not commit is still the server's to
         // send again.
@@ -922,17 +945,30 @@ extension MessagesEngine {
         guard let answer: Wire.AckResponse = await bestEffortAuthed(token: token, { token in
             try await self.api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: target))
         }) else { return }
-        guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+        guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore),
+              !s.queueResetOwed, s.queueResets == resets else { return }
         // Lost, the next batch or connect acknowledges again (the server takes a repeat).
         await writeStore.attempt("messages.ackMark") { db -> Void in
-            // The connect's retry and a batch's can cross: the mark only grows.
-            try db.execute(sql: "UPDATE account SET queue_acked = max(queue_acked, ?) WHERE id = 1", arguments: [Int64(answer.ackedThrough)])
+            // The connect's retry and a batch's can cross: the mark only grows, at the queue
+            // position it was asked at.
+            try db.execute(
+                sql: "UPDATE account SET queue_acked = max(queue_acked, ?) WHERE id = 1 AND queue_committed >= ?",
+                arguments: [Int64(answer.ackedThrough), Int64(target)]
+            )
         }
     }
 
     /// Inside the transaction that holds the row's effect.
     nonisolated func commitQueue(_ q: UInt64, in db: Database) throws {
+        try checkQueuePosition()
         try Self.commitQueue(q, in: db)
+    }
+
+    private struct QueuePositionMoved: Error {}
+
+    /// Inside a row's transaction: a row is stored at the queue position it was read at.
+    nonisolated func checkQueuePosition() throws {
+        if queuePositionMoved.withLock({ $0 }) { throw QueuePositionMoved() }
     }
 
     nonisolated static func commitQueue(_ q: UInt64, in db: Database) throws {
@@ -962,7 +998,7 @@ extension MessagesEngine {
                 return e.conversationID
             } catch where Self.isFinalForRow(error) {}
         }
-        try await store.write { db in try Self.commitQueue(row.q, in: db) }
+        try await store.write { db in try self.commitQueue(row.q, in: db) }
         return nil
     }
 
@@ -988,7 +1024,7 @@ extension MessagesEngine {
             let before = Set(s.trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if let list = try? r.list.parsed(), list.list.accountID == r.accountID {
                 // The row is done in the same write as what it decided, or it comes again.
-                try await offerList(list, of: r.accountID, source: .queueRow(q: r.q)) { db in try Self.commitQueue(r.q, in: db) }
+                try await offerList(list, of: r.accountID, source: .queueRow(q: r.q)) { db in try self.commitQueue(r.q, in: db) }
                 if s.live { s.offered[r.accountID] = nil }
             } else {
                 try await startStore.write { db in try self.commitQueue(r.q, in: db) }
@@ -1005,7 +1041,7 @@ extension MessagesEngine {
             if s.live, r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { Task { await self.repeatGroupPhotosToOwnPhones() } }
             return nil
         case .accountDeleted(let r):
-            _ = try await settleTrust([TrustItem(account: r.accountID, event: .deleted(nil))]) { db in try Self.commitQueue(r.q, in: db) }[0].get()
+            _ = try await settleTrust([TrustItem(account: r.accountID, event: .deleted(nil))]) { db in try self.commitQueue(r.q, in: db) }[0].get()
             guard s.live, startStore.sameLease(s.store) else { return nil }
             return r.accountID
         case .conversationState(let r):
@@ -1775,6 +1811,7 @@ extension MessagesEngine {
                 _ = await previous?.value
                 guard let self else { return }
                 await self.resumeHeldNow(from: account)
+                await self.sendDueReadPositions()
             }
         }
         s.processGate = Self.$bound.withValue(key) { Task { _ = await task.value } }
@@ -1792,6 +1829,7 @@ extension MessagesEngine {
                 _ = await previous?.value
                 guard let self else { return }
                 await self.recheckHeld(scope)
+                await self.sendDueReadPositions()
             }
         }
         s.processGate = Self.$bound.withValue(key) { Task { _ = await task.value } }

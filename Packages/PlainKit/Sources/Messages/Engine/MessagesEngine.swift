@@ -1822,20 +1822,6 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.commentTakeBacksRunning } else { var scratch: [String: Bool] = [:]; yield &scratch }
         }
     }
-    var commentLateScanRunning: Bool {
-        get { scope?.commentLateScanRunning ?? false }
-        set { scope?.commentLateScanRunning = newValue }
-        _modify {
-            if let s = scope { yield &s.commentLateScanRunning } else { var scratch = false; yield &scratch }
-        }
-    }
-    var commentLateScanAgain: Bool {
-        get { scope?.commentLateScanAgain ?? false }
-        set { scope?.commentLateScanAgain = newValue }
-        _modify {
-            if let s = scope { yield &s.commentLateScanAgain } else { var scratch = false; yield &scratch }
-        }
-    }
     /// Tests: runs in each take-back pass once it has read the cards, before any unsend.
     var commentTakeBackAfterRead: (@Sendable () async -> Void)?
     func setCommentTakeBackAfterRead(_ work: (@Sendable () async -> Void)?) { commentTakeBackAfterRead = work }
@@ -1861,6 +1847,9 @@ actor MessagesEngine: MessagesBackend {
     }
 
     nonisolated let listeners = Mutex(Listeners())
+    /// The queue moved to another position and no batch of it has begun: read inside each row's
+    /// transaction (`checkQueuePosition`).
+    nonisolated let queuePositionMoved = Mutex(false)
     private nonisolated let latestProfile = Mutex(MessagesProfile())
 
     nonisolated var publishedProfile: MessagesProfile {

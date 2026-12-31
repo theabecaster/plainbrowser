@@ -721,7 +721,9 @@ extension MessagesEngine {
                 page = try await api.page(
                     "/v1/history/records?after=\(cursor)&limit=", size: s.historyPage, ask: pagePace.historyPage, pace: pagePace, token: token
                 )
+                if pagePace.isSlow { endQueueHolds() }
             } catch {
+                if pagePace.isSlow { endQueueHolds() }
                 if await goesAgain(s, after: asked, unreached: &unreached) { continue }
                 // Refused as too many: the read-limit retry runs the pass again.
                 if historyReadLimited(error) { return false }
@@ -1004,7 +1006,9 @@ extension MessagesEngine {
                 page = try await api.page(
                     "/v1/history/records?after=\(cursor)&limit=", size: s.historyPage, ask: pagePace.historyPage, pace: pagePace, token: token
                 )
+                if pagePace.isSlow { endQueueHolds() }
             } catch {
+                if pagePace.isSlow { endQueueHolds() }
                 if await goesAgain(s, after: asked, unreached: &unreached) { continue }
                 if !historyReadLimited(error) { handleSessionError(error, token: token) }
                 return false

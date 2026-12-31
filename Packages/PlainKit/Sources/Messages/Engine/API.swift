@@ -211,7 +211,7 @@ struct MessagesAPI: Sendable {
             throw .http(status: 0, code: "decode", body: data, retryAfter: nil)
         }
         size.arrived(rows: page.rowCount, after: took)
-        if let ask { pace?.arrived(data.count, to: ask, in: time) }
+        if let ask { pace?.arrived(data.count, rows: page.rowCount, to: ask, in: time) }
         return page
     }
 

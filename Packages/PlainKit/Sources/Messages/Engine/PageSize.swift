@@ -102,6 +102,8 @@ final class PagePace: Sendable {
         var at: ContinuousClock.Instant?
         /// Raised with each network: an answer to an older one says nothing of this one.
         var network = 0
+        /// Bytes a second, the least the link can do, and bytes a row, by the last page.
+        var last: (perSecond: Double, perRow: Double)?
     }
 
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -135,8 +137,37 @@ final class PagePace: Sendable {
         }
     }
 
+    var isSlow: Bool {
+        state.withLock { state in
+            if case .slow = seen(state) { return true }
+            return false
+        }
+    }
+
+    /// Whether the page after a small one comes within `bound`, so both can show as one. Never on a
+    /// link known to be slow. Where one page cannot tell, what is left is reckoned with rows like the
+    /// last page's, at the least speed.
+    func nextComes(within bound: Duration, rowsLeft: UInt64) -> Bool {
+        state.withLock { state in
+            let most: Int
+            switch seen(state) {
+            case .whole: return true
+            case .slow: return false
+            case .nothing: most = FixedChoices.messagesFirstPageBytes
+            case .unsure(let bytes): most = bytes
+            }
+            guard let last = state.last else { return false }
+            return min(Double(rowsLeft) * last.perRow, Double(most)) / last.perSecond <= bound / .seconds(1)
+        }
+    }
+
     /// A page of `count` bytes came.
-    func arrived(_ count: Int, to ask: Ask, in time: AnswerTime) {
+    func arrived(_ count: Int, rows: Int = 1, to ask: Ask, in time: AnswerTime) {
+        let elapsed = max((time.wait + time.transfer) / .seconds(1), 0.001)
+        state.withLock { state in
+            guard ask.network == state.network, rows > 0 else { return }
+            state.last = (Double(count) / elapsed, Double(count) / Double(rows))
+        }
         // A page asked for smaller than that tells with half of what was asked.
         guard count >= min(FixedChoices.messagesPageSpeedBytes, (ask.bytes ?? .max) / 2) else { return }
         let whole = Double(FixedChoices.messagesWholePageBytes), room = FixedChoices.messagesSmallPageTime / .seconds(1)

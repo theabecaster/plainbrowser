@@ -21,6 +21,8 @@ import Testing
         try await pair.ben.engine.closeForTest()
         let texts = try await send(count, "text", in: pair)
         pair.ben.engine.pagePace.forget()
+        // In front, with the reads a test starts and no other.
+        await pair.ben.engine.setActiveForTest()
         return (pair, ["hi"] + texts)
     }
 
@@ -141,10 +143,9 @@ import Testing
         #expect(await pair.ben.engine.drainQueue())
         #expect(await Self.asked(pair, since: before) == [Self.small, nil])
         #expect(await pair.ben.texts(in: pair.conversation) == texts)
-        // Away, nobody watches whether it is still the same network.
         let more = try await Self.send(5, "more", in: pair)
         #expect(await pair.ben.engine.drainQueue())
-        #expect(await Self.asked(pair, since: before).dropFirst(2).first == Self.small)
+        #expect(await Self.asked(pair, since: before).dropFirst(2) == [nil], "the speed is still known")
         #expect(await pair.ben.texts(in: pair.conversation) == texts + more)
         await pair.stop()
     }
@@ -191,7 +192,6 @@ import Testing
 
     @Test func theNextReadAsksForLessThanWasCutOff() async throws {
         let (pair, texts) = try await Self.waiting(9)
-        await pair.ben.engine.setActiveForTest()
         await pair.server.carryRows(1, to: "ben")
         let before = await Self.count(pair)
         #expect(await !pair.ben.engine.drainQueue())
@@ -213,8 +213,9 @@ import Testing
         await pair.stop()
     }
 
-    /// Plain may be stopped at any page: what came is stored and acknowledged before the next is asked.
-    @Test func aBackgroundDrainKeepsEachPage() async throws {
+    /// Plain may be stopped at any page: on a slow link what came is stored and acknowledged before the
+    /// next is asked.
+    @Test func aSlowReadKeepsEachPage() async throws {
         let (pair, texts) = try await Self.waiting(9)
         let server = pair.server, ben = pair.ben.engine
         await server.setLink("ben", perSecond: Self.weak)
@@ -225,7 +226,7 @@ import Testing
         try await eventually("the second is asked") { await server.waitingCount(Self.ask) == 1 }
         let shown = await pair.ben.texts(in: pair.conversation)
         #expect(shown.count > 1 && shown.count < texts.count && texts.starts(with: shown))
-        #expect(await server.queuedEnvelopes("ben") == texts.count - shown.count)
+        try await eventually("it is acknowledged") { await server.queuedEnvelopes("ben") == texts.count - shown.count }
         await server.release(Self.ask)
         #expect(await drain.value)
         #expect(await pair.ben.texts(in: pair.conversation) == texts)
@@ -282,6 +283,7 @@ import Testing
         let phone = try await WaitingPhone.make()
         let server = phone.server.base, ben = phone.engine
         await server.setLink("ben", perSecond: Self.weak)
+        await ben.setActiveForTest()
         var group = try await WaitingGroup(phone)
         var rows = [group.invitation], words: [String] = []
         for i in 0..<15 {
@@ -375,6 +377,7 @@ import Testing
         await pair.server.damageNextMessage(to: "ben", ["ct": Base64URL.encode(ciphertext)])
         try await Self.send(3, "text", in: pair)
         link.isSlow = true
+        await pair.ben.engine.setActiveForTest()
         var reads = 1
         while reads < 9, await !pair.ben.engine.drainQueue() { reads += 1 }
         #expect(reads == 3)

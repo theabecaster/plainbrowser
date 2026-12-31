@@ -52,6 +52,8 @@ struct MessagesEngineConfiguration: Sendable {
     var historyBatchPause: TimeInterval = FixedChoices.messagesHistoryBatchPause
     /// How long texts hold history back before one record goes.
     var historyHoldLimit: TimeInterval = FixedChoices.messagesHistoryHoldLimit
+    /// How long a small queue page waits to show together with the next.
+    var queuePageHold: Duration = FixedChoices.messagesQueuePageHold
     /// From one history page to the next on a slow link.
     var historyPageGap: TimeInterval = FixedChoices.messagesHistoryPageGap
     /// Pages one history pass reads at most; the next goes on from there.
@@ -786,6 +788,11 @@ actor MessagesEngine: MessagesBackend {
     /// off.
     var activityToken: Wire.PushRegistration.ActivityToken?
     var queueDrains = 0
+    /// Queue pages that wait for the next one (`holdQueuePage`), and how many of them are not
+    /// applied yet.
+    var queueHolds: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    var heldQueuePages = 0
+    var heldQueuePageWaiters: [CheckedContinuation<Void, Never>] = []
     /// Since launch. Before that, a pushed card's message may still be on its way.
     var queueCaughtUpOnce = false
     var queueDrainsCompleted = 0
@@ -1174,6 +1181,14 @@ actor MessagesEngine: MessagesBackend {
     func setQueueBatchAfterStageForTest(_ hook: (@Sendable (Int) async -> Void)?) {
         queueBatchAfterStageForTest = hook
     }
+    /// Tests: called when a drain has read its place and not yet asked.
+    var queuePlaceReadForTest: (@Sendable () async -> Void)?
+    func setQueuePlaceReadForTest(_ hook: (@Sendable () async -> Void)?) { queuePlaceReadForTest = hook }
+    /// Tests: called when a page is applied, before a drain acts on a queue that began again.
+    var queuePageAppliedForTest: (@Sendable () async -> Void)?
+    func setQueuePageAppliedForTest(_ hook: (@Sendable () async -> Void)?) { queuePageAppliedForTest = hook }
+    /// Tests: how many pages began to wait for the next.
+    var queueHoldsBegunForTest = 0
     #endif
     /// Tests: called in `enroll` after its first store write commits, before the live check.
     var enrollAfterStoreWrite: (@Sendable () async -> Void)?
@@ -3114,6 +3129,7 @@ actor MessagesEngine: MessagesBackend {
             scope?.pathTask?.cancel()
             scope?.pathTask = nil
             pagePace.forget()
+            endQueueHolds()
             // Each activation syncs the settings anyway.
             scope?.stopSettingsRetry()
             scope?.settingsRetries = (0, 0)
@@ -3445,6 +3461,7 @@ actor MessagesEngine: MessagesBackend {
 
     func stopLoops() {
         stopTransfers()
+        endQueueHolds()
         streamTask?.cancel()
         streamTask = nil
         outboxTask?.cancel()

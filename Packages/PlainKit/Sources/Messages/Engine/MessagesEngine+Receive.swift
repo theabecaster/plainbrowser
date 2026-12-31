@@ -45,6 +45,7 @@ extension MessagesEngine {
                             guard let self else { return }
                             self.linkPace.forget()
                             self.pagePace.forget()
+                            await self.endQueueHolds()
                             await self.serverMayBeBack()
                         }
                     }
@@ -268,7 +269,7 @@ extension MessagesEngine {
 
     enum StreamEnd { case rollover, resync, replaced, revoked, dropped }
 
-    private func readStream(_ chunks: AsyncThrowingStream<Data, any Error>, resets: Int) async -> StreamEnd {
+    func readStream(_ chunks: AsyncThrowingStream<Data, any Error>, resets: Int) async -> StreamEnd {
         var parser = Wire.EventStreamParser()
         do {
             for try await chunk in chunks {
@@ -278,9 +279,12 @@ extension MessagesEngine {
                     if Task.isCancelled { return .dropped }
                     switch event {
                     case .row(let row):
+                        // It may be in a held page, whose rows show together.
+                        await waitForHeldQueuePages()
                         guard await process([row], resets: resets) else { return .dropped }
                     case .meta(let meta):
                         await noteRetired(meta.retiredPrekeys)
+                        await waitForHeldQueuePages()
                         if await committedQueue() < meta.expiredThrough {
                             _ = await process([.expired(through: meta.expiredThrough)], resets: resets)
                             syncBlocksAfterExpiry()
@@ -343,6 +347,7 @@ extension MessagesEngine {
     private func resetQueueCursor() async {
         guard let s = scope, let store = s.store else { return }
         s.queueResets += 1
+        s.acksStopped = false
         // Before the write below, so a row's transaction either ran ahead of it or is refused.
         queuePositionMoved.withLock { $0 = true }
         // An acknowledgement on its way names a place in the old numbers. Its answer is not
@@ -407,18 +412,27 @@ extension MessagesEngine {
                 drainReadLc = nil
             }
             guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
-            // Nobody watches the network in the background.
-            if !active { pagePace.forget() }
             queueDrains += 1
             defer { queueDrains -= 1 }
             var asked: UInt64?
             var hasWaited = false
+            var next: NextQueuePage?
+            defer { next?.page.cancel() }
             if s.queueResetOwed { await resetQueueCursor() }
             while !Task.isCancelled {
                 let resets = s.queueResets
                 let cursor = await committedQueue()
+                #if DEBUG
+                await queuePlaceReadForTest?()
+                #endif
                 // The session changed while reading the cursor.
                 guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+                // What a read in front still holds is stored before one in the background asks.
+                if !active, heldQueuePages > 0 {
+                    endQueueHolds()
+                    await waitForHeldQueuePages()
+                    continue
+                }
                 // The last page moved nothing and was not the head: the same question would get it
                 // again, so this ends as a failed read does.
                 if let asked, cursor <= asked {
@@ -426,9 +440,23 @@ extension MessagesEngine {
                     return false
                 }
                 asked = cursor
-                let page: Wire.QueuePage
+                var page: Wire.QueuePage
+                let isSmall: Bool, isHere: ContinuousClock.Instant
                 do {
-                    page = try await api.page("/v1/queue?after=\(cursor)&limit=", size: s.queuePage, ask: pagePace.queuePage, pace: pagePace, token: token)
+                    if let early = next, early.after == cursor, early.resets == resets {
+                        next = nil
+                        isSmall = early.isSmall
+                        (page, isHere) = try await withTaskCancellationHandler { try await early.page.value } onCancel: { early.page.cancel() }
+                    } else {
+                        next?.page.cancel()
+                        next = nil
+                        // In the background nobody looks, and a read may end after any page: whole ones,
+                        // so what belongs together is counted together.
+                        let ask = active ? pagePace.queuePage : nil
+                        isSmall = ask?.bytes != nil
+                        page = try await api.page("/v1/queue?after=\(cursor)&limit=", size: s.queuePage, ask: ask, pace: pagePace, token: token)
+                        isHere = .now
+                    }
                 } catch {
                     if let error = error as? APIError {
                         if await resolveBareSessionInvalid(error, token: token) != nil { return false }
@@ -455,9 +483,58 @@ extension MessagesEngine {
                 await noteRetired(page.retiredPrekeys)
                 // The session changed while noting retired prekeys.
                 guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
-                let hasExpired = cursor < page.expiredThrough
-                let rows = (hasExpired ? [.expired(through: page.expiredThrough)] : []) + page.rows
-                let applied = await process(rows, resets: resets, expecting: (token: token, store: startStore))
+                var hasExpired = cursor < page.expiredThrough
+                var rows = (hasExpired ? [.expired(through: page.expiredThrough)] : []) + page.rows
+                // A small page can end between a message and its edit or unsend. Unless the link is slow,
+                // it waits in memory for the next one and both are one batch. One cut by its rows ends
+                // where any page may.
+                var isHeld = false, hasBegunAgain = false
+                if isSmall, active, page.rows.count < FixedChoices.messagesQueuePage, let end = page.rows.last?.q, end < page.head,
+                   pagePace.nextComes(within: config.queuePageHold, rowsLeft: page.head - end)
+                {
+                    isHeld = true
+                    heldQueuePages += 1
+                    let ask = pagePace.queuePage, size = s.queuePage
+                    let early = NextQueuePage(after: end, resets: resets, isSmall: ask.bytes != nil, page: Task { [api, pagePace] in
+                        (try await api.page("/v1/queue?after=\(end)&limit=", size: size, ask: ask, pace: pagePace, token: token), .now)
+                    })
+                    next = early
+                    // A failure is met above, once this page is applied.
+                    if await holdQueuePage(for: early.page, until: isHere + config.queuePageHold) {
+                        switch await early.page.result {
+                        case .success(let (joined, _)) where joined.head >= end:
+                            guard s.live, !s.queueResetOwed, s.queueResets == resets else { break }
+                            next = nil
+                            await noteRetired(joined.retiredPrekeys)
+                            if end < joined.expiredThrough {
+                                hasExpired = true
+                                rows.append(.expired(through: joined.expiredThrough))
+                            }
+                            rows += joined.rows
+                            page = joined
+                        case .success: hasBegunAgain = true
+                        case .failure(let error): hasBegunAgain = (error as? APIError)?.code == "ack_ahead"
+                        }
+                    }
+                    // This page is still the person's, but its numbers now name other rows.
+                    if hasBegunAgain, s.queueResets == resets { s.stopAcks() }
+                }
+                // No write is larger than for one whole page.
+                var applied = true
+                for start in stride(from: 0, to: max(rows.count, 1), by: FixedChoices.messagesQueuePage + 1) where applied {
+                    let batch = Array(rows[start..<min(start + FixedChoices.messagesQueuePage + 1, rows.count)])
+                    applied = await process(batch, resets: resets, expecting: (token: token, store: startStore))
+                }
+                #if DEBUG
+                await queuePageAppliedForTest?()
+                #endif
+                if hasBegunAgain {
+                    next = nil
+                    if s.live, s.token == token, startStore.sameLease(s.store), s.queueResets == resets { await resetQueueCursor() }
+                    s.acksStopped = false
+                    applied = false
+                }
+                if isHeld { heldQueuePageApplied() }
                 if hasExpired, s.live, s.token == token { syncBlocksAfterExpiry() }
                 // In the background Plain may stop once this returns: what batches owe is tried
                 // first, also when nothing new came. Once: a failed one stays owed.
@@ -480,6 +557,60 @@ extension MessagesEngine {
             queueDrainsCompleted += 1
             return true
         }
+    }
+
+    /// The page after a held one: on its way from the place where that one ends.
+    private struct NextQueuePage {
+        let after: UInt64
+        let resets: Int
+        let isSmall: Bool
+        let page: Task<(Wire.QueuePage, isHere: ContinuousClock.Instant), any Error>
+    }
+
+    /// Waits for `next`, whatever its answer. False: `deadline` passed, Plain left the front, the
+    /// network changed or the read was stopped first.
+    private func holdQueuePage(for next: Task<(Wire.QueuePage, isHere: ContinuousClock.Instant), any Error>, until deadline: ContinuousClock.Instant) async -> Bool {
+        let id = UUID()
+        let timer = Task {
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            self.endQueueHold(id, isHere: false)
+        }
+        defer { timer.cancel() }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { hold in
+                guard active, !Task.isCancelled, ContinuousClock.now < deadline else { return hold.resume(returning: false) }
+                queueHolds[id] = hold
+                #if DEBUG
+                queueHoldsBegunForTest += 1
+                #endif
+                Task {
+                    _ = await next.result
+                    self.endQueueHold(id, isHere: true)
+                }
+            }
+        } onCancel: {
+            Task { await self.endQueueHold(id, isHere: false) }
+        }
+    }
+
+    private func endQueueHold(_ id: UUID, isHere: Bool) { queueHolds.removeValue(forKey: id)?.resume(returning: isHere) }
+
+    func endQueueHolds() {
+        for id in Array(queueHolds.keys) { endQueueHold(id, isHere: false) }
+    }
+
+    private func heldQueuePageApplied() {
+        heldQueuePages -= 1
+        guard heldQueuePages == 0 else { return }
+        let waiting = heldQueuePageWaiters
+        heldQueuePageWaiters = []
+        for waiter in waiting { waiter.resume() }
+    }
+
+    /// Returns once no page is held.
+    private func waitForHeldQueuePages() async {
+        // Another may be held by the time this goes on.
+        while heldQueuePages > 0 { await withCheckedContinuation { heldQueuePageWaiters.append($0) } }
     }
 
     private func recordQueueReadCompletion(accountTag: String?, readLc: Int64?, reachedHead: Bool, in store: MessagesStore) async {
@@ -990,13 +1121,13 @@ extension MessagesEngine {
     /// batch, and on the next connect. An acknowledgement and its answer belong to the same queue
     /// position. Only `tellServer` calls it, so there is one at a time.
     func ackCommitted() async {
-        guard let s = scope, let startStore = s.store, let token = s.token, !s.queueResetOwed else { return }
+        guard let s = scope, let startStore = s.store, let token = s.token, !s.queueResetOwed, !s.acksStopped else { return }
         let resets = s.queueResets
         let marks = try? await startStore.read { db in
             try Row.fetchOne(db, sql: "SELECT queue_committed, queue_acked FROM account WHERE id = 1")
                 .map { (committed: UInt64($0["queue_committed"] as Int64), acked: UInt64($0["queue_acked"] as Int64)) }
         }
-        guard s.live, s.token == token, startStore.sameLease(s.store), !s.queueResetOwed, s.queueResets == resets else { return }
+        guard s.live, s.token == token, startStore.sameLease(s.store), !s.queueResetOwed, !s.acksStopped, s.queueResets == resets else { return }
         guard let marks = marks ?? nil else { return }
         // Never past what is committed: a row whose effect did not commit is still the server's to
         // send again.

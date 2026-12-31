@@ -223,6 +223,10 @@ extension FixedChoices {
     /// first byte at 5 kbit/s; 8 KB would come close to `messagesRequestTimeout` there when the server
     /// sends it as one TLS record. A good link then takes two requests for 200 texts, not one.
     public static let messagesFirstPageBytes = 4_096
+    /// How long a small page waits, from its arrival, to show together with the next, so words edited or
+    /// unsent meanwhile do not flash up. The next takes one round trip on a link that is not slow; one
+    /// that fell away must not hide longer what is here.
+    public static let messagesQueuePageHold: Duration = .seconds(2)
     /// The server's least (api §6 "Page size in bytes").
     public static let messagesPageBytesLeast = 1_024
     /// A page may hear nothing for this long once a row was cut off that is larger than a page: a full

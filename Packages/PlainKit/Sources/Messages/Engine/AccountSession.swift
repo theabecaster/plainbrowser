@@ -704,6 +704,14 @@ final class AccountSession {
     /// asked for before is not taken after, and whether the store still has to take it.
     var queueResets = 0
     var queueResetOwed = false
+    /// The queue is known to have begun again, and a page of its old numbers is still being applied:
+    /// nothing is acknowledged until `resetQueueCursor`.
+    var acksStopped = false
+    func stopAcks() {
+        acksStopped = true
+        telling?.cancel()
+        telling = nil
+    }
     let queuePage = PageSize(whole: FixedChoices.messagesQueuePage)
     let historyPage = PageSize(whole: FixedChoices.messagesHistoryPage)
     var historyPageAsked: ContinuousClock.Instant?

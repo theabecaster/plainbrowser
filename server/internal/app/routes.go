@@ -111,6 +111,8 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/attachments", dv.HandleReserve)
 	app("POST /v1/attachments/{id}/finalize", dv.HandleFinalize)
 	app("GET /v1/attachments/{id}", dv.HandleDownload)
+	app("PUT /v1/attachments/{id}/parts", dv.HandlePart)
+	app("GET /v1/attachments/{id}/parts", dv.HandleParts)
 	app("GET /v1/account/settings", dv.HandleSettingsGet)
 	app("PUT /v1/account/settings", dv.HandleSettingsPut)
 	app("POST /v1/history/records", dv.HandleHistoryPost)

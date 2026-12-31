@@ -593,6 +593,41 @@ func TestS3RoundTrip(t *testing.T) {
 	})
 }
 
+// Each page is handed over by itself, may be deleted at once, and the first
+// error ends the listing.
+func TestS3ListPagesOneAtATime(t *testing.T) {
+	forStyles(t, func(t *testing.T, f *fakeS3, s *S3) {
+		ctx := context.Background()
+		for i := range 5 {
+			if err := s.Put(ctx, fmt.Sprintf("p/%d", i), nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var sizes []int
+		if err := s.ListPages(ctx, "p/", func(page []Object) error {
+			sizes = append(sizes, len(page))
+			for _, o := range page {
+				if err := s.Delete(ctx, o.Key); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil || fmt.Sprint(sizes) != "[2 2 1]" {
+			t.Fatalf("%v %v", sizes, err)
+		}
+		if left, _ := s.List(ctx, "p/"); len(left) != 0 {
+			t.Fatalf("%v", left)
+		}
+		for i := range 5 {
+			_ = s.Put(ctx, fmt.Sprintf("p/%d", i), nil)
+		}
+		stop, calls := errors.New("stop"), 0
+		if err := s.ListPages(ctx, "p/", func([]Object) error { calls++; return stop }); !errors.Is(err, stop) || calls != 1 {
+			t.Fatalf("%v after %d pages", err, calls)
+		}
+	})
+}
+
 func TestS3ListPagesAndPrefix(t *testing.T) {
 	forStyles(t, func(t *testing.T, f *fakeS3, s *S3) {
 		ctx := context.Background()

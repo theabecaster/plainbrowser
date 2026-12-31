@@ -56,7 +56,7 @@ loses nothing (7.7).
 | Dedup keys, idempotency keys, `unread_items` | Postgres | 37 days; 24 hours; 30 days (wire §7) |
 | Conversations, member lists, commits | Postgres | `expire_history`: when no account that was ever a member (named in any of its commits) exists any more, so a former member can still read its queue's commits and download what was shared before it left |
 | Blocks, `accepted` pairs, requests | Postgres | Unblock; Delete Account of either side |
-| Attachment rows and objects | Postgres, bucket | Section 8 |
+| Attachment rows and objects, with the ranges and SHA-256 of an unfinished upload's encrypted parts | Postgres, bucket | Section 8 |
 | Reports, `sanctions`, tombstones, pending cases, `ops_log`, invites | Postgres | Moderation 8 and 9 |
 | `rate_counters`, upload counters | Postgres | 2 days; 7 days |
 | `deletion_list` rows | Postgres | 35 days |
@@ -163,6 +163,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 |---|---|---|
 | `tick` | 60 s | Nothing. Sets `server_state.tick = now()` (7.3) |
 | `attachments` | 60 s | Section 8.1 |
+| `attachment_parts` | 60 s | Section 8.1, "Parts". Beside the other jobs (`Job.Leased`): one upload can hold 2,048 objects |
 | `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
 | `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` (until 2026-12-05 the fan-out ran inside the delete transaction and `notified_at` stayed null) |
 | `reconcile_bans` | 1 h | Writes a banned account's missing tombstone rows (every tag of its sign-in methods, what its ban wrote), never removes one; it brings back rows the tag-only key lost before migration 0044 (moderation 7.5). A deleted account's rows are left: its object may be a stale one of an earlier ban. Makes each `banned/` object agree with the database (the truth outside a restore) where it records the ban: a live account's missing or stale object is written again (its time, rule, and its tombstones' and methods' tags), the object of a live account that is not banned is removed, and a deleted account with tombstones gets a lost object written again, or the tombstone tags an object lacks added to it (a restore rebuilds tombstones from the objects). A deleted account with no tombstones is never touched: its object may be the ban's only record (`auth/banreconcile.go`; moderation-cli "Known residual") |
@@ -456,7 +457,8 @@ Each step is its own transaction over at most 500 rows.
 1. **Stale reservations.** Rows `reserved`, or `finalizing` with an attempt older than 10
    minutes, whose reservation is older than 1 hour: set `failed` and `failed_at = now()`
    (conditionally on the state and attempt id read), and in the same transaction subtract the
-   reservation from its upload counter, once.
+   reservation from its upload counter, once; not one that stored a part, or reserving and giving
+   up in turn would pass the day quota.
 2. **Expiry.** Rows `final` with `finalized_at + 30 days <= now()`: set `failed`, `failed_at =
    now()`. Downloads already answer `410 gone` from that instant, whether or not the job has
    run (wire §9).
@@ -465,7 +467,13 @@ Each step is its own transaction over at most 500 rows.
 4. **Objects.** For rows `failed` whose objects are not yet marked gone: delete the staging
    object and the final object. A 2xx or "not found" answer for both sets `objects_gone_at`;
    anything else leaves the row for the next pass.
-5. **Rows.** Delete rows with `objects_gone_at` more than 24 hours old.
+5. **Rows.** Delete rows with `objects_gone_at` more than 24 hours old; of an upload in parts only
+   once `parts_gone_at` is set.
+
+**Parts** (wire §9 "Parts") lie under `parts/<random>/`, one object each. For an upload that is
+`final` or `failed`, the `attachment_parts` job lists that prefix and deletes what it finds, then
+sets `parts_gone_at` and deletes the ranges. It waits for a part still being written, at most 2
+minutes. Every key names the part's place and hash, so no write replaces another part.
 
 Delete Account sets the account's rows to `failed` (5.1), so its files go at the next pass.
 
@@ -479,6 +487,7 @@ database can make it delete a live file.
 |---|---|---|
 | The final-object prefix | 31 days, unless a `final` row that has not expired names the object | A final object's life is 30 days from finalize. A row can only spare an object, never condemn one. The job is daily, so an object with no such row is gone at most 32 days after it was written |
 | The staging prefix | 1 day | A staging object lives 1 hour |
+| `parts/` | 8 days | An upload in parts ends before that |
 | `deleted/`, `removed/` | 35 days | 6.3 |
 | `banned/`, `restores/` | never | |
 
@@ -532,7 +541,7 @@ data and nothing about reports.
 | `db` | A `SELECT 1` failed or took over 5 seconds | Database service |
 | `bucket` | A list of the `banned/` prefix failed at 3 evaluations in a row | Bucket credentials. Until fixed, Delete Account and ban answer errors |
 | `job` | A job's `last_ok_at` is older than 3 times its interval plus 5 minutes | That job's `last_error` |
-| `objects` | A `failed` attachment row has waited over 1 hour for its objects to go | Bucket errors |
+| `objects` | A `failed` attachment row has waited over 1 hour for its objects or parts to go | Bucket errors |
 | `deletes` | A `deletion_list` row has had `notified_at` null for over 1 hour (a reconcile that fails shows as `job`) | The log |
 | `apns` | APNs refused the provider token, or over half of at least 20 pushes failed in the last 10 minutes | The key |
 | `apns_off` | Prod runs with no push provider. Config refuses to start prod without the key, so this is the second line | `PLAIN_APNS_*` |

@@ -360,3 +360,32 @@ func (l *lockedBuffer) String() string {
 	defer l.mu.Unlock()
 	return l.b.String()
 }
+
+// A quiet route's success is counted and not logged; a refusal, a fault and
+// a panic, one after its answer included, are logged as ever.
+func TestQuietLogsOnlyWhatFails(t *testing.T) {
+	ok := func(w http.ResponseWriter) { WriteJSON(w, http.StatusOK, map[string]any{}) }
+	for name, c := range map[string]struct {
+		run    func(http.ResponseWriter, *http.Request) error
+		logged bool
+	}{
+		"success":            {func(w http.ResponseWriter, _ *http.Request) error { ok(w); return nil }, false},
+		"refusal":            {func(http.ResponseWriter, *http.Request) error { return ErrNotFound }, true},
+		"fault":              {func(http.ResponseWriter, *http.Request) error { return ErrInternal }, true},
+		"panic after answer": {func(w http.ResponseWriter, _ *http.Request) error { ok(w); panic("x") }, true},
+	} {
+		var buf bytes.Buffer
+		mw := &Middleware{Log: slog.New(slog.NewJSONHandler(&buf, nil)), Now: time.Now, Stats: &Stats{}}
+		h := mw.Wrap(Handler(func(w http.ResponseWriter, r *http.Request) error {
+			Quiet(r)
+			return c.run(w, r)
+		}))
+		func() {
+			defer func() { _ = recover() }() // the middleware ends the connection by a panic
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("PUT", "/x", nil))
+		}()
+		if total, _ := mw.Stats.Last10Min(time.Now()); total != 1 || (buf.Len() > 0) != c.logged {
+			t.Errorf("%s: %d counted, log %q", name, total, buf.String())
+		}
+	}
+}

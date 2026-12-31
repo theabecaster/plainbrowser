@@ -56,6 +56,7 @@ type Service struct {
 	// StorageBudget caps the attachment bytes the bucket holds at once
 	// (wire §9). 0: no cap.
 	StorageBudget int64
+	parts         partBodies
 	Hub           *Hub
 	Shutdown      context.Context
 	Stream        StreamConfig

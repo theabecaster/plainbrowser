@@ -32,6 +32,7 @@ type reqState struct {
 	code string // wire error code, "" on success
 	// expected: the answer is a 5xx by design (Error.Expected).
 	expected bool
+	quiet    bool
 	cause    error // the Go error behind a 500, logged without request data
 	addr     netip.Addr
 }
@@ -63,6 +64,14 @@ func ClientAddr(r *http.Request) netip.Addr {
 func SetErrorCode(r *http.Request, code string) {
 	if st := stateOf(r); st != nil {
 		st.code = code
+	}
+}
+
+// Quiet leaves the request out of the log when it succeeds: for a route whose
+// single requests would tell when and how fast someone sends.
+func Quiet(r *http.Request) {
+	if st := stateOf(r); st != nil {
+		st.quiet = true
 	}
 }
 
@@ -192,6 +201,9 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 			end := m.Now()
 			if m.Stats != nil && !st.expected {
 				m.Stats.Record(end, status)
+			}
+			if st.quiet && status < 300 && p == nil {
+				return
 			}
 			level := slog.LevelInfo
 			if status >= 500 && !st.expected {

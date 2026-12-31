@@ -46,6 +46,9 @@ type Store interface {
 	Delete(ctx context.Context, key string) error
 	// List returns every object under prefix, with LastModified.
 	List(ctx context.Context, prefix string) ([]Object, error)
+	// ListPages hands the objects under prefix to page a bounded number at a
+	// time, in key order, and stops at its first error. page may delete them.
+	ListPages(ctx context.Context, prefix string, page func([]Object) error) error
 	// Head returns the object's Info, or ErrNotFound.
 	Head(ctx context.Context, key string) (Info, error)
 	// Copy copies src to dst inside the bucket, overwriting dst.
@@ -190,6 +193,46 @@ func (m *Memory) List(ctx context.Context, prefix string) ([]Object, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil
+}
+
+// memPage is how many objects a page of Memory's ListPages has at most, as S3's.
+const memPage = 1000
+
+// ListPages lists page by page. The hooks see the op "list_page" for each.
+func (m *Memory) ListPages(ctx context.Context, prefix string, page func([]Object) error) error {
+	after := ""
+	for {
+		out, err := m.listPage(ctx, prefix, after)
+		if err != nil || len(out) == 0 {
+			return err
+		}
+		if err := page(out); err != nil {
+			return err
+		}
+		if len(out) < memPage {
+			return nil
+		}
+		after = out[len(out)-1].Key
+	}
+}
+
+func (m *Memory) listPage(ctx context.Context, prefix, after string) ([]Object, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.begin("list_page", prefix); err != nil {
+		return nil, err
+	}
+	var out []Object
+	for k, o := range m.objects {
+		if strings.HasPrefix(k, prefix) && k > after {
+			out = append(out, Object{Key: k, Size: int64(len(o.body)), LastModified: o.at})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out[:min(len(out), memPage)], m.end("list_page", prefix)
 }
 
 // Has reports whether key exists (tests).

@@ -1,0 +1,271 @@
+== image: reserve
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 311
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"4096","x-amz-checksum-sha256":"yax7BiSCT4RPbH89UPq5dBqJFOh4Rn6Nqu3KFDo02Qs="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=1"}}
+
+== image: the same reserve again
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 311
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"4096","x-amz-checksum-sha256":"yax7BiSCT4RPbH89UPq5dBqJFOh4Rn6Nqu3KFDo02Qs="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=1"}}
+
+== image: finalize before the upload
+POST /v1/attachments/<attachment>/finalize
+409
+Cache-Control: no-store
+Content-Length: 63
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_uploaded","message":"the upload has not arrived"}
+
+== image: finalize
+POST /v1/attachments/<attachment>/finalize
+200
+Cache-Control: no-store
+Content-Length: 95
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","expires_at":1798977600000,"size":4096}
+
+== image: finalize again
+POST /v1/attachments/<attachment>/finalize
+200
+Cache-Control: no-store
+Content-Length: 95
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","expires_at":1798977600000,"size":4096}
+
+== image: download
+GET /v1/attachments/<attachment>
+200
+Cache-Control: no-store
+Content-Length: 147
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"expires_at":1798977600000,"url":"memory://get/final%2F<attachment>?expires=1796385900000","url_expires_at":1796385900000}
+
+== image: finalize by another account
+POST /v1/attachments/<attachment>/finalize
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
+== video: reserve
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 311
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"4096","x-amz-checksum-sha256":"yax7BiSCT4RPbH89UPq5dBqJFOh4Rn6Nqu3KFDo02Qs="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=2"}}
+
+== video: the same reserve again
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 311
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"4096","x-amz-checksum-sha256":"yax7BiSCT4RPbH89UPq5dBqJFOh4Rn6Nqu3KFDo02Qs="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=2"}}
+
+== video: finalize before the upload
+POST /v1/attachments/<attachment>/finalize
+409
+Cache-Control: no-store
+Content-Length: 63
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_uploaded","message":"the upload has not arrived"}
+
+== video: finalize
+POST /v1/attachments/<attachment>/finalize
+200
+Cache-Control: no-store
+Content-Length: 95
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","expires_at":1798977600000,"size":4096}
+
+== video: finalize again
+POST /v1/attachments/<attachment>/finalize
+200
+Cache-Control: no-store
+Content-Length: 95
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","expires_at":1798977600000,"size":4096}
+
+== video: download
+GET /v1/attachments/<attachment>
+200
+Cache-Control: no-store
+Content-Length: 147
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"expires_at":1798977600000,"url":"memory://get/final%2F<attachment>?expires=1796385900000","url_expires_at":1796385900000}
+
+== video: finalize by another account
+POST /v1/attachments/<attachment>/finalize
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
+== card_image: reserve
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 311
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"4096","x-amz-checksum-sha256":"yax7BiSCT4RPbH89UPq5dBqJFOh4Rn6Nqu3KFDo02Qs="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=3"}}
+
+== card_image: the same reserve again
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 311
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"4096","x-amz-checksum-sha256":"yax7BiSCT4RPbH89UPq5dBqJFOh4Rn6Nqu3KFDo02Qs="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=3"}}
+
+== card_image: finalize before the upload
+POST /v1/attachments/<attachment>/finalize
+409
+Cache-Control: no-store
+Content-Length: 63
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_uploaded","message":"the upload has not arrived"}
+
+== card_image: finalize
+POST /v1/attachments/<attachment>/finalize
+200
+Cache-Control: no-store
+Content-Length: 95
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","expires_at":1798977600000,"size":4096}
+
+== card_image: finalize again
+POST /v1/attachments/<attachment>/finalize
+200
+Cache-Control: no-store
+Content-Length: 95
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","expires_at":1798977600000,"size":4096}
+
+== card_image: download
+GET /v1/attachments/<attachment>
+200
+Cache-Control: no-store
+Content-Length: 147
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"expires_at":1798977600000,"url":"memory://get/final%2F<attachment>?expires=1796385900000","url_expires_at":1796385900000}
+
+== card_image: finalize by another account
+POST /v1/attachments/<attachment>/finalize
+404
+Cache-Control: no-store
+Content-Length: 43
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"not_found","message":"not found"}
+
+== too large
+POST /v1/attachments
+400
+Cache-Control: no-store
+Content-Length: 51
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"malformed","message":"malformed request"}
+
+== wrong bytes: reserve
+POST /v1/attachments
+200
+Cache-Control: no-store
+Content-Length: 309
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"attachment_id":"<attachment>","upload":{"expires_at":1796385900000,"headers":{"Content-Length":"64","x-amz-checksum-sha256":"qnJeUanY6air4876aFYdGaSwbG8VJuRuOlWiOu91PHM="},"method":"PUT","url":"memory://put/staging%2F<random>?expires=1796385900000\u0026n=4"}}
+
+== wrong bytes: finalize
+POST /v1/attachments/<attachment>/finalize
+422
+Cache-Control: no-store
+Content-Length: 90
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"checksum_mismatch","message":"the uploaded object differs from the reservation"}
+
+== wrong bytes: finalize again
+POST /v1/attachments/<attachment>/finalize
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== wrong bytes: download
+GET /v1/attachments/<attachment>
+410
+Cache-Control: no-store
+Content-Length: 48
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+{"error":"gone","message":"no longer available"}
+
+== day quota
+POST /v1/attachments
+429
+Cache-Control: no-store
+Content-Length: 82
+Content-Type: application/json
+Date: <new>
+Plain-Request-Id: <new>
+Retry-After: 43201
+{"error":"quota","message":"the day's upload quota is used","retry_after_s":43201}
+

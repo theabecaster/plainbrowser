@@ -103,7 +103,7 @@ func (s *Service) RunAttachments(ctx context.Context) error {
 				OR (state = 'finalizing' AND (attempt_at IS NULL OR attempt_at < $3)))
 				ORDER BY reserved_at LIMIT $4 FOR UPDATE SKIP LOCKED) p
 			WHERE a.id = p.id
-			RETURNING a.account_id, a.size, a.reserved_at, p.was`, now, now.Add(-staleReservation), now.Add(-staleAttempt), attachmentBatch)
+			RETURNING a.account_id, a.size, a.reserved_at, p.was AND a.last_part_at IS NULL`, now, now.Add(-staleReservation), now.Add(-staleAttempt), attachmentBatch)
 		if err != nil {
 			return err
 		}
@@ -116,7 +116,9 @@ func (s *Service) RunAttachments(ctx context.Context) error {
 		var r released
 		var counted bool
 		if _, err := pgx.ForEachRow(rows, []any{&r.account, &r.size, &r.at, &counted}, func() error {
-			if counted { // once
+			// Once, and never for parts that were stored: a repeated reserve
+			// and give-up would pass the day quota.
+			if counted {
 				list = append(list, r)
 			}
 			return nil
@@ -292,7 +294,7 @@ func (s *Service) RunAttachments(ctx context.Context) error {
 	}
 	// 5. Rows whose objects went more than 24 hours ago.
 	_, err = s.Pool.Exec(ctx, `DELETE FROM attachments WHERE id IN (SELECT id FROM attachments
-		WHERE state = 'failed' AND objects_gone_at < $1 LIMIT $2)`, now.Add(-rowsKeptAfterGone), attachmentBatch)
+		WHERE state = 'failed' AND objects_gone_at < $1 AND (parts_unit IS NULL OR parts_gone_at IS NOT NULL) LIMIT $2)`, now.Add(-rowsKeptAfterGone), attachmentBatch)
 	return err
 }
 
@@ -318,6 +320,9 @@ func (s *Service) Sweep(ctx context.Context) error {
 		}
 	}
 	if err := s.deleteKeys(ctx, stagingKeys); err != nil {
+		return err
+	}
+	if err := s.sweepParts(ctx, now); err != nil {
 		return err
 	}
 	finals, err := s.Bucket.List(ctx, finalPrefix)
@@ -393,7 +398,8 @@ func (s *Service) ExpireUploadCounters(ctx context.Context) error {
 func (s *Service) ObjectsCheck() func(ctx context.Context) []string {
 	return func(ctx context.Context) []string {
 		var waiting bool
-		err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM attachments WHERE state = 'failed' AND objects_gone_at IS NULL AND failed_at < $1)`,
+		err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM attachments WHERE state = 'failed' AND failed_at < $1
+			AND (objects_gone_at IS NULL OR parts_unit IS NOT NULL AND parts_gone_at IS NULL))`,
 			s.now().Add(-objectsWaitLimit)).Scan(&waiting)
 		if err == nil && waiting {
 			return []string{"objects"}

@@ -257,48 +257,61 @@ func (s *S3) Delete(ctx context.Context, key string) error {
 // List returns every object under prefix, sorted by key. It follows
 // ListObjectsV2 truncation to the end.
 func (s *S3) List(ctx context.Context, prefix string) ([]Object, error) {
-	if len(prefix) > 1024 || strings.ContainsAny(prefix, "\x00\r\n") || !utf8.ValidString(prefix) {
-		return nil, errors.New("bucket: invalid list prefix")
-	}
 	var out []Object
+	if err := s.ListPages(ctx, prefix, func(page []Object) error {
+		out = append(out, page...)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
+}
+
+// ListPages hands over each ListObjectsV2 page, at most 1,000 objects. The
+// next page starts after the last key, whatever was deleted meanwhile.
+func (s *S3) ListPages(ctx context.Context, prefix string, page func([]Object) error) error {
+	if len(prefix) > 1024 || strings.ContainsAny(prefix, "\x00\r\n") || !utf8.ValidString(prefix) {
+		return errors.New("bucket: invalid list prefix")
+	}
 	token := ""
-	for page := 0; ; page++ {
+	for {
 		q := url.Values{"list-type": {"2"}, "prefix": {prefix}}
 		if token != "" {
 			q.Set("continuation-token", token)
 		}
 		resp, err := s.do(ctx, http.MethodGet, "", q, nil, nil)
 		if err != nil {
-			return nil, s.netErr("list", prefix, err)
+			return s.netErr("list", prefix, err)
 		}
 		if !ok2xx(resp.StatusCode) {
 			err := responseError("list", prefix, resp)
 			drainClose(resp)
-			return nil, err
+			return err
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, maxListBody+1))
 		drainClose(resp)
 		if err != nil {
-			return nil, s.netErr("list", prefix, err)
+			return s.netErr("list", prefix, err)
 		}
 		if len(data) > maxListBody {
-			return nil, fmt.Errorf("bucket: s3 list %q: page larger than %d bytes", prefix, maxListBody)
+			return fmt.Errorf("bucket: s3 list %q: page larger than %d bytes", prefix, maxListBody)
 		}
 		objs, truncated, next, err := parseListXML(data)
 		if err != nil {
-			return nil, fmt.Errorf("bucket: s3 list %q: %w", prefix, err)
+			return fmt.Errorf("bucket: s3 list %q: %w", prefix, err)
 		}
-		out = append(out, objs...)
+		if err := page(objs); err != nil {
+			return err
+		}
 		if !truncated {
-			break
+			return nil
 		}
 		if next == "" || next == token {
-			return nil, fmt.Errorf("bucket: s3 list %q: truncated page without a new continuation token", prefix)
+			return fmt.Errorf("bucket: s3 list %q: truncated page without a new continuation token", prefix)
 		}
 		token = next
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
-	return out, nil
 }
 
 // Head returns the object's size, LastModified and, when the store has

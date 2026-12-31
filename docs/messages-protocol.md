@@ -383,7 +383,12 @@ Rules **[recipient, sender]**:
    exclusions, `messages-api.md` §5) and show "Not delivered to Ana" for it. In a DM the message
    instead waits whole until Accept and then goes under its own client id; elsewhere, after Accept
    the sender sends that account alone a copy (a new client id) of each message it was left out
-   of in the last 7 days, the user's Accept being the decision to trust the new key with them. Incoming envelopes
+   of in the last 7 days, the user's Accept being the decision to trust the new key with them. While
+   none of a group member's devices can take the copy (dormant, or no prekey for now), it is not posted and
+   holds nothing behind it: the message keeps "Not delivered to Ana", and within the 7 days the
+   copies go, in the chat's order, once that account shows a usable device again (a list with a new
+   device, a later envelope, or its bundles). Leaving the group ends the copies, also for someone who
+   joins again. Incoming envelopes
    that verify against the candidate list are decrypted, stored as `held`, and acknowledged; they
    show only after Accept. Block deletes them.
 3. Accept takes the candidate the user was shown, named by its newest list's `list_hash`; when

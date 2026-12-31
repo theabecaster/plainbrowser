@@ -706,6 +706,7 @@ extension MessagesEngine {
                 for (prepared, result, conversation, sender, endTyping) in results {
                     batchTouched.insert(conversation)
                     await finishApplyBody(prepared, result: result, emitCommitted: false)
+                    if s.live { resendUnreached(to: sender, seenAt: prepared.fields.at) }
                     if s.live, endTyping, s.typingIn[conversation]?[sender] != nil {
                         s.typingEndedInBatch.append((conversation, sender))
                     }
@@ -1069,6 +1070,7 @@ extension MessagesEngine {
             // A friend's new device learns this account's name and its groups' names.
             let after = Set(s.trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if r.accountID != own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await resendAccountData(to: r.accountID) }
+            if !after.subtracting(before).isEmpty { resendUnreached(to: r.accountID) }
             // This account's own new phone gets its groups' photos from this one: its history may
             // name a copy the server no longer has. The queue does not wait for the upload. A
             // friend's new phone has them with the next fresh copy.
@@ -1786,6 +1788,7 @@ extension MessagesEngine {
         switch outcome {
         case .accepted(let opened):
             try await apply(opened, row: row)
+            if s.live { resendUnreached(to: sender, seenAt: row.at) }
             // Someone's message: their typing bubble is done (a reaction or an edit is not one).
             if s.live, opened.header.envelopeClass == .message, opened.body.kind != .reaction, s.typingIn[conversation]?[sender] != nil {
                 s.typingEndedInBatch.append((conversation, sender))

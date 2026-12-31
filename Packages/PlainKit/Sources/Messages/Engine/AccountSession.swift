@@ -373,6 +373,11 @@ final class AccountSession {
     var owedWritesRetry: Task<Void, Never>?
     var owedWriteTries = 0
 
+    /// Accounts with a copy that found no device to go to (`SendOutcome.reachesNobody`), and when
+    /// its newest try was made. Nil until the store is read, and again after each such try, which
+    /// `unreachedTries` counts.
+    var unreached: [ID16: UInt64]?
+    var unreachedTries = 0
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 

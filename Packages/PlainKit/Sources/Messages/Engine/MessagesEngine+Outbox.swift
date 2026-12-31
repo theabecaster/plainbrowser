@@ -757,6 +757,9 @@ extension MessagesEngine {
         /// A DM whose other side waits for an Accept of its identity change: the message waits
         /// whole, under its own id, and goes when the change is accepted.
         case waitForKey([ID16])
+        /// The copy of a group message for someone with no device to take it now: nothing was
+        /// posted, it stays "Not delivered", and it goes when they have one (`resendUnreached`).
+        case reachesNobody
         /// The server failed (a 5xx) or asked for a wait, or this device could not go on.
         case retry(after: TimeInterval?)
         /// No answer at all.
@@ -836,6 +839,7 @@ extension MessagesEngine {
                     case .noAnswer: return .noAnswer
                     case .cannotSend(let why): return .failed(why)
                     case .waitForKey(let accounts): return .waitForKey(accounts)
+                    case .reachesNobody: return .reachesNobody
                     // The item keeps its "Sending" and never gives up for it.
                     case .waitForPrekey: return .retry(after: Self.outboxDelay(attempts: item.attempts + 1))
                     case .stopped: return .stop
@@ -1327,6 +1331,13 @@ extension MessagesEngine {
                     try Self.noteExclusions(message: message, excluded: excluded, content: item.content, nowMs: now, in: db)
                 }
             }) != nil else { return false }
+        case .reachesNobody:
+            // Only its place in the queue goes: a row that waited would hold the whole chat.
+            guard await outboxWrite("messages.copyReachesNobody", in: store, { db -> Void in
+                try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
+            }) != nil else { return false }
+            scope?.unreached = nil
+            scope?.unreachedTries += 1
         case .waitForAccept:
             // The accept came while this was on its way: the refusal is older than it, so the item
             // goes again now.
@@ -1557,7 +1568,7 @@ extension MessagesEngine {
     /// fresh bundles, never failed for it.
     /// `noAnswer`: the network alone stopped it; `notNow`: the server failed or this device's store
     /// did.
-    enum SealRefusal: Error { case notNow, noAnswer, cannotSend(String), waitForKey([ID16]), waitForPrekey, stopped }
+    enum SealRefusal: Error { case notNow, noAnswer, cannotSend(String), waitForKey([ID16]), waitForPrekey, reachesNobody, stopped }
 
     /// Who may get a group's `read` (`.others`): the members when it was queued, not blocked now. A
     /// store that cannot be read is tried again later.
@@ -1695,6 +1706,8 @@ extension MessagesEngine {
             guard scope != nil else { throw SealRefusal.stopped }
             guard case .success(let again) = planAudience() else { throw SealRefusal.cannotSend("no_keys") }
             planned = again
+            // A copy never waits here: what waits holds the whole chat.
+            if chain.kind == .group, let copyTo, planned.waiting.contains(copyTo) { throw SealRefusal.reachesNobody }
             if !planned.waiting.isEmpty { throw SealRefusal.waitForPrekey }
             if item.lastError == OutboxItem.prekeyWait {
                 _ = await store?.attempt("messages.prekeyWaitEnds") { db -> Void in
@@ -1710,6 +1723,12 @@ extension MessagesEngine {
         // sent to only this account's own devices, and Accept sends it as it is.
         if chain.kind == .dm, content.audience == .everyone, !planned.excluded.isEmpty {
             throw SealRefusal.waitForKey(planned.excluded)
+        }
+        // Not a member any more, or this account's own devices alone would take the copy, and it
+        // would count as delivered.
+        if chain.kind == .group, let copyTo, !audience.excluded.contains(copyTo),
+           state.role(of: copyTo) == nil || !audience.targets.contains(where: { $0.account == copyTo }) {
+            throw SealRefusal.reachesNobody
         }
         guard !audience.targets.isEmpty else { throw SealRefusal.cannotSend("no_devices") }
 
@@ -1962,6 +1981,7 @@ extension MessagesEngine {
     }
 
     /// At connect: copies still owed to accounts whose key this device took, made now. Idempotent.
+    /// One that already found no device is not made again here: it waits for `resendUnreached`.
     func resendOwedExclusions() async {
         guard let store else { return }
         let accounts = (try? await store.read { db in
@@ -1978,6 +1998,57 @@ extension MessagesEngine {
             guard let t = await pin(of: account), t.state != .changed else { continue }
             await resendExcluded(to: account)
         }
+    }
+
+    /// Someone whom copies could not reach shows a device again: the copies are made anew. `seenAt`:
+    /// when the server took what shows it, which counts only after the last try. One sign makes one
+    /// try, so nothing repeats while they stay away.
+    func resendUnreached(to account: ID16, seenAt: UInt64? = nil) {
+        guard let s = scope, account != s.own?.account, s.unreached.map({ $0[account] != nil }) ?? true else { return }
+        let key = Self.bound ?? current.key
+        // The try has this device's time, the sign the server's.
+        let own = nowMs, server = sampledServerNowMs ?? own
+        let seen = seenAt.map { $0 + own - min(server, $0 + own) }
+        Task { [weak self] in
+            guard let self else { return }
+            await self.inSession(key) { await self.retryUnreached(account, seen: seen) }
+        }
+    }
+
+    private func retryUnreached(_ account: ID16, seen: UInt64?) async {
+        guard let tried = await unreachedAccounts()[account], let s = scope, s.live, s.unreached?[account] != nil,
+              seen.map({ $0 > tried }) ?? true
+        else { return }
+        s.unreached?[account] = nil
+        // Their devices as known here say there is none.
+        if seen != nil { s.offered[account] = nil }
+        // An identity change that waits for Accept: the Accept makes them.
+        guard await pin(of: account)?.state != .changed else { return }
+        await resendExcluded(to: account)
+    }
+
+    private func unreachedAccounts() async -> [ID16: UInt64] {
+        guard let s = scope, let store = s.store else { return [:] }
+        while s.live, s.unreached == nil {
+            let tries = s.unreachedTries
+            guard let rows = try? await store.read({ db in
+                try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT c.account_id, max(x.copy_client_id) AS copy FROM message_exclusion x JOIN contact c ON c.id = x.contact_id
+                        WHERE x.delivered = 0 AND x.content IS NOT NULL AND x.copy_client_id IS NOT NULL AND x.copy_seq IS NULL
+                          AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.client_id = x.copy_client_id)
+                        GROUP BY c.account_id
+                        """
+                ).map { r in (account: ID16(uuidString: r["account_id"] as String), copy: ID16(r["copy"] as Data)) }
+            }) else { return [:] }
+            // A copy that failed to go during the read may be missing from it.
+            guard s.unreachedTries == tries else { continue }
+            var found = [ID16: UInt64]()
+            for row in rows { if let account = row.account { found[account] = row.copy.flatMap(Identifiers.clientIDTimestamp) ?? 0 } }
+            s.unreached = found
+        }
+        return s.unreached ?? [:]
     }
 
     func resendExcluded(to account: ID16) async {
@@ -2002,8 +2073,12 @@ extension MessagesEngine {
                 db,
                 sql: """
                     SELECT x.message_id, x.content, m.conversation_id, m.state, m.kind, m.body, m.mentions, m.edit_count, m.sent_at FROM message_exclusion x
-                    JOIN message m ON m.id = x.message_id
-                    WHERE x.contact_id = ? AND x.delivered = 0 AND m.seq IS NOT NULL
+                    JOIN message m ON m.id = x.message_id JOIN conversation v ON v.id = m.conversation_id
+                    WHERE x.contact_id = ?1 AND x.delivered = 0 AND m.seq IS NOT NULL
+                      AND (v.kind = 0 OR EXISTS (
+                        SELECT 1 FROM member g WHERE g.conversation_id = v.id AND g.contact_id = ?1 AND g.left_version IS NULL
+                          AND NOT EXISTS (SELECT 1 FROM membership_change h
+                            WHERE h.conversation_id = v.id AND h.version = g.joined_version AND h.received = 1 AND h.seq > m.seq)))
                       AND (x.copy_client_id IS NULL OR (x.copy_seq IS NULL AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.client_id = x.copy_client_id)))
                     ORDER BY m.sort_key
                     """,

@@ -261,6 +261,7 @@ extension MessagesEngine {
             map[d.deviceID] = AudiencePlanner.Offered(dormant: d.dormant, prekeys: d.prekeys.compactMap { try? $0.parsed() })
         }
         offered[account] = (nowMs, map)
+        if devices.contains(where: { !$0.dormant && !$0.prekeys.isEmpty }) { resendUnreached(to: account) }
     }
 
     /// Fetches what the pin says is missing. A `device_list` row for a list first learned out of

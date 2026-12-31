@@ -240,18 +240,20 @@ nonisolated enum MessagesWording {
     static let gettingClearerPhoto = String(localized: "messages.gettingClearer.photo", defaultValue: "Getting clearer…", comment: "Under a photo that is still loading")
     static let gettingClearerVideo = String(localized: "messages.gettingClearer.video", defaultValue: "Getting clearer…", comment: "Under a video that is still loading")
     static let almostThere = String(localized: "Almost there…")
+    static func moreOnTheWay(_ count: Int) -> String { String(localized: "\(count) more on the way…") }
     static func waitingForSignal(_ share: String) -> String { String(localized: "Waiting for signal · \(share)") }
     static func share(_ percent: Int) -> String { (Double(percent) / 100).formatted(.percent.precision(.fractionLength(0))) }
 
     static func coming(_ line: PhotoComing.Line, video: Bool) -> String {
-        guard case .stage(let stage) = line.words else { return waitingForSignal(share(line.percent ?? 0)) }
-        let words = switch stage {
-        case 0: developing
-        case 1: takingShape
-        case 2: video ? gettingClearerVideo : gettingClearerPhoto
-        default: almostThere
+        func withShare(_ words: String) -> String { line.percent.map { "\(words) \(share($0))" } ?? words }
+        return switch line.words {
+        case .waiting: waitingForSignal(share(line.percent ?? 0))
+        case .rest(let count): withShare(moreOnTheWay(count))
+        case .stage(0): withShare(developing)
+        case .stage(1): withShare(takingShape)
+        case .stage(2): withShare(video ? gettingClearerVideo : gettingClearerPhoto)
+        case .stage: withShare(almostThere)
         }
-        return line.percent.map { "\(words) \(share($0))" } ?? words
     }
     static let save = String(localized: "Save")
     static let saved = String(localized: "Saved to Photos")

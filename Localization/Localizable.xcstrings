@@ -1898,6 +1898,28 @@
         }
       }
     },
+    "%lld more on the way…" : {
+      "localizations" : {
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld más en camino…"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld más en camino…"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld new" : {
       "localizations" : {
         "es" : {

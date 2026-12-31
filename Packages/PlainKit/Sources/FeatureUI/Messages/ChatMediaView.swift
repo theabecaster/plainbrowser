@@ -1003,6 +1003,13 @@ final class ChatMediaView: UIView {
     private(set) var layout: ChatMediaLayout?
     private(set) var message: ChatMessage?
     private(set) var stackTop = 0
+    /// Another card is in front.
+    var onFront: (() -> Void)?
+    /// The card in front of a pile; side by side, any of them.
+    var showsOneThatIsHere: Bool {
+        guard let media = message?.media, !media.isEmpty else { return false }
+        return layout?.style == .stack ? media[stackTop % media.count].state == .ready : media.contains { $0.state == .ready }
+    }
     private var own = false
 
     override init(frame: CGRect) {
@@ -1269,6 +1276,7 @@ final class ChatMediaView: UIView {
                 self.stackTop = next
                 onChange(next)
                 self.showStack(message, layout: layout, pictures: pictures, animated: false)
+                self.onFront?()
             }
             return
         }
@@ -1283,6 +1291,7 @@ final class ChatMediaView: UIView {
             self.stackTop = next
             onChange(next)
             self.showStack(message, layout: layout, pictures: pictures, animated: true)
+            self.onFront?()
             guard !reduce else { return }
             let landing = self.cards.prefix(3).map(\.transform)
             if self.cards.count > 1 { self.cards[0].transform = Self.stackTransform(slot: 1) }

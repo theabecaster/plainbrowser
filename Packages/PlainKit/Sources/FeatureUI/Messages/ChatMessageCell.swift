@@ -897,6 +897,14 @@ final class ChatMessageCell: UICollectionViewCell {
         }
         comingFont = fonts.footer
         mediaPictures = media.pictures
+        if hasMediaView {
+            mediaView.onFront = { [weak self] in
+                guard let self, let id = self.message?.id else { return }
+                // The card in front may have had bytes come while it was out of sight.
+                self.mediaView.setTransfer(media.transfer(id), items: media.transfers(id), animated: false)
+                self.showComing(media.transfer(id), items: media.transfers(id))
+            }
+        }
         showComing(media.transfer(message.id), items: media.transfers(message.id))
         showCountdown(message, layout: layout, fonts: fonts, own: own)
         let failed = bubble.status == .failed || bubble.status == .failedAgain || bubble.status == .refused
@@ -1805,7 +1813,10 @@ final class ChatMessageCell: UICollectionViewCell {
         else { return endComing() }
         let now = CACurrentMediaTime()
         var state = mediaPictures.comings[message.id] ?? PhotoComing(since: now)
-        state.report(ChatTimeline.received(message, transfer: fraction, items: items), at: now)
+        state.report(
+            ChatTimeline.received(message, transfer: fraction, items: items),
+            rest: mediaView.showsOneThatIsHere ? message.media.count { $0.state == .loading } : nil, at: now
+        )
         let shown = state.line(at: now)
         mediaPictures.comings[message.id] = state
         sayComing(MessagesWording.share(Int(state.share * 100)))

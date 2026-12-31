@@ -67,6 +67,25 @@ struct PhotoComingTests {
         #expect(onward == .init(words: .stage(1), percent: 47))
     }
 
+    @Test func onceTheOneInFrontIsHereItSpeaksOfTheRest() {
+        var coming = PhotoComing(since: 0)
+        coming.report(0.2, at: 2)
+        let front = words(&coming, 2)
+        #expect(front == .stage(0))
+        coming.report(0.4, rest: 3, at: 5)
+        let rest = words(&coming, 5)
+        #expect(rest == .rest(3))
+        // Swiped to one that is not here.
+        coming.report(0.4, at: 7)
+        let swiped = coming.line(at: 11)
+        #expect(swiped == .init(words: .stage(1), percent: 40))
+        coming.report(0.7, rest: 2, at: 13)
+        let fewer = coming.line(at: 13)
+        #expect(fewer == .init(words: .rest(2), percent: 70))
+        let still = words(&coming, 28)
+        #expect(still == .waiting)
+    }
+
     // MARK: The picture
 
     @Test func theBlurIsNeverAheadOfTheBytesAndNeverGoesBack() {

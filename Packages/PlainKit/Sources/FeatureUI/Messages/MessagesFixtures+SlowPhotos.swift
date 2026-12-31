@@ -67,6 +67,11 @@ extension MessagesFixtureModel {
             await arrive([4, 0, 5, 1], folder, links: [
                 [(0, 0), (3, 0.4), (6, 1)], [(0.5, 0), (5, 0.4), (9, 1)], [(1, 0), (6, 0.35), (12, 1)], [(6, 0), (14, 1)],
             ])
+        case "pile":
+            // Swiped by the test at 8 s, to one that is not here.
+            await arrive([4, 0, 5, 1], folder, links: [
+                [(0, 0), (5, 1)], [(0.5, 0), (8, 0.45), (13, 1)], [(4, 0), (15, 0.5), (32, 0.5), (36, 1)], [(10, 0), (15, 0.3), (32, 0.3), (39, 1)],
+            ])
         case "video":
             await arrive([5], folder, links: [[(0, 0), (3, 0.3), (6, 0.7), (9, 1)]], video: true)
         case "now":

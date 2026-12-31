@@ -105,6 +105,8 @@ nonisolated struct PhotoComing: Equatable {
     enum Words: Equatable {
         /// 0 to `messagesComingStages.count`.
         case stage(Int)
+        /// The one in front is here: how many more come.
+        case rest(Int)
         /// Nothing has come for a while.
         case waiting
     }
@@ -118,6 +120,7 @@ nonisolated struct PhotoComing: Equatable {
     let since: TimeInterval
     private(set) var share = 0.0
     private var movedAt: TimeInterval
+    private var rest: Int?
     private var words: Words?
     private var wordsAt: TimeInterval = 0
 
@@ -126,7 +129,9 @@ nonisolated struct PhotoComing: Equatable {
         movedAt = since
     }
 
-    mutating func report(_ share: Double, at now: TimeInterval) {
+    /// - Parameter rest: how many are still to come, once the one in front is here.
+    mutating func report(_ share: Double, rest: Int? = nil, at now: TimeInterval) {
+        self.rest = rest
         guard share > self.share else { return }
         self.share = min(1, share)
         movedAt = now
@@ -134,6 +139,7 @@ nonisolated struct PhotoComing: Equatable {
 
     private func due(at now: TimeInterval) -> Words {
         if now - movedAt >= FixedChoices.messagesComingSilence { return .waiting }
+        if let rest { return .rest(rest) }
         return .stage(FixedChoices.messagesComingStages.count { share >= $0 })
     }
 

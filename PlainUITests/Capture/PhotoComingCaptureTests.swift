@@ -12,11 +12,31 @@ final class PhotoComingCaptureTests: XCTestCase {
     func testFilm() throws { try play("photo,long,stall,steps,album,video,now") }
     func testFilmShort() throws { try play("photo,album") }
     func testFilmWords() throws { try play("photo,long,stall") }
-    func testFilmPrivate() throws { try play("photo,stall", ["-PlainPrivate"]) }
+    func testFilmPile() throws {
+        try play("pile") { app, elapsed in
+            guard elapsed >= 8 else { return false }
+            let card = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.62))
+            card.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.62)))
+            return true
+        }
+    }
+
+    /// Ends on what is under the chat: the private tab.
+    func testFilmPrivate() throws {
+        try play("photo", ["-PlainPrivate"]) { app, elapsed in
+            guard elapsed >= 10 else { return false }
+            for _ in 0..<2 {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.11)).tap()
+                pause(1.5)
+            }
+            return true
+        }
+    }
     func testCostOfNoneAndOne() throws { try play("cost0-120,cost1-300", limit: 460) }
     func testCostOfSix() throws { try play("cost6-300", limit: 340) }
 
-    private func play(_ scenes: String, _ arguments: [String] = [], limit: TimeInterval = 240) throws {
+    /// - Parameter act: called with the seconds since the first scene began, until it says it is done.
+    private func play(_ scenes: String, _ arguments: [String] = [], limit: TimeInterval = 240, act: ((XCUIApplication, TimeInterval) -> Bool)? = nil) throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         executionTimeAllowance = limit + 120
         let folder = FileManager.default.temporaryDirectory.appending(path: "slow-photos-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -34,7 +54,13 @@ final class PhotoComingCaptureTests: XCTestCase {
         // No query while it plays: each would cost the app time and frames.
         let log = folder.appending(path: "scenes.txt"), end = Date().addingTimeInterval(limit)
         func written() -> String { (try? String(contentsOf: log, encoding: .utf8)) ?? "" }
-        while !written().hasSuffix("end\n"), Date() < end { pause(0.5) }
+        var acted = act == nil
+        while !acted || !written().hasSuffix("end\n"), Date() < end {
+            if !acted, let act, let began = written().split(separator: " ").first.flatMap({ TimeInterval($0) }) {
+                acted = act(app, Date().timeIntervalSince1970 - began)
+            }
+            pause(0.25)
+        }
         print("[slow-photos] \(name)\n\(written())[slow-photos end]")
         XCTAssertTrue(written().hasSuffix("end\n"), "every scene played")
         app.terminate()

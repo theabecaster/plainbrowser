@@ -467,6 +467,8 @@ final class AccountSession {
     var uploadTasks: [Int64: UploadTask] = [:]
     /// By the prepared file's name, which no other item ever has.
     var openReserves: [String: OpenReserve] = [:]
+    /// The server ids of the kept sealed files whose hash this launch has seen to be right.
+    var checkedSending: Set<String> = []
     var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Profile and group pictures on their way up.
     var pictureUploads: [UUID: (since: ContinuousClock.Instant, task: Task<HTTPURLResponse, any Error>)] = [:]

@@ -341,6 +341,7 @@ extension MessagesEngine {
         current.photoCheckAt = nil
         current.transfersRecovered = false
         current.stagingFolder = nil
+        current.openReserves = [:]
         current.commentsDeletingKnown = nil
     }
 

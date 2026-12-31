@@ -34,7 +34,7 @@ extension MessagesEngine {
         return folder
     }
 
-    /// Sealed objects while they go up or come down; emptied of anything an hour old at launch.
+    /// Emptied of anything an hour old at launch.
     func transfersFolder() -> URL {
         let directory = (store?.directory ?? scratchFolder).appending(path: "Transfers")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1441,15 +1441,19 @@ extension MessagesEngine {
             await Task {
                 for attempt in 1 ... 3 {
                     guard s.live, let store = s.store, startStore.sameLease(store) else { return false }
-                    if await store.attempt("messages.releaseLoad", { db -> Void in
+                    if let isThere = await store.attempt("messages.releaseLoad", { db -> Bool in
                         try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
-                    }) != nil { return true }
+                        return db.changesCount > 0
+                    }) {
+                        if !isThere, s.live { dropIncoming(row: row, serverID: load.serverID) }
+                        return true
+                    }
                     if attempt < 3 { await config.sleep(FixedChoices.messagesWriteRetryDelay) }
                 }
                 return false
             }.value
         }
-        func finish(state: StoredAttachmentState, stagedFile: URL? = nil, file: String? = nil, retryAt: UInt64? = nil) async {
+        func finish(state: StoredAttachmentState, stagedFile: URL? = nil, file: String? = nil, retryAt: UInt64? = nil, moved: Bool = false) async {
             func removeStaged() {
                 if let stagedFile { try? FileManager.default.removeItem(at: stagedFile) }
             }
@@ -1479,10 +1483,10 @@ extension MessagesEngine {
                     do {
                         try db.execute(
                             sql: """
-                                UPDATE attachment SET state = ?, file_name = ?, attempts = attempts + ?, next_attempt_at = ?, updated_at = ?,
+                                UPDATE attachment SET state = ?, file_name = ?, attempts = CASE WHEN ? THEN 1 ELSE attempts + ? END, next_attempt_at = ?, updated_at = ?,
                                   key = CASE WHEN ? = 4 THEN NULL ELSE key END WHERE id = ?
                                 """,
-                            arguments: [state.rawValue, file, retryAt == nil ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, row]
+                            arguments: [state.rawValue, file, moved, retryAt == nil ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, row]
                         )
                     } catch {
                         if let destination = movedDestination, let stagedFile {
@@ -1502,6 +1506,8 @@ extension MessagesEngine {
             // cleaned up.
             if installed != true { removeStaged() }
             guard s.live else { return }
+            // What came stays only for a row that loads again.
+            if installed == false || installed == true && state != .remote { dropIncoming(row: row, serverID: load.serverID) }
             emitTransfer(conversation: conversation, message: messageID, nil)
             emit(.messagesChanged(conversationID: conversation))
             if let retryAt { wakeTransfers(at: retryAt) }
@@ -1510,29 +1516,32 @@ extension MessagesEngine {
         guard UInt64(max(0, load.expiresAt)) > now + 3_600_000 || load.expiresAt == 0 else { return await finish(state: .expired) }
         let limit = load.kind == StoredAttachmentKind.photo.rawValue ? FixedChoices.messagesPhotoMaxBytes : FixedChoices.messagesVideoMaxBytes
         guard load.size > 0, load.size <= Int64(limit) else { return await finish(state: .failed) }
-        let sealedFile = staging.appending(path: MediaPreparer.name("sealed"))
-        defer { try? FileManager.default.removeItem(at: sealedFile) }
+        let object = SealedObject(row: row, serverID: load.serverID, size: Int(load.size), sha256: sha256)
         let afterDecrypt = decryptAfterFinishForTest
         var decryptStarted = false
         defer { if decryptStarted { afterDecrypt?() } }
-        // Object-storage answers stay apart from the Messages API's: a bucket 401/403 is never a
-        // session refusal.
-        enum BucketError: Error {
-            case transient
-            case expired
-            case failed
-        }
         func releaseClaim() async {
             _ = await giveBack()
+            // In a task of its own, for the same reason.
+            await Task { await self.sweepIncoming() }.value
             if s.live {
                 emitTransfer(conversation: conversation, message: messageID, nil)
                 emit(.messagesChanged(conversationID: conversation))
             }
         }
         do {
-            let answer: Wire.AttachmentDownloadResponse
+            let sealedFile: URL
             do {
-                answer = try await api.call("GET", "/v1/attachments/\(load.serverID)", token: token)
+                sealedFile = try await fetchSealed(object, token: token, onlyWhereFree: byItself) { here in
+                    emitTransfer(conversation: conversation, message: messageID, here * 0.95)
+                } progress: { [weak self] fraction in
+                    Task {
+                        guard let self else { return }
+                        await self.inSession(sessionKey) {
+                            await self.emitTransfer(conversation: conversation, message: messageID, fraction * 0.95)
+                        }
+                    }
+                }
             } catch let error as APIError {
                 // Refusals of the download API go through the originating session's handler first.
                 let sessionHandled = handleBestEffortSessionError(error, session: sessionKey, token: token)
@@ -1544,31 +1553,8 @@ extension MessagesEngine {
                 }
                 throw error
             }
+            if let hook = incomingBeforeOpenForTest { await hook() }
             guard s.live else { return }
-            guard let url = URL(string: answer.url), url.scheme == "https" else { throw BucketError.transient }
-            emitTransfer(conversation: conversation, message: messageID, 0)
-            var request = URLRequest(url: url)
-            if byItself {
-                // Wi-Fi can go before Plain hears of it: iOS itself keeps this off anything that
-                // costs.
-                request.allowsCellularAccess = false
-                request.allowsExpensiveNetworkAccess = false
-                request.allowsConstrainedNetworkAccess = false
-            }
-            let response = try await config.transport.download(request, limit: Int(load.size), to: sealedFile) { [weak self] fraction in
-                Task {
-                    guard let self else { return }
-                    await self.inSession(sessionKey) {
-                        await self.emitTransfer(conversation: conversation, message: messageID, fraction * 0.95)
-                    }
-                }
-            }
-            guard s.live else { return }
-            guard response.statusCode == 200 else {
-                if response.statusCode >= 500 || response.statusCode == 429 { throw BucketError.transient }
-                if response.statusCode == 410 { throw BucketError.expired }
-                throw BucketError.failed
-            }
             let ext = Self.fileExtension(mime: load.mime, kind: load.kind)
             let name = MediaPreparer.name(ext)
             // Detached work writes only into this session's staging folder.
@@ -1597,17 +1583,19 @@ extension MessagesEngine {
             // Stopped (its chat was left): whatever error that came as, it says nothing of the
             // item.
             await releaseClaim()
-        } catch BucketError.transient {
-            await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, finish: finish)
-        } catch BucketError.expired {
-            await finish(state: .expired)
-        } catch BucketError.failed {
-            await finish(state: .failed)
+        } catch is UnwantedObject {
+            await releaseClaim()
+        } catch let refusal as BucketRefusal {
+            switch refusal.status {
+            case 429, 500...: await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, moved: gotFurther(object), finish: finish)
+            case 410: await finish(state: .expired)
+            default: await finish(state: .failed)
+            }
         } catch let error as APIError where error.isUnknownOutcome || {
             if case .http(let status, _, _, _) = error { return status >= 500 || status == 429 }
             return false
         }() {
-            await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, finish: finish)
+            await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, moved: gotFurther(object), finish: finish)
         } catch let error as APIError {
             if case .http(410, _, _, _) = error { return await finish(state: .expired) }
             await finish(state: .failed)
@@ -1616,20 +1604,22 @@ extension MessagesEngine {
             await finish(state: .failed)
         } catch {
             guard s.live else { return }
-            await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, finish: finish)
+            await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, moved: gotFurther(object), finish: finish)
         }
     }
 
     /// The network: the row goes back to `remote` and, if it loads by itself, tries again on the
-    /// ladder; a tap asks again at any time.
+    /// ladder, from its start when it got further (`moved`); a tap asks again at any time.
     private func failLoad(
-        _ row: Int64, _ attempts: Int64, auto: Bool, byItself: Bool, finish: (StoredAttachmentState, URL?, String?, UInt64?) async -> Void
+        _ row: Int64, _ attempts: Int64, auto: Bool, byItself: Bool, moved: Bool,
+        finish: (StoredAttachmentState, URL?, String?, UInt64?, Bool) async -> Void
     ) async {
-        let ladder = FixedChoices.messagesTransferRetries
+        let ladder = FixedChoices.messagesTransferRetries, attempts = moved ? 0 : attempts
         // Tapped while it loaded by itself: the person's own by now.
         let auto = auto || byItself && scope?.openChatLoads[row] == nil
         let next = (auto || byItself) && Int(attempts) < ladder.count ? nowMs + UInt64(ladder[Int(attempts)] * 1000) : nil
-        await finish(.remote, nil, nil, next)
+        await finish(.remote, nil, nil, next, moved && next != nil)
+        await sweepIncoming()
         // Past its ladder it waits for a tap, never retrying by itself again.
         if next == nil, auto {
             await store?.attempt("messages.loadGiveUp") { db -> Void in try db.execute(sql: "UPDATE attachment SET auto = 0 WHERE id = ? AND state = 0", arguments: [row]) }

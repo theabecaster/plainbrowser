@@ -797,12 +797,17 @@ extension MessagesEngine {
             token: token, replying: replying
         )
         guard let url = URL(string: reserved.upload.url) else { throw APIError.transport }
-        // The session's 60 s for a whole request still hold.
-        var put = URLRequest(url: url, timeoutInterval: FixedChoices.messagesUploadTimeout(bytes: sealed.count))
+        var put = URLRequest(url: url, timeoutInterval: FixedChoices.messagesPictureUploadTimeout(bytes: sealed.count))
         put.httpMethod = reserved.upload.method
         for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
-        put.httpBody = sealed
-        let (_, response) = try await config.transport.data(for: put)
+        let response: HTTPURLResponse
+        if kind == .cardImage {
+            // Its card waits `messagesCardUploadWait` for it, as long as this session gives a request.
+            put.httpBody = sealed
+            response = try await config.transport.data(for: put).1
+        } else {
+            response = try await uploadPicture(put, sealed)
+        }
         guard (200..<300).contains(response.statusCode) else { throw APIError.transport }
         let final: Wire.AttachmentFinalizeResponse = try await api.call(
             "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: token
@@ -985,7 +990,7 @@ extension MessagesEngine {
 
     private func downloadCardImageOnce(messageID: Int64, conversation: ID16) async -> CardPictureOutcome {
         guard let s = scope, let startStore = s.store, let token = s.token else { return .nothing }
-        struct Pending { let id: String, key: Data, sha256: Data, size: Int64, expiresAt: Int64 }
+        struct Pending { let row: Int64, id: String, key: Data, sha256: Data, size: Int64, expiresAt: Int64 }
         let read = try? await startStore.read { db -> Pending? in
             // Never for an unsent or hidden message.
             guard let m = try Row.fetchOne(
@@ -997,11 +1002,11 @@ extension MessagesEngine {
                 return nil
             }
             return try Row.fetchOne(
-                db, sql: "SELECT server_id, key, sha256, byte_size, expires_at FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0",
+                db, sql: "SELECT id, server_id, key, sha256, byte_size, expires_at FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0",
                 arguments: [messageID]
             ).flatMap { r in
                 guard let id: String = r["server_id"], let key: Data = r["key"], let sha: Data = r["sha256"] else { return nil }
-                return Pending(id: id, key: key, sha256: sha, size: r["byte_size"], expiresAt: r["expires_at"])
+                return Pending(row: r["id"], id: id, key: key, sha256: sha, size: r["byte_size"], expiresAt: r["expires_at"])
             }
         }
         guard s.live, let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return .nothing }
@@ -1027,30 +1032,19 @@ extension MessagesEngine {
             return .settled(pending.id)
         }
         let key = s.key
-        // Keeps object-storage responses apart from the Messages API's own refusals.
-        enum BucketError: Error {
-            case transient(retryAfter: TimeInterval?)
-            case failed
+        enum PictureError: Error {
+            case notAPicture
         }
         do {
-            let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(pending.id)", token: token)
-            guard s.live else { return .nothing }
-            guard let url = URL(string: answer.url) else { throw BucketError.transient(retryAfter: nil) }
             // Read no further than the sealed size the card states: a bigger object is refused as
             // it arrives, never downloaded whole first.
-            let sealed = AttachmentCipher.sealedLength(plaintextLength: Int(pending.size))
-            let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: sealed)
+            let object = SealedObject(row: pending.row, serverID: pending.id, size: Int(pending.size), sha256: sha256)
+            let plain = try await fetchPicture(object, key: pending.key, token: token)
             guard s.live else { return .nothing }
-            guard response.statusCode == 200 else {
-                guard response.statusCode >= 500 || response.statusCode == 429 else { throw BucketError.failed }
-                let wait = (response.value(forHTTPHeaderField: "Retry-After")).flatMap(Double.init).flatMap(MessagesAPI.retryAfter)
-                throw BucketError.transient(retryAfter: wait)
-            }
-            let plain = try AttachmentCipher.open(object, key: pending.key, expectedSize: Int(pending.size), expectedSHA256: sha256)
             // Never trusted as an image until ImageIO reads its size; a picture that does not
             // decode is final.
-            guard Self.pixelSize(plain) != nil else { throw BucketError.failed }
-            guard let directory = attachmentsDirectory() else { throw BucketError.transient(retryAfter: nil) }
+            guard Self.pixelSize(plain) != nil else { throw PictureError.notAPicture }
+            guard let directory = attachmentsDirectory() else { return .transient(id: pending.id, retryAfter: nil) }
             let file = pending.id + ".jpg"
             try plain.write(to: directory.appending(path: file), options: .atomic)
             await record(state: 2, file: file)
@@ -1064,11 +1058,13 @@ extension MessagesEngine {
                 )
             }
             if inRequest != nil { await publishAll() }
-        } catch BucketError.transient(let retryAfter) {
+        } catch is UnwantedObject {
+            return .settled(pending.id)
+        } catch let refusal as BucketRefusal where refusal.status >= 500 || refusal.status == 429 {
             // The stand-in stays and the row keeps waiting: tried again in this run, and at the
             // next start.
-            return .transient(id: pending.id, retryAfter: retryAfter)
-        } catch BucketError.failed {
+            return .transient(id: pending.id, retryAfter: refusal.retryAfter)
+        } catch is BucketRefusal {
             await record(state: 3, file: nil)
         } catch let error as APIError where error.isUnknownOutcome {
             return .transient(id: pending.id, retryAfter: nil)

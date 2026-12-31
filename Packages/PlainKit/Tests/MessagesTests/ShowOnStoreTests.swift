@@ -60,6 +60,8 @@ import Testing
         if visible { await pair.ben.engine.setVisible(true, conversationID: o.chat) }
         _ = await pair.ana.send("hi", in: o.chat)
         try await settled(o, "hi", visible ? .read : .delivered)
+        // Ana has the receipt before Ben's chat is told that it left: a count begins after both.
+        try await eventually("Ben's queue rests") { await !pair.ben.engine.draining }
         return o
     }
 

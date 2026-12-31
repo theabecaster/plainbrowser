@@ -354,6 +354,46 @@ actor FakeServer: MessagesTransport {
     private var pageLimits: [String: [Int]] = [:]
     func pageLimits(_ path: String, of name: String) -> [Int] { pageLimits["\(name) \(path)"] ?? [] }
 
+    /// The next downloads from the bucket are cut after this many bytes each.
+    private var downloadCuts: [Int] = []
+    func cutDownloads(after bytes: [Int]) { downloadCuts = bytes }
+    /// Object storage that sends the whole object whatever part is asked for.
+    private var ignoresRanges = false
+    func ignoreRanges(_ on: Bool) { ignoresRanges = on }
+    /// The size it says the whole object has, with the rest of one.
+    private var claimedTotal: Int?
+    func claimTotal(_ total: Int?) { claimedTotal = total }
+    /// The most it sends of the rest of an object at once.
+    private var longestPart = Int.max
+    func sendParts(of most: Int) { longestPart = most }
+    /// The `Range` of each download from the bucket, "" for the whole object.
+    private(set) var ranges: [String] = []
+    private(set) var bytesServed = 0
+
+    func download(
+        _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> HTTPURLResponse {
+        let start = resuming ? try RestOfObject.length(of: destination) : 0
+        let (body, answer) = try await data(for: RestOfObject.asked(request, from: start))
+        guard answer.statusCode == 200 || answer.statusCode == 206 else { return answer }
+        let isRest = answer.statusCode == 206
+        if isRest, RestOfObject.end(answer, from: start, total: limit) == nil { throw UnfitRange() }
+        let cut = downloadCuts.isEmpty ? nil : downloadCuts.removeFirst()
+        let part = body.prefix(cut ?? body.count)
+        bytesServed += part.count
+        if !resuming { FileManager.default.createFile(atPath: destination.path, contents: nil) }
+        let file = try FileHandle(forWritingTo: destination)
+        defer { try? file.close() }
+        if isRest { try file.seekToEnd() } else { try file.truncate(atOffset: 0) }
+        try file.write(contentsOf: part)
+        if cut != nil {
+            if !resuming { try? FileManager.default.removeItem(at: destination) }
+            throw URLError(.networkConnectionLost)
+        }
+        progress(isRest ? Double(start + part.count) / Double(limit) : 1)
+        return answer
+    }
+
     /// The silence limit of each upload to the bucket.
     private(set) var uploadTimeouts: [TimeInterval] = []
     /// The size and silence limit of each request with a body, by method and path.
@@ -896,6 +936,14 @@ actor FakeServer: MessagesTransport {
             }
             guard let a = attachments[id], let bytes = a.bytes else { return respond(request, 404, nil) }
             downloads[id, default: 0] += 1
+            let range = request.value(forHTTPHeaderField: "Range")
+            ranges.append(range ?? "")
+            if !ignoresRanges, let start = range.flatMap({ Int($0.dropFirst("bytes=".count).dropLast()) }) {
+                guard start < bytes.count else { return respond(request, 416, nil) }
+                let part = Data(bytes.dropFirst(start).prefix(longestPart))
+                let head = ["Content-Range": "bytes \(start)-\(start + part.count - 1)/\(claimedTotal ?? bytes.count)", "Content-Length": "\(part.count)"]
+                return (part, HTTPURLResponse(url: request.url!, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: head)!)
+            }
             return (bytes, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
         }
         if method == "GET", let name = session(request)?.name,

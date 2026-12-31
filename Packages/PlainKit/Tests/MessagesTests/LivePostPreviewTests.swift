@@ -28,9 +28,9 @@ final class RecordingTransport: MessagesTransport, @unchecked Sendable {
         return try await inner.data(for: request, limit: limit)
     }
 
-    func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
+    func upload(_ request: URLRequest, fromFile file: URL, silence: TimeInterval?, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
         note(request)
-        return try await inner.upload(request, fromFile: file, progress: progress)
+        return try await inner.upload(request, fromFile: file, silence: silence, progress: progress)
     }
 
     func download(

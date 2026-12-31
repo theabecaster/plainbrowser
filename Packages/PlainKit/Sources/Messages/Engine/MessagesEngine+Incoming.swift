@@ -235,10 +235,87 @@ extension MessagesEngine {
         }
     }
 
+    /// A card, profile or group picture, checked and opened. A cut that got further goes on by itself
+    /// while Plain is open, so each caller's own few retries are for a link that brings none.
+    ///
+    /// Throws `UnwantedObject`, `BucketRefusal`, `APIError`, the cipher's error for an object that is not the one named,
+    /// and `URLError` for whatever says nothing of the picture (the network, this device's disk).
+    func fetchPicture(_ object: SealedObject, key: Data, token: String) async throws -> Data {
+        guard let s = scope, s.live else { throw URLError(.cancelled) }
+        let id = UUID(), task = Task { try await self.openPicture(object, key: key, token: token) }
+        s.pictureDownloads[id] = (object.serverID, task)
+        let result = await withTaskCancellationHandler { await task.result } onCancel: { task.cancel() }
+        s.pictureDownloads[id] = nil
+        // Its part is not in use any more. In a task of its own: the store refuses a cancelled one.
+        if case .failure = result { await Task { await self.sweepIncoming() }.value }
+        if case .failure = result, task.isCancelled, !Task.isCancelled, s.live { throw UnwantedObject() }
+        return try result.get()
+    }
+
+    private func openPicture(_ object: SealedObject, key: Data, token: String) async throws -> Data {
+        while true {
+            let file: URL
+            do {
+                file = try await fetchSealed(object, token: token)
+            } catch let error as URLError {
+                guard error.code != .cancelled, error.code != .dataLengthExceedsMaximum, active, scope?.live == true,
+                      gotFurther(object), let wait = FixedChoices.messagesTransferRetries.first
+                else { throw error }
+                await config.sleep(wait)
+                continue
+            } catch is CancellationError {
+                throw URLError(.cancelled)
+            } catch let error as CocoaError {
+                Self.logFailure("messages.pictureFile", error)
+                throw URLError(.cannotWriteToFile)
+            }
+            let opened = await Task.detached(priority: .utility) { () -> Result<Data, any Error> in
+                guard let sealed = try? Data(contentsOf: file) else { return .failure(URLError(.cannotOpenFile)) }
+                return Result { try AttachmentCipher.open(sealed, key: key, expectedSize: object.size, expectedSHA256: object.sha256) }
+            }.value
+            if scope?.live == true { dropIncoming(row: object.row, serverID: object.serverID) }
+            return try opened.get()
+        }
+    }
+
+    /// A profile or group picture on its way up, from a file in the session that lets a transfer run
+    /// for long. It is cut only for a text (`endLongPictureUploads`) or at a sign-out.
+    func uploadPicture(_ request: URLRequest, _ sealed: Data) async throws -> HTTPURLResponse {
+        guard let s = scope, s.live else { throw CancellationError() }
+        let file = ensureStagingFolder(for: s, base: s.store?.directory ?? scratchFolder).appending(path: MediaPreparer.name("sealed"))
+        try sealed.write(to: file, options: .completeFileProtectionUntilFirstUserAuthentication)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let id = UUID(), share = config.pictureUploadShare, key = s.key
+        let task = Task { [transport = config.transport] in
+            try await transport.upload(request, fromFile: file, silence: FixedChoices.messagesPictureUploadTimeout(bytes: sealed.count)) { _ in }
+        }
+        s.pictureUploads[id] = (.now, task)
+        let shareEnds = Task { [weak self] in
+            try await Task.sleep(for: share)
+            await self?.inSession(key) { [weak self] in await self?.endLongPictureUploads() }
+        }
+        defer {
+            shareEnds.cancel()
+            s.pictureUploads[id] = nil
+        }
+        do {
+            return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        } catch {
+            // Cut for a text: as any that took too long.
+            throw task.isCancelled && s.live && !Task.isCancelled ? URLError(.timedOut) : error
+        }
+    }
+
+    /// A text is being sent: a picture that had its share of the link leaves it.
+    func endLongPictureUploads() {
+        guard let s = scope, s.isSending else { return }
+        for upload in s.pictureUploads.values where upload.since + config.pictureUploadShare <= .now { upload.task.cancel() }
+    }
+
     /// On its way down, or read by the one that asked for it.
     private func isInUse(_ row: Int64, _ serverID: String) -> Bool {
         guard let s = scope else { return false }
-        return s.loadTasks[row] != nil
+        return s.loadTasks[row] != nil || s.pictureDownloads.values.contains { $0.serverID == serverID }
     }
 
     /// Objects whose row is gone or needs no download any more, files nobody went on with for long, and
@@ -274,6 +351,7 @@ extension MessagesEngine {
             return wanted
         }), s.live else { return }
         for object in known where wanted[object.row] != object.serverID {
+            for picture in s.pictureDownloads.values where picture.serverID == object.serverID { picture.task.cancel() }
             dropIncoming(row: object.row, serverID: object.serverID)
         }
         var kept: [(url: URL, serverID: String, size: Int, date: Date, isInUse: Bool)] = []

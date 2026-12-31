@@ -970,6 +970,10 @@ names the ref's size, and one that ends before the object does is followed by a 
 still missing. One that ends before its own `Content-Range` says is a cut. A 200 starts the file over.
 A whole object put together from parts that fails the check is fetched once more from zero. The URL
 is used again for `messagesDownloadAddressKeep`; a 403 on a kept one asks for a new one.
+Card, profile and group pictures come down the same way; as long as each try gets further, a cut
+one goes on after the ladder's first wait. A profile or group picture may hear nothing for
+`messagesPictureUploadTimeout` on its way up, and past `messagesPictureUploadShare` it goes on only
+until a text is sent. A card's picture has the `messagesCardUploadWait` its card waits.
 The notification extension makes the same two calls for a photo's picture: `GET /v1/attachments/{id}` with the shared session token, then the presigned URL,
 for the first photo of a `media` push up to 4 MiB sealed, with the same checks. The server sees
 one more download, from a device it already pushed to; nothing else changes.

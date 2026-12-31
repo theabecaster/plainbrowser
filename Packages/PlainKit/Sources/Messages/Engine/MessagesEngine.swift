@@ -54,6 +54,7 @@ struct MessagesEngineConfiguration: Sendable {
     var historyHoldLimit: TimeInterval = FixedChoices.messagesHistoryHoldLimit
     /// A POST that took longer says that a whole history upload would hold up the texts.
     var slowPost: Duration = FixedChoices.messagesSlowPost
+    var pictureUploadShare: Duration = FixedChoices.messagesPictureUploadShare
     /// Uploads one pass makes at most; the rest goes with the next. A backstop against a pass without an end.
     var historyUploadsPerPass = 1000
     /// Typing's own waits: real time, apart from `sleep`, whose test double jumps the clock.

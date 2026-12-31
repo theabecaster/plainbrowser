@@ -378,6 +378,7 @@ import Testing
         let before = ProfilePhotoTests.photo(red: 0.2), after = ProfilePhotoTests.photo(red: 0.95)
         try await ana.engine.setGroupPhoto(conversationID: group, jpeg: before)
         try await eventually("ben has it", seconds: 30) { await photo(ben, of: group) == before }
+        try await eventually("cy has it", seconds: 30) { await photo(cy, of: group) == before }
         try await ana.engine.changeGroup(conversationID: group, change: .remove([await ben.accountID]))
         try await eventually("ben knows he is out", seconds: 30) { await ben.probe.conversations.first { $0.id == group }?.isReadOnly == true }
         await #expect(throws: MessagesError.self) { try await ben.engine.setGroupPhoto(conversationID: group, jpeg: after) }

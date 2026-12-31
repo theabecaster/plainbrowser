@@ -403,6 +403,7 @@ extension MessagesEngine {
             if item.kind == .receipt { releaseHistory() }
             let sender = scope
             sender?.isSending = item.kind != .receipt
+            endLongPictureUploads()
             let outcome = await deliver(item)
             let settled = await settle(item, outcome)
             sender?.isSending = false

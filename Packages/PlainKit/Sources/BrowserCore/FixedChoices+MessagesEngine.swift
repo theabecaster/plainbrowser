@@ -393,6 +393,16 @@ extension FixedChoices {
     public static func messagesRequestTimeout(bytes: Int) -> TimeInterval {
         min(max(messagesRequestTimeout, 8 + TimeInterval(bytes) / 600), messagesRequestTimeout * 3)
     }
+    /// A card, profile or group picture of `bytes` may hear nothing for this long: a bundle's time
+    /// (above) within `messagesUploadTimeout`'s bounds. 64 KB, the largest profile or group
+    /// picture, take 79 s at 8 kbit/s and 124 s at 5, silent for less of it. On a connection that
+    /// was used before, iOS ends the one at 5 after 39 s, whatever the limit.
+    public static func messagesPictureUploadTimeout(bytes: Int) -> TimeInterval {
+        min(max(messagesUploadTimeout(bytes: bytes), 8 + TimeInterval(bytes) / 600), 120)
+    }
+    /// How long a profile or group picture goes up beside the texts, as long as any request may take.
+    /// After it the picture goes on only until a text is sent.
+    public static let messagesPictureUploadShare: Duration = .seconds(60)
     /// Minimum time between download progress callbacks when progress moved by at least
     /// `messagesDownloadProgressMinDelta`: smooth for a progress ring without an actor hop per TCP
     /// chunk.

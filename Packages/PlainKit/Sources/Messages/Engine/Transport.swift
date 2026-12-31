@@ -11,8 +11,9 @@ protocol MessagesTransport: Sendable {
     /// A longer answer throws as soon as it shows (its length header, or the byte past the limit),
     /// never read whole first.
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse)
-    /// `progress` gets the fraction sent.
-    func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse
+    /// `progress` gets the fraction sent. `silence`: how long it may hear nothing; nil is
+    /// `messagesUploadTimeout` for the file's size, whatever limit the request has.
+    func upload(_ request: URLRequest, fromFile file: URL, silence: TimeInterval?, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse
     /// Refuses an answer longer than `limit` bytes as soon as it shows. `progress` gets the
     /// fraction received.
     ///
@@ -55,6 +56,10 @@ enum RestOfObject {
 }
 
 extension MessagesTransport {
+    func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
+        try await upload(request, fromFile: file, silence: nil, progress: progress)
+    }
+
     func download(
         _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse {
@@ -73,7 +78,7 @@ extension MessagesTransport {
 
 extension MessagesTransport {
     /// For test doubles.
-    func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
+    func upload(_ request: URLRequest, fromFile file: URL, silence: TimeInterval?, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
         var request = request
         request.httpBody = try Data(contentsOf: file)
         let (_, response) = try await data(for: request)
@@ -170,10 +175,10 @@ final class URLSessionTransport: MessagesTransport {
         } onCancel: { handler.cancel() }
     }
 
-    func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
+    func upload(_ request: URLRequest, fromFile file: URL, silence: TimeInterval?, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
         let box = TaskBox()
         var request = request
-        request.timeoutInterval = FixedChoices.messagesUploadTimeout(bytes: try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+        request.timeoutInterval = try silence ?? FixedChoices.messagesUploadTimeout(bytes: file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HTTPURLResponse, any Error>) in
                 let task = transferSession.uploadTask(with: request, fromFile: file) { _, response, error in

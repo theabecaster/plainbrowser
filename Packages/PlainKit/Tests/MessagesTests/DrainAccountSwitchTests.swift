@@ -1546,7 +1546,7 @@ private actor DelayedProgressUploadTransport: MessagesTransport {
         try await inner.stream(for: request)
     }
 
-    func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
+    func upload(_ request: URLRequest, fromFile file: URL, silence: TimeInterval?, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
         if !captured {
             captured = true
             heldProgress = progress
@@ -1556,7 +1556,7 @@ private actor DelayedProgressUploadTransport: MessagesTransport {
             }
             try Task.checkCancellation()
         }
-        return try await inner.upload(request, fromFile: file, progress: progress)
+        return try await inner.upload(request, fromFile: file, silence: silence, progress: progress)
     }
 
     func fireProgress(_ fraction: Double) {

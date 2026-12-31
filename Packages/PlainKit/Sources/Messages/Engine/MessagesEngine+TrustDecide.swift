@@ -841,7 +841,7 @@ extension MessagesEngine {
             for (device, key) in t.knownDevices {
                 var removedAt: Int64?, learnedAt: Int64?
                 switch t.removed[device] {
-                case .atQueue(let q): removedAt = Int64(q)
+                case .atQueue(let place): removedAt = Int64(place.number)
                 case .pending(let at): learnedAt = Int64(at)
                 case nil: break
                 }

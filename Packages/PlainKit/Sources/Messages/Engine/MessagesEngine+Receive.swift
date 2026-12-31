@@ -301,7 +301,12 @@ extension MessagesEngine {
 
     func committedQueue() async -> UInt64 {
         guard let store else { return 0 }
-        return UInt64((try? await store.read { db in try db.int("SELECT queue_committed FROM account WHERE id = 1") } ?? 0) ?? 0)
+        return await Self.committedQueue(in: store) ?? 0
+    }
+
+    /// Nil when it cannot be read.
+    private nonisolated static func committedQueue(in store: SessionStore) async -> UInt64? {
+        try? await store.read { db in UInt64(try db.int("SELECT queue_committed FROM account WHERE id = 1") ?? 0) }
     }
 
     private var queueResetCount: Int { scope?.queueResets ?? 0 }
@@ -504,7 +509,8 @@ extension MessagesEngine {
         guard !rows.isEmpty else { return true }
         // The session these rows are read under: a late error never ends a newer one.
         guard let s = scope, let startStore = s.store, let used = s.token else { return false }
-        var cursor = await committedQueue()
+        // Unread, the rows wait: one already taken would count as new.
+        guard var cursor = await Self.committedQueue(in: startStore) else { return false }
         // The session changed while reading the cursor.
         guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
         var touched = Set<ID16>()
@@ -1025,8 +1031,9 @@ extension MessagesEngine {
         case .deviceList(let r):
             let before = Set(s.trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if let list = try? r.list.parsed(), list.list.accountID == r.accountID {
+                let count = try await startStore.read { db in try db.queueCount() }
                 // The row is done in the same write as what it decided, or it comes again.
-                try await offerList(list, of: r.accountID, source: .queueRow(q: r.q)) { db in try self.commitQueue(r.q, in: db) }
+                try await offerList(list, of: r.accountID, source: .queueRow(QueuePlace(count: UInt64(count), number: r.q))) { db in try self.commitQueue(r.q, in: db) }
                 if s.live { s.offered[r.accountID] = nil }
             } else {
                 try await startStore.write { db in try self.commitQueue(r.q, in: db) }
@@ -1214,13 +1221,13 @@ extension MessagesEngine {
     /// an identity change the user has not accepted never moves the chain. Nil: no such key yet,
     /// and the row waits. Throws when a needed fetch failed for want of the network.
     private func applyCommit(
-        _ commit: SignedCommit, seq: UInt64, q: UInt64, to chain: inout MembershipChain, admitted: Bool
+        _ commit: SignedCommit, seq: UInt64, at place: QueuePlace, to chain: inout MembershipChain, admitted: Bool
     ) async throws(APIError) -> CommitRowOutcome? {
         let now = nowMs
         let actor = commit.commit.actorAccount, device = commit.commit.actorDevice
         _ = await pin(of: actor)
         // The key of the moment, each time: an identity change can arrive during any fetch below.
-        func actorKey() -> Bytes32? { trust[actor]?.commitActorKey(device, queue: q, nowMs: now) }
+        func actorKey() -> Bytes32? { trust[actor]?.commitActorKey(device, queue: place, nowMs: now) }
         func apply() -> CommitRowOutcome { chain.applyCommitRow(commit, seq: seq, actorKey: actorKey(), admitted: admitted) }
         func askForActorsList() async throws(APIError) {
             do { try await refreshDevices(actor) } catch { guard error.isFinalRefusal else { throw error } }
@@ -1337,7 +1344,7 @@ extension MessagesEngine {
                 try await holdCommit(row, commit, after: floor)
                 return nil
             }
-            guard try await applyCommit(commit, seq: row.seq, q: row.q, to: &chain, admitted: false) != nil else {
+            guard try await applyCommit(commit, seq: row.seq, at: .arriving(row.q), to: &chain, admitted: false) != nil else {
                 try await holdCommit(row, commit, after: floor)
                 return nil
             }
@@ -1554,9 +1561,11 @@ extension MessagesEngine {
         let replayed: Bool
         let chain: MembershipChain?
         let nowMs: UInt64
+        /// Of a held envelope; nil for a row taken now.
+        var heldAt: QueuePlace?
 
         func senderDevice(account: ID16, device: ID16, queue: UInt64?) -> SenderDeviceLookup {
-            pin?.senderDevice(device, queue: queue, nowMs: nowMs) ?? .unknown
+            pin?.senderDevice(device, queue: heldAt ?? queue.map(QueuePlace.arriving), nowMs: nowMs) ?? .unknown
         }
 
         func hasReplay(_ key: ReplayKey) -> Bool { replayed }
@@ -1855,7 +1864,7 @@ extension MessagesEngine {
         guard let s = scope, let startStore = s.store, let own = s.own else { return [] }
         struct Held: Sendable {
             let id: Int64
-            let q: UInt64
+            let place: QueuePlace
             let seq: UInt64
             let conversation: String
             let change: Data
@@ -1891,8 +1900,12 @@ extension MessagesEngine {
         for c in stale.compactMap(ID16.init(uuidString:)) { s.chains[c] = nil }
         let rows = (try? await readStore.read { db in
             try Row.fetchAll(
-                db, sql: "SELECT id, queue_number, seq, conversation_server_id, change FROM held_commit ORDER BY conversation_server_id, queue_number"
-            ).map { Held(id: $0["id"], q: UInt64($0["queue_number"] as Int64), seq: UInt64($0["seq"] as Int64), conversation: $0["conversation_server_id"], change: $0["change"]) }
+                db,
+                sql: """
+                    SELECT id, queue_count, queue_number, seq, conversation_server_id, change FROM held_commit
+                    ORDER BY conversation_server_id, queue_count, queue_number
+                    """
+            ).map { Held(id: $0["id"], place: Self.heldPlace($0), seq: UInt64($0["seq"] as Int64), conversation: $0["conversation_server_id"], change: $0["change"]) }
         }) ?? []
         var moved = Set<ID16>()
         var stopped = Set<String>()
@@ -1927,7 +1940,7 @@ extension MessagesEngine {
             let outcome: CommitRowOutcome?, readmitted: Readmission?
             let version = chain.receiveState.version
             do {
-                outcome = try await applyCommit(commit, seq: held.seq, q: held.q, to: &chain, admitted: true)
+                outcome = try await applyCommit(commit, seq: held.seq, at: held.place, to: &chain, admitted: true)
                 readmitted = outcome == nil ? nil : try await readmission(after: version, in: chain)
             } catch {
                 // No network: it waits for the next list or Accept, or the next start.
@@ -1977,6 +1990,10 @@ extension MessagesEngine {
         return moved
     }
 
+    private nonisolated static func heldPlace(_ row: Row) -> QueuePlace {
+        QueuePlace(count: UInt64(row["queue_count"] as Int64), number: UInt64(row["queue_number"] as Int64))
+    }
+
     enum HeldScope: Sendable {
         case sender(ID16)
         case conversation(ID16)
@@ -2000,10 +2017,14 @@ extension MessagesEngine {
         let rows = (try? await startStore.read { db in
             try Row.fetchAll(
                 db,
-                sql: "SELECT id, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, plaintext, server_at FROM held_envelope WHERE \(filter) ORDER BY queue_number",
+                sql: """
+                    SELECT id, queue_count, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id,
+                      plaintext, server_at
+                    FROM held_envelope WHERE \(filter) ORDER BY queue_count, queue_number
+                    """,
                 arguments: StatementArguments(arguments)
             ).map { r in
-                (id: r["id"] as Int64, q: UInt64(r["queue_number"] as Int64), seq: UInt64(r["seq"] as Int64),
+                (id: r["id"] as Int64, place: Self.heldPlace(r), seq: UInt64(r["seq"] as Int64),
                  conversation: r["conversation_server_id"] as String, sender: r["sender_account"] as String, device: r["sender_device"] as String,
                  client: r["client_id"] as Data, plaintext: r["plaintext"] as Data, serverAt: (r["server_at"] as Int64?).map { UInt64($0) })
             }
@@ -2039,8 +2060,8 @@ extension MessagesEngine {
             // of this moment: an identity change can arrive while its commits are fetched.
             func check(_ chain: MembershipChain) -> OpenOutcome {
                 Opening.check(
-                    p, row: nil, heldAt: Opening.Place(q: held.q, seq: held.seq), own: own.named(ownShownName), prekeyID: h.prekeyID, nowMs: now,
-                    context: OpeningState(pin: s.trust[account], replayed: replayed, chain: chain, nowMs: now)
+                    p, row: nil, heldAt: Opening.Place(q: held.place.number, seq: held.seq), own: own.named(ownShownName), prekeyID: h.prekeyID, nowMs: now,
+                    context: OpeningState(pin: s.trust[account], replayed: replayed, chain: chain, nowMs: now, heldAt: held.place)
                 )
             }
             var outcome = check(chain)
@@ -2084,7 +2105,7 @@ extension MessagesEngine {
             }
             // The server's time when it took it (a countdown counts from it); older held rows have
             // only the sender's.
-            let fields = Wire.EnvelopeFields(q: held.q, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
+            let fields = Wire.EnvelopeFields(q: held.place.number, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
             // Its removal commits with its effect: a failed write keeps it held for the next
             // re-check.
             do { try await applyBody(opened, fields: fields, heldID: held.id) } catch {

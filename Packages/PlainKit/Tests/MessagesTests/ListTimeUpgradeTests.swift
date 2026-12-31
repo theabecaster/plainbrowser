@@ -117,7 +117,7 @@ import Testing
         }
         print("UPGRADE times before \(before.times), after \(after.times), order \(after.order)")
 
-        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence"])
+        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence", "m29.queue-count"])
         // Cat's and Dan's go back to when they were made; the others stay.
         for (id, t) in after.times { #expect(t.list == after.expected[id], "chat \(id)") }
         for id in wrong { #expect(after.times[id]?.list == before.times[id]?.made, "chat \(id)") }
@@ -125,7 +125,9 @@ import Testing
         // Ben's chat, the only one with a message left, leads none of the empty ones made after it.
         #expect(after.order == [5, 4, 3, 2, 1])
         #expect(after.order == after.times.sorted { $0.value.list == $1.value.list ? $0.key > $1.key : $0.value.list > $1.value.list }.map(\.key))
-        #expect(after.contents == before.contents)
+        var contents = after.contents
+        contents["engine_value"]?.removeAll { $0.hasPrefix("'queue.count'") }  // m29's
+        #expect(contents == before.contents)
         // No scan of every message.
         #expect(after.plan.contains { $0.contains("message_on_conversation_sort") }, "\(after.plan)")
         #expect(!after.plan.contains { $0.hasPrefix("SCAN m") || $0 == "SCAN message" }, "\(after.plan)")

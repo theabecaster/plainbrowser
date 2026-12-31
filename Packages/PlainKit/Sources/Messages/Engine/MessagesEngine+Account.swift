@@ -1832,13 +1832,15 @@ extension MessagesEngine {
             struct Stored: Sendable {
                 let id: Data, pub: Data, notBefore: Int64, notAfter: Int64, state: Int64, watermark: Int64?, pk: Data?, sig: Data?
             }
-            let rows = try await startStore.read { db in
-                try Row.fetchAll(db, sql: "SELECT prekey_id, public_key, not_before, not_after, state, watermark, signed_pk, signed_sig FROM own_prekey").map {
+            // One snapshot: a watermark and the place belong to the same queue.
+            let (rows, committed) = try await startStore.read { db in
+                let rows = try Row.fetchAll(db, sql: "SELECT prekey_id, public_key, not_before, not_after, state, watermark, signed_pk, signed_sig FROM own_prekey").map {
                     Stored(
                         id: $0["prekey_id"], pub: $0["public_key"], notBefore: $0["not_before"], notAfter: $0["not_after"], state: $0["state"],
                         watermark: $0["watermark"], pk: $0["signed_pk"], sig: $0["signed_sig"]
                     )
                 }
+                return (rows, try db.int("SELECT queue_committed FROM account WHERE id = 1") ?? 0)
             }
             // Orphans: private prekeys no row records. Only while nothing else can be making
             // prekeys (an enrollment keeps its own beside the session until they are recorded); no
@@ -1850,9 +1852,7 @@ extension MessagesEngine {
                     try? config.secrets.delete(.prekey(id))
                 }
             }
-            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
-            let committed = try await readStore.read { db in try db.int("SELECT queue_committed FROM account WHERE id = 1") ?? 0 }
-            guard s.live else { return }
+            guard s.live, startStore.sameLease(s.store) else { return }
             let version = s.trust[own.account]?.head.list.version ?? 1
             var existing = [Prekey]()
             var held = [(id: ID16, notAfter: UInt64)](), retired = [(id: ID16, watermark: UInt64)]()

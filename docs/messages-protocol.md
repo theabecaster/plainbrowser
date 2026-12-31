@@ -219,6 +219,9 @@ Removal takes effect at a place in the queue, not at the moment a device hears o
   accepted list of the sender and either was never removed, is `pending`, or has `removed_at_q` >
   `q`. The server's ordering (above) puts every envelope `D` legitimately sent before its row.
 - `commit` rows follow the same rule at their own queue number.
+- The queue can begin again at 1. The client counts how often it has, and stores that count with
+  every queue number it keeps (`removed_at_q`, a waiting list's row, a held row). Numbers compare
+  by the count first, and a row taken now is later than every stored one (storage S6.7).
 - Envelopes that do not come from the queue (the NSE's pushed envelope, a `resend`) verify only
   against the current accepted list. Commits fetched for a **bootstrap** verify against any list
   in the actor's chain (§10 rule 1): they are the conversation's past. Commits fetched outside the

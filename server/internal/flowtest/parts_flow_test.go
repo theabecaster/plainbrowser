@@ -109,6 +109,11 @@ func (e *partsEnv) received(id string) string {
 	return fmt.Sprint(e.want(e.call("GET", "/v1/attachments/"+id+"/parts", e.atok, nil), 200, "").Body["received"])
 }
 
+func (e *partsEnv) giveUp(id string) resp {
+	e.t.Helper()
+	return e.call("DELETE", "/v1/attachments/"+id, e.atok, nil)
+}
+
 func (e *partsEnv) state(id string) string {
 	e.t.Helper()
 	return e.text(`SELECT state FROM attachments WHERE id = $1`, id)
@@ -576,10 +581,10 @@ func TestPartsLimits(t *testing.T) {
 	e.want(e.call("GET", "/v1/attachments/"+id+"/parts", e.atok, nil), 429, "rate_limited")
 }
 
-// An upload that ends, by age or by Delete Account, takes no part, not one
+// An upload that ends, by age, Delete Account or give-up, takes no part, not one
 // on its way either, and leaves nothing.
 func TestPartsEnd(t *testing.T) {
-	for _, how := range []string{"age", "delete account"} {
+	for _, how := range []string{"age", "delete account", "give up"} {
 		for _, when := range []string{"before the write", "after the write"} {
 			t.Run(how+" "+when, func(t *testing.T) {
 				e := newPartsEnv(t)
@@ -588,8 +593,12 @@ func TestPartsEnd(t *testing.T) {
 				e.want(e.part(id, object, 0, 16*kib), 200, "")
 				used := e.count(`SELECT n FROM upload_counters WHERE account_id = $1`, e.ana.account)
 				end := func() {
-					if how == "age" {
+					switch how {
+					case "age":
 						e.exec(`UPDATE attachments SET state = 'failed', failed_at = $2 WHERE id = $1`, id, e.clock.Now())
+						return
+					case "give up":
+						e.want(e.giveUp(id), 204, "")
 						return
 					}
 					e.passkeyReauth(e.anaPK, e.atok)
@@ -608,10 +617,10 @@ func TestPartsEnd(t *testing.T) {
 					t.Fatalf("the late part stayed: %v", e.partObjects())
 				}
 				e.want(e.call("GET", "/v1/attachments/"+id, e.btok, nil), 410, "gone")
-				e.run("attachments")
 				e.run("attachment_parts")
+				e.run("attachments")
 				e.nothingLeft(id)
-				if how == "age" {
+				if how != "delete account" {
 					if n := e.count(`SELECT n FROM upload_counters WHERE account_id = $1`, e.ana.account); n != used {
 						t.Fatalf("the quota moved from %d to %d", used, n)
 					}
@@ -695,10 +704,12 @@ func TestPartsCleanup(t *testing.T) {
 	}
 	e.bucket.Fail = nil
 	e.run("attachment_parts")
+	e.run("attachments")
 	e.nothingLeft(sent)
 	if codes := e.app.Devs.ObjectsCheck()(ctx); len(codes) != 0 {
 		t.Fatalf("%v", codes)
 	}
+	e.clock.Advance(24*time.Hour + time.Minute)
 	e.run("attachments")
 	if e.count(`SELECT count(*) FROM attachments`) != 0 {
 		t.Fatal("rows stayed")
@@ -717,6 +728,120 @@ func TestPartsCleanup(t *testing.T) {
 	if len(e.partObjects()) != 0 {
 		t.Fatal("not swept")
 	}
+}
+
+// An upload lives as long as parts come, for 7 days at most; a day without a
+// new part ends it, a repeated one does not count. A whole one is not idle.
+func TestPartsLife(t *testing.T) {
+	e := newPartsEnv(t)
+	object := noise(256*kib, 12)
+	day := 24 * time.Hour
+	pass := func(d time.Duration) {
+		e.clock.Advance(d)
+		e.bindAlive(e.atok)
+		e.bindAlive(e.btok)
+		e.run("attachments")
+	}
+	idle, busy, whole, repeats := e.reserveParts(object, "image"), e.reserveParts(object, "image"), e.reserveParts(object, "image"), e.reserveParts(object, "image")
+	direct, _, _ := e.reserve(e.atok, newBlob(e.conv, "image", 4*kib, 1))
+	e.want(direct, 200, "")
+	e.want(e.part(whole, object, 0, len(object)), 200, "")
+	e.want(e.part(repeats, object, 0, 4*kib), 200, "")
+	pass(time.Hour + time.Second)
+	if e.state(direct.Body["attachment_id"].(string)) != "failed" || e.state(idle) != "reserved" {
+		t.Fatal("a direct upload ends after an hour, one in parts does not")
+	}
+	pass(22 * time.Hour)
+	e.want(e.part(busy, object, 0, 4*kib), 200, "")
+	e.want(e.part(repeats, object, 0, 4*kib), 200, "")
+	pass(time.Hour)
+	if e.state(idle) != "failed" || e.state(repeats) != "failed" || e.state(busy) != "reserved" || e.state(whole) != "reserved" {
+		t.Fatalf("%s %s %s %s", e.state(idle), e.state(repeats), e.state(busy), e.state(whole))
+	}
+	for i := 1; i < 7; i++ {
+		e.want(e.part(busy, object, i*4*kib, (i+1)*4*kib), 200, "")
+		pass(day - time.Hour)
+	}
+	if e.state(busy) != "reserved" || e.state(whole) != "reserved" {
+		t.Fatalf("%s %s", e.state(busy), e.state(whole))
+	}
+	pass(6 * time.Hour)
+	if e.state(busy) != "failed" || e.state(whole) != "failed" {
+		t.Fatalf("after 7 days: %s %s", e.state(busy), e.state(whole))
+	}
+	e.want(e.part(busy, object, 40*kib, 44*kib), 410, "gone")
+	e.run("attachment_parts")
+	e.run("attachments")
+	for _, id := range []string{idle, busy, whole, repeats} {
+		e.nothingLeft(id)
+	}
+}
+
+// Wire §9 "Parts": who may give up what, and what it gives back.
+func TestPartsGiveUp(t *testing.T) {
+	e := newPartsEnv(t)
+	object := noise(64*kib, 13)
+	used := func() (int, int) {
+		return e.count(`SELECT n FROM upload_counters WHERE account_id = $1`, e.ana.account), e.count(`SELECT bytes FROM upload_counters WHERE account_id = $1`, e.ana.account)
+	}
+	untouched, begun := e.reserveParts(object, "image"), e.reserveParts(object, "image")
+	e.want(e.part(begun, object, 0, 32*kib), 200, "")
+	a2, r := e.ana.enroll(e.anaPK)
+	e.want(r, 200, "")
+	for _, tok := range []string{e.btok, a2.token} {
+		e.want(e.call("DELETE", "/v1/attachments/"+begun, tok, nil), 404, "not_found")
+	}
+	e.want(e.call("DELETE", "/v1/attachments/x", e.atok, nil), 404, "not_found")
+	direct, _, _ := e.reserve(e.atok, newBlob(e.conv, "image", 4*kib, 1))
+	e.want(direct, 200, "")
+	e.want(e.giveUp(direct.Body["attachment_id"].(string)), 404, "not_found")
+	n, b := used()
+	for range 3 { // again: the same answer, counted once
+		e.want(e.giveUp(untouched), 204, "")
+		e.want(e.giveUp(begun), 204, "")
+	}
+	if n2, b2 := used(); n2 != n || b2 != b-len(object) {
+		t.Fatalf("quota %d/%d, was %d/%d", n2, b2, n, b)
+	}
+	e.want(e.call("GET", "/v1/attachments/"+begun, e.btok, nil), 410, "gone")
+	e.want(e.call("GET", "/v1/attachments/"+begun+"/parts", e.atok, nil), 410, "gone")
+	e.run("attachment_parts")
+	e.run("attachments")
+	e.nothingLeft(begun)
+	// The cleanup gives nothing back a second time.
+	e.clock.Advance(2 * time.Hour)
+	e.exec(`UPDATE attachments SET counted = false WHERE id = $1`, direct.Body["attachment_id"])
+	e.run("attachments")
+	if n2, b2 := used(); n2 != n || b2 != b-len(object) {
+		t.Fatalf("quota %d/%d after the cleanup", n2, b2)
+	}
+	// The day's count holds against reserving and giving up in turn.
+	e.exec(`UPDATE upload_counters SET n = 199`)
+	e.want(e.giveUp(e.reserveParts(object, "image")), 204, "")
+	bl := newBlob(e.conv, "image", 1, 0)
+	bl.req["resumable"] = true
+	e.want(e.idem("POST", "/v1/attachments", e.atok, ids.NewV7(e.clock.Now()), bl.req), 429, "quota")
+}
+
+// A given-up upload counts in the storage budget until its parts are gone,
+// and one the account may have open is free at once.
+func TestPartsStorage(t *testing.T) {
+	e := newPartsEnv(t)
+	object := noise(64*kib, 14)
+	e.app.Devs.StorageBudget = 100 * kib
+	id := e.reserveParts(object, "image")
+	e.want(e.part(id, object, 0, 32*kib), 200, "")
+	e.want(e.giveUp(id), 204, "")
+	bl := newBlob(e.conv, "image", 1, 0)
+	bl.req["size"], bl.req["resumable"] = 64*kib, true
+	try := func() resp {
+		return e.idem("POST", "/v1/attachments", e.atok, ids.NewV7(e.clock.Now()), bl.req)
+	}
+	e.run("attachments")
+	e.want(try(), 429, "quota")
+	e.run("attachment_parts")
+	e.run("attachments")
+	e.want(try(), 200, "")
 }
 
 // uploader is an account with an upload of its own, the row written as a
@@ -985,5 +1110,72 @@ func TestPartsSweepInPages(t *testing.T) {
 	e.run("sweep")
 	if fmt.Sprint(store.pages, store.left) != "[1000 1000 500] [2500 1500 500]" || len(e.partObjects()) != 0 {
 		t.Fatalf("pages %v, left before each %v", store.pages, store.left)
+	}
+}
+
+// A day without a part passes while one is on the way, in the bucket's write
+// or in the wait for the row: it does not bring the upload back.
+func TestPartUnderWayWhenIdleEnds(t *testing.T) {
+	e := newPartsEnv(t)
+	object := noise(64*kib, 95)
+	second := func(id string) resp {
+		r, _ := e.tryPut(e.atok, id, rangeOf(16*kib, 32*kib, len(object)), object[16*kib:32*kib])
+		return r
+	}
+	for _, inWrite := range []bool{true, false} {
+		id := e.reserveParts(object, "image")
+		e.want(e.part(id, object, 0, 16*kib), 200, "")
+		e.exec(`UPDATE attachments SET last_part_at = $2 WHERE id = $1`, id, e.clock.Now().Add(10*time.Second-24*time.Hour))
+		var r resp
+		if inWrite {
+			e.app.Devs.Bucket = &partHook{Store: e.bucket, onPut: func(context.Context, []byte) error {
+				e.clock.Advance(10 * time.Second)
+				return nil
+			}}
+			r = second(id)
+			e.app.Devs.Bucket = e.bucket
+		} else {
+			r = e.lateRow(id, 10*time.Second, func() resp { return second(id) })
+		}
+		if r.Status != 410 {
+			t.Fatalf("in the write %v: %d %v", inWrite, r.Status, r.Body)
+		}
+		if n := e.count(`SELECT parts_bytes FROM attachments WHERE id = $1`, id); n != 16*kib {
+			t.Fatalf("in the write %v: %d bytes", inWrite, n)
+		}
+		e.want(e.call("GET", "/v1/attachments/"+id+"/parts", e.atok, nil), 410, "gone")
+		e.want(e.finalize(id), 410, "gone")
+	}
+	if n := len(e.partObjects()); n != 2 {
+		t.Fatalf("%d objects, want the two first parts", n)
+	}
+}
+
+// The end holds from its instant, before any cleanup has run: a part a day
+// late does not bring the upload back.
+func TestPartsEndBeforeTheJob(t *testing.T) {
+	e := newPartsEnv(t)
+	object := noise(64*kib, 93)
+	untouched, begun := e.reserveParts(object, "image"), e.reserveParts(object, "image")
+	e.want(e.part(begun, object, 0, 16*kib), 200, "")
+	e.clock.Advance(24*time.Hour - time.Second)
+	e.bindAlive(e.atok)
+	for _, id := range []string{untouched, begun} {
+		e.want(e.call("GET", "/v1/attachments/"+id+"/parts", e.atok, nil), 200, "")
+		e.want(e.finalize(id), 409, "not_uploaded")
+	}
+	e.clock.Advance(time.Second)
+	for _, id := range []string{untouched, begun} {
+		e.want(e.part(id, object, 16*kib, 32*kib), 410, "gone")
+		e.want(e.part(id, object, 0, 16*kib), 410, "gone")
+		e.want(e.call("GET", "/v1/attachments/"+id+"/parts", e.atok, nil), 410, "gone")
+		e.want(e.finalize(id), 410, "gone")
+		if e.state(id) != "reserved" {
+			t.Fatal("the cleanup ran: this proves nothing")
+		}
+	}
+	e.run("attachments")
+	if e.state(untouched) != "failed" || e.state(begun) != "failed" || len(e.partObjects()) != 1 {
+		t.Fatalf("%s %s %v", e.state(untouched), e.state(begun), e.partObjects())
 	}
 }

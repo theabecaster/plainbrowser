@@ -456,7 +456,8 @@ The wire spec (§9) owns reserve, finalize, download and the row states `reserve
 Each step is its own transaction over at most 500 rows.
 
 1. **Stale reservations.** Rows `reserved`, or `finalizing` with an attempt older than 10
-   minutes, whose reservation is older than 1 hour: set `failed` and `failed_at = now()`
+   minutes, whose reservation is older than 1 hour, an upload in parts only once it is 7 days old
+   or, not whole, had no new part for 24 hours: set `failed` and `failed_at = now()`
    (conditionally on the state and attempt id read), and in the same transaction subtract the
    reservation from its upload counter, once; not one that stored a part, or reserving and giving
    up in turn would pass the day quota.
@@ -467,9 +468,9 @@ Each step is its own transaction over at most 500 rows.
    it (wire §9); 2xx or "not found" marks it.
 4. **Objects.** For rows `failed` whose objects are not yet marked gone: delete the staging
    object and the final object. A 2xx or "not found" answer for both sets `objects_gone_at`;
-   anything else leaves the row for the next pass.
-5. **Rows.** Delete rows with `objects_gone_at` more than 24 hours old; of an upload in parts only
-   once `parts_gone_at` is set.
+   anything else leaves the row for the next pass. An upload in parts comes once its parts are
+   gone, so the storage budget counts it until then.
+5. **Rows.** Delete rows with `objects_gone_at` more than 24 hours old.
 
 **Parts** (wire §9 "Parts") lie under `parts/<random>/`, one object each. The `assemble` job reads
 an upload's parts in order, at most 4 MiB ahead, and streams them into the final object in one PUT
@@ -497,7 +498,7 @@ database can make it delete a live file.
 |---|---|---|
 | The final-object prefix | 31 days, unless a `final` row that has not expired names the object | A final object's life is 30 days from finalize. A row can only spare an object, never condemn one. The job is daily, so an object with no such row is gone at most 32 days after it was written |
 | The staging prefix | 1 day | A staging object lives 1 hour |
-| `parts/` | 8 days | An upload in parts ends before that |
+| `parts/` | 8 days | An upload in parts ends after 7 days |
 | `deleted/`, `removed/` | 35 days | 6.3 |
 | `banned/`, `restores/` | never | |
 
@@ -687,8 +688,8 @@ address: nothing is mailed; `team status` shows the state.
 | `seq` floor after restore number `k` | `k × 2^40`; at most 8,000 restores |
 | Scheduler and check evaluation | 60 s |
 | Reconcile and `account_deleted` fan-out | Within 10 minutes |
-| Stale reservation | 1 hour; `finalizing` attempt 10 minutes (wire) |
-| Attachment life | 30 days; age sweep at 31 days; staging sweep at 1 day |
+| Stale reservation | 1 hour; `finalizing` attempt 10 minutes (wire); an upload in parts 7 days, or 24 hours without a new part |
+| Attachment life | 30 days; age sweep at 31 days; staging sweep at 1 day, parts at 8 days |
 | `failed` attachment rows | Deleted 24 hours after their objects are gone |
 | Old database after a restore | Retired within 3 days |
 | Drill | Before phase 1, before public, after any change to 7.3 or 7.4 |

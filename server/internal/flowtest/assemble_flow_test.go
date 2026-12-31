@@ -127,8 +127,8 @@ func TestAssembleWrongWhole(t *testing.T) {
 	e.want(e.finalize(id), 410, "gone")
 	e.want(e.part(id, object, 0, 32*kib), 410, "gone")
 	e.clock.Advance(2 * time.Minute)
-	e.run("attachments")
 	e.run("attachment_parts")
+	e.run("attachments")
 	e.nothingLeft(id)
 }
 
@@ -192,7 +192,7 @@ func TestAssembleFenced(t *testing.T) {
 	}
 }
 
-// The upload ends, by age or by Delete Account, before the object is
+// The upload ends, by age, Delete Account or give-up, before the object is
 // written, after it, and with the process gone in between: nothing stays.
 func TestAssembleAgainstTheEnd(t *testing.T) {
 	ends := map[string]func(e *partsEnv, id string){
@@ -203,6 +203,7 @@ func TestAssembleAgainstTheEnd(t *testing.T) {
 			e.passkeyReauth(e.anaPK, e.atok)
 			e.want(e.call("POST", "/v1/account/delete", e.atok, map[string]any{}), 200, "")
 		},
+		"give up": func(e *partsEnv, id string) { e.want(e.giveUp(id), 204, "") },
 	}
 	for name, end := range ends {
 		for _, when := range []string{"before the write", "after the write", "after the write, process gone", "end first", "assembled first"} {
@@ -227,6 +228,7 @@ func TestAssembleAgainstTheEnd(t *testing.T) {
 				e.app.Devs.Bucket = e.bucket
 				switch when {
 				case "after the write, process gone":
+					e.run("attachment_parts")
 					e.run("attachments") // too early: the attempt may still write
 					if err := e.bucket.Put(context.Background(), "final/"+id, []byte("x")); err != nil {
 						t.Fatal(err)
@@ -235,6 +237,13 @@ func TestAssembleAgainstTheEnd(t *testing.T) {
 					if e.state(id) != "final" {
 						t.Fatal(e.state(id))
 					}
+					if name == "give up" { // too late: it is an attachment like any other
+						e.want(e.giveUp(id), 409, "already_final")
+						if len(e.opened(id)) != 64*kib {
+							t.Fatal("the object went")
+						}
+						return
+					}
 					end(e, id)
 				}
 				if e.state(id) != "failed" {
@@ -242,8 +251,8 @@ func TestAssembleAgainstTheEnd(t *testing.T) {
 				}
 				e.want(e.call("GET", "/v1/attachments/"+id, e.btok, nil), 410, "gone")
 				e.clock.Advance(2 * time.Minute)
-				e.run("attachments")
 				e.run("attachment_parts")
+				e.run("attachments")
 				e.nothingLeft(id)
 				e.clock.Advance(24*time.Hour + time.Minute)
 				e.run("attachments")
@@ -638,4 +647,20 @@ func TestAssembleLostOnlyPart(t *testing.T) {
 	if e.state(id) != "failed" || quota() != used {
 		t.Fatalf("%s, quota %s, was %s", e.state(id), quota(), used)
 	}
+	id = lose()
+	used = quota()
+	e.want(e.giveUp(id), 204, "")
+	if quota() != used {
+		t.Fatalf("quota %s, was %s", quota(), used)
+	}
+	// Whole for two days before the loss shows: not idle at that moment.
+	id = e.sendAll(object, 32*kib)
+	e.clock.Advance(48 * time.Hour)
+	e.bindAlive(e.atok)
+	for _, o := range e.partObjects() {
+		_ = e.bucket.Delete(ctx, o.Key)
+	}
+	e.run("assemble")
+	e.run("attachments")
+	e.want(e.part(id, object, 0, 32*kib), 200, "")
 }

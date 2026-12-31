@@ -34,7 +34,10 @@ const (
 	// upload's whole size from its reserve, whatever arrived.
 	openUploadsMax     = 50
 	openUploadBytesMax = 512 << 20
-	partsLife          = time.Hour
+	// An unfinished upload ends partsLife after its reserve, and once no part
+	// came for partsIdle.
+	partsLife = 7 * 24 * time.Hour
+	partsIdle = 24 * time.Hour
 	// A claim outlives any request that made it: the write to the bucket and
 	// the note of it end within partWriteTimeout.
 	partClaimAge     = 2 * time.Minute
@@ -50,7 +53,7 @@ const (
 	partSmall       = 64 << 10
 	partLargeMemory = 48 << 20
 	clearPartsBatch = 50
-	// An upload ends 7 days after its reserve at the latest.
+	// Past partsLife and any cleanup of it.
 	sweepPartsAge = 8 * 24 * time.Hour
 )
 
@@ -58,6 +61,7 @@ var (
 	limParts = ratelimit.Rule{Bucket: "attachment_parts", Limit: 2400, Window: time.Hour}
 
 	errPartConflict = httpx.E(http.StatusConflict, "part_conflict", "the range overlaps another part, or holds other bytes")
+	errAlreadyFinal = httpx.E(http.StatusConflict, "already_final", "the upload is finished")
 	errPartRunning  = &httpx.Error{Status: http.StatusConflict, Code: "idempotency_in_progress", Message: "this range is being written", RetryAfter: 1}
 	errPartMemory   = &httpx.Error{Status: http.StatusServiceUnavailable, Code: "unavailable", Message: "too many parts at once", RetryAfter: 5, Expected: true}
 	errOpenUploads  = &httpx.Error{Status: http.StatusTooManyRequests, Code: "quota", Message: "too many unfinished uploads", RetryAfter: 3600}
@@ -144,6 +148,18 @@ type upload struct {
 	Bytes   int64
 	EndsAt  time.Time
 	Attempt *time.Time // when the assembly that has it began
+	// Reserved, and Last: when a new part last came, nil if none ever did.
+	Reserved time.Time
+	Last     *time.Time
+}
+
+// idle says an upload that is not whole had no new part for too long.
+func (u *upload) idle(now time.Time) bool {
+	since := u.Reserved
+	if u.Last != nil {
+		since = *u.Last
+	}
+	return !u.whole() && now.Sub(since) >= partsIdle
 }
 
 func (u *upload) prefix() string {
@@ -169,7 +185,7 @@ func (u *upload) open(now time.Time) error {
 		return errGone
 	case u.State == "final", u.State == "finalizing" && u.Attempt != nil && now.Sub(*u.Attempt) < finalizeAttemptAge:
 		return nil
-	case !u.EndsAt.After(now):
+	case !u.EndsAt.After(now), u.idle(now):
 		return errGone
 	}
 	return nil
@@ -179,9 +195,9 @@ func (u *upload) open(now time.Time) error {
 // does not exist. lock is "" or "FOR UPDATE".
 func ownUpload(ctx context.Context, q db.Querier, sess *auth.Session, id ids.ID, lock string) (*upload, error) {
 	u := upload{ID: id}
-	err := q.QueryRow(ctx, `SELECT size, sha256, staging_key, state, parts_unit, parts_bytes, ends_at, attempt_at FROM attachments
+	err := q.QueryRow(ctx, `SELECT size, sha256, staging_key, state, parts_unit, parts_bytes, ends_at, attempt_at, reserved_at, last_part_at FROM attachments
 		WHERE id = $1 AND account_id = $2 AND device_id = $3 AND parts_unit IS NOT NULL `+lock, id, sess.Account, *sess.Device).
-		Scan(&u.Size, &u.SHA256, &u.Staging, &u.State, &u.Unit, &u.Bytes, &u.EndsAt, &u.Attempt)
+		Scan(&u.Size, &u.SHA256, &u.Staging, &u.State, &u.Unit, &u.Bytes, &u.EndsAt, &u.Attempt, &u.Reserved, &u.Last)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, httpx.ErrNotFound
 	}
@@ -435,6 +451,55 @@ func (s *Service) HandleParts(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"attachment_id": id, "size": u.Size, "received": received, "complete": u.whole(),
 		"final": u.State == "final", "unit": u.Unit, "max": u.maxPart(), "ends_at": u.EndsAt.UnixMilli()})
+	return nil
+}
+
+// HandleGiveUp is DELETE /v1/attachments/{id}: the reserving device ends an
+// unfinished upload in parts. Its bytes leave the day quota only when no part
+// was stored, and the reservation never does, or reserving and giving up in
+// turn would pass the quota.
+func (s *Service) HandleGiveUp(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
+	if err != nil {
+		return err
+	}
+	id, err := ids.Parse(r.PathValue("id"))
+	if err != nil {
+		return httpx.ErrNotFound
+	}
+	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limParts); err != nil {
+		return err
+	}
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		u, err := ownUpload(ctx, tx, sess, id, "FOR UPDATE")
+		if err != nil {
+			return err
+		}
+		switch u.State {
+		case "final":
+			return errAlreadyFinal
+		case "failed":
+			return nil
+		}
+		now := s.now()
+		if _, err := tx.Exec(ctx, `UPDATE attachments SET state = 'failed', failed_at = $2, counted = false WHERE id = $1`, id, now); err != nil {
+			return err
+		}
+		if u.Last != nil {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE upload_counters c SET bytes = greatest(c.bytes - a.size, 0) FROM attachments a
+			WHERE a.id = $1 AND c.account_id = a.account_id AND c.day = (a.reserved_at AT TIME ZONE 'UTC')::date`, id)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if s.PartsDone != nil {
+		s.PartsDone()
+	}
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 

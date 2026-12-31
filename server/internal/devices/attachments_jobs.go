@@ -94,16 +94,17 @@ func (s *Service) deleteKeys(ctx context.Context, keys []string) error {
 func (s *Service) RunAttachments(ctx context.Context) error {
 	now := s.now()
 	// 1. Stale reservations: reserved, or finalizing with an attempt older
-	// than 10 minutes, whose reservation is older than 1 hour. Failed
-	// conditionally on the state and attempt read, and the reservation
+	// than 10 minutes, whose reservation is older than 1 hour; an upload in
+	// parts at its own end, or idle and not whole. Failed conditionally on the state and attempt read, and the reservation
 	// leaves its upload counter once.
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `UPDATE attachments a SET state = 'failed', failed_at = $1, counted = false
 			FROM (SELECT id, counted AS was FROM attachments WHERE reserved_at < $2 AND (state = 'reserved'
 				OR (state = 'finalizing' AND (attempt_at IS NULL OR attempt_at < $3)))
+				AND (parts_unit IS NULL OR ends_at <= $1 OR parts_bytes < size AND coalesce(last_part_at, reserved_at) <= $5)
 				ORDER BY reserved_at LIMIT $4 FOR UPDATE SKIP LOCKED) p
 			WHERE a.id = p.id
-			RETURNING a.account_id, a.size, a.reserved_at, p.was AND a.last_part_at IS NULL`, now, now.Add(-staleReservation), now.Add(-staleAttempt), attachmentBatch)
+			RETURNING a.account_id, a.size, a.reserved_at, p.was AND a.last_part_at IS NULL`, now, now.Add(-staleReservation), now.Add(-staleAttempt), attachmentBatch, now.Add(-partsIdle))
 		if err != nil {
 			return err
 		}
@@ -224,10 +225,11 @@ func (s *Service) RunAttachments(ctx context.Context) error {
 		}
 	}
 	// 4. Objects of failed rows: staging and final. Both gone marks the row;
-	// anything else leaves it for the next pass. An assembly the row's end
-	// overtook may still write the final object: it is waited for.
+	// anything else leaves it for the next pass. An upload in parts comes after
+	// its parts (ClearParts), so the storage budget counts it until then, and
+	// after an assembly its end overtook, which may still write the object.
 	rows, err = s.Pool.Query(ctx, `SELECT id, staging_key FROM attachments WHERE state = 'failed' AND objects_gone_at IS NULL
-		AND (parts_unit IS NULL OR attempt_at IS NULL OR attempt_at <= $2)
+		AND (parts_unit IS NULL OR parts_gone_at IS NOT NULL AND (attempt_at IS NULL OR attempt_at <= $2))
 		ORDER BY failed_at LIMIT $1`, attachmentBatch, now.Add(-finalizeAttemptAge))
 	if err != nil {
 		return err

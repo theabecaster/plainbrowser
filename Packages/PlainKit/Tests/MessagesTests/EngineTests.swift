@@ -659,10 +659,10 @@ import Testing
         await pair.stop()
     }
 
-    /// An open gallery must not act on its old list while the acknowledgement is delayed.
+    /// An open gallery must not act on its old list while the lists are still being read.
     @Test func unsendCommittedBumpsGalleryRevisionBeforeMessagesChanged() async throws {
         let pair = try await Pair.make()
-        let ack = "POST /v1/queue"
+        let lists = ListsHeld()
         do {
             let service = await MainActor.run { MessagesService(backend: pair.ben.engine) }
             try await eventually("Ben's service is ready") { await service.account.isReady }
@@ -683,13 +683,16 @@ import Testing
                 (service.galleryRevisions[chatKey] ?? 0, service.messageChangeCount(for: pair.conversation))
             }
 
-            await pair.server.hold(ack, of: "ben")
+            await pair.ben.engine.setPublishHook { stage in
+                if stage == .beforeRead { await lists.wait() }
+                return true
+            }
             try await pair.ana.engine.unsend(messageID: mine, conversationID: pair.conversation)
-            try await eventually("Ben committed the unsend while ack is held") {
-                let waitingAck = await pair.server.waitingCount(ack) > 0
+            try await eventually("Ben committed the unsend while his lists are held") {
+                let waiting = await lists.isWaiting
                 let committed = await pair.ben.texts(in: pair.conversation) == ["<unsent>"]
                 let changes = await service.messageChangeCount(for: pair.conversation)
-                return waitingAck && committed && changes > changesBefore
+                return waiting && committed && changes > changesBefore
             }
 
             let (revisionAtCommit, threadStillHasOriginal) = await MainActor.run {
@@ -701,7 +704,7 @@ import Testing
             #expect(threadStillHasOriginal, "thread reload still waits for .messagesChanged")
             #expect(revisionAtCommit > revisionBefore, "galleryRevisions bumps on .messagesCommitted before .messagesChanged")
 
-            await pair.server.release(ack)
+            await lists.release()
             try await eventually("Ben's thread reloads and galleryRevisions advances on .messagesChanged") {
                 let (revisionAfter, isUnsent) = await MainActor.run {
                     (
@@ -713,7 +716,7 @@ import Testing
             }
             await pair.stop()
         } catch {
-            await pair.server.release(ack)
+            await lists.release()
             await pair.stop()
             throw error
         }
@@ -722,7 +725,7 @@ import Testing
     /// So an open gallery blocks them right away.
     @Test func unsendCommittedRecordsGalleryRemovalBeforeMessagesChanged() async throws {
         let pair = try await Pair.make()
-        let ack = "POST /v1/queue"
+        let lists = ListsHeld()
         do {
             let service = await MainActor.run { MessagesService(backend: pair.ben.engine) }
             try await eventually("Ben's service is ready") { await service.account.isReady }
@@ -749,13 +752,16 @@ import Testing
             }
             #expect(cursorBefore.messages.isEmpty, "nil cursor returns only the current cursor")
 
-            await pair.server.hold(ack, of: "ben")
+            await pair.ben.engine.setPublishHook { stage in
+                if stage == .beforeRead { await lists.wait() }
+                return true
+            }
             try await pair.ana.engine.unsend(messageID: mine, conversationID: pair.conversation)
-            try await eventually("Ben committed the unsend while ack is held") {
-                let waitingAck = await pair.server.waitingCount(ack) > 0
+            try await eventually("Ben committed the unsend while his lists are held") {
+                let waiting = await lists.isWaiting
                 let committed = await pair.ben.texts(in: pair.conversation) == ["<unsent>"]
                 let changes = await service.messageChangeCount(for: pair.conversation)
-                return waitingAck && committed && changes > changesBefore
+                return waiting && committed && changes > changesBefore
             }
 
             let (removedAtCommit, nilAtCommit, afterCursor, revisionAtCommit, threadStillHasOriginal) = await MainActor.run {
@@ -775,7 +781,7 @@ import Testing
             #expect(nilAtCommit == GalleryRemoved(cursor: removedAtCommit.cursor))
             #expect(afterCursor == GalleryRemoved(cursor: removedAtCommit.cursor))
 
-            await pair.server.release(ack)
+            await lists.release()
             try await eventually("Ben's thread reloads as unsent") {
                 await MainActor.run { thread.messages.first { $0.id == mine }?.content == .unsent }
             }
@@ -805,7 +811,7 @@ import Testing
 
             await pair.stop()
         } catch {
-            await pair.server.release(ack)
+            await lists.release()
             await pair.stop()
             throw error
         }
@@ -1302,5 +1308,23 @@ import Testing
         #expect(!after.signedIn && after.generation > session.generation && after.accountID == nil)
         #expect(!FileManager.default.fileExists(atPath: files.trustSnapshot.path))
         await pair.stop()
+    }
+}
+
+/// Holds `publishAll` before it reads, until released: the time between a commit and its reload.
+private actor ListsHeld {
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var isOpen = false
+    var isWaiting: Bool { !waiting.isEmpty }
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func release() {
+        isOpen = true
+        for held in waiting { held.resume() }
+        waiting = []
     }
 }

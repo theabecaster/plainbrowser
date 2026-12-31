@@ -916,7 +916,12 @@ Accepted limits:
   to `queue_committed` (no attachment holds it, S6.4), and only when that is above `queue_acked`. It never acknowledges above `queue_committed`. On the
   server's answer it stores `queue_acked = max(queue_acked, floor)` in its next write. A crash
   between commit and acknowledgement makes the server redeliver; S6.5 turns every redelivered
-  entry into a replay.
+  entry into a replay. The batch is shown before that: once the batch is stored, its receipts and
+  read state too (in a write of their own) and late mention cards are taken back, the lists and the
+  open chat are published, and only then the acknowledgement and the read position are sent. A
+  stalled or failed request changes nothing shown. The next batch waits for both. A batch's
+  rows, their acknowledgement and its answer belong to the same queue position; the transaction that
+  stores a row checks it.
 - **S6.9 Counters in the same transaction.** Inserting, unsending or deleting a message and
   moving `read_seq` update `conversation.last_seq`, `unread_count`, `unread_badge`,
   `unread_pings`, `last_activity_at` and `preview_message_id` in the same transaction. Invariants,

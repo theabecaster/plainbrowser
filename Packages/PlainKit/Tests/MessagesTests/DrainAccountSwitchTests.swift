@@ -147,15 +147,20 @@ import UniformTypeIdentifiers
             await benPhone.item("seed", in: conversation)?.delivery == .read
         }
 
-        // Her batch then suspends after gathering the receipts, before `flushReceipts()`.
-        await server.hold("/v1/queue/ack", of: "ana")
+        // Her batch then stops at its second row: the first one's receipts are gathered and not yet
+        // stored.
+        try await device.engine.closeForTest()
         _ = await benPhone.send("hello", in: conversation)
-        try await eventually("ana's queue ack is in flight") {
-            await server.waitingCount("/v1/queue/ack") == 1
-        }
         try await eventually("ben's message is sent") {
             await benPhone.item("hello", in: conversation)?.delivery ?? .sending >= .sent
         }
+        await server.inject([
+            "kind": "block", "at": await device.engine.nowMs, "account_id": ID16.random().uuidString, "blocked": true,
+        ], to: "ana")
+        let gate = RowGate(holdOnCall: 2)
+        await device.engine.setQueueRowBeforeHandle { await gate.pass() }
+        await device.engine.setActive(true)
+        try await eventually("held before the second row") { await gate.isHeld }
         #expect(await device.engine.pendingDelivered.isEmpty == false)
         #expect(await device.engine.pendingRead.isEmpty == false)
 
@@ -181,7 +186,8 @@ import UniformTypeIdentifiers
         #expect(await device.engine.pendingDelivered.isEmpty)
         #expect(await device.engine.pendingRead.isEmpty)
 
-        await server.release("/v1/queue/ack")
+        await device.engine.setQueueRowBeforeHandle(nil)
+        await gate.release()
         try await eventually("ben connected") { await device.probe.connection == .connected }
 
         let benStore = try #require(await device.engine.store)
@@ -321,7 +327,7 @@ import UniformTypeIdentifiers
         ])
         let blockRow = try Wire.decode(Wire.QueueRow.self, from: blockData)
         let gateBefore = await device.engine.processGate
-        let streamBatch = Task { await device.engine.process([blockRow]) }
+        let streamBatch = Task { await device.engine.process([blockRow], resets: 0) }
         try await eventually("stream batch queued behind the first") {
             await device.engine.processGate != gateBefore
         }

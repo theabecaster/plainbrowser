@@ -940,17 +940,27 @@ extension MessagesEngine {
     /// tap. `unsends_done` only once every card has a durable outcome: its unsend stored, or a
     /// definite no. A read or write that failed leaves it owed to the next upkeep. It stops once
     /// another session is active: the unsend path writes to the store signed in now.
+    /// `untilCovered`: with a pass running, waits for the one after it and answers with its outcome.
     @discardableResult
-    private func takeBackMentionCards(_ key: String, id: UUID, session: CommentWorkSession) async -> Bool {
+    private func takeBackMentionCards(_ key: String, id: UUID, session: CommentWorkSession, untilCovered: Bool = false) async -> Bool {
+        guard let s = scope else { return false }
         // One pass per comment at a time: one asked meanwhile runs after it, on the cards as they
         // are then, and only the last pass's outcome is stored. An older pass that read the cards
         // before a late one arrived would mark the take-back done.
         if commentTakeBacksRunning[key] != nil {
             commentTakeBacksRunning[key] = true
-            return false
+            guard untilCovered else { return false }
+            return await withCheckedContinuation { s.commentTakeBackWaiters[key, default: []].append($0) }
         }
         commentTakeBacksRunning[key] = false
-        defer { commentTakeBacksRunning[key] = nil }
+        let done = await takeBackPasses(key, id: id, session: session)
+        // On the session the pass began in, signed out since or not: a waiter is never left behind.
+        s.commentTakeBacksRunning[key] = nil
+        for waiter in s.commentTakeBackWaiters.removeValue(forKey: key) ?? [] { waiter.resume(returning: done) }
+        return done
+    }
+
+    private func takeBackPasses(_ key: String, id: UUID, session: CommentWorkSession) async -> Bool {
         while true {
             guard let settled = await takeBackPass(key, id: id, session: session) else { return false }
             if commentTakeBacksRunning[key] == true {
@@ -1033,20 +1043,27 @@ extension MessagesEngine {
 
     /// A mention card of a confirmed retraction that reached this device after it (from another of
     /// the account's phones) is taken back on arrival, for 24 hours. `unsends_done` is reset before
-    /// any unsend, so one that fails stays owed.
-    func takeBackLateMentionCards() async {
+    /// any unsend, so one that fails stays owed. `untilCovered`: returns only after a scan that
+    /// began after this call, so a batch never shows a card that is about to go. A scan asks
+    /// nothing of the network.
+    func takeBackLateMentionCards(untilCovered: Bool = false) async {
+        guard let s = scope else { return }
         // One asked meanwhile runs after it, so only the last scan, which saw every card, sets or
         // clears what is owed.
-        if commentLateScanRunning {
-            commentLateScanAgain = true
+        if s.commentLateScanRunning {
+            s.commentLateScanAgain = true
+            if untilCovered { await withCheckedContinuation { s.commentLateScanWaiters.append($0) } }
             return
         }
-        commentLateScanRunning = true
-        defer { commentLateScanRunning = false }
+        s.commentLateScanRunning = true
         repeat {
-            commentLateScanAgain = false
+            s.commentLateScanAgain = false
             await lateTakeBackScan()
-        } while commentLateScanAgain
+        } while s.commentLateScanAgain
+        s.commentLateScanRunning = false
+        let waiters = s.commentLateScanWaiters
+        s.commentLateScanWaiters = []
+        for waiter in waiters { waiter.resume() }
     }
 
     private func lateTakeBackScan() async {
@@ -1070,7 +1087,7 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE comment_retraction SET unsends_done = 0 WHERE comment_id = ? AND phase = 1", arguments: [key])
             }
             reopened = reopened || stored != nil
-            let done = await takeBackMentionCards(key, id: id, session: session)
+            let done = await takeBackMentionCards(key, id: id, session: session, untilCovered: true)
             // Owed in memory too, whatever the store says: an older pass that read the cards before
             // this one's arrived may still mark the take-back done after this reopen. Kept until a
             // run finishes it.

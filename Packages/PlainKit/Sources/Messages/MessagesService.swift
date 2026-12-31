@@ -261,9 +261,9 @@ public final class MessagesService {
         case .sessionEnd(let end):
             if sessionEnd != end { sessionEnd = end }
         case .messagesCommitted(let ids, let removedMessages):
-            // Before the network acknowledgement returns, and removals before `galleryRevisions` is
-            // bumped, so open galleries see a removal right away. The thread reload still waits for
-            // `.messagesChanged`.
+            // Removals before `galleryRevisions` is bumped, so open galleries see a removal right
+            // away. The thread reloads on `.messagesChanged`, once the read state and the late cards
+            // are settled.
             recordGalleryRemovals(removedMessages)
             var bumped = Set<String>()
             for id in ids {

@@ -1420,10 +1420,11 @@ and the session token are this-device-only Keychain items.
   2. **It opens, and a page inside is damaged.** Only three steps count, because the account stands
      still without them: storing what the queue brought, with the look at what it already holds; the
      outbox's writes, with the look for what is due; and the write that gives the store to a new
-     device (S11.1). A history that cannot be read counts for nothing. The step is noted in `store-check`, for the device it was met under. The next launch
-     repairs and checks with `integrity_check`: `quick_check` passes over an index with a wrong entry,
-     and fails on a search index that a rebuild cures. A repair cures wrong entries; it cannot cure an
-     index page that is overwritten whole. Well: the note goes. Not well: the note says so, and the
+     device (S11.1). A history that cannot be read counts for nothing. The step is noted in
+     `store-check`, for the device it was met under. The next launch repairs and checks with
+     `integrity_check`: `quick_check` passes over an index with a wrong entry, and fails on a search
+     index that a rebuild cures. A repair cures wrong entries; it cannot cure an index page that is
+     overwritten whole. Well: the note goes. Not well: the note says so, and the
      store is used as before. If the same kind of step fails on it again, in that launch or a later
      one, the next launch repairs and checks once more, and resets if the fault is still there. So a
      first repair and the reset are always a launch apart. A step that goes through whole, its look

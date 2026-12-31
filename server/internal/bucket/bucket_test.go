@@ -227,3 +227,27 @@ func TestMemoryConcurrent(t *testing.T) {
 		t.Fatalf("%d objects", len(objs))
 	}
 }
+
+func TestMemoryPutStream(t *testing.T) {
+	m, _ := newTestMemory()
+	ctx := context.Background()
+	body := []byte("the whole object")
+	sum := sha256.Sum256(body)
+	size := int64(len(body))
+	if err := m.PutStream(ctx, "k", size, sum[:], bytes.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := m.Get(ctx, "k"); !bytes.Equal(got, body) {
+		t.Fatalf("%q", got)
+	}
+	for _, r := range []string{"the whole objecT", "the whole objec", "the whole object!"} {
+		if err := m.PutStream(ctx, "bad", size, sum[:], strings.NewReader(r)); err == nil || m.Has("bad") {
+			t.Errorf("%q: %v", r, err)
+		}
+	}
+	lost := errors.New("answer lost")
+	m.FailAfter = func(op, key string) error { return lost }
+	if err := m.PutStream(ctx, "l", size, sum[:], bytes.NewReader(body)); !errors.Is(err, lost) || !m.Has("l") {
+		t.Fatalf("%v", err)
+	}
+}

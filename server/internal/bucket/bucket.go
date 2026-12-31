@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"sort"
 	"strconv"
@@ -42,6 +43,10 @@ type Info struct {
 // it returns nil (a 2xx answer); every call is idempotent.
 type Store interface {
 	Put(ctx context.Context, key string, body []byte) error
+	// PutStream stores the size bytes of body, which have this SHA-256,
+	// without holding them. A body that errors, ends early or has another
+	// hash stores nothing. Only ctx bounds its time.
+	PutStream(ctx context.Context, key string, size int64, sha256 []byte, body io.Reader) error
 	Get(ctx context.Context, key string) ([]byte, error)
 	Delete(ctx context.Context, key string) error
 	// List returns every object under prefix, with LastModified.
@@ -142,6 +147,32 @@ func (m *Memory) Put(ctx context.Context, key string, body []byte) error {
 	}
 	m.objects[key] = memObject{body: append([]byte(nil), body...), at: m.now()}
 	return m.end("put", key)
+}
+
+// PutStream reads body to its end, then stores it. The hooks see the op
+// "put_stream" once the body is read.
+func (m *Memory) PutStream(ctx context.Context, key string, size int64, sum []byte, body io.Reader) error {
+	if err := checkPutStream(key, size, sum); err != nil {
+		return err
+	}
+	data, err := io.ReadAll(io.LimitReader(body, size+1))
+	if err != nil {
+		return err
+	}
+	got := sha256.Sum256(data)
+	if int64(len(data)) != size || !bytes.Equal(got[:], sum) {
+		return errors.New("bucket: put stream: the body is not the announced one")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.begin("put_stream", key); err != nil {
+		return err
+	}
+	m.objects[key] = memObject{body: data, at: m.now()}
+	return m.end("put_stream", key)
 }
 
 // Get returns the object's body.
@@ -411,6 +442,19 @@ func putHeaders(size int64, sum []byte) map[string]string {
 		"Content-Length":        strconv.FormatInt(size, 10),
 		"x-amz-checksum-sha256": base64.StdEncoding.EncodeToString(sum),
 	}
+}
+
+func checkPutStream(key string, size int64, sum []byte) error {
+	if err := validateKey(key); err != nil {
+		return err
+	}
+	if size < 1 {
+		return errors.New("bucket: put stream: empty body")
+	}
+	if len(sum) != sha256.Size {
+		return errors.New("bucket: put stream: SHA-256 must be 32 bytes")
+	}
+	return nil
 }
 
 func checkPresignPut(key string, size int64, sum []byte, expires time.Duration) error {

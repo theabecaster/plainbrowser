@@ -626,10 +626,21 @@ func TestPartsEnd(t *testing.T) {
 	}
 }
 
-// orderHook runs a step right before or right after a Put lands.
+// orderHook runs a step right before or right after a write lands.
 type orderHook struct {
 	bucket.Store
 	before, after func()
+}
+
+func (h *orderHook) PutStream(ctx context.Context, key string, size int64, sum []byte, body io.Reader) error {
+	if h.before != nil {
+		h.before()
+	}
+	err := h.Store.PutStream(ctx, key, size, sum, body)
+	if h.after != nil {
+		h.after()
+	}
+	return err
 }
 
 func (h *orderHook) Put(ctx context.Context, key string, body []byte) error {

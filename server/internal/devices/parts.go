@@ -143,6 +143,7 @@ type upload struct {
 	Unit    int64
 	Bytes   int64
 	EndsAt  time.Time
+	Attempt *time.Time // when the assembly that has it began
 }
 
 func (u *upload) prefix() string {
@@ -160,9 +161,15 @@ func (u *upload) whole() bool { return u.Bytes == u.Size }
 // maxPart is the longest part the grid allows.
 func (u *upload) maxPart() int64 { return partMax / u.Unit * u.Unit }
 
-// open refuses an upload that takes no more parts.
+// open refuses an upload that has ended, whether or not the job has failed
+// it yet. An assembly that runs at the end may finish.
 func (u *upload) open(now time.Time) error {
-	if u.State == "failed" || u.State != "final" && !u.whole() && !u.EndsAt.After(now) {
+	switch {
+	case u.State == "failed":
+		return errGone
+	case u.State == "final", u.State == "finalizing" && u.Attempt != nil && now.Sub(*u.Attempt) < finalizeAttemptAge:
+		return nil
+	case !u.EndsAt.After(now):
 		return errGone
 	}
 	return nil
@@ -172,9 +179,9 @@ func (u *upload) open(now time.Time) error {
 // does not exist. lock is "" or "FOR UPDATE".
 func ownUpload(ctx context.Context, q db.Querier, sess *auth.Session, id ids.ID, lock string) (*upload, error) {
 	u := upload{ID: id}
-	err := q.QueryRow(ctx, `SELECT size, sha256, staging_key, state, parts_unit, parts_bytes, ends_at FROM attachments
+	err := q.QueryRow(ctx, `SELECT size, sha256, staging_key, state, parts_unit, parts_bytes, ends_at, attempt_at FROM attachments
 		WHERE id = $1 AND account_id = $2 AND device_id = $3 AND parts_unit IS NOT NULL `+lock, id, sess.Account, *sess.Device).
-		Scan(&u.Size, &u.SHA256, &u.Staging, &u.State, &u.Unit, &u.Bytes, &u.EndsAt)
+		Scan(&u.Size, &u.SHA256, &u.Staging, &u.State, &u.Unit, &u.Bytes, &u.EndsAt, &u.Attempt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, httpx.ErrNotFound
 	}
@@ -267,6 +274,9 @@ func (s *Service) HandlePart(w http.ResponseWriter, r *http.Request) error {
 				_ = s.Bucket.Delete(ctx, key)
 			}
 			return err
+		}
+		if u.whole() && s.PartsWhole != nil {
+			s.PartsWhole()
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, partAnswer(u))

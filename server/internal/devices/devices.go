@@ -57,9 +57,13 @@ type Service struct {
 	// (wire §9). 0: no cap.
 	StorageBudget int64
 	parts         partBodies
-	Hub           *Hub
-	Shutdown      context.Context
-	Stream        StreamConfig
+	// PartsWhole is called when an upload's last part is in (the assemble
+	// job's wake), PartsDone when its parts can go. Neither blocks. Nil: nothing.
+	PartsWhole func()
+	PartsDone  func()
+	Hub        *Hub
+	Shutdown   context.Context
+	Stream     StreamConfig
 	// History caps the history log's size (zero: the defaults, history_log.go).
 	History HistoryCaps
 	// Broadcast manages channels and sends on them. Nil: Push's, when it

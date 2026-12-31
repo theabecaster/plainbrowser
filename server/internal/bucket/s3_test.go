@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -627,6 +628,66 @@ func TestS3ListPagesOneAtATime(t *testing.T) {
 		}
 	})
 }
+
+// PutStream sends a body it does not hold, for longer than the client's
+// timeout if need be, and stores the announced bytes or nothing.
+func TestS3PutStream(t *testing.T) {
+	forStyles(t, func(t *testing.T, f *fakeS3, s *S3) {
+		ctx := context.Background()
+		body := bytes.Repeat([]byte("0123456789abcdef"), 1<<14)
+		sum := sha256.Sum256(body)
+		size := int64(len(body))
+		if err := s.PutStream(ctx, trickyKeys[2], size, sum[:], bytes.NewReader(body)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Get(ctx, trickyKeys[2]); err != nil || !bytes.Equal(got, body) {
+			t.Fatalf("%d bytes, %v", len(got), err)
+		}
+		if info, err := s.Head(ctx, trickyKeys[2]); err != nil || !bytes.Equal(info.SHA256, sum[:]) {
+			t.Fatalf("%+v %v", info, err)
+		}
+		broken := errors.New("broken")
+		other := bytes.Clone(body)
+		other[5] ^= 1
+		for name, r := range map[string]io.Reader{
+			"other bytes": bytes.NewReader(other),
+			"too short":   bytes.NewReader(body[:len(body)-1]),
+			"breaks off":  io.MultiReader(bytes.NewReader(body[:1<<17]), iotest.ErrReader(broken)),
+		} {
+			if err := s.PutStream(ctx, "bad", size, sum[:], r); err == nil {
+				t.Errorf("%s: stored", name)
+			}
+			if _, err := s.Get(ctx, "bad"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		n := f.count()
+		for _, err := range []error{s.PutStream(ctx, "a//b", size, sum[:], bytes.NewReader(body)), s.PutStream(ctx, "k", 0, sum[:], bytes.NewReader(nil)),
+			s.PutStream(ctx, "k", size, sum[:5], bytes.NewReader(body))} {
+			if err == nil {
+				t.Error("a bad argument passed")
+			}
+		}
+		if f.count() != n {
+			t.Error("a bad argument made a request")
+		}
+		s.http.Timeout = 50 * time.Millisecond
+		slow := io.MultiReader(bytes.NewReader(body[:1<<17]), readerFunc(func([]byte) (int, error) { time.Sleep(200 * time.Millisecond); return 0, io.EOF }), bytes.NewReader(body[1<<17:]))
+		if err := s.PutStream(ctx, "slow", size, sum[:], slow); err != nil {
+			t.Fatalf("a slow body: %v", err)
+		}
+		short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		wait := readerFunc(func([]byte) (int, error) { <-short.Done(); return 0, short.Err() })
+		if err := s.PutStream(short, "never", size, sum[:], wait); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestS3ListPagesAndPrefix(t *testing.T) {
 	forStyles(t, func(t *testing.T, f *fakeS3, s *S3) {

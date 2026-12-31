@@ -289,7 +289,10 @@ type noBucket struct{}
 
 var errNoBucket = errors.New("no bucket is configured (PLAIN_BUCKET_*)")
 
-func (noBucket) Put(context.Context, string, []byte) error             { return errNoBucket }
+func (noBucket) Put(context.Context, string, []byte) error { return errNoBucket }
+func (noBucket) PutStream(context.Context, string, int64, []byte, io.Reader) error {
+	return errNoBucket
+}
 func (noBucket) Get(context.Context, string) ([]byte, error)           { return nil, errNoBucket }
 func (noBucket) Delete(context.Context, string) error                  { return errNoBucket }
 func (noBucket) List(context.Context, string) ([]bucket.Object, error) { return nil, errNoBucket }

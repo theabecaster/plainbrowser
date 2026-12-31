@@ -315,14 +315,13 @@ type attachment struct {
 	FinalizedAt *time.Time
 	ExpiresAt   *time.Time
 	PartsUnit   *int64 // set: the upload arrives in parts
-	PartsBytes  int64
 }
 
-const attachmentColumns = `id, account_id, device_id, size, sha256, staging_key, state, attempt, attempt_at, finalized_at, expires_at, parts_unit, parts_bytes`
+const attachmentColumns = `id, account_id, device_id, size, sha256, staging_key, state, attempt, attempt_at, finalized_at, expires_at, parts_unit`
 
 func scanAttachment(row pgx.Row) (*attachment, error) {
 	var a attachment
-	err := row.Scan(&a.ID, &a.Account, &a.Device, &a.Size, &a.SHA256, &a.Staging, &a.State, &a.Attempt, &a.AttemptAt, &a.FinalizedAt, &a.ExpiresAt, &a.PartsUnit, &a.PartsBytes)
+	err := row.Scan(&a.ID, &a.Account, &a.Device, &a.Size, &a.SHA256, &a.Staging, &a.State, &a.Attempt, &a.AttemptAt, &a.FinalizedAt, &a.ExpiresAt, &a.PartsUnit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -380,7 +379,17 @@ func (s *Service) HandleFinalize(w http.ResponseWriter, r *http.Request) error {
 		}
 		// Parts are put together by the server, not by this call.
 		if a.PartsUnit != nil {
-			if a.PartsBytes == a.Size {
+			u, err := ownUpload(ctx, tx, sess, id, "")
+			if err != nil {
+				return err
+			}
+			if err := u.open(s.now()); err != nil {
+				return err
+			}
+			if u.whole() {
+				if s.PartsWhole != nil {
+					s.PartsWhole()
+				}
 				return errFinalizing
 			}
 			return errNotUploaded

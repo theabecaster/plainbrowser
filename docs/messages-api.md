@@ -960,7 +960,16 @@ deletion time.
 - `GET …/parts` says what arrived, as joined ranges `[start, end)`. A client asks after a lost
   answer or a restart and sends the rest, in parts of any size the grid allows.
 - After `ends_at`, 1 hour after the reserve, an upload that is not whole is 410 `gone`.
-- Finalize: 409 `not_uploaded` while parts are missing, `idempotency_in_progress` when all are in.
+- When all parts are in (`complete`), the server puts them together by itself, within seconds, as
+  `final/<attachment_id>`; the client need not stay. An attempt is fenced like a finalize's. Every
+  part's SHA-256 and the whole's are checked before the object exists. A whole that is not the
+  reserved size and SHA-256 makes the upload `failed`: reserve again.
+- Finalize asks for the outcome: 409 `not_uploaded` while parts are missing,
+  `idempotency_in_progress` while they are put together, 200 as for a direct upload once it is
+  `final`, 410 `gone` when it failed. A part the store lost is missing again (`complete` false):
+  after `not_uploaded` a client asks for the ranges and sends the gap.
+- A well-formed part, or a question, for an upload that is `final` is 200 with everything received:
+  its answer was lost. The part's bytes are not compared with the object's.
 - The server keeps each part's range and the SHA-256 of its encrypted bytes, and does not log a part
   that succeeds.
 

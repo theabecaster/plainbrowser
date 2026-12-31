@@ -224,9 +224,11 @@ func (s *Service) RunAttachments(ctx context.Context) error {
 		}
 	}
 	// 4. Objects of failed rows: staging and final. Both gone marks the row;
-	// anything else leaves it for the next pass.
+	// anything else leaves it for the next pass. An assembly the row's end
+	// overtook may still write the final object: it is waited for.
 	rows, err = s.Pool.Query(ctx, `SELECT id, staging_key FROM attachments WHERE state = 'failed' AND objects_gone_at IS NULL
-		ORDER BY failed_at LIMIT $1`, attachmentBatch)
+		AND (parts_unit IS NULL OR attempt_at IS NULL OR attempt_at <= $2)
+		ORDER BY failed_at LIMIT $1`, attachmentBatch, now.Add(-finalizeAttemptAge))
 	if err != nil {
 		return err
 	}

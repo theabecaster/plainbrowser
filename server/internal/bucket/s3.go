@@ -41,6 +41,7 @@ type S3 struct {
 	pathStyle bool
 	sign      signer
 	http      *http.Client
+	stream    *http.Client // http without its timeout, for PutStream
 	now       func() time.Time
 }
 
@@ -98,6 +99,8 @@ func NewS3(cfg S3Config) (*S3, error) {
 	}
 	// A redirect would resend a request signed for another URL; surface it.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	stream := *client
+	stream.Timeout = 0
 	now := cfg.Now
 	if now == nil {
 		now = time.Now
@@ -109,6 +112,7 @@ func NewS3(cfg S3Config) (*S3, error) {
 		pathStyle: cfg.PathStyle,
 		sign:      signer{accessKey: cfg.AccessKey, secretKey: cfg.SecretKey, region: cfg.Region, service: "s3"},
 		http:      client,
+		stream:    &stream,
 		now:       now,
 	}, nil
 }
@@ -141,11 +145,24 @@ func (s *S3) target(key string) (host, path string) {
 
 // do sends one header-signed request. headers use lowercase names.
 func (s *S3) do(ctx context.Context, method, key string, query url.Values, headers map[string]string, body []byte) (*http.Response, error) {
-	host, path := s.target(key)
 	payload := emptySHA256
 	if len(body) > 0 {
 		payload = hexSHA256(body)
 	}
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := s.request(ctx, method, key, query, headers, payload, rd)
+	if err != nil {
+		return nil, err
+	}
+	return s.http.Do(req)
+}
+
+// request builds a signed request; payload is the hex SHA-256 of body.
+func (s *S3) request(ctx context.Context, method, key string, query url.Values, headers map[string]string, payload string, body io.Reader) (*http.Request, error) {
+	host, path := s.target(key)
 	now := s.now()
 	h := map[string]string{
 		"host":                 host,
@@ -163,11 +180,7 @@ func (s *S3) do(ctx context.Context, method, key string, query url.Values, heade
 		return nil, err
 	}
 	u.Path = decoded
-	var rd io.Reader
-	if body != nil {
-		rd = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), rd)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +194,7 @@ func (s *S3) do(ctx context.Context, method, key string, query url.Values, heade
 	// The store's answer must not be transparently decompressed: Head reads
 	// Content-Length.
 	req.Header.Set("Accept-Encoding", "identity")
-	return s.http.Do(req)
+	return req, nil
 }
 
 func (s *S3) netErr(op, key string, err error) error {
@@ -208,6 +221,32 @@ func (s *S3) Put(ctx context.Context, key string, body []byte) error {
 	return nil
 }
 
+// PutStream sends body as it is read. The signature covers its SHA-256, so
+// the store refuses other bytes, and a body that breaks off is
+// an unfinished request, which stores nothing.
+func (s *S3) PutStream(ctx context.Context, key string, size int64, sum []byte, body io.Reader) error {
+	if err := checkPutStream(key, size, sum); err != nil {
+		return err
+	}
+	req, err := s.request(ctx, http.MethodPut, key, nil, map[string]string{
+		"content-type":          "application/octet-stream",
+		"x-amz-checksum-sha256": base64.StdEncoding.EncodeToString(sum),
+	}, hex.EncodeToString(sum), body)
+	if err != nil {
+		return err
+	}
+	req.ContentLength = size
+	resp, err := s.stream.Do(req)
+	if err != nil {
+		return s.netErr("put", key, err)
+	}
+	defer drainClose(resp)
+	if !ok2xx(resp.StatusCode) {
+		return responseError("put", key, resp)
+	}
+	return nil
+}
+
 // Get returns the object's body (at most 64 MiB).
 func (s *S3) Get(ctx context.Context, key string) ([]byte, error) {
 	if err := validateKey(key); err != nil {
@@ -223,6 +262,13 @@ func (s *S3) Get(ctx context.Context, key string) ([]byte, error) {
 	}
 	if resp.ContentLength > maxGetBody {
 		return nil, fmt.Errorf("bucket: s3 get %q: object larger than %d bytes", key, maxGetBody)
+	}
+	if resp.ContentLength >= 0 {
+		data := make([]byte, resp.ContentLength) // the exact size: no growing buffer beside it
+		if _, err := io.ReadFull(resp.Body, data); err != nil {
+			return nil, s.netErr("get", key, err)
+		}
+		return data, nil
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxGetBody+1))
 	if err != nil {

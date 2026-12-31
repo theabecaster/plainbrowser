@@ -163,6 +163,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 |---|---|---|
 | `tick` | 60 s | Nothing. Sets `server_state.tick = now()` (7.3) |
 | `attachments` | 60 s | Section 8.1 |
+| `assemble` | 60 s, and at once after an upload's last part | Nothing. Writes each whole upload in parts as its final object (8.1, "Parts"). Beside the other jobs (`Job.Leased`), 2 uploads at once |
 | `attachment_parts` | 60 s | Section 8.1, "Parts". Beside the other jobs (`Job.Leased`): one upload can hold 2,048 objects |
 | `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
 | `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` (until 2026-12-05 the fan-out ran inside the delete transaction and `notified_at` stayed null) |
@@ -470,7 +471,16 @@ Each step is its own transaction over at most 500 rows.
 5. **Rows.** Delete rows with `objects_gone_at` more than 24 hours old; of an upload in parts only
    once `parts_gone_at` is set.
 
-**Parts** (wire §9 "Parts") lie under `parts/<random>/`, one object each. For an upload that is
+**Parts** (wire §9 "Parts") lie under `parts/<random>/`, one object each. The `assemble` job reads
+an upload's parts in order, at most 4 MiB ahead, and streams them into the final object in one PUT
+whose signature names the reserved SHA-256; nothing is written to disk. An attempt ends after 100
+seconds and counts as dead after 2 minutes; one the server's stop cuts off is given back at once. A
+bucket error is tried again every minute until the upload ends. Step 4 waits those 2 minutes for an
+upload in parts, so an attempt its end overtook leaves no object. No attempt starts after the
+upload's end; one that runs then may finish. A retry looks for the final object first and, if the
+store reports the reserved size and SHA-256 for it, only makes the row final.
+
+For an upload that is
 `final` or `failed`, the `attachment_parts` job lists that prefix and deletes what it finds, then
 sets `parts_gone_at` and deletes the ranges. It waits for a part still being written, at most 2
 minutes. Every key names the part's place and hash, so no write replaces another part.

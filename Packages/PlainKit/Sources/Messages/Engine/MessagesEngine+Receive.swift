@@ -391,6 +391,13 @@ extension MessagesEngine {
                 }
                 // A page fetched as one account is never written into another's store.
                 guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+                // As `ack_ahead`: the queue started again below this place (a restore). Taken for
+                // the end, the rows numbered up to it would be acknowledged unread.
+                if page.head < cursor {
+                    await resetQueueCursor()
+                    await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: false, in: startStore.base)
+                    return false
+                }
                 await noteRetired(page.retiredPrekeys)
                 // The session changed while noting retired prekeys.
                 guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }

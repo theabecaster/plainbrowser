@@ -228,4 +228,46 @@ extension MessagesEngine {
         #expect(await pair.ben.engine.committedQueue() == committed)
         await pair.stop()
     }
+
+    // MARK: A queue behind this phone's place
+
+    /// The server's database came back from a copy: its queue numbers start again below this phone's
+    /// place, and the rows it numbers from there on are read, never acknowledged unread.
+    @Test func rowsNumberedBelowThisPhonesPlaceAreRead() async throws {
+        let pair = try await seeded()
+        try await send(["one", "two"], pair)
+        try await eventually("ben has them") { await pair.ben.texts(in: pair.conversation) == ["seed", "one", "two"] }
+        try await eventually("acknowledged") { await pair.server.queuedEnvelopes("ben") == 0 }
+        try await pair.ben.engine.closeForTest()
+        let device = try #require(await pair.ben.engine.own?.device)
+        let place = await pair.ben.engine.committedQueue()
+        await pair.server.takeBackQueue(of: device, by: 2)
+        try await send(["three"], pair)
+        #expect(await pair.ben.engine.drainQueue() == false, "a head below this place is not the end of the queue")
+        #expect(await pair.ben.engine.committedQueue() == 0)
+        // The numbers pass the old place before the phone asks again.
+        try await send(["four", "five"], pair)
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(await pair.ben.engine.committedQueue() > place)
+        #expect(await pair.ben.texts(in: pair.conversation) == ["seed", "one", "two", "three", "four", "five"])
+        #expect(await pair.server.queuedRows(of: device) == 0)
+        await pair.stop()
+    }
+
+    /// One reset, then the phone is connected: with rows waiting, and with an empty queue.
+    @Test(arguments: [true, false]) func aQueueBehindThisPhonesPlaceIsReadFromItsStartOnce(isEmpty: Bool) async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        let device = try #require(await pair.ben.engine.own?.device)
+        await pair.server.takeBackQueue(of: device, by: isEmpty ? .max : 2)
+        if !isEmpty { try await send(["after"], pair) }
+        let asked = await pair.server.exact("GET /v1/queue")
+        await pair.ben.engine.setActive(true)
+        try await eventually("connected") { await pair.ben.probe.connection == .connected }
+        #expect(await pair.ben.texts(in: pair.conversation) == (isEmpty ? ["seed"] : ["seed", "after"]))
+        #expect(await pair.server.exact("GET /v1/queue") - asked <= 3)
+        try await send(["live"], pair)
+        try await eventually("live") { await pair.ben.texts(in: pair.conversation).last == "live" }
+        await pair.stop()
+    }
 }

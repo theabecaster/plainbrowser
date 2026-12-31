@@ -56,7 +56,8 @@ import Testing
         try await eventually("the chat is gone") { await !listed(p.ana, p.conversation) }
         let ana2 = try await secondPhone(of: p)
         try await eventually("Ben is a friend on Ana's new phone") { await ana2.probe.friends.contains { $0.id == ben && $0.handle == "ben" } }
-        #expect(await !listed(ana2, p.conversation), "the deleted chat stays deleted")
+        // Ana's first phone may still be sending the deletion.
+        try await eventually("the deleted chat is gone there too") { await !listed(ana2, p.conversation) }
         await ana2.engine.setActive(false)
         await ana2.probe.stop()
         await p.stop()

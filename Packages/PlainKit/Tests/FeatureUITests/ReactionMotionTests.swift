@@ -189,7 +189,6 @@ import UIKit
             try await settled(screen)
             #expect(abs(cell.convert(cell.bounds, to: screen.controller.view).minY - place) < 0.5, "it lands on its old place")
             cell.holdsLiftSize = false
-            cell.layoutIfNeeded()
             #expect(cell.liftView.bounds.height > held.height)
         }
     }

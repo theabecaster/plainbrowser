@@ -307,7 +307,7 @@ final class ChatMessageCell: UICollectionViewCell {
     /// The menu shows `liftView` through a portal that keeps it by its centre: a pill that makes the row
     /// taller under the menu would shift the lifted words out of their outline and show them twice.
     var holdsLiftSize = false {
-        didSet { if !holdsLiftSize, oldValue { setNeedsLayout() } }
+        didSet { if !holdsLiftSize, oldValue, liftView.superview === body { liftView.frame = body.bounds } }
     }
     private let lineLabel = UILabel()
     private let nameLabel = UILabel()

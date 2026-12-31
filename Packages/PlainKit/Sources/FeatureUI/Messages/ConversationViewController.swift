@@ -370,6 +370,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var menuPhase = MenuPhase.none
     /// The cell the menu lifts, its `liftView` held at its size until the message has landed.
     private weak var liftedCell: ChatMessageCell?
+    /// How far across the lifted outline reached, and whether it had a pill.
+    private var lifted: (message: UUID, reach: ClosedRange<CGFloat>, hasPill: Bool)?
     /// The newest rows measured while a menu, or a cover's move, held them back. Hide covers them too
     /// (`revoke`).
     var rowsAfterMenu: [ChatRowLayout]?
@@ -2031,11 +2033,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             if case .row(let index, let row) = change, menuHoldsRows, !Motion.prefersCrossfade,
                let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell {
                 cell.configure(row, fonts: fonts, pictures: pictures, media: mediaContext)
+                reshaped = []
             }
             let settles = plan?.settles == true || animates || reactionMoves || seenMoved || coverMovesRunning > 0 || lineGlides
             // A reconfigure lays every visible row out in its new place at once, so a move does it after its
             // own layout pass.
-            if !settles || Motion.prefersCrossfade { reconfigureKept(reshaped) }
+            if settles, Motion.prefersCrossfade { reconfigureKept(reshaped) }
             let folds = teamCardFolds && moves.isEmpty
             if settles, Motion.prefersCrossfade, moves.values.contains(true) {
                 // Reduce Motion: Hide covers in one frame, so no crossfade ever draws a covered message.
@@ -2137,6 +2140,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 cancelAutomaticOffsetAnimation()
                 settle()
                 reconfigureVisible()
+                // Last: a row this change pushed off the screen was in view before it.
+                reconfigureKept(reshaped)
             }
         } else if case .appended(let from) = shape {
             let added = (from..<rows.count).map { IndexPath(item: $0, section: 0) }
@@ -4429,11 +4434,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
               let reactions = model.reactionsAhead(in: conversationID)[id] ?? model.messages(in: conversationID).last(where: { $0.id == id })?.reactions,
               reactions != bubble.message.reactions else { return }
         bubble.message.reactions = reactions
-        let measured = ChatMeasurer.measureTail(
-            [.bubble(rowID, bubble)], startsAtFirstRow: index == 0, afterBubble: index > 0 && rows[index - 1].row.isBubble, width: measuredWidth,
-            isGroup: isGroup, fonts: fonts, expanded: shownExpanded, editsShown: editsShown, cache: &measureCache, updateCache: !measureInFlight
-        )
-        guard let row = measured.first else { return }
+        guard let row = measured(.bubble(rowID, bubble), at: index, updateCache: !measureInFlight) else { return }
         // Rows that came under the menu wait without this reaction: they are measured again with it.
         let rowsWait = rowsAfterMenu != nil
         // A measure under way began without it.
@@ -4993,6 +4994,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     ) -> UITargetedPreview? {
         liftedCell?.holdsLiftSize = false
         liftedCell = nil
+        lifted = nil
         return preview(for: configuration, at: indexPath)
     }
 
@@ -5019,7 +5021,30 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
               cell.liftView.window != nil else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
+        // The system scales the landing message to the lifted one's width: one with a pill at its side and one
+        // without would show the words twice. Both reach as far as any pill will, by a speck in the clear.
+        let hasPill = cell.reactionsView != nil, bounds = shape.path.bounds
+        var reach = bounds.minX...bounds.maxX
+        let from = lifted.flatMap { $0.message == cell.message?.id ? $0 : nil }
+        for other in from.map({ [$0.reach] }) ?? pillReaches(at: path.item, in: cell) {
+            reach = min(reach.lowerBound, other.lowerBound)...max(reach.upperBound, other.upperBound)
+        }
+        let speck = CGSize(width: 0.5, height: 0.5)
+        if reach.lowerBound < bounds.minX { shape.path.append(UIBezierPath(rect: CGRect(origin: CGPoint(x: reach.lowerBound, y: bounds.midY), size: speck))) }
+        if reach.upperBound > bounds.maxX {
+            shape.path.append(UIBezierPath(rect: CGRect(origin: CGPoint(x: reach.upperBound - speck.width, y: bounds.midY), size: speck)))
+        }
         parameters.visiblePath = shape.path
+        if let from {
+            // A shadow around a pill that is still fading in or out reads as an empty pill. Its path starts at
+            // the outline's own corner.
+            if from.hasPill != hasPill, let plain = cell.liftPath(pill: false)?.path {
+                plain.apply(CGAffineTransform(translationX: -shape.path.bounds.minX, y: -shape.path.bounds.minY))
+                parameters.shadowPath = plain
+            }
+        } else if let id = cell.message?.id {
+            lifted = (id, reach, hasPill)
+        }
         if liftedCell == nil {
             liftedCell = cell
             cell.holdsLiftSize = true
@@ -5030,6 +5055,27 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         holdProbeCell = cell
         #endif
         return UITargetedPreview(view: cell.liftView, parameters: parameters)
+    }
+
+    /// Across `cell.liftView`, the pills the menu's reactions can give the message: a new emoji beside those it
+    /// has, or one more of any of them. Every emoji is as wide.
+    private func pillReaches(at index: Int, in cell: ChatMessageCell) -> [ClosedRange<CGFloat>] {
+        guard team == nil, rows.indices.contains(index), rows[index].cover == nil, case .bubble(let id, var bubble) = rows[index].row,
+              bubble.message.kind == .message, bubble.message.countdown == nil, bubble.message.delivery != .failed else { return [] }
+        let now = bubble.message.reactions
+        let fresh = model.quickReactions.row.first { emoji in !now.contains { $0.emoji == emoji } }
+        return ([fresh].compactMap(\.self) + now.filter { !$0.isMine }.map(\.emoji)).compactMap { emoji in
+            bubble.message.reactions = ChatReaction.setting(mine: emoji, in: now)
+            return measured(.bubble(id, bubble), at: index, updateCache: false)?.reactions.map { cell.placed($0) }.map { $0.minX...$0.maxX }
+        }
+    }
+
+    /// One row on screen as it would be with `row` in its place.
+    private func measured(_ row: ChatTimeline.Row, at index: Int, updateCache: Bool) -> ChatRowLayout? {
+        ChatMeasurer.measureTail(
+            [row], startsAtFirstRow: index == 0, afterBubble: index > 0 && rows[index - 1].row.isBubble, width: measuredWidth,
+            isGroup: isGroup, fonts: fonts, expanded: shownExpanded, editsShown: editsShown, cache: &measureCache, updateCache: updateCache
+        ).first
     }
 
     // MARK: Taps and swipes

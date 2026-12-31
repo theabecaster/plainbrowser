@@ -193,6 +193,49 @@ import UIKit
         }
     }
 
+    /// The words show once only while the lifted and the landing outline are as wide, whatever the tap does.
+    @Test(arguments: [("Did you see the route?", 1), ("Ok", 2), ("Ok", 1)]) func theLiftedAndTheLandingOutlineAreAsWide(text: String, kinds: Int) async throws {
+        try await withChat { screen in
+            for own in [false, true] {
+                var window = screen.messages
+                let at = window.count - 1
+                window[at] = ChatMessage(id: MessagesFixtureModel.id(own ? 60_001 : 60_002), sender: own ? me : sam, isOwn: own, text: text, date: window[at].date)
+                window[at].reactions = ["🔥", "👍"].prefix(kinds - 1).map { ChatReaction(emoji: $0, count: 1, isMine: false) }
+                screen.model.replaceHistory(window, in: chat)
+                let message = window[at], list = screen.controller.collectionView
+                try await untilEachTurn("it shows") { screen.controller.indexByMessage[message.id] != nil && screen.controller.measuresAreOverForTests }
+                let menu = UIContextMenuConfiguration(identifier: message.id as NSUUID), path = IndexPath(item: screen.controller.rowCount - 1, section: 0)
+                for emoji in ["❤️", "🔥", "🔥"] {
+                    let lift = try #require(screen.controller.collectionView(list, contextMenuConfiguration: menu, highlightPreviewForItemAt: path))
+                    screen.controller.react(emoji, to: shown(screen, message))
+                    let landing = try #require(screen.controller.collectionView(list, contextMenuConfiguration: menu, dismissalPreviewForItemAt: path))
+                    let a = try #require(lift.parameters.visiblePath).bounds, b = try #require(landing.parameters.visiblePath).bounds
+                    #expect(abs(a.minX - b.minX) < 0.5 && abs(a.maxX - b.maxX) < 0.5, "\(own) \(emoji): \(a) and \(b)")
+                    try await settled(screen)
+                }
+            }
+        }
+    }
+
+    /// Under a menu one change takes the top row's reaction and pushes that row off the screen.
+    @Test func aRowPushedOffTheScreenByItsOwnChangeComesBackChanged() async throws {
+        try await withChat { screen in
+            let list = screen.controller.collectionView
+            let top = try #require(list.indexPathsForVisibleItems.min()).item
+            let first = try #require(screen.controller.indexByMessage.first { $0.value >= top && $0.value <= top + 1 })
+            let from = try #require(screen.messages.firstIndex { $0.id == first.key })
+            var window = screen.messages
+            for at in from..<window.count { window[at].reactions = [ChatReaction(emoji: "🔥", count: 1, isMine: false)] }
+            screen.controller.holdRowsForTests()
+            let shows = screen.controller.applyCountForTests
+            screen.model.replaceHistory(window, in: chat)
+            try await untilEachTurn("it shows") { screen.controller.applyCountForTests > shows }
+            list.contentOffset.y -= 200
+            list.layoutIfNeeded()
+            #expect(try pillText(screen, screen.messages[from]) == "🔥")
+        }
+    }
+
     /// Someone else's comes in with the same move.
     @Test func theirsMovesInToo() async throws {
         try await withChat { screen in

@@ -1015,7 +1015,7 @@ final class ChatMessageCell: UICollectionViewCell {
         if let width = layout?.width, width > 0 { width } else { bounds.width }
     }
 
-    private func placed(_ rect: CGRect) -> CGRect {
+    func placed(_ rect: CGRect) -> CGRect {
         let width = columnWidth
         return effectiveUserInterfaceLayoutDirection == .rightToLeft
             ? CGRect(x: width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect
@@ -2051,7 +2051,8 @@ final class ChatMessageCell: UICollectionViewCell {
     /// The outline a hold lifts, in `liftView`: the bubble (or the card, the photos, the cover) with a
     /// photo's caption, a link's card over its words and the reactions' pill; what is left outside goes
     /// blank for the length of the menu. `hasPlate`: false for text with no bubble behind it.
-    func liftPath() -> (path: UIBezierPath, hasPlate: Bool)? {
+    /// A pill on its way out is part of it, so it fades instead of being cut; `pill` false leaves both out.
+    func liftPath(pill: Bool = true) -> (path: UIBezierPath, hasPlate: Bool)? {
         guard let view = focusView else { return nil }
         let frame = view.convert(view.bounds, to: liftView)
         let radius = max(view.layer.cornerRadius, view is ChatMediaView ? MessagesDesign.bubbleRadius : 0)
@@ -2063,8 +2064,9 @@ final class ChatMessageCell: UICollectionViewCell {
             let card = cardView.convert(cardView.bounds, to: liftView)
             parts.append(UIBezierPath(roundedRect: card, cornerRadius: min(max(cardView.layer.cornerRadius, MessagesDesign.bubbleRadius), card.height / 2)))
         }
-        if let pill = reactionsView {
-            let pillFrame = pill.convert(pill.bounds, to: liftView)
+        if pill, let pill = reactionsView ?? leavingReactions, !pill.isHidden {
+            let size = pill.bounds.size
+            let pillFrame = CGRect(x: pill.center.x - size.width / 2, y: pill.center.y - size.height / 2, width: size.width, height: size.height)
             parts.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pillFrame.height / 2))
         }
         // The parts' union: appended shapes that overlap can wind against each other and leave a hole

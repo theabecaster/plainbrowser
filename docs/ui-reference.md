@@ -147,7 +147,8 @@ Every text field lays out on every screen Plain supports with the keyboard up
   until the menu has closed: a message that arrives then comes in once the system reports the
   close over (about 1 s after it begins), so the held message lands in the row it left. A change in place (a
   reaction, who read it) shows at once: the held message takes its reactions before the menu asks where
-  it lands, so it comes down whole and in its new place. Text with no bubble (emoji alone) lifts with no plate and no
+  it lands, so it comes down whole and in its new place. The lifted and the landing outline are as wide, by a
+  speck where a pill's side would be, or the system shows the words twice. Text with no bubble (emoji alone) lifts with no plate and no
   shadow. Reduce Motion: the system's own crossfade.
 - **A link's card in Messages** (docs/decisions.md, "Post previews: every shared link gets its card"). Top line: the
   site's mark (an SF Symbol from `CardSite`, never a logo), who posted it (the author, else the

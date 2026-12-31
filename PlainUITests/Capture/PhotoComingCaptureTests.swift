@@ -25,10 +25,9 @@ final class PhotoComingCaptureTests: XCTestCase {
     func testFilmPrivate() throws {
         try play("photo", ["-PlainPrivate"]) { app, elapsed in
             guard elapsed >= 10 else { return false }
-            for _ in 0..<2 {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.11)).tap()
-                pause(1.5)
-            }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.11)).tap()
+            app.buttons["messages.done"].firstMatch.tap()
+            pause(3)
             return true
         }
     }

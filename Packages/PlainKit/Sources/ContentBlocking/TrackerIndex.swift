@@ -18,6 +18,7 @@ import PerfSignposts
 ///   resource-type conditions are taken as met.
 /// - No count for an address with a port, user info or a trailing dot, or for an `http:` load on an
 ///   `https:` page (mixed content WebKit may refuse by itself).
+/// - No count for an address whose patterns take more work than `FixedChoices.blockedLoadMatchCalls`.
 ///
 /// The caller also counts only while every blocking list is attached
 /// (`ContentBlocker.countingToken(for:)`).
@@ -167,6 +168,12 @@ public final class TrackerIndex: Sendable {
 
     /// Nil when Plain can't say for certain that a rule blocked `load`.
     public func tracker(for load: BlockedLoad, pageHost: String, pageIsSecure: Bool) -> BlockedTracker? {
+        var calls = FixedChoices.blockedLoadMatchCalls
+        return tracker(for: load, pageHost: pageHost, pageIsSecure: pageIsSecure, calls: &calls)
+    }
+
+    /// `calls`: what is left of the load's work, shared by every pattern tried on it.
+    func tracker(for load: BlockedLoad, pageHost: String, pageIsSecure: Bool, calls: inout Int) -> BlockedTracker? {
         guard let host = Self.host(of: load.url, pageIsSecure: pageIsSecure) else { return nil }
         // "example.com." is example.com's page: its exceptions apply (none missed by the dot).
         var page = pageHost.lowercased()
@@ -182,46 +189,75 @@ public final class TrackerIndex: Sendable {
                 } else {
                     // A pattern that doesn't compile can't be judged: not counted.
                     guard let regex = ruleRegex(for: rule, suffix: suffix) else { continue }
-                    if regex.firstMatch(in: load.url, range: range) != nil { name = suffix }
+                    switch Self.match(regex, load.url, range, calls: &calls) {
+                    case .found: name = suffix
+                    case .none: break
+                    // No match, and nothing left to rule out an exception with.
+                    case .ranOut: return nil
+                    }
                 }
                 if name != nil { break }
             }
         }
         guard let name else { return nil }
-        guard !exceptionCouldApply(url: load.url, host: host, page: page, range: range) else { return nil }
+        guard !exceptionCouldApply(url: load.url, host: host, page: page, range: range, calls: &calls) else { return nil }
         return BlockedTracker(tracker: name, host: host)
     }
 
-    private func exceptionCouldApply(url: String, host: String, page: String, range: NSRange) -> Bool {
+    private enum Match { case found, none, ranOut }
+
+    /// Several `.*` in one pattern have no useful limit on a long address, so the work is counted and
+    /// stopped.
+    private static func match(_ regex: NSRegularExpression, _ url: String, _ range: NSRange, calls: inout Int) -> Match {
+        // A pattern with no `^` is also reported once for each place it is tried from.
+        var left = calls + (regex.pattern.hasPrefix("^") ? 0 : range.length)
+        var outcome = Match.none
+        regex.enumerateMatches(in: url, options: .reportProgress, range: range) { result, flags, stop in
+            if result != nil {
+                outcome = .found
+            } else if flags.contains(.internalError) {
+                outcome = .ranOut
+            } else {
+                left -= 1
+                guard left < 0 else { return }
+                outcome = .ranOut
+            }
+            stop.pointee = true
+        }
+        calls = min(calls, max(left, 0))
+        return outcome
+    }
+
+    private func exceptionCouldApply(url: String, host: String, page: String, range: NSRange, calls: inout Int) -> Bool {
         for suffix in Self.suffixes(of: host) {
             if let candidates = exceptionsByHost[suffix] {
-                for candidate in candidates where exceptionApplies(candidate, checkIfDomain: true, url: url, page: page, range: range) {
+                for candidate in candidates where exceptionApplies(candidate, checkIfDomain: true, url: url, page: page, range: range, calls: &calls) {
                     return true
                 }
             }
         }
         if let candidates = genericByExactPageDomain[page] {
-            for candidate in candidates where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range) {
+            for candidate in candidates where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range, calls: &calls) {
                 return true
             }
         }
         if !genericByWildcardPageDomain.isEmpty {
             for suffix in Self.suffixes(of: page) {
                 if let candidates = genericByWildcardPageDomain[suffix] {
-                    for candidate in candidates where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range) {
+                    for candidate in candidates where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range, calls: &calls) {
                         return true
                     }
                 }
             }
         }
-        for candidate in genericExceptions where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range) {
+        for candidate in genericExceptions where exceptionApplies(candidate, checkIfDomain: false, url: url, page: page, range: range, calls: &calls) {
             return true
         }
         return false
     }
 
     private func exceptionApplies(
-        _ candidate: PreparedException, checkIfDomain: Bool, url: String, page: String, range: NSRange
+        _ candidate: PreparedException, checkIfDomain: Bool, url: String, page: String, range: NSRange, calls: inout Int
     ) -> Bool {
         if checkIfDomain, let domains = candidate.ifDomain, !domains.contains(where: { $0.matches(page) }) {
             return false
@@ -232,7 +268,8 @@ public final class TrackerIndex: Sendable {
         if candidate.matchesAll { return true }
         switch exceptionRegex(for: candidate) {
         case .compiled(let regex):
-            return regex.firstMatch(in: url, range: range) != nil
+            // One that ran out could apply.
+            return Self.match(regex, url, range, calls: &calls) != .none
         case .invalid:
             // Where a pattern didn't compile, the exception is taken to apply, so nothing it could
             // cover is counted.

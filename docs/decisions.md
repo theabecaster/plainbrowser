@@ -694,7 +694,7 @@ Until the engine has answered, the probe hides the containers of the consent man
 
 ### Privacy Report
 
-Plain counts blocked trackers per page and for 30 days. WebKit tells apps nothing about blocked loads, so a listener in Plain's content world reports loads that failed, and `TrackerIndex` counts one only when Plain's own lists blocked it for certain. The count is therefore too low rather than too high.
+Plain counts blocked trackers per page and for 30 days. WebKit tells apps nothing about blocked loads, so a listener in Plain's content world reports loads that failed, and `TrackerIndex` counts one only when Plain's own lists blocked it for certain. The count is therefore too low rather than too high. The work one address may cost is counted, not timed (`FixedChoices.blockedLoadMatchCalls`), and an address that needs more is left out.
 
 A tracker is a domain, not a load or a company. The index is made from the compiled lists by `tools/blocklists`, and tests fail when the two drift apart. Private tabs count in memory only. Host names wrap anywhere without a hyphen (`HostWrapping`), because a hyphen makes another host.
 

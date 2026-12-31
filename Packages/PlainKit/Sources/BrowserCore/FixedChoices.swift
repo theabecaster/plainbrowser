@@ -1374,6 +1374,11 @@ public enum FixedChoices {
     /// Tracker pixels carry long queries. A longer address is left out, never cut: a cut address
     /// could match a rule the real one doesn't.
     public static let blockedLoadAddressLimit = 4_096
+    /// The work one address may cost `TrackerIndex`, in calls of the matcher's progress block
+    /// (10,000 steps, about 0.12 ms each). Counted, not timed, so a busy phone gives the same
+    /// answers. An ordinary address takes none or a few; this many is about 6 ms, and 100 such loads
+    /// are 0.6 s off the main thread.
+    public static let blockedLoadMatchCalls = 50
     /// One message for a burst, and time for a Content Security Policy report about the same load
     /// to arrive first (a load the page's own policy refused is not Plain's to count).
     public static let blockedLoadBatchDelay: Duration = .milliseconds(500)

@@ -16,6 +16,9 @@ final class PageSize: Sendable {
     /// `cutAt`: the rows asked for by the last page cut off since one arrived.
     private let large = Mutex<(cutAt: Int?, isNext: Bool)>((nil, false))
 
+    /// Tries whose connection never came up, over the whole run.
+    private let unreached = Mutex(0)
+
     init(whole: Int, quick: Duration? = nil) {
         self.quick = quick
         steps = [whole] + FixedChoices.messagesSmallerPages.filter { $0 < whole }
@@ -28,6 +31,9 @@ final class PageSize: Sendable {
     /// cut-off in a row: one alone is far more often a link that went silent for a moment, and the
     /// long wait would hold the texts after its return.
     var needsTime: Bool { large.withLock { $0.isNext } }
+
+    var neverConnected: Int { unreached.withLock { $0 } }
+    func hasNotConnected() { unreached.withLock { $0 += 1 } }
 
     /// `asked`, not the size of now: two reads cut off together count once. `bytes`: what the page
     /// was to have at most.
@@ -56,10 +62,10 @@ final class PageSize: Sendable {
 
     /// In a cut-off's `userInfo`: the connection never came up, so nothing was asked and it says
     /// nothing of the page's size.
-    static let neverConnected = "PlainNeverConnected"
+    static let neverConnectedKey = "PlainNeverConnected"
 
     static func isOfThePage(_ error: any Error) -> Bool {
-        isCutOff(error) && (error as? URLError)?.userInfo[neverConnected] == nil
+        isCutOff(error) && (error as? URLError)?.userInfo[neverConnectedKey] == nil
     }
 
     /// Whether `error` ended an answer for want of speed or of a steady link. No network at all, or

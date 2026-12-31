@@ -239,6 +239,10 @@ extension FixedChoices {
     /// From the start of one small history page to the next: about half of the time stays free for
     /// texts, and a phone makes at most 300 of the 600 reads an hour its account has.
     public static let messagesHistoryPageGap: TimeInterval = 12
+    /// A history page whose connection never came up goes again this often in a row, after the
+    /// reconnect's waits: with 20 s a try that is longer than `messagesStreamSilence`, after which the
+    /// stream's reconnect starts the read.
+    public static let messagesHistoryUnreachedTries = 4
     /// A shorter answer says nothing of the speed.
     public static let messagesPageSpeedBytes = 2_000
     /// A longer wait for the first byte is no round trip: a satellite needs 0.6 s.

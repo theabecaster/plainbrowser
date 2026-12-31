@@ -706,6 +706,7 @@ final class AccountSession {
     var queueResetOwed = false
     let queuePage = PageSize(whole: FixedChoices.messagesQueuePage)
     let historyPage = PageSize(whole: FixedChoices.messagesHistoryPage)
+    var historyPageAsked: ContinuousClock.Instant?
     var historyUpload = PageSize(whole: FixedChoices.messagesHistoryUpload, quick: FixedChoices.messagesUploadQuick)
     var historySingles = HistorySingles()
 

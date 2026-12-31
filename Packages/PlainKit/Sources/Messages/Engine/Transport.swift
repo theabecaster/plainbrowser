@@ -524,7 +524,7 @@ private final class BoundedDataHandler: TaskHandler, @unchecked Sendable {
         guard let continuation else { return }
         if let err = failure ?? error {
             if let code = (err as? URLError)?.code, PageSize.isCutOff(err), lock.withLock({ neverConnected }) {
-                return continuation.resume(throwing: URLError(code, userInfo: [PageSize.neverConnected: true]))
+                return continuation.resume(throwing: URLError(code, userInfo: [PageSize.neverConnectedKey: true]))
             }
             continuation.resume(throwing: err)
             return

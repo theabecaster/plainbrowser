@@ -388,7 +388,7 @@ import Testing
 /// Fails as a request does whose connection never came up.
 private struct UnreachedServer: MessagesTransport {
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        throw URLError(.timedOut, userInfo: [PageSize.neverConnected: true])
+        throw URLError(.timedOut, userInfo: [PageSize.neverConnectedKey: true])
     }
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { throw URLError(.timedOut) }
 }
@@ -419,6 +419,16 @@ final class CrawlingLink: MessagesTransport, @unchecked Sendable {
         set { lock.withLock { historyPage = newValue } }
     }
     private var historyPage: (@Sendable () async -> Void)?
+    /// History pages that fail as if their connection never came up, once `reached` more came.
+    func loseHistoryPages(_ count: Int, after reached: Int = 0) { lock.withLock { lost = (reached, count) } }
+    private var lost = (after: 0, count: 0)
+    private func isLost() -> Bool {
+        lock.withLock {
+            if lost.after > 0 { lost.after -= 1; return false }
+            lost.count -= 1
+            return lost.count >= 0
+        }
+    }
 
     func wrap(_ server: any MessagesTransport) -> any MessagesTransport {
         lock.withLock { self.server = server }
@@ -429,7 +439,10 @@ final class CrawlingLink: MessagesTransport, @unchecked Sendable {
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await base.data(for: request) }
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) { try await base.stream(for: request) }
     func timedData(for request: URLRequest, forLargeRow: Bool) async throws -> (Data, HTTPURLResponse, AnswerTime) {
-        if request.httpMethod == "GET", request.url?.path == "/v1/history/records" { await onHistoryPage?() }
+        if request.httpMethod == "GET", request.url?.path == "/v1/history/records" {
+            await onHistoryPage?()
+            if isLost() { throw URLError(.timedOut, userInfo: [PageSize.neverConnectedKey: true]) }
+        }
         let (data, response) = try await base.data(for: request)
         guard isSlow, request.httpMethod == "GET" else { return (data, response, AnswerTime(wait: .zero, transfer: .zero)) }
         let perSecond = 580.0, record = min(data.count, 16_384)

@@ -201,7 +201,7 @@ struct MessagesAPI: Sendable {
         let built = try await request("GET", path + String(rows) + (ask?.bytes.map { "&bytes=\($0)" } ?? ""), token: token)
         let started = ContinuousClock.now
         let (data, _, time) = try await sendTimed(built, forLargeRow: size.needsTime) { error in
-            guard PageSize.isOfThePage(error) else { return }
+            guard PageSize.isOfThePage(error) else { return size.hasNotConnected() }
             size.wasCutOff(asked: rows, bytes: ask?.bytes)
             if let ask { pace?.wasCutOff(ask) }
         }

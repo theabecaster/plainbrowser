@@ -707,22 +707,28 @@ extension MessagesEngine {
             retryHistoryAfterWriteFailure(flush: false, error: error)
             return false
         }
-        var writeOK = true
-        for _ in 0..<10_000 {
+        var hasMoved = false, unreached = 0
+        for _ in 0..<config.historyPagesPerPass {
+            await letTextsGoFirst(s, store: startStore)
             guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return true }
             let cursor = (try? await readStore.read { db in
                 (try db.engineValue("history.rescan-cursor")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
             }) ?? 0
             let page: HistoryWire.Page
-            let asked = s.historyPage.rows
-            do { page = try await api.page("/v1/history/records?after=\(cursor)&limit=", size: s.historyPage, token: token) } catch {
-                // Nothing else starts this pass again after a link failure: the smaller page goes now.
-                if s.historyPage.rows < asked { continue }
+            let asked = HistoryAsk(s.historyPage)
+            s.historyPageAsked = .now
+            do {
+                page = try await api.page(
+                    "/v1/history/records?after=\(cursor)&limit=", size: s.historyPage, ask: pagePace.historyPage, pace: pagePace, token: token
+                )
+            } catch {
+                if await goesAgain(s, after: asked, unreached: &unreached) { continue }
                 // Refused as too many: the read-limit retry runs the pass again.
                 if historyReadLimited(error) { return false }
                 handleSessionError(error, token: token)
                 return true
             }
+            unreached = 0
             guard s.live, s.token == token, startStore.sameLease(s.store) else { return true }
             for stored in page.records {
                 guard case .record(.deleted(let d)) = keys.openRecord(id: stored.id.data, blob: stored.blob.data) else { continue }
@@ -748,13 +754,19 @@ extension MessagesEngine {
                 }
             }) {
                 retryHistoryAfterWriteFailure(flush: false, error: error)
-                writeOK = false
-                break
+                await publishHistory(touched)
+                return false
             }
-            if done { break }
+            if done {
+                await publishHistory(touched)
+                return true
+            }
+            hasMoved = true
         }
         await publishHistory(touched)
-        return writeOK
+        // As in `readHistoryPages`.
+        if hasMoved { s.historyReadAgain = true }
+        return false
     }
 
     /// Applied whether or not the conversation is here yet. It needs no sender check: only the
@@ -929,6 +941,40 @@ extension MessagesEngine {
         return complete && rescanOK
     }
 
+    /// Before a history page on a slow link: the last one is some time ago, and no text is on its way
+    /// in or out, waited for up to `historyHoldLimit`.
+    private func letTextsGoFirst(_ s: AccountSession, store: SessionStore) async {
+        guard pagePace.historyPage.bytes != nil else { return }
+        if let last = s.historyPageAsked {
+            try? await Task.sleep(until: last + .seconds(config.historyPageGap), clock: .continuous)
+        }
+        let limit = ContinuousClock.now + .seconds(config.historyHoldLimit)
+        while s.live, !Task.isCancelled, ContinuousClock.now < limit {
+            var waits = queueDrains > 0
+            if !waits { waits = await isTextFirst(s, store: store) }
+            guard waits else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
+    private struct HistoryAsk {
+        let rows: Int, hadTime: Bool, neverConnected: Int
+        init(_ size: PageSize) { (rows, hadTime, neverConnected) = (size.rows, size.needsTime, size.neverConnected) }
+    }
+
+    /// Whether a page that failed is asked for again in this pass. While the stream lives nothing
+    /// else starts it after a link failure: a stream outlives a silence of under a minute
+    /// (`messagesStreamSilence`). A smaller page goes now, one whose connection never came up after a
+    /// short wait. `unreached`: how many of those in a row.
+    private func goesAgain(_ s: AccountSession, after asked: HistoryAsk, unreached: inout Int) async -> Bool {
+        let size = s.historyPage
+        if size.rows < asked.rows || (size.needsTime && !asked.hadTime) { return true }
+        guard size.neverConnected > asked.neverConnected, unreached < FixedChoices.messagesHistoryUnreachedTries else { return false }
+        unreached += 1
+        await config.sleep(Self.reconnectDelay(failures: unreached, random: config.random()))
+        return s.live && !Task.isCancelled
+    }
+
     /// The parked records first, then the log. False when it stopped at a record that must wait.
     private func readHistoryPages(_ keys: AccountData.Keys, store: SessionStore, touched: inout Set<ID16>) async -> Bool {
         guard let s = scope else { return false }
@@ -944,19 +990,26 @@ extension MessagesEngine {
                 return false
             }
         }
-        for _ in 0..<10_000 {
+        var hasMoved = false, unreached = 0
+        for _ in 0..<config.historyPagesPerPass {
+            await letTextsGoFirst(s, store: store)
             guard s.live, let token = s.token, store.sameLease(s.store) else { return false }
             let cursor = (try? await store.read { db in
                 (try db.engineValue("history.cursor")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
             }) ?? 0
             let page: HistoryWire.Page
-            let asked = s.historyPage.rows
-            do { page = try await api.page("/v1/history/records?after=\(cursor)&limit=", size: s.historyPage, token: token) } catch {
-                // Nothing else starts this pass again after a link failure: the smaller page goes now.
-                if s.historyPage.rows < asked { continue }
+            let asked = HistoryAsk(s.historyPage)
+            s.historyPageAsked = .now
+            do {
+                page = try await api.page(
+                    "/v1/history/records?after=\(cursor)&limit=", size: s.historyPage, ask: pagePace.historyPage, pace: pagePace, token: token
+                )
+            } catch {
+                if await goesAgain(s, after: asked, unreached: &unreached) { continue }
                 if !historyReadLimited(error) { handleSessionError(error, token: token) }
                 return false
             }
+            unreached = 0
             guard s.live, s.token == token, store.sameLease(s.store) else { return false }
             // The log was restored to an earlier point (operations 7.4): read it again from the
             // start. Records already applied are skipped by id.
@@ -1315,8 +1368,11 @@ extension MessagesEngine {
                 return false
             }
             if committedThrough >= page.head { return true }
+            hasMoved = true
         }
-        return true
+        // Not at the head yet. The next pass goes on from the saved place, unless this one got nowhere.
+        if hasMoved { s.historyReadAgain = true }
+        return false
     }
 
     /// Lost, the log is read again from the older place: what was applied is seen and skipped. Nil

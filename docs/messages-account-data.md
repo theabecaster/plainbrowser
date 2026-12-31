@@ -262,7 +262,13 @@ edit's record, a placeholder), so the order never matters.
 
 Each device keeps a cursor, the highest log position it has read. After its queue is drained
 (at every connect), and whenever the stream says `history` (another device added records), it
-reads `GET /v1/history/records?after=<cursor>` page by page to the head. For each record:
+reads `GET /v1/history/records?after=<cursor>` page by page to the head. On a link the queue or an
+earlier page has shown to be slow (api §6 "Page size in bytes"), a page is half the size of a queue
+page, starts at least 12 s after the one before (at most 300 of the account's 600 reads an hour),
+and first lets a queue read and texts being sent go, for up to 10 s. A page whose connection never
+came up goes again in the same pass, four times in a row at most: the stream outlives a short
+silence, so no connect would start the read again. A pass that ends below the head is not complete,
+and the next goes on from the saved cursor. For each record:
 
 1. Skip ids it wrote or read before (`history_seen`).
 2. Open the blob: version 1, its `key_id`, the AEAD. Parse the plaintext. Check the record id

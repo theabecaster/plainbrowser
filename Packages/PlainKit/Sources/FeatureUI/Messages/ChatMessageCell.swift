@@ -1302,7 +1302,7 @@ final class ChatMessageCell: UICollectionViewCell {
     }
 
     /// The portal in any window of this scene whose `sourceView` is `source`. Test builds only.
-    private static func mirror(of source: UIView) -> UIView? {
+    static func mirror(of source: UIView) -> UIView? {
         guard let scene = source.window?.windowScene else { return nil }
         func find(_ view: UIView) -> UIView? {
             if view !== source, String(describing: type(of: view)).contains("Portal"), view.responds(to: NSSelectorFromString("sourceView")),

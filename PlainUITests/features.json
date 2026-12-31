@@ -801,6 +801,7 @@
         "MessageMenuKeyboardTests",
         "MessageHoldTests",
         "AnyEmojiReactionsTests",
+        "ReactionMotionCaptureTests",
         "ReactionsCardCaptureTests",
         "SafetyMenusTests",
         "MessagesMediaCaptureTests",

@@ -399,6 +399,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var holdProbeMessage: UUID?
     weak var holdProbeCell: ChatMessageCell?
     var holdProbeTicks = 0
+    var reactionProbe: ReactionProbe?
     #endif
     /// The card whose picture the zoom has taken the place of.
     private var hiddenPicture: UUID?
@@ -1320,6 +1321,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         Self.swap(&measuredMessages, messages)
         measuredPatches = patches
         measureGeneration += 1
+        #if DEBUG
+        reactionProbe?.note("measure")
+        #endif
         let generation = measureGeneration
         let group = isGroup
         let fonts = fonts
@@ -1763,6 +1767,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             Signposts.signposter.endInterval(Signposts.messagesApply, interval)
             #if DEBUG
             lastApply = ContinuousClock.now - started
+            reactionProbe?.noteApply(lastApply)
             lastShownAt = ContinuousClock.now
             onRowsShownForTests?(self)
             #endif
@@ -4360,8 +4365,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    private func react(_ emoji: String, to message: ChatMessage) {
+    func react(_ emoji: String, to message: ChatMessage) {
         Signposts.signposter.emitEvent(Signposts.messagesReact, "\(emoji)")
+        #if DEBUG
+        if ReactionProbe.isOn {
+            reactionProbe?.clear()
+            reactionProbe = ReactionProbe(self, message: message.id)
+        }
+        reactionProbe?.note("react")
+        #endif
         // On someone else's running countdown, 👍, ⏳ and 👎 are the vote: sent as the answer, and the same
         // one again takes it back.
         if let c = message.countdown, !c.isMine, c.isRunning(at: Date()),
@@ -4766,6 +4778,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
+        #if DEBUG
+        reactionProbe?.note("menu closes")
+        #endif
         hideMenuBackdrop(animator)
         menuMessage = nil
         countdownMenuWatch?.cancel()
@@ -4779,6 +4794,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let hold = menuHold
         let landed = { [weak self] in
             guard let self, hold == self.menuHold else { return }
+            #if DEBUG
+            self.reactionProbe?.note("menu landed")
+            #endif
             self.endMenuDrop()
             self.releaseRows(heldBy: hold)
             // The rows' fallback below may have released them before the message was back.
@@ -4916,7 +4934,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
         dismissalPreviewForItemAt indexPath: IndexPath
     ) -> UITargetedPreview? {
-        preview(for: configuration, at: indexPath)
+        #if DEBUG
+        reactionProbe?.note("landing place asked")
+        #endif
+        return preview(for: configuration, at: indexPath)
     }
 
     /// The message lifts by itself; the sender's face and name, the footer and the seen faces stay in

@@ -957,19 +957,26 @@ reservation is older than 1 hour (conditionally on the attempt id it read), rele
 and deletes their staging and final objects; and deletes final objects 30 days after
 `finalized_at`, which is set once.
 
-**Clients.** Photos reserve as `image`, videos and files as `video`;
-the server never sees a type or a name. The client seals a file to disk chunk by chunk and uploads
-it from the file, so a 100 MB video is never in memory; each try is sealed under a fresh key and
-reserves again. A transient failure (network, 5xx, 429, `not_uploaded`) retries on
-`FixedChoices.messagesTransferRetries` and on each reconnect; past it the message shows "Not
-Delivered" with Retry. Each item of a message counts its own tries. A 429 or 5xx with `Retry-After`
-sets a time before which no reconnect, Retry or relaunch asks again, and no other item: it is looked
-at right before each reserve and finalize. `quota` refuses by size, so it holds only objects at least
-as large as the one refused. A stored time further off than any the server or the ladder can ask for
-(the device's clock went back) is over. Downloads stream to a file with the ref's sealed `size` as
-the limit, check the SHA-256 over the whole object before opening a chunk, and refuse the object whole on any
-mismatch. One that was cut keeps its bytes and asks for the rest with `Range: bytes=<n>-` (the
-presigned URL signs only the host): a 206 counts only when its `Content-Range` starts at n and
+**Clients.** Photos reserve as `image`, videos and files as `video`; the server never sees a type or
+a name. The client seals a file to disk chunk by chunk and uploads it from the file, so a 100 MB
+video is never in memory; each try is sealed under a fresh key and reserves again, with two
+exceptions. A reserve without an answer is repeated with the same `Idempotency-Key`, body and sealed
+file, until its address has run out; after a PUT without an answer or with a 5xx, and after a
+finalize without an answer or whose answer could not be stored, finalize is asked first, and only
+`not_uploaded` repeats the reserve and the PUT. `gone`, `not_found` and `checksum_mismatch` there
+start the item over within the same try. The sealed files kept for that are at most
+`messagesOpenReservesMaxBytes`. An item whose object ends within `messagesUploadedObjectMargin` when
+the message's body is written is uploaded again. A transient failure (network, 5xx, 429,
+`not_uploaded`, a 400, 403 or 408 of the PUT) retries on `FixedChoices.messagesTransferRetries` and on each reconnect; past it the
+message shows "Not Delivered" with Retry. Each item of a message counts its own tries. A 429 or 5xx
+with `Retry-After` sets a time before which no reconnect, Retry or relaunch asks again, and no other
+item: it is looked at right before each reserve and finalize. `quota` refuses by size, so it holds
+only objects at least as large as the one refused. A stored time further off than any the server or
+the ladder can ask for (the device's clock went back) is over. Downloads stream to a file with the
+ref's sealed `size` as the limit, check the SHA-256 over the whole object before opening a chunk,
+and refuse the object whole on any mismatch. One that was cut keeps its bytes and asks for the rest
+with `Range: bytes=<n>-` (the presigned URL signs only the host): a 206 counts only when its
+`Content-Range` starts at n and
 names the ref's size, and one that ends before the object does is followed by a request for what is
 still missing. One that ends before its own `Content-Range` says is a cut. A 200 starts the file over.
 A whole object put together from parts that fails the check is fetched once more from zero. The URL

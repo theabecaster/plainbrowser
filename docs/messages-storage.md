@@ -1508,6 +1508,7 @@ and the session token are this-device-only Keychain items.
 | local | reserve and PUT start | uploading (11) |
 | uploading | transient error | local (10); this row's `attempts + 1`, retried with backoff, and not before the server's `Retry-After` (`engine_value` `uploads.reserve-waits`) |
 | uploading | `finalize` succeeds | finalized (12) |
+| finalized | `expires_at` within `messagesUploadedObjectMargin` before the message's body is written | local (10), and uploaded again |
 | finalized | message accepted | stored (2) when its file is installed in `Attachments/`, else remote (0) (S12.4) |
 | local, uploading | user cancels or message deleted | cancelled (14); file removed by S12.5 |
 

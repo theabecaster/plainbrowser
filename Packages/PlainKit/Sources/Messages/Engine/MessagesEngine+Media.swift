@@ -388,13 +388,13 @@ extension MessagesEngine {
         guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
         let now = Int64(nowMs)
         let furthest = Int64(ReserveWaits.furthest(from: nowMs))
-        let due = try? await readStore.read { db -> (uploads: [Int64], loads: [Int64], next: Int64?) in
+        let due = try? await readStore.read { db -> (uploads: [(message: Int64, client: Data)], loads: [Int64], next: Int64?) in
             // Messages with no item waiting for its next try, and ones whose every item is up but whose body was never
             // written (a crash between the last finalize and that write).
-            let uploads = try Int64.fetchAll(
+            let uploads = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT o.message_id FROM outbox o WHERE o.kind = 0 AND o.state = 6 AND o.message_id IS NOT NULL
+                    SELECT m.id, m.client_id FROM outbox o JOIN message m ON m.id = o.message_id WHERE o.kind = 0 AND o.state = 6 AND o.message_id IS NOT NULL
                       AND o.last_error IS NOT '\(Self.uploadHeld)' AND (
                       EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11))
                         AND NOT EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11) AND a.next_attempt_at > ? AND a.next_attempt_at <= ?)
@@ -403,7 +403,7 @@ extension MessagesEngine {
                     ) ORDER BY o.message_id
                     """,
                 arguments: [now, furthest]
-            )
+            ).map { (message: $0["id"] as Int64, client: $0["client_id"] as Data) }
             let loads = try Int64.fetchAll(
                 db,
                 sql: "SELECT id FROM attachment WHERE auto = 1 AND state = 0 AND kind IN (0, 1, 4) AND next_attempt_at <= ? ORDER BY id",
@@ -422,8 +422,17 @@ extension MessagesEngine {
         let key = s.key
         // What iOS cut short waits for the return, whatever else asks for transfers meanwhile.
         if active { s.cutUploads = [] }
-        for message in due.uploads where s.uploadTasks[message] == nil && !s.cutUploads.contains(message) {
-            s.uploadTasks[message] = Self.$bound.withValue(key) { Task { await self.upload(message: message) } }
+        for (message, client) in due.uploads where !s.cutUploads.contains(message) {
+            if s.uploadTasks[message]?.client == client {
+                s.uploadTasks[message]?.lookAgain = true
+                continue
+            }
+            // One of a message that went, whose row number this one has.
+            s.uploadTasks[message]?.task.cancel()
+            let id = UUID()
+            s.uploadTasks[message] = UploadTask(
+                id: id, client: client, task: Self.$bound.withValue(key) { Task { await self.upload(message: message, client: client, task: id) } }
+            )
         }
         for row in due.loads where s.loadTasks[row] == nil && !s.loadQueue.contains(row) { s.loadQueue.append(row) }
         startQueuedLoads()
@@ -451,7 +460,7 @@ extension MessagesEngine {
     }
 
     func stopTransfers() {
-        for task in uploadTasks.values { task.cancel() }
+        for running in uploadTasks.values { running.task.cancel() }
         for entry in loadTasks.values { entry.task.cancel() }
         uploadTasks = [:]
         loadTasks = [:]
@@ -467,15 +476,62 @@ extension MessagesEngine {
     /// Messages unsent, discarded or deleted: their uploads stop now. A download finds its row gone
     /// and keeps nothing.
     func cancelOrphanedUploads() async {
-        guard let store, !uploadTasks.isEmpty else { return }
-        let running = Array(uploadTasks.keys)
-        let live = (try? await store.read { db in
-            try Set(Int64.fetchAll(
-                db, sql: "SELECT id FROM message WHERE state = 0 AND id IN (\(running.map { _ in "?" }.joined(separator: ",")))",
-                arguments: StatementArguments(running)
+        guard let store else { return }
+        let running = uploadTasks
+        if !running.isEmpty {
+            let live = (try? await store.read { db in
+                try Set(Data.fetchAll(
+                    db, sql: "SELECT client_id FROM message WHERE state = 0 AND id IN (\(running.map { _ in "?" }.joined(separator: ",")))",
+                    arguments: StatementArguments(Array(running.keys))
+                ))
+            }) ?? Set(running.values.map(\.client))
+            for (message, upload) in running where !live.contains(upload.client) {
+                upload.task.cancel()
+                if uploadTasks[message]?.id == upload.id { uploadTasks[message] = nil }
+            }
+        }
+        await sweepOpenReserves()
+    }
+
+    // MARK: Reserves without an answer
+
+    /// What the last try of this item left, for a try that begins now. Nil when the sealed file is gone
+    /// or not whole.
+    private func takeOpenReserve(_ name: String) -> OpenReserve? {
+        guard let s = scope, var open = s.openReserves[name] else { return nil }
+        if let file = open.file, MediaPreparer.size(of: file) != open.size {
+            dropOpenReserve(name)
+            return nil
+        }
+        open.idleSince = nil
+        s.openReserves[name] = open
+        return open
+    }
+
+    private func dropOpenReserve(_ name: String) {
+        guard let file = scope?.openReserves.removeValue(forKey: name)?.file else { return }
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    private func keepOpenReserve(_ name: String) {
+        guard let s = scope else { return }
+        s.openReserves[name]?.idleSince = nowMs
+        for name in OpenReserve.past(FixedChoices.messagesOpenReservesMaxBytes, in: s.openReserves) { dropOpenReserve(name) }
+    }
+
+    /// Those whose item no longer waits to go up. One in use is dropped by its own task.
+    private func sweepOpenReserves() async {
+        guard let s = scope, let store = s.store, !s.openReserves.isEmpty else { return }
+        guard let waiting = try? await store.read({ db in
+            try Set(String.fetchAll(
+                db,
+                sql: """
+                    SELECT a.file_name FROM attachment a JOIN outbox o ON o.message_id = a.message_id AND o.kind = 0
+                    WHERE o.state = 6 AND a.direction = 1 AND a.state IN (10, 11) AND a.file_name IS NOT NULL
+                    """
             ))
-        }) ?? Set(running)
-        for message in running where !live.contains(message) { uploadTasks.removeValue(forKey: message)?.cancel() }
+        }) else { return }
+        for (name, open) in s.openReserves where open.idleSince != nil && !waiting.contains(name) { dropOpenReserve(name) }
     }
 
     func emitTransfer(conversation: String, message: String, _ fraction: Double?) {
@@ -488,8 +544,8 @@ extension MessagesEngine {
         emit(.transfer(conversationID: conversation, messageID: message, fraction: fraction))
     }
 
-    private func uploadMoved(_ message: Int64, conversation: String, messageID: String, _ fraction: Double) {
-        guard let s = scope, s.uploadTasks[message] != nil else { return }
+    private func uploadMoved(_ message: Int64, task: UUID, conversation: String, messageID: String, _ fraction: Double) {
+        guard let s = scope, s.uploadTasks[message]?.id == task else { return }
         emitTransfer(conversation: conversation, message: messageID, fraction)
     }
 
@@ -515,6 +571,20 @@ extension MessagesEngine {
         let size: Int64
         let expiresAt: Int64?
         var nextAttemptAt: Int64 = 0
+
+        /// Prepared, and to go up again.
+        func again() -> UploadItem {
+            UploadItem(
+                id: id, position: position, kind: kind, state: .local, fileName: fileName, mime: mime, width: width, height: height, durationMs: durationMs,
+                title: title, thumb: thumb, prepared: true, attempts: 0, serverID: nil, key: nil, sha256: nil,
+                size: Int64(AttachmentCipher.plaintextLength(objectLength: Int(size)) ?? Int(size)), expiresAt: nil
+            )
+        }
+    }
+
+    private func endsTooSoon(_ item: UploadItem) -> Bool {
+        guard item.state == .finalized, let end = item.expiresAt else { return false }
+        return end <= Int64(sampledServerNowMs ?? nowMs) + Int64(FixedChoices.messagesUploadedObjectMargin * 1000)
     }
 
     private enum UploadError: Error {
@@ -535,17 +605,24 @@ extension MessagesEngine {
         case stopped
     }
 
-    private func upload(message: Int64) async {
+    private func upload(message: Int64, client expected: Data, task: UUID) async {
         guard let s = scope else { return }
-        defer { s.uploadTasks[message] = nil }
+        defer {
+            if let own = s.uploadTasks[message], own.id == task {
+                s.uploadTasks[message] = nil
+                // Not at once: two messages whose tries can't be stored would start each other over
+                // and over.
+                if own.lookAgain, s.live { wakeTransfers(at: nowMs + UInt64((FixedChoices.messagesTransferRetries.first ?? 0) * 1000)) }
+            }
+        }
         guard let startStore = s.store, let folder = attachmentsFolder() else { return }
         let sessionKey = Self.bound ?? current.key
         let left = timesLeft
         let read = try? await startStore.read { db -> (items: [UploadItem], client: Data, conversation: String, outboxID: Int64)? in
             guard let m = try Row.fetchOne(
                 db,
-                sql: "SELECT m.client_id, c.server_id, o.id AS outbox_id FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN outbox o ON o.message_id = m.id AND o.kind = 0 WHERE m.id = ? AND o.state = 6 AND o.last_error IS NOT '\(Self.uploadHeld)'",
-                arguments: [message]
+                sql: "SELECT m.client_id, c.server_id, o.id AS outbox_id FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN outbox o ON o.message_id = m.id AND o.kind = 0 WHERE m.id = ? AND m.client_id = ? AND o.state = 6 AND o.last_error IS NOT '\(Self.uploadHeld)'",
+                arguments: [message, expected]
             ) else { return nil }
             let items = try Row.fetchAll(
                 db,
@@ -577,9 +654,33 @@ extension MessagesEngine {
             wakeTransfers(at: UInt64(wait))
             return
         }
-        let way = UploadProgress(sizes: read.items.map(\.size))
+        // An earlier item whose object ends before the message is surely sent goes up again.
+        var items = read.items
+        let expired = items.indices.filter { endsTooSoon(items[$0]) }
+        if !expired.isEmpty {
+            for index in expired { items[index] = items[index].again() }
+            let renewed = expired.map { items[$0] }
+            guard !Task.isCancelled, s.live, let store = s.store, startStore.sameLease(store) else { return }
+            let stored = await store.attempt("messages.expiredUpload") { db -> Void in
+                for item in renewed {
+                    try db.execute(
+                        sql: """
+                            UPDATE attachment SET state = 10, attempts = 0, next_attempt_at = 0, server_id = NULL, key = NULL, sha256 = NULL, expires_at = NULL,
+                              byte_size = ? WHERE id = ? AND file_name = ? AND state = 12
+                            """,
+                        arguments: [item.size, item.id, item.fileName]
+                    )
+                }
+            }
+            guard s.live else { return }
+            guard stored != nil else {
+                wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
+                return
+            }
+        }
+        let way = UploadProgress(sizes: items.map(\.size))
         var refs: [UploadItem] = []
-        for (index, item) in read.items.enumerated() {
+        for (index, item) in items.enumerated() {
             if Task.isCancelled || !s.live { return }
             if item.state == .finalized {
                 refs.append(item)
@@ -592,7 +693,7 @@ extension MessagesEngine {
                         guard let self else { return }
                         await self.inSession(sessionKey) {
                             await self.uploadMoved(
-                                message, conversation: conversation.uuidString, messageID: messageID, way.fraction(item: index, kind: kind, step)
+                                message, task: task, conversation: conversation.uuidString, messageID: messageID, way.fraction(item: index, kind: kind, step)
                             )
                         }
                         if let hook = await self.uploadProgressHandledForTest {
@@ -631,6 +732,8 @@ extension MessagesEngine {
             }
         }
         guard !Task.isCancelled, s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
+        // The others took their time: look at those from earlier once more.
+        if items.contains(where: { endsTooSoon($0) }) { return await upload(message: message, client: expected, task: task) }
         // Every item is up: the body, and the outbox item becomes ready.
         let body: Data
         let caption = try? await readStore.read { db -> (body: String?, mentions: String?)? in
@@ -689,7 +792,8 @@ extension MessagesEngine {
     }
 
     /// One item: prepared, sealed to a file, reserved, uploaded and finalized. Returns the row as
-    /// finalized.
+    /// finalized. A try after one whose reserve or finalize got no answer repeats that request
+    /// (`OpenReserve`).
     private func upload(
         _ item: UploadItem, message: Int64, folder: URL, conversation: ID16, left: Int, progress: @escaping @Sendable (UploadProgress.Step) -> Void
     ) async throws -> UploadItem {
@@ -784,25 +888,49 @@ extension MessagesEngine {
             )
             emit(.messagesChanged(conversationID: conversation.uuidString))
         }
-        if let time = await reserveWait(bytes: AttachmentCipher.sealedLength(plaintextLength: Int(item.size))) { throw UploadError.waits(time) }
+        let current = item.fileName
+        // One that may be up is finalized first, which needs no room: only what holds every request
+        // holds it.
+        let isUp = s.openReserves[current]?.object != nil
+        if let time = await reserveWait(bytes: isUp ? 0 : AttachmentCipher.sealedLength(plaintextLength: Int(item.size))) { throw UploadError.waits(time) }
         guard s.live else { throw CancellationError() }
         progress(.sealing)
-        // A fresh key each try: a key is never reused (protocol §9).
-        let key = Crypto.random32()
-        let plain = folder.appending(path: item.fileName)
-        let sealedFile = staging.appending(path: MediaPreparer.name("sealed"))
-        defer { try? FileManager.default.removeItem(at: sealedFile) }
-        let sealed: (size: Int, sha256: Bytes32)
-        do {
-            sealed = try await Task.detached(priority: .utility) { try AttachmentCipher.sealFile(from: plain, to: sealedFile, key: key) }.value
-        } catch {
-            guard s.live else { throw CancellationError() }
-            throw UploadError.final("unreadable")
+        let earlier = takeOpenReserve(current)
+        var open: OpenReserve
+        if let earlier {
+            open = earlier
+        } else {
+            // A key seals once (protocol §9).
+            let key = Crypto.random32()
+            let plain = folder.appending(path: current)
+            let sealedFile = staging.appending(path: MediaPreparer.name("sealed"))
+            let sealed: (size: Int, sha256: Bytes32)
+            do {
+                sealed = try await Task.detached(priority: .utility) { try AttachmentCipher.sealFile(from: plain, to: sealedFile, key: key) }.value
+            } catch {
+                try? FileManager.default.removeItem(at: sealedFile)
+                guard s.live else { throw CancellationError() }
+                throw UploadError.final("unreadable")
+            }
+            let limit = item.kind == .photo ? FixedChoices.messagesPhotoMaxBytes : FixedChoices.messagesVideoMaxBytes
+            guard s.live, sealed.size <= limit else {
+                try? FileManager.default.removeItem(at: sealedFile)
+                throw s.live ? UploadError.final("too_large") : CancellationError()
+            }
+            open = OpenReserve(
+                idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString, key: key, size: sealed.size, sha256: sealed.sha256, file: sealedFile
+            )
+            s.openReserves[current] = open
+        }
+        // Whether the next try repeats what this one asked.
+        var asksAgain = false
+        let operation = open.idempotencyKey
+        defer {
+            if s.openReserves[current]?.idempotencyKey == operation {
+                if asksAgain, !Task.isCancelled { keepOpenReserve(current) } else { dropOpenReserve(current) }
+            }
         }
         guard s.live, let markStore = s.store, startStore.sameLease(markStore) else { throw CancellationError() }
-        let limit = item.kind == .photo ? FixedChoices.messagesPhotoMaxBytes : FixedChoices.messagesVideoMaxBytes
-        guard sealed.size <= limit else { throw UploadError.final("too_large") }
-        let current = item.fileName
         await markStore.attempt("messages.uploadingMark") { db -> Void in
             try db.execute(sql: "UPDATE attachment SET state = 11 WHERE id = ? AND file_name = ? AND state = 10", arguments: [rowID, current])
         }
@@ -812,52 +940,90 @@ extension MessagesEngine {
         let accepts = s.acceptCounts[conversation] ?? 0
         do {
             try Task.checkCancellation()
-            // Another item may have been refused since this one was sealed.
-            if let time = await reserveWait(bytes: sealed.size) { throw UploadError.waits(time) }
-            // Files go in the 100 MiB size class: the server never learns an object is a file.
-            let reserved = try await reserveAttachment(
-                Wire.AttachmentReserveRequest(
-                    conversationID: conversation, size: UInt64(sealed.size), sha256: sealed.sha256, kind: item.kind == .photo ? .image : .video
-                ),
-                token: token, replying: true
-            )
-            guard s.live else { throw CancellationError() }
-            guard let url = URL(string: reserved.upload.url), url.scheme == "https" else { throw UploadError.transient }
-            var put = URLRequest(url: url)
-            put.httpMethod = reserved.upload.method
-            for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
-            let response = try await config.transport.upload(put, fromFile: sealedFile) { fraction in progress(.uploading(fraction)) }
-            // Cancelled while it went up (Undo Send, a delete): it is never finalized.
-            try Task.checkCancellation()
-            guard s.live else { throw CancellationError() }
-            guard (200..<300).contains(response.statusCode) else {
-                throw (500..<600).contains(response.statusCode) || response.statusCode == 403 ? UploadError.transient : UploadError.final("refused")
+            var answer: Wire.AttachmentFinalizeResponse?
+            if let object = open.object {
+                // The last try heard nothing of its PUT or its finalize: the object may be there whole.
+                do {
+                    answer = try await finalizeUpload(object, token: token)
+                } catch let error as APIError {
+                    if let code = error.code, Self.objectEnded.contains(code) {
+                        dropOpenReserve(current)
+                        return try await upload(item, message: message, folder: folder, conversation: conversation, left: left, progress: progress)
+                    }
+                    guard error.code == "not_uploaded", open.file != nil else { throw error }
+                }
+                try Task.checkCancellation()
+                guard s.live else { throw CancellationError() }
             }
-            if let time = await reserveWait(bytes: 0) { throw UploadError.waits(time) }
-            try Task.checkCancellation()
-            let final: Wire.AttachmentFinalizeResponse = try await api.call(
-                "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: token
-            )
+            if answer == nil {
+                guard let sealedFile = open.file else { throw UploadError.transient }
+                // Another item may have been refused since this one was sealed.
+                if let time = await reserveWait(bytes: open.size) { throw UploadError.waits(time) }
+                // Files go in the 100 MiB size class: the server never learns an object is a file.
+                let reserved = try await reserveAttachment(
+                    Wire.AttachmentReserveRequest(
+                        conversationID: conversation, size: UInt64(open.size), sha256: open.sha256, kind: item.kind == .photo ? .image : .video
+                    ),
+                    token: token, replying: true, idempotencyKey: open.idempotencyKey
+                )
+                try Task.checkCancellation()
+                guard s.live else { throw CancellationError() }
+                // The first answer, given again, names an address that lives 5 minutes. Only then: a
+                // clock that is wrong must not refuse every address.
+                if earlier != nil, reserved.upload.expiresAt <= sampledServerNowMs ?? nowMs {
+                    dropOpenReserve(current)
+                    return try await upload(item, message: message, folder: folder, conversation: conversation, left: left, progress: progress)
+                }
+                guard let url = URL(string: reserved.upload.url), url.scheme == "https" else { throw UploadError.transient }
+                var put = URLRequest(url: url)
+                put.httpMethod = reserved.upload.method
+                for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
+                open.object = reserved.attachmentID
+                s.openReserves[current] = open
+                // Without an answer, or with a 5xx, its bytes may be there.
+                asksAgain = true
+                let response = try await config.transport.upload(put, fromFile: sealedFile) { fraction in progress(.uploading(fraction)) }
+                asksAgain = (500..<600).contains(response.statusCode)
+                // Cancelled while it went up (Undo Send, a delete): it is never finalized.
+                try Task.checkCancellation()
+                guard s.live else { throw CancellationError() }
+                guard (200..<300).contains(response.statusCode) else {
+                    // 400 and 408 are how storage ends a body that stood still: nothing is stored.
+                    throw asksAgain || [400, 403, 408].contains(response.statusCode) ? UploadError.transient : UploadError.final("refused")
+                }
+            }
+            if let whole = open.file {
+                try? FileManager.default.removeItem(at: whole)
+                open.file = nil
+                s.openReserves[current] = open
+            }
+            guard let object = open.object else { throw UploadError.transient }
+            let final: Wire.AttachmentFinalizeResponse
+            if let answer { final = answer } else { final = try await finalizeUpload(object, token: token) }
             guard s.live, let finalStore = s.store, startStore.sameLease(finalStore) else { throw CancellationError() }
             let stamp = nowMs
-            // Not stored: the item tries again on its ladder (a new reserve; the server lets the
-            // unused object expire).
+            // Not stored: the item finalizes again on its ladder.
+            let done = open
             let finalized = await finalStore.attempt("messages.finalizedMedia") { db -> Bool in
                 guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND file_name = ? AND state IN (10, 11)", [rowID, current]) != nil else { return false }
                 try db.execute(
                     sql: "UPDATE attachment SET state = 12, server_id = ?, key = ?, sha256 = ?, byte_size = ?, expires_at = ?, updated_at = ? WHERE id = ?",
                     arguments: [
-                        reserved.attachmentID.uuidString, key, sealed.sha256.raw, sealed.size, Int64(final.expiresAt), Int64(stamp), rowID,
+                        object.uuidString, done.key, done.sha256.raw, done.size, Int64(final.expiresAt), Int64(stamp), rowID,
                     ]
                 )
                 return true
             }
-            guard finalized == true else { throw CancellationError() }
+            guard let finalized else {
+                asksAgain = true
+                throw UploadError.transient
+            }
+            guard finalized else { throw CancellationError() }
             progress(.done)
             return UploadItem(
                 id: item.id, position: item.position, kind: item.kind, state: .finalized, fileName: item.fileName, mime: item.mime, width: item.width,
                 height: item.height, durationMs: item.durationMs, title: item.title, thumb: item.thumb, prepared: true, attempts: item.attempts,
-                serverID: reserved.attachmentID.uuidString, key: key, sha256: sealed.sha256.raw, size: Int64(sealed.size), expiresAt: Int64(final.expiresAt)
+                serverID: object.uuidString, key: done.key, sha256: done.sha256.raw, size: Int64(done.size), expiresAt: Int64(final.expiresAt)
             )
         } catch let error as APIError {
             // Refusals of the Messages API (`reserveAttachment`, `finalize`) go through the
@@ -877,16 +1043,19 @@ extension MessagesEngine {
                 }
                 throw UploadError.stopped
             }
+            asksAgain = error.isUnknownOutcome || error.code == "idempotency_in_progress" || (error.status == 429 && open.object != nil)
             if case .http(let status, let code, _, let wait?) = error, wait > 0, status == 429 || status >= 500 {
                 let time = nowMs + UInt64(wait * 1000)
-                await noteReserveWait(until: time, bytes: code == "quota" ? sealed.size : 0)
+                await noteReserveWait(until: time, bytes: code == "quota" ? open.size : 0)
                 throw UploadError.later(time)
             }
             if error.isUnknownOutcome { throw UploadError.transient }
             if case .http(let status, let code, _, _) = error {
                 // Over the day's quota or the service's budget: later. A refusal of the object:
                 // never.
-                if status == 429 || status >= 500 || code == "not_uploaded" || code == "idempotency_in_progress" { throw UploadError.transient }
+                if status == 429 || status >= 500 || code == "not_uploaded" || code == "idempotency_in_progress" || code == "idempotency_conflict" {
+                    throw UploadError.transient
+                }
                 // A request not accepted yet takes no photos or files: the message waits
                 // (`holdUpload`).
                 if code == "request_pending" { throw UploadError.held(accepts: accepts) }
@@ -894,12 +1063,22 @@ extension MessagesEngine {
             }
             throw UploadError.transient
         } catch let error as UploadError {
+            if case .waits = error { asksAgain = earlier != nil || open.object != nil }
             throw error
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             throw UploadError.transient
         }
+    }
+
+    /// The answers to a finalize that say its object is no more (api §9).
+    private nonisolated static let objectEnded: Set<String> = ["gone", "not_found", "checksum_mismatch"]
+
+    private func finalizeUpload(_ object: ID16, token: String) async throws -> Wire.AttachmentFinalizeResponse {
+        if let time = await reserveWait(bytes: 0) { throw UploadError.waits(time) }
+        try Task.checkCancellation()
+        return try await api.call("POST", "/v1/attachments/\(object.uuidString)/finalize", token: token)
     }
 
     /// Protocol §9 "Attachment ref".
@@ -1239,6 +1418,8 @@ extension MessagesEngine {
             wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
             return
         }
+        if let hook = uploadFailedForTest { await hook() } // test seam
+        await sweepOpenReserves()
         await publishAll()
         // Last, with nothing awaited after it: a late tick must not start the bar again.
         emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)

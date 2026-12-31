@@ -10,7 +10,11 @@ import PlainSQLite
 // stored item first, sealed per recipient device, posted, and retried by itself until the server's
 // answer is known.
 extension MessagesEngine {
-    func wakeOutbox() { outboxWake?.yield() }
+    func wakeOutbox() {
+        guard let wake = outboxWake else { return }
+        scope?.outboxWoken = true
+        wake.yield()
+    }
 
     struct OutboxItem: Sendable {
         let id: Int64
@@ -68,6 +72,7 @@ extension MessagesEngine {
     func runOutbox(_ signal: AsyncStream<Void>) async {
         for await _ in signal {
             if Task.isCancelled { return }
+            scope?.outboxWoken = false
             await drainOutbox()
         }
     }
@@ -183,6 +188,57 @@ extension MessagesEngine {
         }) ?? false
     }
 
+    /// A message, edit, unsend or reaction that would go now: not one that waits for its next try, a
+    /// key, an accept or a photo, nor one behind such a one.
+    func isTextDue(in store: SessionStore) async -> Bool {
+        let now = Int64(nowMs)
+        return (try? await store.read { db in
+            try db.int(
+                """
+                SELECT 1 FROM outbox o WHERE o.kind IN (0, 1, 2, 3) AND o.state IN (1, 2) AND o.next_attempt_at <= ?
+                  AND o.countdown_action_lc IS NULL AND \(Self.firstInLine) LIMIT 1
+                """,
+                [now]
+            ) != nil
+        }) ?? false
+    }
+
+    /// Whether a history upload has to let a text go first. Only while the outbox works: a drain that
+    /// stopped at an error can leave a due item, and history would wait for it for ever.
+    func holdsHistory(_ s: AccountSession, store: SessionStore) async -> Bool {
+        guard s.draining || (s.outboxWoken && s.outboxTask != nil) else { return false }
+        // Before the read: a drain that ends meanwhile asks for the upload.
+        s.historyHeld = true
+        var holds = s.isSending
+        if !holds { holds = await isTextDue(in: store) }
+        guard holds else {
+            s.historyHeld = false
+            return false
+        }
+        if s.historyHeldSince == nil {
+            s.historyHeldSince = .now
+            let key = Self.bound ?? current.key, limit = config.historyHoldLimit
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(limit))
+                await self?.inSession(key) { [weak self] in await self?.endHistoryHold() }
+            }
+        }
+        return true
+    }
+
+    /// Texts without a gap, or one that hangs: the pass lets one record go.
+    private func endHistoryHold() async {
+        guard let since = scope?.historyHeldSince, ContinuousClock.now - since >= .seconds(config.historyHoldLimit) else { return }
+        await flushHistory(byItself: true)
+    }
+
+    /// The upload that waited follows, whatever ended the wait.
+    private func releaseHistory() {
+        guard let s = scope, s.historyHeld else { return }
+        s.historyHeld = false
+        scheduleHistoryFlush()
+    }
+
     /// Sends what is due, oldest first, one item at a time: a conversation's order is its messages'
     /// order. A receipt goes after the rest: it names messages its reader has, so its place among
     /// others means nothing, and on a slow link each one holds a text up for seconds.
@@ -191,13 +247,19 @@ extension MessagesEngine {
     private func drainOutbox() async {
         // Photos and files go up before their message can.
         kickTransfers()
-        if outboxResting { return }
+        if outboxResting {
+            releaseHistory()
+            return
+        }
         if draining {
             drainAgain = true
             return
         }
         draining = true
-        defer { draining = false }
+        defer {
+            draining = false
+            releaseHistory()
+        }
         repeat {
             drainAgain = false
             await drainDue()
@@ -338,8 +400,12 @@ extension MessagesEngine {
             sendsInARow = item.kind == .receipt ? 0 : sendsInARow + 1
             acceptsWhileSending.remove(item.conversation)
             scope?.startTry()
+            if item.kind == .receipt { releaseHistory() }
+            let sender = scope
+            sender?.isSending = item.kind != .receipt
             let outcome = await deliver(item)
             let settled = await settle(item, outcome)
+            sender?.isSending = false
             if case .stop = outcome { return }
             if case .hold(let writeFailure) = outcome {
                 if item.countdownActionLc != nil {

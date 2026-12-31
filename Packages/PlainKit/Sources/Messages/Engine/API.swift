@@ -86,6 +86,9 @@ struct MessagesAPI: Sendable {
     /// Runs at each answer of Plain's server, with its request. A 5xx can come from what stands in
     /// front of it, and a redirect's end from anywhere.
     var onAnswer: (@Sendable (URLRequest) -> Void)? = nil
+    /// Told the bytes of each POST and how long it took, or that it was cut off (nil); not of a
+    /// history upload.
+    var onPost: (@Sendable (Int, Duration?) -> Void)? = nil
 
     private struct ErrorHead: Decodable {
         let error: String
@@ -142,10 +145,16 @@ struct MessagesAPI: Sendable {
     @discardableResult
     func send(_ request: URLRequest, onCutOff: () -> Void = {}) async throws(APIError) -> (Data, Int) {
         let data: Data, response: HTTPURLResponse
+        let onPost = request.httpMethod == "POST" && request.url?.path() != "/v1/history/records" ? onPost : nil
+        let started = ContinuousClock.now
         do { (data, response) = try await transport.data(for: request) } catch {
-            if PageSize.isCutOff(error) { onCutOff() }
+            if PageSize.isCutOff(error) {
+                onCutOff()
+                onPost?(request.httpBody?.count ?? 0, nil)
+            }
             throw .transport
         }
+        onPost?(request.httpBody?.count ?? 0, ContinuousClock.now - started)
         if serverTime !== ServerTime.shared {
             serverTime.observe(response)
         }
@@ -158,7 +167,7 @@ struct MessagesAPI: Sendable {
 
     func call<Response: Decodable>(
         _ method: String, _ path: String, token: String?, body: (any Encodable)? = nil, idempotencyKey: String? = nil,
-        as type: Response.Type = Response.self
+        as type: Response.Type = Response.self, onCutOff: @Sendable () -> Void = {}
     ) async throws(APIError) -> Response {
         let encoded: Data?
         if let body {
@@ -168,7 +177,7 @@ struct MessagesAPI: Sendable {
             encoded = nil
         }
         let built = try await request(method, path, token: token, body: encoded, idempotencyKey: idempotencyKey)
-        let (data, _) = try await send(built)
+        let (data, _) = try await send(built, onCutOff: onCutOff)
         if Response.self == Empty.self { return Empty() as! Response }
         do { return try Wire.decode(Response.self, from: data) } catch {
             throw .http(status: 0, code: "decode", body: data, retryAfter: nil)

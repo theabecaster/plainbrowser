@@ -33,11 +33,14 @@ extension MessagesEngine {
             wakeOutbox()
         }
         if s.pathTask == nil, let returns = config.networkReturns {
+            // The watch does not tell what changed while Plain was away.
+            linkPace.forget()
             s.pathTask = Self.$bound.withValue(key) {
                 LifecycleGateContext.$heldEngines.withValue([]) {
                     Task { [weak self] in
                         for await _ in returns() {
                             guard let self else { return }
+                            self.linkPace.forget()
                             await self.serverMayBeBack()
                         }
                     }
@@ -941,6 +944,7 @@ extension MessagesEngine {
         await sendDueReadPositions()
         guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
         // What this batch accepted goes to the account's history log, with the batches after it.
+        s.historyForgetAsked = true
         scheduleHistoryFlush()
         if hasReceipts || !touched.isEmpty { wakeOutbox() }
         return ok

@@ -561,8 +561,25 @@ final class AccountSession {
     var historyRetry = HistoryRetry()
     /// History reads the server refused as too many.
     var historyReadLimit = HistoryReadLimit()
-    /// An upload waits out `historyUploadDelay`; batches meanwhile join it.
-    var historyFlushScheduled = false
+    /// When the scheduled flush runs, and what waits for it; batches meanwhile join it.
+    var historyFlushDue: ContinuousClock.Instant?
+    var historyFlushTask: Task<Void, Never>?
+    var historyFlushScheduled: Bool { historyFlushDue != nil }
+    /// The server refused a forget as too many: no scheduled flush asks before this, unless
+    /// `historyForgetAsked` (a new deletion, a queue batch, a connect).
+    var historyForgetPausedUntil: ContinuousClock.Instant?
+    var historyForgetAsked = false
+    /// A history upload waits for a text: the outbox asks for it when it has none left to send.
+    var historyHeld = false
+    /// When texts began to hold it back; nil once an upload went.
+    var historyHeldSince: ContinuousClock.Instant?
+    /// No upload before this: what was cut off still leaves the phone, the server asked for it, or
+    /// small batches keep their distance.
+    var historyPausedUntil: ContinuousClock.Instant?
+    /// The outbox loop was asked to look and has not begun.
+    var outboxWoken = false
+    /// Something other than a receipt is being sent.
+    var isSending = false
     /// Senders whose device lists one history pass already fetched again.
     var historyRefreshed: Set<ID16> = []
 
@@ -634,6 +651,8 @@ final class AccountSession {
     var queueResetOwed = false
     let queuePage = PageSize(whole: FixedChoices.messagesQueuePage)
     let historyPage = PageSize(whole: FixedChoices.messagesHistoryPage)
+    var historyUpload = PageSize(whole: FixedChoices.messagesHistoryUpload, quick: FixedChoices.messagesUploadQuick)
+    var historySingles = HistorySingles()
 
     /// What this device last told each conversation about its own typing.
     var typingOut: [ID16: TypingOut] = [:]

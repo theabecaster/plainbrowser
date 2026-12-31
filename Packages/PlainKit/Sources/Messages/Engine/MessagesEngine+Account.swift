@@ -796,7 +796,11 @@ extension MessagesEngine {
         } catch {
             return (key, .failure(MessagesError.server(code: "keychain")))
         }
-        if !pendingSignOuts.isEmpty { await retryPendingSignOut() }
+        if !pendingSignOuts.isEmpty {
+            signInsWaiting += 1
+            await retryPendingSignOut()
+            signInsWaiting -= 1
+        }
         while let running = s.enrollTask {
             _ = try? await running.value
             if s.enrollTask == running { s.enrollTask = nil }
@@ -3257,28 +3261,44 @@ extension MessagesEngine {
                 left.forget = []
             }
         }
+        let size = leftoversUpload
         while !left.records.isEmpty {
+            let most = size.rows
             var count = 0
             var bytes = 0
             for record in left.records {
-                if count >= 100 { break }
+                if count >= most { break }
                 let cost = Self.historyRecordEncodedBytes(id: record.id, blob: record.blob)
                 if count > 0, bytes + cost > FixedChoices.messagesHistoryUploadBodyBytes { break }
                 bytes += cost
                 count += 1
             }
             let chunk = Array(left.records.prefix(count))
+            let sent = count, started = ContinuousClock.now
             do {
                 let _: HistoryWire.Uploaded = try await api.call(
                     "POST", "/v1/history/records", token: token,
-                    body: HistoryWire.Upload(records: chunk.map { HistoryWire.Record(id: Wire.B64($0.id), blob: Wire.B64($0.blob)) })
+                    body: HistoryWire.Upload(records: chunk.map { HistoryWire.Record(id: Wire.B64($0.id), blob: Wire.B64($0.blob)) }),
+                    onCutOff: { size.wasCutOff(asked: sent) }
                 )
+                size.arrived(rows: sent, after: ContinuousClock.now - started)
                 left.records.removeFirst(chunk.count)
+                // Several small ones would hold a sign-in up longer than the one that was cut off.
+                if signInsWaiting > 0, most < FixedChoices.messagesHistoryUpload, !left.records.isEmpty { return .retry }
             } catch {
                 if isSessionEnded(error) { return .sessionEnded }
                 if isUnbound(error) { return .unbound }
+                // Cut off: a smaller one at once, for a phone that signed out may not try again soon.
+                // A sign-in does not wait for it.
+                if case .transport = error, size.rows < sent, signInsWaiting == 0 { continue }
                 if later(error) { return .retry }
-                left.records = []
+                // 400: something in this chunk; the others may be good. Any other refusal is for all.
+                guard error.status == 400 else {
+                    left.records = []
+                    break
+                }
+                left.records.removeFirst(chunk.count)
+                if signInsWaiting > 0, !left.records.isEmpty { return .retry }
             }
         }
         // Three conflicts in a row keep them for the next try; only a write, or a refusal that will

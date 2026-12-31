@@ -181,8 +181,23 @@ the server cannot move a blob under another id.
 In the transaction that applies an accepted envelope (from the queue, or released from `held` or
 `pending`), the device also writes the record's plaintext to `history_out`. An uploader sends
 `history_out` in batches of up to 100 after each queue batch (`POST /v1/history/records`), and
-deletes what the server took. The server inserts each id once (`ON CONFLICT DO NOTHING`); a second
-own device's copy of the same record costs one request, not storage.
+deletes what the server took. On a slow link (a POST since the last upload took over a second)
+records go singly, and so they do, 60 s later, after an upload the link cut off. The size grows
+again (7, 25, 100) with uploads that arrive within half a second; a refusal does not change it.
+History that goes up before a POST of at least 2 KB was timed, since Plain came to the front or the
+network changed, begins with a single record too, so on a good link it costs at most three small
+requests more. After 300 single records in an hour batches of 2 go instead, 12 s apart, so one slow
+phone takes at most half of the server's 1,200 writes an hour, which are for the whole account, what
+it forgets included. After a batch the link cut off, one record goes alone before the next. An
+upload refused as too many goes again after the server's `Retry-After`, an hour at most; what is to
+be forgotten is still tried first at every flush meanwhile. Refused as too many, it is asked for
+again after `Retry-After` too, and sooner only with a new deletion, a queue batch or a connect. An
+upload whose answer alone was lost goes again.
+What a sign-out left goes up in the same sizes, but while a sign-in waits for it, a
+small or cut-off upload is the last and the rest goes later. No upload starts while a message, edit,
+unsend or reaction is due or on its way, but after 10 s of that one record goes; Sign Out's own
+upload does not wait. The server inserts each id once (`ON CONFLICT DO NOTHING`); a second own
+device's copy of the same record costs one request, not storage.
 
 ### 4.3a Forgetting
 

@@ -45,6 +45,7 @@ A new decision goes under its area, in a few sentences. When it replaces an olde
   - [Tab model and persistence](#tab-model-and-persistence)
   - [How the shell and the engine meet](#how-the-shell-and-the-engine-meet)
   - [A permission answer and Clear History and Data](#a-permission-answer-and-clear-history-and-data)
+  - [One permission question at a time for a site](#one-permission-question-at-a-time-for-a-site)
   - [Sign-in: passkeys, passwords and the web-browser entitlement](#sign-in-passkeys-passwords-and-the-web-browser-entitlement)
   - [Logins survive the app being ended](#logins-survive-the-app-being-ended)
   - [Links that belong to an app](#links-that-belong-to-an-app)
@@ -731,6 +732,10 @@ All saved tabs come back at launch and none loads. A tab reads its state file wh
 ### A permission answer and Clear History and Data
 
 The write of a permission answer carries a mark read when the prompt went up (`SitePermissionStore.clearMark`). If a clear committed since, the write is dropped: the page gets the answer once and the site asks again next time. Without this, an answer given during a clear survives it.
+
+### One permission question at a time for a site
+
+A site has one open permission question per session (`WebViewPool.decide`). What else it asks for meanwhile waits, reads the stored answers again and asks only for what is still open, so every stored answer was given to a question that named it. A private question whose session ended is answered no.
 
 ### Sign-in: passkeys, passwords and the web-browser entitlement
 

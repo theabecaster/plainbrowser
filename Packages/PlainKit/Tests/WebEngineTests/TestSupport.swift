@@ -184,7 +184,24 @@ final class FakeHost: EngineHost {
     func tab(_ tab: Tab, allow permissions: [SitePermission], forSite site: String) async -> Bool {
         permissionAsks.append((permissions, site))
         await whilePermissionAsks?()
+        if holdsPermissionAsks { return await withCheckedContinuation { heldPermissionAsks.append($0) } }
         return permissionAnswer
+    }
+
+    /// Each prompt stays up until `answerPermissionAsk`.
+    var holdsPermissionAsks = false
+    private var heldPermissionAsks: [CheckedContinuation<Bool, Never>] = []
+
+    /// Answers the oldest prompt that is up.
+    func answerPermissionAsk(_ allowed: Bool) {
+        if !heldPermissionAsks.isEmpty { heldPermissionAsks.removeFirst().resume(returning: allowed) }
+    }
+
+    /// Every prompt that is up, and each later one, gets this answer.
+    func answerAllPermissionAsks(_ allowed: Bool) {
+        holdsPermissionAsks = false
+        permissionAnswer = allowed
+        while !heldPermissionAsks.isEmpty { answerPermissionAsk(allowed) }
     }
 
     var passkeyNotices: [String] = []

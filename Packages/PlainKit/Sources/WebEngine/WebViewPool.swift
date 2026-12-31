@@ -199,8 +199,11 @@ public final class WebViewPool {
     /// State-file writes and deletes run in the order they were issued, so an older write never
     /// lands after a newer one or after the tab was closed.
     private var stateWrites: Task<Void, Never>?
-    /// Two requests for the same site and permissions ask once.
-    private var pendingPermissionAsks: [String: Task<Bool, Never>] = [:]
+    /// The open permission question of each site and session: one at a time, so an answer never
+    /// lands over another one's.
+    private var pendingPermissionAsks: [String: Task<PermissionAnswer, Never>] = [:]
+    /// Bumped when a permission question ends, so answers read before it are read again.
+    private var endedPermissionAsks = 0
     private var lifecycleObservers: [any NSObjectProtocol] = []
     /// Read after the first frame and on each return to the app.
     public let systemAccess = SystemAccessMonitor()
@@ -2303,65 +2306,93 @@ public final class WebViewPool {
         }
     }
 
-    /// Asks once per site and permission, then answers from `permissionStore`. Only the tab on
-    /// screen can ask; background requests are denied without being remembered.
+    /// Asks once per site and permission, then answers from `permissionStore`. A request that comes
+    /// while the site has a question open waits for its end and asks only for what is open then.
+    /// Only the tab on screen can ask; background requests are denied without being remembered.
     func decide(_ permissions: [SitePermission], site: String, for tab: Tab) async -> Bool {
-        // Off for Plain in iOS: no question of Plain's could help. WebKit usually refuses these
-        // before asking (a simulator's stand-in cameras skip that check). Nothing is remembered,
-        // and the shell says why.
-        let blocked = permissions.compactMap(\.systemFeature).filter { systemAccess.access($0).isBlocked }
-        if !blocked.isEmpty {
-            noteAskedWhileOff(blocked, site: site, isPrivate: tab.isPrivate)
-            if isAttached(tab), let host { host.tab(tab, wasDenied: blocked, forSite: site) }
-            return false
-        }
-        // A private tab's answers last for its private session and never reach disk.
-        let permissionStore = siteChoices(for: tab).permissions
-        let cleared = siteSettingsGeneration
         let session = privateSessionGeneration
-        var unknown: [SitePermission] = []
-        for permission in permissions {
-            let answer = await permissionStore.isAllowed(permission, forSite: site)
-            // Clear History and Data came while the answers were read: they may be the deleted
-            // ones, so read again from what is left.
-            if cleared != siteSettingsGeneration { return await decide(permissions, site: site, for: tab) }
-            switch answer {
-            case false?: return false
-            case true?: continue
-            case nil: unknown.append(permission)
+        // Each round reads everything again after a wait. A private request whose session ended is
+        // refused.
+        while !tab.isPrivate || session == privateSessionGeneration {
+            // Off for Plain in iOS: no question of Plain's could help. WebKit usually refuses these
+            // before asking (a simulator's stand-in cameras skip that check). Nothing is remembered,
+            // and the shell says why.
+            let blocked = permissions.compactMap(\.systemFeature).filter { systemAccess.access($0).isBlocked }
+            if !blocked.isEmpty {
+                noteAskedWhileOff(blocked, site: site, isPrivate: tab.isPrivate)
+                if isAttached(tab), let host { host.tab(tab, wasDenied: blocked, forSite: site) }
+                return false
             }
+            // A private tab's answers last for its private session and never reach disk.
+            let store = siteChoices(for: tab).permissions
+            let cleared = siteSettingsGeneration
+            let ended = endedPermissionAsks
+            var answers: [SitePermission: Bool] = [:]
+            for permission in permissions {
+                answers[permission] = await store.isAllowed(permission, forSite: site)
+            }
+            // Clear History and Data, the end of a question or of the private session came while the
+            // answers were read: they may be old ones.
+            guard cleared == siteSettingsGeneration, ended == endedPermissionAsks,
+                  !tab.isPrivate || session == privateSessionGeneration else { continue }
+            if answers.values.contains(false) { return false }
+            let unknown = permissions.filter { answers[$0] == nil }
+            guard !unknown.isEmpty else { return true }
+            guard isAttached(tab), let host else { return false }
+            // A private ask belongs to its private session: a later session never shares it.
+            let key = Self.answersKey(site, isPrivate: tab.isPrivate) + (tab.isPrivate ? " \(session)" : "")
+            if let pending = pendingPermissionAsks[key] {
+                // A No holds also when it could not be stored.
+                let refused = await pending.value.refused
+                if permissions.contains(where: refused.contains) { return false }
+                continue
+            }
+            let ask = askPermission(unknown, site: site, for: tab, key: key, store: store, host: host)
+            pendingPermissionAsks[key] = ask
+            let allowed = await ask.value.allowed
+            return allowed && (!tab.isPrivate || session == privateSessionGeneration)
         }
-        guard !unknown.isEmpty else { return true }
-        guard isAttached(tab), let host else { return false }
-        // A private ask belongs to its private session: a later session never shares it.
-        let key = unknown.map(\.rawValue).joined(separator: ",") + " " + site + (tab.isPrivate ? " private \(session)" : "")
-        if let pending = pendingPermissionAsks[key] { return await pending.value }
+        return false
+    }
+
+    private struct PermissionAnswer {
+        var allowed: Bool
+        /// What a No that counts from now on was given to.
+        var refused: [SitePermission] = []
+    }
+
+    /// Shows the prompt, remembers its answer and ends the question `key`.
+    private func askPermission(
+        _ permissions: [SitePermission], site: String, for tab: Tab, key: String,
+        store: any SitePermissionStore, host: any EngineHost
+    ) -> Task<PermissionAnswer, Never> {
         // Read as the prompt goes up, before any wait: a clear that deletes the stored answers
         // while it shows leaves the answer unremembered; the page still gets it this once. The
         // store's mark is checked inside its write, so a delete that lands before the pool hears of
         // the clear drops it too.
         let askedAt = siteSettingsGeneration
-        let store = siteChoices(for: tab).permissions
+        let session = privateSessionGeneration
         let mark = store.clearMark()
-        let ask = Task { [weak self] in
+        return Task { [weak self] in
+            defer {
+                self?.pendingPermissionAsks[key] = nil
+                self?.endedPermissionAsks += 1
+            }
             let allowed = await Signposts.prompt("permission") {
-                await host.tab(tab, allow: unknown, forSite: site)
+                await host.tab(tab, allow: permissions, forSite: site)
             }
-            guard let self, askedAt == siteSettingsGeneration,
-                  !tab.isPrivate || session == privateSessionGeneration else { return allowed }
-            await store.setAllowed(allowed, unknown, forSite: site, ifNotClearedSince: mark)
+            guard let self else { return PermissionAnswer(allowed: allowed) }
+            guard !tab.isPrivate || session == privateSessionGeneration else { return PermissionAnswer(allowed: false) }
+            guard askedAt == siteSettingsGeneration else { return PermissionAnswer(allowed: allowed) }
+            await store.setAllowed(allowed, permissions, forSite: site, ifNotClearedSince: mark)
+            guard !tab.isPrivate || session == privateSessionGeneration else { return PermissionAnswer(allowed: false) }
             // A clear that came while it was written takes this answer too.
-            guard askedAt == siteSettingsGeneration, store.clearMark() == mark,
-                  !tab.isPrivate || session == privateSessionGeneration else {
-                return allowed
+            guard askedAt == siteSettingsGeneration, store.clearMark() == mark else { return PermissionAnswer(allowed: allowed) }
+            for permission in permissions {
+                siteAnswers[Self.answersKey(site, isPrivate: tab.isPrivate), default: [:]][permission] = allowed
             }
-            for permission in unknown { siteAnswers[Self.answersKey(site, isPrivate: tab.isPrivate), default: [:]][permission] = allowed }
-            return allowed
+            return PermissionAnswer(allowed: allowed, refused: allowed ? [] : permissions)
         }
-        pendingPermissionAsks[key] = ask
-        let allowed = await ask.value
-        pendingPermissionAsks[key] = nil
-        return allowed
     }
 
     func handleCertificateError(_ error: NSError, in tab: Tab) {

@@ -235,6 +235,53 @@ extension MessagesEngine {
         await pair.stop()
     }
 
+    // MARK: The age of what waits
+
+    /// Cat, whose new key waits for Ben, is in the group only by a commit he has not read. Cat's commit
+    /// waits, and Ana's behind it, past the limit: both count from the Accept.
+    @Test func aCommitBehindAnAcceptedOneCountsFromTheAccept() async throws {
+        let g = try await group(madeByAna: true)
+        let clock = g.pair.clock, server = g.pair.server
+        let old = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: g.pair.sleep, now: { clock.now })
+        try await old.signUp(name: "cat", handle: "cat")
+        let account = try #require(ID16(uuidString: await old.accountID))
+        await g.engine.loadPins([account])
+        _ = await g.engine.matchCode(of: account, key: try #require(await g.engine.pin(of: account)).pinnedKey)
+        let new = try await g.pair.replaceKey(of: "cat"), cat = try await own(new)
+        try await g.engine.refreshDevices(account)
+        #expect(await g.engine.pin(of: account)?.state == .changed)
+
+        let state = try #require(await g.engine.chain(of: g.id)).receiveState
+        func commit(_ op: CommitOp, by actor: Own, on target: ID16, after version: UInt64, _ hash: Bytes32, _ members: [Member]) throws -> SignedCommit {
+            try SignedCommit(
+                signing: Commit(
+                    conversationID: g.id, kind: .group, predVersion: version, predHash: hash, op: op, actorAccount: actor.account,
+                    actorDevice: actor.device, issuedAt: clock.now, targets: [target], members: members
+                ), with: actor.key
+            )
+        }
+        let three = (state.members + [Member(account: account, role: .member)]).sorted { $0.account < $1.account }
+        let added = try commit(.add, by: g.ana, on: account, after: state.version, state.hash, three)
+        let left = try commit(.leave, by: cat, on: account, after: added.commit.newVersion, added.commitHash, state.members)
+        let last = try commit(
+            .promote, by: g.ana, on: g.ben.account, after: left.commit.newVersion, left.commitHash,
+            state.members.map { Member(account: $0.account, role: .admin) }
+        )
+        await server.injectGap(g.id, missing: [added], row: left, to: "ben")
+        await server.injectCommit(g.id, commit: last, to: "ben")
+        #expect(await g.engine.drainQueue())
+        #expect(await g.held() == 2)
+
+        clock.advance(FixedChoices.messagesHeldCommitMaxAge + 86_400)
+        await g.engine.resumeHeld(from: nil)
+        #expect(await g.held() == 2)
+        await g.engine.acceptKeyChange(accountID: account.uuidString, devicesOnly: false)
+        #expect(await g.version() == 4)
+        #expect(await g.held() == 0)
+        await stop(old, new)
+        await g.pair.stop()
+    }
+
     // MARK: Lists this phone does not have
 
     /// Cat, whom Ben has a pin of and shares no chat with.

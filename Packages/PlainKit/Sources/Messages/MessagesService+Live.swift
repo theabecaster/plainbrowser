@@ -38,6 +38,7 @@ extension MessagesService {
         configuration.plainTeam = anchor.flatMap { ID16(uuidString: $0.accountID) }
         configuration.plainTeamKey = anchor.flatMap { Base64URL.decode($0.accountKey) }
         configuration.countdownLabelShortener = countdownLabelShortener
+        configuration.networkReturns = { NetworkRoute.returns() }
         let engine = MessagesEngine(configuration)
         let service = MessagesService(backend: engine)
         service.plainTeamAnchor = anchor

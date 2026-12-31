@@ -487,7 +487,7 @@ UIKit, no WebKit). The UI talks to one class and never sees the store, the netwo
   transaction, and only then is it acknowledged.
 - **Send:** every send is an outbox row first; the outbox seals one envelope per recipient
   device, posts, and follows the wire spec's action for each answer, with backoff when there is
-  none. The server by build: `FixedChoices.MessagesServer`.
+  none, cut short when the server is back (`serverReturned`). The server by build: `FixedChoices.MessagesServer`.
 - Nothing runs at launch: the service is made after the first frame and reads its session file
   on the first observer; the database opens only when signed in.
 

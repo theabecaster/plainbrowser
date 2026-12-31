@@ -1027,11 +1027,19 @@ Accepted limits:
   | `id_reused` (D7, D13) | as accepted, with the answer's `seq`: a bundle from this device with this id is committed. It cannot happen in an honest flow (protocol §14) and is logged | outbox row deleted |
   | stale membership, stale prekey, changed device list | back to `ready`, bundle cleared, resealed at once | same |
   | definitive refusal (blocked, not a member, too large) | outbox `failed`; message failed ("Not Delivered", Retry) | outbox row deleted. A refused edit or reaction changed nothing durable, so nothing is reverted; the pending drawing goes. An unsend stays erased on this device and the UI says it could not be unsent for everyone (string: D11) |
-  | client id older than 30 days | outbox `expired`, message failed. Retry makes a new client id for the same `message` row and a new outbox row | as definitive refusal |
-  | network error, timeout, 5xx | stays `sealed`; `next_attempt_at` by backoff 0.5, 1, 2, 5, 15, 30 s (±20 %), then every 60 s while online. Never `failed` on its own before 30 days; the UI shows "Waiting to send" | same |
+  | network error, timeout, 5xx | stays `sealed`; `next_attempt_at` by backoff 0.5, 1, 2, 5, 15, 30 s, then every 30 s; the UI shows "Sending". After 6 tries and 10 minutes it is `failed` ("Not Delivered", Retry) and keeps its bundle; each connect sends it again by itself within 24 h of the tap. A countdown answer never fails this way. After no answer at all (never after a 5xx) the wait is cut short once the server may be back, see below | same; a receipt is dropped after 10 minutes |
+
+  **The server is back.** An answer after a try that got none, the stream's opening, Plain's return
+  to the front and a network path that came back or changed bring the sends forward that wait only
+  for want of an answer (`last_error` `no_network`). They go at a random moment within 1 s; one
+  whose try was under way then, when that try ends without an answer. A wait the server asked for,
+  a 5xx, a prekey wait, a send held for an accept and a countdown answer keep their own times. Each
+  send is brought forward at most once in 30 s, and an answer counts only when nothing was answered
+  during the last lost request, so small requests that get through never hurry a large one that does not.
 
 - **S6.16 Order.** One outbox item per conversation is in flight at a time, oldest `id` first, so
-  the server's `seq` order is the send order. Up to 4 conversations send in parallel.
+  the server's `seq` order is the send order. One item is in flight at a time across all
+  conversations; one that waits holds back only its own.
 - **S6.17 Receipts and read positions coalesce.** A newer `receipt` item for a conversation
   deletes older ones that are not yet `sealed`. The read position for the server (D9) is not in
   the outbox: `conversation.read_seq_sent` lags `read_seq`, and the engine sends while they
@@ -1572,8 +1580,8 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Held `unverified` envelopes | until their device is known | S6.1 |
 | Sent records for resends | 7 days | S13.11 |
 | Evidence | 30 days | S13.4 |
-| Outbox life | 30 days from the client id's time | S6.15 |
-| Concurrent sends | 1 per conversation, 4 conversations | S6.16 |
+| Tries without an answer | 6 tries and 10 minutes, again at each connect for 24 h | S6.15 |
+| Concurrent sends | 1 | S6.16 |
 | Concurrent downloads | 3 | S12.3 |
 | Trust snapshot | 1 MB | S6.19 |
 | Handoff `.tmp` age | 1 hour | S6.22 |

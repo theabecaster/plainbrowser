@@ -171,7 +171,10 @@ extension MessagesEngine {
 
     /// At most `FixedChoices.messagesDeviceFetchConcurrency` at once. Answers come in the caller's
     /// order, so the lists are applied in a fixed one.
-    func fetchDevicesBatch(_ accounts: [ID16]) async -> [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)] {
+    /// `willAsk` runs right before each request.
+    func fetchDevicesBatch(
+        _ accounts: [ID16], willAsk: () -> Void = {}
+    ) async -> [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)] {
         var seen = Set<ID16>()
         let ordered = accounts.filter { seen.insert($0).inserted }
         guard !ordered.isEmpty else { return [] }
@@ -180,6 +183,7 @@ extension MessagesEngine {
         }
         if ordered.count == 1 {
             let account = ordered[0]
+            willAsk()
             do {
                 let answer: Wire.DevicesResponse = try await authed { tok throws(APIError) in
                     try await self.api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: tok)
@@ -199,6 +203,7 @@ extension MessagesEngine {
                 let idx = next
                 let account = ordered[idx]
                 next += 1
+                willAsk()
                 group.addTask {
                     do {
                         let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
@@ -216,6 +221,7 @@ extension MessagesEngine {
                     let launchIdx = next
                     let account = ordered[launchIdx]
                     next += 1
+                    willAsk()
                     group.addTask {
                         do {
                             let answer: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)

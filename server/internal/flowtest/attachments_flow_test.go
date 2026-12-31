@@ -97,10 +97,9 @@ func TestAttachments(t *testing.T) {
 	}
 	fin := "/v1/attachments/" + id + "/finalize"
 	get := "/v1/attachments/" + id
-	// Before the upload: not_uploaded, and not ready for readers.
-	e.want(e.call("GET", get, btok, nil), 503, "not_ready")
+	// Before the upload: not_uploaded, and never final: gone for readers.
 	e.want(e.call("POST", fin, atok, nil), 409, "not_uploaded")
-	e.want(e.call("GET", get, btok, nil), 503, "not_ready")
+	e.want(e.call("GET", get, btok, nil), 410, "gone")
 	// Only the reserving account and device finalize; to others it does
 	// not exist.
 	e.want(e.call("POST", fin, btok, nil), 404, "not_found")
@@ -204,9 +203,9 @@ func releasedAppDownload(status int) string {
 // releasedAppLadder is messagesTransferRetries of 1.0 and 1.1.0.
 var releasedAppLadder = []time.Duration{2 * time.Second, 10 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
 
-// Wire §9 "Download": while the upload can still finish the answer is 503
-// not_ready, which the released apps ask again after; 410 comes only once it
-// cannot finish.
+// Wire §9 "Download": while an upload in parts can still finish the answer is
+// 503 not_ready, which the released apps ask again after; 410 comes only once
+// it cannot finish. A direct upload is 410 until it is final.
 func TestAttachmentNotReady(t *testing.T) {
 	e := newDeviceEnv(t)
 	e.gateOff()
@@ -221,14 +220,9 @@ func TestAttachmentNotReady(t *testing.T) {
 	e.friends(ana, ben, cat)
 	g, r := e.group(ad, ana, ben, cat)
 	e.want(r, 200, "")
-	reserve := func(fill byte) (id, url string, hs map[string]string, bl blob) {
-		t.Helper()
-		bl = newBlob(g.id, "image", 64, fill)
-		r, url, hs := e.reserve(atok, bl)
-		e.want(r, 200, "")
-		return r.Body["attachment_id"].(string), url, hs, bl
-	}
-	id, url, hs, bl := reserve(1)
+	p := &partsEnv{env: e, conv: g.id, ana: ana, anaPK: anaPK, atok: atok, btok: btok}
+	object := noise(8*kib, 1)
+	id := p.reserveParts(object, "image")
 	get := "/v1/attachments/" + id
 	notReady := func(token string) {
 		t.Helper()
@@ -257,21 +251,40 @@ func TestAttachmentNotReady(t *testing.T) {
 		t.Fatalf("%d failed of %d requests, before %d of %d", failed, total, failed0, total0)
 	}
 
-	// The released app: retries, and has the photo at the first try after
-	// the upload finished, whether the row is reserved or finalizing.
-	for i, wait := range releasedAppLadder {
-		if i == 2 {
-			e.want(e.call("POST", get+"/finalize", atok, nil), 409, "not_uploaded")
-			if s := e.text(`SELECT state FROM attachments WHERE id = $1`, id); s != "finalizing" {
-				t.Fatal(s)
+	// A direct upload beside it, reserved and finalizing: gone, at no moment
+	// "ask again".
+	bl := newBlob(g.id, "image", 64, 1)
+	r, url, hs := e.reserve(atok, bl)
+	e.want(r, 200, "")
+	direct := "/v1/attachments/" + r.Body["attachment_id"].(string)
+	gone := func() {
+		t.Helper()
+		for _, token := range []string{atok, btok} {
+			if r := e.want(e.call("GET", direct, token, nil), 410, "gone"); r.Header.Get("Retry-After") != "" || r.Body["retry_after_s"] != nil {
+				t.Fatalf("%v %v", r.Header, r.Body)
 			}
 		}
+	}
+	gone()
+	e.want(e.call("POST", direct+"/finalize", atok, nil), 409, "not_uploaded")
+	gone()
+	if err := e.bucket.Upload(url, hs, bl.body); err != nil {
+		t.Fatal(err)
+	}
+	gone()
+	e.want(e.call("POST", direct+"/finalize", atok, nil), 200, "")
+	e.want(e.call("GET", direct, btok, nil), 200, "")
+
+	// The released app: retries, and has the photo at the first try after
+	// the parts are together.
+	for i, wait := range releasedAppLadder {
+		if i == 2 {
+			e.want(p.part(id, object, 0, 4*kib), 200, "")
+		}
 		if i == 4 {
-			if err := e.bucket.Upload(url, hs, bl.body); err != nil {
-				t.Fatal(err)
-			}
-			notReady(btok) // uploaded, not finalized
-			e.want(e.call("POST", get+"/finalize", atok, nil), 200, "")
+			e.want(p.part(id, object, 4*kib, 8*kib), 200, "")
+			notReady(btok) // all in, not together
+			e.run("assemble")
 		}
 		got, want := releasedAppDownload(e.call("GET", get, btok, nil).Status), "retry"
 		if i == 4 {
@@ -284,8 +297,7 @@ func TestAttachmentNotReady(t *testing.T) {
 	}
 
 	// Abandoned: 410 once the job has failed the row, never before.
-	id, _, _, _ = reserve(2)
-	get = "/v1/attachments/" + id
+	get = "/v1/attachments/" + p.reserveParts(object, "image")
 	e.clock.Advance(59 * time.Minute)
 	e.run("attachments")
 	notReady(btok)
@@ -295,8 +307,7 @@ func TestAttachmentNotReady(t *testing.T) {
 		t.Fatal(got)
 	}
 	// A deleted account's upload can never finish.
-	id, _, _, _ = reserve(3)
-	get = "/v1/attachments/" + id
+	get = "/v1/attachments/" + p.reserveParts(object, "image")
 	notReady(btok)
 	e.passkeyReauth(anaPK, atok)
 	e.want(e.call("POST", "/v1/account/delete", atok, map[string]any{}), 200, "")

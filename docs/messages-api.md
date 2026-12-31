@@ -1006,9 +1006,10 @@ media-polish): `GET /v1/attachments/{id}` with the shared session token, then th
 for the first photo of a `media` push up to 4 MiB sealed, with the same checks. The server sees
 one more download, from a device it already pushed to; nothing else changes.
 
-**Download.** A presigned GET valid 5 minutes (authorization in §3). While the row is `reserved` or
-`finalizing`, so the upload can still finish: 503 `not_ready` with `Retry-After` (10 s) and
-`retry_after_s`. `failed`, or past 30 days: 410 `gone` ("No longer available"). A client asks again
+**Download.** A presigned GET valid 5 minutes (authorization in §3). Not `final`, or past 30 days: 410
+`gone` ("No longer available"). An upload in parts whose row is `reserved` or `finalizing` can still
+finish, and its message may come first: 503 `not_ready` with `Retry-After` (10 s) and
+`retry_after_s`. A direct upload never answers that: its message goes after its finalize. A client asks again
 after a 503 and never after a 410. Apps 1.0 and 1.1.0 take any 5xx here as a passing failure: a
 photo is asked for again after 2, 10, 30, 120 and 600 s and then waits for a tap; a card's picture
 after 2, 15 and 60 s and at the next connect; a notification stays text.
@@ -1329,7 +1330,7 @@ whose card moved is not started again and not counted by `DeviceStartsPerHour`.
 | 422 | `checksum_mismatch` | §9 | Encrypt and upload again once, then "Not Delivered" |
 | 426 | `upgrade_required` | any | "Update Plain to use Messages." |
 | 429 | `rate_limited`, `quota` | any | Wait `retry_after_s`, then retry; the outbox shows "Waiting to send" |
-| 503 | `not_ready` | §9 | The attachment's upload has not finished: ask again after `retry_after_s` |
+| 503 | `not_ready` | §9 | The attachment's upload in parts has not finished: ask again after `retry_after_s` |
 | 5xx | `internal`, `unavailable` | any | Retry with the backoff of §6 |
 
 Auth's endpoints answer with auth §10's codes (a malformed body there is `bad_request`).

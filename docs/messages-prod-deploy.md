@@ -199,8 +199,8 @@ Production deploys the `server-prod` branch. On 12-06 it stood at `e7990a79`, at
    for `"resumable": true`, or sends a message before its attachment is final, goes to anyone,
    TestFlight included, before the build with 0053 serves production **and the build before it has
    stopped** (Railway shows its deployment as removed, not only the new one as active). A build
-   without 0053 answers a download of an unfinished upload with 410, which apps 1.0 and 1.1.0 take as
-   gone for good. Its `attachments` job fails uploads in parts after an hour, gives their quota back
+   without 0053 answers a download of an unfinished upload in parts with 410, as it does for a direct one,
+   and apps 1.0 and 1.1.0 take that as gone for good. Its `attachments` job fails uploads in parts after an hour, gives their quota back
    and lets their ranges go before their objects. No switch guards this; the order does.
    0053 keeps readers and writers of `attachments` out for under 90 ms with a million rows in memory
    (261 MB, PostgreSQL 18, six runs), nearly all of it the scan for its index; from a cold disk it takes

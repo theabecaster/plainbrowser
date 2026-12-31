@@ -30,7 +30,7 @@ const (
 	downloadURLLife    = 5 * time.Minute
 	attachmentLife     = 30 * 24 * time.Hour
 	finalizeAttemptAge = 2 * time.Minute
-	// A photo on an ordinary link is final within seconds of its reserve.
+	// On an ordinary link the parts are in and together within seconds.
 	notReadyRetryS = 10
 	stagingPrefix  = "staging/"
 	finalPrefix    = "final/"
@@ -38,8 +38,8 @@ const (
 
 var (
 	errGone = httpx.E(http.StatusGone, "gone", "no longer available")
-	// errNotReady answers a download while the upload can still finish. Not
-	// 410: the apps take that as gone for good, and any 5xx as "ask again".
+	// errNotReady answers a download while an upload in parts can still finish.
+	// Not 410: the apps take that as gone for good, and any 5xx as "ask again".
 	errNotReady = &httpx.Error{Status: http.StatusServiceUnavailable, Code: "not_ready", Message: "the upload has not finished",
 		RetryAfter: notReadyRetryS, Expected: true}
 	errNotUploaded      = httpx.E(http.StatusConflict, "not_uploaded", "the upload has not arrived")
@@ -504,24 +504,24 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	now := s.now()
 	var state string
 	var finalized, expires *time.Time
-	var allowed bool
-	err = s.Pool.QueryRow(ctx, `SELECT a.state, a.finalized_at, a.expires_at,
+	var allowed, inParts bool
+	err = s.Pool.QueryRow(ctx, `SELECT a.state, a.finalized_at, a.expires_at, a.parts_unit IS NOT NULL,
 			EXISTS (SELECT 1 FROM conversation_members m WHERE m.conversation_id = a.conversation_id AND m.account_id = $2)
 			OR EXISTS (SELECT 1 FROM former_members f WHERE f.conversation_id = a.conversation_id AND f.account_id = $2
 				AND a.finalized_at IS NOT NULL AND f.removed_at >= a.finalized_at)
-		FROM attachments a WHERE a.id = $1`, id, sess.Account).Scan(&state, &finalized, &expires, &allowed)
+		FROM attachments a WHERE a.id = $1`, id, sess.Account).Scan(&state, &finalized, &expires, &inParts, &allowed)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !allowed) {
 		return httpx.ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	// A row in either state can still become final; the job fails it once it
-	// no longer can.
-	if state == "reserved" || state == "finalizing" {
+	// Its message may come first (wire §9), and it can still become final; the
+	// job fails it once it no longer can.
+	if inParts && (state == "reserved" || state == "finalizing") {
 		return errNotReady
 	}
-	// Failed, or past 30 days whether or not the job has run.
+	// Past 30 days or never final: gone, whether or not the job has run.
 	if state != "final" || expires == nil || !expires.After(now) {
 		return errGone
 	}

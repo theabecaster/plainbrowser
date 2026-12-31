@@ -572,7 +572,7 @@ data and nothing about reports.
 | `accounts_day` | Today's new accounts with a handle reach 80 % of the 500 a day (auth §11). Past it, a new account answers `429 signups_paused` until the UTC day ends | Look for a sign-up wave in the log; raise the limit, or turn the invite gate on |
 | `archive` | `pg_stat_archiver.last_failed_time` is later than `last_archived_time`, for the last 60 evaluations | The Backups tab; restores are at risk |
 | `disk` | `pg_database_size` is over 85 % of the setting `PLAIN_DB_VOLUME_BYTES` | Grow the volume; find the growth |
-| `errors` | Over 5 % of at least 100 API requests in the last 10 minutes answered 5xx. A 503 by design (`not_ready`, wire §9) counts neither as a request nor as a failure, so many of them hide nothing | The log, by route |
+| `errors` | Over 5 % of at least 100 API requests in the last 10 minutes answered 5xx. A 503 by design (`not_ready` of an upload in parts, wire §9) counts neither as a request nor as a failure, so many of them hide nothing | The log, by route |
 
 ### 9.3 The owner's routine
 

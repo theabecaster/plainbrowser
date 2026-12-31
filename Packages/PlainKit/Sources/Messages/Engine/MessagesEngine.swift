@@ -3015,6 +3015,9 @@ actor MessagesEngine: MessagesBackend {
             // Before anything suspends: a quick return to the front starts its own.
             scope?.pathTask?.cancel()
             scope?.pathTask = nil
+            // Each activation syncs the settings anyway.
+            scope?.stopSettingsRetry()
+            scope?.settingsRetries = 0
             await withSession(orElse: ()) {
                 await syncOpenChatLoads()
                 // Before the stream goes: "stopped" to whoever sees this account typing.
@@ -3348,6 +3351,7 @@ actor MessagesEngine: MessagesBackend {
         outboxWake = nil
         scope?.pathTask?.cancel()
         scope?.pathTask = nil
+        scope?.stopSettingsRetry()
         disarmServerTimeObserverForOutbox()
         cancelCountdownInFlightResetRetry(clearObligation: token == nil)
         cancelCountdownHoldRetry(resetAttempts: token == nil)

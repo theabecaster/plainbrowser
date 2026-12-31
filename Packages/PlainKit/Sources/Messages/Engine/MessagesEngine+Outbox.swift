@@ -379,9 +379,11 @@ extension MessagesEngine {
 
     /// The server may be reached again: sends that wait only for want of an answer go within
     /// `messagesOutboxReturnSpread`. One under way is not touched; its own end looks (`settle`).
-    /// Countdown answers keep their own rules (`requeueUnanswered`).
+    /// Countdown answers keep their own rules (`requeueUnanswered`). A settings pass owed for the
+    /// same want goes too.
     func serverReturned() async {
         guard let s = scope, let store = s.store else { return }
+        bringSettingsForward(in: s)
         let asked = Int64(nowMs)
         let waiting = (try? await store.read { db in
             try Row.fetchAll(

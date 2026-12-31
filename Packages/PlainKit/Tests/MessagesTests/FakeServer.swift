@@ -879,7 +879,7 @@ actor FakeServer: MessagesTransport {
             throw URLError(.timedOut)
         }
         if let name = session(request)?.name {
-            for (key, left) in accountFailures[name] ?? [:] where left > 0 && path.contains(key) {
+            for (key, left) in accountFailures[name] ?? [:] where left > 0 && "\(method) \(path)".contains(key) {
                 accountFailures[name]?[key] = left - 1
                 throw URLError(.notConnectedToInternet)
             }

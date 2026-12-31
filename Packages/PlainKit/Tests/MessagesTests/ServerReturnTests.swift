@@ -440,6 +440,190 @@ import Testing
     }
 }
 
+/// A settings pass the link or the server failed goes again by itself (docs/messages-account-data.md
+/// §3, "Live").
+@Suite(.serialized) struct SettingsReturnTests {
+    private static let path = "/v1/account/settings"
+
+    /// The stream stays up and nothing else is asked.
+    @Test(arguments: ["GET", "PUT"]) func aFailedRequestGoesAgainByItself(method: String) async throws {
+        let phone = try await Phone.make()
+        await phone.server.fail("\(method) \(Self.path)", times: 1, of: "ana")
+        await phone.ana.engine.setPinned(true, conversationID: phone.conversation)
+        let at = try await phone.settingsRetry()
+        #expect(at - phone.now == 30_500)
+        #expect(await phone.ana.engine.pendingSettings().count == 1)
+        let asked = await phone.reads
+        try await phone.passSettings(to: at - 1)
+        #expect(await phone.reads == asked)
+        try await phone.passSettings(to: at)
+        try await eventually("written") { await phone.ana.engine.pendingSettings().isEmpty }
+        try await eventually("nothing owed") { await phone.ana.engine.settingsRetryAt == nil }
+        #expect(await phone.reads == asked + 1)
+        await phone.stop()
+    }
+
+    @Test func aSignThatTheServerIsBackBringsItForwardOnceInThirtySeconds() async throws {
+        let phone = try await Phone.make()
+        await phone.lose()
+        #expect(await !phone.ana.engine.syncSettings())
+        #expect(try await phone.settingsRetry() - phone.now == 30_500)
+        let asked = await phone.reads
+        await phone.returned()
+        let first = try await phone.settingsRetry()
+        #expect(first - phone.now == 500)
+        // More signs are the same one try.
+        await phone.returned()
+        #expect(try await phone.settingsRetry() == first)
+        try await phone.passSettings(to: first)
+        try await eventually("the early try failed") { let at = await phone.ana.engine.settingsRetryAt ?? 0; return await phone.reads == asked + 1 && at > first }
+        await phone.returned()
+        #expect(try await phone.settingsRetry() == first + 30_500)
+        try await phone.passSettings(to: first + 30_500)
+        try await eventually("the next") { let at = await phone.ana.engine.settingsRetryAt ?? 0; return await phone.reads == asked + 2 && at > first + 30_500 }
+        // An answer to anything else, with nothing in the outbox.
+        await phone.find()
+        phone.time.pass(31)
+        try await phone.small()
+        try await eventually("brought forward") { await phone.ana.engine.settingsRetryAt == phone.now + 500 }
+        try await phone.passSettings(to: phone.now + 500)
+        try await eventually("read") { await phone.ana.engine.settingsAreSettled }
+        #expect(await phone.reads == asked + 3)
+        await phone.stop()
+    }
+
+    /// The server came back while the try was still lost on the old connection.
+    @Test func aPassUnderWayIsFollowedSoon() async throws {
+        let phone = try await Phone.make()
+        await phone.lose()
+        await phone.server.hold("GET \(Self.path)", of: "ana")
+        let pass = Task { await phone.ana.engine.syncSettings() }
+        try await eventually("under way") { await phone.server.waitingCount("GET \(Self.path)") == 1 }
+        await phone.returned()
+        #expect(await phone.ana.engine.settingsRetryAt == nil)
+        await phone.server.release("GET \(Self.path)")
+        #expect(await !pass.value)
+        #expect(try await phone.settingsRetry() - phone.now == 500)
+        await phone.stop()
+    }
+
+    /// Everything else is answered: that never makes a fast loop, and it goes through in the end.
+    @Test func answersToOthersMakeNoFastLoop() async throws {
+        let phone = try await Phone.make()
+        await phone.server.fail(Self.path, times: 1_000_000, of: "ana")
+        await phone.ana.engine.setPinned(true, conversationID: phone.conversation)
+        let start = phone.now, asked = await phone.reads
+        var at = try await phone.settingsRetry()
+        for wait in [30_500, 60_500, 120_500, 240_500, 480_500, 480_500] as [Int64] {
+            #expect(at - phone.now <= wait)
+            // An answer now is a return only the first time after a try that heard nothing.
+            try await phone.smallAndSettled()
+            at = try await phone.settingsRetry()
+            let due = at
+            try await phone.passSettings(to: due)
+            try await eventually("failed again") { await phone.ana.engine.settingsRetryAt.map { $0 > due } == true }
+            at = try await phone.settingsRetry()
+        }
+        let tries = await phone.reads - asked, seconds = Double(phone.now - start) / 1000
+        print("MEASURE settings lost, others answered: \(tries) tries in \(Int(seconds)) s")
+        // The change's own try, one brought forward at once, then one in each gap.
+        #expect(tries <= 2 + Int(seconds / FixedChoices.messagesOutboxReturnGap))
+        await phone.server.fail(Self.path, times: 0, of: "ana")
+        try await phone.passSettings(to: at)
+        try await eventually("written") { await phone.ana.engine.pendingSettings().isEmpty }
+        await phone.stop()
+    }
+
+    struct Refused: Sendable { let status: Int, code: String, retryAfter: Double?, wait: Int64? }
+    @Test(arguments: [
+        Refused(status: 503, code: "unavailable", retryAfter: nil, wait: 30_500),
+        Refused(status: 429, code: "rate_limited", retryAfter: 90, wait: 90_500),
+        Refused(status: 400, code: "malformed", retryAfter: nil, wait: nil),
+    ]) func theServersOwnAnswerKeepsItsTime(refused: Refused) async throws {
+        let phone = try await Phone.make()
+        await phone.server.refuse(Self.path, times: 1, status: refused.status, code: refused.code, retryAfter: refused.retryAfter)
+        #expect(await !phone.ana.engine.syncSettings())
+        await phone.returned()
+        #expect(await phone.ana.engine.settingsRetryAt == refused.wait.map { phone.now + $0 })
+        await phone.stop()
+    }
+
+    @Test(arguments: [false, true]) func nothingWaitsInTheBackgroundOrSignedOut(signsOut: Bool) async throws {
+        let phone = try await Phone.make()
+        await phone.lose()
+        #expect(await !phone.ana.engine.syncSettings())
+        _ = try await phone.settingsRetry()
+        await phone.find()
+        #expect(try await phone.ana.engine.leavingEndsTheRetry(signsOut: signsOut))
+        if !signsOut {
+            // Nor after a pass that fails there.
+            await phone.lose()
+            #expect(await !phone.ana.engine.syncSettings())
+            #expect(await phone.ana.engine.settingsRetryAt == nil)
+        }
+        await phone.stop()
+    }
+
+    /// Plain ended while the change waited.
+    @Test func aChangeWhoseWriteFailedOutlivesARelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-settings-return-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let phone = try await Phone.make(directory: directory)
+        await phone.lose()
+        let written = await phone.server.count("PUT \(Self.path)")
+        await phone.ana.engine.setPinned(true, conversationID: phone.conversation)
+        _ = try await phone.settingsRetry()
+        let again = try await phone.relaunched(directory)
+        #expect(await again.ana.engine.pendingSettings().count == 1)
+        await again.ana.engine.setActive(true)
+        let at = try await again.settingsRetry()
+        #expect(await again.ana.engine.pendingSettings().count == 1)
+        await again.find()
+        try await again.passSettings(to: at)
+        try await eventually("written") { await again.ana.engine.pendingSettings().isEmpty }
+        #expect(await again.server.count("PUT \(Self.path)") > written)
+        await again.stop()
+    }
+
+    /// A change made on one phone reaches another whose read of it failed, its stream up all the while.
+    @Test func theOtherPhoneFollowsAfterAFailedRead() async throws {
+        let phone = try await Phone.make()
+        phone.time.release()
+        let other = try await phone.secondPhone()
+        try await eventually("it has the chat") { await other.probe.conversations.contains { $0.id == phone.conversation } }
+        try await eventually("its connect's work is done") { await other.engine.loopsWorkEnded }
+        phone.time.hold()
+        let streams = await phone.server.count("GET /v1/events")
+        await phone.server.hold("PUT \(Self.path)", of: "ana")
+        await phone.ana.engine.setPinned(true, conversationID: phone.conversation)
+        try await eventually("the write is under way") { await phone.server.waitingCount("PUT \(Self.path)") == 1 }
+        await phone.server.fail("GET \(Self.path)", times: 1, of: "ana")
+        await phone.server.release("PUT \(Self.path)")
+        try await eventually("its read failed") { await other.engine.settingsRetryAt != nil }
+        let at = try #require(await other.engine.settingsRetryAt)
+        #expect(at - phone.now == 30_500)
+        try await eventually("its wait runs") { phone.time.waits(until: at) }
+        phone.time.pass(to: at)
+        try await eventually("pinned there") { await other.probe.conversations.first { $0.id == phone.conversation }?.isPinned == true }
+        #expect(await phone.server.count("GET /v1/events") == streams)
+        await other.engine.setActive(false)
+        await other.probe.stop()
+        await phone.stop()
+    }
+
+    @Test func aGoodLinkAsksOnceForEachPass() async throws {
+        let phone = try await Phone.make()
+        let start = await phone.server.requests.count
+        #expect(await phone.ana.engine.syncSettings())
+        await phone.returned()
+        #expect(await phone.ana.engine.settingsRetryAt == nil)
+        phone.time.pass(1000)
+        try await phone.small()
+        #expect(await phone.server.requests.dropFirst(start).filter { $0.contains(Self.path) } == ["GET \(Self.path)"])
+        await phone.stop()
+    }
+}
+
 /// Ana's phone on a clock the test moves; Ben's is closed.
 private struct Phone: Sendable {
     let server: FakeServer
@@ -527,6 +711,36 @@ private struct Phone: Sendable {
         await leaving.value
     }
 
+    var reads: Int { get async { await server.count("GET /v1/account/settings") } }
+
+    /// When the owed settings pass goes, once one is owed.
+    func settingsRetry() async throws -> Int64 {
+        try await eventually("a settings pass is owed") { await ana.engine.settingsRetryAt != nil }
+        return try #require(await ana.engine.settingsRetryAt)
+    }
+
+    /// As `pass(to:)`, for the settings' wait.
+    func passSettings(to time: Int64) async throws {
+        try await eventually("the settings' wait runs") {
+            guard let at = await ana.engine.settingsRetryAt, at > now else { return true }
+            return self.time.waits(until: at)
+        }
+        self.time.pass(to: time)
+    }
+
+    /// Another phone of Ana's, with the account key and nothing else.
+    func secondPhone() async throws -> TestDevice {
+        let secrets = InMemorySecretStore()
+        let account = try #require(ID16(uuidString: await ana.accountID))
+        try secrets.store(try #require(try ana.secrets.accountKey(account)), account: account)
+        let (new, _) = await Self.device(server, time, random, secrets: secrets, directory: nil)
+        try await new.engine.signInForDevelopment(name: "ana")
+        try await eventually("the new phone is ready") { await new.probe.account.isReady }
+        await new.engine.setActive(true)
+        try await eventually("its stream") { await new.probe.connection == .connected }
+        return new
+    }
+
     /// One small request, answered.
     func small() async throws { _ = try await ana.engine.lookUp(handle: "ben") }
 
@@ -603,6 +817,13 @@ private struct Phone: Sendable {
 private extension MessagesEngine {
     var hasStream: Bool { streamTask?.isCancelled == false }
     var watchesPath: Bool { scope?.pathTask?.isCancelled == false }
+    var settingsRetryAt: Int64? { scope?.settingsRetry.map { Int64($0.at) } }
+    var settingsAreSettled: Bool { scope?.settingsRetry == nil && !settingsSyncing }
+    func leavingEndsTheRetry(signsOut: Bool) async throws -> Bool {
+        let left = current
+        if signsOut { try await signOut() } else { await setActive(false) }
+        return left.settingsRetry == nil
+    }
     func forgetDevicesForTest() { scope?.offered = [:] }
 }
 

@@ -1286,6 +1286,7 @@ extension MessagesEngine {
                 {
                     throw MessagesError.server(code: "store_account_mismatch")
                 }
+                try Self.noteUnansweredBundles(nowMs: now, in: db)
                 let contact = try db.contactID(account, nowMs: now)
                 try db.execute(
                     sql: """

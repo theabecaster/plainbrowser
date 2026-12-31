@@ -885,7 +885,8 @@ Accepted limits:
     An own message unsent before it was ever POSTed (outbox `waiting` or `ready`) is cancelled:
     its outbox row is deleted and nothing is sent. Once `sealed`, the send may already be on the
     server, so it is kept until answered, and the unsend is queued after it (S6.16 keeps the
-    order); the local erasure happens at once either way.
+    order); the local erasure happens at once either way. A message with an earlier try that had no
+    answer is settled by the server's answer or by its own copy, whatever its state (S6.15).
 - **S6.6a Deleting a conversation** is one transaction with a cutoff `c`.
   - **The user's own action:** `c = max(last_seq, ingest_seq)`, everything this device has
     processed. Every message row of the conversation goes, those without a `seq` too, with every
@@ -1000,8 +1001,21 @@ Accepted limits:
   reseal it or hold it, it is deleted, and so is its message row while that has no `seq` (nobody
   has it; its key stays, R4). The same holds for `rate_limited` and `clock_ahead`; after each of
   these a message that was not unsent is `ready` again without its bundle, so a later unsend finds one
-  that never left. All of these prove the server never took the id (messages-api.md §5 looks
-  for an earlier send first). No answer proves nothing: the same bytes go again, then the unsend. A
+  that never left. Each of these answers its own try (messages-api.md §5 looks for an earlier send
+  first). No answer proves nothing: the same bytes go again, then the unsend. **An unsent message
+  with an earlier try that had no answer** (its row was read as `sealed`, which an app that ended
+  during the POST leaves too) is settled by the server's answer or by its own copy. The transaction
+  that stores the refusal, or the one that clears the bundles of an earlier device id, adds a record
+  to `engine_value` `outbox.unanswered` (`UnansweredSend`: client id, conversation, the device ids it
+  was sent under, whether a countdown, whether unsent, when); an unsend made later marks it. The
+  message's row goes as above. Its own copy, found by account and client id, queues the unsend with
+  its `seq` and takes the record away in the copy's transaction (S6.18); an answer that comes after
+  the copy queues no second one, and a history snapshot of it is not applied and leaves the log. A
+  record not marked goes with the answer, the own copy or the message's row. At most
+  `messagesUnansweredSends` are kept, the oldest not marked going first, each for 61 days as a
+  replay key. A value that does not read, or holds an impossible time, is an empty list. Sign-out
+  removes the records and the replay keys with the store; deleting the conversation here takes its
+  records and leaves the keys (L3); a delete from another device leaves both, and the unsend goes. A
   photo or file held here for the accept (protocol §10A) with such a bundle keeps it meanwhile.
   A message in state 4 keeps it in every row
   below: where the table says failed or sent, an unsent message only loses its outbox row, and
@@ -1036,7 +1050,9 @@ Accepted limits:
     exists: the copy fills only delivery fields: `seq`,
     `sort_key` and `server_at` when unset, and state sent only when the state is queued or
     failed. It never changes content, so it cannot undo a later edit or bring back an unsent
-    message (I4). Its outgoing attachments get S12.4. No row: it is inserted as an own message,
+    message (I4). Its outgoing attachments get S12.4. No row, but a record marked unsent (S6.15):
+    its key is there, yet the copy is no `duplicate`; the unsend is queued, nothing is inserted, and
+    the same copy again is one. No row: it is inserted as an own message,
     state sent (the Share extension sent it and the import has not run, or another device of the
     account sent it). Both pass R4's gate;
   - **an edit, reaction, unsend or receipt:** an effect under S6.6, with this account as author,
@@ -1505,7 +1521,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 |---|---|
 | S13.1 Files | Files in `Attachments/` or `Outgoing/` that no `attachment.file_name` references, older than 1 hour and not being installed, deleted; `.tmp` files older than 1 hour deleted; S12.5's pending removals |
 | S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 61 days − 10 minutes`. Safe because the protocol refuses timestamps more than 61 days behind (protocol §11: 30 days of accepted age, 30 in the queue, 1 of margin), and a handoff record that old is never imported (S6.21), so a deleted record can never be needed |
-| S13.3 Parked effects, failure records | `pending_effect` with `sent_at` older than 61 days deleted (its target can no longer arrive); `receive_failure` rows older than 61 days deleted |
+| S13.3 Parked effects, failure records, unanswered sends | `outbox.unanswered` records older than 61 days dropped; `pending_effect` with `sent_at` older than 61 days deleted (its target can no longer arrive); `receive_failure` rows older than 61 days deleted |
 | S13.4 Evidence | `message_evidence` past `keep_until` deleted |
 | S13.5 Attachments | `remote` and `failed` past `expires_at` become `expired` |
 | S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |

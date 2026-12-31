@@ -111,6 +111,10 @@ extension FixedChoices {
     /// An item the outbox could not deliver for this long shows "Not Delivered" with Retry instead
     /// of "Sending" forever.
     public static let messagesOutboxGiveUpAfter: TimeInterval = 10 * 60
+    /// Own messages with a try the server never answered and a later one it refused, remembered
+    /// until their own copy comes. Such a pair is rare, so this many is months of bad links, while
+    /// the list stays under 60 KB, read with each own message that arrives.
+    public static let messagesUnansweredSends = 200
     /// DMs still waiting for an accept that each connect asks the server about, in case this phone
     /// missed the accept's row. The window moves on at each connect (newest first), so an older one
     /// is reached in turn.

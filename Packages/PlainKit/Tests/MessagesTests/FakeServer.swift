@@ -281,6 +281,8 @@ actor FakeServer: MessagesTransport {
     private var requestsByAccount: [String: [String]] = [:]
     private(set) var streamConnects = 0
     private(set) var acceptedBundles = 0
+    /// The `retract_seq` of each accepted unsend.
+    private(set) var acceptedRetracts: [UInt64] = []
     private(set) var duplicateBundles = 0
     /// The `notify` values of each accepted bundle's `message` envelopes: what the server would
     /// push on. Bundles without one, such as receipts, are left out.
@@ -456,6 +458,13 @@ actor FakeServer: MessagesTransport {
               let row = (allRows[device] ?? []).last(where: { $0["kind"] as? String == "envelope" })
         else { return }
         enqueue(row, to: device)
+    }
+
+    func replayEnvelope(_ client: String, to account: String) {
+        for device in accounts[account]?.devices.keys.sorted() ?? [] {
+            guard let row = (allRows[device] ?? []).last(where: { $0["client_id"] as? String == client }) else { continue }
+            enqueue(row, to: device)
+        }
     }
 
     private var allRows: [ID16: [[String: Any]]] = [:]
@@ -766,6 +775,9 @@ actor FakeServer: MessagesTransport {
     private var deferredPaths: Set<String> = []
     private var deferred: [URLRequest] = []
     func deferRequests(_ path: String) { deferredPaths.insert(path) }
+    /// Only the next one of that account.
+    private var deferredOnce: [String: String] = [:]
+    func deferNextRequest(_ path: String, of name: String) { deferredOnce[path] = name }
     func commitDeferred() async {
         deferredPaths = []
         let pending = deferred
@@ -775,6 +787,11 @@ actor FakeServer: MessagesTransport {
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if let path = request.url?.path, deferredPaths.contains(where: { path.contains($0) }) {
+            deferred.append(request)
+            throw URLError(.timedOut)
+        }
+        if let path = request.url?.path, let name = deferredOnce[path], name == session(request)?.name {
+            deferredOnce[path] = nil
             deferred.append(request)
             throw URLError(.timedOut)
         }
@@ -1509,6 +1526,7 @@ actor FakeServer: MessagesTransport {
             conversation.seq += 1
             conversations[bundle.conversationID] = conversation
             acceptedBundles += 1
+            if let seq = bundle.retractSeq { acceptedRetracts.append(seq) }
             let notifies = bundle.envelopes.filter { $0.envelopeClass == .message }.map(\.notify.wireName)
             if !notifies.isEmpty { messageNotifies.append(notifies) }
             let at = nowMs()

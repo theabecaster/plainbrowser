@@ -532,6 +532,8 @@ extension MessagesEngine {
                 preloaded = try await startStore.read { db -> (held: Set<String>, replayed: Set<ReplayKey>) in
                     let held = try String.fetchSet(db, sql: "SELECT DISTINCT conversation_server_id FROM held_commit")
                     var seen = Set<ReplayKey>()
+                    // As in `isReplayed`.
+                    let waited = Set(try Self.unansweredSends(in: db).filter(\.unsent).map(\.client))
                     for (sender, clientIDs) in groupedKeys {
                         let uniqueIDs = Array(Set(clientIDs))
                         for start in stride(from: 0, to: uniqueIDs.count, by: 200) {
@@ -545,7 +547,7 @@ extension MessagesEngine {
                                 arguments: args
                             )
                             for raw in found {
-                                if let cid = ID16(raw) {
+                                if let cid = ID16(raw), !waited.contains(cid.uuidString) {
                                     seen.insert(ReplayKey(senderAccount: sender.account, senderDevice: sender.device, clientID: cid))
                                 }
                             }
@@ -1622,11 +1624,8 @@ extension MessagesEngine {
         await loadPins([sender])
         guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return nil }
         let replayed = (try? await readStore.read { db in
-            try db.int(
-                "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
-                [sender.uuidString, senderDevice.uuidString, clientID.bytes]
-            )
-        } ?? nil) != nil
+            try Self.isReplayed(account: sender.uuidString, device: senderDevice.uuidString, client: clientID.bytes, in: db)
+        }) ?? false
         guard s.live else { return nil }
 
         func check() -> OpenOutcome {
@@ -2032,10 +2031,8 @@ extension MessagesEngine {
             let p = EnvelopePlaintext(header: h, headerBytes: header, body: body, sig: sig, bucket: MessagesRules.paddingBuckets[0])
             let device = held.device, client = held.client
             let replayed = (try? await readStore.read { db in
-                try db.int(
-                    "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?", [held.sender, device, client]
-                )
-            } ?? nil) != nil
+                try Self.isReplayed(account: held.sender, device: device, client: client, in: db)
+            }) ?? false
             _ = await pin(of: account)
             guard s.live else { return }
             // Bindings were checked when the row came; the re-check starts at step 5, with the pin

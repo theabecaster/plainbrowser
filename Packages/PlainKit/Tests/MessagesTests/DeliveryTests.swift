@@ -156,6 +156,7 @@ import Testing
         _ = await pair.ana.send("hi", in: pair.conversation)
         try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["hi"] }
         let id = try #require(await pair.ben.item("hi", in: pair.conversation)?.id)
+        try await receiptIsIn(for: "hi", from: pair.ana, to: pair.ben, in: pair.conversation)
         await pair.server.refuse("/v1/bundles", times: 1, status: 400, code: "malformed")
         try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
         try await eventually("refused and gone") { await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0 }
@@ -170,6 +171,7 @@ import Testing
         _ = await pair.ana.send("hi", in: pair.conversation)
         try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["hi"] }
         let id = try #require(await pair.ben.item("hi", in: pair.conversation)?.id)
+        try await receiptIsIn(for: "hi", from: pair.ana, to: pair.ben, in: pair.conversation)
         try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
         try await eventually("Ana sees 👍") { await pair.ana.item("hi", in: pair.conversation)?.reactions.map(\.emoji) == ["👍"] }
         try await eventually("Ben's 👍 confirmed") { await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0 }
@@ -193,6 +195,7 @@ import Testing
         _ = await pair.ana.send("hi", in: pair.conversation)
         try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["hi"] }
         let id = try #require(await pair.ben.item("hi", in: pair.conversation)?.id)
+        try await receiptIsIn(for: "hi", from: pair.ana, to: pair.ben, in: pair.conversation)
         try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
         try await eventually("Ben's 👍 confirmed") { await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0 }
         await Self.background(pair.ben)

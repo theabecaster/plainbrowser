@@ -314,11 +314,18 @@ import Testing
             return unread == 1 && waits
         }
         try await pair.ben.healWrites(.insert, on: "outbox")
+        // Held, so that only the batch's own publish can show it, not the receipt's as it leaves.
+        let ack = "POST /v1/queue/ack"
+        try await eventually("the text is acknowledged") { await pair.server.queuedEnvelopes("ben") == 0 }
+        await pair.server.hold(ack, of: "ben")
         await pair.server.inject(["kind": "void", "at": await ben.nowMs], to: "ben")
-        try await eventually("not unread, with the retry still waiting") {
-            await pair.ben.probe.conversations.first { $0.id == chat }?.unreadCount == 0
+        try await eventually("not unread, with the acknowledgement and the retry still waiting") {
+            let unread = await pair.ben.probe.conversations.first { $0.id == chat }?.unreadCount
+            let waits = await pair.server.waitingCount(ack)
+            return unread == 0 && waits == 1
         }
         #expect(await !ben.retriesEnded)
+        await pair.server.release(ack)
         await gate.open()
         await pair.stop()
     }

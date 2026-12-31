@@ -97,6 +97,16 @@ func eventually(_ what: String, seconds: Double = 30, _ condition: @Sendable () 
     throw TimedOut(what: what)
 }
 
+/// `text` is delivered and its receipt is off the receiver's hands. A text shows before its receipt
+/// leaves, so a refusal of "the next bundle" could otherwise meet the receipt.
+func receiptIsIn(for text: String, from sender: TestDevice, to receiver: TestDevice, in chat: String) async throws {
+    try await eventually("the receipt for \(text) is in") {
+        guard await sender.item(text, in: chat)?.delivery ?? .sending >= .delivered else { return false }
+        let store = await receiver.engine.store
+        return (try? await store?.read { db in try db.int("SELECT count(*) FROM outbox") }) == 0
+    }
+}
+
 private final class WithinBox<T: Sendable>: Sendable {
     let result = Mutex<Result<T, any Error>?>(nil)
 }

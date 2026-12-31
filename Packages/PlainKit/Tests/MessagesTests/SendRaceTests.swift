@@ -106,6 +106,7 @@ import Testing
         _ = await ana.send("hi", in: chat)
         try await eventually("Ben has hi") { await ben.texts(in: chat) == ["hi"] }
         try await eventually("nothing on its way") { await rows("SELECT count(*) FROM outbox", ana) == 0 }
+        try await receiptIsIn(for: "hi", from: ana, to: ben, in: chat)
         await server.holdBundles(of: "ana", true)
         let id = await ana.send("oops", in: chat)
         try await eventually("sealed") { await rows("SELECT count(*) FROM outbox WHERE state = 2 AND kind = 0", ana) == 1 }
@@ -199,6 +200,7 @@ import Testing
             return ben == ["hello", "late"] && other == ben
         }
         try await eventually("nothing on its way") { await rows("SELECT count(*) FROM outbox", p.ana) == 0 }
+        try await receiptIsIn(for: "late", from: p.ana, to: p.ben, in: p.chat)
         await p.server.refuse(Self.bundles, times: 1, status: 429, code: "rate_limited", retryAfter: 600)
         try await p.ana.engine.unsend(messageID: id, conversationID: p.chat)
         try await eventually("waiting") { await rows("SELECT count(*) FROM outbox WHERE kind = 2 AND attempts = 1", p.ana) == 1 }
@@ -226,6 +228,7 @@ import Testing
         _ = await pair.ana.send("hi", in: pair.conversation)
         try await eventually("Ben has hi") { await pair.ben.texts(in: pair.conversation) == ["hi"] }
         try await eventually("nothing on its way") { await rows("SELECT count(*) FROM outbox", pair.ana) == 0 }
+        try await receiptIsIn(for: "hi", from: pair.ana, to: pair.ben, in: pair.conversation)
         return pair
     }
 
@@ -304,6 +307,7 @@ import Testing
         await other.engine.setActive(true)
         try await eventually("the second phone has it") { await other.texts(in: chat) == ["hello"] }
         try await eventually("nothing on its way") { await rows("SELECT count(*) FROM outbox", ana) == 0 }
+        try await receiptIsIn(for: "hello", from: ana, to: ben, in: chat)
         return TwoPhones(server: server, ana: ana, other: other, ben: ben, chat: chat)
     }
 

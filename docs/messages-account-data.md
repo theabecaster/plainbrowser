@@ -78,6 +78,10 @@ moment both keep their pin, and no write ever undoes another device's change it 
 **Live.** A write makes the server send `settings` (`{"revision"}`) to the account's other open
 streams; they read the record again. Every device also reads it at every connect (an activation,
 a reconnect), which also writes a change whose write failed.
+A pass that got no answer, a 5xx or a 429 goes again by itself while Plain is in front, after 30, 60,
+120, 240, then every 480 s, a 429 not before its `Retry-After`. After no answer it goes within 1 s
+once the server may be back (`docs/messages-storage.md` S6.15), early at most once in 30 s. Any other
+refusal waits for the next connect, event or change. The changes wait in the store meanwhile.
 Reading applies the whole record: pins and marks become exactly the record's, `cleared` deletes up
 to its `seq`, `trust` marks contacts whose pinned key matches as verified and accepts a pending key
 change whose candidate key matches.

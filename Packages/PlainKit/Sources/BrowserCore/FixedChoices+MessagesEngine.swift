@@ -89,6 +89,10 @@ extension FixedChoices {
     /// One send is brought forward that way at most once in this long, the ladder's longest wait: a
     /// link that comes and goes must not turn into a fast retry loop.
     public static let messagesOutboxReturnGap: TimeInterval = 30
+    /// The waits before the account's settings are read and written again after no answer, a 5xx or a
+    /// 429. No shorter than the gap above: a sign that the server is back is what makes it quick. The
+    /// last wait repeats while Plain is in front, about 8 requests an hour.
+    public static let messagesSettingsRetryBackoff: [TimeInterval] = [30, 60, 120, 240, 480]
     /// After a write that had to commit failed (a full disk, an I/O error, a lock), the outbox or
     /// the transfers rest this long before they try again, instead of repeating the network call at
     /// once.

@@ -525,6 +525,19 @@ final class AccountSession {
     /// Passes started, and the calls waiting for a pass that began after them (`syncSettings`).
     var settingsPasses: UInt64 = 0
     var settingsWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
+    /// Right before the last request of the pass under way.
+    var settingsTryStart: ServerReach.Mark?
+    /// The pass owed after one the link or the server failed (`oweSettings`). `isNetwork`: it heard
+    /// nothing, so a sign that the server is back brings it forward.
+    var settingsRetry: (at: UInt64, isNetwork: Bool, task: Task<Void, Never>)?
+    /// Owed passes begun since the last that got through.
+    var settingsRetries = 0
+    /// The time a pass was last brought forward to.
+    var settingsBroughtForward: UInt64?
+    func stopSettingsRetry() {
+        settingsRetry?.task.cancel()
+        settingsRetry = nil
+    }
     /// A reapply of the last record asked for, and the calls waiting for it.
     var settingsReapply = false
     var reapplyWaiters: [CheckedContinuation<Void, Never>] = []
@@ -708,6 +721,7 @@ final class AccountSession {
         outboxTask = nil
         pathTask?.cancel()
         pathTask = nil
+        stopSettingsRetry()
         countdownHoldRetryRun &+= 1
         countdownHoldRetryTask?.cancel()
         countdownHoldRetryTask = nil

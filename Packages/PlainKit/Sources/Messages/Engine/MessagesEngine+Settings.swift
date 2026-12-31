@@ -692,7 +692,8 @@ extension MessagesEngine {
     // MARK: With the server
 
     /// Reads the record, writes this device's pending changes on top, and applies the result. A
-    /// failure changes nothing; the next start, stream event or change tries again. Returns once a
+    /// failure changes nothing; one of the link or the server is tried again (`oweSettings`), any
+    /// other at the next start, stream event or change. Returns once a
     /// pass that began after the call has ended: true when that pass read the record and applied
     /// it.
     @discardableResult
@@ -720,6 +721,7 @@ extension MessagesEngine {
             if syncNow {
                 s.settingsAgain = false
                 s.settingsPasses &+= 1
+                s.stopSettingsRetry()
                 read = await syncSettingsOnce()
                 guard scope === s else { return false }
                 let pass = s.settingsPasses
@@ -756,6 +758,7 @@ extension MessagesEngine {
                 uses: unsentUses
             )
             guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return false }
+            if case .failed = outcome {} else { s.settingsRetries = 0 }
             switch outcome {
             case .read(let record, let revision):
                 // Read but not applied (a write that failed, a newer record applied meanwhile): not
@@ -813,10 +816,64 @@ extension MessagesEngine {
                 return await adoptSettings(Self.settingsJSON(seen.data), revision: 0)
             case .failed(let error):
                 handleSessionError(error, token: token)
+                oweSettings(after: error, in: s)
                 return false
             }
         }
         return false
+    }
+
+    /// After no answer, a 5xx or a 429 the pass goes again by itself while Plain is in front: with
+    /// the stream up nothing else may ask the server for hours. Any other refusal is final here.
+    private func oweSettings(after error: APIError, in s: AccountSession) {
+        var isNetwork = false, isBack = false, asked: TimeInterval = 0
+        switch error {
+        case .transport:
+            isNetwork = true
+            if let start = s.settingsTryStart { isBack = s.reach.noAnswer(since: start) }
+        case .http(let status, _, _, let retryAfter) where status >= 500 || status == 429: asked = retryAfter ?? 0
+        default: return
+        }
+        guard active, !updateRequired, let stored = s.stored, !stored.invalid, !stored.banned else { return }
+        let ladder = FixedChoices.messagesSettingsRetryBackoff
+        let wait = max(ladder[min(s.settingsRetries, ladder.count - 1)], asked) + config.random() * FixedChoices.messagesOutboxReturnSpread
+        armSettingsRetry(at: nowMs + UInt64(wait * 1000), isNetwork: isNetwork, in: s)
+        // The server came back while this try was still lost on the old connection.
+        if isBack { bringSettingsForward(in: s) }
+    }
+
+    /// The server may be back (`serverReturned`): at most one early pass in
+    /// `messagesOutboxReturnGap`.
+    func bringSettingsForward(in s: AccountSession) {
+        guard let retry = s.settingsRetry, retry.isNetwork else { return }
+        let soonest = s.settingsBroughtForward.map { $0 + UInt64(FixedChoices.messagesOutboxReturnGap * 1000) } ?? 0
+        let at = max(nowMs, soonest) + UInt64(config.random() * FixedChoices.messagesOutboxReturnSpread * 1000)
+        guard at < retry.at else { return }
+        s.settingsBroughtForward = at
+        armSettingsRetry(at: at, isNetwork: true, in: s)
+    }
+
+    private func armSettingsRetry(at: UInt64, isNetwork: Bool, in s: AccountSession) {
+        s.stopSettingsRetry()
+        let now = nowMs, delay = Double(at - min(at, now)) / 1000, sleep = config.sleep
+        let task = Self.$bound.withValue(s.key) {
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task { [weak self] in
+                    await sleep(delay)
+                    guard !Task.isCancelled else { return }
+                    await self?.retrySettings(dueAt: at)
+                }
+            }
+        }
+        s.settingsRetry = (at, isNetwork, task)
+    }
+
+    private func retrySettings(dueAt at: UInt64) async {
+        guard let s = scope, active, s.settingsRetry?.at == at else { return }
+        // Before the pass, which stops a retry that waits: this one is no longer waiting.
+        s.settingsRetry = nil
+        s.settingsRetries += 1
+        await syncSettings()
     }
 
     enum SettingsRound {
@@ -846,6 +903,9 @@ extension MessagesEngine {
         mayEvictPins: Bool = true, uses: ReactionUses = ReactionUses()
     ) async -> SettingsRound {
         let read: SettingsWire.Read
+        // The leftovers of a sign-out go with another session's token.
+        let current = scope.flatMap { $0.token == token ? $0 : nil }
+        current?.settingsTryStart = current?.reach.mark
         do { read = try await api.call("GET", "/v1/account/settings", token: token) } catch { return .failed(error) }
         var record: [String: Any] = [:]
         var pending = persisted
@@ -956,6 +1016,7 @@ extension MessagesEngine {
             Self.log.error("settings too large to seal")
             return .skipped
         }
+        current?.settingsTryStart = current?.reach.mark
         do {
             let written: SettingsWire.Written = try await api.call(
                 "PUT", "/v1/account/settings", token: token, body: SettingsWire.Write(base: read.revision, blob: Wire.B64(blob))

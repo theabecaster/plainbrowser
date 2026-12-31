@@ -2,10 +2,10 @@ import Foundation
 import Network
 import Synchronization
 
-/// Whether the server is out of reach, and when it came back: what brings a waiting send forward
-/// (`MessagesEngine.serverReturned`). One for each account session.
+/// Whether the server is out of reach, and when it came back: what brings a waiting send
+/// or settings pass forward (`MessagesEngine.serverReturned`). One for each account session.
 final class ServerReach: Sendable {
-    /// Taken right before a send's request.
+    /// Taken right before a request that is tried again.
     struct Mark: Sendable, Equatable {
         fileprivate var answers = 0
         fileprivate var returns = 0

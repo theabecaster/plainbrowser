@@ -17087,6 +17087,18 @@
      "text": "A chat you delete on one device no longer stays behind on another."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "Messages repairs itself if one of its files on your iPhone gets damaged."
+    }
+   ]
   }
  ]
 }

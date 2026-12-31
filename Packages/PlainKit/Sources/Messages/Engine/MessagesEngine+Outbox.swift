@@ -681,7 +681,12 @@ extension MessagesEngine {
                 let wire = error.wire
                 switch error.code ?? "" {
                 case "membership_stale":
-                    guard var chain = await chain(of: item.conversation), let wire else { return .failed("membership_stale") }
+                    // Kept below for the queue too, so never one built in part: the send waits.
+                    let stored: MembershipChain?
+                    do { stored = try await storedChain(of: item.conversation) } catch {
+                        return s.live && s.token == token ? .retry(after: nil) : .stop
+                    }
+                    guard var chain = stored, let wire else { return .failed("membership_stale") }
                     let commits = (wire.commits ?? []).compactMap { try? $0.parsed() }
                     // Commits outside the queue move the send state only when each actor device is
                     // in its account's current list. Any other is left to the queue, which judges

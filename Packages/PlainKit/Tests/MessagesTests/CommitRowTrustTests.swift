@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -232,5 +233,294 @@ extension MessagesEngine {
         await cat.engine.setActive(false)
         await cat.probe.stop()
         await pair.stop()
+    }
+
+    // MARK: Lists this phone does not have
+
+    /// Cat, whom Ben has a pin of and shares no chat with.
+    private func known(cloud: InMemorySecretStore? = nil, clock: TestClock = TestClock()) async throws -> (server: FakeServer, ben: TestDevice, cat: TestDevice, account: ID16) {
+        let server = FakeServer()
+        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
+        let cat = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", cloud: cloud)
+        try await ben.signUp(name: "ben", handle: "ben")
+        try await cat.signUp(name: "cat", handle: "cat")
+        let account = try #require(ID16(uuidString: await cat.accountID))
+        await ben.engine.loadPins([account])
+        try await ben.engine.closeForTest()
+        return (server, ben, cat, account)
+    }
+
+    private func stop(_ devices: TestDevice...) async {
+        for d in devices {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+    }
+
+    @Test func aNewGroupFromAKnownPersonsNewPhoneComes() async throws {
+        let cloud = InMemorySecretStore()
+        let (server, ben, cat, account) = try await known(cloud: cloud)
+        let cat2 = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", cloud: cloud)
+        try await cat2.engine.signInForDevelopment(name: "cat")
+        try await eventually("the new phone is ready") { await cat2.probe.account.isReady }
+        let id = try await cat2.engine.createGroup(name: "Trip", memberAccountIDs: [await ben.accountID])
+        #expect(await ben.engine.pin(of: account)?.head.list.version == 1)
+        await server.refuse("/devices/history", times: 1, status: 503, code: "unavailable")
+        #expect(await ben.engine.drainQueue() == false)
+        #expect(await ben.engine.drainQueue())
+        #expect(await ben.engine.pin(of: account)?.head.list.version == 2)
+        #expect(await ben.engine.chain(of: try #require(ID16(uuidString: id))) != nil)
+        await stop(ben, cat, cat2)
+    }
+
+    /// The newer list has another key, and Ben checked the first: the change waits for him, and the
+    /// new key builds no chat meanwhile.
+    @Test func aNewGroupNeverTakesANewKeyByItself() async throws {
+        let (server, ben, cat, account) = try await known()
+        await ben.engine.matchCode(of: account, key: try #require(await ben.engine.pin(of: account)).pinnedKey)
+        let cat2 = try await Pair.replaceKey(of: "cat", on: server)
+        let id = try await cat2.engine.createGroup(name: "Trip", memberAccountIDs: [await ben.accountID])
+        #expect(await ben.engine.drainQueue())
+        #expect(await ben.engine.pin(of: account)?.state == .changed)
+        #expect(await ben.engine.chain(of: try #require(ID16(uuidString: id))) == nil)
+        await stop(ben, cat, cat2)
+    }
+
+    /// `person`'s pin on Ben's phone starts at a list without the phone that signed so far.
+    private func startPinLater(_ person: TestDevice, name: String, at ben: TestDevice, on server: FakeServer) async throws {
+        let old = try await own(person), key = try #require(try person.secrets.accountKey(old.account))
+        let next = try DeviceListBuilder.next(
+            after: try #require(await ben.engine.pin(of: old.account)).head, adding: [(ID16.random(), DeviceKey().publicKey)],
+            removing: [old.device], nowMs: UInt64(Date().timeIntervalSince1970 * 1000)
+        )
+        let list = try SignedDeviceList(signing: next, with: key)
+        await server.publishLists(name, [list])
+        await ben.engine.storePin(try ContactTrust(firstContact: list))
+    }
+
+    /// The group's maker signed with a phone since replaced, whose lists cannot be read now: another
+    /// member's message waits. Refused for good, the queue goes on.
+    @Test(arguments: [(503, "unavailable"), (404, "not_found")])
+    func aMessageWaitsForItsChatsEarlierLists(_ status: Int, _ code: String) async throws {
+        let pair = try await Pair.make()
+        let clock = pair.clock
+        let cat = await TestDevice.make(transport: pair.server, baseURL: Pair.base, secret: "x", sleep: pair.sleep, now: { clock.now })
+        try await cat.signUp(name: "cat", handle: "cat")
+        await cat.engine.setActive(true)
+        let id = try await pair.ana.engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID, await cat.accountID])
+        let group = try #require(ID16(uuidString: id))
+        for d in [pair.ben, cat] {
+            try await eventually("the group") { await d.engine.chain(of: group) != nil }
+            if await d.probe.requests.contains(where: { $0.id == id }) { try await d.engine.accept(requestID: id) }
+        }
+        try await pair.ben.engine.closeForTest()
+        #expect(await pair.ben.engine.drainQueue())
+        _ = await cat.send("hello", in: id)
+        try await eventually("sent") { await cat.item("hello", in: id)?.delivery ?? .sending >= .sent }
+        try await startPinLater(pair.ana, name: "ana", at: pair.ben, on: pair.server)
+        await pair.ben.engine.forgetChainForTest(group)
+        await pair.server.refuse("/devices/history", times: 1000, status: status, code: code)
+        #expect(await pair.ben.engine.drainQueue() == (status == 404))
+        #expect(await pair.ben.engine.chain(of: group) == nil)
+        if status != 404 {
+            await pair.server.refuse("/devices/history", times: 0, status: status, code: code)
+            #expect(await pair.ben.engine.drainQueue())
+            #expect(await pair.ben.said(in: id) == ["hello"])
+        }
+        await stop(cat)
+        await pair.stop()
+    }
+
+    /// Offline, what only shows or sends has the part of a DM's chain that can be checked; it is
+    /// never kept for the queue.
+    @Test func aChainBuiltInPartIsNotKept() async throws {
+        let (server, ben, cat, account) = try await known()
+        let id = try await ben.engine.openConversation(withAccount: account.uuidString)
+        let dm = try #require(ID16(uuidString: id))
+        #expect(await ben.engine.drainQueue())
+        let first = try #require(await ben.engine.chain(of: dm)), signer = try await own(cat)
+        let again = try SignedCommit(
+            signing: Commit(
+                conversationID: dm, kind: .dm, predVersion: 0, predHash: .zero, op: .create, actorAccount: account,
+                actorDevice: signer.device, issuedAt: UInt64(Date().timeIntervalSince1970 * 1000), targets: [], members: first.receiveState.members
+            ), with: signer.key
+        )
+        await server.injectCommit(dm, commit: again, to: "ben")
+        #expect(await ben.engine.drainQueue())
+        #expect(await ben.engine.chain(of: dm)?.receive.count == 2)
+        try await startPinLater(cat, name: "cat", at: ben, on: server)
+        await ben.engine.forgetChainForTest(dm)
+        await server.refuse("/devices/history", times: 1000, status: 503, code: "unavailable")
+        #expect(await ben.engine.chain(of: dm)?.receive.count == 1)
+        await #expect(throws: (any Error).self) { try await ben.engine.storedChain(of: dm) }
+        await server.refuse("/devices/history", times: 0, status: 503, code: "unavailable")
+        #expect(try await ben.engine.storedChain(of: dm)?.receive.count == 2)
+        await stop(ben, cat)
+    }
+
+    /// A DM whose second create commit is signed by a phone Cat has since removed, and Ben's phone
+    /// has neither its chain nor the list with that phone, nor can it read one now.
+    private func dmInPart(openedByCat: Bool, clock: TestClock = TestClock()) async throws -> (server: FakeServer, ben: TestDevice, cat: TestDevice, id: String, dm: ID16, second: SignedCommit) {
+        let (server, ben, cat, account) = try await known(clock: clock)
+        let id = openedByCat
+            ? try await cat.engine.openConversation(withAccount: await ben.accountID)
+            : try await ben.engine.openConversation(withAccount: account.uuidString)
+        let dm = try #require(ID16(uuidString: id)), old = DeviceKey(), oldID = ID16.random()
+        #expect(await ben.engine.drainQueue())
+        let key = try #require(try cat.secrets.accountKey(account)), now = UInt64(Date().timeIntervalSince1970 * 1000)
+        let pinned = try #require(await ben.engine.pin(of: account)).head
+        let with = try SignedDeviceList(signing: try DeviceListBuilder.next(after: pinned, adding: [(oldID, old.publicKey)], nowMs: now), with: key)
+        let without = try SignedDeviceList(signing: try DeviceListBuilder.next(after: with, removing: [oldID], nowMs: now), with: key)
+        await ben.engine.storePin(try ContactTrust(firstContact: with))
+        let second = try SignedCommit(
+            signing: Commit(
+                conversationID: dm, kind: .dm, predVersion: 0, predHash: .zero, op: .create, actorAccount: account, actorDevice: oldID,
+                issuedAt: now, targets: [], members: try #require(await ben.engine.chain(of: dm)).receiveState.members
+            ), with: old
+        )
+        await server.injectCommit(dm, commit: second, to: "ben")
+        #expect(await ben.engine.drainQueue())
+        #expect(await ben.engine.chain(of: dm)?.receive.count == 2)
+        if openedByCat {
+            await cat.engine.setActive(true)
+            _ = await cat.send("one", in: id)
+            try await eventually("sent") { await cat.item("one", in: id)?.delivery ?? .sending >= .sent }
+        }
+        await server.publishLists("cat", [with, without])
+        await ben.engine.storePin(try ContactTrust(firstContact: without))
+        await ben.engine.forgetChainForTest(dm)
+        await server.refuse("/devices/history", times: 1000, status: 503, code: "unavailable")
+        return (server, ben, cat, id, dm, second)
+    }
+
+    /// It names the first create, which the second replaced: never judged by the first alone.
+    @Test func aMessageIsNotJudgedByAChainBuiltInPart() async throws {
+        let (server, ben, cat, id, _, _) = try await dmInPart(openedByCat: true)
+        // Two rows: they are taken as a batch.
+        await server.inject(["kind": "later"], to: "ben")
+        #expect(await ben.engine.drainQueue() == false)
+        #expect(await ben.said(in: id) == [])
+        await server.refuse("/devices/history", times: 0, status: 503, code: "unavailable")
+        #expect(await ben.engine.drainQueue())
+        await stop(ben, cat)
+    }
+
+    @Test func aStaleSendKeepsNoChainBuiltInPart() async throws {
+        let (server, ben, cat, id, dm, second) = try await dmInPart(openedByCat: false)
+        await server.answerStale(dm, version: 1, commits: [(3, second)], times: 1)
+        await ben.engine.setActive(true)
+        _ = await ben.send("hi", in: id)
+        try await eventually("sent") { await ben.item("hi", in: id)?.delivery ?? .sending >= .sent }
+        #expect(await ben.engine.chains[dm] == nil)
+        await stop(ben, cat)
+    }
+
+    /// Messages Ben's phone holds behind a commit that waits.
+    private func holdMessages(_ count: Int, from cat: TestDevice, to ben: TestDevice, in dm: ID16) async throws {
+        let from = try await own(cat), to = try await own(ben), store = try #require(await ben.engine.store)
+        for n in 1...count {
+            let body = Data("{}".utf8), client = Identifiers.makeClientID(nowMs: UInt64(n))
+            let header = EnvelopeHeader(
+                envelopeClass: .message, notify: .normal, conversationID: dm, membershipVersion: 1, membershipHash: .zero,
+                senderAccount: from.account, senderDevice: from.device, recipientAccount: to.account, recipientDevice: to.device,
+                prekeyID: ID16.random(), clientID: client, senderTs: UInt64(n), reply: nil, bodyLen: UInt32(body.count), bodyHash: Crypto.sha256(body)
+            ).encoded()
+            let bytes = SignedBlob.encode(header, SignedBlob.encode(body, try from.key.signing.sign(Envelope.signedBytes(header: header))))
+            try await store.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, server_at)
+                        VALUES (?, ?, ?, ?, ?, ?, 2, ?, 1, 1)
+                        """,
+                    arguments: [Int64(n), Int64(100 + n), dm.uuidString, from.account.uuidString, from.device.uuidString, client.bytes, bytes]
+                )
+            }
+        }
+    }
+
+    /// Two messages of one chat are held: its lists are asked for once a pass.
+    @Test func heldMessagesAskForTheirChatsListsOnce() async throws {
+        let (server, ben, cat, id, dm, _) = try await dmInPart(openedByCat: false)
+        try await holdMessages(2, from: cat, to: ben, in: dm)
+        let before = await server.count("/devices/history")
+        await ben.engine.recheckHeld(.conversation(dm))
+        #expect(await server.count("/devices/history") - before == 1)
+        await stop(ben, cat)
+    }
+
+    /// What waits in a chat that was deleted, or cannot be verified, while its lists cannot be read:
+    /// only the second is known to apply nothing more.
+    @Test(arguments: [(StoredConversationState.deleted, Int64(1)), (.unverifiable, 0)])
+    func aHeldCommitStaysWhileItsChatCannotBeRead(_ state: StoredConversationState, _ left: Int64) async throws {
+        let (server, ben, cat, id, dm, second) = try await dmInPart(openedByCat: false)
+        let from = try await own(cat), store = try #require(await ben.engine.store)
+        let third = try SignedCommit(
+            signing: Commit(
+                conversationID: dm, kind: .dm, predVersion: 0, predHash: .zero, op: .create, actorAccount: from.account,
+                actorDevice: from.device, issuedAt: second.commit.issuedAt + 1, targets: [], members: second.commit.members
+            ), with: from.key
+        )
+        try await store.write { db in
+            try db.execute(sql: "UPDATE conversation SET state = ? WHERE server_id = ?", arguments: [state.rawValue, id])
+            try db.execute(
+                sql: "INSERT INTO held_commit (queue_number, seq, conversation_server_id, actor_account, change, received_at) VALUES (100, 100, ?, ?, ?, ?)",
+                arguments: [id, from.account.uuidString, SignedBlob.encode(third.c, third.sig), Int64(second.commit.issuedAt)]
+            )
+        }
+        try await holdMessages(1, from: cat, to: ben, in: dm)
+        func count(_ table: String) async throws -> Int64? { try await store.read { db in try db.int("SELECT count(*) FROM \(table)") } }
+        await ben.engine.resumeHeld(from: nil)
+        #expect(try await count("held_commit") == left)
+        #expect(try await count("held_envelope") == left)
+        await server.refuse("/devices/history", times: 0, status: 503, code: "unavailable")
+        await ben.engine.resumeHeld(from: nil)
+        #expect(try await count("held_commit") == 0)
+        if state == .deleted { #expect(await ben.engine.chain(of: dm)?.receive.count == 3) }
+        await stop(ben, cat)
+    }
+
+    /// Sending and showing use what is known, and do not repeat a request that just failed. A queue
+    /// row always asks.
+    @Test func aFailedListHistoryIsNotAskedForAtEachSend() async throws {
+        let clock = TestClock()
+        let (server, ben, cat, _, dm, _) = try await dmInPart(openedByCat: false, clock: clock)
+        let before = await server.count("/devices/history")
+        func asked() async -> Int { await server.count("/devices/history") - before }
+        for _ in 0..<3 { #expect(await ben.engine.chain(of: dm)?.receive.count == 1) }
+        #expect(await asked() == 1)
+        await #expect(throws: (any Error).self) { try await ben.engine.storedChain(of: dm) }
+        #expect(await asked() == 2)
+        clock.advance(FixedChoices.messagesListHistoryRetryDelay)
+        for _ in 0..<2 { _ = await ben.engine.chain(of: dm) }
+        #expect(await asked() == 3)
+        await server.refuse("/devices/history", times: 0, status: 503, code: "unavailable")
+        #expect(try await ben.engine.storedChain(of: dm)?.receive.count == 2)
+        await stop(ben, cat)
+    }
+
+    // MARK: A long gap
+
+    /// More commits than 50 pages hold: all of them are read, and the row applies.
+    @Test func aRowAfterALongGapApplies() async throws {
+        let g = try await group()
+        let state = try #require(await g.engine.chain(of: g.id)).receiveState
+        var version = state.version, hash = state.hash, commits = [SignedCommit]()
+        for step in 0..<5002 {
+            let role: MemberRole = step % 2 == 0 ? .admin : .member
+            let next = try SignedCommit(
+                signing: Commit(
+                    conversationID: g.id, kind: .group, predVersion: version, predHash: hash, op: role == .admin ? .promote : .demote,
+                    actorAccount: g.ben.account, actorDevice: g.ben.device, issuedAt: g.pair.clock.now, targets: [g.ana.account],
+                    members: state.members.map { Member(account: $0.account, role: $0.account == g.ana.account ? role : .admin) }
+                ), with: g.ben.key
+            )
+            commits.append(next)
+            version = next.commit.newVersion
+            hash = next.commitHash
+        }
+        await g.pair.server.injectGap(g.id, missing: Array(commits.dropLast()), row: try #require(commits.last), to: "ben")
+        #expect(await g.engine.drainQueue())
+        #expect(await g.version() == version)
+        await g.pair.stop()
     }
 }

@@ -78,6 +78,10 @@ extension FixedChoices {
     /// the transfers rest this long before they try again, instead of repeating the network call at
     /// once.
     public static let messagesWriteRetryDelay: TimeInterval = 15
+    /// After a person's earlier device lists could not be fetched, sending and showing a DM that
+    /// can do without them rest this long before they ask again: the outbox's longest wait, so a
+    /// run of sends does not wait for the same failing request each time. A queue row always asks.
+    public static let messagesListHistoryRetryDelay: TimeInterval = 30
     /// The waits before each new try of a history pass (`readHistory`, `flushHistory`) after one of
     /// its writes failed with an error that may pass. After the last, history waits until the app
     /// comes back to the foreground, to spare the battery on a disk that stays broken.

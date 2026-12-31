@@ -199,6 +199,33 @@ import Testing
         }
     }
 
+    /// The commit before the message cannot be stored now: the message waits, and both are stored.
+    @Test func aMessageWaitsUntilTheCommitsItNeedsAreStored() async throws {
+        let g = try await group()
+        try await g.ben.engine.closeForTest()
+        let state = try #require(await g.ben.engine.chain(of: g.id)).receiveState
+        let ana = try #require(await g.pair.ana.engine.own), ben = try #require(await g.ben.engine.own).account
+        let commit = try SignedCommit(
+            signing: Commit(
+                conversationID: g.id, kind: .group, predVersion: state.version, predHash: state.hash, op: .promote,
+                actorAccount: ana.account, actorDevice: ana.device, issuedAt: g.pair.clock.now, targets: [ben],
+                members: state.members.map { Member(account: $0.account, role: .admin) }
+            ), with: try #require(try g.pair.ana.secrets.deviceKey())
+        )
+        await g.pair.server.showCommit(g.id, commit)
+        await g.pair.server.injectNext(g.id, try await made(g, version: 2, hash: commit.commitHash).row, to: "ben")
+        let stored = "SELECT membership_version FROM conversation WHERE server_id = '\(g.text)'"
+        try await g.ben.failWrites(.insert, on: "membership_change")
+        #expect(await g.ben.engine.drainQueue() == false)
+        #expect(await g.ben.texts(in: g.text).last == "before")
+        #expect(await g.int(stored) == 1)
+        try await g.ben.healWrites(.insert, on: "membership_change")
+        #expect(await g.ben.engine.drainQueue())
+        #expect(await g.ben.texts(in: g.text).last == "far")
+        #expect(await g.int(stored) == 2)
+        await g.pair.stop()
+    }
+
     // MARK: The list of a commit's actor
 
     /// Two messages of Ana's at a version her new phone made, `steps` lists after the one Ben holds.

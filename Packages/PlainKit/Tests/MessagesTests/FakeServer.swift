@@ -1608,9 +1608,10 @@ actor FakeServer: MessagesTransport {
                 let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
                 let through = UInt64(query.first { $0.name == "through" }?.value ?? "") ?? .max
+                let limit = query.first { $0.name == "limit" }?.value.flatMap(Int.init) ?? 100
                 let extra = (extraCommits[id] ?? []).filter { $0.version > after && $0.version <= through }.map(\.commit)
                 let all = (after == 0 ? [conversation.commit] : []) + extra
-                return (200, ["membership_version": (extraCommits[id]?.last?.version ?? 1), "commits": all])
+                return (200, ["membership_version": (extraCommits[id]?.last?.version ?? 1), "commits": Array(all.prefix(limit))])
             }
             if method == "GET", tail.isEmpty {
                 guard conversation.members.contains(me.id) else { return error(404, "not_found") }

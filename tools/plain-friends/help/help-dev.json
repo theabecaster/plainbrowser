@@ -16836,6 +16836,23 @@
      "text": "A group chat catches up by itself after someone changes the group from a new phone."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A new group no longer goes missing when a friend starts it from a new phone."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A message is no longer lost when the connection drops just as it arrives."
+    }
+   ]
   }
  ]
 }

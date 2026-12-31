@@ -768,6 +768,7 @@ final class MessagesStore: Sendable {
 
     /// Creating and migrating it when needed (S3, S4.2, S4.3).
     static func open(directory: URL) throws -> MessagesStore {
+        guard resetMarker(in: directory) == .absent else { throw StoreResetOwed() }
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         #if os(iOS)

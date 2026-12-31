@@ -294,6 +294,7 @@ A new decision goes under its area, in a few sentences. When it replaces an olde
   - [Sign Out carries unseeded history in its leftovers](#sign-out-carries-unseeded-history-in-its-leftovers)
   - [An erase never runs before unsent history is saved; a missing key never blocks forever](#an-erase-never-runs-before-unsent-history-is-saved-a-missing-key-never-blocks-forever)
   - [Damaged account ledgers: strict readers and 3-boot recovery](#damaged-account-ledgers-strict-readers-and-3-boot-recovery)
+  - [A damaged database is repaired, and made again only on sure evidence](#a-damaged-database-is-repaired-and-made-again-only-on-sure-evidence)
   - [Damaged-ledger recovery erases a store it cannot attribute](#damaged-ledger-recovery-erases-a-store-it-cannot-attribute)
   - [A confirmation hangs on its control, outside its `.disabled`](#a-confirmation-hangs-on-its-control-outside-its-disabled)
   - [The keyboard sheet holds still while it is dragged](#the-keyboard-sheet-holds-still-while-it-is-dragged)
@@ -2239,6 +2240,10 @@ Sign Out, an account switch and a recovery first write the sealed leftovers to d
 ### Damaged account ledgers: strict readers and 3-boot recovery
 
 `pending-deletes.json` and `forget-joined-key` are read strictly: one bad entry marks the whole file damaged, and it is not rewritten in silence. After three launches in a row (`FixedChoices.damagedLedgerRecoveryAttempts`) the file is kept aside as `.damaged`, the worst case is assumed for the unknown entries, and the session stays, so the data loads again from the server. A read error is not damage and counts for nothing. A marker on disk lets a recovery that was cut short go on.
+
+### A damaged database is repaired, and made again only on sure evidence
+
+What does not open with SQLite's two codes for damage, twice, is deleted in the same launch: nothing is received or sent meanwhile, and what waits for the phone on the server expires. A database that opens is never deleted because a check finds a fault: Plain still works then, and a reset takes what the account cannot give back. Only a queue or an outbox that stays blocked across launches, after a repair, leads there. The damaged file is not kept aside: it holds words that Unsend, Delete and Sign Out promise to remove, and nothing could read it.
 
 ### Damaged-ledger recovery erases a store it cannot attribute
 

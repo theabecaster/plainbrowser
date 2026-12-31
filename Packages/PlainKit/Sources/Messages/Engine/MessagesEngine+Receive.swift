@@ -321,12 +321,17 @@ extension MessagesEngine {
 
     func committedQueue() async -> UInt64 {
         guard let store else { return 0 }
-        return await Self.committedQueue(in: store) ?? 0
+        return await committedQueue(in: store) ?? 0
     }
 
     /// Nil when it cannot be read.
-    private nonisolated static func committedQueue(in store: SessionStore) async -> UInt64? {
-        try? await store.read { db in UInt64(try db.int("SELECT queue_committed FROM account WHERE id = 1") ?? 0) }
+    private func committedQueue(in store: SessionStore) async -> UInt64? {
+        do {
+            return try await store.read { db in UInt64(try db.int("SELECT queue_committed FROM account WHERE id = 1") ?? 0) }
+        } catch {
+            noteStoreFailure(.queue, error, in: store)
+            return nil
+        }
     }
 
     private var queueResetCount: Int { scope?.queueResets ?? 0 }
@@ -534,7 +539,8 @@ extension MessagesEngine {
         // The session these rows are read under: a late error never ends a newer one.
         guard let s = scope, let startStore = s.store, let used = s.token else { return false }
         // Unread, the rows wait: one already taken would count as new.
-        guard var cursor = await Self.committedQueue(in: startStore) else { return false }
+        guard var cursor = await committedQueue(in: startStore) else { return false }
+        let before = cursor
         // The session changed while reading the cursor.
         guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
         var touched = Set<ID16>()
@@ -588,6 +594,8 @@ extension MessagesEngine {
             } catch {
                 let e = error as NSError
                 Self.log.error("queue preload waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                // The look is part of the write: a page it cannot read holds the queue as surely.
+                noteStoreFailure(.queue, error, in: startStore)
                 return false
             }
             guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
@@ -841,6 +849,7 @@ extension MessagesEngine {
                     handleSessionError(error, token: used)
                     let e = error as NSError
                     Self.log.error("queue row \(row.q) (\(row.kind, privacy: .public)) waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                    noteStoreFailure(.queue, error, in: startStore)
                     ok = false
                     break
                 }
@@ -861,6 +870,7 @@ extension MessagesEngine {
                     handleSessionError(error, token: used)
                     let e = error as NSError
                     Self.log.error("queue batch waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                    noteStoreFailure(.queue, error, in: startStore)
                     ok = false
                 }
             }
@@ -894,12 +904,14 @@ extension MessagesEngine {
                     handleSessionError(error, token: used)
                     let e = error as NSError
                     Self.log.error("queue row \(row.q) (\(row.kind, privacy: .public)) waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                    noteStoreFailure(.queue, error, in: startStore)
                     ok = false
                     break
                 }
                 cursor = row.q
             }
         }
+        if ok, cursor > before { noteStoreSuccess(.queue, in: startStore) }
         if !unnotifiedCommitted.isEmpty {
             // As soon as the rows commit, before the network acknowledgement. Conversations
             // `flushBatch` already told of are left out.

@@ -553,6 +553,15 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: removing `session.json` fails.
     var sessionFileRemoveFails = false
     func setSessionFileRemoveFails(_ value: Bool) { sessionFileRemoveFails = value }
+    /// Of `StoreRecovery`, for this launch.
+    var storeWasReset = false
+    var storeWorkNotedNow: Set<StoreRecovery.Work> = []
+    var storeNote: StoreRecovery.Note?
+    #if DEBUG
+    /// The reset ends after this step, as if the app had stopped there.
+    var storeResetStopsAfter: Int?
+    func setStoreResetStopsAfter(_ step: Int?) { storeResetStopsAfter = step }
+    #endif
     /// Tests: removing store files fails.
     var storeFileRemoveFails = false
     func setStoreFileRemoveFails(_ value: Bool) { storeFileRemoveFails = value }
@@ -2613,6 +2622,10 @@ actor MessagesEngine: MessagesBackend {
             } ?? false
             endNotice = (pendingDelete || cachedPendingFolderErase || signOutQuarantined) ? nil : stored.ended
         }
+        // Whatever the session is now: an enrolled one would meet it when it opens its store, any
+        // other never.
+        await finishStoreReset()
+        guard current.key == startKey, current.live else { return }
         // Noted by a sign-out the app stopped in, or one that met a locked phone.
         forgetNotedJoinedKeys()
         // One whose account is a pending deletion, or whose folder erase is still owed, is never
@@ -2848,16 +2861,8 @@ actor MessagesEngine: MessagesBackend {
             current.stored?.enrolled = false
             return
         }
-        var opened: MessagesStore?
-        do {
-            let raw = try openStore(expectedAccount: account)
-            opened = raw
-            current.provisionalStores.append(raw)
-            let row = try await raw.read { db in
-                try Row.fetchOne(db, sql: "SELECT account_id, device_key_hash FROM account WHERE id = 1")
-                    .map { (accountID: $0["account_id"] as String?, keyHash: $0["device_key_hash"] as Data?) }
-            }
-            guard current.key == bootKey, current.live else { return }
+        switch await openStoreOrRecover({ try openStore(expectedAccount: account) }) {
+        case .opened(let raw, let row):
             if current.store != nil {
                 current.provisionalStores.removeAll { $0 === raw }
                 raw.close()
@@ -2909,11 +2914,9 @@ actor MessagesEngine: MessagesBackend {
                     }
                 }
             }
-        } catch {
-            if let raw = opened, current.key == bootKey, current.live {
-                current.provisionalStores.removeAll { $0 === raw }
-                raw.close()
-            }
+        case .reset, .retired:
+            break
+        case .failed(let error):
             Self.logFailure("messages.storeOpen", error)
             if current.key == bootKey, current.live {
                 if let messagesError = error as? MessagesError, messagesError == .server(code: "store_account_mismatch") {
@@ -2935,6 +2938,7 @@ actor MessagesEngine: MessagesBackend {
             current.provisionalStores = []
             for opened in provisional { opened.close() }
             _ = removeStoreFiles(expected: expected)
+            do { try removeStoreRecoveryFiles() } catch { Self.logFailure("messages.storeReset", error) }
             storeOpenUnreadable = false
             current.stored?.enrolled = false
             Self.$bound.withValue(expected) { saveSession() }

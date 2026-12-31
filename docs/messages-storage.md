@@ -1407,25 +1407,41 @@ and the session token are this-device-only Keychain items.
 
 ### Corruption
 
-- **S11.4** On `SQLITE_CORRUPT` or `SQLITE_NOTADB` from any operation, the engine stops receiving and sending, then:
-  1. Runs `PRAGMA quick_check` (the debug menu can also run it). If it passes and the error came
-     from `message_search`, it rebuilds the index (`INSERT INTO message_search(message_search)
-     VALUES('rebuild')`) and resumes. History is kept.
-  2. Otherwise it **resets**, journaled by a marker outside the database,
-     `Library/Application Support/Messages.resetting`, written first:
-     1. write the account id and this device's id into the marker; delete the device keys and
-        own prekeys from the Keychain, so no envelope sealed to them can be opened again;
-     2. close the pool and delete `Messages/` (database and attachments; corrupt files hold
-        plaintext and are not kept);
-     3. create an empty database, then enroll a new device with the session it still holds, in
-        a list that removes the marker's device id (wire §3 moves the session to the new
-        device), journaled as in S11.1. If the session is gone, the user signs in first;
-     4. delete the marker.
+- **S11.4** Only `SQLITE_CORRUPT` and `SQLITE_NOTADB` say that the database is damaged. After any
+  other failure (the file or the Keychain cannot be read, the disk is full, the phone is locked)
+  nothing is deleted and Plain tries again. `StoreRecovery.step` is the one place that decides, from
+  evidence alone.
+  1. **It does not open** with one of the two codes: a repair (`REINDEX`, then
+     `INSERT INTO message_search(message_search) VALUES('rebuild')`), then a second look. Opens: it is
+     used, and nothing is lost. The same two codes again: the reset, in the same launch. A database
+     without an account row under a session that enrolled one (an empty or a missing file) is reset
+     at once.
+  2. **It opens, and a page inside is damaged.** Only two steps count, because the account stands
+     still without them: storing what the queue brought, with the look at what it already holds, and
+     the outbox's writes, with the look for what is due. A history that cannot be read counts for
+     nothing. The step is noted in `store-check`, for the device it was met under. The next launch
+     repairs and checks with `integrity_check`: `quick_check` passes over an index with a wrong entry,
+     and fails on a search index that a rebuild cures. A repair cures wrong entries; it cannot cure an
+     index page that is overwritten whole. Well: the note goes. Not well: the note
+     says so, and the store is used as before. If the same kind of step fails on it again in a later
+     launch, the launch after that one resets. A step that goes through whole, its look and its
+     write, removes its note.
+  3. **The reset** runs inside the lifecycle gate, at most once a launch. Each step can run again:
+     1. write the marker `store-reset`. While it is there, or cannot be read,
+        `MessagesStore.open(directory:)` refuses every caller;
+     2. set the device id aside in `session.json` (S11.1), no longer enrolled;
+     3. delete the prekeys and then the device key from the Keychain, so that no envelope sealed to
+        them can be opened again: the lost replay table cannot let an old one in;
+     4. delete the database, `Attachments` (unfinished downloads too), `scratch`, `Transfers` and the
+        extensions' trust snapshot. A damaged file holds plaintext and is not kept;
+     5. delete `store-check`, then the marker.
 
-     At launch, a present marker resumes at the first step not done (each is safe to repeat), and
-     nothing is received until it is gone. Retiring the keys first means the lost replay table
-     cannot let an old envelope in. The UI says history on this iPhone could not be read (string:
-     D11).
+     A marker that is still there at a launch, or at a return to Plain, is finished first. Then the
+     ordinary enrollment makes a new device in a list without the old one, and the account's log and
+     records bring back what they hold. The sign-in, the account key, the own name and photo and the
+     help chat's log stay. A full erase removes the note and the marker before it counts as done.
+
+  Messages show as setting up during a repair or a reset, and Plain says nothing afterwards.
 
 ### Disk full
 
@@ -1595,8 +1611,8 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Required attachment download fails | Held and retried until stored, gone, or expired (S6.4) | nothing the server still has |
 | Migration fails | Rolled back; Messages unavailable this launch (S7.5) | nothing |
 | Newer schema than the build (TestFlight rollback) | Not opened (S7.3) | nothing |
-| Corrupt search index | Rebuilt (S11.4 step 1) | nothing |
-| Corrupt database | Keys retired, wiped and rebound (S11.4) | history on this iPhone |
+| Corrupt search index | Rebuilt while its pages can be read (S11.4); else as the next row | nothing |
+| Corrupt database | Repaired; else keys retired, deleted and enrolled again (S11.4) | after a reset: what the account does not hold (unsent messages, drafts, photos and files past the server's 30 days, messages waiting for the old device) |
 | Forged envelope reusing a real client id | Refused before any replay record (S6.5) | nothing |
 | Share extension still running during import | The app cannot take the record's lock and leaves it for the next foreground (S6.20, S6.21) | nothing |
 | Crash between unsend's commit and the file deletion | S12.5 deletes it at the next launch | nothing kept |

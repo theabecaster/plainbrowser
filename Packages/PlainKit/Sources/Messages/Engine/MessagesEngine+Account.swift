@@ -972,6 +972,21 @@ extension MessagesEngine {
         if deviceKeyUnreadable || storeOpenUnreadable || hasPendingFolderErase() {
             throw MessagesError.server(code: "keychain")
         }
+        // Before the server is asked: it would take this device, and the store that is to hold it
+        // would not open.
+        if s.store == nil, storeFilesExist() || storeResetMarker() != .absent {
+            switch await openStoreOrRecover({ try openStore(expectedAccount: account) }) {
+            case .opened(let store, _):
+                s.provisionalStores.removeAll { $0 === store }
+                store.close()
+            case .reset: break
+            case .failed(let error):
+                Self.logFailure("messages.storeOpen", error)
+                throw error
+            case .retired: throw MessagesError.notSignedIn
+            }
+            try s.checkLive()
+        }
         // Once asked, the ask stays on screen while the phone looks again: no spinner takes the
         // choice away.
         let asked = session.keyAsked == true && !replaceKey && s.setupStep == .keyMissing
@@ -4496,6 +4511,8 @@ extension MessagesEngine {
                 }
                 if changed { try savePendingDeletes(deletes) }
             }
+            // Before the erase is done: the next account never inherits them.
+            try removeStoreRecoveryFiles()
             if cachedPendingFolderErase || ((try? readPendingFolderErase()) ?? true) {
                 try savePendingFolderErase(false)
             }

@@ -255,6 +255,7 @@ extension MessagesEngine {
             stored = .cancelled
         } catch {
             if !(error is StoreRetired) { Self.logFailure("messages.storeMedia", error) }
+            noteStoreFailure(.outbox, error, in: writeStore)
             removeStaged()
             return .failed
         }

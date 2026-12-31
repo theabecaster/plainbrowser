@@ -21,6 +21,10 @@ const (
 	queueDefaultPage = 200
 	queueMaxPage     = 500
 	queueRowLife     = 30 * 24 * time.Hour
+	// The bytes a client may ask a page to stay within. Under 1 KiB hardly any row
+	// fits, so every page would be one row.
+	pageBytesMin = 1 << 10
+	pageBytesMax = 1 << 20
 	// retiredPrekeyLife: a retired prekey is listed until 31 days past its
 	// not_after.
 	retiredPrekeyLife = 31 * 24 * time.Hour
@@ -66,11 +70,57 @@ type Page struct {
 	RetiredPrekeys []RetiredPrekey   `json:"retired_prekeys"`
 }
 
-// ReadQueue returns rows with number > after, ascending, at most limit,
+// fit cuts rows to those whose page stays within maxBytes, always keeping the
+// first. empty is the page's size without rows; size is a row's in the page.
+func fit[T any](rows []T, empty, maxBytes int64, size func(T) int64) []T {
+	total := empty
+	for i, row := range rows {
+		if i > 0 {
+			total++ // the comma
+		}
+		if total += size(row); i > 0 && total > maxBytes {
+			return rows[:i]
+		}
+	}
+	return rows
+}
+
+// errPageFull ends a read whose rows alone pass the page's bytes.
+var errPageFull = errors.New("page full")
+
+// pageBytes reads the optional bytes parameter, 0 when absent. Given empty or twice it is refused:
+// the client would take a page of any size for the one it asked for.
+func pageBytes(r *http.Request) (int64, bool) {
+	v, given := r.URL.Query()["bytes"]
+	if !given {
+		return 0, true
+	}
+	if len(v) != 1 || v[0] == "" {
+		return 0, false
+	}
+	return queryInt(r, "bytes", 0, pageBytesMin, pageBytesMax)
+}
+
+// jsonSize is v's size as httpx.WriteJSON sends it.
+func jsonSize(v any) (int64, error) {
+	b, err := json.Marshal(v)
+	return int64(len(b)), err
+}
+
+// The stored size is read without the body and is below the row's size in the
+// page, so this leaves out only rows the budget cannot hold. Postgres may have
+// compressed a body: ReadQueue counts the real sizes.
+const queueRowsWithin = `SELECT q, kind, at, conversation_id, seq, sender_account, body FROM (
+		SELECT *, coalesce(sum(pg_column_size(body)) OVER (ORDER BY q ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS before
+		FROM queue_rows WHERE device_id = $1 AND q > $2 ORDER BY q LIMIT $3) r
+	WHERE before < $4 ORDER BY q`
+
+// ReadQueue returns rows with number > after, ascending, at most limit and,
+// with maxBytes > 0, no more than an answer of that size holds (at least one),
 // with head, expired_through and the retired prekeys, all from one
 // REPEATABLE READ snapshot (wire §6). ok is false when the device has no
 // queue (signed out or removed).
-func (s *Service) ReadQueue(ctx context.Context, device ids.ID, after, limit int64) (page Page, ok bool, err error) {
+func (s *Service) ReadQueue(ctx context.Context, device ids.ID, after, limit, maxBytes int64) (page Page, ok bool, err error) {
 	now := s.now()
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		page = Page{Rows: []json.RawMessage{}, RetiredPrekeys: []RetiredPrekey{}}
@@ -83,8 +133,12 @@ func (s *Service) ReadQueue(ctx context.Context, device ids.ID, after, limit int
 			return e
 		}
 		ok = true
-		rows, e := tx.Query(ctx, `SELECT q, kind, at, conversation_id, seq, sender_account, body FROM queue_rows
-			WHERE device_id = $1 AND q > $2 ORDER BY q LIMIT $3`, device, after, limit)
+		query, args := `SELECT q, kind, at, conversation_id, seq, sender_account, body FROM queue_rows
+			WHERE device_id = $1 AND q > $2 ORDER BY q LIMIT $3`, []any{device, after, limit}
+		if maxBytes > 0 {
+			query, args = queueRowsWithin, append(args, maxBytes)
+		}
+		rows, e := tx.Query(ctx, query, args...)
 		if e != nil {
 			return e
 		}
@@ -96,15 +150,21 @@ func (s *Service) ReadQueue(ctx context.Context, device ids.ID, after, limit int
 			seq          *int64
 			sender       *ids.ID
 			body         []byte
+			built        int64
 		)
 		if _, e = pgx.ForEachRow(rows, []any{&q, &kind, &at, &conversation, &seq, &sender, &body}, func() error {
 			raw, e := rowJSON(q, kind, at, conversation, seq, sender, body)
 			if e != nil {
 				return e
 			}
+			if maxBytes > 0 {
+				if built += int64(len(raw)); built > maxBytes && len(page.Rows) > 0 {
+					return errPageFull
+				}
+			}
 			page.Rows = append(page.Rows, raw)
 			return nil
-		}); e != nil {
+		}); e != nil && !errors.Is(e, errPageFull) {
 			return e
 		}
 		rows, e = tx.Query(ctx, `SELECT prekey_id, coalesce(watermark, 0) FROM prekeys
@@ -119,12 +179,19 @@ func (s *Service) ReadQueue(ctx context.Context, device ids.ID, after, limit int
 			page.RetiredPrekeys = append(page.RetiredPrekeys, RetiredPrekey{PrekeyID: append([]byte(nil), id...), Watermark: mark})
 			return nil
 		})
+		if e != nil || maxBytes == 0 {
+			return e
+		}
+		all := page.Rows
+		page.Rows = all[:0]
+		empty, e := jsonSize(page)
+		page.Rows = fit(all, empty, maxBytes, func(r json.RawMessage) int64 { return int64(len(r)) })
 		return e
 	})
 	return page, ok, err
 }
 
-// HandleQueue is GET /v1/queue?after=q&limit=n.
+// HandleQueue is GET /v1/queue?after=q&limit=n&bytes=b.
 func (s *Service) HandleQueue(w http.ResponseWriter, r *http.Request) error {
 	sess, err := s.Auth.Authenticate(r.Context(), r, auth.NeedBound)
 	if err != nil {
@@ -132,10 +199,11 @@ func (s *Service) HandleQueue(w http.ResponseWriter, r *http.Request) error {
 	}
 	after, ok1 := queryInt(r, "after", 0, 0, httpx.MaxSafeInt)
 	limit, ok2 := queryInt(r, "limit", queueDefaultPage, 1, queueMaxPage)
-	if !ok1 || !ok2 {
+	maxBytes, ok3 := pageBytes(r)
+	if !ok1 || !ok2 || !ok3 {
 		return httpx.ErrMalformed
 	}
-	page, ok, err := s.ReadQueue(r.Context(), *sess.Device, after, limit)
+	page, ok, err := s.ReadQueue(r.Context(), *sess.Device, after, limit, maxBytes)
 	if err != nil {
 		return err
 	}

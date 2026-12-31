@@ -277,7 +277,7 @@ func (s *Service) HandleEvents(w http.ResponseWriter, r *http.Request) error {
 		// The fingerprint read before the page: if the list changes between
 		// the two reads, the next re-read sees it differ and reads again.
 		retired, retiredLast = state.retired, state.retiredLast
-		page, ok, err := s.ReadQueue(ctx, device, cursor, int64(cfg.MaxPending)+1)
+		page, ok, err := s.ReadQueue(ctx, device, cursor, int64(cfg.MaxPending)+1, 0)
 		if err != nil {
 			return err
 		}

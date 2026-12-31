@@ -50,6 +50,9 @@ const (
 	settingsBodyLimit   = 128 << 10
 	settingsBlobVersion = 1
 	historyBlobVersion  = 1
+
+	// historySettleTimeout bounds giving back what a read did not use: the answer waits for it.
+	historySettleTimeout = 5 * time.Second
 )
 
 var (
@@ -125,11 +128,14 @@ func (s *Service) chargeHistoryRead(ctx context.Context, account ids.ID, now tim
 	})
 }
 
-// refundHistoryRead gives back kib a charged read did not use.
+// refundHistoryRead gives back kib a charged read did not use. The count follows the page, not
+// the client: it is settled also when the request has ended.
 func (s *Service) refundHistoryRead(ctx context.Context, account ids.ID, now time.Time, kib int) error {
 	if kib <= 0 {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), historySettleTimeout)
+	defer cancel()
 	_, err := s.Pool.Exec(ctx, `UPDATE rate_counters SET n = greatest(n - $4, 0)
 		WHERE account_id IN ($1, $5) AND kind = $2 AND scope = '' AND window_start = $3`,
 		account, historyReadKind, historyDay(now), kib, ids.ID{})
@@ -351,8 +357,14 @@ func (s *Service) tellOthers(ctx context.Context, tx pgx.Tx, sess *auth.Session,
 	return publish(ctx, tx, events)
 }
 
-// HandleHistoryGet is GET /v1/history/records?after=pos&limit=n: the account's records above
-// pos, ascending, with head and floor from the same snapshot.
+// historyRecordsWithin leaves out records no page of $4 bytes can hold: a blob is larger in the page.
+const historyRecordsWithin = `SELECT pos, record_id, blob FROM (
+		SELECT *, coalesce(sum(octet_length(blob)) OVER (ORDER BY pos ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS before
+		FROM history_records WHERE account_id = $1 AND pos > $2 ORDER BY pos LIMIT $3) r
+	WHERE before < $4 ORDER BY pos`
+
+// HandleHistoryGet is GET /v1/history/records?after=pos&limit=n&bytes=b: the account's records
+// above pos, ascending, with head and floor from the same snapshot.
 func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -361,7 +373,8 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 	}
 	after, ok := queryInt(r, "after", 0, 0, httpx.MaxSafeInt)
 	limit, ok2 := queryInt(r, "limit", historyPageDefault, 1, historyPageMax)
-	if !ok || !ok2 {
+	maxBytes, ok3 := pageBytes(r)
+	if !ok || !ok2 || !ok3 {
 		return httpx.ErrMalformed
 	}
 	if err := ratelimit.HitAll(ctx, s.Pool, s.now(), sess.Account[:], limHistoryRead); err != nil {
@@ -372,6 +385,11 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 	// budget by more than one page, and a read the count cannot record is never sent.
 	now := s.now()
 	reserved := int((historyWireBytes(int64(limit)*historyBlobMax, int(limit)) + 1023) / 1024)
+	if maxBytes > 0 {
+		// One large record may pass maxBytes. Its room also covers what historyWireBytes counts
+		// over the real size, about 30 bytes a record.
+		reserved = min(reserved, int((maxBytes+historyWireBytes(historyBlobMax, 1)+1023)/1024))
+	}
 	if err := s.chargeHistoryRead(ctx, sess.Account, now, reserved); err != nil {
 		return err
 	}
@@ -388,8 +406,12 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT pos, record_id, blob FROM history_records WHERE account_id = $1 AND pos > $2
-			ORDER BY pos LIMIT $3`, sess.Account, after, limit)
+		query, args := `SELECT pos, record_id, blob FROM history_records WHERE account_id = $1 AND pos > $2
+			ORDER BY pos LIMIT $3`, []any{sess.Account, after, limit}
+		if maxBytes > 0 {
+			query, args = historyRecordsWithin, append(args, maxBytes)
+		}
+		rows, err := tx.Query(ctx, query, args...)
 		if err != nil {
 			return err
 		}
@@ -398,10 +420,18 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 			records = append(records, o)
 			return nil
 		})
+		if err != nil || maxBytes == 0 {
+			return err
+		}
+		empty, err := jsonSize(map[string]any{"records": []out{}, "head": head, "floor": floor})
+		records = fit(records, empty, maxBytes, func(o out) int64 {
+			n, _ := jsonSize(o)
+			return n
+		})
 		return err
 	})
 	if err != nil {
-		if rerr := s.refundHistoryRead(context.WithoutCancel(ctx), sess.Account, now, reserved); rerr != nil {
+		if rerr := s.refundHistoryRead(ctx, sess.Account, now, reserved); rerr != nil {
 			s.Log.Error("history read refund failed", "error", rerr.Error())
 		}
 		return err

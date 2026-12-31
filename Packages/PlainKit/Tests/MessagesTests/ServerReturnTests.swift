@@ -327,6 +327,17 @@ import Testing
         await phone.stop()
     }
 
+    @Test func theStreamStaysUpAfterAQuickReturn() async throws {
+        let phone = try await Phone.make()
+        try await phone.leavesAndReturns()
+        #expect(await phone.ana.engine.hasStream)
+        #expect(await phone.server.count("/typing") == 2)
+        // Away for longer, it ends.
+        await phone.ana.engine.setActive(false)
+        #expect(await !phone.ana.engine.hasStream)
+        await phone.stop()
+    }
+
     @Test func thePathIsWatchedAfterAQuickReturn() async throws {
         let phone = try await Phone.make()
         try await phone.leavesAndReturns()
@@ -568,6 +579,7 @@ private struct Phone: Sendable {
 }
 
 private extension MessagesEngine {
+    var hasStream: Bool { streamTask?.isCancelled == false }
     var watchesPath: Bool { scope?.pathTask?.isCancelled == false }
     func forgetDevicesForTest() { scope?.offered = [:] }
 }

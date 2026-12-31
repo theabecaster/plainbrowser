@@ -3011,6 +3011,7 @@ actor MessagesEngine: MessagesBackend {
             }
         } else {
             timesLeft += 1
+            let left = timesLeft
             // Before anything suspends: a quick return to the front starts its own.
             scope?.pathTask?.cancel()
             scope?.pathTask = nil
@@ -3018,6 +3019,15 @@ actor MessagesEngine: MessagesBackend {
                 await syncOpenChatLoads()
                 // Before the stream goes: "stopped" to whoever sees this account typing.
                 await stopAllTyping()
+            }
+            // In front again meanwhile: the stream and the waits go on. A later leaving ends them.
+            // Looked at anew after each `await`.
+            guard !active, timesLeft == left else { return }
+            disarmServerTimeObserverForOutbox()
+            cancelCountdownInFlightResetRetry(clearObligation: false)
+            cancelCountdownHoldRetry(resetAttempts: false)
+            await withSession(orElse: ()) {
+                guard !active, timesLeft == left else { return }
                 streamTask?.cancel()
                 streamTask = nil
                 visibleTask?.cancel()
@@ -3026,9 +3036,6 @@ actor MessagesEngine: MessagesBackend {
                 // Nothing waits in the background: card pictures wait for the next connect.
                 pauseCardImageRetries()
             }
-            disarmServerTimeObserverForOutbox()
-            cancelCountdownInFlightResetRetry(clearObligation: false)
-            cancelCountdownHoldRetry(resetAttempts: false)
         }
     }
 

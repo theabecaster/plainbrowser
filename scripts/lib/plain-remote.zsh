@@ -17,8 +17,8 @@
 #         fold -> Device Hub fold/rotate jobs (the Duo's inner rows): this Mac's slots, or a test
 #                 Mac named in PLAIN_FOLD_HOSTS, whichever frees first. None is named by default:
 #                 on 2026-12-17 Device Hub could not be driven on either test Mac (-1712).
-#         linux -> the Linux test box (x86sim; tests only, owner 2026-12-16): one job at a time, its
-#                  own lock (/tmp/plain-linux.lock), run in the worktree here with PLAIN_ON_LINUX=1
+#         linux -> the Linux test box (x86sim; tests only): one simulator job at a time, and
+#                  build jobs beside it (PLAIN_LINUX_SLOTS), run in the worktree here with PLAIN_ON_LINUX=1
 #                  and PLAIN_LINUX_HOST (scripts/local.env); the command drives the box over ssh
 #                  (scripts/linux-ui.sh). Opt-in by name: auto: never picks it. A box that does not
 #                  answer (in Windows, off) sends the job to PLAIN_LINUX_FALLBACK (auto:mac1) at once.
@@ -244,8 +244,8 @@ case $host in
   auto:*) shown=auto:${label[${hosts[1]}]} ;;
   *) shown=${label[${hosts[1]}]} ;;
 esac
-if (( slots == 2 )) && [[ $host == (local|device|duo|linux|actions|auto:*) ]]; then
-  echo "plain-remote: PLAIN_REMOTE_SLOTS=2 needs one test Mac" >&2; exit 2
+if (( slots == 2 )) && [[ $host == (local|device|duo|actions|auto:*) ]]; then
+  echo "plain-remote: PLAIN_REMOTE_SLOTS=2 needs one test Mac or linux" >&2; exit 2
 fi
 prio=${PLAIN_PRIORITY:-0}
 # ssh for the queue's own bookkeeping (marks, tickets, gates): a host that does
@@ -486,7 +486,7 @@ exit 1'
 inner='slot=$1 dir=$2 lane=$3 queued=$4 cmd=$5 ran=$6 label=${7:-host} ticket=${8:-}
 case $slot in local|local-2) pool=/local ;; actions-*) pool=/actions ;; *) pool="" ;; esac
 # here: the job runs on this Mac, not on a test Mac.
-case $slot in local|local-2|device|linux|actions-*) here=1 ;; *) here="" ;; esac
+case $slot in local|local-2|device|linux|linux-*|actions-*) here=1 ;; *) here="" ;; esac
 # The go of the gate came from before this slot was held; the answer that decides is asked now,
 # from inside the slot (the gate in the environment, plain_gate, with plain_pool and plain_cap):
 # when an older job needs this slot now, nothing runs (<$6>.stale, exit 77) and the job asks again.
@@ -787,8 +787,10 @@ run_local() {
   done
   return 75
 }
-# The Linux test box: one job at a time, in the worktree itself (the command drives the box over
-# ssh). The box's ssh host comes from the environment or the main checkout's local.env, never a
+# The Linux test box: PLAIN_LINUX_SLOTS jobs at once (1 to 4, 1 unless set), in the worktree itself
+# (the command drives the box over ssh). The first slot is for simulator and emulator jobs, one at a
+# time; with more, build jobs (PLAIN_REMOTE_KIND=build) take the others and never the first. A job
+# with PLAIN_REMOTE_SLOTS=2 (a timing) takes them all, in one order, so two never hold each other up. The box's ssh host comes from the environment or the main checkout's local.env, never a
 # lane copy. A box that does not answer within seconds (in Windows, off, not set up) sends the job
 # to a test Mac: the same command, without PLAIN_ON_LINUX. 75 = taken.
 if [[ $host == linux ]]; then
@@ -803,13 +805,23 @@ if [[ $host == linux ]]; then
     exec zsh ${0:A} $linux_fallback "$lane" "$cmd"
   fi
   export PLAIN_LINUX_HOST=$linux_ssh
+  linux_slots=${PLAIN_LINUX_SLOTS:-$(sed -n 's/^PLAIN_LINUX_SLOTS=\([0-9]*\).*/\1/p' $linux_env 2>/dev/null | head -1)}
+  linux_slots=${linux_slots:-1}
+  [[ $linux_slots == [1-4] ]] || { echo "plain-remote: PLAIN_LINUX_SLOTS is 1 to 4" >&2; exit 2; }
+  linux_names=(linux)
+  (( linux_slots > 1 )) && [[ $need == b ]] && linux_names=(linux-{2..$linux_slots})
+  [[ $need == w ]] && linux_names=(linux-all)
   while true; do
-    ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
-    rm -f $ran
-    ( cd "$src" && PLAIN_ON_LINUX=1 PLAIN_LANE=$lane /usr/bin/lockf -s -t 0 -k $qtmp/plain-linux.lock /bin/sh -c "$inner" inner linux "$src" "$lane" $queued "$cmd" $ran linux ); r=$?
-    if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; exit 75; fi
-    rm -f $ran.rc
-    [[ $r -ne 75 ]] && exit $r
+    for name in $linux_names; do
+      ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
+      rm -f $ran
+      locks=(/usr/bin/lockf -s -t 0 -k $qtmp/plain-${name%-all}.lock)
+      [[ $name == linux-all ]] && for (( i = 2; i <= linux_slots; i++ )); do locks+=(/usr/bin/lockf -s -t 900 -k $qtmp/plain-linux-$i.lock); done
+      ( cd "$src" && PLAIN_ON_LINUX=1 PLAIN_LANE=$lane $locks /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran linux ); r=$?
+      if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; exit 75; fi
+      rm -f $ran.rc
+      [[ $r -ne 75 ]] && exit $r
+    done
     give_up
     sleep $poll
   done

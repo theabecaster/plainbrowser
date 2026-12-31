@@ -935,6 +935,31 @@ test_linux() {
   job x4 linux
   check "a command's own exit 75 passes through" wait_for "finished x4 && [[ \$(rc_of x4) == 75 ]]" 40
   check "and it ran once" eval "[[ \$(ran_count x4) == 1 ]]"
+  # With three slots: one simulator job, two builds beside it; a timing waits for all of them.
+  export PLAIN_LINUX_SLOTS=3
+  job y1 linux; job y2 linux PLAIN_REMOTE_KIND=build; job y3 linux PLAIN_REMOTE_KIND=build
+  check "a simulator job and two builds run at once" wait_for "started y1 && started y2 && started y3" 30
+  job y4 linux PLAIN_REMOTE_KIND=build; job y5 linux
+  sleep 3
+  check "a third build and a second simulator job wait" eval "! started y4 && ! started y5"
+  go y1
+  check "the simulator slot goes to the simulator job" wait_for "started y5" 40
+  check "and never to a build" eval "! started y4"
+  go y2
+  check "a build slot goes to the build" wait_for "started y4" 40
+  job y6 linux PLAIN_REMOTE_SLOTS=2
+  go y3; go y5
+  sleep 3
+  check "a timing waits for the last build" eval "! started y6"
+  go y4
+  check "then it has the box" wait_for "started y6" 60
+  job y7 linux PLAIN_REMOTE_KIND=build
+  sleep 3
+  check "nothing starts beside a timing" eval "! started y7"
+  go y6; go y7
+  check "the build runs after it" wait_for "finished y7 && [[ \$(rc_of y7) == 0 ]]" 40
+  check "each of them ran once" eval "[[ \$(ran_count y1)\$(ran_count y2)\$(ran_count y3)\$(ran_count y4)\$(ran_count y5)\$(ran_count y6)\$(ran_count y7) == 1111111 ]]"
+  unset PLAIN_LINUX_SLOTS
   : >$T/down.fakelinux
   go x3
   local t3=$EPOCHSECONDS

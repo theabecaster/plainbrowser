@@ -122,6 +122,10 @@ extension FixedChoices {
     /// until their own copy comes. Such a pair is rare, so this many is months of bad links, while
     /// the list stays under 60 KB, read with each own message that arrives.
     public static let messagesUnansweredSends = 200
+    /// Receipts go after what else is due, but one goes after this many sends in a row, so they
+    /// always get through. At 5 kbit/s a receipt takes about 2 s: a text waits for that at most once
+    /// in five.
+    public static let messagesSendsBeforeReceipt = 5
     /// DMs still waiting for an accept that each connect asks the server about, in case this phone
     /// missed the accept's row. The window moves on at each connect (newest first), so an older one
     /// is reached in turn.

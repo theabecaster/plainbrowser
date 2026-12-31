@@ -20,6 +20,8 @@ actor WaitingServer: MessagesTransport {
         /// Each with its place in the chat.
         var commits: [(seq: UInt64, commit: SignedCommit)]
         var isReadable = true
+        /// Has not accepted: put in by someone it does not know.
+        var asked: ID16?
     }
 
     let base = FakeServer()
@@ -30,6 +32,7 @@ actor WaitingServer: MessagesTransport {
     func show(_ shown: [SignedDeviceList], of account: ID16) { lists[account] = shown }
     func show(_ group: Group, _ id: ID16) { groups[id] = group }
     func setReadable(_ on: Bool, _ id: ID16) { groups[id]?.isReadable = on }
+    func ask(_ account: ID16, _ id: ID16) { groups[id]?.asked = account }
     func add(_ commit: SignedCommit, seq: UInt64, to id: ID16) { groups[id]?.commits.append((seq, commit)) }
     /// The queue still answers, so its rows meet what cannot be fetched.
     func setOffline(_ on: Bool) { isOffline = on }
@@ -74,7 +77,7 @@ actor WaitingServer: MessagesTransport {
                 "id": id.uuidString, "kind": "group", "membership_version": last.commit.commit.newVersion, "last_seq": last.seq,
                 "muted_until": NSNull(), "generation": NSNull(),
                 "members": last.commit.commit.members.map {
-                    ["account_id": $0.account.uuidString, "role": $0.role == .admin ? "admin" : "member", "state": "accepted"]
+                    ["account_id": $0.account.uuidString, "role": $0.role == .admin ? "admin" : "member", "state": $0.account == group.asked ? "request" : "accepted"]
                 },
             ]
         default: return nil

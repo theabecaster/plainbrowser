@@ -218,6 +218,26 @@ import Testing
         }
     }
 
+    /// Put in by someone the account does not know.
+    @Test(arguments: [false, true]) func aRequestBeginsWithWhatWaitedForIt(_ isDeletedBefore: Bool) async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await phone.server.ask(phone.own, group.id)
+            let first = try group.said("first", by: group.first)
+            await take(phone, first)
+            #expect(try await group.waiting().envelopes == 1)
+            if isDeletedBefore { await hearDeleted(group, through: group.seq) }
+            await take(phone, group.invitation)
+            #expect(try await group.waiting() == (0, 0))
+            #expect(try await group.state() == (isDeletedBefore ? .deleted : .request))
+            #expect(await group.said() == (isDeletedBefore ? [] : ["first"]))
+            if isDeletedBefore { #expect(await phone.isGone("first", within: 5)) }
+            #expect(await phone.me.probe.requests.contains { $0.id == group.text } == !isDeletedBefore)
+            #expect(await !phone.me.probe.conversations.contains { $0.id == group.text })
+            #expect(try await group.failures() == [])
+        }
+    }
+
     @Test func aGroupWhoseCommitsCannotBeReadWaits() async throws {
         try await with { phone in
             var group = try await WaitingGroup(phone, isReadable: false)

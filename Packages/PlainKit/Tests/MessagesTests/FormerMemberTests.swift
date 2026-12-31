@@ -113,10 +113,24 @@ extension MessagesEngine {
         }) ?? []
     }
 
-    private func reaches(_ d: TestDevice, _ group: String, _ expected: [StoredConversationState]) async throws {
-        do { try await eventually("the states", seconds: 15) { await states(d, group) == expected } } catch {
-            Issue.record("the chat went through \(await states(d, group)), not \(expected)")
+    /// `or`: another order that is as right.
+    private func reaches(_ d: TestDevice, _ group: String, _ expected: [StoredConversationState], or other: [StoredConversationState]? = nil) async throws {
+        do {
+            try await eventually("the states", seconds: 15) {
+                let now = await states(d, group)
+                return now == expected || now == other
+            }
+        } catch {
+            Issue.record("the chat went through \(await states(d, group)), not \(expected)\(other.map { " or \($0)" } ?? "")")
         }
+    }
+
+    /// `d` has every commit `other` has. A change is made on the members its phone knows: adding
+    /// someone whose removal it has not read yet does nothing.
+    private func catchesUp(_ d: TestDevice, with other: TestDevice, _ group: String) async throws {
+        let id = try #require(ID16(uuidString: group))
+        let version = try #require(await other.engine.chain(of: id)).sendState.version
+        try await eventually("the other's commits", seconds: 15) { await d.engine.chain(of: id)?.sendState.version ?? 0 >= version }
     }
 
     private func isRequest(_ d: TestDevice, _ group: String, from: String) async -> Bool {
@@ -267,12 +281,14 @@ extension MessagesEngine {
         let w = try await world(friend: false)
         try await w.ana.engine.changeGroup(conversationID: w.group, change: .promote([w.cyID]))
         try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
-        try await reaches(w.home, w.group, [.request])
+        // Both: a phone that reads the add after the accept opens the chat at once.
+        for d in [w.away, w.home] { try await reaches(d, w.group, [.request]) }
         try await w.home.engine.accept(requestID: w.group)
         for d in [w.away, w.home] { try await reaches(d, w.group, [.request, .active]) }
         try await w.ana.engine.changeGroup(conversationID: w.group, change: .remove([w.benID]))
         for d in [w.away, w.home] { try await reaches(d, w.group, [.request, .active, .left]) }
         let adder = bySamePerson ? w.ana : w.cy
+        try await catchesUp(adder, with: w.ana, w.group)
         try await adder.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
         for d in [w.away, w.home] {
             try await reaches(d, w.group, [.request, .active, .left, bySamePerson ? .active : .request])
@@ -289,10 +305,12 @@ extension MessagesEngine {
         for d in [w.away, w.home] { try await reaches(d, w.group, [first]) }
         try await w.home.engine.changeGroup(conversationID: w.group, change: .leave)
         try await reaches(w.away, w.group, [first, .left])
-        try await reaches(w.home, w.group, [first, .deleted])
+        // The leave's own row may close the chat just before the leave is done here.
+        try await reaches(w.home, w.group, [first, .deleted], or: [first, .left, .deleted])
+        try await catchesUp(w.ana, with: w.away, w.group)
         try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
         try await reaches(w.away, w.group, [first, .left, first])
-        try await reaches(w.home, w.group, [first, .deleted, first])
+        try await reaches(w.home, w.group, [first, .deleted, first], or: [first, .left, .deleted, first])
         await stop(w)
     }
 
@@ -319,10 +337,12 @@ extension MessagesEngine {
         #expect(try await w.away.engine.storedChain(of: group) == nil)
 
         let by = friend ? w.ana : w.cy, byID = await by.accountID
+        try await catchesUp(by, with: w.ana, w.group)
         try await by.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
         let back: StoredConversationState = friend ? .active : .request
         try await reaches(w.home, w.group, [.active, .left, back])
         if outAgain {
+            try await catchesUp(w.ana, with: by, w.group)
             try await w.ana.engine.changeGroup(conversationID: w.group, change: .remove([w.benID]))
             try await reaches(w.home, w.group, [.active, .left, back, .left])
         }
@@ -361,6 +381,7 @@ extension MessagesEngine {
         let away = try await device(w.away)
         try await w.away.engine.closeForTest()
         try await w.ana.engine.changeGroup(conversationID: w.group, change: .remove([w.benID]))
+        try await catchesUp(w.cy, with: w.ana, w.group)
         try await w.cy.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
         try await reaches(w.home, w.group, [.active, .left, .request])
         await server.expireQueue(of: away)

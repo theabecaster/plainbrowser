@@ -228,7 +228,8 @@ func (s *Service) HandleEvents(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	st := &stream{device: device, session: sess.ID, gen: gen, kick: make(chan struct{}, 1), events: make(chan streamEvent, streamBuffer)}
+	st := &stream{device: device, session: sess.ID, gen: gen, kick: make(chan struct{}, 1), events: make(chan streamEvent, streamBuffer),
+		hints: make(chan streamEvent, hintBuffer)}
 	// Registered before the first read, so no notification after that read
 	// is missed.
 	s.Hub.add(st)
@@ -350,6 +351,11 @@ func (s *Service) HandleEvents(w http.ResponseWriter, r *http.Request) error {
 			}
 		case <-st.kick:
 			if err := sync(); err != nil {
+				return nil
+			}
+		case ev := <-st.hints:
+			out.event(ev.name, "", ev.data)
+			if err := out.flush(); err != nil {
 				return nil
 			}
 		case ev := <-st.events:

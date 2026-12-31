@@ -653,6 +653,7 @@ Rules:
 | `settings` | — | `{"revision"}` | Another device of the account wrote the settings record (§4B) |
 | `history` | — | `{"head"}` | Another device of the account added history records (§4C) |
 | `profile` | — | `{"revision"}` | Another device of the account wrote the account's profile (§4A) |
+| `attachment_ready` | — | `{"attachment_id"}` | An upload in parts became its object (§9): `GET /v1/attachments/{id}` answers now. Sent once to the devices that may download it at that moment, not across a block or into a deleted request; never replayed, and dropped by a stream with 32 of them unread. Only a hint: a client that misses it asks again as after any 503. A direct upload sends none |
 | comment `: hb` | — | — | Heartbeat, 25 s after the last bytes written |
 | `rollover` | — | `{}` | Written at 14 minutes; the server then closes |
 | `resync` | — | `{"head"}` | The stream fell 256 rows behind; the server closes |

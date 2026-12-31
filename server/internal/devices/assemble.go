@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
@@ -317,7 +318,28 @@ func (s *Service) assembled(note context.Context, u *upload, attempt ids.ID) err
 	if s.PartsDone != nil {
 		s.PartsDone()
 	}
+	if err := s.tellReady(note, u.ID); err != nil {
+		s.Log.Warn("attachments: attachment_ready not sent", slog.String("kind", "stream"))
+	}
 	return nil
+}
+
+// tellReady sends attachment_ready to the open streams of the devices that
+// may download the object now (HandleDownload), but not across a block or
+// into a deleted request. A hint only: whoever misses it asks later. One
+// statement chooses and sends, so nothing waits in between; a block that
+// commits while it runs may still see the event, as if sent just before.
+func (s *Service) tellReady(ctx context.Context, id ids.ID) error {
+	data, err := json.Marshal(map[string]any{"attachment_id": id})
+	if err != nil {
+		return err
+	}
+	_, err = s.Pool.Exec(ctx, `SELECT pg_notify($2, q.device_id::text || $3) FROM attachments a
+		JOIN conversation_members m ON m.conversation_id = a.conversation_id AND m.state <> 'deleted'
+		JOIN device_queues q ON q.account_id = m.account_id
+		WHERE a.id = $1 AND a.state = 'final' AND NOT `+blockedBetweenSQL("a.account_id", "m.account_id"),
+		id, chanEphemeral, " "+eventReady+" "+string(data))
+	return err
 }
 
 // forgetPart takes back a part the bucket no longer holds, so the sender's

@@ -371,6 +371,9 @@ extension FixedChoices {
     public static let messagesIncomingKeep: TimeInterval = 7 * 86_400
     public static let messagesIncomingMaxBytes = 300 << 20
     public static let messagesIncomingMaxFiles = 100
+    /// Earlier devices of this phone kept to leave out of its next list: more than the 5 an account's
+    /// list can hold, so only tries that never landed are ever dropped for the limit.
+    public static let messagesRetiringDevices = 8
 }
 
 extension FixedChoices {

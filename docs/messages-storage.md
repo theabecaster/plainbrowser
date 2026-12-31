@@ -1394,9 +1394,11 @@ and the session token are this-device-only Keychain items.
     prekeys before the request leaves; nothing is sent that could not be saved. When the server's
     list already holds that id with this phone's key, the earlier request landed, and only the local
     rebind is left. After a final refusal the next try is a new device. The ids the phone had
-    before stay in the file (`retiringDeviceIDs`), the first of them written before its device key
-    is written over, and every new list leaves them out until the new device is in the store: the
-    server refuses an enrollment in which the session's own device stays.
+    before stay in the file (`retiringDevices`, at most `FixedChoices.messagesRetiringDevices`), the
+    first of them written before its device key is written over, and every new list leaves them out:
+    the server refuses an enrollment in which the session's own device stays. They go once the new
+    device is in the store. One goes earlier when the account's list reached the version it was sent
+    for without it, so a late request cannot bring it in any more.
 - **S11.2** The restored phone shows its full history and is a new device to friends (Backup restore).
 - **S11.3 Accepted limits.** A restore onto the same iPhone (keys restored with it) loses messages
   that arrived between the backup and the restore: the server deleted them on acknowledgement.

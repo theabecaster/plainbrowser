@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -53,7 +54,7 @@ import Testing
         let now = try #require(await device.engine.session?.deviceID.flatMap(ID16.init(uuidString:)))
         #expect(!gone.contains(now))
         #expect(await phone.devices() == [now], "the list keeps the new device alone")
-        #expect(await device.engine.session?.retiringDeviceIDs == nil, "nothing is left to retire")
+        #expect(await device.engine.session?.retiringDevices == nil, "nothing is left to retire")
         let store = try #require(await device.engine.store)
         #expect(try await store.read { db in try db.engineValue(Self.mark) } == Data([1]), "the history stayed")
     }
@@ -78,6 +79,44 @@ import Testing
         await third.engine.setActive(true)
         try await expectReady(third, of: phone, not: [old])
         try await quit(third)
+    }
+
+    private static func session(device: String?) -> StoredSession {
+        var stored = StoredSession(accountID: "a", handle: nil, memberNumber: 1, createdAtMs: 0, method: "dev")
+        stored.deviceID = device
+        return stored
+    }
+
+    @Test func aDeviceStaysOnlyWhileTheListCanHoldIt() {
+        var stored = Self.session(device: "old")
+        stored.retireDevice()
+        // Sent for list 6, no answer.
+        (stored.deviceID, stored.enrollmentKey, stored.enrollmentPrekeys, stored.enrollmentListVersion) = ("sent", "k", [], 6)
+        stored.retireDevice()
+        // Made, never sent.
+        (stored.deviceID, stored.enrollmentKey) = ("unsent", "k")
+        stored.retireDevice()
+        #expect(stored.retiringDevices?.map(\.id) == ["old", "sent"])
+        #expect(stored.deviceID == nil && stored.enrollmentListVersion == nil)
+
+        stored.dropRetired(listVersion: 5) { $0 == "old" }
+        #expect(stored.retiringDevices?.map(\.id) == ["old", "sent"], "the list holds one, and the other may still land")
+        stored.dropRetired(listVersion: 6) { $0 == "sent" }
+        #expect(stored.retiringDevices?.map(\.id) == ["sent"], "it landed and took the old one out")
+        stored.dropRetired(listVersion: 6) { _ in false }
+        #expect(stored.retiringDevices == nil)
+    }
+
+    @Test func theDevicesKeptAreBounded() {
+        var stored = Self.session(device: "old")
+        stored.retireDevice()
+        for n in 1...50 {
+            (stored.deviceID, stored.enrollmentKey, stored.enrollmentPrekeys, stored.enrollmentListVersion) = ("try \(n)", "k", [], 6)
+            stored.retireDevice()
+        }
+        #expect(stored.retiringDevices?.count == FixedChoices.messagesRetiringDevices)
+        #expect(stored.retiringDevices?.first?.id == "old", "the one the list holds")
+        #expect(stored.retiringDevices?.last?.id == "try 50", "the one that may still land")
     }
 
     /// It landed and its answer was lost; the server shows the list from before and refuses the

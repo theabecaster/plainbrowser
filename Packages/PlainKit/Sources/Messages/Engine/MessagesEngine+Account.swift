@@ -1003,7 +1003,12 @@ extension MessagesEngine {
             guard let made = s.stored else { throw MessagesError.notSignedIn }
             session = made
         }
-        let retiring = (session.retiringDeviceIDs ?? []).compactMap(ID16.init(uuidString:))
+        if let serverHead {
+            // On disk with the next save, which comes before anything is sent.
+            session.dropRetired(listVersion: serverHead.list.version) { ID16(uuidString: $0).flatMap(serverHead.list.device) != nil }
+            s.stored?.retiringDevices = session.retiringDevices
+        }
+        let retiring = (session.retiringDevices ?? []).compactMap { ID16(uuidString: $0.id) }
 
         // The key that signs the server's list (iCloud Keychain may hold others: keys retired
         // since, or a newer one); with no list yet, the one it holds.
@@ -1090,7 +1095,7 @@ extension MessagesEngine {
                 )
                 signed = try SignedDeviceList(signing: list, with: accountKey)
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
-                try saveEnrollmentPrekeys(prekeys)
+                try saveEnrollmentPrekeys(prekeys, listVersion: signed.list.version)
                 try await sendEnrollment(token: token, sentBefore: sentBefore) { () async throws(APIError) in
                     try await self.api.run(
                         "POST", "/v1/devices", token: token,
@@ -1147,7 +1152,7 @@ extension MessagesEngine {
                 )
                 signed = try SignedDeviceList(signing: list, with: newKey)
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
-                try saveEnrollmentPrekeys(prekeys)
+                try saveEnrollmentPrekeys(prekeys, listVersion: signed.list.version)
                 // From here the server may take it, whatever this phone hears back: the key stays
                 // on this phone, pending or kept apart, until it signs a list read here
                 // (`setAsideIfUnsynced`).
@@ -1233,7 +1238,7 @@ extension MessagesEngine {
             let list = try DeviceListBuilder.first(account: account, accountKey: first.publicKey, device: (deviceID, key.publicKey), nowMs: now)
             signed = try SignedDeviceList(signing: list, with: first)
             prekeys = try makePrekeys(account: account, device: deviceID, listVersion: 1, key: key, existing: [])
-            try saveEnrollmentPrekeys(prekeys)
+            try saveEnrollmentPrekeys(prekeys, listVersion: signed.list.version)
             try await sendEnrollment(token: token, sentBefore: sentBefore) { () async throws(APIError) in
                 try await self.api.run(
                     "POST", "/v1/account/identity", token: token,
@@ -1387,7 +1392,8 @@ extension MessagesEngine {
         try s.checkLive()
         guard var latest = s.stored, latest.accountID == session.accountID else { throw MessagesError.notSignedIn }
         latest.enrolled = true
-        latest.retiringDeviceIDs = nil
+        latest.retiringDevices = nil
+        latest.enrollmentListVersion = nil
         latest.enrollmentKey = nil
         latest.enrollmentPrekeys = nil
         latest.keyAsked = nil
@@ -1580,11 +1586,12 @@ extension MessagesEngine {
 
     /// Kept with the session before they are sent: a lost answer then still knows what the server
     /// holds.
-    private func saveEnrollmentPrekeys(_ prekeys: [SignedPrekey]) throws {
+    private func saveEnrollmentPrekeys(_ prekeys: [SignedPrekey], listVersion: UInt64) throws {
         guard let s = scope else { throw MessagesError.notSignedIn }
         try s.checkLive()
         guard var stored = s.stored else { throw MessagesError.notSignedIn }
         stored.enrollmentPrekeys = prekeys.map { SavedPrekey(pk: $0.pk, sig: $0.sig) }
+        stored.enrollmentListVersion = max(listVersion, stored.enrollmentListVersion ?? 0)
         try keepForEnrollment(stored)
     }
 

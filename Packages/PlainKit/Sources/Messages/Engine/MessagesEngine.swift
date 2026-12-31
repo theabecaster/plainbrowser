@@ -91,10 +91,12 @@ struct StoredSession: Codable, Sendable, Equatable {
     var deviceID: String?
     /// The enrollment's idempotency key, kept until the server's answer is known.
     var enrollmentKey: String?
-    /// Ids this phone had before `deviceID`, which the account's list may still hold. Every
+    /// The version of the newest list sent with `deviceID` as its new device.
+    var enrollmentListVersion: UInt64?
+    /// Devices this phone was before `deviceID`, which the account's list may still hold. Every
     /// enrollment list leaves them out: the server refuses one in which the session's own device
-    /// stays. Kept until the new device is in the store.
-    var retiringDeviceIDs: [String]?
+    /// stays. Kept until the new device is in the store, or the list can hold them no more.
+    var retiringDevices: [RetiringDevice]?
     var enrolled = false
     var banned = false
     var bannedRule: Int?
@@ -129,12 +131,26 @@ struct StoredSession: Codable, Sendable, Equatable {
     /// with no id, or from another session, names no token's owner.
     var tokenID: String?
 
-    /// The next device id is a new one.
+    /// The next device id is a new one. One made and never sent is in no list and is not kept.
     mutating func retireDevice() {
-        if let deviceID { retiringDeviceIDs = (retiringDeviceIDs ?? []) + [deviceID] }
+        if let deviceID, enrollmentKey == nil || enrollmentPrekeys != nil {
+            // Sent by a build that kept no version: only success drops it.
+            let version = enrollmentListVersion ?? (enrollmentKey == nil ? 0 : .max)
+            var retiring = (retiringDevices ?? []) + [RetiringDevice(id: deviceID, listVersion: version)]
+            // The first is the one the list held when this began.
+            if retiring.count > FixedChoices.messagesRetiringDevices { retiring.remove(at: 1) }
+            retiringDevices = retiring
+        }
         deviceID = nil
         enrollmentKey = nil
         enrollmentPrekeys = nil
+        enrollmentListVersion = nil
+    }
+
+    /// Lists only go up by one, so one that reached a device's version without it never takes it.
+    mutating func dropRetired(listVersion: UInt64, listHolds: (String) -> Bool) {
+        retiringDevices?.removeAll { $0.listVersion <= listVersion && !listHolds($0.id) }
+        if retiringDevices?.isEmpty == true { retiringDevices = nil }
     }
 
     /// When the session that scanned ended: a key a scan brought has nothing left to serve, and
@@ -151,6 +167,12 @@ struct StoredSession: Codable, Sendable, Equatable {
     /// A new name or photo the conversations are still owed because a write failed
     /// (`MessagesEngine.resumeProfileAnnounce`).
     var profileAnnounceOwed: ProfileAnnounceOwed?
+}
+
+struct RetiringDevice: Codable, Sendable, Equatable {
+    var id: String
+    /// The newest list it was sent for; 0 for one the list already had.
+    var listVersion: UInt64
 }
 
 /// Of the account's name and photo (`announceProfile`).

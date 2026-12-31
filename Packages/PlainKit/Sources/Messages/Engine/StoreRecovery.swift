@@ -33,7 +33,8 @@ enum StoreRecovery {
         var marker: Marker
         /// Nil before the first look, and after a repair until the next one.
         var look: Look?
-        var repairTried = false
+        /// This launch's repair.
+        var repair: RepairResult?
         var stage: Stage?
         /// One reset a launch: a store that is damaged again at once waits for the next.
         var wasReset = false
@@ -52,13 +53,18 @@ enum StoreRecovery {
         case .failed: return .wait
         case .empty: return e.wasReset ? .wait : .reset
         case .damaged:
-            if !e.repairTried, e.stage != .failedAgain { return .repair }
-            return e.wasReset ? .wait : .reset
+            switch e.repair {
+            case nil: return .repair
+            // It could not do its work (a full disk, a busy file): nothing says it would not help.
+            case .unknown: return .wait
+            case .sound, .faulty: return e.wasReset ? .wait : .reset
+            }
         case .opened:
-            switch e.stage {
-            case .failedAgain: return e.wasReset ? .use : .reset
-            case .failed: return e.repairTried ? .use : .repair
-            case .repaired, nil: return .use
+            switch (e.stage, e.repair) {
+            case (.failed, nil), (.failedAgain, nil): return .repair
+            // The note may be older than the store's last good step, so this launch's check decides.
+            case (.failedAgain, .faulty): return e.wasReset ? .use : .reset
+            default: return .use
             }
         }
     }
@@ -70,8 +76,12 @@ enum StoreRecovery {
 
     // MARK: Damage met inside an open store
 
-    /// The two steps the account stands still without. No other read or write counts.
-    enum Work: String, Codable, CaseIterable, Sendable { case queue, outbox }
+    /// The steps the account stands still without. No other read or write counts.
+    enum Work: String, Codable, CaseIterable, Sendable {
+        case queue, outbox
+        /// The write that gives the store to a new device: without it nothing else begins.
+        case enrollment
+    }
 
     /// `store-check`, for the device it was written under.
     struct Note: Codable, Equatable, Sendable {
@@ -103,7 +113,7 @@ enum StoreRecovery {
 
     // MARK: Repair
 
-    enum RepairResult: Sendable { case sound, faulty, unknown }
+    enum RepairResult: CaseIterable, Sendable { case sound, faulty, unknown }
 
     /// Writes the indexes and the search index again from the tables, which loses nothing, and
     /// checks. It cures wrong entries, not a page that is no page any more: SQLite must read an
@@ -197,8 +207,13 @@ extension MessagesEngine {
                     opened = (raw, nil)
                     current.provisionalStores.append(raw)
                     let row = try await raw.read { db in
-                        try Row.fetchOne(db, sql: "SELECT account_id, device_id, device_key_hash FROM account WHERE id = 1")
-                            .map { AccountRow(accountID: $0["account_id"], deviceID: $0["device_id"], keyHash: $0["device_key_hash"]) }
+                        // Throwing: a value of another type stops nothing but this look.
+                        try Row.fetchOne(db, sql: "SELECT account_id, device_id, device_key_hash FROM account WHERE id = 1").map {
+                            AccountRow(
+                                accountID: try $0.decodeIfPresent(String.self, at: 0), deviceID: try $0.decodeIfPresent(String.self, at: 1),
+                                keyHash: try $0.decodeIfPresent(Data.self, at: 2)
+                            )
+                        }
                     }
                     opened = (raw, row)
                     evidence.look = row == nil && current.stored?.enrolled == true ? .empty : .opened
@@ -210,12 +225,10 @@ extension MessagesEngine {
             case .repair:
                 let wasOpen = opened != nil
                 close()
-                let result = if let directory = config.directory { await StoreRecovery.repair(directory: directory) } else {
-                    StoreRecovery.RepairResult.unknown
-                }
+                let result = await repairStore()
                 guard current.key == key, current.live else { return .retired }
                 if wasOpen { noteStoreRepair(result) }
-                evidence.repairTried = true
+                evidence.repair = result
                 evidence.look = nil
             case .use:
                 guard let opened else { return .failed(failure) }
@@ -228,6 +241,14 @@ extension MessagesEngine {
                 return await resetStore(expected: key) ? .reset : .failed(StoreResetOwed())
             }
         }
+    }
+
+    private func repairStore() async -> StoreRecovery.RepairResult {
+        #if DEBUG
+        if let storeRepairAnswer { return storeRepairAnswer }
+        #endif
+        guard let directory = config.directory else { return .unknown }
+        return await StoreRecovery.repair(directory: directory)
     }
 
     // MARK: Reset
@@ -363,7 +384,13 @@ extension MessagesEngine {
     /// use. Right after a repair the ordinary looks run again, so one that did not help is known in
     /// the same launch; what a launch notes leads to a repair or a reset in the next one only.
     func noteStoreFailure(_ work: StoreRecovery.Work, _ error: any Error, in store: SessionStore) {
-        guard StoreRecovery.isDamage(error), let s = scope, s.live, store.sameLease(s.store), let device = s.stored?.deviceID else { return }
+        guard let s = scope, store.sameLease(s.store) else { return }
+        noteStoreFailure(work, error)
+    }
+
+    /// Of a store that is not in use yet.
+    func noteStoreFailure(_ work: StoreRecovery.Work, _ error: any Error) {
+        guard StoreRecovery.isDamage(error), let s = scope, s.live, let device = s.stored?.deviceID else { return }
         var note = loadStoreNote() ?? StoreRecovery.Note(device: device)
         guard note.workFailed(work) else { return }
         storeWorkNotedNow.insert(work)
@@ -390,14 +417,15 @@ extension MessagesEngine {
         saveStoreNote(note)
     }
 
-    /// One that cannot be written only makes the road longer: the next failure writes it.
+    /// In memory only what is on disk: the next step that fails, or goes through, tries again.
     private func saveStoreNote(_ note: StoreRecovery.Note) {
-        storeNote = note.stages.isEmpty ? nil : note
-        guard let url = storeNoteURL else { return }
         do {
-            if note.stages.isEmpty { try FileRead.removeIfPresent(at: url) } else {
-                try DurableFile.publish(JSONEncoder().encode(note), at: url)
+            if let url = storeNoteURL {
+                if note.stages.isEmpty { try FileRead.removeIfPresent(at: url) } else {
+                    try DurableFile.publish(JSONEncoder().encode(note), at: url)
+                }
             }
+            storeNote = note.stages.isEmpty ? nil : note
         } catch { Self.logFailure("messages.storeNote", error) }
     }
 }

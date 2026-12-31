@@ -70,10 +70,9 @@ enum SessionRecovery {
 extension MessagesEngine {
     /// At boot, before anything that needs to know whose files these are.
     func recoverDamagedSession() async {
-        guard sessionFileUnreadable, let url = sessionURL, case .present(let data) = FileRead.bytes(at: url),
-              SessionRecovery.isDamagedSession(data),
-              recordDeterministicLedgerDamage(.session) >= FixedChoices.damagedLedgerRecoveryAttempts
-        else { return }
+        guard sessionFileUnreadable, let url = sessionURL, case .present(let data) = FileRead.bytes(at: url) else { return }
+        guard SessionRecovery.isDamagedSession(data) else { return resetLedgerDamageCount(.session) }
+        guard recordDeterministicLedgerDamage(.session) >= FixedChoices.damagedLedgerRecoveryAttempts else { return }
         let token: Data?
         let leaving: SessionRecovery.Answer
         do {
@@ -200,10 +199,10 @@ extension MessagesEngine {
 
     /// At boot, once the session is known.
     func recoverDamagedSignOutIntent() {
-        guard pendingSignOutIntentUnreadable, let url = pendingSignOutIntentURL, case .present(let data) = FileRead.bytes(at: url),
-              SessionRecovery.isDamagedSignOut(data),
-              recordDeterministicLedgerDamage(.signOutIntent) >= FixedChoices.damagedLedgerRecoveryAttempts
+        guard pendingSignOutIntentUnreadable, let url = pendingSignOutIntentURL, case .present(let data) = FileRead.bytes(at: url)
         else { return }
+        guard SessionRecovery.isDamagedSignOut(data) else { return resetLedgerDamageCount(.signOutIntent) }
+        guard recordDeterministicLedgerDamage(.signOutIntent) >= FixedChoices.damagedLedgerRecoveryAttempts else { return }
         let owner = currentSignOutIntentOwnerThreeWay()
         let step = SessionRecovery.signOutStep(owner)
         switch (step, owner) {

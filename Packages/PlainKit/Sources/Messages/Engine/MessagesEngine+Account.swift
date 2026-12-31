@@ -1354,6 +1354,8 @@ extension MessagesEngine {
                 }
             }
         } catch {
+            // The server has this device now, and every launch would come back to this write.
+            noteStoreFailure(.enrollment, error)
             if let rawOpened, let idx = s.provisionalStores.firstIndex(where: { $0 === rawOpened }) {
                 s.provisionalStores.remove(at: idx)
                 rawOpened.close()
@@ -1378,6 +1380,7 @@ extension MessagesEngine {
             s.provisionalStores.removeAll { $0 === rawOpened }
         }
         s.store = store
+        noteStoreSuccess(.enrollment, in: store)
         s.deviceKey = key
         s.own = OwnIdentity(account: account, device: device, handle: session.handle)
         s.trust = s.trust.owed()

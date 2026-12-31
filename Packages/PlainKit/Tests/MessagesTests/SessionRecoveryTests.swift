@@ -206,8 +206,12 @@ import Testing
         defer { old.phone.remove() }
         let account = try #require(await old.phone.server.accountID(of: "ana"))
         let newer = Data("{\"accountID\":\"\(account.uuidString)\",\"method\":{\"new\":1}}".utf8)
+        try Self.damage(old)
+        try await Self.launches(FixedChoices.damagedLedgerRecoveryAttempts - 1, of: old)
         try newer.write(to: old.phone.url(Self.session))
-        try await Self.launches(FixedChoices.damagedLedgerRecoveryAttempts + 2, of: old, as: newer)
+        try await Self.launches(1, of: old, as: newer)
+        #expect(!old.phone.has(MessagesEngine.ledgerDamageCountFileName), "it ends the row")
+        try await Self.launches(FixedChoices.damagedLedgerRecoveryAttempts + 1, of: old, as: newer)
         try await Old.quit(old.ben)
     }
 

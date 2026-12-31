@@ -19,9 +19,12 @@ import Testing
         let cloud = InMemorySecretStore()
         let directory = FileManager.default.temporaryDirectory.appending(path: "plain-enroll-again-\(UUID().uuidString)")
 
-        func launch(cloud other: InMemorySecretStore? = nil) async -> TestDevice {
+        func launch(
+            cloud other: InMemorySecretStore? = nil, _ prepare: (@Sendable (MessagesEngine) async -> Void)? = nil
+        ) async -> TestDevice {
             await TestDevice.make(
-                transport: server, baseURL: base, secret: "x", secrets: secrets, directory: directory, cloud: other ?? cloud, keyWait: 0.1
+                transport: server, baseURL: base, secret: "x", secrets: secrets, directory: directory, cloud: other ?? cloud, keyWait: 0.1,
+                prepare: prepare
             )
         }
 
@@ -184,17 +187,18 @@ import Testing
 
     /// What the server is asked must be on disk first; and the old device key is written over only
     /// once the id it belongs to is kept, or the next launch would take the store for another's.
-    @Test(.timeLimit(.minutes(2))) func nothingIsSentThatTheSessionFileDoesNotHold() async throws {
+    /// `saves`: how many go through first (the old id, the new device, its prekeys).
+    @Test(.timeLimit(.minutes(2)), arguments: 0...2) func nothingIsSentThatTheSessionFileDoesNotHold(saves: Int) async throws {
         let phone = Phone()
         defer { phone.remove() }
         let old = try await phoneWithoutItsKey(phone)
         let sent = await phone.server.exact(Self.enroll)
 
-        let second = await phone.launch()
-        await second.engine.setSessionFileWriteFails(true)
+        let second = await phone.launch { await $0.setSessionFileWritesLeft(saves) }
         await second.engine.setActive(true)
+        #expect(await second.engine.sessionFileWriteFails, "the save that fails was reached")
         #expect(await phone.server.exact(Self.enroll) == sent, "an enrollment left that the file does not hold")
-        #expect(try phone.secrets.deviceKey() == nil, "a device key was made that no file names")
+        if saves == 0 { #expect(try phone.secrets.deviceKey() == nil, "a device key was made that no file names") }
         #expect(await phone.devices() == [old])
         try await quit(second)
 

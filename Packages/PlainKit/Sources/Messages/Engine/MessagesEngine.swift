@@ -547,6 +547,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: the session file's writes fail (a full disk).
     var sessionFileWriteFails = false
     func setSessionFileWriteFails(_ value: Bool) { sessionFileWriteFails = value }
+    /// Tests: so many writes of it go through, then they fail.
+    var sessionFileWritesLeft: Int?
+    func setSessionFileWritesLeft(_ count: Int?) { sessionFileWritesLeft = count }
     /// Tests: fails the next `n` reads of `session.json`.
     var sessionFileReadFailuresRemaining = 0 // test seam
     func setSessionFileReadFailuresRemaining(_ count: Int) { sessionFileReadFailuresRemaining = count } // test seam
@@ -561,6 +564,9 @@ actor MessagesEngine: MessagesBackend {
     /// The reset ends after this step, as if the app had stopped there.
     var storeResetStopsAfter: Int?
     func setStoreResetStopsAfter(_ step: Int?) { storeResetStopsAfter = step }
+    /// What a repair answers, without doing one.
+    var storeRepairAnswer: StoreRecovery.RepairResult?
+    func setStoreRepairAnswer(_ answer: StoreRecovery.RepairResult?) { storeRepairAnswer = answer }
     #endif
     /// Tests: removing store files fails.
     var storeFileRemoveFails = false
@@ -2203,6 +2209,10 @@ actor MessagesEngine: MessagesBackend {
     func saveSession() -> Bool {
         guard let s = scope else { return false }
         guard let session = s.stored else { return true }
+        if let left = sessionFileWritesLeft {
+            if left == 0 { sessionFileWriteFails = true }
+            sessionFileWritesLeft = left == 0 ? nil : left - 1
+        }
         if sessionFileWriteFails {
             s.blocksOwedSaved = false
             return false

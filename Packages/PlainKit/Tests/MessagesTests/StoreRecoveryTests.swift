@@ -17,9 +17,9 @@ import Testing
         for marker in R.Marker.allCases {
             for look in [nil] + R.Look.allCases.map(Optional.some) {
                 for stage in [nil] + R.Stage.allCases.map(Optional.some) {
-                    for repairTried in [false, true] {
+                    for repair in [nil] + R.RepairResult.allCases.map(Optional.some) {
                         for wasReset in [false, true] {
-                            all.append(.init(marker: marker, look: look, repairTried: repairTried, stage: stage, wasReset: wasReset))
+                            all.append(.init(marker: marker, look: look, repair: repair, stage: stage, wasReset: wasReset))
                         }
                     }
                 }
@@ -29,14 +29,14 @@ import Testing
     }()
 
     @Test func onlySureDamageDeletes() {
-        #expect(Self.everything.count == 3 * 5 * 4 * 2 * 2)
+        #expect(Self.everything.count == 3 * 5 * 4 * 4 * 2)
         for e in Self.everything {
             let sure: Bool = switch (e.marker, e.look) {
             case (.present, _): true
             case (.unreadable, _), (.absent, nil), (.absent, .failed): false
             case (.absent, .empty): !e.wasReset
-            case (.absent, .damaged): !e.wasReset && (e.repairTried || e.stage == .failedAgain)
-            case (.absent, .opened): !e.wasReset && e.stage == .failedAgain
+            case (.absent, .damaged): !e.wasReset && (e.repair == .sound || e.repair == .faulty)
+            case (.absent, .opened): !e.wasReset && e.stage == .failedAgain && e.repair == .faulty
             }
             #expect((R.step(e) == .reset) == sure, "\(e)")
         }
@@ -45,18 +45,18 @@ import Testing
     /// Each answer of a look or a repair leads to an end in a few steps.
     @Test func everyRoadEnds() {
         for start in Self.everything {
-            for look in R.Look.allCases {
+            for (look, repair) in R.Look.allCases.flatMap({ look in R.RepairResult.allCases.map { (look, $0) } }) {
                 var e = start
                 var steps = 0
                 loop: while steps < 10 {
                     steps += 1
                     switch R.step(e) {
                     case .look: e.look = look
-                    case .repair: (e.repairTried, e.look) = (true, nil)
+                    case .repair: (e.repair, e.look) = (repair, nil)
                     case .use, .wait, .reset: break loop
                     }
                 }
-                #expect(steps < 6, "\(start) \(look)")
+                #expect(steps < 6, "\(start) \(look) \(repair)")
             }
         }
     }
@@ -236,19 +236,23 @@ import Testing
         try await Self.quit(old.ben)
     }
 
-    enum Trouble: CaseIterable { case noAccess, openFails, markerUnreadable, keyUnreadable }
+    enum Trouble: CaseIterable { case noAccess, openFails, markerUnreadable, keyUnreadable, otherType }
 
     /// Whatever else goes wrong says nothing about the file: it, the keys and the device stay.
     @Test(.timeLimit(.minutes(2)), arguments: Trouble.allCases)
     func anyOtherFailureDeletesNothing(trouble: Trouble) async throws {
         let old = try await Self.chatted()
         defer { old.phone.remove() }
+        let hash = try await Self.raw(old.phone.store) { db in try Data.fetchOne(db, sql: "SELECT device_key_hash FROM account") }
+        if trouble == .otherType {
+            try await Self.raw(old.phone.store) { db in try db.execute(sql: "UPDATE account SET device_key_hash = 7") }
+        }
         let bytes = try Data(contentsOf: old.phone.store)
         let marker = old.phone.url("store-reset")
 
         switch trouble {
         case .noAccess: try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: old.phone.store.path)
-        case .openFails: break
+        case .openFails, .otherType: break
         case .markerUnreadable: FileRead.FaultSeam.fail(marker)
         case .keyUnreadable: old.phone.secrets.refusesRead = { $0 == .deviceKey }
         }
@@ -263,10 +267,31 @@ import Testing
         #expect(try Data(contentsOf: old.phone.store) == bytes)
         #expect(Set(try old.phone.secrets.prekeyIDs()) == old.prekeys)
         #expect(await old.phone.server.devicesOf("ana") == [old.device])
+        try await Self.raw(old.phone.store) { db in try db.execute(sql: "UPDATE account SET device_key_hash = ?", arguments: [hash]) }
 
         let third = await old.phone.launch()
         try await Self.expectSame(third, as: old)
         try await Self.quit(third)
+        try await Self.quit(old.ben)
+    }
+
+    /// Damaged twice, but the disk was full for the repair between.
+    @Test(.timeLimit(.minutes(2))) func aRepairThatCouldNotRunDeletesNothing() async throws {
+        let old = try await Self.chatted()
+        defer { old.phone.remove() }
+        try Self.damage(old.phone.store, .noise)
+        let damaged = try Data(contentsOf: old.phone.store)
+        for _ in 0..<3 {
+            let boot = await old.phone.launch { await $0.setStoreRepairAnswer(.unknown) }
+            await boot.engine.setActive(true)
+            #expect(await !boot.probe.account.isReady)
+            try await Self.quit(boot)
+            #expect(try Data(contentsOf: old.phone.store) == damaged)
+            #expect(Set(try old.phone.secrets.prekeyIDs()) == old.prekeys && !old.phone.has("store-reset"))
+        }
+        let last = await old.phone.launch()
+        try await Self.expectNew(last, after: old)
+        try await Self.quit(last)
         try await Self.quit(old.ben)
     }
 
@@ -492,11 +517,67 @@ import Testing
         try await Self.quit(old.ben)
     }
 
-    @Test(.timeLimit(.minutes(2)), arguments: R.Work.allCases)
+    /// The device key is gone, so a new device takes the store over; the server has that device
+    /// before the write fails, at every launch.
+    @Test(.timeLimit(.minutes(3))) func aPageThatHoldsTheEnrollmentEndsInANewStore() async throws {
+        let old = try await Self.chatted()
+        defer { old.phone.remove() }
+        try await Self.damage(table: "outbox", of: old.phone.store)
+        try old.phone.secrets.delete(.deviceKey)
+        for stage in [R.Stage.failed, .failedAgain] {
+            let boot = await old.phone.launch()
+            await boot.engine.setActive(true)
+            try await eventually("noted as \(stage)") { old.phone.note?.stage(of: .enrollment) == stage }
+            #expect(await !boot.probe.account.isReady)
+            #expect(await old.phone.server.devicesOf("ana") == [try #require(await Self.device(boot))])
+            try await Self.quit(boot)
+        }
+        #expect(await old.phone.server.exact("POST /v1/devices") == 1, "one device, not one a launch")
+        let last = await old.phone.launch()
+        try await Self.expectNew(last, after: old)
+        try await Self.quit(last)
+        try await Self.quit(old.ben)
+    }
+
+    /// A note that stayed behind although the store works again: the check has the last word.
+    @Test(.timeLimit(.minutes(2)), arguments: [false, true])
+    func anOldNoteDoesNotResetASoundStore(checkRuns: Bool) async throws {
+        let old = try await Self.chatted()
+        defer { old.phone.remove() }
+        try JSONEncoder().encode(R.Note(device: old.device.uuidString, stages: ["outbox": .failedAgain])).write(to: old.phone.url("store-check"))
+        let ana = await old.phone.launch { if !checkRuns { await $0.setStoreRepairAnswer(.unknown) } }
+        try await Self.expectSame(ana, as: old)
+        if checkRuns { #expect(!old.phone.has("store-check")) }
+        try await Self.quit(ana)
+        try await Self.quit(old.ben)
+    }
+
+    /// The file could not be removed when the step went through: the next one removes it.
+    @Test(.timeLimit(.minutes(2))) func aNoteThatCouldNotBeRemovedGoesWithTheNextStep() async throws {
+        let old = try await Self.chatted()
+        defer { old.phone.remove() }
+        let url = old.phone.url("store-check")
+        try JSONEncoder().encode(R.Note(device: old.device.uuidString, stages: ["outbox": .repaired])).write(to: url)
+        let ana = await old.phone.launch()
+        try await Self.ready(ana)
+        FileRead.FaultSeam.fail(url)
+        defer { FileRead.FaultSeam.clear(url) }
+        _ = await ana.send("one", in: old.chat)
+        try await eventually("sent") { await old.ben.texts(in: old.chat).contains("one") }
+        #expect(old.phone.has("store-check"))
+        FileRead.FaultSeam.clear(url)
+        _ = await ana.send("two", in: old.chat)
+        try await eventually("sent") { await old.ben.texts(in: old.chat).contains("two") }
+        try await eventually("removed") { !old.phone.has("store-check") }
+        try await Self.quit(ana)
+        try await Self.quit(old.ben)
+    }
+
+    @Test(.timeLimit(.minutes(2)), arguments: [R.Work.queue, .outbox])
     func aStepThatGoesThroughClearsTheNote(work: R.Work) async throws {
         let old = try await Self.chatted()
         defer { old.phone.remove() }
-        let other = R.Work.allCases.first { $0 != work }!
+        let other = work == .queue ? R.Work.outbox : .queue
         let note = R.Note(device: old.device.uuidString, stages: [work.rawValue: .repaired, other.rawValue: .repaired])
         try JSONEncoder().encode(note).write(to: old.phone.url("store-check"))
 

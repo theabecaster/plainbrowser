@@ -2244,7 +2244,7 @@ Sign Out, an account switch and a recovery first write the sealed leftovers to d
 
 ### A damaged database is repaired, and made again only on sure evidence
 
-What does not open with SQLite's two codes for damage, twice, is deleted in the same launch: nothing is received or sent meanwhile, and what waits for the phone on the server expires. A database that opens is never deleted because a check finds a fault: Plain still works then, and a reset takes what the account cannot give back. Only a queue or an outbox that stays blocked after a repair leads there, in the launch after it: a chat is read with its outbox rows, so until then the chats may look empty. The damaged file is not kept aside: it holds words that Unsend, Delete and Sign Out promise to remove, and nothing could read it.
+What does not open with SQLite's two codes for damage, twice, is deleted in the same launch: nothing is received or sent meanwhile, and what waits for the phone on the server expires. A database that opens is never deleted because a check finds a fault: Plain still works then, and a reset takes what the account cannot give back. Only a queue, an outbox or a new device's setup that stays blocked after a repair leads there, in the launch after it: a chat is read with its outbox rows, so until then the chats may look empty. The damaged file is not kept aside: it holds words that Unsend, Delete and Sign Out promise to remove, and nothing could read it.
 
 ### A damaged session file is written again from the store, or the folder is erased
 

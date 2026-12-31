@@ -1413,19 +1413,21 @@ and the session token are this-device-only Keychain items.
   evidence alone.
   1. **It does not open** with one of the two codes: a repair (`REINDEX`, then
      `INSERT INTO message_search(message_search) VALUES('rebuild')`), then a second look. Opens: it is
-     used, and nothing is lost. The same two codes again: the reset, in the same launch. A database
+     used, and nothing is lost. The same two codes again: the reset, in the same launch, unless
+     another failure (a full disk, a busy file) cut the repair short: then Plain waits. A database
      without an account row under a session that enrolled one (an empty or a missing file) is reset
      at once.
-  2. **It opens, and a page inside is damaged.** Only two steps count, because the account stands
-     still without them: storing what the queue brought, with the look at what it already holds, and
-     the outbox's writes, with the look for what is due. A history that cannot be read counts for
-     nothing. The step is noted in `store-check`, for the device it was met under. The next launch
+  2. **It opens, and a page inside is damaged.** Only three steps count, because the account stands
+     still without them: storing what the queue brought, with the look at what it already holds; the
+     outbox's writes, with the look for what is due; and the write that gives the store to a new
+     device (S11.1). A history that cannot be read counts for nothing. The step is noted in `store-check`, for the device it was met under. The next launch
      repairs and checks with `integrity_check`: `quick_check` passes over an index with a wrong entry,
      and fails on a search index that a rebuild cures. A repair cures wrong entries; it cannot cure an
      index page that is overwritten whole. Well: the note goes. Not well: the note says so, and the
      store is used as before. If the same kind of step fails on it again, in that launch or a later
-     one, the next launch resets. So a repair and the reset are always a launch apart. A step that
-     goes through whole, its look and its write, removes its note.
+     one, the next launch repairs and checks once more, and resets if the fault is still there. So a
+     first repair and the reset are always a launch apart. A step that goes through whole, its look
+     and its write, removes its note.
   3. **The reset** runs inside the lifecycle gate, at most once a launch. Each step can run again:
      1. write the marker `store-reset`. While it is there, or cannot be read,
         `MessagesStore.open(directory:)` refuses every caller;
@@ -1506,8 +1508,9 @@ and the session token are this-device-only Keychain items.
 - **S11.7** `session.json` and `pending-signout-intent` are damaged when they were read whole and name
   no account (the second: or no token). A file that names one and still does not decode is from a
   newer Plain and is left alone; so is everything while a file or the Keychain cannot be read. At
-  the third launch in a row that finds the damage (`FixedChoices.damagedLedgerRecoveryAttempts`)
-  `SessionRecovery` decides, from evidence alone:
+  the third launch in a row that finds the damage (`FixedChoices.damagedLedgerRecoveryAttempts`; one
+  that cannot read the file does not count, and does not end the row) `SessionRecovery` decides,
+  from evidence alone:
   - **`session.json`, and the store is this device's:** its `account` row is whole, names the account
     of its `self_contact_id`, and carries the hash of the device key in the Keychain. The file is
     written again from the row as an ended session, whose token id names no token. The token goes to

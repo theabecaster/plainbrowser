@@ -262,8 +262,9 @@ and prekeys (storage S11.1 rebinds the database and keeps the history). Its enro
 (`version + 1` on the server's current list, `POST /v1/devices`) **[app]**:
 
 1. adds the new device;
-2. removes the phone's previous device id, which its database still names, when the server's list
-   holds it, so the count does not grow and the cap of 5 cannot block a return;
+2. removes every device id the phone had before (kept with its session until the new device is in
+   its database) that the server's list holds, so the count does not grow and the cap of 5 cannot
+   block a return. A session still bound to one of them can enroll no other way;
 3. removes every device id that the phone's own chain removed and the server's list holds again
    (a server that is behind must not bring a removed device back);
 4. removes every entry the server marks `signed_out` ("Dormant entries" below).

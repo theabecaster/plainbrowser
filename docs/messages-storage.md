@@ -1388,20 +1388,14 @@ and the session token are this-device-only Keychain items.
     had in fact gone before the restore, the user's Retry delivers it a second time; the app
     cannot know.
 
-    **The rebind is journaled**, so a crash between the server's enrollment and the local commit
-    cannot orphan the new device or enroll twice: (1) one transaction writes `pending_rebind`
-    (the new device id and key hash, the `Idempotency-Key`, the exact signed enrollment request),
-    after the new device key is in the Keychain under the name `device-key.pending`; (2) the
-    request is sent, and repeated unchanged until it is answered (the server replays the stored
-    answer, and answers `200` to a session already bound to that device id however much later,
-    wire §3); on a refusal that proves nothing was enrolled (`version_conflict`, `too_many_devices`,
-    `clock_ahead` for a list signed too long ago) the request is signed again for the same
-    pending device; on `session_invalid` the local rebind completes as in step 3 with no
-    session (if the enrollment had committed, that device's session has ended since; if not, the
-    server never saw the id), and the next sign-in is an ordinary return that drops that id; (3) on `200`, the pending key becomes `device-key`, and
-    the rebind transaction above also deletes the `pending_rebind` row. At every open, a
-    `pending_rebind` row is resumed at step 2 before the binding check runs, and the check treats
-    the pending key as this device's.
+    **A stop between the server's enrollment and the local commit** neither orphans the new device
+    nor enrolls twice. `session.json` holds the new device id, the `Idempotency-Key` and the public
+    prekeys before the request leaves; nothing is sent that could not be saved. When the server's
+    list already holds that id with this phone's key, the earlier request landed, and only the local
+    rebind is left. After a final refusal the next try is a new device. The ids the phone had
+    before stay in the file (`retiringDeviceIDs`), the first of them written before its device key
+    is written over, and every new list leaves them out until the new device is in the store: the
+    server refuses an enrollment in which the session's own device stays.
 - **S11.2** The restored phone shows its full history and is a new device to friends (Backup restore).
 - **S11.3 Accepted limits.** A restore onto the same iPhone (keys restored with it) loses messages
   that arrived between the backup and the restore: the server deleted them on acknowledgement.

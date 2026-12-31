@@ -90,6 +90,10 @@ struct StoredSession: Codable, Sendable, Equatable {
     var deviceID: String?
     /// The enrollment's idempotency key, kept until the server's answer is known.
     var enrollmentKey: String?
+    /// Ids this phone had before `deviceID`, which the account's list may still hold. Every
+    /// enrollment list leaves them out: the server refuses one in which the session's own device
+    /// stays. Kept until the new device is in the store.
+    var retiringDeviceIDs: [String]?
     var enrolled = false
     var banned = false
     var bannedRule: Int?
@@ -123,6 +127,14 @@ struct StoredSession: Codable, Sendable, Equatable {
     /// written apart, and either can fail, so this file names the account of that token only: one
     /// with no id, or from another session, names no token's owner.
     var tokenID: String?
+
+    /// The next device id is a new one.
+    mutating func retireDevice() {
+        if let deviceID { retiringDeviceIDs = (retiringDeviceIDs ?? []) + [deviceID] }
+        deviceID = nil
+        enrollmentKey = nil
+        enrollmentPrekeys = nil
+    }
 
     /// When the session that scanned ended: a key a scan brought has nothing left to serve, and
     /// without its checkpoint no later session of the account takes it up again, whatever happened

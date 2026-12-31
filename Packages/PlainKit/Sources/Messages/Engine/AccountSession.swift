@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
@@ -602,6 +603,8 @@ final class AccountSession {
     /// asked for before is not taken after, and whether the store still has to take it.
     var queueResets = 0
     var queueResetOwed = false
+    let queuePage = PageSize(whole: FixedChoices.messagesQueuePage)
+    let historyPage = PageSize(whole: FixedChoices.messagesHistoryPage)
 
     /// What this device last told each conversation about its own typing.
     var typingOut: [ID16: TypingOut] = [:]

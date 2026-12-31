@@ -382,7 +382,7 @@ extension MessagesEngine {
                 asked = cursor
                 let page: Wire.QueuePage
                 do {
-                    page = try await api.call("GET", "/v1/queue?after=\(cursor)&limit=\(FixedChoices.messagesQueuePage)", token: token)
+                    page = try await api.page("/v1/queue?after=\(cursor)&limit=", size: s.queuePage, token: token)
                 } catch {
                     if let error = error as? APIError {
                         if await resolveBareSessionInvalid(error, token: token) != nil { return false }

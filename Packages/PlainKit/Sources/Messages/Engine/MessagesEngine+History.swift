@@ -633,7 +633,10 @@ extension MessagesEngine {
                 (try db.engineValue("history.rescan-cursor")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
             }) ?? 0
             let page: HistoryWire.Page
-            do { page = try await api.call("GET", "/v1/history/records?after=\(cursor)&limit=200", token: token) } catch {
+            let asked = s.historyPage.rows
+            do { page = try await api.page("/v1/history/records?after=\(cursor)&limit=", size: s.historyPage, token: token) } catch {
+                // Nothing else starts this pass again after a link failure: the smaller page goes now.
+                if s.historyPage.rows < asked { continue }
                 // Refused as too many: the read-limit retry runs the pass again.
                 if historyReadLimited(error) { return false }
                 handleSessionError(error, token: token)
@@ -866,7 +869,10 @@ extension MessagesEngine {
                 (try db.engineValue("history.cursor")).flatMap { UInt64(String(decoding: $0, as: UTF8.self)) } ?? 0
             }) ?? 0
             let page: HistoryWire.Page
-            do { page = try await api.call("GET", "/v1/history/records?after=\(cursor)&limit=200", token: token) } catch {
+            let asked = s.historyPage.rows
+            do { page = try await api.page("/v1/history/records?after=\(cursor)&limit=", size: s.historyPage, token: token) } catch {
+                // Nothing else starts this pass again after a link failure: the smaller page goes now.
+                if s.historyPage.rows < asked { continue }
                 if !historyReadLimited(error) { handleSessionError(error, token: token) }
                 return false
             }

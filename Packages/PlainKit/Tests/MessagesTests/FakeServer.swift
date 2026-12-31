@@ -331,6 +331,14 @@ actor FakeServer: MessagesTransport {
     var unreadSummaries: [String: [String: Any]] = [:]
     func setUnread(_ account: String, _ summary: [String: Any]) { unreadSummaries[account] = summary }
 
+    /// A slow link: a page of the queue or of the history log with more rows than this is cut off
+    /// before it is whole.
+    private var rowsCarried: [String: Int] = [:]
+    func carryRows(_ most: Int?, to name: String) { rowsCarried[name] = most }
+    /// The `limit` of each page an account asked for, by path.
+    private var pageLimits: [String: [Int]] = [:]
+    func pageLimits(_ path: String, of name: String) -> [Int] { pageLimits["\(name) \(path)"] ?? [] }
+
     func fail(_ path: String, times: Int) { failures[path] = times }
     func timeOut(_ path: String, times: Int) { timeouts[path] = times }
     private(set) var accountFailures: [String: [String: Int]] = [:]
@@ -834,6 +842,10 @@ actor FakeServer: MessagesTransport {
             downloads[id, default: 0] += 1
             return (bytes, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
         }
+        if method == "GET", let name = session(request)?.name,
+           let limit = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "limit" })?.value.flatMap(Int.init) {
+            pageLimits["\(name) \(path)", default: []].append(limit)
+        }
         for (key, left) in failures where left > 0 && path.contains(key) {
             failures[key] = left - 1
             throw URLError(.notConnectedToInternet)
@@ -863,6 +875,10 @@ actor FakeServer: MessagesTransport {
             return respond(request, r.status, body)
         }
         let (status, body) = handle(method, path, request)
+        if method == "GET", let name = session(request)?.name, let most = rowsCarried[name], let page = body as? [String: Any],
+           let rows = (page["rows"] ?? page["records"]) as? [Any], rows.count > most {
+            throw URLError(.timedOut)
+        }
         for (key, (lieStatus, lieCode)) in lies where "\(method) \(path)".contains(key) {
             lies[key] = nil
             return respond(request, lieStatus, ["error": lieCode, "message": lieCode])
@@ -1388,7 +1404,8 @@ actor FakeServer: MessagesTransport {
             guard let device = session.device else { return error(403, "device_required") }
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
-            var rows = (queues[device] ?? []).filter { ($0["q"] as? UInt64 ?? 0) > after }
+            let limit = Int(query.first { $0.name == "limit" }?.value ?? "200") ?? 200
+            var rows = Array((queues[device] ?? []).filter { ($0["q"] as? UInt64 ?? 0) > after }.prefix(limit))
             if let ends = queueEnds[device]?.uuidString,
                let last = rows.firstIndex(where: { $0["kind"] as? String == "commit" && $0["conversation_id"] as? String == ends }) {
                 rows = Array(rows[...last])

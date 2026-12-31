@@ -125,6 +125,15 @@ extension FixedChoices {
     /// Queue rows asked for per page (api §6: at most 500; 200 is the server's default and keeps
     /// one page's decrypt-and-store transaction short).
     public static let messagesQueuePage = 200
+    /// History records asked for per page (api §4C: at most 500; 200 is the server's default).
+    public static let messagesHistoryPage = 200
+    /// The sizes after a page the link cut off. A request may last 60 s: 200 short texts (227 KB)
+    /// do not come at 20 kbit/s, 25 do, and 7 come at 5 kbit/s. Big steps, because each try that
+    /// fails can cost the whole 60 s; down to one, because one large row is about 22 KB.
+    public static let messagesSmallerPages = [25, 7, 1]
+    /// A page grows only to a size that would arrive within this at the speed just seen: half the
+    /// 60 s, since rows differ in size.
+    public static let messagesPageRoom: Duration = .seconds(30)
     /// The "visible" signal's period while a conversation is on screen (api §7: a 15 s signal,
     /// repeated every 10 s).
     public static let messagesVisibleInterval: TimeInterval = 10

@@ -401,7 +401,9 @@ extension MessagesEngine {
                 // the end, the rows numbered up to it would be acknowledged unread.
                 if page.head < cursor || s.queueResetOwed || s.queueResets != resets {
                     if page.head < cursor { await resetQueueCursor() }
-                    await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: false, in: startStore.base)
+                    if !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) {
+                        await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: false, in: startStore.base)
+                    }
                     return false
                 }
                 await noteRetired(page.retiredPrekeys)
@@ -1635,6 +1637,9 @@ extension MessagesEngine {
                 guard s.live else { return nil }
                 chain = c
                 s.chains[conversation] = c
+                // The message itself may still wait: the chat's new place shows now.
+                if readmitted != nil { await publishAll() }
+                guard s.live else { return nil }
                 outcome = check()
             }
         }
@@ -2030,6 +2035,8 @@ extension MessagesEngine {
                     }
                     guard s.live else { return }
                     s.chains[conversation] = c
+                    if readmitted != nil { await publishAll() }
+                    guard s.live else { return }
                     outcome = check(c)
                 }
             }

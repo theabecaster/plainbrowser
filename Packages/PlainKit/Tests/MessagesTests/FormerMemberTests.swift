@@ -11,12 +11,11 @@ import Testing
     enum Out: String, Sendable, CaseIterable { case removed, leftOnOtherPhone }
 
     let server = FakeServer()
-    static let fastSleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
 
     // MARK: People and phones
 
     private func phone(_ secrets: InMemorySecretStore = InMemorySecretStore(), directory: URL? = nil) async -> TestDevice {
-        await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: Self.fastSleep)
+        await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: GroupSeenTests.fastSleep)
     }
 
     private func online(_ d: TestDevice) async throws {
@@ -206,7 +205,7 @@ import Testing
         await w.home.engine.setActive(false)
         try await eventually("offline") { await w.home.probe.connection != .connected }
         try await online(w.home)
-        try await Task.sleep(for: .milliseconds(400))
+        await w.home.engine.recheckRequests()
         #expect(await server.count("POST /v1/attachments") == asked)
         #expect(await w.ana.said(in: w.group).isEmpty)
         await stop(w)

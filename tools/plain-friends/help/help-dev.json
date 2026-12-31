@@ -16950,6 +16950,11 @@
      "kind": "Fixed",
      "article": "messages",
      "text": "After the connection drops, a message now goes out much sooner."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Reacting to a message is now smooth, and the reaction shows as soon as you tap."
     }
    ]
   }

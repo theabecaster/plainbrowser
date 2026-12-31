@@ -79,13 +79,27 @@ nonisolated struct HiddenPatch: Equatable, Sendable {
     /// This visit's own Hide (true) or Unhide (false), before the model says so.
     var mark: Bool?
     var coversQuote = false
+    /// The user's own tap, before the history holds it (`MessagesUIModel.reactionsAhead`).
+    var reactions: [ChatReaction]?
 
     func apply(to message: ChatMessage) -> ChatMessage {
         if covered { return HiddenMessages.covered(message) }
         var message = message
         if let mark { message.isHidden = mark }
+        if let reactions { message.reactions = reactions }
         if coversQuote, let quote = message.quote { message.quote = HiddenMessages.coveredQuote(quote) }
         return message
+    }
+
+    /// `patches` with `ahead` as the reactions that show before the history holds them, and no others.
+    static func setting(_ ahead: [UUID: [ChatReaction]], in patches: [UUID: HiddenPatch]) -> [UUID: HiddenPatch] {
+        var out = patches
+        for (id, patch) in patches where patch.reactions != nil && ahead[id] == nil {
+            out[id]?.reactions = nil
+            if out[id] == HiddenPatch() { out[id] = nil }
+        }
+        for (id, reactions) in ahead { out[id, default: HiddenPatch()].reactions = reactions }
+        return out
     }
 
     /// `messages` as they show with `patches` (by message).

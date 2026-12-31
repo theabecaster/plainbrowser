@@ -304,6 +304,11 @@ final class ChatMessageCell: UICollectionViewCell {
     /// footer and the seen faces stay in the row. It fills `body`, so its parts keep the row's
     /// coordinates.
     let liftView = LiftView()
+    /// The menu shows `liftView` through a portal that keeps it by its centre: a pill that makes the row
+    /// taller under the menu would shift the lifted words out of their outline and show them twice.
+    var holdsLiftSize = false {
+        didSet { if !holdsLiftSize, oldValue, liftView.superview === body { liftView.frame = body.bounds } }
+    }
     private let lineLabel = UILabel()
     private let nameLabel = UILabel()
     private let avatar = ChatAvatarView()
@@ -456,11 +461,7 @@ final class ChatMessageCell: UICollectionViewCell {
         textLabel.numberOfLines = 0
         quoteText.numberOfLines = 2
         quoteRule.layer.cornerRadius = 1.5
-        reactions.textAlignment = .center
-        reactions.backgroundColor = Palette.paperCard
-        reactions.layer.borderWidth = 0.5
-        reactions.layer.borderColor = Palette.paperHairline.cgColor
-        reactions.clipsToBounds = true
+        Self.stylePill(reactions)
         timeLabel.textColor = Palette.inkSecondary
         timeLabel.font = MessagesDesign.font(.caption2)
         timeLabel.adjustsFontForContentSizeCategory = true
@@ -505,6 +506,9 @@ final class ChatMessageCell: UICollectionViewCell {
         reactions.layer.removeAllAnimations()
         reactions.alpha = 1
         reactions.transform = .identity
+        leavingReactions?.layer.removeAllAnimations()
+        leavingReactions?.isHidden = true
+        holdsLiftSize = false
         countdown = nil
         countdownSaidNow = false
         countdownTime.layer.removeAllAnimations()
@@ -598,7 +602,10 @@ final class ChatMessageCell: UICollectionViewCell {
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         func placed(_ rect: CGRect) -> CGRect { self.placed(rect) }
         body.frame = CGRect(x: 0, y: 0, width: width, height: layout.height)
-        if liftView.superview === body { liftView.frame = body.bounds }
+        if liftView.superview === body {
+            let size = holdsLiftSize && liftView.bounds.width == body.bounds.width ? liftView.bounds.size : body.bounds.size
+            liftView.frame = CGRect(origin: .zero, size: size)
+        }
 
         guard case .bubble(_, let bubble) = layout.row else {
             coverHeld = false
@@ -790,6 +797,10 @@ final class ChatMessageCell: UICollectionViewCell {
         // meanwhile (the landing reads the row's text then).
         let holdsChip = emojiInFlight && reactionsMessage == message.id
         reactionsBefore = reactions.isHidden || reactionsMessage != message.id ? nil : reactions.text
+        let pillBefore = reactionsBefore.map { (text: $0, frame: reactions.frame, opacity: reactions.layer.presentation()?.opacity ?? 1) }
+        // An answer's own flight brings its chip (`showCountdown`); under a moving cover nothing shows.
+        let pillMoves = reactionsMessage == message.id && window != nil && !holdsChip && !coverHeld && !coverPending && layout.cover == nil
+            && reactionsBefore != layout.reactionText && !(capsulesShownFor == message.id && layout.answerCapsules.isEmpty)
         reactionsMessage = message.id
         reactions.isHidden = layout.reactions == nil
         if let frame = layout.reactions {
@@ -801,6 +812,7 @@ final class ChatMessageCell: UICollectionViewCell {
             // A wrapped pill (the largest text) keeps the one-line pill's corners.
             reactions.layer.cornerRadius = min(frame.height, ceil(fonts.reaction.lineHeight) + 8) / 2
         }
+        if pillMoves { moveReactions(from: pillBefore) }
         showPackages(layout, fonts: fonts)
         footerLabel.numberOfLines = 0
         footerLabel.isHidden = layout.footer == nil
@@ -1003,7 +1015,7 @@ final class ChatMessageCell: UICollectionViewCell {
         if let width = layout?.width, width > 0 { width } else { bounds.width }
     }
 
-    private func placed(_ rect: CGRect) -> CGRect {
+    func placed(_ rect: CGRect) -> CGRect {
         let width = columnWidth
         return effectiveUserInterfaceLayoutDirection == .rightToLeft
             ? CGRect(x: width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect
@@ -1302,7 +1314,7 @@ final class ChatMessageCell: UICollectionViewCell {
     }
 
     /// The portal in any window of this scene whose `sourceView` is `source`. Test builds only.
-    private static func mirror(of source: UIView) -> UIView? {
+    static func mirror(of source: UIView) -> UIView? {
         guard let scene = source.window?.windowScene else { return nil }
         func find(_ view: UIView) -> UIView? {
             if view !== source, String(describing: type(of: view)).contains("Portal"), view.responds(to: NSSelectorFromString("sourceView")),
@@ -1366,6 +1378,7 @@ final class ChatMessageCell: UICollectionViewCell {
         // A part this configure set again (a failed send's dimming) keeps the new value.
         heldAlphas = parts.map { part in (part, part.alpha > 0 ? part.alpha : heldAlphas.first { $0.view === part }?.alpha ?? 1) }
         for part in parts { part.alpha = 0 }
+        if only == nil { leavingReactions?.isHidden = true }
     }
 
     private func releaseContent() {
@@ -1590,6 +1603,74 @@ final class ChatMessageCell: UICollectionViewCell {
             let state = packageState?(key) ?? (saved: false, name: nil)
             strip.setSaved(state.saved, name: state.name, animated: animated && window != nil)
         }
+    }
+
+    /// The last reactions going as the new ones come: a pill of its own, so each has its text and size.
+    private var leavingReactions: PillLabel?
+
+    #if DEBUG
+    /// Nil once it is gone.
+    var leavingReactionsForTests: String? { leavingReactions.flatMap { $0.isHidden ? nil : $0.text } }
+    #endif
+
+    /// The pill grows out of the bubble's edge on the rows' own spring, gives way in place to another
+    /// text, or shrinks back. A later configure with the same text never comes here, so nothing starts
+    /// again. Reduce Motion: the conversation crossfades it all.
+    private func moveReactions(from old: (text: String, frame: CGRect, opacity: Float)?) {
+        guard UIView.areAnimationsEnabled, !Motion.prefersCrossfade else { return }
+        func folded(_ height: CGFloat) -> CGAffineTransform {
+            CGAffineTransform(translationX: 0, y: -height * (1 - Motion.popoverStartScale) / 2)
+                .scaledBy(x: Motion.popoverStartScale, y: Motion.popoverStartScale)
+        }
+        if let old {
+            let pill = leavingReactions ?? {
+                let pill = PillLabel()
+                Self.stylePill(pill)
+                pill.isAccessibilityElement = false
+                leavingReactions = pill
+                return pill
+            }()
+            UIView.performWithoutAnimation {
+                pill.layer.removeAllAnimations()
+                pill.transform = .identity
+                pill.frame = old.frame
+                pill.text = old.text
+                pill.font = reactions.font
+                pill.textColor = Palette.ink
+                pill.layer.borderColor = reactions.layer.borderColor
+                pill.layer.cornerRadius = reactions.layer.cornerRadius
+                pill.alpha = CGFloat(old.opacity)
+                pill.isHidden = false
+                liftView.insertSubview(pill, aboveSubview: reactions)
+            }
+            let goes = reactions.isHidden
+            UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.curveLinear, .allowUserInteraction]) {
+                pill.alpha = 0
+                if goes { pill.transform = folded(old.frame.height) }
+            } completion: { done in
+                if done { pill.isHidden = true }
+            }
+        }
+        // Under the old one, a pill of the same shape needs no fade: nothing shows through.
+        guard !reactions.isHidden, old?.frame != reactions.frame else { return }
+        UIView.performWithoutAnimation {
+            reactions.layer.removeAllAnimations()
+            reactions.alpha = 0
+            reactions.transform = old == nil ? folded(reactions.bounds.height) : .identity
+        }
+        UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.curveLinear, .allowUserInteraction]) {
+            self.reactions.alpha = 1
+        }
+        Motion.animate(spring: Motion.contentSpring) { self.reactions.transform = .identity }
+    }
+
+    private static func stylePill(_ pill: UILabel) {
+        pill.textAlignment = .center
+        pill.backgroundColor = Palette.paperCard
+        pill.numberOfLines = 0
+        pill.layer.borderWidth = 0.5
+        pill.layer.borderColor = Palette.paperHairline.cgColor
+        pill.clipsToBounds = true
     }
 
     private func showPackages(_ layout: ChatRowLayout, fonts: ChatFonts) {
@@ -1970,7 +2051,8 @@ final class ChatMessageCell: UICollectionViewCell {
     /// The outline a hold lifts, in `liftView`: the bubble (or the card, the photos, the cover) with a
     /// photo's caption, a link's card over its words and the reactions' pill; what is left outside goes
     /// blank for the length of the menu. `hasPlate`: false for text with no bubble behind it.
-    func liftPath() -> (path: UIBezierPath, hasPlate: Bool)? {
+    /// A pill on its way out is part of it, so it fades instead of being cut; `pill` false leaves both out.
+    func liftPath(pill: Bool = true) -> (path: UIBezierPath, hasPlate: Bool)? {
         guard let view = focusView else { return nil }
         let frame = view.convert(view.bounds, to: liftView)
         let radius = max(view.layer.cornerRadius, view is ChatMediaView ? MessagesDesign.bubbleRadius : 0)
@@ -1982,9 +2064,10 @@ final class ChatMessageCell: UICollectionViewCell {
             let card = cardView.convert(cardView.bounds, to: liftView)
             parts.append(UIBezierPath(roundedRect: card, cornerRadius: min(max(cardView.layer.cornerRadius, MessagesDesign.bubbleRadius), card.height / 2)))
         }
-        if let pill = reactionsView {
-            let pillFrame = pill.convert(pill.bounds, to: liftView)
-            parts.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pillFrame.height / 2))
+        for pill in pill ? [reactionsView, leavingReactions].compactMap(\.self) : [] where !pill.isHidden {
+            let size = pill.bounds.size
+            let pillFrame = CGRect(x: pill.center.x - size.width / 2, y: pill.center.y - size.height / 2, width: size.width, height: size.height)
+            parts.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pill.layer.cornerRadius))
         }
         // The parts' union: appended shapes that overlap can wind against each other and leave a hole
         // where they meet.
@@ -2145,6 +2228,19 @@ final class ChatCollectionLayout: UICollectionViewLayout {
         self.width = width
         rowsHeight = y
         total = y + footer + Self.bottomPadding
+        invalidateLayout()
+    }
+
+    /// One row's new height in place: the rows after it shift, nothing else is worked out.
+    func setHeight(_ height: CGFloat, at index: Int) {
+        guard heights.indices.contains(index) else { return }
+        before = (tops, heights)
+        let shift = height - heights[index]
+        guard shift != 0 else { return }
+        heights[index] = height
+        for later in (index + 1)..<max(index + 1, tops.count) { tops[later] += shift }
+        rowsHeight += shift
+        total += shift
         invalidateLayout()
     }
 

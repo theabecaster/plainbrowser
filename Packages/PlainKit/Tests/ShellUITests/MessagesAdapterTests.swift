@@ -256,6 +256,37 @@ struct MessagesAdapterTests {
         #expect(typingAfterBothClosed.contains { !$0.typing }, "closing the last screen did not clear typing")
     }
 
+    /// From the tap's own turn until the store has it, in the order of the taps; one the store refuses
+    /// goes, and says so.
+    @Test func aReactionShowsFromTheTapAndARefusedOneGoes() async throws {
+        let backend = PreviewBackend(signedIn: true)
+        let model = MessagesServiceModel(service: MessagesService(backend: backend), defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        await until { !model.conversations.isEmpty }
+        let chat = try #require(model.conversations.first?.id)
+        await until { !model.messages(in: chat).isEmpty }
+        let message = try #require(model.messages(in: chat).last { $0.kind == .message && $0.countdown == nil && !$0.reactions.contains(where: \.isMine) })
+        func mine(_ reactions: [ChatReaction]?) -> String? { reactions?.first(where: \.isMine)?.emoji }
+        func stored() -> String? { mine(model.messages(in: chat).first { $0.id == message.id }?.reactions) }
+
+        model.toggleReaction("🦖", on: message.id, in: chat)
+        #expect(stored() == nil)
+        #expect(mine(model.reactionsAhead(in: chat)[message.id]) == "🦖", "not there in the tap's own turn")
+        // The same one again before the store answered takes it back; then another.
+        model.toggleReaction("🦖", on: message.id, in: chat)
+        #expect(model.reactionsAhead(in: chat)[message.id].map { mine($0) == nil } == true)
+        model.toggleReaction("🔥", on: message.id, in: chat)
+        await until { stored() == "🔥" && model.reactionsAhead(in: chat).isEmpty }
+        #expect(stored() == "🔥" && model.reactionsAhead(in: chat).isEmpty, "the last tap stands, and the history alone holds it")
+
+        // Gone from the store before the tap's write.
+        await backend.deleteLocally(messageID: MessagesServiceModel.string(message.id), conversationID: MessagesServiceModel.string(chat))
+        try #require(stored() == "🔥", "the thread read the deletion already")
+        model.toggleReaction("👍", on: message.id, in: chat)
+        #expect(mine(model.reactionsAhead(in: chat)[message.id]) == "👍")
+        await until { model.failure != nil }
+        #expect(model.failure != nil && model.reactionsAhead(in: chat).isEmpty, "the refused one still shows")
+    }
+
     /// Read as the screen reads: each answer names the new message, and every message it does not
     /// name is the same as before. A revision two windows back is not known: the reuse by place
     /// does not add up across windows the caller never saw.

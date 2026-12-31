@@ -316,6 +316,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// When the last rise of new rows began, for the still-finger report.
     private var lastRiseAt: ContinuousClock.Instant?
     private(set) var lastApply: Duration = .zero
+    private(set) var applyCountForTests = 0
     private(set) var lastModelChange: Duration = .zero
     private(set) var lastContinuation: Duration = .zero
     private(set) var lastTransfers: Duration = .zero
@@ -367,6 +368,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var menuHoldsRows: Bool { menuPhase != .none }
     private enum MenuPhase { case none, pressing, shown, closing }
     private var menuPhase = MenuPhase.none
+    /// The cell the menu lifts, its `liftView` held at its size until the message has landed.
+    private weak var liftedCell: ChatMessageCell?
+    /// How far across the lifted outline reached, and whether it had a pill.
+    private var lifted: (message: UUID, reach: ClosedRange<CGFloat>, hasPill: Bool)?
     /// The newest rows measured while a menu, or a cover's move, held them back. Hide covers them too
     /// (`revoke`).
     var rowsAfterMenu: [ChatRowLayout]?
@@ -399,6 +404,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     var holdProbeMessage: UUID?
     weak var holdProbeCell: ChatMessageCell?
     var holdProbeTicks = 0
+    var reactionProbe: ReactionProbe?
     #endif
     /// The card whose picture the zoom has taken the place of.
     private var hiddenPicture: UUID?
@@ -1153,7 +1159,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         refreshComposerCountdowns(for: summary)
         composer.setWaiting(!summary.isGroup ? summary.keyChanged.first.map { MessagesWording.waitingForKey($0.name) } : nil)
         if team == nil { typingChanged(summary.isReadOnly ? [] : summary.typing) }
-        let (messages, patches) = hiddenModelChanged()
+        let (messages, hidden) = hiddenModelChanged()
+        let patches = HiddenPatch.setting(model.reactionsAhead(in: conversationID), in: hidden)
         if let team {
             // Before its welcome came, an empty Plain Team chat shows the typing dots for a while.
             #if DEBUG
@@ -1316,10 +1323,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             layoutEpoch += 1
             dropLeavingRows()
         }
+        let patches = HiddenPatch.setting(model.reactionsAhead(in: conversationID), in: patches)
         measuredWidth = width
         Self.swap(&measuredMessages, messages)
         measuredPatches = patches
         measureGeneration += 1
+        #if DEBUG
+        reactionProbe?.note("measure")
+        #endif
         let generation = measureGeneration
         let group = isGroup
         let fonts = fonts
@@ -1534,6 +1545,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private enum ApplyChange {
         case plan(ChatRowsPlan)
         case tail(TailSplice)
+        /// One row on screen, changed in place by the user's own tap.
+        case row(Int, ChatRowLayout)
     }
 
     private static func matchesShownMessage(_ row: ChatRowLayout, _ message: ChatMessage) -> Bool {
@@ -1742,6 +1755,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             freshOwn = splice.freshOwn
             expanded = splice.expanded
             resolvedPlan = nil
+        case .row:
+            change = initialChange
+            newCount = rows.count
+            shape = .same
+            freshCount = 0
+            freshNewest = nil
+            freshOwn = nil
+            expanded = shownExpanded
+            resolvedPlan = nil
         }
         // The person took the history since these rows were measured: the row an upload leaves stays until
         // they let go.
@@ -1763,6 +1785,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             Signposts.signposter.endInterval(Signposts.messagesApply, interval)
             #if DEBUG
             lastApply = ContinuousClock.now - started
+            reactionProbe?.noteApply(lastApply)
+            applyCountForTests += 1
             lastShownAt = ContinuousClock.now
             onRowsShownForTests?(self)
             #endif
@@ -1927,6 +1951,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
             }
             rowsVersion += 1
+        case .row(let index, let row):
+            rows[index] = row
+            rowsVersion += 1
         }
         #if DEBUG
         if sendWatch != nil, let oldFirstRow, rows.first?.id != oldFirstRow, rows.count < oldRowCount {
@@ -1955,6 +1982,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 layout.setLayout(heights: plan.heights, tops: plan.tops, rowsHeight: plan.rowsHeight, width: width)
             case .tail(let splice):
                 layout.replaceTail(from: splice.from, heights: splice.heights, width: width)
+            case .row(let index, let row):
+                layout.setHeight(row.height, at: index)
             }
             dropOutdatedLeavingRows()
         }
@@ -1981,21 +2010,35 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 Signposts.signposter.endInterval(Signposts.messagesOpenConversation, openInterval)
                 self.openInterval = nil
             }
-        } else if let plan = resolvedPlan, shape == .same {
+        } else if shape == .same {
+            let plan = resolvedPlan
             setRowsLayout()
             // Cells UIKit keeps off screen take their new shape before a scroll brings them back
             // (`reconfigureKept`).
-            let reshaped = plan.changedInPlace
+            var reshaped = plan?.changedInPlace ?? [], reacted = plan?.reacted ?? []
+            if case .row(let index, _) = change { (reshaped, reacted) = ([index], [index]) }
             // A face leaves one message for another, and the rows make and close its room in the same move.
-            let seenMoved = isGroup && plan.seenMoved
+            let seenMoved = isGroup && plan?.seenMoved == true
             // A key change or a request accepted folds its rows, and "Sent" arriving lifts the chat by its
             // line: they glide. With Reduce Motion "Sent" is there at once: a crossfade of the history for
             // every message is no better.
-            let lineGlides = plan.lineArrives && !Motion.prefersCrossfade
-            let settles = plan.settles || animates || seenMoved || coverMovesRunning > 0 || lineGlides
+            let lineGlides = plan?.lineArrives == true && !Motion.prefersCrossfade
+            // A reaction on screen makes or gives back its room in one move with its pill. One further up
+            // changes unseen. Under a menu the rows are blurred and take their places at once: the closing menu
+            // reads the history's final offset, and with the drawn one still on its way it would jump by the
+            // difference.
+            let reactionMoves = !menuHoldsRows && reacted.contains { collectionView.cellForItem(at: IndexPath(item: $0, section: 0)) != nil }
+            // The message in the menu takes its pill before the menu asks where to land: asked first, the
+            // message lands on its old place, cut to its old outline, and jumps once it is down.
+            if case .row(let index, let row) = change, menuHoldsRows, !Motion.prefersCrossfade,
+               let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell {
+                cell.configure(row, fonts: fonts, pictures: pictures, media: mediaContext)
+                reshaped = []
+            }
+            let settles = plan?.settles == true || animates || reactionMoves || seenMoved || coverMovesRunning > 0 || lineGlides
             // A reconfigure lays every visible row out in its new place at once, so a move does it after its
             // own layout pass.
-            if !settles || Motion.prefersCrossfade { reconfigureKept(reshaped) }
+            if settles, Motion.prefersCrossfade { reconfigureKept(reshaped) }
             let folds = teamCardFolds && moves.isEmpty
             if settles, Motion.prefersCrossfade, moves.values.contains(true) {
                 // Reduce Motion: Hide covers in one frame, so no crossfade ever draws a covered message.
@@ -2097,6 +2140,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 cancelAutomaticOffsetAnimation()
                 settle()
                 reconfigureVisible()
+                // Last: a row this change pushed off the screen was in view before it.
+                reconfigureKept(reshaped)
             }
         } else if case .appended(let from) = shape {
             let added = (from..<rows.count).map { IndexPath(item: $0, section: 0) }
@@ -4360,8 +4405,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    private func react(_ emoji: String, to message: ChatMessage) {
+    func react(_ emoji: String, to message: ChatMessage) {
         Signposts.signposter.emitEvent(Signposts.messagesReact, "\(emoji)")
+        #if DEBUG
+        if ReactionProbe.isOn {
+            reactionProbe?.clear()
+            reactionProbe = ReactionProbe(self, message: message.id)
+        }
+        reactionProbe?.note("react")
+        #endif
         // On someone else's running countdown, 👍, ⏳ and 👎 are the vote: sent as the answer, and the same
         // one again takes it back.
         if let c = message.countdown, !c.isMine, c.isRunning(at: Date()),
@@ -4369,7 +4421,30 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             answerCountdown(c.myAnswer == answer ? nil : answer, on: message)
             return
         }
-        model.toggleReaction(emoji, on: message.id, in: conversationID)
+        toggleReaction(emoji, on: message.id)
+    }
+
+    /// The pill answers in the tap's own turn: the store's word for it comes after a write and a measure
+    /// off the main thread, and finds the row as it is.
+    func toggleReaction(_ emoji: String, on id: UUID) {
+        model.toggleReaction(emoji, on: id, in: conversationID)
+        guard hasShownFirstRows, coverMovesRunning == 0, layoutEpoch == shownLayoutEpoch, columnWidth == measuredWidth,
+              let index = indexByMessage[id], rows.indices.contains(index), case .bubble(let rowID, var bubble) = rows[index].row,
+              rows[index].cover == nil, bubble.message.countdown == nil,
+              let reactions = model.reactionsAhead(in: conversationID)[id] ?? model.messages(in: conversationID).last(where: { $0.id == id })?.reactions,
+              reactions != bubble.message.reactions else { return }
+        bubble.message.reactions = reactions
+        guard let row = measured(.bubble(rowID, bubble), at: index, updateCache: !measureInFlight) else { return }
+        // Rows that came under the menu wait without this reaction: they are measured again with it.
+        let rowsWait = rowsAfterMenu != nil
+        // A measure under way began without it.
+        let synced = shownInputsVersion == inputsVersion
+        inputsVersion &+= 1
+        if synced { shownInputsVersion = inputsVersion }
+        // What the rows now show: a refusal before the model's next turn must still read as a change.
+        measuredPatches = HiddenPatch.setting(model.reactionsAhead(in: conversationID), in: measuredPatches)
+        apply(.row(index, row))
+        if rowsWait { measure(measuredMessages, patches: measuredPatches, width: measuredWidth) }
     }
 
     private func copy(_ message: ChatMessage) {
@@ -4766,6 +4841,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
+        #if DEBUG
+        reactionProbe?.note("menu closes")
+        #endif
         hideMenuBackdrop(animator)
         menuMessage = nil
         countdownMenuWatch?.cancel()
@@ -4779,6 +4857,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let hold = menuHold
         let landed = { [weak self] in
             guard let self, hold == self.menuHold else { return }
+            #if DEBUG
+            self.reactionProbe?.note("menu landed")
+            #endif
             self.endMenuDrop()
             self.releaseRows(heldBy: hold)
             // The rows' fallback below may have released them before the message was back.
@@ -4828,6 +4909,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func releaseRows(heldBy hold: Int) {
         guard menuHoldsRows, hold == menuHold else { return }
         menuPhase = .none
+        liftedCell?.holdsLiftSize = false
+        liftedCell = nil
         defer {
             if countdownMeasureWaits {
                 countdownMeasureWaits = false
@@ -4909,14 +4992,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
         highlightPreviewForItemAt indexPath: IndexPath
     ) -> UITargetedPreview? {
-        preview(for: configuration, at: indexPath)
+        liftedCell?.holdsLiftSize = false
+        liftedCell = nil
+        lifted = nil
+        return preview(for: configuration, at: indexPath)
     }
 
     func collectionView(
         _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
         dismissalPreviewForItemAt indexPath: IndexPath
     ) -> UITargetedPreview? {
-        preview(for: configuration, at: indexPath)
+        #if DEBUG
+        reactionProbe?.note("landing place asked")
+        #endif
+        return preview(for: configuration, at: indexPath)
     }
 
     /// The message lifts by itself; the sender's face and name, the footer and the seen faces stay in
@@ -4932,13 +5021,61 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
               cell.liftView.window != nil else { return nil }
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
+        // The system scales the landing message to the lifted one's width: one with a pill at its side and one
+        // without would show the words twice. Both reach as far as any pill will, by a speck in the clear.
+        let hasPill = cell.reactionsView != nil, bounds = shape.path.bounds
+        var reach = bounds.minX...bounds.maxX
+        let from = lifted.flatMap { $0.message == cell.message?.id ? $0 : nil }
+        for other in from.map({ [$0.reach] }) ?? pillReaches(at: path.item, in: cell) {
+            reach = min(reach.lowerBound, other.lowerBound)...max(reach.upperBound, other.upperBound)
+        }
+        let speck = CGSize(width: 0.5, height: 0.5)
+        if reach.lowerBound < bounds.minX { shape.path.append(UIBezierPath(rect: CGRect(origin: CGPoint(x: reach.lowerBound, y: bounds.midY), size: speck))) }
+        if reach.upperBound > bounds.maxX {
+            shape.path.append(UIBezierPath(rect: CGRect(origin: CGPoint(x: reach.upperBound - speck.width, y: bounds.midY), size: speck)))
+        }
         parameters.visiblePath = shape.path
+        if let from {
+            // A shadow around a pill that is still fading in or out reads as an empty pill. Its path starts at
+            // the outline's own corner.
+            if from.hasPill != hasPill, let plain = cell.liftPath(pill: false)?.path {
+                plain.apply(CGAffineTransform(translationX: -shape.path.bounds.minX, y: -shape.path.bounds.minY))
+                parameters.shadowPath = plain
+            }
+        } else if let id = cell.message?.id {
+            lifted = (id, reach, hasPill)
+        }
+        if liftedCell == nil {
+            liftedCell = cell
+            cell.holdsLiftSize = true
+        }
         // Text with no bubble (emoji alone) casts no box of shadow around itself.
         if !shape.hasPlate { parameters.shadowPath = UIBezierPath() }
         #if DEBUG
         holdProbeCell = cell
         #endif
         return UITargetedPreview(view: cell.liftView, parameters: parameters)
+    }
+
+    /// Across `cell.liftView`, the pills the menu's reactions can give the message: a new emoji beside those it
+    /// has, or one more of any of them. Every emoji is as wide.
+    private func pillReaches(at index: Int, in cell: ChatMessageCell) -> [ClosedRange<CGFloat>] {
+        guard team == nil, rows.indices.contains(index), rows[index].cover == nil, case .bubble(let id, var bubble) = rows[index].row,
+              bubble.message.kind == .message, bubble.message.delivery != .failed else { return [] }
+        let now = bubble.message.reactions
+        let fresh = model.quickReactions.row.first { emoji in !now.contains { $0.emoji == emoji } }
+        return ([fresh].compactMap(\.self) + now.filter { !$0.isMine }.map(\.emoji)).compactMap { emoji in
+            bubble.message.reactions = ChatReaction.setting(mine: emoji, in: now)
+            return measured(.bubble(id, bubble), at: index, updateCache: false)?.reactions.map { cell.placed($0) }.map { $0.minX...$0.maxX }
+        }
+    }
+
+    /// One row on screen as it would be with `row` in its place.
+    private func measured(_ row: ChatTimeline.Row, at index: Int, updateCache: Bool) -> ChatRowLayout? {
+        ChatMeasurer.measureTail(
+            [row], startsAtFirstRow: index == 0, afterBubble: index > 0 && rows[index - 1].row.isBubble, width: measuredWidth,
+            isGroup: isGroup, fonts: fonts, expanded: shownExpanded, editsShown: editsShown, cache: &measureCache, updateCache: updateCache
+        ).first
     }
 
     // MARK: Taps and swipes
@@ -5171,6 +5308,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     func jumpForTests(to message: UUID) { scroll(to: message, flash: false) }
     func findEarlierForTests(_ message: UUID) { findEarlier(message) }
     func holdRowsForTests() { menuPhase = .shown }
+    var measuresAreOverForTests: Bool { !measureInFlight && !measureQueued && shownGeneration == measureGeneration }
     func toggleEditsForTests(_ id: UUID) {
         guard let message = shownMessages().first(where: { $0.id == id }) else { return }
         toggleEdits(of: message)

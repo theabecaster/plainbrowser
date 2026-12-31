@@ -29,6 +29,8 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     var seenMoved = false
     /// `.same`: a key change accepted or a request's wait over: the rows close up in a glide.
     var settles = false
+    /// `.same`: the rows whose reactions read differently: the pill and the rows beside it move together.
+    var reacted: [Int] = []
     /// "Sent" (or "Not sent") came under an own message that had no line.
     var lineArrives = false
     /// Messages that came in below the first row that stayed.
@@ -143,8 +145,9 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 // A bar gives way to words as tall as it: a cell kept off screen must hear of it too, or it comes
                 // back with its bar.
                 let footerMoved = (a.footerBar == nil) != (b.footerBar == nil) || a.footerText != b.footerText
-                if a.height != b.height || a.cover != b.cover || seen || footerMoved { plan.changedInPlace.append(i) }
+                if a.height != b.height || a.cover != b.cover || seen || footerMoved || a.reactionText != b.reactionText { plan.changedInPlace.append(i) }
                 if seen { plan.seenMoved = true }
+                if a.reactionText != b.reactionText, a.cover == nil, b.cover == nil { plan.reacted.append(i) }
                 if a.footer == nil, b.footer != nil, case .bubble(_, let bubble) = b.row, bubble.message.isOwn { plan.lineArrives = true }
                 if (a.keyChange?.isPending == true && b.keyChange?.isPending == false) || (a.footerWaits && !b.footerWaits) {
                     plan.settles = true

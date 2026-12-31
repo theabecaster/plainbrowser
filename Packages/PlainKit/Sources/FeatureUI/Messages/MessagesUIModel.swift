@@ -203,6 +203,26 @@ nonisolated public struct ChatReaction: Hashable, Sendable {
         self.people = people
         self.reactorsKey = reactorsKey
     }
+
+    /// `reactions` with the user's own set to `emoji` (nil: taken back): one per person, a new kind last.
+    public static func setting(mine emoji: String?, in reactions: [ChatReaction]) -> [ChatReaction] {
+        guard reactions.first(where: { $0.isMine })?.emoji != emoji else { return reactions }
+        var out = reactions.compactMap { reaction -> ChatReaction? in
+            guard reaction.isMine else { return reaction }
+            var reaction = reaction
+            reaction.count -= 1
+            reaction.isMine = false
+            return reaction.count > 0 ? reaction : nil
+        }
+        guard let emoji else { return out }
+        if let index = out.firstIndex(where: { $0.emoji == emoji }) {
+            out[index].count += 1
+            out[index].isMine = true
+        } else {
+            out.append(ChatReaction(emoji: emoji, count: 1, isMine: true))
+        }
+        return out
+    }
 }
 
 nonisolated public struct ChatMedia: Identifiable, Hashable, Sendable {
@@ -758,6 +778,9 @@ public protocol MessagesUIModel: ChatGalleryModel {
     func discard(_ message: UUID, in conversation: UUID)
     /// Adds the user's reaction, or takes it back when it is already theirs.
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID)
+    /// The reactions of messages whose tap the history does not hold yet, by message. A refused one is gone
+    /// from here, and the message reads as the history has it.
+    func reactionsAhead(in conversation: UUID) -> [UUID: [ChatReaction]]
     /// The quick reactions' row, adapted to the emoji the account uses. Read as a menu opens, so it is
     /// a stored value.
     var quickReactions: QuickReactions { get }
@@ -852,6 +875,7 @@ nonisolated public struct ChatCommentMention: Hashable, Sendable {
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
     public var quickReactions: QuickReactions { .defaults }
+    public func reactionsAhead(in conversation: UUID) -> [UUID: [ChatReaction]] { [:] }
     public func setPinOrder(_ conversations: [UUID]) {}
     public func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {
         send(text: text, mentions: mentions, card: card, replyingTo: replyingTo, in: conversation)

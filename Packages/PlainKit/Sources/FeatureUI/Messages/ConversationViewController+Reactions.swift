@@ -93,7 +93,7 @@ extension ConversationViewController {
             answerCountdown(nil, on: message)
         } else if message.reactions.contains(where: { $0.emoji == emoji && $0.isMine }) {
             Signposts.signposter.emitEvent(Signposts.messagesReact, "\(emoji)")
-            model.toggleReaction(emoji, on: message.id, in: conversationID)
+            toggleReaction(emoji, on: message.id)
         }
     }
 }

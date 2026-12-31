@@ -141,6 +141,9 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   slot (it never needs that slot). Two build jobs there run one after the other. A running build job says so beside its
   slot lock (`<lock>.build`, its pid and start time); any other running job counts as a simulator, so no new
   simulator job starts beside it.
+- Each job in a slot has a temp folder of its own (`pjob<pid>` in the user temp folder), removed however
+  the job ends: `TMPDIR`, and through `DIRHELPER_USER_DIR_SUFFIX` (undocumented by Apple) also what
+  Foundation returns as the temp and cache folders. `mktemp -t`, simulators and phone jobs do not follow it.
 - Every job appends one line to the host's `~/plain-lanes/.queue.log` (this Mac:
   `~/Library/Logs/plain-queue.log`), tab-separated: lane, host, slot, queued, started and ended
   (epoch seconds), wait and run (seconds), exit status. The job ends with
@@ -461,8 +464,8 @@ create, delete or boot simulators by hand, and never delete set devices.
   other configured set once without waiting (under the same shared maintenance-lock rule),
   reconciles any free set with a device left booted, and releases that lock at once (errors print a
   line and do not fail the claim). On exit (including `INT`, `TERM` and `HUP`),
-  `sim_set_release_devices` shuts down every device the job used (reporting any failure on stderr
-  while preserving exit status). Every script shutdown uses `_sim_set_shutdown` (bounded and
+  `sim_set_release_devices` shuts down every device the job used and puts its clean copy back, so the
+  space returns at once (reporting any failure on stderr while preserving exit status). Every script shutdown uses `_sim_set_shutdown` (bounded and
   checked) or `sim_set_release_devices` on exit. If a job is killed, the kernel frees the set lock when the claiming
   shell exits; orphaned children do not hold the lock and are stopped by the next claim's shutdown.
 - **Reset by restore (erase fallback).** Before touching a device's folder, `sim_set_reset` confirms
@@ -479,6 +482,9 @@ create, delete or boot simulators by hand, and never delete set devices.
   clone and needs no free space, so the 25 GB free-space threshold applies to priming only: reset
   falls back to `xcrun simctl erase` when priming is needed with under 25 GB free, when priming or
   the restore copy fails (removing any partial or bad clean copy), or when `PLAIN_SIM_RESET=erase`.
+  A device put back at the end of a job carries a mark (`data/.plain-clean-now`) and is not reset
+  again; the next `sim_set_reset` removes the mark before anything boots, and any doubt (a boot since,
+  other data, another runtime build) means a full reset.
 - **Quiet daemons.** Kept from the earlier template work: before saving `plain-clean/`,
   `sim_set_prime` disables background daemons no job needs (`SIM_QUIET_LABELS`: Apple Intelligence,
   Siri, speech, Fitness, photo analysis) with `launchctl disable` and turns off the wallpaper

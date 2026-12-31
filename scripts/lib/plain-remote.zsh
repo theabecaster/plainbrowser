@@ -110,6 +110,8 @@
 # seen on the test Macs' network (seconds to a minute) and as long as the ssh client's own keepalive
 # limit, so a client and its job give up on a dead connection at about the same time. The job's
 # command reads no stdin (/dev/null). This Mac's slots work the same way.
+# A job in a slot of a test Mac or of this Mac has a temp folder of its own, gone when it ends (inner,
+# "own temp folder"): what its tests leave there never stays on the disk.
 # Settings (the environment, else the main checkout's scripts/local.env):
 #   PLAIN_ACTIONS_SLOTS=4  how many jobs run on GitHub's Macs at once, 1 to 4 (the account gets 5).
 #   PLAIN_ACTIONS_DENY="lane ..."  lanes (or branches) that never go to GitHub, which is public; one
@@ -662,8 +664,50 @@ sweep() {
     rm -rf "$f"
   done
 }
+# The own temp folder of a job in a slot of a Mac, pjob<pid of this shell> in the user temp folder:
+# TMPDIR and, for Foundation, which asks the system, the suffix the system puts behind the user temp
+# and cache folders (Apple documents it nowhere; without it tests write where they did before). A
+# phone job has none: its command is not under this shell. docs/development.md, "Test Macs".
+# drop_tmp removes $1 only when its name and place are ours. Tests leave folders they made read-only.
+drop_tmp() {
+  case $1 in "$tb"/pjob[0-9]*|"$cb"/pjob[0-9]*) ;; *) return 0 ;; esac
+  case ${1##*/pjob} in ""|*[!0-9]*) return 0 ;; esac
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || return 0
+  rm -rf "$1" 2>/dev/null
+  [ -e "$1" ] || return 0
+  chmod -R u+rwx "$1" 2>/dev/null; sleep 1; rm -rf "$1" 2>/dev/null
+  [ ! -e "$1" ]
+}
+mytmp="" tb="" cb="" pg=""
+make_tmp() {
+  case $slot in 1|2|1+2|local|local-2) ;; *) return 0 ;; esac
+  [ -z "$desk" ] || return 0
+  if [ -n "${PLAIN_REMOTE_TMP:-}" ]; then tb=$t/T cb=$t/C; mkdir -p "$tb" "$cb"
+  else tb=$(getconf DARWIN_USER_TEMP_DIR) cb=$(getconf DARWIN_USER_CACHE_DIR); tb=${tb%/} cb=${cb%/}; fi
+  case $tb in /*/T) ;; *) return 0 ;; esac
+  case $cb in /*/C) ;; *) return 0 ;; esac
+  # Those of jobs killed with everything around them: their shell is gone and nothing was made there
+  # for 10 minutes (the watchdog ends what is left of such a job long before).
+  for f in "$tb"/pjob[0-9]* "$cb"/pjob[0-9]*; do
+    [ -d "$f" ] || continue
+    kill -0 "${f##*/pjob}" 2>/dev/null && [ "${f##*/pjob}" != $$ ] && continue
+    [ "${f##*/pjob}" = $$ ] || [ -n "$(find "$f" -maxdepth 0 -mmin +10 2>/dev/null)" ] || continue
+    drop_tmp "$f"
+  done
+  mkdir -m 700 "$tb/pjob$$" 2>/dev/null || { echo "plain-remote: no temp folder of its own for this job" >&2; return 0; }
+  mytmp=pjob$$
+  export TMPDIR="$tb/$mytmp/" DIRHELPER_USER_DIR_SUFFIX=$mytmp
+}
+end_tmp() {
+  [ -n "$mytmp" ] || return 0
+  # A job stopped by a signal here may still be ending: its group first, as long as the watchdog gives it.
+  n=0; while [ -n "$pg" ] && kill -0 -"$pg" 2>/dev/null && [ $n -lt "$kill_wait" ]; do sleep 1; n=$((n + 1)); done
+  drop_tmp "$tb/$mytmp" && drop_tmp "$cb/$mytmp" || echo "plain-remote: the temp folder of this job did not go whole; a later job removes it" >&2
+  mytmp=""
+}
 done_job() {
   sweep
+  end_tmp
   # The results are whole: the client may fetch them and remove the folder.
   [ -n "$desk" ] && [ -d "${PLAIN_REMOTE_OUT:-}" ] && : >"$PLAIN_REMOTE_OUT/.done"
   release
@@ -675,7 +719,7 @@ done_job() {
 }
 jp="" dp=""
 # A job in the desktop session is waited for: its agent ends before the phone and the slot are free.
-stop_job() { [ -n "$dp" ] && kill "$dp" 2>/dev/null; [ -n "$jp" ] && kill -TERM -"$jp" 2>/dev/null; [ -n "$desk" ] && [ -n "$jp" ] && wait "$jp" 2>/dev/null; jp="" dp=""; }
+stop_job() { pg=$jp; [ -n "$dp" ] && kill "$dp" 2>/dev/null; [ -n "$jp" ] && kill -TERM -"$jp" 2>/dev/null; [ -n "$desk" ] && [ -n "$jp" ] && wait "$jp" 2>/dev/null; jp="" dp=""; }
 trap "stop_job; done_job 129; exit 129" HUP
 trap "stop_job; done_job 130; exit 130" INT
 trap "stop_job; done_job 143; exit 143" TERM
@@ -686,6 +730,7 @@ if [ -z "$here" ]; then
 fi
 cd "$dir" || { echo "plain-remote: no folder $dir" >&2; done_job 1; exit 1; }
 sweep
+make_tmp
 # The folder for a phone job'\''s results; one nobody brought home goes after a day.
 if [ -n "$desk" ] && [ -n "${PLAIN_REMOTE_OUT:-}" ]; then
   mkdir -p "$PLAIN_REMOTE_OUT"

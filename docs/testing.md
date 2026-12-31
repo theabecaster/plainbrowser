@@ -59,7 +59,8 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
   one exception: a change in `tools/plain-friends/` or `docs/help/` runs it, "Plain Team's eval"). A change to the job queue
   (`scripts/lib/plain-remote.zsh`) runs its own tests with `scripts/check.sh --lint`
   (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot; its
-  tests run 12 at a time, about 40 s on a quiet Mac).
+  tests run 12 at a time, about 40 s on a quiet Mac). So does one to the simulator sets
+  (`scripts/lib/sim.zsh`): `scripts/lib/sim-test.zsh`, with a stand-in for `simctl`.
 
 ## Waiting in the queue
 

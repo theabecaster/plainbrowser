@@ -302,6 +302,146 @@ extension MessagesEngine {
         await pair.stop()
     }
 
+    /// An acknowledgement and its rows belong to the same queue position.
+    @Test(arguments: [true, false]) func anAcknowledgementBelongsToTheQueuePositionOfItsRows(isRefused: Bool) async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        let ben = pair.ben, server = pair.server, lists = WriteRetryGate(), entered = Mutex(false)
+        let device = try #require(await ben.engine.own?.device), store = try #require(await ben.engine.store)
+        try await send(["one", "two"], pair)
+        await lists.close()
+        await ben.engine.setPublishHook { stage in
+            if stage == .beforeRead {
+                entered.withLock { $0 = true }
+                await lists.wait()
+            }
+            return true
+        }
+        let first = Task { await ben.engine.drainQueue() }
+        try await eventually("the batch is stored and being shown") { entered.withLock { $0 } }
+        let place = await ben.engine.committedQueue()
+        await server.takeBackQueue(of: device, by: 2)
+        try await send(["three"], pair)
+        if isRefused {
+            try await store.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER refuse_reset BEFORE UPDATE OF queue_committed ON account WHEN new.queue_committed = 0
+                    BEGIN SELECT RAISE(ABORT, 'refused'); END
+                    """)
+            }
+        }
+        #expect(await ben.engine.drainQueue() == false)
+        #expect(await ben.engine.committedQueue() == (isRefused ? place : 0))
+        try await send(["four", "five"], pair)
+        await lists.open()
+        _ = await first.value
+        #expect(await server.queuedRows(of: device) == 3)
+        if isRefused { try await store.write { db in try db.execute(sql: "DROP TRIGGER refuse_reset") } }
+        try await eventually("the queue is read again") { await ben.engine.drainQueue() }
+        #expect(await ben.texts(in: pair.conversation) == ["seed", "one", "two", "three", "four", "five"])
+        #expect(await server.queuedRows(of: device) == 0)
+        await ben.engine.setPublishHook(nil)
+        await pair.stop()
+    }
+
+    /// A batch that waits its turn is taken at the queue position it was asked at.
+    @Test(arguments: [true, false]) func aWaitingBatchBelongsToItsQueuePosition(isRefused: Bool) async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        let ben = pair.ben, server = pair.server, lists = WriteRetryGate(), entered = Mutex(false)
+        let device = try #require(await ben.engine.own?.device), store = try #require(await ben.engine.store)
+        try await send(["one"], pair)
+        await lists.close()
+        await ben.engine.setPublishHook { stage in
+            if stage == .beforeRead {
+                entered.withLock { $0 = true }
+                await lists.wait()
+            }
+            return true
+        }
+        let first = Task { await ben.engine.drainQueue() }
+        try await eventually("the first batch is being shown") { entered.withLock { $0 } }
+        let place = await ben.engine.committedQueue(), gate = await ben.engine.processGate
+        try await send(["old"], pair)
+        let second = Task { await ben.engine.drainQueue() }
+        try await eventually("the second batch waits behind it") { await ben.engine.processGate != gate }
+        await server.takeBackQueue(of: device, by: 2)
+        if isRefused {
+            try await store.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER refuse_reset BEFORE UPDATE OF queue_committed ON account WHEN new.queue_committed = 0
+                    BEGIN SELECT RAISE(ABORT, 'refused'); END
+                    """)
+            }
+        }
+        #expect(await ben.engine.drainQueue() == false)
+        try await send(["two", "three"], pair)
+        await lists.open()
+        _ = await first.value
+        #expect(await second.value == false)
+        #expect(await ben.engine.committedQueue() == (isRefused ? place : 0))
+        if isRefused { try await store.write { db in try db.execute(sql: "DROP TRIGGER refuse_reset") } }
+        try await eventually("the queue is read again") { await ben.engine.drainQueue() }
+        #expect(await ben.texts(in: pair.conversation) == ["seed", "one", "two", "three"])
+        #expect(await server.queuedRows(of: device) == 0)
+        await ben.engine.setPublishHook(nil)
+        await pair.stop()
+    }
+
+    /// A row whose sender's devices are still being fetched is stored at the queue position it was
+    /// read at.
+    @Test func aRowIsStoredAtTheQueuePositionItWasReadAt() async throws {
+        let pair = try await seeded()
+        let ben = pair.ben, server = pair.server
+        let cal = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
+        try await cal.signUp(name: "cal", handle: "cal")
+        await cal.engine.setActive(true)
+        try await ben.engine.closeForTest()
+        let device = try #require(await ben.engine.own?.device), place = await ben.engine.committedQueue()
+        _ = try await cal.engine.createGroup(name: "Trip", memberAccountIDs: [await ben.accountID])
+        try await eventually("its row waits") { await server.queuedRows(of: device) > 0 }
+        let devices = "/v1/accounts/\(await cal.accountID)/devices"
+        await server.hold(devices, of: "ben")
+        let first = Task { await ben.engine.drainQueue() }
+        try await eventually("the row waits for the devices") { await server.waitingCount(devices) > 0 }
+        await server.takeBackQueue(of: device, by: UInt64(await server.queuedRows(of: device)) + 1)
+        #expect(await ben.engine.drainQueue() == false)
+        #expect(await ben.engine.committedQueue() == 0)
+        await server.release(devices)
+        #expect(await first.value == false)
+        #expect(await ben.engine.committedQueue() == 0)
+        try await send(["one", "two", "three"], pair)
+        try await eventually("the queue is read") { await ben.engine.drainQueue() }
+        #expect(await ben.engine.committedQueue() > place)
+        #expect(await ben.texts(in: pair.conversation) == ["seed", "one", "two", "three"])
+        #expect(await server.queuedRows(of: device) == 0)
+        await cal.engine.setActive(false)
+        await cal.probe.stop()
+        await pair.stop()
+    }
+
+    /// An acknowledgement's answer is recorded at the queue position it was asked at.
+    @Test func anAnswerIsRecordedAtItsQueuePosition() async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        let ben = pair.ben, server = pair.server, ack = "/v1/queue/ack"
+        let device = try #require(await ben.engine.own?.device)
+        try await send(["one", "two"], pair)
+        await server.holdAnswers(ack, of: "ben", true)
+        let first = Task { await ben.engine.drainQueue() }
+        try await eventually("the answer waits") { await server.answersWaiting(ack) == 1 }
+        await server.takeBackQueue(of: device, by: 2)
+        try await send(["three"], pair)
+        #expect(await ben.engine.drainQueue() == false)
+        await server.stopHoldingAnswers(ack)
+        await server.releaseAnswers(ack)
+        _ = await first.value
+        try await eventually("the queue is read again") { await ben.engine.drainQueue() }
+        #expect(await ben.texts(in: pair.conversation) == ["seed", "one", "two", "three"])
+        #expect(await server.queuedRows(of: device) == 0)
+        await pair.stop()
+    }
+
     /// One reset, then the phone is connected: with rows waiting, and with an empty queue.
     @Test(arguments: [true, false]) func aQueueBehindThisPhonesPlaceIsReadFromItsStartOnce(isEmpty: Bool) async throws {
         let pair = try await seeded()

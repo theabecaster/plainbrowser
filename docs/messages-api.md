@@ -606,11 +606,12 @@ Rules:
    or held record, a failure record (protocol §11), a state change, or an ignored `void` or unknown
    kind. Acknowledge through `q` only when every row ≤ `q` is processed. Extensions never
    acknowledge. An acknowledgement whose answer was lost goes again with the next batch and on
-   the next connect, so the last batch's is not left out.
-2. **[app]** Photos and card images up to 2 MB are fetched before their row is acknowledged. A fetch that fails for good (410 `gone`, 403, a wrong hash) records the attachment as
-   unavailable and does not hold the queue. A transient failure (network, 5xx) commits the
-   message and holds the acknowledgement at that row until the attachment is stored, gone or
-   expired (storage S6.4, S6.8); later rows are still processed and shown.
+   the next connect, so the last batch's is not left out. What is committed is shown before the
+   acknowledgement and the read position (§7) are sent (storage S6.8).
+2. **[app]** No attachment holds the acknowledgement (storage S6.4). The commit that stores a
+   message stores a durable record of each of its attachments too; the bytes are fetched after it.
+   A fetch that fails for good (410 `gone`, 403, a wrong hash) records the attachment as
+   unavailable; after a transient failure (network, 5xx) it is fetched again.
 3. **[app]** The device may treat `q` as processed without a row only when `q` ≤
    `expired_through`. If `expired_through` exceeds its last processed `q`, the list shows "Some
    messages could not be delivered." once, and membership chains recover from their gap on the next

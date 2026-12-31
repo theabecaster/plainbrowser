@@ -1278,7 +1278,25 @@ extension MessagesEngine {
     /// `receipt`). `read` goes only with the switch On and in an active conversation, and stands
     /// for `delivered` too.
     func flushReceipts() async {
-        guard let s = scope, let store = s.store, !pendingDelivered.isEmpty || !pendingRead.isEmpty else { return }
+        guard await storeReceipts() else { return }
+        await sendDueReadPositions()
+        wakeOutbox()
+    }
+
+    /// Tells the server the positions `storeReceipts` stored, then lets their receipts go.
+    func sendDueReadPositions() async {
+        guard let s = scope, !s.readPositionsDue.isEmpty else { return }
+        let due = s.readPositionsDue
+        s.readPositionsDue = []
+        for conversation in due { await sendReadPosition(conversation) }
+        wakeOutbox()
+    }
+
+    /// The local half of `flushReceipts`: asks nothing of the network, so what is on screen is read
+    /// before the lists that show it go out. True when it stored any.
+    @discardableResult
+    func storeReceipts() async -> Bool {
+        guard let s = scope, let store = s.store, !pendingDelivered.isEmpty || !pendingRead.isEmpty else { return false }
         let delivered = pendingDelivered, read = pendingRead
         pendingDelivered = [:]
         pendingRead = [:]
@@ -1340,7 +1358,7 @@ extension MessagesEngine {
             }
         }
         guard flushed != nil else {
-            guard s.live else { return }
+            guard s.live else { return false }
             // Before what came since; the switch turned meanwhile silences these alone.
             let silent = s.readsSilenced != silenced
             for (conversation, senders) in delivered {
@@ -1351,11 +1369,11 @@ extension MessagesEngine {
                     ReadTarget(client: $0.client, seq: $0.seq, silent: $0.silent || silent, retried: true)
                 }, at: 0) }
             }
-            return retryOwedWritesLater()
+            retryOwedWritesLater()
+            return false
         }
-        // The batch publishes the list after this; a held message's release publishes its own.
-        for conversation in read.keys { await sendReadPosition(conversation) }
-        wakeOutbox()
+        s.readPositionsDue.formUnion(read.keys)
+        return true
     }
 
     /// This account's `read` in a group (protocol §9 `receipt`; docs/decisions.md, "Messages: who

@@ -2256,19 +2256,11 @@ import Testing
             try await eventually("change count moved while ack is held", seconds: 5) {
                 await MainActor.run { service.messageChangeCount(for: ben.dm) > before }
             }
-            #expect(await server.answersWaiting("/v1/queue/ack") >= 1, "the change count moved before the ack returned")
-            let afterCommit = await MainActor.run { service.messageChangeCount(for: ben.dm) }
-            await server.releaseAnswers("/v1/queue/ack")
-            try await eventually("messagesChanged bumps again and reloads") {
-                await MainActor.run {
-                    service.messageChangeCount(for: ben.dm) > afterCommit
-                        && thread.messages.contains { item in
-                            guard item.id == cardID else { return false }
-                            if case .unsent = item.content { return true }
-                            return false
-                        }
-                }
+            try await eventually("the thread reloads while the ack is held") {
+                await MainActor.run { thread.messages.contains { $0.id == cardID && $0.content == .unsent } }
             }
+            #expect(await server.answersWaiting("/v1/queue/ack") >= 1, "both came before the ack returned")
+            await server.releaseAnswers("/v1/queue/ack")
             await stop([ana, ben.device])
         } catch {
             await server.releaseAnswers("/v1/queue/ack")

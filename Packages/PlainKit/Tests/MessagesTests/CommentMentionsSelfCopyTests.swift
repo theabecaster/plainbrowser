@@ -5,6 +5,10 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
+extension MessagesEngine {
+    fileprivate var batchWaitsForTakeBack: Bool { !current.commentLateScanWaiters.isEmpty || !current.commentTakeBackWaiters.isEmpty }
+}
+
 /// Comment mentions across the author's own phones, and the tap's catch-up: two engines signed in
 /// to the same account, the second with the account key the first made (as iCloud Keychain carries
 /// it).
@@ -161,6 +165,114 @@ import Testing
             return first == 0 && second == 0
         }
         await stop([ana, ana2, ben])
+    }
+
+    /// The same with the acknowledgement stalled: the open chat never shows the card it takes back.
+    @Test func test52_aLateSelfCopyIsNeverShownWhileTheAcknowledgementWaits() async throws {
+        let (ana, ana2, ben, benID, dm) = try await scene()
+        await ana.engine.setActive(false)
+        try await eventually("ana is away") { await ana.probe.connection != .connected }
+        let id = newComment()
+        let stored = comment(id, by: await ana2.accountID, mentioning: [benID])
+        _ = await ana2.engine.postComment(draft(id, to: [benID])) { .success(stored) }
+        try await eventually("ben has the card") { await mentionCards(ben, in: dm).count == 1 }
+        _ = await ben.send("after the card", in: dm)
+        let tapped = Date(timeIntervalSince1970: Double(clock.now) / 1000)
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped) == .deleted)
+
+        let service = await MainActor.run { MessagesService(backend: ana.engine) }
+        let thread = await MainActor.run { service.thread(for: dm) }
+        try await eventually("the thread loaded") { await thread.isLoaded }
+        let watch = Task { @MainActor in
+            var sawCard = false
+            while !Task.isCancelled {
+                sawCard = sawCard || thread.messages.contains { if case .card = $0.content { true } else { false } }
+                await Task.yield()
+            }
+            return sawCard
+        }
+        let ack = "POST /v1/queue/ack"
+        await server.hold(ack, of: "ana")
+        await ana.engine.setActive(true)
+        try await eventually("shown while the acknowledgement waits") {
+            let shown = await MainActor.run { thread.messages.contains { $0.text == "after the card" } }
+            let waits = await server.waitingCount(ack) > 0
+            return shown && waits
+        }
+        #expect(await mentionCards(ana, in: dm).isEmpty)
+        await server.release(ack)
+        try await eventually("ben's card is taken back") { await unsentCount(ben, in: dm) == 1 }
+        watch.cancel()
+        #expect(await !watch.value, "the card was shown and then taken back")
+        await stop([ana, ana2, ben])
+    }
+
+    /// A pass had read its cards when another card of the comment arrives: the batch that stored it
+    /// waits for the pass after. The pass is a late scan's, or the upkeep's own.
+    @Test(arguments: [true, false]) func test52_aLateSelfCopyIsNeverShownBesideARunningTakeBack(isUpkeep: Bool) async throws {
+        let (ana, ana2, ben, benID, dm) = try await scene()
+        let cal = try await person("cal"), calID = await cal.accountID
+        let other = try await ana.engine.openConversation(withAccount: calID)
+        _ = await ana.send("hello cal", in: other)
+        for d in [ana2, cal] {
+            try await eventually("the second DM is everywhere") { await d.texts(in: other).contains("hello cal") }
+        }
+        await ana.engine.setActive(false)
+        try await eventually("ana is away") { await ana.probe.connection != .connected }
+        let id = newComment()
+        let stored = comment(id, by: await ana2.accountID, mentioning: [benID, calID])
+        // The cards go one at a time, in either order: the second is the late one.
+        for name in ["ben", "cal"] { await server.holdBundles(to: name) }
+        _ = await ana2.engine.postComment(draft(id, to: [benID, calID])) { .success(stored) }
+        try await eventually("the first card waits") {
+            let toBen = await server.waitingBundles(to: "ben"), toCal = await server.waitingBundles(to: "cal")
+            return toBen + toCal == 1
+        }
+        let isBenFirst = await server.waitingBundles(to: "ben") == 1
+        let late = isBenFirst ? "cal" : "ben", early = isBenFirst ? "ben" : "cal"
+        let earlyDM = isBenFirst ? dm : other, lateDM = isBenFirst ? other : dm
+        await server.releaseBundles(to: early)
+        try await eventually("the second card waits") { await server.waitingBundles(to: late) == 1 }
+        let tapped = Date(timeIntervalSince1970: Double(clock.now) / 1000)
+        #expect(await ana.engine.deleteComment(id, host: Self.host, tappedAt: tapped) == .deleted)
+        try await ana.failWrites(.insert, on: "outbox")
+        try await online(ana)
+        try await eventually("the first card is owed, nothing runs") {
+            let card = await mentionCards(ana, in: earlyDM).count == 1, owed = await unsendsDone(ana, id) == 0
+            let runs = await ana.engine.commentUpkeepRunning
+            return card && owed && !runs
+        }
+        try await ana.healWrites(.insert, on: "outbox")
+
+        let service = await MainActor.run { MessagesService(backend: ana.engine) }
+        let thread = await MainActor.run { service.thread(for: lateDM) }
+        try await eventually("the thread loaded") { await thread.isLoaded }
+        let watch = Task { @MainActor in
+            var sawCard = false
+            while !Task.isCancelled {
+                sawCard = sawCard || thread.messages.contains { if case .card = $0.content { true } else { false } }
+                await Task.yield()
+            }
+            return sawCard
+        }
+        let passes = CommentMentionsEngineTests.PassCounter(), engine = ana.engine
+        await engine.setCommentTakeBackAfterRead { await passes.enter() }
+        let running = Task { if isUpkeep { await engine.commentMentionsUpkeep() } else { await engine.takeBackLateMentionCards() } }
+        try await eventually("a pass holds after reading its cards") { await passes.inside == 1 }
+        await server.releaseBundles(to: late)
+        try await eventually("the second card is stored") { await mentionCards(ana, in: lateDM).count == 1 }
+        try await eventually("its batch waits for the next pass") { await engine.batchWaitsForTakeBack }
+        await passes.release()
+        await running.value
+        try await eventually("both cards are taken back", seconds: 30) {
+            let first = await unsentCount(ben, in: dm), second = await unsentCount(cal, in: other)
+            return first == 1 && second == 1
+        }
+        watch.cancel()
+        #expect(await !watch.value, "the card was shown and then taken back")
+        #expect(await unsendsDone(ana, id) == 1)
+        await engine.setCommentTakeBackAfterRead(nil)
+        await stop([ana, ana2, ben, cal])
     }
 
     private func unsendsDone(_ d: TestDevice, _ id: UUID) async -> Int64? {

@@ -299,6 +299,57 @@ import Testing
         await pair.stop()
     }
 
+    /// A batch that touches no chat stores the owed read before the retry comes: the list shows it.
+    @Test func aReadStoredByABatchWithoutAChatShows() async throws {
+        let (pair, gate) = try await heldPair()
+        let ben = pair.ben.engine, chat = pair.conversation
+        await ben.setVisible(true, conversationID: chat)
+        try await eventually("nothing waits") { await pair.ben.waitingReads() == 0 }
+        await gate.close()
+        try await pair.ben.failWrites(.insert, on: "outbox")
+        _ = await pair.ana.send("three", in: chat)
+        try await eventually("listed as unread, its read in memory") {
+            let unread = await pair.ben.probe.conversations.first { $0.id == chat }?.unreadCount
+            let waits = await !ben.pendingRead.isEmpty
+            return unread == 1 && waits
+        }
+        try await pair.ben.healWrites(.insert, on: "outbox")
+        await pair.server.inject(["kind": "void", "at": await ben.nowMs], to: "ben")
+        try await eventually("not unread, with the retry still waiting") {
+            await pair.ben.probe.conversations.first { $0.id == chat }?.unreadCount == 0
+        }
+        #expect(await !ben.retriesEnded)
+        await gate.open()
+        await pair.stop()
+    }
+
+    /// The chat is on screen: its text leaves the unread count as soon as the retry is stored.
+    @Test func aReadStoredByTheRetryShowsBeforeItsPositionIsSent() async throws {
+        let (pair, gate) = try await heldPair()
+        let ben = pair.ben.engine, chat = pair.conversation, read = "\(chat)/read"
+        await ben.setVisible(true, conversationID: chat)
+        try await eventually("nothing waits") { await pair.ben.waitingReads() == 0 }
+        await gate.close()
+        try await pair.ben.failWrites(.insert, on: "outbox")
+        _ = await pair.ana.send("three", in: chat)
+        try await eventually("listed as unread, its read in memory") {
+            let unread = await pair.ben.probe.conversations.first { $0.id == chat }?.unreadCount
+            let waits = await !ben.pendingRead.isEmpty
+            return unread == 1 && waits
+        }
+        try await pair.ben.healWrites(.insert, on: "outbox")
+        await pair.server.hold(read, of: "ben")
+        await gate.open()
+        try await eventually("not unread while the read position waits") {
+            let unread = await pair.ben.probe.conversations.first { $0.id == chat }?.unreadCount
+            let waits = await pair.server.waitingCount(read)
+            return unread == 0 && waits == 1
+        }
+        await pair.server.release(read)
+        try await eventually("Ana sees Read") { await pair.ana.item("three", in: chat)?.delivery == .read }
+        await pair.stop()
+    }
+
     /// Its sender still hears it was read: only a read tried again may have been told already.
     @Test func aLateMessageBehindTheReadPositionIsStillRead() async throws {
         let pair = try await Pair.friends()

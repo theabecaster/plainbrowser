@@ -396,6 +396,9 @@ final class AccountSession {
     var pendingDelivered: [ID16: [ID16: [ID16]]] = [:]
     /// For messages that landed in the conversation on screen, flushed with the delivered ones.
     var pendingRead: [ID16: [ID16: [MessagesEngine.ReadTarget]]] = [:]
+    /// Read positions stored and not yet told: the batch tells them once it is shown. Lost, the
+    /// next connect tells them (`resendReadPositions`).
+    var readPositionsDue: Set<ID16> = []
     /// The active loop's drain and a background send's never interleave.
     var draining = false
     var drainAgain = false
@@ -648,9 +651,13 @@ final class AccountSession {
     var commentLateTakeBackOwed = false
     /// By comment key, with whether another was asked meanwhile (it runs after, never beside).
     var commentTakeBacksRunning: [String: Bool] = [:]
+    /// Late scans that wait for the running pass of a comment and the one after it.
+    var commentTakeBackWaiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
     /// A late-card scan is running, and whether another was asked meanwhile.
     var commentLateScanRunning = false
     var commentLateScanAgain = false
+    /// Queue batches that wait for a scan begun after they asked.
+    var commentLateScanWaiters: [CheckedContinuation<Void, Never>] = []
     var commentUpkeepRunning = false
 
     init(key: SessionKey) {

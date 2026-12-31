@@ -61,11 +61,14 @@ extension MessagesEngine {
         }
     }
 
-    /// No queue batch publishes the list after this flush: the unread counts it moved show now.
+    /// No queue batch publishes the list after this: the unread counts it moved show now, before
+    /// the read position is sent.
     private func retryReceipts() async {
         let read = !pendingRead.isEmpty
-        await flushReceipts()
-        if read, pendingRead.isEmpty { await publishAll() }
+        guard await storeReceipts() else { return }
+        if read { await publishAll() }
+        await sendDueReadPositions()
+        wakeOutbox()
     }
 
     private func endOwedWritesPass() {

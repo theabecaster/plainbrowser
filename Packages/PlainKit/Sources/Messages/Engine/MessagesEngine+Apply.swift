@@ -66,7 +66,11 @@ extension MessagesEngine {
         guard let store, let prepared = prepareApplyBody(
             opened, fields: fields, heldID: heldID, history: history, keys: preloadedKeys, replayTarget: replayTarget
         ) else { return }
-        let result = try await store.write { db in try prepared.write(db) }
+        let isRow = heldID == nil && history == nil
+        let result = try await store.write { db in
+            if isRow { try self.checkQueuePosition() }
+            return try prepared.write(db)
+        }
         await finishApplyBody(prepared, result: result, emitCommitted: true)
     }
 
@@ -1063,8 +1067,8 @@ extension MessagesEngine {
         if let messageID = result.image { fetchCardImage(messageID: messageID, conversation: fields.conversationID) }
         if !result.loads.isEmpty { startLoads(result.loads, conversation: fields.conversationID) }
         if result.landed, s.visibleConversations.contains(fields.conversationID) { await syncOpenChatLoads() }
-        // A held message released outside a queue batch (an Accept) is read now.
-        if readNow, heldID != nil { await flushReceipts() }
+        // A held message is read now: its release publishes, and tells the position after.
+        if readNow, heldID != nil { await storeReceipts() }
         if result.wake { wakeOutbox() }
         if result.erased {
             if case .sync(.deleteConversation) = body { notifyCountdownDeleteConversation() }

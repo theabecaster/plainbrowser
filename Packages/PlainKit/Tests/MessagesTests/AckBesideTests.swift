@@ -214,6 +214,7 @@ import Testing
             let listed = await isListed(pair, "one"), waits = await server.waitingCount(Self.ack)
             return listed && waits == 1
         }
+        // Nothing may happen meanwhile: room for a drain that ends too early to show it.
         try await Task.sleep(for: .milliseconds(300))
         #expect(!isDone.isSet)
         await server.release(Self.ack)
@@ -235,6 +236,7 @@ import Testing
         let asked = await pages(pair)
         let (drain, isDone) = startDrain(ben)
         try await eventually("the page is asked") { await pages(pair) == asked + 1 }
+        // Nothing may happen meanwhile: room for a drain that ends too early to show it.
         try await Task.sleep(for: .milliseconds(300))
         #expect(!isDone.isSet, "the read position hangs")
         await server.release(read)

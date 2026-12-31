@@ -939,19 +939,22 @@ extension MessagesEngine {
 
     private func wasCutShort(since left: Int) -> Bool { !active || timesLeft != left }
 
-    /// Returns when nothing of the person's is on its way up any more: what the app holds iOS's
-    /// short background time for.
-    func mediaSendsEnd() async {
+    /// Returns when nothing the person sent is due or on its way any more: what the app holds iOS's
+    /// short background time for. It only waits: the loops send. What is still waiting then goes
+    /// when Plain is back.
+    /// - Parameter seconds: the most it waits for sends once no photo or file is on its way up.
+    func sendsEnd(within seconds: TimeInterval = FixedChoices.messagesSendsEndLimit) async {
+        var deadline = ContinuousClock.now + .seconds(seconds)
         while !Task.isCancelled {
-            let busy = await withSession(orElse: false) { () -> Bool in
-                guard let s = scope, let store = s.store else { return false }
-                if !s.uploadTasks.isEmpty { return true }
-                // Up, and the message itself not accepted yet.
-                return ((try? await store.read { db in
-                    try db.int("SELECT 1 FROM attachment a JOIN message m ON m.id = a.message_id WHERE a.direction = 1 AND a.state = 12 AND m.state = 0 LIMIT 1", [])
-                }) ?? nil) != nil
+            let (uploads, sends) = await withSession(orElse: (false, false)) { () -> (Bool, Bool) in
+                if scope?.uploadTasks.isEmpty == false { return (true, false) }
+                return (false, await sendsGoing())
             }
-            guard busy else { return }
+            if uploads {
+                deadline = ContinuousClock.now + .seconds(seconds)
+            } else if !sends || ContinuousClock.now >= deadline {
+                return
+            }
             try? await Task.sleep(for: FixedChoices.messagesSendsEndLook)
         }
     }

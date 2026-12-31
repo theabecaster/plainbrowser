@@ -441,6 +441,8 @@ final class AccountSession {
     var transferShown: [String: Double] = [:]
     /// Sends staging or committing their rows, by message client id.
     let pendingAdmissions = PendingAdmissions()
+    /// Edits, unsends and reactions on their way into the outbox (`sendsGoing`).
+    var actsBeingStored = 0
     /// Made when first needed, removed on retire.
     var stagingFolder: URL?
     var transfersRecovered = false

@@ -888,6 +888,9 @@ actor MessagesEngine: MessagesBackend {
         }
     }
     var pendingAdmissionCount: Int { scope?.pendingAdmissions.count ?? 0 }
+    var actsBeingStoredCount: Int { scope?.actsBeingStored ?? 0 }
+    var uploadCount: Int { scope?.uploadTasks.count ?? 0 }
+    var queuePageRows: Int { scope?.queuePage.rows ?? 0 }
     var cancelledPendingAdmissionCount: Int { scope?.pendingAdmissions.cancelledCount ?? 0 }
     /// An in-memory store's files (tests, previews), removed with this engine.
     nonisolated let scratchFolder = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")

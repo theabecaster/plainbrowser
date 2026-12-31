@@ -116,6 +116,62 @@ extension MessagesEngine {
         return (try? await store.read { db in try db.int("SELECT count(*) FROM outbox WHERE kind IN (0, 3) AND state IN (1, 2)") } ?? 0) ?? 0
     }
 
+    /// `outbox o` waits behind no earlier item of its conversation.
+    private static let firstInLine = """
+        NOT EXISTS (
+          SELECT 1 FROM outbox e
+          WHERE e.conversation_id = o.conversation_id AND e.id < o.id
+            AND e.countdown_action_lc IS NULL
+            AND (e.state IN (0, 1, 2) OR (e.state = 6 AND o.kind = 0))
+            AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3)
+        )
+        """
+
+    /// Whether a message, edit, unsend or reaction can still go in the background: being stored,
+    /// on its way, or with its next try close. One held for an accept, far down the ladder or
+    /// behind such a one cannot, nor a countdown answer that waits for the queue or the clock.
+    /// Photos and files count between their tries too, until iOS cuts them short.
+    func sendsGoing() async -> Bool {
+        guard let s = scope, let store = s.store, s.token != nil, s.stored?.enrolled == true, s.outboxTask != nil, !s.outboxResting
+        else { return false }
+        if s.pendingAdmissions.count > 0 || s.actsBeingStored > 0 { return true }
+        let now = nowMs, sampledNow = sampledServerNowMs
+        let soon = now + UInt64(FixedChoices.messagesSendsEndNextTry * 1000)
+        let tag = s.countdownHoldRetryOwed ? nil : currentSignedInCountdownAccountTag(ensureSecret: false)
+        // An answer marked as on its way while nothing is sent was left so by a lost write.
+        let sending = s.draining
+        let waiting = try? await store.read { db -> (uploads: [Int64], next: Int64?) in
+            let uploads = try Int64.fetchAll(
+                db,
+                sql: """
+                    SELECT o.message_id FROM outbox o
+                    WHERE o.kind = 0 AND o.state = 6 AND o.message_id IS NOT NULL AND o.last_error IS NOT '\(Self.uploadHeld)'
+                      AND NOT EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11) AND a.next_attempt_at > ?)
+                    """,
+                arguments: [Int64(soon)]
+            )
+            let actions = try tag.map { try CountdownActionStore.readActiveActionsForOutbox(accountTag: $0, in: db) } ?? []
+            let action = (sending ? actions.first { $0.sentState == .inFlight } : nil)
+                ?? CountdownOrder.nextDispatchableAction(actions: actions, sampledServerNowMs: sampledNow)
+            // Never tried, with a wait: a link's card whose picture is going up.
+            let next = try db.int(
+                """
+                SELECT min(o.next_attempt_at) FROM outbox o
+                WHERE o.kind IN (0, 1, 2, 3) AND o.state IN (1, 2) AND (o.next_attempt_at <= ? OR o.attempts = 0)
+                  AND (o.countdown_action_lc IS NULL OR o.countdown_action_lc = ?)
+                  AND \(Self.firstInLine)
+                """,
+                [Int64(soon), action?.lc]
+            )
+            return (uploads, next)
+        }
+        guard let next = waiting?.next else { return waiting?.uploads.contains { !s.cutUploads.contains($0) } ?? false }
+        // The loop is asked again, never a second one started: a rest that ended in the background
+        // woke nobody.
+        if next <= Int64(now), s.live, !s.draining { wakeOutbox() }
+        return true
+    }
+
     private func hasDueCountdownActions() async -> Bool {
         guard let store else { return false }
         return (try? await store.read { db in
@@ -188,13 +244,7 @@ extension MessagesEngine {
                         FROM outbox o JOIN conversation c ON c.id = o.conversation_id LEFT JOIN message m ON m.id = o.message_id
                         WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
                           AND (o.countdown_action_lc IS NULL OR (? IS NOT NULL AND o.countdown_action_lc = ?))
-                          AND NOT EXISTS (
-                            SELECT 1 FROM outbox e
-                            WHERE e.conversation_id = o.conversation_id AND e.id < o.id
-                              AND e.countdown_action_lc IS NULL
-                              AND (e.state IN (0, 1, 2) OR (e.state = 6 AND o.kind = 0))
-                              AND e.kind IN (0, 1, 2, 3) AND o.kind IN (0, 1, 2, 3)
-                          )
+                          AND \(Self.firstInLine)
                         ORDER BY o.id LIMIT 1
                         """,
                     arguments: [Int64(now), allowedCountdownLc, allowedCountdownLc]

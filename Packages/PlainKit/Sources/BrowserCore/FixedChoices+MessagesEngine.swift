@@ -251,6 +251,12 @@ extension FixedChoices {
     /// How often the app looks whether what was being sent when it left the screen has gone, to
     /// give iOS its background time back.
     public static let messagesSendsEndLook: Duration = .milliseconds(500)
+    /// After Plain left the screen, a failed send whose next try comes within this long still holds
+    /// iOS's background time: the ladder's first steps. The later ones outlast what iOS gives.
+    public static let messagesSendsEndNextTry: TimeInterval = 5
+    /// The longest a send without a photo or file holds that time: about what iOS gives, so the
+    /// wait ends by itself where iOS does not end it.
+    public static let messagesSendsEndLimit: TimeInterval = 30
     /// The larger videos that load by themselves while their chat is open on a free network (no
     /// cellular, no hotspot, no Low Data Mode): the newest ones only, so a chat with years of
     /// videos never fills the phone because it was opened once. Older ones load on a tap.

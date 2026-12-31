@@ -61,9 +61,13 @@ extension FixedChoices {
     /// that the outbox's own retry takes over instead of a hung request.
     public static let messagesRequestTimeout: TimeInterval = 20
     /// After a request timed out on a dead connection the next ones use a new session, at most this
-    /// often. At 5 kbit/s a 12 KB request times out on a link that lives, and a new connection costs
-    /// about 11 s there: this way every second try pays that, not each.
+    /// often. At 5 kbit/s a large body that keeps the usual limit (history), or a bundle over 31 KB,
+    /// times out on a link that lives, and a new connection costs about 11 s there: this way every
+    /// second try pays that, not each.
     public static let messagesSessionRenewalInterval: Duration = .seconds(60)
+    /// A request with a body up to this is done within its time limit at 5 kbit/s, a new connection
+    /// included (about 11 s and 7 s of 20 s).
+    public static let messagesSessionSmallRequestBytes = 4096
     /// The stream is dead after this long without a byte (docs/messages-api.md §6, client rule
     /// 6: the server writes a heartbeat every 25 s).
     public static let messagesStreamSilence: TimeInterval = 60

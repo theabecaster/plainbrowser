@@ -25,6 +25,20 @@ import Testing
         #expect(link.sessions == 1)
     }
 
+    /// Each host has connections of its own: a download that runs says nothing of the server's.
+    @Test(arguments: ["files.invalid", "fake.invalid:8443"])
+    func anAnswerFromAnotherHostDoesNotKeepTheSession(_ other: String) async throws {
+        let link = Link { _ in .answer }
+        let dead = Task { try await link.send(.hold("dead")) }
+        await link.held("dead")
+        #expect(try await link.send(to: other) == 1)
+        link.release("dead", .timeOut)
+        await #expect(throws: URLError.self) { try await dead.value }
+        #expect(try await link.send() == 2)
+        #expect(try await link.send(to: other) == 2)
+        #expect(link.sessions == 2)
+    }
+
     /// An answer from before the request began says nothing of the connection now.
     @Test func anOlderAnswerDoesNotKeepTheSession() async throws {
         let link = Link { _ in .answer }
@@ -52,10 +66,13 @@ import Testing
         let names = (0..<8).map { "together \($0)" }
         let tasks = names.map { name in Task { try await link.send(.hold(name)) } }
         for name in names { await link.held(name) }
-        for name in names { link.release(name, .timeOut) }
-        for task in tasks { await #expect(throws: URLError.self) { try await task.value } }
-        // Past the limit, so only the retired session itself explains one renewal.
+        link.release(names[0], .timeOut)
+        await #expect(throws: URLError.self) { try await tasks[0].value }
+        #expect(link.sessions == 2)
+        // The others end past the limit, so it is not what keeps them from a second renewal.
         link.advance(FixedChoices.messagesSessionRenewalInterval)
+        for name in names.dropFirst() { link.release(name, .timeOut) }
+        for task in tasks.dropFirst() { await #expect(throws: URLError.self) { try await task.value } }
         #expect(try await link.send() == 2)
         #expect(link.sessions == 2)
     }
@@ -85,6 +102,68 @@ import Testing
         link.advance(.seconds(1))
         await link.expectTimeOut()
         #expect(link.sessions == 3)
+    }
+
+    @Test func aConnectionThatDiesSoonAfterAnAnswerIsReplacedToo() async throws {
+        let link = Link { $0 == 1 ? .timeOut : .answer }
+        await link.expectTimeOut()
+        #expect(try await link.send() == 2)
+        await link.expectTimeOut(.timeOut)
+        #expect(try await link.send() == 3)
+    }
+
+    /// On a slow link small requests are answered and large ones time out.
+    @Test func aLargeRequestKeepsToTheLimit() async throws {
+        let link = Link { $0 == 1 ? .timeOut : .answer }
+        await link.expectTimeOut()
+        #expect(try await link.send() == 2)
+        await link.expectTimeOut(.timeOut, body: 12_000)
+        #expect(try await link.send() == 2)
+        link.advance(FixedChoices.messagesSessionRenewalInterval)
+        await link.expectTimeOut(.timeOut, body: 12_000)
+        #expect(try await link.send() == 3)
+    }
+
+    /// A request can get its task just before another one's time-out retires the session.
+    @Test func aTaskStartedInARetiredSessionStillEnds() async throws {
+        final class Ends: NSObject, URLSessionDataDelegate, Sendable {
+            let seen = Mutex<[String]>([])
+            func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+                seen.withLock { $0.append(error == nil ? "answered" : "failed") }
+            }
+            func urlSession(_ session: URLSession, didBecomeInvalidWithError error: (any Error)?) {
+                seen.withLock { $0.append("closed") }
+            }
+        }
+        let link = Link { _ in .answer }
+        let ends = Ends()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [Stub.self]
+        configuration.httpAdditionalHeaders = ["X-Link": link.id, "X-Session": "1"]
+        let session = URLSession(configuration: configuration, delegate: ends, delegateQueue: nil)
+        let task = session.dataTask(with: Link.url)
+        session.finishTasksAndInvalidate()
+        task.resume()
+        try await eventually("the session is closed") { ends.seen.withLock { $0.contains("closed") } }
+        #expect(ends.seen.withLock { $0 } == ["answered", "closed"])
+        withExtendedLifetime(link) {}
+    }
+
+    @Test func nothingOutlivesTheTransport() async throws {
+        final class Left: @unchecked Sendable {
+            weak var requests: RequestSessions?
+            weak var session: URLSession?
+        }
+        let left = Left()
+        func use() async throws {
+            let link = Link { _ in .answer }
+            #expect(try await link.send() == 1)
+            left.requests = link.transport.requests
+            left.session = link.transport.requests.session
+            #expect(left.requests != nil && left.session != nil)
+        }
+        try await use()
+        try await eventually("the transport and its session are gone") { left.requests == nil && left.session == nil }
     }
 
     /// Requests start while sessions are renewed: none lands in a session that takes no more, and
@@ -137,7 +216,10 @@ private final class Link: Sendable {
     }
 
     static let url = URL(string: "https://fake.invalid")!
-    static let all = Mutex<[String: Link]>([:])
+    /// Weak, or no transport would ever go.
+    private struct Known { weak var link: Link? }
+    private static let all = Mutex<[String: Known]>([:])
+    static func known(_ id: String) -> Link? { all.withLock { $0[id]?.link } }
 
     let id = UUID().uuidString
     let answers: @Sendable (Int) -> Meets
@@ -165,16 +247,22 @@ private final class Link: Sendable {
             // Each look is a little later, so no two events share a moment.
             now: { clock.value.withLock { (t: inout ContinuousClock.Instant) -> ContinuousClock.Instant in t += .microseconds(1); return t } }
         )
-        Self.all.withLock { $0[id] = self }
+        Self.all.withLock { $0[id] = Known(link: self) }
     }
+
+    deinit { Self.all.withLock { _ = $0.removeValue(forKey: id) } }
 
     var sessions: Int { made.value.withLock { $0 } }
     func advance(_ time: Duration) { clock.value.withLock { $0 += time } }
 
     /// The number of the session that was answered.
     @discardableResult
-    func send(_ wish: Meets? = nil) async throws -> Int {
-        var request = URLRequest(url: Self.url)
+    func send(_ wish: Meets? = nil, to host: String = "fake.invalid", body: Int = 0) async throws -> Int {
+        var request = URLRequest(url: try #require(URL(string: "https://\(host)")))
+        if body > 0 {
+            request.httpMethod = "POST"
+            request.httpBody = Data(count: body)
+        }
         if let wish {
             let key = UUID().uuidString
             wishes.withLock { $0[key] = wish }
@@ -184,9 +272,9 @@ private final class Link: Sendable {
         return try #require(Int(String(decoding: data, as: UTF8.self)))
     }
 
-    func expectTimeOut(_ wish: Meets? = nil) async {
+    func expectTimeOut(_ wish: Meets? = nil, body: Int = 0) async {
         do {
-            _ = try await send(wish)
+            _ = try await send(wish, body: body)
             Issue.record("answered")
         } catch { #expect((error as? URLError)?.code == .timedOut) }
     }
@@ -219,8 +307,7 @@ private final class Stub: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         loop = CFRunLoopGetCurrent()
-        let link = Link.all.withLock { $0[request.value(forHTTPHeaderField: "X-Link") ?? ""] }
-        guard let link else { return meet(.fail(.badURL)) }
+        guard let link = Link.known(request.value(forHTTPHeaderField: "X-Link") ?? "") else { return meet(.fail(.badURL)) }
         link.start(self)
     }
 

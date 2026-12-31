@@ -162,17 +162,18 @@ final class URLSessionTransport: MessagesTransport {
 
 /// The session the requests go to. URLSession goes on putting requests on a connection that went
 /// dead, and only a new session is sure to open another. So a request that timed out without a byte,
-/// while no other request heard anything either, makes the next one use a new session.
+/// while no other request to its host heard anything either, makes the next ones use a new session,
+/// whatever their host.
 final class RequestSessions: @unchecked Sendable {
     private let lock = NSLock()
     private let now: @Sendable () -> ContinuousClock.Instant
     private let make: (SessionRouter) -> URLSession
-    private var session: URLSession!
+    private(set) var session: URLSession!
     private var router: SessionRouter!
     /// When each open request of `session` began, by its task's identifier.
     private var begun: [Int: ContinuousClock.Instant] = [:]
-    /// The last byte of any answer in `session`.
-    private var heardAt: ContinuousClock.Instant?
+    /// The last byte of any answer in `session`, by host and port: each has its own connections.
+    private var heardAt: [String: ContinuousClock.Instant] = [:]
     private var renewedAt: ContinuousClock.Instant?
     /// Until their open requests have ended.
     private var retired: [URLSession] = []
@@ -187,7 +188,12 @@ final class RequestSessions: @unchecked Sendable {
         router = SessionRouter(requests: self)
         session = make(router)
         begun = [:]
-        heardAt = nil
+        heardAt = [:]
+    }
+
+    private static func origin(of task: URLSessionTask) -> String {
+        let url = task.originalRequest?.url
+        return "\(url?.host() ?? ""):\(url?.port ?? 443)"
     }
 
     var retiredCount: Int { lock.withLock { retired.count } }
@@ -201,22 +207,28 @@ final class RequestSessions: @unchecked Sendable {
         }
     }
 
-    fileprivate func heard(in session: URLSession) {
+    fileprivate func heard(_ task: URLSessionTask, in session: URLSession) {
+        let origin = Self.origin(of: task)
         lock.withLock {
-            if session === self.session { heardAt = now() }
+            if session === self.session { heardAt[origin] = now() }
         }
     }
 
     /// Before the request's caller hears of it, so its next try is already in the new session.
     fileprivate func ended(_ task: URLSessionTask, in session: URLSession, error: (any Error)?) {
+        let origin = Self.origin(of: task)
+        let small = (task.originalRequest?.httpBody?.count ?? 0) <= FixedChoices.messagesSessionSmallRequestBytes
         let old = lock.withLock { () -> URLSession? in
             guard session === self.session, let start = begun.removeValue(forKey: task.taskIdentifier),
                   (error as? URLError)?.code == .timedOut, task.response == nil, task.countOfBytesReceived == 0
             else { return nil }
             // Another request was answered meanwhile: the connection lives, and is only slow.
-            if let heardAt, heardAt >= start { return nil }
+            let heard = heardAt[origin]
+            if let heard, heard >= start { return nil }
             let now = now()
-            if let renewedAt, now - renewedAt < FixedChoices.messagesSessionRenewalInterval { return nil }
+            // A small request passes on any link that lives, so one that times out where another
+            // was answered means a second dead connection: the limit is not for it.
+            if let renewedAt, now - renewedAt < FixedChoices.messagesSessionRenewalInterval, !(small && heard != nil) { return nil }
             renewedAt = now
             retired.append(session)
             open()
@@ -266,12 +278,12 @@ private final class SessionRouter: NSObject, URLSessionDataDelegate, @unchecked 
         _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
-        requests?.heard(in: session)
+        requests?.heard(dataTask, in: session)
         completionHandler(handler(for: dataTask)?.didReceive(response: response) ?? .allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        requests?.heard(in: session)
+        requests?.heard(dataTask, in: session)
         handler(for: dataTask)?.didReceive(data: data, task: dataTask)
     }
 

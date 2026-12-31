@@ -254,6 +254,54 @@ extension MessagesEngine {
         await pair.stop()
     }
 
+    /// The store does not take the reset at first, and the numbers pass the old place meanwhile.
+    @Test func aResetTheStoreDidNotTakeIsDoneBeforeTheNextPage() async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        let device = try #require(await pair.ben.engine.own?.device), store = try #require(await pair.ben.engine.store)
+        let place = await pair.ben.engine.committedQueue()
+        await pair.server.takeBackQueue(of: device, by: 2)
+        try await send(["one"], pair)
+        try await store.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER refuse_reset BEFORE UPDATE OF queue_committed ON account WHEN new.queue_committed = 0
+                BEGIN SELECT RAISE(ABORT, 'refused'); END
+                """)
+        }
+        #expect(await pair.ben.engine.drainQueue() == false)
+        #expect(await pair.ben.engine.committedQueue() == place)
+        try await send(["two", "three"], pair)
+        #expect(await pair.ben.engine.drainQueue() == false)
+        try await store.write { db in try db.execute(sql: "DROP TRIGGER refuse_reset") }
+        #expect(await pair.ben.engine.drainQueue())
+        #expect(await pair.ben.texts(in: pair.conversation) == ["seed", "one", "two", "three"])
+        await pair.stop()
+    }
+
+    /// Two reads of the queue at once: the first finds it behind this phone's place, the second was
+    /// answered when the numbers had passed it.
+    @Test func aPageAskedForBeforeAResetIsNotTaken() async throws {
+        let pair = try await seeded()
+        try await pair.ben.engine.closeForTest()
+        let ben = pair.ben, path = "/v1/queue"
+        let device = try #require(await ben.engine.own?.device)
+        await pair.server.takeBackQueue(of: device, by: 2)
+        try await send(["one"], pair)
+        await pair.server.holdAnswers(path, of: "ben", true)
+        let first = Task { await ben.engine.drainQueue() }
+        try await eventually("the first answer waits") { await pair.server.answersWaiting(path) == 1 }
+        try await send(["two", "three"], pair)
+        let second = Task { await ben.engine.drainQueue() }
+        try await eventually("the second answer waits") { await pair.server.answersWaiting(path) == 2 }
+        await pair.server.releaseFirstAnswer(path)
+        #expect(await first.value == false)
+        await pair.server.releaseAnswers(path)
+        #expect(await second.value == false)
+        #expect(await ben.engine.drainQueue())
+        #expect(await ben.texts(in: pair.conversation) == ["seed", "one", "two", "three"])
+        await pair.stop()
+    }
+
     /// One reset, then the phone is connected: with rows waiting, and with an empty queue.
     @Test(arguments: [true, false]) func aQueueBehindThisPhonesPlaceIsReadFromItsStartOnce(isEmpty: Bool) async throws {
         let pair = try await seeded()

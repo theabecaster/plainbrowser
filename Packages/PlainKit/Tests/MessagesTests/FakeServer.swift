@@ -143,7 +143,8 @@ actor FakeServer: MessagesTransport {
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
             let through = min(UInt64(query.first { $0.name == "through" }?.value ?? "") ?? .max, version)
-            let shown = chain.filter { $0.commit.commit.newVersion > after && $0.commit.commit.newVersion <= through }
+            let limit = query.first { $0.name == "limit" }?.value.flatMap(Int.init) ?? 100
+            let shown = chain.filter { $0.commit.commit.newVersion > after && $0.commit.commit.newVersion <= through }.prefix(limit)
             return (200, ["membership_version": version, "commits": shown.map(\.json)])
         }
         guard tail.isEmpty, !hidesFormer else { return notFound }
@@ -737,6 +738,11 @@ actor FakeServer: MessagesTransport {
     func releaseAnswers(_ path: String) {
         heldAnswerPaths[path] = nil
         for c in waitingAnswers.removeValue(forKey: path) ?? [] { c.resume() }
+    }
+    /// The answer that waited longest; the others, and later ones, still wait.
+    func releaseFirstAnswer(_ path: String) {
+        guard waitingAnswers[path]?.isEmpty == false else { return }
+        waitingAnswers[path]?.removeFirst().resume()
     }
     func answersWaiting(_ path: String) -> Int { waitingAnswers[path]?.count ?? 0 }
     func stopHoldingAnswers(_ path: String) { heldAnswerPaths[path] = nil }

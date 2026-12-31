@@ -304,9 +304,13 @@ extension MessagesEngine {
     }
 
     private func resetQueueCursor() async {
-        guard let store else { return }
-        // Lost, the next connect is refused `ack_ahead` again and comes back here.
-        await store.attempt("messages.resetQueueCursor") { db -> Void in try db.execute(sql: "UPDATE account SET queue_committed = 0, queue_acked = 0 WHERE id = 1") }
+        guard let s = scope, let store = s.store else { return }
+        s.queueResets += 1
+        // Lost, the next drain does it before it asks for a page: by then the new numbers may have
+        // passed the old place, and nothing would tell.
+        s.queueResetOwed = true
+        let done: Void? = await store.attempt("messages.resetQueueCursor") { db -> Void in try db.execute(sql: "UPDATE account SET queue_committed = 0, queue_acked = 0 WHERE id = 1") }
+        if done != nil { s.queueResetOwed = false }
     }
 
     /// A bare 401 `session_invalid` has no reason: any joined key is revoked synchronously, then
@@ -363,7 +367,9 @@ extension MessagesEngine {
             queueDrains += 1
             defer { queueDrains -= 1 }
             var asked: UInt64?
+            if s.queueResetOwed { await resetQueueCursor() }
             while !Task.isCancelled {
+                let resets = s.queueResets
                 let cursor = await committedQueue()
                 // The session changed while reading the cursor.
                 guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
@@ -393,8 +399,8 @@ extension MessagesEngine {
                 guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
                 // As `ack_ahead`: the queue started again below this place (a restore). Taken for
                 // the end, the rows numbered up to it would be acknowledged unread.
-                if page.head < cursor {
-                    await resetQueueCursor()
+                if page.head < cursor || s.queueResetOwed || s.queueResets != resets {
+                    if page.head < cursor { await resetQueueCursor() }
                     await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: false, in: startStore.base)
                     return false
                 }

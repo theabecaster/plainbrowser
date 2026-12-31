@@ -51,7 +51,7 @@ const (
 	partsPerHour   = 2400 // the server's limit for one account in a UTC clock hour
 	partsSignIns   = 3    // for one account in 24 hours
 	partsAtOnce    = 4
-	partsFinalWait = 3 * time.Minute
+	partsFinalWait = 6 * time.Minute // over the 5 minutes one assembly gets
 	// A friend writes its heartbeat every minute; one this fresh runs, as
 	// launchagent.sh health sees it.
 	partsHeartbeat = 3 * time.Minute
@@ -950,7 +950,12 @@ func (p *partsCheck) stepC(ctx context.Context) error {
 	if answered && !kept {
 		return errors.New("an answered part is not kept")
 	}
-	p.say("  cut after the last byte, before the answer: the part is kept: %v", kept)
+	// Both are right: a proxy may drop a request whose caller is gone.
+	if kept {
+		p.say("  cut after the last byte, before the answer: the part arrived and is kept (either is right)")
+	} else {
+		p.say("  cut after the last byte, before the answer: the part did not arrive and is sent again (either is right)")
+	}
 	var gaps [][2]int64
 	at := int64(0)
 	for _, h := range append(held, [2]int64{u.size(), u.size()}) {

@@ -324,7 +324,7 @@ func TestAssembleBucketFailure(t *testing.T) {
 				t.Fatalf("%s: passed", op)
 			}
 			e.bucket.Fail, e.bucket.FailAfter = nil, nil
-			if e.state(id) != "finalizing" || e.state(fine) != "final" || tries == 0 || tries > 2 {
+			if e.state(id) != "finalizing" || e.state(fine) != "final" || tries == 0 || tries > 4 {
 				t.Fatalf("%s: %s %s, %d tries", op, e.state(id), e.state(fine), tries)
 			}
 			e.run("assemble")
@@ -440,7 +440,7 @@ func (p *partsStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // once stays under 8 MiB, both ends of its connections included.
 func TestAssembleMemory(t *testing.T) {
 	const size = 100 << 20
-	for _, n := range []int64{19 * 52 * kib, 52 * kib} {
+	for _, n := range []int64{19 * 52 * kib, 52 * kib, 64 * kib} {
 		t.Run(fmt.Sprintf("parts_of_%d", n), func(t *testing.T) {
 			e := newPartsEnv(t)
 			id := ids.NewV4()

@@ -163,7 +163,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 |---|---|---|
 | `tick` | 60 s | Nothing. Sets `server_state.tick = now()` (7.3) |
 | `attachments` | 60 s | Section 8.1 |
-| `assemble` | 60 s, and at once after an upload's last part | Nothing. Writes each whole upload in parts as its final object (8.1, "Parts"). Beside the other jobs (`Job.Leased`), 2 uploads at once |
+| `assemble` | 60 s, and at once after an upload's last part | Nothing. Writes each whole upload in parts as its final object (8.1, "Parts"). Beside the other jobs (`Job.Leased`), 2 uploads at once; a run takes no new one after 1 minute |
 | `attachment_parts` | 60 s | Section 8.1, "Parts". Beside the other jobs (`Job.Leased`): one upload can hold 2,048 objects |
 | `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
 | `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` (until 2026-12-05 the fan-out ran inside the delete transaction and `notified_at` stayed null) |
@@ -473,10 +473,14 @@ Each step is its own transaction over at most 500 rows.
 5. **Rows.** Delete rows with `objects_gone_at` more than 24 hours old.
 
 **Parts** (wire §9 "Parts") lie under `parts/<random>/`, one object each. The `assemble` job reads
-an upload's parts in order, at most 4 MiB ahead, and streams them into the final object in one PUT
-whose signature names the reserved SHA-256; nothing is written to disk. An attempt ends after 100
-seconds and counts as dead after 2 minutes; one the server's stop cuts off is given back at once. A
-bucket error is tried again every minute until the upload ends. Step 4 waits those 2 minutes for an
+an upload's parts in order, at most 4 MiB and 64 parts ahead, and streams them into the final object
+in one PUT whose signature names the reserved SHA-256; nothing is written to disk. The process makes
+at most 128 of these reads at once. A read that fails is made once more. An attempt holds a lease of
+100 seconds, `attempt_at`, and renews it every 15 seconds while bytes move, for at most 5 minutes; so
+one that stands still ends within 2 minutes. It stops at once when a renewal finds the upload ended or
+with another attempt. An attempt counts as dead 2 minutes after `attempt_at`, so none starts while
+another may still write; one the server's stop cuts off is given back at once. An attempt that failed
+is made again every minute, from the start, until the upload ends. Step 4 waits those 2 minutes for an
 upload in parts, so an attempt its end overtook leaves no object. No attempt starts after the
 upload's end; one that runs then may finish. A retry looks for the final object first and, if the
 store reports the reserved size and SHA-256 for it, only makes the row final.
@@ -669,8 +673,16 @@ server or one on the same machine, and refuses every other host. On dev it acts 
 friends (`plain-friends`) with the state they saved, and never makes an account. It prints ids, times
 and counts, no token, key, address or account.
 
-Run it on the Mac that holds the friends' state, `~/Library/Application Support/plain-friends`, with
-the friends stopped (`launchagent.sh uninstall` keeps the state; `install` starts them again).
+The friends run on test Mac 1 as a service, from a build that may be older than the heartbeat. The
+program then **does not see that they run**, so stop the service first, by hand. Run the program
+there, with their state (`~/Library/Application Support/plain-friends`), then start the service
+again. These two commands keep its binary; `launchagent.sh uninstall` would delete it. A restart of
+the Mac starts the service too.
+
+```sh
+launchctl bootout gui/$(id -u)/com.plainbrowser.plain-friends
+pgrep -fl plain-friends                             # shows no friends any more
+```
 
 ```sh
 cd tools/plain-friends && go build -o /tmp/plain-friends .
@@ -681,9 +693,15 @@ cd tools/plain-friends && go build -o /tmp/plain-friends .
 /tmp/plain-friends parts -as ana,kai cleanup        # after a run that was killed; also lists what is final
 ```
 
+```sh
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.plainbrowser.plain-friends.plist
+tools/plain-friends/launchagent.sh status           # running again
+```
+
 - **It refuses**, with exit 2 and before any request: dev without `-as`, two equal names, a name
   without saved state, a halted friend, and a friend that runs. A friend runs when its heartbeat is
   under 3 minutes old, or its process lives, and it did not say it stopped: after a kill, wait 3 minutes.
+  Without a heartbeat file, as with an older build, it goes on.
 - **There is no lock.** A friend started during a run does not notice it. The run looks at the
   heartbeats before each step and each write of a friend's state, and stops there. Do not start one.
 - **A session that has ended** is signed in again once for each friend, and the output says so. As
@@ -699,7 +717,7 @@ cd tools/plain-friends && go build -o /tmp/plain-friends .
 |---|---|---|---|
 | a | 1 MiB in 16 parts, final, downloaded by the other account, compared | 16 | 5 |
 | b | A repeat, other bytes for a stored range, an overlap; then a whole with another hash | 12 | 9 |
-| c | A part cut in the middle, one cut before its answer, then going on | 7 | 5 |
+| c | A part cut in the middle; one cut before its answer, which may be kept or not (it prints which); then going on | 7 | 5 |
 | d | The smallest object; says what shows of the bucket's SHA-256 | 1 | 5 |
 | e | 503 with `Retry-After`, four wrong `Content-Range`, 4 KiB at 5,120 and at 819 bit/s | 8 | 6 |
 | f | 2,048 parts of 4 KiB, timed; the second friend sends them | 2,048 | 15 |
@@ -712,7 +730,7 @@ cd tools/plain-friends && go build -o /tmp/plain-friends .
 - **Time:** e takes 47 s and h 16 s wherever it runs. The rest depends on the line: f is 512 round
   trips one after another (about 1.5 minutes at 150 ms), g is 200 MiB of traffic each time, up and down.
 - **Watch:** the service's memory during g; the log for `level` ERROR (a bucket whose HEAD lacks the
-  SHA-256 shows only there and as a step that is "not final after 3m0s") and for the job `assemble`.
+  SHA-256 shows only there and as a step that is "not final after 6m0s") and for the job `assemble`.
 - **Stop:** Ctrl-C. It gives up what is open and lists the rest. It stops by itself at the first failure.
 - **What stays:** final objects cannot be given up; they expire after 30 days (about 111 MiB from `all`).
 - **Nothing left under `parts/`:** two minutes after the end the bucket lists no key with that prefix,

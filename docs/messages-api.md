@@ -954,22 +954,27 @@ deletion time.
 - Parts come in any order, up to 4 at once per account (429 `rate_limited`, 1 s). When the parts of
   all accounts on their way would hold over 64 MiB: 503 `unavailable`, `Retry-After` 5 s. Parts over
   64 KiB hold at most 48 MiB of it, counted apart, so a phone on a slow link gets its small ones
-  through. A 200 means the part is kept. A body cut short leaves nothing. A part that arrived whole is
-  kept even when its caller is gone, but not when the upload ended before it was stored: 410 `gone`.
+  through. A 200 means the part is kept. A body cut short leaves nothing. A part that reached the
+  server whole is kept even when its caller is gone, but not when the upload ended before it was
+  stored: 410 `gone`.
+- A client counts only on a 200. After a lost answer the part may or may not be there, also when its
+  last byte was sent: what stands between client and server may drop a request whose caller is gone.
+  So a client always asks for the ranges then.
 - A stored range does not change. The same range with the same bytes is 200 again; the same range
   with other bytes, or one that overlaps, is 409 `part_conflict`. While another request writes in
   the range: 409 `idempotency_in_progress`, for at most 2 minutes.
-- `GET …/parts` says what arrived, as joined ranges `[start, end)`. A client asks after a lost
-  answer or a restart and sends the rest, in parts of any size the grid allows.
+- `GET …/parts` says what arrived, as joined ranges `[start, end)`. A client asks after every
+  lost answer and every restart and sends the rest, in parts of any size the grid allows.
 - An unfinished upload ends at `ends_at`, 7 days after its reserve, or once no new part came for 24
   hours; then it is 410 `gone`.
 - `DELETE` gives an upload up, at any time before it is `final` (then 409 `already_final`), and may be
   repeated. A direct upload is 404. The size leaves the day quota if no part was stored; the
   reservation stays counted.
 - When all parts are in (`complete`), the server puts them together by itself, within seconds, as
-  `final/<attachment_id>`; the client need not stay. An attempt is fenced like a finalize's. Every
-  part's SHA-256 and the whole's are checked before the object exists. A whole that is not the
-  reserved size and SHA-256 makes the upload `failed`: reserve again.
+  `final/<attachment_id>`; the client need not stay. With a slow store it can take minutes, and
+  finalize goes on answering `idempotency_in_progress`. An attempt is fenced like a finalize's.
+  Every part's SHA-256 and the whole's are checked before the object exists. A whole that is not
+  the reserved size and SHA-256 makes the upload `failed`: reserve again.
 - Finalize asks for the outcome: 409 `not_uploaded` while parts are missing,
   `idempotency_in_progress` while they are put together, 200 as for a direct upload once it is
   `final`, 410 `gone` when it failed. A part the store lost is missing again (`complete` false):

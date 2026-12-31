@@ -61,6 +61,7 @@ type Service struct {
 	// job's wake), PartsDone when its parts can go. Neither blocks. Nil: nothing.
 	PartsWhole func()
 	PartsDone  func()
+	Assembly   AssemblyTimes
 	Hub        *Hub
 	Shutdown   context.Context
 	Stream     StreamConfig

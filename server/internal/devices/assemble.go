@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,13 +24,46 @@ import (
 // Putting an upload's parts together (wire §9 "Parts").
 const (
 	assemblers = 2 // uploads at once
-	// Below finalizeAttemptAge: no attempt still writes when the next may start.
-	assembleTimeout = 100 * time.Second
-	assembleNote    = 5 * time.Second
-	// Read ahead per upload: the bound on its memory.
+	// An attempt writes for assembleLease after its attempt_at, which it renews
+	// while bytes move, and has assembleNote for its last words. Together below
+	// finalizeAttemptAge: no attempt still writes when the next may start.
+	assembleLease = 100 * time.Second
+	assembleRenew = 15 * time.Second
+	assembleNote  = 15 * time.Second
+	// The most one attempt gets, however it moves. With assembleRun below the
+	// 8 minutes after which the health check misses the job.
+	assembleLimit = 5 * time.Minute
+	// A run takes no further upload after this; the next run does.
+	assembleRun = time.Minute
+	// Read ahead per upload: the bound on its memory, and on its reads at once.
 	assembleAheadBytes = 4 << 20
-	assembleAheadParts = 16
+	assembleAheadParts = 64
+	// Reads at once in the whole process: a share for each assembler, so an
+	// upload whose reads stand still does not hold up the other.
+	assembleReads = assemblers * assembleAheadParts
+	// A read that failed is made once more, after this pause.
+	assembleReadPause = 500 * time.Millisecond
 )
+
+// assembleSlots holds one token for each read of a part under way.
+var assembleSlots = make(chan struct{}, assembleReads)
+
+// AssemblyTimes are an attempt's lease, how often it is renewed and the most
+// it gets; zero values take the defaults (tests lower them).
+type AssemblyTimes struct{ Lease, Renew, Limit time.Duration }
+
+func (t AssemblyTimes) orDefaults() AssemblyTimes {
+	if t.Lease <= 0 {
+		t.Lease = assembleLease
+	}
+	if t.Renew <= 0 {
+		t.Renew = assembleRenew
+	}
+	if t.Limit <= 0 {
+		t.Limit = assembleLimit
+	}
+	return t
+}
 
 var (
 	errWholeHash = errors.New("attachments: the parts are not the reserved object")
@@ -51,6 +85,7 @@ type partReader struct {
 	get   func(ctx context.Context, p storedPart) ([]byte, error)
 	parts []storedPart
 	want  []byte
+	moved func() // called when bytes were handed out
 
 	mu    sync.Mutex // the HTTP client may still read after it has answered
 	next  int        // the first part not asked for yet
@@ -99,6 +134,7 @@ func (r *partReader) Read(p []byte) (int, error) {
 	}
 	n := copy(p, r.cur)
 	r.cur = r.cur[n:]
+	r.moved()
 	return n, nil
 }
 
@@ -155,33 +191,47 @@ func (r *partReader) close() (error, *storedPart) {
 // Assemble is the assemble job (operations 8.1): it writes each upload whose
 // parts are all in as its final object, a few at once, each at most once a
 // run. An attempt is fenced like a finalize; one that a stop cut off starts
-// again at once, one that died after finalizeAttemptAge.
+// again at once, one that died after finalizeAttemptAge. While one upload
+// takes long, the other assembler looks for new ones, for assembleRun.
 func (s *Service) Assemble(ctx context.Context) error {
 	var mu sync.Mutex
 	tried := []ids.ID{}
 	var failed error
 	var wg sync.WaitGroup
+	busy, done, until := 0, make(chan struct{}, 1), time.Now().Add(assembleRun)
 	for range assemblers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for ctx.Err() == nil {
+			for ctx.Err() == nil && time.Now().Before(until) {
 				mu.Lock()
 				u, attempt, err := s.claimAssembly(ctx, tried)
 				if u != nil {
 					tried = append(tried, u.ID)
+					busy++
 				}
+				failed = errors.Join(failed, err)
+				others := busy > 0
 				mu.Unlock()
-				if err == nil && u != nil {
+				if u != nil {
 					err = s.assembleOne(ctx, u, attempt)
-				}
-				if err != nil {
 					mu.Lock()
 					failed = errors.Join(failed, err)
+					busy--
 					mu.Unlock()
+					select {
+					case done <- struct{}{}:
+					default: // nobody waits
+					}
+					continue
 				}
-				if u == nil {
+				if err != nil || !others {
 					return
+				}
+				select {
+				case <-ctx.Done():
+				case <-done:
+				case <-time.After(time.Second):
 				}
 			}
 		}()
@@ -218,20 +268,95 @@ func (s *Service) claimAssembly(ctx context.Context, tried []ids.ID) (*upload, i
 	return &u, attempt, nil
 }
 
+// holdAssembly is the lease of one attempt. work ends with it. Every Renew it
+// is renewed if moved was called since, up to Limit; so an attempt that stands
+// still ends at most Lease and Renew after its last byte. A renewal that finds
+// the row ended, or with another attempt, ends work at once. end stops the
+// renewals and says whether the row was lost that way.
+func (s *Service) holdAssembly(ctx context.Context, id, attempt ids.ID) (work context.Context, moved func(), end func() (lost bool)) {
+	t := s.Assembly.orDefaults()
+	work, stop := context.WithTimeout(ctx, t.Limit)
+	expiry := time.AfterFunc(t.Lease, stop)
+	var fed, lost atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(t.Renew)
+		defer tick.Stop()
+		for {
+			select {
+			case <-work.Done():
+				return
+			case <-tick.C:
+			}
+			if !fed.Swap(false) {
+				continue
+			}
+			// Both from before the statement: the row never says less than the timer.
+			now, until := s.now(), time.Now().Add(t.Lease)
+			// attempt_at IS NOT NULL: a renewal overtaken by the attempt's end
+			// does not hold up the next one.
+			tag, err := s.Pool.Exec(work, `UPDATE attachments SET attempt_at = $3
+				WHERE id = $1 AND state = 'finalizing' AND attempt = $2 AND attempt_at IS NOT NULL`, id, attempt, now)
+			switch {
+			case err != nil:
+				fed.Store(true) // tried again while the lease lasts
+			case tag.RowsAffected() == 0:
+				lost.Store(true)
+				stop()
+				return
+			default:
+				expiry.Reset(time.Until(until))
+			}
+		}
+	}()
+	return work, func() { fed.Store(true) }, func() bool {
+		stop()
+		expiry.Stop()
+		<-done
+		return lost.Load()
+	}
+}
+
 func (s *Service) assembleOne(ctx context.Context, u *upload, attempt ids.ID) (err error) {
-	// Whatever ends this attempt, the row is told, a stop of the server included.
-	note, cancelNote := context.WithTimeout(context.WithoutCancel(ctx), assembleTimeout+assembleNote)
-	defer cancelNote()
 	defer func() {
 		if v := recover(); v != nil {
 			err = fmt.Errorf("attachments: assemble panic %T", v)
 		}
-		if err != nil {
-			_, _ = s.Pool.Exec(note, `UPDATE attachments SET attempt_at = NULL WHERE id = $1 AND state = 'finalizing' AND attempt = $2`, u.ID, attempt)
+	}()
+	work, moved, end := s.holdAssembly(ctx, u.ID, attempt)
+	lost, err := s.writeWhole(work, u, moved)
+	taken := end()
+	// Whatever ended this attempt, the row is told, a stop of the server included.
+	note, cancel := context.WithTimeout(context.WithoutCancel(ctx), assembleNote)
+	defer cancel()
+	switch {
+	case err == nil:
+		err = s.assembled(note, u, attempt)
+	case errors.Is(err, errWholeHash):
+		// The sender's parts are not what it reserved: no retry helps.
+		_, err = s.Pool.Exec(note, `UPDATE attachments SET state = 'failed', failed_at = $3 WHERE id = $1 AND state = 'finalizing' AND attempt = $2`,
+			u.ID, attempt, s.now())
+	case lost != nil:
+		s.Log.Error("attachments: a stored part is lost", slog.String("kind", "storage"))
+		err = s.forgetPart(note, u.ID, attempt, lost)
+	case taken:
+		return nil // the upload ended, or another attempt has it: neither is this one's to tell
+	}
+	if err != nil {
+		_, _ = s.Pool.Exec(note, `UPDATE attachments SET attempt_at = NULL WHERE id = $1 AND state = 'finalizing' AND attempt = $2`, u.ID, attempt)
+	}
+	return err
+}
+
+// writeWhole writes the final object; nil: it is there. lost is the part the
+// bucket no longer holds, if that is why it failed.
+func (s *Service) writeWhole(work context.Context, u *upload, moved func()) (lost *storedPart, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			lost, err = nil, fmt.Errorf("attachments: assemble panic %T", v)
 		}
 	}()
-	work, cancel := context.WithTimeout(ctx, assembleTimeout)
-	defer cancel()
 	final := finalKey(u.ID)
 	if u.State == "finalizing" {
 		// An earlier attempt may have written the object and died before it
@@ -239,59 +364,75 @@ func (s *Service) assembleOne(ctx context.Context, u *upload, attempt ids.ID) (e
 		// SHA-256 proves that.
 		info, err := s.Bucket.Head(work, final)
 		if err != nil && !errors.Is(err, bucket.ErrNotFound) {
-			return err
+			return nil, err
 		}
 		if err == nil && info.Size == u.Size && bytes.Equal(info.SHA256, u.SHA256) {
-			return s.assembled(note, u, attempt)
+			return nil, nil
 		}
 	}
 	rows, err := s.Pool.Query(work, `SELECT start, length, sha256 FROM attachment_parts WHERE attachment_id = $1 AND stored_at IS NOT NULL ORDER BY start`, u.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	parts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[storedPart])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var end int64
 	for _, p := range parts {
 		if p.Start != end {
-			return errors.New("attachments: the parts have a gap")
+			return nil, errors.New("attachments: the parts have a gap")
 		}
 		end += p.Length
 	}
 	if end != u.Size {
-		return errors.New("attachments: the parts are not as long as the object")
+		return nil, errors.New("attachments: the parts are not as long as the object")
 	}
 	reads, stop := context.WithCancel(work)
-	body := &partReader{ctx: reads, stop: stop, parts: parts, want: u.SHA256, sum: sha256.New(), get: func(ctx context.Context, p storedPart) ([]byte, error) {
-		return s.Bucket.Get(ctx, u.partKey(p.Start, p.SHA256))
+	body := &partReader{ctx: reads, stop: stop, parts: parts, want: u.SHA256, moved: moved, sum: sha256.New(), get: func(ctx context.Context, p storedPart) ([]byte, error) {
+		return s.readPart(ctx, u.partKey(p.Start, p.SHA256))
 	}}
 	defer body.close()
-	putErr := s.Bucket.PutStream(work, final, u.Size, u.SHA256, body)
-	if putErr != nil {
+	if putErr := s.Bucket.PutStream(work, final, u.Size, u.SHA256, body); putErr != nil {
 		cause, lost := body.close()
-		switch {
-		case errors.Is(cause, errWholeHash):
-			// The sender's parts are not what it reserved: no retry helps.
-			_, err := s.Pool.Exec(note, `UPDATE attachments SET state = 'failed', failed_at = $3 WHERE id = $1 AND state = 'finalizing' AND attempt = $2`,
-				u.ID, attempt, s.now())
-			return err
-		case lost != nil:
-			s.Log.Error("attachments: a stored part is lost", slog.String("kind", "storage"))
-			return s.forgetPart(note, u.ID, attempt, lost)
+		if errors.Is(cause, errWholeHash) || lost != nil {
+			return lost, cause
 		}
-		return putErr
+		return nil, putErr
 	}
 	want := attachment{Size: u.Size, SHA256: u.SHA256}
 	info, err := s.Bucket.Head(work, final)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !want.matches(info) {
-		return errors.New("attachments: the final object differs from its parts")
+		return nil, errors.New("attachments: the final object differs from its parts")
 	}
-	return s.assembled(note, u, attempt)
+	return nil, nil
+}
+
+// readPart reads one part within the process's bound. A read that failed is
+// made once more: one of 2,048 must not cost the attempt.
+func (s *Service) readPart(ctx context.Context, key string) ([]byte, error) {
+	read := func() ([]byte, error) {
+		select {
+		case assembleSlots <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		defer func() { <-assembleSlots }()
+		return s.Bucket.Get(ctx, key)
+	}
+	body, err := read()
+	if err == nil || errors.Is(err, bucket.ErrNotFound) {
+		return body, err
+	}
+	select {
+	case <-time.After(assembleReadPause):
+		return read()
+	case <-ctx.Done():
+		return nil, err
+	}
 }
 
 // assembled makes the row final, the object being there. note is the

@@ -28,10 +28,12 @@ const stateKey ctxKey = 1
 
 // reqState is one request's log record, filled as the request runs.
 type reqState struct {
-	id    string
-	code  string // wire error code, "" on success
-	cause error  // the Go error behind a 500, logged without request data
-	addr  netip.Addr
+	id   string
+	code string // wire error code, "" on success
+	// expected: the answer is a 5xx by design (Error.Expected).
+	expected bool
+	cause    error // the Go error behind a 500, logged without request data
+	addr     netip.Addr
 }
 
 func stateOf(r *http.Request) *reqState {
@@ -108,7 +110,8 @@ type statBucket struct {
 	failed int
 }
 
-// Record counts one answer.
+// Record counts one answer. The middleware leaves out an expected 5xx
+// (Error.Expected): as a request it would hide real failures among many.
 func (s *Stats) Record(now time.Time, status int) {
 	m := now.Unix() / 60
 	s.mu.Lock()
@@ -167,6 +170,7 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 			recovered := p
 			if p != nil && p != http.ErrAbortHandler {
 				st.code = "internal"
+				st.expected = false
 				if sw.status == 0 {
 					WriteError(sw, r, ErrInternal)
 					p = nil
@@ -186,11 +190,11 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 				status = http.StatusOK
 			}
 			end := m.Now()
-			if m.Stats != nil {
+			if m.Stats != nil && !st.expected {
 				m.Stats.Record(end, status)
 			}
 			level := slog.LevelInfo
-			if status >= 500 {
+			if status >= 500 && !st.expected {
 				level = slog.LevelError
 			}
 			attrs := []slog.Attr{

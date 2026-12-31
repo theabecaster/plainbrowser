@@ -282,6 +282,25 @@ type unavailableErr struct{}
 func (unavailableErr) Error() string     { return "retries exhausted" }
 func (unavailableErr) Unavailable() bool { return true }
 
+// An expected 5xx keeps its status and is neither counted, as a request or
+// as a failure, nor logged as an error; any other 5xx is both.
+func TestExpected5xxIsNoFailure(t *testing.T) {
+	for _, expected := range []bool{true, false} {
+		var buf bytes.Buffer
+		mw := &Middleware{Log: slog.New(slog.NewJSONHandler(&buf, nil)), Now: time.Now, Stats: &Stats{}}
+		h := mw.Wrap(Handler(func(http.ResponseWriter, *http.Request) error {
+			return &Error{Status: 503, Code: "x", Message: "x", RetryAfter: 7, Expected: expected}
+		}))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/x", nil))
+		total, failed := mw.Stats.Last10Min(time.Now())
+		if w.Code != 503 || w.Header().Get("Retry-After") != "7" || (total == 0) != expected || (failed == 0) != expected ||
+			strings.Contains(buf.String(), `"level":"ERROR"`) == expected {
+			t.Fatalf("expected %v: %d %v, %d of %d failed, %s", expected, w.Code, w.Header(), failed, total, buf.String())
+		}
+	}
+}
+
 func TestUnavailableErrorsAre503(t *testing.T) {
 	rec := httptest.NewRecorder()
 	WriteError(rec, httptest.NewRequest("GET", "/", nil), fmt.Errorf("wrapped: %w", unavailableErr{}))

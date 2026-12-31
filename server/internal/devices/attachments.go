@@ -30,12 +30,18 @@ const (
 	downloadURLLife    = 5 * time.Minute
 	attachmentLife     = 30 * 24 * time.Hour
 	finalizeAttemptAge = 2 * time.Minute
-	stagingPrefix      = "staging/"
-	finalPrefix        = "final/"
+	// A photo on an ordinary link is final within seconds of its reserve.
+	notReadyRetryS = 10
+	stagingPrefix  = "staging/"
+	finalPrefix    = "final/"
 )
 
 var (
-	errGone             = httpx.E(http.StatusGone, "gone", "no longer available")
+	errGone = httpx.E(http.StatusGone, "gone", "no longer available")
+	// errNotReady answers a download while the upload can still finish. Not
+	// 410: the apps take that as gone for good, and any 5xx as "ask again".
+	errNotReady = &httpx.Error{Status: http.StatusServiceUnavailable, Code: "not_ready", Message: "the upload has not finished",
+		RetryAfter: notReadyRetryS, Expected: true}
 	errNotUploaded      = httpx.E(http.StatusConflict, "not_uploaded", "the upload has not arrived")
 	errChecksumMismatch = httpx.E(http.StatusUnprocessableEntity, "checksum_mismatch", "the uploaded object differs from the reservation")
 	errFinalizing       = &httpx.Error{Status: http.StatusConflict, Code: "idempotency_in_progress", Message: "a finalize is running", RetryAfter: 1}
@@ -474,7 +480,12 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// Past 30 days or never final: gone, whether or not the job has run.
+	// A row in either state can still become final; the job fails it once it
+	// no longer can.
+	if state == "reserved" || state == "finalizing" {
+		return errNotReady
+	}
+	// Failed, or past 30 days whether or not the job has run.
 	if state != "final" || expires == nil || !expires.After(now) {
 		return errGone
 	}

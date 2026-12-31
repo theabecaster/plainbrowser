@@ -22,6 +22,9 @@ type Error struct {
 	Details map[string]any
 	// RetryAfter, when > 0, sets the Retry-After header and retry_after_s.
 	RetryAfter int
+	// Expected marks a 5xx that is an answer by design, not a fault: it is
+	// logged like any refusal and the "errors" check does not count it at all.
+	Expected bool
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Message) }
@@ -94,6 +97,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if st := stateOf(r); st != nil {
 		st.code = e.Code
+		st.expected = e.Expected
 		if e == ErrInternal {
 			st.cause = err
 		}

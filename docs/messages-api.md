@@ -58,7 +58,7 @@ protocol spec interoperate.
   request body (for example a list re-signed after `version_conflict`).
 - **Errors:** a non-2xx body is `{"error": "<code>", "message": "<English for logs>", ...details}`
   (the shape the auth and moderation specs use). Clients act on `error` only. Codes and client
-  actions: §14. 429 carries `Retry-After` (seconds) and `retry_after_s`.
+  actions: §14. 429 and `not_ready` carry `Retry-After` (seconds) and `retry_after_s`.
 - **Request size limits:** 413 `too_large` above them:
 
 | Endpoint | Limit |
@@ -946,8 +946,12 @@ media-polish): `GET /v1/attachments/{id}` with the shared session token, then th
 for the first photo of a `media` push up to 4 MiB sealed, with the same checks. The server sees
 one more download, from a device it already pushed to; nothing else changes.
 
-**Download.** A presigned GET valid 5 minutes (authorization in §3). Past 30 days or never final:
-410 `gone` ("No longer available").
+**Download.** A presigned GET valid 5 minutes (authorization in §3). While the row is `reserved` or
+`finalizing`, so the upload can still finish: 503 `not_ready` with `Retry-After` (10 s) and
+`retry_after_s`. `failed`, or past 30 days: 410 `gone` ("No longer available"). A client asks again
+after a 503 and never after a 410. Apps 1.0 and 1.1.0 take any 5xx here as a passing failure: a
+photo is asked for again after 2, 10, 30, 120 and 600 s and then waits for a tap; a card's picture
+after 2, 15 and 60 s and at the next connect; a notification stays text.
 
 ## 10. Typing
 
@@ -1263,6 +1267,7 @@ whose card moved is not started again and not counted by `DeviceStartsPerHour`.
 | 422 | `checksum_mismatch` | §9 | Encrypt and upload again once, then "Not Delivered" |
 | 426 | `upgrade_required` | any | "Update Plain to use Messages." |
 | 429 | `rate_limited`, `quota` | any | Wait `retry_after_s`, then retry; the outbox shows "Waiting to send" |
+| 503 | `not_ready` | §9 | The attachment's upload has not finished: ask again after `retry_after_s` |
 | 5xx | `internal`, `unavailable` | any | Retry with the backoff of §6 |
 
 Auth's endpoints answer with auth §10's codes (a malformed body there is `bad_request`).
@@ -1278,7 +1283,7 @@ and `message`. These shapes are the contract (the app's `Wire.ErrorBody` decodes
 | `id_reused` | `seq` (the bundle first accepted with this client id) |
 | `version_conflict` | `list` {`dl`, `sig`} (the account's current list) |
 | `exists` | `commit`, `sig` (the conversation's existing version 1 commit) |
-| `rate_limited`, `quota` | `retry_after_s`, and the `Retry-After` header |
+| `rate_limited`, `quota`, `not_ready` | `retry_after_s`, and the `Retry-After` header |
 
 **Reseal rule.** A client reseals a bundle only after a 4xx above that proves nothing was accepted
 (every 4xx except `id_reused`). After no answer, a timeout or a 5xx it resends the identical stored

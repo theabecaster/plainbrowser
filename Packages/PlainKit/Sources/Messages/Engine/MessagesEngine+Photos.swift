@@ -374,11 +374,6 @@ extension MessagesEngine {
         // However a group photo's fetch ends, the App Group then holds exactly the avatars the
         // store names now. Forced: the snapshot's inputs may not have changed.
         defer { if isGroup, s.live { _ = Self.$bound.withValue(sessionKey) { Task { await self.writeTrustSnapshotIfNeeded(force: true) } } } }
-        // A bucket's 401 or 403 is never a Messages session refusal.
-        enum BucketError: Error {
-            case transient
-            case http(Int)
-        }
         do {
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
             // A group's photo is the one its `group_meta` named by hash, or it is dropped for good
@@ -410,14 +405,9 @@ extension MessagesEngine {
                 plain = held
             }
             if plain == nil {
-                let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(server.uuidString)", token: token)
-                guard s.live else { return }
-                guard let url = URL(string: answer.url) else { throw BucketError.transient }
                 // No further than the sealed size the ref states.
-                let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: size)
+                plain = try await fetchPicture(SealedObject(row: id, serverID: server.uuidString, size: size, sha256: digest), key: key, token: token)
                 guard s.live else { return }
-                guard response.statusCode == 200 else { throw BucketError.http(response.statusCode) }
-                plain = try AttachmentCipher.open(object, key: key, expectedSize: size, expectedSHA256: digest)
             }
             // Never trusted as an image until ImageIO reads its size and its format is the one the
             // ref states.
@@ -501,17 +491,15 @@ extension MessagesEngine {
                 await dropUnusedPhotoFile(file)
                 await writeTrustSnapshotIfNeeded(force: true)
             }
-        } catch BucketError.transient {
-            // Tried again at the next check.
-            Self.logFailure("messages.profilePhotoFetch", APIError.transport)
-        } catch BucketError.http(let status) where status == 410 || status == 404 {
+        } catch is UnwantedObject {
+        } catch let refusal as BucketRefusal where refusal.status == 410 || refusal.status == 404 {
             await mark(4)
-        } catch BucketError.http(let status) where status == 403 && isGroup {
+        } catch let refusal as BucketRefusal where refusal.status == 403 && isGroup {
             await mark(4)
-        } catch BucketError.http(let status) where status >= 500 || status == 429 || status == 401 || status == 403 {
+        } catch let refusal as BucketRefusal where refusal.status >= 500 || [401, 403, 429].contains(refusal.status) {
             // A bucket's response, never a Messages session refusal.
             Self.logFailure("messages.profilePhotoFetchRefused", APIError.transport)
-        } catch is BucketError {
+        } catch is BucketRefusal {
             await mark(3)
         } catch let error as APIError where error.isUnknownOutcome {
             Self.logFailure("messages.profilePhotoFetch", error)

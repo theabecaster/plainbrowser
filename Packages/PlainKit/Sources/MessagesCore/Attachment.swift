@@ -142,6 +142,20 @@ public enum AttachmentCipher {
         return (written, Bytes32(Data(hash.finalize()))!)
     }
 
+    /// Whether the file is the sealed object with this size and hash.
+    public static func isObject(_ file: URL, size: Int, sha256: Bytes32) throws -> Bool {
+        guard try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int == size else { return false }
+        let input = try FileHandle(forReadingFrom: file)
+        defer { try? input.close() }
+        return try hash(of: input) == sha256
+    }
+
+    private static func hash(of input: FileHandle) throws -> Bytes32 {
+        var hash = SHA256()
+        while let part = try input.read(upToCount: 1 << 20), !part.isEmpty { hash.update(data: part) }
+        return Bytes32(Data(hash.finalize()))!
+    }
+
     /// Opens a file chunk by chunk and refuses the object whole, as `open` does. A failure leaves
     /// no `destination`.
     public static func openFile(
@@ -153,9 +167,7 @@ public enum AttachmentCipher {
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
         // The hash first: nothing is opened of an object that is not the one named.
-        var hash = SHA256()
-        while let part = try input.read(upToCount: 1 << 20), !part.isEmpty { hash.update(data: part) }
-        guard Bytes32(Data(hash.finalize()))! == expectedSHA256 else { throw AttachmentError.badHash }
+        guard try hash(of: input) == expectedSHA256 else { throw AttachmentError.badHash }
         try input.seek(toOffset: 0)
         beforeCreateDestination?()
         FileManager.default.createFile(atPath: destination.path, contents: nil)

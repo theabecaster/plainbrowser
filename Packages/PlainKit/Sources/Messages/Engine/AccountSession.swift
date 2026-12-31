@@ -438,6 +438,18 @@ final class AccountSession {
     /// Uploads by message row; downloads by attachment row.
     var uploadTasks: [Int64: Task<Void, Never>] = [:]
     var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]
+    /// Profile and group pictures on their way up.
+    var pictureUploads: [UUID: (since: ContinuousClock.Instant, task: Task<HTTPURLResponse, any Error>)] = [:]
+    /// Card, profile and group pictures on their way down, until they are opened.
+    var pictureDownloads: [UUID: (serverID: String, task: Task<Data, any Error>)] = [:]
+    // Of an object on its way down (`MessagesEngine+Incoming`), by the attachment's server id.
+    var downloadAddresses: [String: DownloadAddress] = [:]
+    /// The furthest its file ever got.
+    var downloadReach: [String: (row: Int64, bytes: Int)] = [:]
+    /// Fetched from zero again, after one made of parts was not the object.
+    var incomingAgain: Set<String> = []
+    /// Its file where no part may be kept.
+    var unkeptDownloads: [String: URL] = [:]
     /// Messages whose card picture is being fetched now, so a resume never fetches one twice.
     var cardImageLoads: Set<Int64> = []
     /// Card pictures waiting for another try after a passing failure, by message row. The one owner
@@ -780,6 +792,10 @@ final class AccountSession {
         typingExpiry = nil
         for task in uploadTasks.values { task.cancel() }
         uploadTasks = [:]
+        for upload in pictureUploads.values { upload.task.cancel() }
+        pictureUploads = [:]
+        for download in pictureDownloads.values { download.task.cancel() }
+        pictureDownloads = [:]
         for entry in loadTasks.values { entry.task.cancel() }
         loadTasks = [:]
         openChatLoads = [:]

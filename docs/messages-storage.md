@@ -39,6 +39,7 @@ Plain's own SQLite layer (`PlainSQLite`).
 |---|---|---|---|---|---|
 | `messages.sqlite`, `-wal`, `-shm` | `Library/Application Support/Messages/` | app | app | `completeUntilFirstUserAuthentication` | included |
 | Stored attachments | `Library/Application Support/Messages/Attachments/<2 hex>/<name>` | app | app | same | included |
+| Objects on their way down (sealed, S12.6) | `Library/Application Support/Messages/Attachments/Incoming/` | app | app | same | excluded |
 | Outgoing originals | `Library/Application Support/Messages/Outgoing/` | app | app | same | excluded |
 | Thumbnails and decoded caches | `Library/Caches/Messages/` | app | app | same | excluded (system) |
 | Trust snapshot | App Group `Messages/trust.snapshot` | app | both extensions | same | excluded |
@@ -1528,7 +1529,7 @@ and the session token are this-device-only Keychain items.
   `messagesTransferRetries`; a tap asks again at any time. Outgoing files live in
   `Attachments/Outgoing/` (`file_name` "Outgoing/<name>") from the pick until the message is
   unsent or deleted; on acceptance the finalized row becomes `stored` in place (S12.4 without the
-  copy). Sealed objects in flight are in `Transfers/`, removed after each try and swept at an hour.
+  copy).
 - **S12.4 Sent media is kept.** (Not for a message already unsent, state 4: its acceptance fills
   delivery fields only, its attachment rows stay `deleted`, nothing is installed, and any copy
   already made is removed by S12.5.) Acceptance acts once per attachment: only on rows still in an outgoing state (10 to 12); a row already accepted keeps its state and file, so the second of answer and copy changes nothing. When a message is accepted (by its POST answer, `id_reused` or
@@ -1546,6 +1547,17 @@ and the session token are this-device-only Keychain items.
   file removal: after the commit that set the state, and again at each launch and maintenance run,
   the engine deletes the file and then sets `file_name` to NULL. Unsent plaintext never outlives a
   crash.
+
+- **S12.6 Objects on their way down** are sealed files in `Attachments/Incoming/`, named by the
+  row and the object's server id, excluded from the device's backup. A cut, a relaunch or leaving
+  the chat keeps the file, and the next try asks only for the rest (api §9). It is deleted once the
+  row is `stored`, `failed`, `expired` or gone. One that is not being fetched or opened also goes
+  after `messagesIncomingKeep` without a new byte, and, the oldest first, past
+  `messagesIncomingMaxBytes` or `messagesIncomingMaxFiles`. A try that gets `messagesDownloadStep`
+  further than any before starts the `messagesTransferRetries` ladder over, so the ladder ends only a
+  load that gets nowhere. After a relaunch it counts from what is here: a server that never sends a
+  rest then gets one more ladder at most. Where the folder can't be excluded from the backup, no part
+  is kept and each try starts from zero.
 
 ## 13. Maintenance
 

@@ -17036,8 +17036,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612311311,
+   "order": 2612311311,
    "version": "1.1.0",
    "lines": [
     {
@@ -17049,6 +17049,18 @@
      "kind": "Fixed",
      "article": "chat-list",
      "text": "A group you left goes from the list when you delete it."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "Photos, videos and files you receive continue where they stopped when the connection drops."
     }
    ]
   }

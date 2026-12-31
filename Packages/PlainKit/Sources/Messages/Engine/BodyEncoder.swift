@@ -125,12 +125,41 @@ enum BodyEncoder {
         return json(o)
     }
 
+    /// A `media` body over the protocol's 15,000 bytes gets smaller previews, the largest first; one
+    /// that cannot be made small enough is left out. Every item and the caption stay. Any other
+    /// body, and one that fits, comes back as it is.
+    static func fittingPreviews(_ body: Data) -> Data {
+        guard body.count > MessagesRules.maxBodyBytes,
+              var o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], o["t"] as? String == "media",
+              var items = o["items"] as? [[String: Any]]
+        else { return body }
+        var previews: [(item: Int, jpeg: Data)] = []
+        for i in items.indices {
+            if let jpeg = (items[i].removeValue(forKey: "thumb") as? String).flatMap({ Data(base64Encoded: $0) }) { previews.append((i, jpeg)) }
+        }
+        o["items"] = items
+        var room = MessagesRules.maxBodyBytes - json(o).count
+        // `"thumb":"",` around the base64.
+        let around = 11
+        previews.sort { $0.jpeg.count < $1.jpeg.count }
+        for (n, preview) in previews.enumerated() {
+            // What the smaller ones leave goes to the larger ones.
+            let share = (room / (previews.count - n) - around) / 4 * 3
+            guard share > 0, let jpeg = preview.jpeg.count <= share ? preview.jpeg : MediaPreparer.smallerThumb(preview.jpeg, maxBytes: share) else { continue }
+            let text = jpeg.base64EncodedString()
+            items[preview.item]["thumb"] = text
+            room -= text.utf8.count + around
+        }
+        o["items"] = items
+        return json(o)
+    }
+
     /// 1 to 10 attachment refs (their JSON members) and an optional caption.
     static func media(_ items: [[String: Any]], text: String?, ranges: [MentionRange] = []) -> Data {
         var o: [String: Any] = ["t": "media", "items": items]
         if let text, !text.isEmpty { o["text"] = clean(text) }
         put(ranges, into: &o)
-        return json(o)
+        return fittingPreviews(json(o))
     }
 
     /// One file ref (its JSON members, `name` included) and an optional caption.
@@ -149,7 +178,7 @@ enum BodyEncoder {
         o["text"] = clean(text)
         o.removeValue(forKey: MessageMentions.member)
         put(ranges, into: &o)
-        return json(o)
+        return fittingPreviews(json(o))
     }
 
     static func reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool, answer: CountdownAnswer? = nil) -> Data {

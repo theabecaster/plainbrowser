@@ -1519,7 +1519,15 @@ extension MessagesEngine {
     /// A group name or photo describes the commit its envelope is sealed at (protocol §9
     /// `group_meta`): one queued before a membership change, or resealed after a 409, names the
     /// state it is sealed at now, or every recipient refuses it.
+    ///
+    /// An album's previews fit its body here too: a longer caption came since, or an older build
+    /// left it too large to send.
     nonisolated static func sealedContent(_ content: OutboxContent, kind: StoredOutboxKind, at hash: Bytes32) -> OutboxContent {
+        if kind == .message, content.body.count > MessagesRules.maxBodyBytes {
+            var fitted = content
+            fitted.body = BodyEncoder.fittingPreviews(content.body)
+            return fitted
+        }
         guard kind == .control, case .groupMeta(let commit, _)? = try? Body.parse(content.body), commit != hash,
               // The same body with the new commit: a name, or a photo with its ref.
               var object = (try? JSONSerialization.jsonObject(with: content.body)) as? [String: Any]

@@ -871,7 +871,8 @@ the words.
 whole encrypted object, base64url), `size` (encrypted bytes), `type` (`image/heic`,
 `image/jpeg`, `image/png`, `video/mp4`), `w`, `h`, `duration_ms` (required for `video/mp4`, optional otherwise), `expires_at` (ms, the
 server's deletion time from finalize, `messages-api.md` §9), `thumb` (optional, ≤ 2,048 bytes
-JPEG, base64, for the bubble's first frame). Several messages of the same conversation may carry the same ref (a resend); a ref is
+JPEG, base64, for the bubble's first frame; where an album's do not fit its 15,000 bytes together,
+the sender makes them smaller or leaves them out, never an item). Several messages of the same conversation may carry the same ref (a resend); a ref is
 never reused in another conversation, whose members could not download it (`messages-api.md`
 §3).
 

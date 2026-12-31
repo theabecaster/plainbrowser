@@ -15,7 +15,8 @@ ALTER TABLE attachments
     ADD COLUMN ends_at       timestamptz,                -- no part is taken after it
     ADD COLUMN parts_gone_at timestamptz;                -- nothing is left under its parts/ prefix
 
-CREATE INDEX attachments_parts ON attachments (reserved_at) WHERE parts_unit IS NOT NULL AND parts_gone_at IS NULL;
+-- The uploads whose parts may still lie in the bucket.
+CREATE INDEX attachments_parts_held ON attachments (reserved_at) WHERE parts_unit IS NOT NULL AND parts_gone_at IS NULL;
 
 CREATE TABLE attachment_parts (
     attachment_id uuid NOT NULL REFERENCES attachments (id) ON DELETE CASCADE,

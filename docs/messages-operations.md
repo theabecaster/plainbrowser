@@ -662,6 +662,52 @@ tried again at the next run with the same text and the same Resend idempotency k
 place, and is recorded done only once a send answered. No
 address: nothing is mailed; `team status` shows the state.
 
+### 9.8 Checking uploads in parts on dev
+
+`plain-friends parts` sends real uploads through dev's edge, server and bucket. It takes the dev
+server or one on the same machine, and refuses every other host. Its two accounts are its own: the
+first run makes them (one dev sign-in each), later runs reuse the sessions in the state directory.
+It prints ids, times and counts, no token, key, address or account.
+
+```sh
+cd tools/plain-friends && go build -o /tmp/plain-friends .
+/tmp/plain-friends parts a                  # one step first; then the rest, or: parts all
+/tmp/plain-friends parts b c d e h i
+/tmp/plain-friends parts f                  # not twice in one clock hour
+/tmp/plain-friends parts -times 2 g         # memory: read it between START and END
+/tmp/plain-friends parts cleanup            # after a run that was killed; also lists what is final
+```
+
+The dev sign-in secret comes from `PLAIN_DEV_AUTH_SECRET` or the Keychain, as for the test friends.
+
+| Step | What | Part requests | Other requests |
+|---|---|---|---|
+| a | 1 MiB in 16 parts, final, downloaded by the other account, compared | 16 | 5 |
+| b | A repeat, other bytes for a stored range, an overlap; then a whole with another hash | 12 | 9 |
+| c | A part cut in the middle, one cut before its answer, then going on | 7 | 5 |
+| d | The smallest object; says what shows of the bucket's SHA-256 | 1 | 5 |
+| e | 503 with `Retry-After`, four wrong `Content-Range`, 4 KiB at 5,120 and at 819 bit/s | 8 | 6 |
+| f | 2,048 parts of 4 KiB, timed; the second account sends them | 2,048 | 15 |
+| g | 100 MiB in 104 parts, each time | 104 | 5 |
+| h | Giving up while parts are written, listed and deleted | 280 | 2 |
+| i | A direct upload, as apps 1.0 and 1.1.0 make it | 2 | 5 |
+
+- **Limit:** 2,400 part requests for one account in a UTC clock hour. The program counts its own and
+  refuses a step that could pass it. `all` with one `g` needs about 430 and 2,048.
+- **Time:** e takes 47 s and h 16 s wherever it runs. The rest depends on the line: f is 512 round
+  trips one after another (about 1.5 minutes at 150 ms), g is 200 MiB of traffic each time, up and down.
+- **Watch:** the service's memory during g; the log for `level` ERROR (a bucket whose HEAD lacks the
+  SHA-256 shows only there and as a step that is "not final after 3m0s") and for the job `assemble`.
+- **Stop:** Ctrl-C. It gives up what is open and lists the rest. It stops by itself at the first failure.
+- **What stays:** final objects cannot be given up; they expire after 30 days (about 111 MiB from `all`).
+- **Nothing left under `parts/`:** two minutes after the end the bucket lists no key with that prefix,
+  and this answers 0 and 0:
+
+```sql
+SELECT count(*) FILTER (WHERE parts_gone_at IS NULL), (SELECT count(*) FROM attachment_parts)
+FROM attachments WHERE parts_unit IS NOT NULL;
+```
+
 ## 10. Failure handling
 
 | Failure | Behavior |

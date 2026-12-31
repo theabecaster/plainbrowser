@@ -205,6 +205,13 @@ Production deploys the `server-prod` branch. On 12-06 it stood at `e7990a79`, at
    0053 keeps readers and writers of `attachments` out for under 90 ms with a million rows in memory
    (261 MB, PostgreSQL 18, six runs), nearly all of it the scan for its index; from a cold disk it takes
    as long as reading the table.
+   **The way back.** A redeploy of the build before it does not start: the database is newer than that
+   binary ("Fix forward"). The old code plus the unchanged file `0053_attachment_parts.sql` does, and
+   direct uploads, finalize, download and cleanup work there. From then on every deploy carries that
+   file unchanged. While such a build runs, a download of an unfinished upload in parts answers 410;
+   its row is `failed` an hour after its reserve and gone a day later. Finished ones stay as they are. Nothing
+   removes the objects under `parts/`: a build with parts does, at its daily sweep, once they are 8
+   days old. If none comes back, empty `parts/` by hand.
 
 ### What a deploy does
 

@@ -27,7 +27,7 @@ protocol spec interoperate.
 - **Base URL:** `https://api.plainbrowser.com` (prod), and the `dev` environment's own host for
   Plain Dev. Every path starts with `/v1`. A breaking change gets `/v2`.
 - **Transport:** HTTPS only, HTTP/2. Bodies are UTF-8 JSON, `Content-Type: application/json`,
-  except the event stream (`text/event-stream`).
+  except the event stream (`text/event-stream`) and an attachment's part (`application/octet-stream`, §9).
 - **JSON:** I-JSON (RFC 7493): duplicate member names are refused (400 `malformed`), integers are
   0 to 2^53 − 1 unless stated, no fractions except `relevance-score`. Request members are required
   unless marked optional. The server ignores unknown request members; clients ignore unknown
@@ -57,7 +57,7 @@ protocol spec interoperate.
   request body (for example a list re-signed after `version_conflict`).
 - **Errors:** a non-2xx body is `{"error": "<code>", "message": "<English for logs>", ...details}`
   (the shape the auth and moderation specs use). Clients act on `error` only. Codes and client
-  actions: §14. 429 carries `Retry-After` (seconds) and `retry_after_s`.
+  actions: §14. 429 and `not_ready` carry `Retry-After` (seconds) and `retry_after_s`.
 - **Request size limits:** 413 `too_large` above them:
 
 | Endpoint | Limit |
@@ -66,6 +66,7 @@ protocol spec interoperate.
 | `POST /v1/reports` | 2 MiB |
 | `POST …/typing` | 256 KiB |
 | `PUT /v1/account/profile` | 256 KiB |
+| `PUT /v1/attachments/{id}/parts` | The part, at most 1 MiB (400 `malformed` above it) |
 | everything else | 64 KiB |
 
 - **Retries:** every write is safe to repeat: bundles by client id and hash, commits by commit hash,
@@ -88,7 +89,7 @@ The server checks, on every request, after the session (auth spec):
 | `GET /v1/conversations/{id}` | A current member, or a former member as of its removal or leave (§5) |
 | Read, visible, mute, accept, request delete | A current member |
 | Attachment reserve | A current member, not in a request (§8) |
-| Attachment finalize | The reserving account and device |
+| Attachment finalize, parts, give up | The reserving account and device; to anyone else the upload does not exist (404) |
 | Attachment download | An account that was a member at any time from the attachment's finalize until now (a removed member keeps what was shared before its removal) |
 | Blocks, invites, reports | A bound session, for its own account |
 | People Nearby (§8A) | A bound session, for its own account; resolve only while the caller has a live token |
@@ -678,6 +679,7 @@ because something failed for a moment:
 | `settings` | — | `{"revision"}` | Another device of the account wrote the settings record (§4B) |
 | `history` | — | `{"head"}` | Another device of the account added history records (§4C) |
 | `profile` | — | `{"revision"}` | Another device of the account wrote the account's profile (§4A) |
+| `attachment_ready` | — | `{"attachment_id"}` | An upload in parts became its object (§9): `GET /v1/attachments/{id}` answers now. Sent once to the devices that may download it at that moment, not across a block or into a deleted request; never replayed, and dropped by a stream with 32 of them unread. Only a hint: a client that misses it asks again as after any 503. A direct upload sends none |
 | comment `: hb` | — | — | Heartbeat, 25 s after the last bytes written |
 | `rollover` | — | `{}` | Written at 14 minutes; the server then closes |
 | `resync` | — | `{"head"}` | The stream fell 256 rows behind; the server closes |
@@ -910,6 +912,9 @@ proof of nearness.
 |---|---|---|
 | `POST /v1/attachments` (idem) | `{"conversation_id", "size", "sha256", "kind"}`; `kind` `image`, `video`, `card_image` (a size class: a `file` body's object reserves as `video`, protocol §9 "File ref") | 200 `{"attachment_id", "upload": {"url", "method": "PUT", "headers": {...}, "expires_at"}}` |
 | `POST /v1/attachments/{id}/finalize` | — | 200 `{"attachment_id", "size", "expires_at"}` |
+| `PUT /v1/attachments/{id}/parts` | One part, "Parts" below | 200 `{"received_bytes", "complete"}` |
+| `DELETE /v1/attachments/{id}` | — | 204; only an unfinished upload in parts |
+| `GET /v1/attachments/{id}/parts` | — | 200 `{"attachment_id", "size", "received": [[start, end], …], "complete", "final", "unit", "max", "ends_at"}` |
 | `GET /v1/attachments/{id}` | — | 200 `{"url", "url_expires_at", "expires_at"}`; `expires_at` is the object's deletion time, the same value finalize gave |
 
 **Reserve.** Checks: member, not a request (403 `request_pending`; one exception below), `size` ≤ 25 MiB for `image`
@@ -953,9 +958,64 @@ without this rule sends the card without its picture.
 
 The cleanup job (operations spec) deletes staging objects of `final` and `failed` rows; marks
 `reserved` rows, and `finalizing` rows whose attempt is older than 10 minutes, `failed` when the
-reservation is older than 1 hour (conditionally on the attempt id it read), releases their quota
+reservation is older than 1 hour, or an upload in parts has ended (conditionally on the attempt id it read), releases their quota
 and deletes their staging and final objects; and deletes final objects 30 days after
 `finalized_at`, which is set once.
+
+**Parts.** For a connection that breaks before a whole upload is through. `"resumable": true` in the
+reserve, same checks and quota, answers `{"attachment_id", "expires_at", "parts": {"unit", "max",
+"ends_at"}}` and no `upload`. An older server ignores the member and answers with `upload`: the
+client then uploads directly. An account may have 50 such uploads and 512 MiB of their sizes
+unfinished; one more is 429 `quota` (3600 s). `expires_at` is a lower bound of the object's
+deletion time.
+
+- A part is a range of the encrypted object: `Content-Type: application/octet-stream` and
+  `Content-Range: bytes <first>-<last>/<size>`, `<last>` included. It starts on a multiple of
+  `unit` and is a multiple of `unit` long, at most `max`; the one that ends the object may be
+  shorter. `unit` is the size over 2,048, rounded up to 4 KiB, so 4 KiB up to 8 MiB; `max` is 1 MiB,
+  rounded down to a multiple of `unit`. Anything else, or a body that is not as long as its range,
+  is 400 `malformed`.
+- Parts come in any order, up to 4 at once per account (429 `rate_limited`, 1 s). When the parts of
+  all accounts on their way would hold over 64 MiB: 503 `unavailable`, `Retry-After` 5 s. Parts over
+  64 KiB hold at most 48 MiB of it, counted apart, so a phone on a slow link gets its small ones
+  through. A 200 means the part is kept. A body cut short leaves nothing. A part that reached the
+  server whole is kept even when its caller is gone, but not when the upload ended before it was
+  stored: 410 `gone`.
+- A client counts only on a 200. After a lost answer the part may or may not be there, also when its
+  last byte was sent: what stands between client and server may drop a request whose caller is gone.
+  So a client always asks for the ranges then.
+- A stored range does not change. The same range with the same bytes is 200 again; the same range
+  with other bytes, or one that overlaps, is 409 `part_conflict`. While another request writes in
+  the range: 409 `idempotency_in_progress`, for at most 2 minutes.
+- `GET …/parts` says what arrived, as joined ranges `[start, end)`. A client asks after every
+  lost answer and every restart and sends the rest, in parts of any size the grid allows.
+- An unfinished upload ends at `ends_at`; then it is 410 `gone`, and what it held is free again within
+  minutes. That is 1 hour after the reserve, as for a direct upload, and each new part moves it: to 1
+  hour after that part, or to 24 hours once an eighth of the size or 1 MiB is stored, whichever is
+  less. 7 days after the reserve it ends in any case. A repeated part moves nothing. When all parts are
+  in, `ends_at` is the 7 days.
+- `ends_at` in `GET …/parts` is the end as it stands now. A client counts on it: a stored part never
+  moves it earlier; only a part the store lost can. A part counts when it is stored, not when it is
+  sent: one still on its way at the end is 410 and not kept. The reserve's `ends_at` is the first of
+  these moments. A repeated reserve under the same key answers it again, so it can lie in the past
+  while the upload goes on, or belong to one that ended: a client asks `GET …/parts`, and after 410
+  reserves under a new key.
+- `DELETE` gives an upload up, at any time before it is `final` (then 409 `already_final`), and may be
+  repeated. A direct upload is 404. The size leaves the day quota if no part was stored; the
+  reservation stays counted.
+- When all parts are in (`complete`), the server puts them together by itself, within seconds, as
+  `final/<attachment_id>`; the client need not stay. With a slow store it can take minutes, and
+  finalize goes on answering `idempotency_in_progress`. An attempt is fenced like a finalize's.
+  Every part's SHA-256 and the whole's are checked before the object exists. A whole that is not
+  the reserved size and SHA-256 makes the upload `failed`: reserve again.
+- Finalize asks for the outcome: 409 `not_uploaded` while parts are missing,
+  `idempotency_in_progress` while they are put together, 200 as for a direct upload once it is
+  `final`, 410 `gone` when it failed. A part the store lost is missing again (`complete` false):
+  after `not_uploaded` a client asks for the ranges and sends the gap.
+- A well-formed part, or a question, for an upload that is `final` is 200 with everything received:
+  its answer was lost. The part's bytes are not compared with the object's.
+- The server keeps each part's range and the SHA-256 of its encrypted bytes, and does not log a part
+  that succeeds.
 
 **Clients.** Photos reserve as `image`, videos and files as `video`;
 the server never sees a type or a name. The client seals a file to disk chunk by chunk and uploads
@@ -978,8 +1038,13 @@ The notification extension makes the same two calls for a photo's picture: `GET 
 for the first photo of a `media` push up to 4 MiB sealed, with the same checks. The server sees
 one more download, from a device it already pushed to; nothing else changes.
 
-**Download.** A presigned GET valid 5 minutes (authorization in §3). Past 30 days or never final:
-410 `gone` ("No longer available").
+**Download.** A presigned GET valid 5 minutes (authorization in §3). Not `final`, or past 30 days: 410
+`gone` ("No longer available"). An upload in parts whose row is `reserved` or `finalizing` can still
+finish, and its message may come first: 503 `not_ready` with `Retry-After` (10 s) and
+`retry_after_s`. A direct upload never answers that: its message goes after its finalize. A client asks again
+after a 503 and never after a 410. Apps 1.0 and 1.1.0 take any 5xx here as a passing failure: a
+photo is asked for again after 2, 10, 30, 120 and 600 s and then waits for a tap; a card's picture
+after 2, 15 and 60 s and at the next connect; a notification stays text.
 
 ## 10. Typing
 
@@ -1288,6 +1353,8 @@ whose card moved is not started again and not counted by `DeviceStartsPerHour`.
 | 409 | `version_conflict`, `exists`, `identity_exists` | §4, §5 | Rebuild on the returned state, sign anew, retry once |
 | 409 | `not_uploaded` | §9 | Upload again, or reserve again |
 | 409 | `idempotency_in_progress` | §3, §9 | Retry the same request after 1 s |
+| 409 | `already_final` | §9 | The upload is finished and cannot be given up |
+| 409 | `part_conflict` | §9 | Ask which ranges arrived and send only the missing ones; if the bytes changed, reserve again |
 | 409 | `invite_limit`, `idempotency_conflict`, `report_conflict` | §3, §11, §12 | A bug or a limit: show or log |
 | 409 | `revision_conflict` | §4A | Read the profile again (protocol §9A "Writing"); a save the person made is written again on the new revision |
 | 410 | `expired` | §5 | "Not Delivered" (older than 30 days) |
@@ -1296,6 +1363,7 @@ whose card moved is not started again and not counted by `DeviceStartsPerHour`.
 | 422 | `checksum_mismatch` | §9 | Encrypt and upload again once, then "Not Delivered" |
 | 426 | `upgrade_required` | any | "Update Plain to use Messages." |
 | 429 | `rate_limited`, `quota` | any | Wait `retry_after_s`, then retry; the outbox shows "Waiting to send" |
+| 503 | `not_ready` | §9 | The attachment's upload in parts has not finished: ask again after `retry_after_s` |
 | 5xx | `internal`, `unavailable` | any | Retry with the backoff of §6 |
 
 Auth's endpoints answer with auth §10's codes (a malformed body there is `bad_request`).
@@ -1311,7 +1379,7 @@ and `message`. These shapes are the contract (the app's `Wire.ErrorBody` decodes
 | `id_reused` | `seq` (the bundle first accepted with this client id) |
 | `version_conflict` | `list` {`dl`, `sig`} (the account's current list) |
 | `exists` | `commit`, `sig` (the conversation's existing version 1 commit) |
-| `rate_limited`, `quota` | `retry_after_s`, and the `Retry-After` header |
+| `rate_limited`, `quota`, `not_ready` | `retry_after_s`, and the `Retry-After` header |
 
 **Reseal rule.** A client reseals a bundle only after a 4xx above that proves nothing was accepted
 (every 4xx except `id_reused`). After no answer, a timeout or a 5xx it resends the identical stored
@@ -1340,6 +1408,7 @@ bundle (protocol §14), so the dedup key answers.
 | Queue page | 500 rows; `bytes` 1,024 to 1,048,576, optional (§6), also for a history page |
 | Stream | 1 per device (by generation); 256 events buffered; heartbeat 25 s; rollover 14 min |
 | Attachments | image 25 MiB, video 100 MiB (encrypted); 1 GiB and 200 a day per account; upload URL 5 min; download URL 5 min; staging 1 h; final 30 days |
+| Attachment parts | 1 MiB a part, 2,048 parts; 4 at once and 2,400 requests an hour per account; 64 MiB of bodies at once for all; 50 uploads and 512 MiB unfinished per account; 7 days; without a new part 1 h, 24 h once an eighth or 1 MiB is stored |
 | Queue rows | 30 days |
 | Dedup keys | 37 days; idempotency keys 24 h |
 | Invites, reports | moderation spec |

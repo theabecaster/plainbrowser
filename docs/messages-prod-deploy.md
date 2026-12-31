@@ -188,6 +188,24 @@ Production deploys the `server-prod` branch.
    out (`docs/development.md`, "TestFlight": "The server first"). A client newer than the server gets
    404 for the new routes; a server newer than the client is fine: every change is additive.
 
+3. **Uploads in parts: mandatory order** (0053; `docs/messages-api.md` §9 "Parts"). No app that asks
+   for `"resumable": true`, or sends a message before its attachment is final, goes to anyone,
+   TestFlight included, before the build with 0053 serves production **and the build before it has
+   stopped** (Railway shows its deployment as removed, not only the new one as active). A build
+   without 0053 answers a download of an unfinished upload in parts with 410, as it does for a direct one,
+   and apps 1.0 and 1.1.0 take that as gone for good. Its `attachments` job fails uploads in parts after an hour, gives their quota back
+   and lets their ranges go before their objects. No switch guards this; the order does.
+   0053 keeps readers and writers of `attachments` out for under 90 ms with a million rows in memory
+   (261 MB, PostgreSQL 18, six runs), nearly all of it the scan for its index; from a cold disk it takes
+   as long as reading the table.
+   **The way back.** A redeploy of the build before it does not start: the database is newer than that
+   binary ("Fix forward"). The old code plus the unchanged file `0053_attachment_parts.sql` does, and
+   direct uploads, finalize, download and cleanup work there. From then on every deploy carries that
+   file unchanged. While such a build runs, a download of an unfinished upload in parts answers 410;
+   its row is `failed` an hour after its reserve and gone a day later. Finished ones stay as they are. Nothing
+   removes the objects under `parts/`: a build with parts does, at its daily sweep, once they are 8
+   days old. If none comes back, empty `parts/` by hand.
+
 ### What a deploy does
 
 Railway builds the commit, starts it beside the running build, and sends traffic over only when

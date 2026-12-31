@@ -41,12 +41,14 @@ type S3 struct {
 	pathStyle bool
 	sign      signer
 	http      *http.Client
+	stream    *http.Client // http without its timeout, for PutStream
 	now       func() time.Time
 }
 
 // Limits on what the client reads.
 const (
 	maxGetBody   = 64 << 20 // Get is for small JSON objects
+	idleConns    = 128      // the reads an assembly makes at once (devices.assembleReads)
 	maxListBody  = 16 << 20 // one ListObjectsV2 page
 	maxErrorBody = 64 << 10 // an S3 error document
 	maxCopyBody  = 1 << 20  // a CopyObjectResult or Error document
@@ -91,13 +93,19 @@ func NewS3(cfg S3Config) (*S3, error) {
 	case !validBucket(cfg.Bucket):
 		return nil, errors.New("bucket: s3 bucket name must be 3-63 of a-z 0-9 . -")
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	// The default keeps 2 idle connections to a host: of many reads at once,
+	// nearly each would then open its own.
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns, tr.MaxIdleConnsPerHost = idleConns, idleConns
+	client := &http.Client{Transport: tr, Timeout: 30 * time.Second}
 	if cfg.HTTP != nil {
 		c := *cfg.HTTP
 		client = &c
 	}
 	// A redirect would resend a request signed for another URL; surface it.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	stream := *client
+	stream.Timeout = 0
 	now := cfg.Now
 	if now == nil {
 		now = time.Now
@@ -109,6 +117,7 @@ func NewS3(cfg S3Config) (*S3, error) {
 		pathStyle: cfg.PathStyle,
 		sign:      signer{accessKey: cfg.AccessKey, secretKey: cfg.SecretKey, region: cfg.Region, service: "s3"},
 		http:      client,
+		stream:    &stream,
 		now:       now,
 	}, nil
 }
@@ -141,11 +150,24 @@ func (s *S3) target(key string) (host, path string) {
 
 // do sends one header-signed request. headers use lowercase names.
 func (s *S3) do(ctx context.Context, method, key string, query url.Values, headers map[string]string, body []byte) (*http.Response, error) {
-	host, path := s.target(key)
 	payload := emptySHA256
 	if len(body) > 0 {
 		payload = hexSHA256(body)
 	}
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := s.request(ctx, method, key, query, headers, payload, rd)
+	if err != nil {
+		return nil, err
+	}
+	return s.http.Do(req)
+}
+
+// request builds a signed request; payload is the hex SHA-256 of body.
+func (s *S3) request(ctx context.Context, method, key string, query url.Values, headers map[string]string, payload string, body io.Reader) (*http.Request, error) {
+	host, path := s.target(key)
 	now := s.now()
 	h := map[string]string{
 		"host":                 host,
@@ -163,11 +185,7 @@ func (s *S3) do(ctx context.Context, method, key string, query url.Values, heade
 		return nil, err
 	}
 	u.Path = decoded
-	var rd io.Reader
-	if body != nil {
-		rd = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), rd)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +199,7 @@ func (s *S3) do(ctx context.Context, method, key string, query url.Values, heade
 	// The store's answer must not be transparently decompressed: Head reads
 	// Content-Length.
 	req.Header.Set("Accept-Encoding", "identity")
-	return s.http.Do(req)
+	return req, nil
 }
 
 func (s *S3) netErr(op, key string, err error) error {
@@ -208,6 +226,32 @@ func (s *S3) Put(ctx context.Context, key string, body []byte) error {
 	return nil
 }
 
+// PutStream sends body as it is read. The signature covers its SHA-256, so
+// the store refuses other bytes, and a body that breaks off is
+// an unfinished request, which stores nothing.
+func (s *S3) PutStream(ctx context.Context, key string, size int64, sum []byte, body io.Reader) error {
+	if err := checkPutStream(key, size, sum); err != nil {
+		return err
+	}
+	req, err := s.request(ctx, http.MethodPut, key, nil, map[string]string{
+		"content-type":          "application/octet-stream",
+		"x-amz-checksum-sha256": base64.StdEncoding.EncodeToString(sum),
+	}, hex.EncodeToString(sum), body)
+	if err != nil {
+		return err
+	}
+	req.ContentLength = size
+	resp, err := s.stream.Do(req)
+	if err != nil {
+		return s.netErr("put", key, err)
+	}
+	defer drainClose(resp)
+	if !ok2xx(resp.StatusCode) {
+		return responseError("put", key, resp)
+	}
+	return nil
+}
+
 // Get returns the object's body (at most 64 MiB).
 func (s *S3) Get(ctx context.Context, key string) ([]byte, error) {
 	if err := validateKey(key); err != nil {
@@ -223,6 +267,13 @@ func (s *S3) Get(ctx context.Context, key string) ([]byte, error) {
 	}
 	if resp.ContentLength > maxGetBody {
 		return nil, fmt.Errorf("bucket: s3 get %q: object larger than %d bytes", key, maxGetBody)
+	}
+	if resp.ContentLength >= 0 {
+		data := make([]byte, resp.ContentLength) // the exact size: no growing buffer beside it
+		if _, err := io.ReadFull(resp.Body, data); err != nil {
+			return nil, s.netErr("get", key, err)
+		}
+		return data, nil
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxGetBody+1))
 	if err != nil {
@@ -257,48 +308,61 @@ func (s *S3) Delete(ctx context.Context, key string) error {
 // List returns every object under prefix, sorted by key. It follows
 // ListObjectsV2 truncation to the end.
 func (s *S3) List(ctx context.Context, prefix string) ([]Object, error) {
-	if len(prefix) > 1024 || strings.ContainsAny(prefix, "\x00\r\n") || !utf8.ValidString(prefix) {
-		return nil, errors.New("bucket: invalid list prefix")
-	}
 	var out []Object
+	if err := s.ListPages(ctx, prefix, func(page []Object) error {
+		out = append(out, page...)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
+}
+
+// ListPages hands over each ListObjectsV2 page, at most 1,000 objects. The
+// next page starts after the last key, whatever was deleted meanwhile.
+func (s *S3) ListPages(ctx context.Context, prefix string, page func([]Object) error) error {
+	if len(prefix) > 1024 || strings.ContainsAny(prefix, "\x00\r\n") || !utf8.ValidString(prefix) {
+		return errors.New("bucket: invalid list prefix")
+	}
 	token := ""
-	for page := 0; ; page++ {
+	for {
 		q := url.Values{"list-type": {"2"}, "prefix": {prefix}}
 		if token != "" {
 			q.Set("continuation-token", token)
 		}
 		resp, err := s.do(ctx, http.MethodGet, "", q, nil, nil)
 		if err != nil {
-			return nil, s.netErr("list", prefix, err)
+			return s.netErr("list", prefix, err)
 		}
 		if !ok2xx(resp.StatusCode) {
 			err := responseError("list", prefix, resp)
 			drainClose(resp)
-			return nil, err
+			return err
 		}
 		data, err := io.ReadAll(io.LimitReader(resp.Body, maxListBody+1))
 		drainClose(resp)
 		if err != nil {
-			return nil, s.netErr("list", prefix, err)
+			return s.netErr("list", prefix, err)
 		}
 		if len(data) > maxListBody {
-			return nil, fmt.Errorf("bucket: s3 list %q: page larger than %d bytes", prefix, maxListBody)
+			return fmt.Errorf("bucket: s3 list %q: page larger than %d bytes", prefix, maxListBody)
 		}
 		objs, truncated, next, err := parseListXML(data)
 		if err != nil {
-			return nil, fmt.Errorf("bucket: s3 list %q: %w", prefix, err)
+			return fmt.Errorf("bucket: s3 list %q: %w", prefix, err)
 		}
-		out = append(out, objs...)
+		if err := page(objs); err != nil {
+			return err
+		}
 		if !truncated {
-			break
+			return nil
 		}
 		if next == "" || next == token {
-			return nil, fmt.Errorf("bucket: s3 list %q: truncated page without a new continuation token", prefix)
+			return fmt.Errorf("bucket: s3 list %q: truncated page without a new continuation token", prefix)
 		}
 		token = next
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
-	return out, nil
 }
 
 // Head returns the object's size, LastModified and, when the store has

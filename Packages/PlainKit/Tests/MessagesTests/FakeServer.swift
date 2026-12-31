@@ -324,7 +324,11 @@ actor FakeServer: MessagesTransport {
         var sha256: String
         var bytes: Data?
         var expiresAt: UInt64?
+        /// The end of its signed address.
+        var addressEnds: UInt64 = .max
     }
+    /// The first answer under each idempotency key of a reserve, with the body it answered (api §3).
+    private var reserveAnswers: [String: (body: Data?, answer: [String: Any])] = [:]
     private(set) var attachments: [ID16: Attachment] = [:]
     var uploadedBytes: [Data] { attachments.values.compactMap(\.bytes) }
     private(set) var downloads: [ID16: Int] = [:]
@@ -394,6 +398,8 @@ actor FakeServer: MessagesTransport {
         return answer
     }
 
+    /// When each reserve of an attachment came, on the server's clock (`useClock`).
+    private(set) var reserveTimes: [UInt64] = []
     /// The silence limit of each upload to the bucket.
     private(set) var uploadTimeouts: [TimeInterval] = []
     /// The size and silence limit of each request with a body, by method and path.
@@ -871,6 +877,7 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if method == "POST", path == "/v1/attachments" { reserveTimes.append(nowMs()) }
         if let body = request.httpBody { bodyLimits["\(method) \(path)", default: []].append((body.count, request.timeoutInterval)) }
         if method == "POST", path == "/v1/bundles", let body = request.httpBody,
            let bundle = try? Wire.decode(Wire.BundleRequest.self, from: body) {
@@ -927,11 +934,16 @@ actor FakeServer: MessagesTransport {
                 return respond(request, r.status, body)
             }
             if method == "PUT" {
+                if let a = attachments[id], a.addressEnds <= nowMs() { return respond(request, 403, nil) }
                 guard var a = attachments[id], let body = request.httpBody, body.count == a.size,
                       Crypto.sha256(body).raw.base64EncodedString() == a.sha256
                 else { return respond(request, 400, nil) }
                 a.bytes = body
                 attachments[id] = a
+                for (key, left) in lostAnswers where left > 0 && "\(method) \(path)".contains(key) {
+                    lostAnswers[key] = left - 1
+                    throw URLError(.timedOut)
+                }
                 return respond(request, 200, nil)
             }
             guard let a = attachments[id], let bytes = a.bytes else { return respond(request, 404, nil) }
@@ -1525,6 +1537,10 @@ actor FakeServer: MessagesTransport {
             }
             return (200, ["rows": rows, "head": heads[device] ?? 0, "expired_through": expired[device] ?? 0, "retired_prekeys": []])
         case ("POST", "attachments") where parts.count == 2:
+            let idempotencyKey = session.name + (request.value(forHTTPHeaderField: "Idempotency-Key") ?? UUID().uuidString)
+            if let first = reserveAnswers[idempotencyKey] {
+                return first.body == request.httpBody ? (200, first.answer) : error(409, "idempotency_conflict")
+            }
             guard let conversation = (body["conversation_id"] as? String).flatMap(ID16.init(uuidString:)),
                   let size = (body["size"] as? NSNumber)?.intValue, let sha = body["sha256"] as? String
             else { return error(400, "malformed") }
@@ -1543,11 +1559,14 @@ actor FakeServer: MessagesTransport {
             }
             let id = ID16.random()
             reservedKinds.append(kind)
-            attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha)
-            return (200, [
+            let addressEnds = nowMs() + 300_000
+            attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha, addressEnds: addressEnds)
+            let answer: [String: Any] = [
                 "attachment_id": id.uuidString,
-                "upload": ["url": "https://fake.invalid/bucket/\(id.uuidString)", "method": "PUT", "headers": ["Content-Length": "\(size)"], "expires_at": nowMs() + 300_000],
-            ])
+                "upload": ["url": "https://fake.invalid/bucket/\(id.uuidString)", "method": "PUT", "headers": ["Content-Length": "\(size)"], "expires_at": addressEnds],
+            ]
+            reserveAnswers[idempotencyKey] = (request.httpBody, answer)
+            return (200, answer)
         case ("POST", "attachments") where parts.count == 4 && parts[3] == "finalize":
             guard let id = ID16(uuidString: parts[2]), var a = attachments[id], a.owner == session.name else { return error(404, "not_found") }
             guard a.bytes != nil else { return error(409, "not_uploaded") }

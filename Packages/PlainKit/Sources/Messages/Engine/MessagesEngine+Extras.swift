@@ -768,9 +768,13 @@ extension MessagesEngine {
     /// asked in accepts the request first, as a text reply's bundle does (wire §8), and reserves
     /// once more. The accept is safe to repeat, so a kill before the reserve repeats it. Still
     /// `request_pending` after it: the other side has not accepted, and the caller holds.
-    func reserveAttachment(_ body: Wire.AttachmentReserveRequest, token: String, replying: Bool) async throws(APIError) -> Wire.AttachmentReserveResponse {
+    /// `idempotencyKey`: the same one with the same `body` repeats a reserve that got no answer.
+    func reserveAttachment(
+        _ body: Wire.AttachmentReserveRequest, token: String, replying: Bool, idempotencyKey: String? = nil
+    ) async throws(APIError) -> Wire.AttachmentReserveResponse {
+        let idempotencyKey = idempotencyKey ?? Identifiers.makeClientID(nowMs: nowMs).uuidString
         do {
-            return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString)
+            return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: idempotencyKey)
         } catch {
             guard replying, case .http(_, "request_pending", _, _) = error, let store else { throw error }
             let conversation = body.conversationID
@@ -780,7 +784,8 @@ extension MessagesEngine {
             guard asked else { throw error }
             let answer = try await postAccept(conversation, token: token)
             await finishAccept(conversation, owed: answer.mark.map { ($0, answer.held) })
-            return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: Identifiers.makeClientID(nowMs: nowMs).uuidString)
+            // The refusal was not kept under the key (wire §3).
+            return try await api.call("POST", "/v1/attachments", token: token, body: body, idempotencyKey: idempotencyKey)
         }
     }
 

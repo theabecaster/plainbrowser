@@ -377,6 +377,12 @@ extension FixedChoices {
     /// One upload or download may run this long: a 100 MB video over a slow cellular link
     /// (about 2 Mbit/s) takes about 7 minutes; past an hour it is stuck, and its retry starts over.
     public static let messagesTransferTimeout: TimeInterval = 3600
+    /// A photo or file on the server that ends within this time goes up again before its message is
+    /// written: a message without an answer is sent by itself for this long, and names the object.
+    public static let messagesUploadedObjectMargin = messagesOutboxAutoRetryWithin
+    /// Sealed files kept between two tries, for a request the server may have taken, are this large in
+    /// all: one of the largest size. Past it the oldest goes, and its item is sealed and reserved anew.
+    public static let messagesOpenReservesMaxBytes = messagesVideoMaxBytes
     /// An upload of `bytes` may hear nothing for this long. URLSession takes a whole photo at once
     /// and hears nothing while it drains, so the limit is the time it needs at 20 kbit/s. No less
     /// than any request's; no more than 2 minutes, since a dead link holds the chat's later messages

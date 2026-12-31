@@ -848,11 +848,11 @@ actor MessagesEngine: MessagesBackend {
     }
 
     // Photos, videos and files (`MessagesEngine+Media`).
-    var uploadTasks: [Int64: Task<Void, Never>] {
+    var uploadTasks: [Int64: UploadTask] {
         get { scope?.uploadTasks ?? [:] }
         set { scope?.uploadTasks = newValue }
         _modify {
-            if let s = scope { yield &s.uploadTasks } else { var scratch: [Int64: Task<Void, Never>] = [:]; yield &scratch }
+            if let s = scope { yield &s.uploadTasks } else { var scratch: [Int64: UploadTask] = [:]; yield &scratch }
         }
     }
     var openChatLoads: [Int64: ID16] { scope?.openChatLoads ?? [:] }
@@ -1166,6 +1166,12 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: called when a file is here whole, before it is opened.
     var incomingBeforeOpenForTest: (@Sendable () async -> Void)? // test seam
     func setIncomingBeforeOpenForTest(_ hook: (@Sendable () async -> Void)?) { incomingBeforeOpenForTest = hook } // test seam
+    /// Tests: called when a photo or file is sealed, before its reserve.
+    var uploadSealedForTest: (@Sendable () async -> Void)? // test seam
+    func setUploadSealedForTest(_ hook: (@Sendable () async -> Void)?) { uploadSealedForTest = hook } // test seam
+    /// Tests: called when a message's upload is stored as failed, before its task ends.
+    var uploadFailedForTest: (@Sendable () async -> Void)? // test seam
+    func setUploadFailedForTest(_ hook: (@Sendable () async -> Void)?) { uploadFailedForTest = hook } // test seam
     /// Tests: called when an upload that reached media preparation finishes.
     var prepareAfterFinishForTest: (@Sendable () -> Void)? // test seam
     func setPrepareAfterFinishForTest(_ hook: (@Sendable () -> Void)?) { prepareAfterFinishForTest = hook } // test seam

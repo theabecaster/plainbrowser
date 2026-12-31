@@ -436,7 +436,9 @@ final class AccountSession {
 
     // Photos, videos and files (`MessagesEngine+Media`).
     /// Uploads by message row; downloads by attachment row.
-    var uploadTasks: [Int64: Task<Void, Never>] = [:]
+    var uploadTasks: [Int64: UploadTask] = [:]
+    /// By the prepared file's name, which no other item ever has.
+    var openReserves: [String: OpenReserve] = [:]
     var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Profile and group pictures on their way up.
     var pictureUploads: [UUID: (since: ContinuousClock.Instant, task: Task<HTTPURLResponse, any Error>)] = [:]
@@ -790,8 +792,9 @@ final class AccountSession {
         transferWake = nil
         typingExpiry?.cancel()
         typingExpiry = nil
-        for task in uploadTasks.values { task.cancel() }
+        for running in uploadTasks.values { running.task.cancel() }
         uploadTasks = [:]
+        openReserves = [:]
         for upload in pictureUploads.values { upload.task.cancel() }
         pictureUploads = [:]
         for download in pictureDownloads.values { download.task.cancel() }

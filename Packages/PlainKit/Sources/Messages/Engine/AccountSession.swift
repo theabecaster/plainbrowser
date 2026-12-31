@@ -596,6 +596,11 @@ final class AccountSession {
     /// When a fetch last did not answer (`nowMs`).
     var listHistoryFailed: [ID16: UInt64] = [:]
 
+    /// The queue started again below this phone's place (`resetQueueCursor`): how often, so a page
+    /// asked for before is not taken after, and whether the store still has to take it.
+    var queueResets = 0
+    var queueResetOwed = false
+
     /// What this device last told each conversation about its own typing.
     var typingOut: [ID16: TypingOut] = [:]
     /// Who is typing in each conversation, by account.

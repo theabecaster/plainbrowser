@@ -554,9 +554,36 @@ extension MessagesEngine {
         return try await !settleTrust([TrustItem(account: account, event: .earlierLists(lists))])[0].get().isStale
     }
 
+    /// This account was added to a group again.
+    struct Readmission: Sendable {
+        let state: StoredConversationState
+        let adder: ID16
+    }
+
+    /// Nil unless a commit after `version` added this account and it is still in the group. The
+    /// server decides as at a first add: a request, when the account has not accepted the one who
+    /// added it (wire §8). With nothing found there it is a request too: nothing is sent into one.
+    func readmission(after version: UInt64, in chain: MembershipChain) async throws(APIError) -> Readmission? {
+        guard let account = own?.account, chain.kind == .group, !chain.unverifiable, chain.receiveState.role(of: account) != nil,
+              let add = chain.receive.last(where: { $0.state.version > version && $0.commit.commit.op == .add && $0.commit.commit.targets.contains(account) })
+        else { return nil }
+        var isAccepted = false
+        do {
+            let info: Wire.ConversationResponse = try await authed { token throws(APIError) in
+                try await self.api.call("GET", "/v1/conversations/\(chain.conversationID.uuidString)", token: token)
+            }
+            isAccepted = info.members.first { $0.accountID == account }?.state == .accepted
+        } catch { guard Self.isFinalForRow(error) else { throw error } }
+        return Readmission(state: isAccepted ? .active : .request, adder: add.commit.commit.actorAccount)
+    }
+
     /// After a commit was applied. `keys`: the account's data keys, for forgetting a group's
-    /// records when this account is no longer in it; nil forgets nothing.
-    nonisolated func saveChain(_ chain: MembershipChain, in db: Database, nowMs: UInt64, own: ID16, keys: AccountData.Keys? = nil, sessionKey: SessionKey) throws {
+    /// records when this account is no longer in it; nil forgets nothing. `readmitted`: from
+    /// `readmission`, asked before the write.
+    nonisolated func saveChain(
+        _ chain: MembershipChain, in db: Database, nowMs: UInt64, own: ID16, keys: AccountData.Keys? = nil, readmitted: Readmission? = nil,
+        sessionKey: SessionKey
+    ) throws {
         guard let row = try db.conversationRowID(chain.conversationID) else { return }
         try db.execute(sql: "DELETE FROM membership_change WHERE conversation_id = ?", arguments: [row])
         for (entries, received) in [(chain.receive, true), (chain.ahead, false)] {
@@ -636,9 +663,12 @@ extension MessagesEngine {
                 guard let self else { return }
                 await self.inSession(sessionKey) { await self.sweepAfterLeaving() }
             }
-        } else {
-            // Added back to a group this account was removed from.
-            try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 2", arguments: [row])
+        } else if let readmitted {
+            // A phone that left the group itself holds it as deleted.
+            try db.execute(
+                sql: "UPDATE conversation SET state = ?, added_by_contact_id = ? WHERE id = ? AND state IN (0, 1, 2, 3)",
+                arguments: [readmitted.state.rawValue, try db.contactID(readmitted.adder, nowMs: nowMs), row]
+            )
         }
     }
 
@@ -667,7 +697,7 @@ extension MessagesEngine {
             sql: """
                 INSERT INTO conversation (server_id, kind, state, muted_until, request_generation, last_activity_at, created_at, peer_contact_id)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(server_id) DO UPDATE SET state = CASE WHEN conversation.state = 3 THEN excluded.state ELSE conversation.state END,
+                ON CONFLICT(server_id) DO UPDATE SET state = CASE WHEN conversation.state IN (2, 3) THEN excluded.state ELSE conversation.state END,
                   peer_contact_id = excluded.peer_contact_id
                 """,
             arguments: [

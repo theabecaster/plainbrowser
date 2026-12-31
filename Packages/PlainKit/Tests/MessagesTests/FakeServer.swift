@@ -125,6 +125,49 @@ actor FakeServer: MessagesTransport {
         for m in added where m != commit.actorAccount && !hasAccepted(m, commit.actorAccount) { out[m] = commit.actorAccount }
         return out
     }
+    /// `GET /v1/conversations/{id}` finds nothing for an account that was taken out, instead of the
+    /// conversation as of that commit (api, "Former members").
+    private var hidesFormer = false
+    func setHidesFormer(_ on: Bool) { hidesFormer = on }
+    /// What the server says of a group to an account that is no member of it now.
+    private func formerAnswer(_ id: ID16, _ c: Conversation, _ me: ID16, _ tail: String, _ request: URLRequest) -> (Int, Any?) {
+        let notFound: (Int, Any?) = (404, ["error": "not_found", "message": "not_found"])
+        let chain = ([c.commit] + (extraCommits[id] ?? []).map(\.commit)).compactMap { json -> (commit: SignedCommit, json: [String: Any])? in
+            guard let raw = (json["commit"] as? String).flatMap(Base64URL.decode), let sig = (json["sig"] as? String).flatMap(Base64URL.decode),
+                  let commit = try? SignedCommit(c: raw, sig: sig) else { return nil }
+            return (commit, json)
+        }
+        guard let last = chain.lastIndex(where: { $0.commit.commit.members.contains { $0.account == me } }), last + 1 < chain.count else { return notFound }
+        let removal = chain[last + 1], version = removal.commit.commit.newVersion
+        if tail == "commits" {
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
+            let through = min(UInt64(query.first { $0.name == "through" }?.value ?? "") ?? .max, version)
+            let limit = query.first { $0.name == "limit" }?.value.flatMap(Int.init) ?? 100
+            let shown = chain.filter { $0.commit.commit.newVersion > after && $0.commit.commit.newVersion <= through }.prefix(limit)
+            return (200, ["membership_version": version, "commits": shown.map(\.json)])
+        }
+        guard tail.isEmpty, !hidesFormer else { return notFound }
+        let role = chain[last].commit.commit.members.first { $0.account == me }?.role == .admin ? "admin" : "member"
+        return (200, [
+            "id": id.uuidString, "kind": "group", "membership_version": version, "last_seq": removal.json["seq"] ?? 0, "muted_until": NSNull(),
+            "generation": NSNull(), "members": [["account_id": me.uuidString, "role": role, "state": "request"]],
+        ])
+    }
+
+    /// The device's queue ends, for now, with its first commit row of this conversation.
+    private var queueEnds: [ID16: ID16] = [:]
+    func endQueue(of device: ID16, atFirstCommitOf conversation: ID16?) { queueEnds[device] = conversation }
+
+    func queuedRows(of device: ID16) -> Int { queues[device]?.count ?? 0 }
+
+    /// The database came back from a copy: the device's queue numbers are `count` behind what it
+    /// already gave out, and nothing waits.
+    func takeBackQueue(of device: ID16, by count: UInt64) {
+        heads[device] = (heads[device] ?? 0) - min(count, heads[device] ?? 0)
+        queues[device] = []
+    }
+
     private var queues: [ID16: [[String: Any]]] = [:]
     private var heads: [ID16: UInt64] = [:]
     private var streams: [ID16: [UUID: AsyncThrowingStream<Data, any Error>.Continuation]] = [:]
@@ -696,6 +739,11 @@ actor FakeServer: MessagesTransport {
         heldAnswerPaths[path] = nil
         for c in waitingAnswers.removeValue(forKey: path) ?? [] { c.resume() }
     }
+    /// The answer that waited longest; the others, and later ones, still wait.
+    func releaseFirstAnswer(_ path: String) {
+        guard waitingAnswers[path]?.isEmpty == false else { return }
+        waitingAnswers[path]?.removeFirst().resume()
+    }
     func answersWaiting(_ path: String) -> Int { waitingAnswers[path]?.count ?? 0 }
     func stopHoldingAnswers(_ path: String) { heldAnswerPaths[path] = nil }
 
@@ -870,6 +918,10 @@ actor FakeServer: MessagesTransport {
         }
         streamConnects += 1
         let after = UInt64(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }?.value ?? "0") ?? 0
+        guard after <= heads[device] ?? 0 else {
+            let (data, response) = respond(request, 400, ["error": "ack_ahead", "message": ""])
+            return (response, AsyncThrowingStream { $0.yield(data); $0.finish() })
+        }
         let (stream, continuation) = AsyncThrowingStream<Data, any Error>.makeStream()
         let key = UUID()
         streams[device, default: [:]][key] = continuation
@@ -1336,7 +1388,12 @@ actor FakeServer: MessagesTransport {
             guard let device = session.device else { return error(403, "device_required") }
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
-            let rows = (queues[device] ?? []).filter { ($0["q"] as? UInt64 ?? 0) > after }
+            var rows = (queues[device] ?? []).filter { ($0["q"] as? UInt64 ?? 0) > after }
+            if let ends = queueEnds[device]?.uuidString,
+               let last = rows.firstIndex(where: { $0["kind"] as? String == "commit" && $0["conversation_id"] as? String == ends }) {
+                rows = Array(rows[...last])
+                return (200, ["rows": rows, "head": rows[last]["q"] ?? 0, "expired_through": expired[device] ?? 0, "retired_prekeys": []])
+            }
             return (200, ["rows": rows, "head": heads[device] ?? 0, "expired_through": expired[device] ?? 0, "retired_prekeys": []])
         case ("POST", "attachments") where parts.count == 2:
             guard let conversation = (body["conversation_id"] as? String).flatMap(ID16.init(uuidString:)),
@@ -1375,6 +1432,7 @@ actor FakeServer: MessagesTransport {
             return (200, ["url": "https://fake.invalid/bucket/\(id.uuidString)", "url_expires_at": nowMs() + 300_000, "expires_at": expires])
         case ("POST", "queue"):
             guard let device = session.device, let through = (body["through"] as? NSNumber)?.uint64Value else { return error(400, "malformed") }
+            guard through <= heads[device] ?? 0 else { return error(400, "ack_ahead") }
             queues[device] = (queues[device] ?? []).filter { ($0["q"] as? UInt64 ?? 0) > through }
             return (200, ["acked_through": through])
         case ("POST", "bundles"):
@@ -1551,6 +1609,7 @@ actor FakeServer: MessagesTransport {
                 return (200, ["seq": 1, "membership_version": 1, "bundle_seq": NSNull(), "duplicate": false])
             }
             guard let conversation = conversations[id] else { return error(404, "not_found") }
+            if method == "GET", !conversation.members.contains(me.id) { return formerAnswer(id, conversation, me.id, tail, request) }
             if method == "GET", tail == "commits" {
                 let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0

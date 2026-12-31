@@ -16853,6 +16853,23 @@
      "text": "A message is no longer lost when the connection drops just as it arrives."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "When someone you haven't accepted adds you back to a group, it asks you first again."
+    },
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A group you left shows again when someone adds you back."
+    }
+   ]
   }
  ]
 }

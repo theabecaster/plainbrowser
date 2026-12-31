@@ -191,6 +191,9 @@ extension FixedChoices {
     /// again: a refusal on the phone comes back within milliseconds, and the tap would seem to do
     /// nothing. A send that goes shows Sent at once.
     public static let messagesRetrySettle: Double = 1.2
+    /// A reaction shows from the tap until the history holds it. Should the store keep something else (another
+    /// phone's newer one), its word shows this long after the write: a read takes milliseconds.
+    public static let messagesReactionSettle: Duration = .seconds(2)
     /// Between a footer's clock ("Sends when Ana accepts") and its words: a caption's word space.
     public static let messagesFooterGlyphGap: Double = 3
     /// The page sheet's Send row shows this many recent people.

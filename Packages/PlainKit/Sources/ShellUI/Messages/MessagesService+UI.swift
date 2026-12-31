@@ -39,6 +39,8 @@ final class MessagesServiceModel: MessagesUIModel {
     }
     /// Revisions count across every conversation, so a chat reopened never repeats one.
     @ObservationIgnored private var nextRevision = 0
+    @ObservationIgnored private var reactionTaps: [UUID: [UUID: ReactionTap]] = [:]
+    private var reactionTapTick = 0
     @ObservationIgnored private let builder = CardBuilder()
     @ObservationIgnored let defaults: UserDefaults
     private var memberLists: [UUID: [ChatMember]] = [:]
@@ -1008,8 +1010,69 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
         guard let item = item(message, in: conversation) else { return }
-        let mine = item.reactions.first { $0.includesMe }?.emoji
-        run { try await self.service.react(mine == emoji ? nil : emoji, to: item) }
+        let before = reactionTaps[conversation]?[message]
+        let mine = before.map(\.emoji) ?? item.reactions.first { $0.includesMe }?.emoji
+        let target = mine == emoji ? nil : emoji
+        let tap = UUID()
+        // In the order of the taps: a second one's write never lands under the first's.
+        let write = Task { [weak self] in
+            await before?.write.value
+            guard let self else { return }
+            do {
+                try await self.service.react(target, to: item)
+                self.reactionStored(tap, of: message, in: conversation)
+            } catch {
+                self.failure = Self.failure(error)
+                self.dropReactionTap(tap, of: message, in: conversation)
+            }
+        }
+        reactionTaps[conversation, default: [:]][message] = ReactionTap(id: tap, emoji: target, write: write)
+        reactionTapTick &+= 1
+    }
+
+    /// The user's own reaction from the tap until the loaded history holds it.
+    private struct ReactionTap {
+        let id: UUID
+        /// Nil: taken back.
+        let emoji: String?
+        let write: Task<Void, Never>
+        var isStored = false
+    }
+
+    private func reactionStored(_ tap: UUID, of message: UUID, in conversation: UUID) {
+        guard reactionTaps[conversation]?[message]?.id == tap else { return }
+        reactionTaps[conversation]?[message]?.isStored = true
+        Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.messagesReactionSettle)
+            self?.dropReactionTap(tap, of: message, in: conversation)
+        }
+    }
+
+    private func dropReactionTap(_ tap: UUID, of message: UUID, in conversation: UUID) {
+        guard reactionTaps[conversation]?[message]?.id == tap else { return }
+        reactionTaps[conversation]?[message] = nil
+        reactionTapTick &+= 1
+    }
+
+    func reactionsAhead(in conversation: UUID) -> [UUID: [ChatReaction]] {
+        _ = reactionTapTick
+        guard let taps = reactionTaps[conversation], !taps.isEmpty else { return [:] }
+        var ahead: [UUID: [ChatReaction]] = [:]
+        for (id, tap) in taps {
+            guard let item = item(id, in: conversation) else { continue }
+            // On a countdown an emoji can be the answer, which has its own wait.
+            if item.countdown != nil { continue }
+            if tap.isStored, item.reactions.first(where: { $0.includesMe })?.emoji == tap.emoji {
+                reactionTaps[conversation]?[id] = nil
+                continue
+            }
+            ahead[id] = ChatReaction.setting(mine: tap.emoji, in: Self.reactions(item))
+        }
+        return ahead
+    }
+
+    private nonisolated static func reactions(_ item: MessageItem) -> [ChatReaction] {
+        item.reactions.map { ChatReaction(emoji: $0.emoji, count: $0.count, isMine: $0.includesMe, reactorsKey: $0.senders.hashValue) }
     }
 
     func edit(_ message: UUID, text: String, mentions: [ChatComposerMention], in conversation: UUID) async -> Bool {
@@ -1272,7 +1335,7 @@ final class MessagesServiceModel: MessagesUIModel {
                     )
                 }
             },
-            reactions: item.reactions.map { ChatReaction(emoji: $0.emoji, count: $0.count, isMine: $0.includesMe, reactorsKey: $0.senders.hashValue) },
+            reactions: reactions(item),
             isEdited: item.isEdited, canEdit: item.canEdit, canUnsend: item.canUnsend
         )
         message.notDeliveredTo = item.notDeliveredTo

@@ -1179,24 +1179,23 @@ public final class MessagesFixtureModel: MessagesUIModel {
             reactionUses.note(emoji, at: UInt64(Date().timeIntervalSince1970))
             quickReactions = reactionUses.quickReactions(now: UInt64(Date().timeIntervalSince1970))
         }
-        change(message, in: conversation) { message in
-            // One reaction per person: a new one replaces the user's old one.
-            if let index = message.reactions.firstIndex(where: { $0.isMine }) {
-                let old = message.reactions[index]
-                if old.count <= 1 { message.reactions.remove(at: index) } else {
-                    message.reactions[index].count -= 1
-                    message.reactions[index].isMine = false
-                }
-                if old.emoji == emoji { return }
-            }
-            if let index = message.reactions.firstIndex(where: { $0.emoji == emoji }) {
-                message.reactions[index].count += 1
-                message.reactions[index].isMine = true
-            } else {
-                message.reactions.append(ChatReaction(emoji: emoji, count: 1, isMine: true))
-            }
+        #if DEBUG
+        if holdsReactionsForTests, let held = historyMessage(message, in: conversation) {
+            aheadForTests[message] = ChatReaction.setting(mine: mine == emoji ? nil : emoji, in: held.reactions)
+            return
+        }
+        #endif
+        change(message, in: conversation) {
+            $0.reactions = ChatReaction.setting(mine: mine == emoji ? nil : emoji, in: $0.reactions)
         }
     }
+
+    #if DEBUG
+    /// A slow store: a reaction shows ahead (`reactionsAhead`) until the test lands or drops it.
+    @ObservationIgnored var holdsReactionsForTests = false
+    var aheadForTests: [UUID: [ChatReaction]] = [:]
+    public func reactionsAhead(in conversation: UUID) -> [UUID: [ChatReaction]] { aheadForTests }
+    #endif
 
     public func edit(_ message: UUID, text raw: String, mentions picked: [ChatComposerMention], in conversation: UUID) async -> Bool {
         let (text, mentions) = mentioned(raw, picked, in: conversation)

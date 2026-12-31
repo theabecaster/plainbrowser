@@ -379,6 +379,8 @@ actor MessagesEngine: MessagesBackend {
     let leftoversUpload = PageSize(whole: FixedChoices.messagesHistoryUpload, quick: FixedChoices.messagesUploadQuick)
     let linkPace: LinkPace
     nonisolated let pagePace = PagePace()
+    let partPace = PartPace()
+    let partTurn = PartTurn()
     let api: MessagesAPI
     /// The live session's, for answers, which come in outside the actor.
     nonisolated let liveReach: Mutex<ServerReach>

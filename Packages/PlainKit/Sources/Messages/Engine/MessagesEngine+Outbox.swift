@@ -1906,7 +1906,7 @@ extension MessagesEngine {
                     """,
                 arguments: [since]
             ) {
-                guard try Self.requeueUploads(message: message, nowMs: now, in: db) else { continue }
+                guard try Self.requeueUploads(message: message, byPerson: false, nowMs: now, in: db) else { continue }
                 try db.execute(sql: "UPDATE message SET state = 0 WHERE id = ? AND state = 2", arguments: [message])
                 count += 1
             }

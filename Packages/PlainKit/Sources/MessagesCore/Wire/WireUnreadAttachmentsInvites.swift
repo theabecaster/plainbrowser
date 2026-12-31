@@ -30,15 +30,18 @@ extension Wire {
         public let size: UInt64
         public let sha256: StdB64
         public let kind: Kind
+        /// Asks for an upload in parts; an older server ignores it.
+        public let resumable: Bool?
 
-        public init(conversationID: ID16, size: UInt64, sha256: Bytes32, kind: Kind) {
+        public init(conversationID: ID16, size: UInt64, sha256: Bytes32, kind: Kind, resumable: Bool? = nil) {
             self.conversationID = conversationID
             self.size = size
             self.sha256 = StdB64(sha256.raw)
             self.kind = kind
+            self.resumable = resumable
         }
 
-        enum CodingKeys: String, CodingKey { case conversationID = "conversation_id", size, sha256, kind }
+        enum CodingKeys: String, CodingKey { case conversationID = "conversation_id", size, sha256, kind, resumable }
     }
 
     public struct AttachmentReserveResponse: Wire.Model {
@@ -56,6 +59,44 @@ extension Wire {
         public let upload: Upload
 
         enum CodingKeys: String, CodingKey { case attachmentID = "attachment_id", upload }
+    }
+
+    /// The answer to a reserve that asked for parts: `parts`, or `upload` from an older server.
+    public struct AttachmentReserveAnswer: Wire.Model {
+        public struct Parts: Wire.Model {
+            public let unit: UInt64
+            public let max: UInt64
+            public let endsAt: UInt64
+
+            enum CodingKeys: String, CodingKey { case unit, max, endsAt = "ends_at" }
+        }
+
+        public let attachmentID: ID16
+        public let upload: AttachmentReserveResponse.Upload?
+        public let parts: Parts?
+
+        enum CodingKeys: String, CodingKey { case attachmentID = "attachment_id", upload, parts }
+    }
+
+    /// `PUT /v1/attachments/{id}/parts`.
+    public struct AttachmentPartResponse: Wire.Model {
+        public let receivedBytes: UInt64
+        public let complete: Bool
+
+        enum CodingKeys: String, CodingKey { case receivedBytes = "received_bytes", complete }
+    }
+
+    /// `GET /v1/attachments/{id}/parts`. `received`: `[start, end)` each.
+    public struct AttachmentPartsResponse: Wire.Model {
+        public let size: UInt64
+        public let received: [[UInt64]]
+        public let complete: Bool
+        public let final: Bool
+        public let unit: UInt64
+        public let max: UInt64
+        public let endsAt: UInt64
+
+        enum CodingKeys: String, CodingKey { case size, received, complete, final, unit, max, endsAt = "ends_at" }
     }
 
     /// `POST /v1/attachments/{id}/finalize` (wire §9). `expires_at` is the object's deletion time.

@@ -469,6 +469,11 @@ final class AccountSession {
     var openReserves: [String: OpenReserve] = [:]
     /// The server ids of the kept sealed files whose hash this launch has seen to be right.
     var checkedSending: Set<String> = []
+    /// Open uploads in parts by row, and when the server first did not know one, by its server id.
+    var uploadReach: [Int64: UploadReach] = [:]
+    var unknownUploads: [String: UInt64] = [:]
+    /// `again`: asked for while it ran, which may have read the list before.
+    var endingUploads: (isRunning: Bool, again: Bool) = (false, false)
     var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Profile and group pictures on their way up.
     var pictureUploads: [UUID: (since: ContinuousClock.Instant, task: Task<HTTPURLResponse, any Error>)] = [:]

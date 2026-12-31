@@ -69,7 +69,8 @@ extension MessagesEngine {
         }
         let id = await media.send([photo(picks)], from: pair.ana, in: pair.conversation)
         try await arrives(id, in: pair)
-        #expect(await pair.server.attachments.count == 1)
+        // Cut, it asks for parts, which this server does not know: another reserve, of the same bytes.
+        #expect(await pair.server.attachments.count == (end == "503" ? 1 : 2))
         #expect(await pair.server.count("PUT /bucket/") == 2)
         #expect(await pair.ana.engine.openReserves.isEmpty)
         #expect(await pair.ana.engine.sealedFiles.isEmpty)
@@ -172,7 +173,8 @@ extension MessagesEngine {
             return await self.states(id, on: pair.ben, in: pair) == [.ready]
         }
         #expect(await media.item(id, on: pair.ana, in: pair.conversation)?.delivery != .failed)
-        #expect(await pair.server.attachments.count == 2)
+        // The first try after a cut asks for parts under a key of its own.
+        #expect(await pair.server.attachments.count == (answer == "PUT" ? 3 : 2))
         #expect(await pair.server.count("PUT /bucket/") == (answer == "PUT" ? ladder + 1 : 1))
         await pair.stop()
     }

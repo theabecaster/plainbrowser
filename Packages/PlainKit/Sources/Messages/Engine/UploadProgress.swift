@@ -8,6 +8,9 @@ struct UploadProgress: Sendable {
         case preparing(Double)
         case sealing
         case uploading(Double)
+        /// What the server has when a try in parts begins: the only step that may go back, after a cut
+        /// upload whose bytes it does not have.
+        case stored(Double)
         case done
     }
 
@@ -52,7 +55,7 @@ struct UploadProgress: Sendable {
         return switch step {
         case .preparing(let done): preparing * clamped(done)
         case .sealing: preparing
-        case .uploading(let done): sealed + (1 - sealed) * clamped(done)
+        case .uploading(let done), .stored(let done): sealed + (1 - sealed) * clamped(done)
         case .done: 1
         }
     }

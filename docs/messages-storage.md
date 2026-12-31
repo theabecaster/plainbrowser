@@ -1706,11 +1706,14 @@ and the session token are this-device-only Keychain items.
   row and the object's server id, excluded from the device's backup. A sealing key is used once, so
   every part is read from this file. One transaction gives the staged file its name there and stores
   `server_id`, `key`, `sha256` and the plaintext's `byte_size` on the row, before the first part
-  leaves; a transaction that fails leaves the staged file, which is kept again and never sealed
-  again. The object's length follows from `byte_size`. Its size is checked at each try and its hash
+  leaves, and the upload's end as the row's `expires_at`; a transaction that fails
+  leaves the staged file, which is kept again and never sealed again. The object's length follows from `byte_size`. Its size is checked at each try and its hash
   once per launch; a missing or damaged one is replaced under a fresh key. It is deleted once no
-  outgoing row in state 10 or 11 names its server id. Where the folder can't be excluded from the
-  backup, the object goes up whole. Engine migration `m30.upload-parts` adds `whole_cut` (a whole
+  outgoing row in state 10 or 11 names its server id. The upload is given up (its values leave the row,
+  the file goes, the server gets one `DELETE`) once its end has passed while its message is "Not
+  Delivered" or waits for an accept; one that still has tries asks the server instead. A restored phone
+  has the row and not the file: what the server has whole is finalized, anything else replaced. Where
+  the folder can't be excluded from the backup, the object goes up whole. Engine migration `m30.upload-parts` adds `whole_cut` (a whole
   upload was cut), `replaced` (how often the upload was replaced) and the table `upload_end`: the
   server ids of uploads that ended before they were finalized, which triggers write when such a row
   is deleted or gets another server id. It only adds, so the write floor stays.

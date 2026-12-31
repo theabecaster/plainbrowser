@@ -1,0 +1,320 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+import PlainSQLite
+
+// An upload in parts (api §9 "Parts", storage S12.7): one range of the kept sealed file after another,
+// so a cut costs one part. A try begins with what the server has.
+extension MessagesEngine {
+    nonisolated static let partWaitsKey = "uploads.part-waits"
+
+    /// False when it was not stored: the same reserve is asked for again, and nothing is sealed twice.
+    /// Throws when the message went meanwhile, whose upload then ends.
+    func keepOpenUpload(_ sealed: URL, as object: SealedObject, key: Data, of fileName: String, ends: UInt64) async throws -> Bool {
+        do {
+            try Task.checkCancellation()
+            if try await keepSealed(sealed, as: object, key: key, of: fileName, ends: ends) != nil {
+                scope?.uploadReach[object.row] = UploadReach(serverID: object.serverID, bytes: 0, counted: 0, ends: ends)
+                return true
+            }
+            await noteUploadEnd(object.serverID)
+            throw UploadError.transient
+        } catch let error as UploadError {
+            throw error
+        } catch {
+            guard error is UnwantedObject || error is CancellationError || Task.isCancelled else { return false }
+            await noteUploadEnd(object.serverID)
+            throw CancellationError()
+        }
+    }
+
+    /// Sends what the server does not have, and finalizes. The local file is not needed for an object
+    /// that is there whole.
+    /// - Parameter fresh: the grid of an upload just reserved; nil asks the server first.
+    func goOnInParts(
+        _ item: UploadItem, token: String, fresh: Wire.AttachmentReserveAnswer.Parts? = nil,
+        progress: @escaping @Sendable (UploadProgress.Step) -> Void
+    ) async throws -> UploadItem {
+        guard let s = scope, s.live, let serverID = item.serverID, let id = ID16(uuidString: serverID), let key = item.key,
+              let hash = item.sha256.flatMap({ Bytes32($0) })
+        else { throw UploadError.transient }
+        let object = SealedObject(row: item.id, serverID: serverID, size: AttachmentCipher.sealedLength(plaintextLength: Int(item.size)), sha256: hash)
+        do {
+            var stored = fresh.flatMap { StoredParts(size: object.size, unit: $0.unit, max: $0.max) }
+            if stored != nil { progress(.stored(0)) }
+            var isComplete = false, conflicts = 0, asks = 0
+            while true {
+                try Task.checkCancellation()
+                guard s.live else { throw CancellationError() }
+                if !isComplete, stored == nil {
+                    // Twice without a part that was stored in between leads nowhere.
+                    asks += 1
+                    guard asks <= 2 else { throw UploadError.transient }
+                    let answer = try await askForParts(object, token: token)
+                    isComplete = answer.complete || answer.final
+                    if isComplete {
+                        noteStored(object, bytes: object.size, ends: answer.endsAt)
+                        progress(.stored(1))
+                    } else {
+                        guard answer.size == UInt64(object.size),
+                              let parts = StoredParts(size: object.size, unit: answer.unit, max: answer.max, received: answer.received)
+                        else { throw UploadError.transient }
+                        noteStored(object, bytes: parts.bytes, ends: answer.endsAt)
+                        progress(.stored(Double(parts.bytes) / Double(object.size)))
+                        stored = parts
+                    }
+                }
+                if isComplete {
+                    guard let final = try await finalizeParts(id, token: token) else {
+                        // The server lost a part.
+                        (isComplete, stored) = (false, nil)
+                        continue
+                    }
+                    guard let done = try await storeFinalized(item, object, key: key, expiresAt: final.expiresAt) else { throw UploadError.transient }
+                    s.uploadReach[object.row] = nil
+                    s.unknownUploads[serverID] = nil
+                    dropSending(row: object.row, serverID: serverID)
+                    progress(.done)
+                    return done
+                }
+                guard let range = stored?.next(partPace.bytes) else {
+                    stored = nil
+                    continue
+                }
+                guard let file = try await keptSealed(object) else { throw await replaceUpload(object) }
+                do {
+                    let answer = try await sendPart(range, of: object, from: file, token: token)
+                    stored?.add(range)
+                    (conflicts, asks) = (0, 0)
+                    isComplete = answer.complete
+                    let bytes = min(Int(clamping: answer.receivedBytes), object.size)
+                    noteStored(object, bytes: bytes, ends: (sampledServerNowMs ?? nowMs) + UInt64(FixedChoices.messagesPartsKeep * 1000))
+                    progress(.uploading(Double(bytes) / Double(object.size)))
+                } catch let error as APIError where error.code == "part_conflict" {
+                    conflicts += 1
+                    guard conflicts < 2 else { throw await replaceUpload(object) }
+                    stored = nil
+                }
+            }
+        } catch let error as APIError {
+            throw await uploadError(for: error, of: object, token: token, session: s.key)
+        } catch let error as UploadError {
+            throw error
+        } catch {
+            // A file that can't be read now says nothing of the upload.
+            throw Task.isCancelled || !s.live ? CancellationError() : UploadError.transient
+        }
+    }
+
+    private func askForParts(_ object: SealedObject, token: String) async throws -> Wire.AttachmentPartsResponse {
+        // One the server did not know is asked for again only after a while, whatever kicks the transfers.
+        if let first = scope?.unknownUploads[object.serverID], nowMs < first + Self.unknownWaitMs { throw UploadError.waits(first + Self.unknownWaitMs) }
+        if let time = await reserveWait(bytes: 0, key: Self.partWaitsKey) { throw UploadError.waits(time) }
+        try Task.checkCancellation()
+        let answer: Wire.AttachmentPartsResponse = try await api.call("GET", "/v1/attachments/\(object.serverID)/parts", token: token)
+        scope?.unknownUploads[object.serverID] = nil
+        return answer
+    }
+
+    private func sendPart(_ range: Range<Int>, of object: SealedObject, from file: URL, token: String) async throws -> Wire.AttachmentPartResponse {
+        try await partTurn.take()
+        defer { partTurn.give() }
+        if let time = await reserveWait(bytes: 0, key: Self.partWaitsKey) { throw UploadError.waits(time) }
+        let body = try await Task.detached(priority: .utility) {
+            let input = try FileHandle(forReadingFrom: file)
+            defer { try? input.close() }
+            try input.seek(toOffset: UInt64(range.lowerBound))
+            return try input.read(upToCount: range.count) ?? Data()
+        }.value
+        guard body.count == range.count else { throw CocoaError(.fileReadCorruptFile) }
+        try Task.checkCancellation()
+        var request = try await api.request("PUT", "/v1/attachments/\(object.serverID)/parts", token: token)
+        request.httpBody = body
+        request.timeoutInterval = FixedChoices.messagesRequestTimeout(bytes: body.count)
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("bytes \(range.lowerBound)-\(range.upperBound - 1)/\(object.size)", forHTTPHeaderField: "Content-Range")
+        let started = ContinuousClock.now
+        do {
+            let (data, _) = try await api.send(request)
+            guard let answer = try? Wire.decode(Wire.AttachmentPartResponse.self, from: data) else { throw APIError.transport }
+            partPace.stored(body.count, in: ContinuousClock.now - started)
+            return answer
+        } catch let error as APIError {
+            switch error {
+            case .transport, .http(400, _, _, _): partPace.lost()
+            case .http(503, _, _, _): partPace.crowded()
+            default: break
+            }
+            throw error
+        }
+    }
+
+    /// Nil when a part is missing. While the server puts the object together it is asked again for a
+    /// short time.
+    private func finalizeParts(_ id: ID16, token: String) async throws -> Wire.AttachmentFinalizeResponse? {
+        for wait in [0] + FixedChoices.messagesPartsFinalWaits {
+            if wait > 0 { await config.sleep(wait) }
+            try Task.checkCancellation()
+            guard scope?.live == true else { throw CancellationError() }
+            do {
+                return try await finalizeUpload(id, token: token)
+            } catch let error as APIError where error.code == "idempotency_in_progress" {
+                continue
+            } catch let error as APIError where error.code == "not_uploaded" {
+                return nil
+            }
+        }
+        throw UploadError.transient
+    }
+
+    /// What a refusal, or no answer, on one of an upload's own requests means for its item.
+    private func uploadError(for error: APIError, of object: SealedObject, token: String, session: SessionKey) async -> UploadError {
+        if handleBestEffortSessionError(error, session: session, token: token) { return .stopped }
+        if case .noLocalToken = error { return .stopped }
+        guard scope?.live == true, case .http(let status, let code, _, let wait) = error else { return .transient }
+        if status == 429 || status >= 500, let wait, wait > 0 {
+            let time = nowMs + UInt64(wait * 1000)
+            await noteReserveWait(until: time, bytes: 0, key: Self.partWaitsKey)
+            return .later(time)
+        }
+        switch status {
+        case 404, 405:
+            let now = nowMs, first = scope?.unknownUploads[object.serverID]
+            if let first, now >= first + Self.unknownWaitMs { return await replaceUpload(object) }
+            scope?.unknownUploads[object.serverID] = first ?? now
+            return .waits((first ?? now) + Self.unknownWaitMs)
+        case 410: return await replaceUpload(object)
+        default: return code == "checksum_mismatch" ? await replaceUpload(object) : .transient
+        }
+    }
+
+    private nonisolated static let unknownWaitMs = UInt64(FixedChoices.messagesPartsUnknownWait * 1000)
+
+    // MARK: Progress of an open upload
+
+    private func noteStored(_ object: SealedObject, bytes: Int, ends: UInt64) {
+        guard let s = scope else { return }
+        // The first answer of a launch is where it stands, and no progress.
+        guard var reach = s.uploadReach[object.row], reach.serverID == object.serverID else {
+            s.uploadReach[object.row] = UploadReach(serverID: object.serverID, bytes: bytes, counted: bytes, ends: ends)
+            return
+        }
+        reach.bytes = max(reach.bytes, bytes)
+        reach.ends = max(reach.ends, ends)
+        s.uploadReach[object.row] = reach
+    }
+
+    /// Whether the server has more of it than when a try was last counted.
+    func uploadGotFurther(_ row: Int64) -> Bool {
+        guard let reach = scope?.uploadReach[row], reach.bytes > reach.counted else { return false }
+        scope?.uploadReach[row]?.counted = reach.bytes
+        return true
+    }
+
+    /// What outlives the launch of a try that ended.
+    nonisolated static func noteTry(of row: Int64, isCut: Bool, reach: UploadReach?, in db: Database) throws {
+        if isCut { try db.execute(sql: "UPDATE attachment SET whole_cut = 1 WHERE id = ? AND state IN (10, 11)", arguments: [row]) }
+        guard let reach else { return }
+        try db.execute(
+            sql: "UPDATE attachment SET expires_at = ? WHERE id = ? AND server_id = ? AND state IN (10, 11)",
+            arguments: [Int64(clamping: reach.ends), row, reach.serverID]
+        )
+    }
+
+    // MARK: Uploads that end
+
+    /// Gives an open upload up: its row, its sealed file and the server's parts. The item stays, and
+    /// goes up again from its prepared file.
+    func giveUpUpload(row: Int64, serverID: String) async {
+        guard await clearUpload(row: row, serverID: serverID, isReplaced: false) != nil else { return }
+        dropSending(row: row, serverID: serverID)
+        endUploads()
+    }
+
+    /// Nothing of the upload can be used any more: another takes its place, so many times.
+    private func replaceUpload(_ object: SealedObject) async -> UploadError {
+        // Not stored: the next try meets the same answer.
+        guard let count = await clearUpload(row: object.row, serverID: object.serverID, isReplaced: true) else { return .transient }
+        dropSending(row: object.row, serverID: object.serverID)
+        endUploads()
+        return count >= FixedChoices.messagesUploadReplacements ? .final("refused") : .replaced
+    }
+
+    /// How often the item's upload was replaced; nil when that was not stored. The trigger notes the
+    /// server's id for its end.
+    private func clearUpload(row: Int64, serverID: String, isReplaced: Bool) async -> Int64? {
+        guard let s = scope, let store = s.store else { return nil }
+        let count = await store.attempt("messages.endUpload") { db -> Int64 in
+            try db.execute(
+                sql: """
+                    UPDATE attachment SET server_id = NULL, key = NULL, sha256 = NULL, expires_at = NULL, replaced = replaced + ?
+                    WHERE id = ? AND server_id = ? AND direction = 1 AND state IN (10, 11)
+                    """,
+                arguments: [isReplaced ? 1 : 0, row, serverID]
+            )
+            return try db.int("SELECT replaced FROM attachment WHERE id = ?", [row]) ?? 0
+        }
+        guard count != nil, s.live else { return count }
+        s.uploadReach[row] = nil
+        s.unknownUploads[serverID] = nil
+        return count
+    }
+
+    /// An upload whose answer found no row. In a task of its own: the store refuses a cancelled one.
+    private func noteUploadEnd(_ serverID: String) async {
+        await Task {
+            guard let s = scope, s.live, let store = s.store else { return }
+            await store.attempt("messages.noteUploadEnd") { db -> Void in
+                try db.execute(sql: "INSERT OR IGNORE INTO upload_end (server_id) VALUES (?)", arguments: [serverID])
+            }
+            endUploads()
+        }.value
+    }
+
+    /// Tells the server, once each, of the uploads that ended here. Best effort: it ends them by itself.
+    func endUploads() {
+        guard let s = scope, s.live, s.store != nil, s.token != nil else { return }
+        guard !s.endingUploads.isRunning else {
+            s.endingUploads.again = true
+            return
+        }
+        s.endingUploads.isRunning = true
+        let key = s.key
+        _ = Self.$bound.withValue(key) {
+            Task {
+                repeat {
+                    scope?.endingUploads.again = false
+                    while await endNextUpload() {}
+                } while scope?.endingUploads.again == true
+                scope?.endingUploads.isRunning = false
+            }
+        }
+    }
+
+    private func endNextUpload() async -> Bool {
+        guard let s = scope, s.live, let store = s.store, let token = s.token,
+              let next = try? await store.read({ db in try String.fetchOne(db, sql: "SELECT server_id FROM upload_end LIMIT 1") }), s.live
+        else { return false }
+        if let time = await reserveWait(bytes: 0, key: Self.partWaitsKey) {
+            wakeTransfers(at: time)
+            return false
+        }
+        do {
+            try await api.run("DELETE", "/v1/attachments/\(next)", token: token)
+        } catch {
+            if handleBestEffortSessionError(error, session: s.key, token: token) { return false }
+            if case .noLocalToken = error { return false }
+            // Not taken: the server was busy.
+            if case .http(let status, _, _, let wait?) = error, wait > 0, status == 429 || status >= 500 {
+                let time = nowMs + UInt64(wait * 1000)
+                await noteReserveWait(until: time, bytes: 0, key: Self.partWaitsKey)
+                if s.live { wakeTransfers(at: time) }
+                return false
+            }
+        }
+        guard s.live else { return false }
+        return await store.attempt("messages.uploadEnded") { db -> Void in
+            try db.execute(sql: "DELETE FROM upload_end WHERE server_id = ?", arguments: [next])
+        } != nil
+    }
+}

@@ -9,16 +9,20 @@ extension MessagesEngine {
     /// Under `Attachments/`, so it goes with it at a sign-out.
     private func sendingPath() -> URL? { attachmentsFolder()?.appending(path: "Sending") }
 
-    private nonisolated static func sendingName(row: Int64, serverID: String) -> String { "\(row)-\(serverID)" }
+    /// Nil when it can't be kept out of the backup: nothing goes up in parts then.
+    func sendingFolder() -> URL? { sendingPath().flatMap(unbackedFolder) }
+
+    nonisolated static func sendingName(row: Int64, serverID: String) -> String { "\(row)-\(serverID)" }
 
     /// Keeps the sealed file and its reservation, in one write: before the first part leaves. Nil when
     /// the folder can't be kept out of the backup: the object then goes up whole.
     ///
     /// `sealed` stays where it is unless this returns a file, so a write that failed is asked for again
     /// and nothing is sealed twice. Throws `UnwantedObject` when the row is gone or has another file.
-    func keepSealed(_ sealed: URL, as object: SealedObject, key: Data, of fileName: String) async throws -> URL? {
+    /// - Parameter ends: when the server ends the upload, kept as the row's `expires_at`.
+    func keepSealed(_ sealed: URL, as object: SealedObject, key: Data, of fileName: String, ends: UInt64) async throws -> URL? {
         guard let s = scope, s.live, let store = s.store else { throw CancellationError() }
-        guard let folder = sendingPath().flatMap(unbackedFolder) else { return nil }
+        guard let folder = sendingFolder() else { return nil }
         guard MediaPreparer.size(of: sealed) == object.size, let length = AttachmentCipher.plaintextLength(objectLength: object.size) else {
             throw AttachmentError.badLength
         }
@@ -37,8 +41,8 @@ extension MessagesEngine {
             try fm.linkItem(at: sealed, to: file)
             // The length too: the object's is counted from it.
             try db.execute(
-                sql: "UPDATE attachment SET server_id = ?, key = ?, sha256 = ?, byte_size = ?, updated_at = ? WHERE id = ?",
-                arguments: [object.serverID, key, object.sha256.raw, length, Int64(now), object.row]
+                sql: "UPDATE attachment SET server_id = ?, key = ?, sha256 = ?, byte_size = ?, expires_at = ?, updated_at = ? WHERE id = ?",
+                arguments: [object.serverID, key, object.sha256.raw, length, Int64(clamping: ends), Int64(now), object.row]
             )
             return true
         }
@@ -66,13 +70,30 @@ extension MessagesEngine {
         return file
     }
 
-    /// A file stays only while an item that still goes up names it.
+    func dropSending(row: Int64, serverID: String) {
+        guard let folder = sendingPath() else { return }
+        scope?.checkedSending.remove(serverID)
+        try? FileManager.default.removeItem(at: folder.appending(path: Self.sendingName(row: row, serverID: serverID)))
+    }
+
+    /// A file stays only while an item that still goes up names it. The upload of one that waits for a
+    /// person ("Not Delivered", held for an accept) is given up once the server has ended it.
     func sweepSending() async {
         guard let s = scope, let store = s.store, let folder = sendingPath() else { return }
         @Sendable func files() -> [URL] { (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] }
         guard !files().isEmpty else { return }
         // Listed inside the write: a file gets its name in the same write as its row (`keepSealed`).
+        let now = Int64(sampledServerNowMs ?? nowMs)
         await store.attempt("messages.sweepSending") { db -> Void in
+            try db.execute(
+                sql: """
+                    UPDATE attachment SET server_id = NULL, key = NULL, sha256 = NULL, expires_at = NULL
+                    WHERE direction = 1 AND state IN (10, 11) AND server_id IS NOT NULL AND expires_at <= ?
+                      AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.message_id = attachment.message_id AND o.kind = 0 AND o.state = 6
+                                      AND o.last_error IS NOT '\(Self.uploadHeld)')
+                    """,
+                arguments: [now]
+            )
             let named = try Set(Row.fetchAll(
                 db, sql: "SELECT id, server_id FROM attachment WHERE direction = 1 AND state IN (10, 11) AND server_id IS NOT NULL"
             ).map { Self.sendingName(row: $0["id"], serverID: $0["server_id"]) })

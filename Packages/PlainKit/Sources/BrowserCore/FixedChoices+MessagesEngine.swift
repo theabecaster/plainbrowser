@@ -484,6 +484,27 @@ extension FixedChoices {
     /// Sealed files kept between two tries, for a request the server may have taken, are this large in
     /// all: one of the largest size. Past it the oldest goes, and its item is sealed and reserved anew.
     public static let messagesOpenReservesMaxBytes = messagesVideoMaxBytes
+    /// A part of an upload is as large as the link carries in this time: a text waits no longer for its
+    /// turn, and a cut costs no more.
+    public static let messagesPartAim: TimeInterval = 5
+    /// The next part is at most this many times the last, and on a new network this many until so many
+    /// were answered: the first ones say little of the link.
+    public static let messagesPartGrowth = 4
+    public static let messagesPartFirstGrowth = 2
+    public static let messagesPartsUntilKnown = 4
+    /// After the server had no room for a part, the next few are at most this large: it keeps a share
+    /// of its room for these.
+    public static let messagesPartCrowdedBytes = 64 << 10
+    /// The server puts an upload together within seconds; asked for that long, then on the ladder.
+    public static let messagesPartsFinalWaits: [TimeInterval] = [1, 2, 5, 5, 5, 5, 5]
+    /// An open upload the server does not know is asked for once more after this long: while the
+    /// server is replaced by a new one, some requests meet the old one.
+    public static let messagesPartsUnknownWait: TimeInterval = 120
+    /// So many uploads of one photo or file may end without an object; then it is Not Delivered.
+    public static let messagesUploadReplacements = 3
+    /// The longest the server keeps an upload that gets no new part. A photo that is Not Delivered
+    /// keeps its sealed file no longer.
+    public static let messagesPartsKeep: TimeInterval = 24 * 3600
     /// An upload of `bytes` may hear nothing for this long. URLSession takes a whole photo at once
     /// and hears nothing while it drains, so the limit is the time it needs at 20 kbit/s. No less
     /// than any request's; no more than 2 minutes, since a dead link holds the chat's later messages

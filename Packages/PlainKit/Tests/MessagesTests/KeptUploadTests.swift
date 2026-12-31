@@ -58,7 +58,7 @@ extension MessagesEngine {
         /// Sealed and kept.
         func keep() async throws -> (file: URL, object: SealedObject, key: Data) {
             let sealed = try await seal()
-            let file = try #require(try await engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: fileName))
+            let file = try #require(try await engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: fileName, ends: .max))
             return (file, sealed.object, sealed.key)
         }
     }
@@ -81,7 +81,7 @@ extension MessagesEngine {
     @Test func theSealedFileIsKeptWithItsRow() async throws {
         let w = try await waiting()
         let sealed = try await w.seal()
-        let file = try #require(try await w.engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: w.fileName))
+        let file = try #require(try await w.engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: w.fileName, ends: .max))
         #expect(!FileManager.default.fileExists(atPath: sealed.file.path))
         #expect(try await w.files() == ["\(w.row)-\(sealed.object.serverID)"])
         #expect(getxattr(try await w.folder().path, "com.apple.metadata:com_apple_backup_excludeItem", nil, 0, 0, 0) > 0)
@@ -108,11 +108,11 @@ extension MessagesEngine {
         let w = try await waiting()
         let sealed = try await w.seal()
         try await w.pair.ana.failWrites(.update, on: "attachment")
-        await #expect(throws: (any Error).self) { try await w.engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: w.fileName) }
+        await #expect(throws: (any Error).self) { try await w.engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: w.fileName, ends: .max) }
         #expect(MediaPreparer.size(of: sealed.file) == sealed.object.size)
         #expect(try await w.names("SELECT server_id FROM attachment WHERE server_id IS NOT NULL AND direction = 1").isEmpty)
         try await w.pair.ana.healWrites(.update, on: "attachment")
-        let file = try #require(try await w.engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: w.fileName))
+        let file = try #require(try await w.engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: w.fileName, ends: .max))
         #expect(try AttachmentCipher.open(Data(contentsOf: file), key: sealed.key, expectedSize: sealed.object.size, expectedSHA256: sealed.object.sha256) == w.plain)
         await w.pair.stop()
     }
@@ -142,7 +142,7 @@ extension MessagesEngine {
         } else {
             try await w.write("UPDATE attachment SET file_name = 'Outgoing/other' WHERE id = ?", [w.row])
         }
-        await #expect(throws: UnwantedObject.self) { try await w.engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: w.fileName) }
+        await #expect(throws: UnwantedObject.self) { try await w.engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: w.fileName, ends: .max) }
         #expect(try await w.files().isEmpty)
         await w.pair.stop()
     }
@@ -152,7 +152,7 @@ extension MessagesEngine {
         let w = try await waiting()
         let sealed = try await w.seal()
         await w.engine.setIncomingIsBackedUpForTest(true)
-        #expect(try await w.engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: w.fileName) == nil)
+        #expect(try await w.engine.keepSealed(sealed.file, as: sealed.object, key: sealed.key, of: w.fileName, ends: .max) == nil)
         #expect(MediaPreparer.size(of: sealed.file) == sealed.object.size)
         #expect(try await w.files().isEmpty)
         await w.pair.stop()
@@ -212,11 +212,12 @@ extension MessagesEngine {
         await w.pair.stop()
     }
 
-    @Test func aDeleteInTheAppNotesTheUploadAndTakesTheFile() async throws {
+    @Test func aDeleteInTheAppEndsTheUploadAndTakesTheFile() async throws {
         let w = try await waiting()
         let id = try await w.keep().object.serverID
         await w.engine.deleteLocally(messageID: w.id, conversationID: w.pair.conversation)
-        #expect(try await w.ended() == [id])
+        try await eventually("the server heard of it") { await w.pair.server.exact("DELETE /v1/attachments/\(id)") == 1 }
+        try await eventually("nothing is left to tell") { (try? await w.ended())?.isEmpty == true }
         try await eventually("the file is gone") { (try? await w.files())?.isEmpty == true }
         await w.pair.stop()
     }

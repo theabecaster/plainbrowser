@@ -38,6 +38,7 @@ extension MessagesEngine {
             // The watch does not tell what changed while Plain was away.
             linkPace.forget()
             pagePace.forget()
+            partPace.forget()
             s.pathTask = Self.$bound.withValue(key) {
                 LifecycleGateContext.$heldEngines.withValue([]) {
                     Task { [weak self] in
@@ -46,6 +47,7 @@ extension MessagesEngine {
                             self.linkPace.forget()
                             self.pagePace.forget()
                             await self.endQueueHolds()
+                            self.partPace.forget()
                             await self.serverMayBeBack()
                         }
                     }

@@ -1088,9 +1088,9 @@ deletion time.
 
 **Clients.** Photos reserve as `image`, videos and files as `video`; the server never sees a type or
 a name. The client seals a file to disk chunk by chunk and uploads it from the file, so a 100 MB
-video is never in memory; each try is sealed under a fresh key and reserves again, with two
-exceptions. A reserve without an answer is repeated with the same `Idempotency-Key`, body and sealed
-file, until its address has run out; after a PUT without an answer or with a 5xx, and after a
+video is never in memory; each try is sealed under a fresh key and reserves again, with three
+exceptions: parts, below, and these two. A reserve without an answer is repeated with the same
+`Idempotency-Key`, body and sealed file, until its address has run out; after a PUT without an answer or with a 5xx, and after a
 finalize without an answer or whose answer could not be stored, finalize is asked first, and only
 `not_uploaded` repeats the reserve and the PUT. `gone`, `not_found` and `checksum_mismatch` there
 start the item over within the same try. The sealed files kept for that are at most
@@ -1101,8 +1101,37 @@ message shows "Not Delivered" with Retry. Each item of a message counts its own 
 with `Retry-After` sets a time before which no reconnect, Retry or relaunch asks again, and no other
 item: it is looked at right before each reserve and finalize. `quota` refuses by size, so it holds
 only objects at least as large as the one refused. A stored time further off than any the server or
-the ladder can ask for (the device's clock went back) is over. Downloads stream to a file with the
-ref's sealed `size` as the limit, check the SHA-256 over the whole object before opening a chunk,
+the ladder can ask for (the device's clock went back) is over.
+
+An item whose whole PUT got no answer, or a 400 or 408 (a body that stood still), goes on in parts, and
+so does one the app was ended in. Finalize is asked first; on `not_uploaded` the same sealed file is
+reserved again with `resumable`, under another key. An `upload` in the answer means an older server: it
+gets the whole PUT. The upload is kept on the phone before its first part leaves (storage S12.7), so
+every later try, also after a relaunch, begins with `GET …/parts`: `complete` is finalized, and needs no
+local file; else the first gap is sent, one part under way at a time. The message's bundle goes only
+once each of its objects is `final`.
+
+- A part is as large as the link carries in `messagesPartAim`, at most `messagesPartGrowth` times the
+  last one (`messagesPartFirstGrowth` until `messagesPartsUntilKnown` were answered on this network), in
+  whole units. The first part, and the one after a part without an answer or a 400, is one unit. After a
+  503 the next ones are at most `messagesPartCrowdedBytes`.
+- No answer, 400, `idempotency_in_progress`, 429 and 5xx on a part: the retry ladder, then the question.
+  The ladder starts over when the server has more than when a try was last counted. A `Retry-After` on a
+  part, a question or a `DELETE` holds all of these, and no reserve; a full quota holds no part.
+- 404 or 405: everything is kept, no try is counted, and the server is asked once more after
+  `messagesPartsUnknownWait`: while one build replaces another, some requests meet the older one.
+- The upload is replaced, sealed under a fresh key, after a second 404 or 405, `gone`,
+  `checksum_mismatch`, two `part_conflict` in a row, or when a part is missing and the sealed file is
+  gone or damaged. After `messagesUploadReplacements` of these the item is "Not Delivered"; a reconnect
+  does not bring it back, and Retry starts the count over.
+- Finalize while the parts are put together is asked again after each of `messagesPartsFinalWaits`, then
+  on the ladder. After `not_uploaded` the gap is sent.
+- An upload that ends on the phone (replaced, given up, its message deleted or unsent) gets one `DELETE`,
+  best effort. After a sign-out there is none.
+- "Not Delivered" keeps the upload, so Retry goes on from the stored parts, until its end has
+  passed: the `ends_at` last heard, or `messagesPartsKeep` after a part stored since.
+
+Downloads stream to a file with the ref's sealed `size` as the limit, check the SHA-256 over the whole object before opening a chunk,
 and refuse the object whole on any mismatch. One that was cut keeps its bytes and asks for the rest
 with `Range: bytes=<n>-` (the presigned URL signs only the host): a 206 counts only when its
 `Content-Range` starts at n and

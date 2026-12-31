@@ -36,7 +36,7 @@ import Testing
         print("MEASURE \(sign.rawValue): \(next - phone.now) ms from the sign to the try, \(before.next - phone.now) ms left of the wait")
         #expect(next - phone.now == 500)
         #expect(await phone.posts == posted)
-        phone.time.pass(0.5)
+        try await phone.pass(0.5)
         try await eventually("the try") { await phone.posts == posted + 1 }
         await phone.stop()
     }
@@ -48,12 +48,12 @@ import Testing
         _ = await phone.ana.send("lost", in: phone.conversation)
         let row = try await phone.failedTries(5)
         await phone.server.hold("POST /v1/bundles", of: "ana")
-        phone.time.pass(to: row.next)
+        try await phone.pass(to: row.next)
         try await eventually("under way") { await phone.server.waitingCount("POST /v1/bundles") == 1 }
-        phone.time.pass(10)
+        try await phone.pass(10)
         await phone.returned()
         #expect(await phone.server.waitingCount("POST /v1/bundles") == 1)
-        phone.time.pass(10)
+        try await phone.pass(10)
         await phone.server.release("POST /v1/bundles")
         let after = try await phone.failedTries(6)
         #expect(after.next - phone.now == 500)
@@ -74,7 +74,7 @@ import Testing
         #expect(try await again.nextTry(movedFrom: row.next) - again.now == 500)
         await again.find()
         let posted = await again.posts
-        again.time.pass(0.5)
+        try await again.pass(0.5)
         try await eventually("sent") { await again.waiting().isEmpty }
         #expect(await again.posts == posted + 1)
         #expect(await again.server.postedBundleClientIDs.last?.uuidString == id)
@@ -106,7 +106,7 @@ import Testing
         #expect(row.error == "no_network")
         await phone.find()
         await phone.server.refuse("POST /v1/bundles", times: 1, status: asked.status, code: asked.code, retryAfter: asked.retryAfter)
-        phone.time.pass(to: row.next)
+        try await phone.pass(to: row.next)
         let refused = try await phone.failedTries(6)
         #expect(refused.next - phone.now == asked.wait)
         #expect(refused.error == nil)
@@ -141,7 +141,7 @@ import Testing
         let posted = await phone.posts
         await phone.server.hold("POST /v1/bundles", of: "ana")
         await phone.returned()
-        phone.time.pass(1)
+        try await phone.pass(1)
         for n in 1...3 {
             try await eventually("try \(n)") { await phone.posts == posted + n }
             await phone.returned()
@@ -218,7 +218,7 @@ import Testing
                 try await eventually("the due try failed") { await phone.waiting().first.map { $0.next > phone.now } == true }
             }
             let next = await phone.waiting().first?.next ?? .max
-            phone.time.pass(to: min(fails ?? next, nextSign, end))
+            try await phone.pass(to: min(fails ?? next, nextSign, end))
             if let at = fails, at <= phone.now {
                 failed = await phone.waiting().first?.attempts ?? 0
                 await phone.server.releaseOne("POST /v1/bundles")
@@ -357,7 +357,7 @@ import Testing
         #expect(await phone.waiting().map(\.next) == [row.next])
         // The outbox goes on by its own waits, for a send that ends on background time.
         let posted = await phone.posts
-        phone.time.pass(to: row.next)
+        try await phone.pass(to: row.next)
         try await eventually("the next try") { await phone.posts == posted + 1 }
         await phone.ana.engine.setActive(true)
         try await eventually("watched again") { phone.path.withLock { $0 != nil } }
@@ -375,7 +375,7 @@ import Testing
         await phone.server.hold("POST /v1/bundles", of: "ana")
         try await phone.small()
         #expect(try await phone.nextTry(movedFrom: row.next) - phone.now == 100)
-        phone.time.pass(0.1)
+        try await phone.pass(0.1)
         try await eventually("the second try") { await phone.server.waitingCount("POST /v1/bundles") == 1 }
         try await phone.ana.engine.unsend(messageID: id, conversationID: phone.conversation)
         await phone.server.refuse("/v1/bundles", times: 1, status: 409, code: "prekey_stale", forAccount: "ana")
@@ -402,7 +402,7 @@ import Testing
         link.isDown = false
         await phone.returned()
         #expect(try await phone.nextTry(movedFrom: row.next) - phone.now == 500)
-        phone.time.pass(0.5)
+        try await phone.pass(0.5)
         try await eventually("sent") { await phone.waiting().isEmpty }
         #expect(link.bundles == [1, 1, 2, 2, 2, 2, 2, 2])
         #expect(link.sessions == 2)
@@ -518,7 +518,7 @@ private struct Phone: Sendable {
     func leavesAndReturns() async throws {
         await ana.engine.setTyping(true, conversationID: conversation)
         try await eventually("typing is sent") { await server.count("/typing") == 1 }
-        time.pass(4)
+        try await pass(4)
         await server.hold("/typing", of: "ana")
         let leaving = Task { await ana.engine.setActive(false) }
         try await eventually("typing's end is under way") { await server.waitingCount("/typing") == 1 }
@@ -546,12 +546,34 @@ private struct Phone: Sendable {
         }) ?? []
     }
 
+    /// Moves the clock. The engine works out a wait from one look at the clock and starts it a little
+    /// later, so its wait for the next try has to run first: moved in between, it would end too late.
+    func pass(to time: Int64) async throws {
+        try await eventually("the wait for the next try runs") {
+            guard let next = await nextWait() else { return true }
+            return self.time.waits(until: next)
+        }
+        self.time.pass(to: time)
+    }
+
+    func pass(_ seconds: Double) async throws { try await pass(to: now + Int64((seconds * 1000).rounded())) }
+
+    /// When the outbox looks again; nil when nothing waits, or while a try is under way.
+    private func nextWait() async -> Int64? {
+        let store = await ana.engine.store, now = now
+        return try? await store?.read { db -> Int64? in
+            guard let first = try db.int("SELECT next_attempt_at FROM outbox WHERE state IN (1, 2) ORDER BY id LIMIT 1"), first > now else { return nil }
+            return try db.int("SELECT min(next_attempt_at) FROM outbox WHERE state IN (1, 2) AND next_attempt_at > ?", [now])
+        }
+    }
+
     /// Passes each wait of the first text until it has failed `count` times.
     func failedTries(_ count: Int64) async throws -> (next: Int64, error: String?) {
         while true {
-            let seen = await waiting().first?.attempts ?? 0
-            if seen < count, let next = await waiting().first?.next, next > now { time.pass(to: next) }
-            if seen >= count, let row = await waiting().first { return (row.next, row.error) }
+            let row = await waiting().first
+            if let row, row.attempts >= count { return (row.next, row.error) }
+            if let row, row.next > now { try await pass(to: row.next) }
+            let seen = row?.attempts ?? 0
             try await eventually("try \(seen + 1) failed") { await waiting().first.map { $0.attempts > seen } == true }
         }
     }
@@ -594,6 +616,8 @@ private final class SharedValue<Value: Sendable>: Sendable {
 private final class HandTime: Sendable {
     let clock = TestClock()
     private let isHeld = Mutex(false)
+    /// The ends of the waits that run while the test holds the clock.
+    private let ends = Mutex<[Int64]>([])
 
     func hold() {
         clock.freeze()
@@ -604,8 +628,11 @@ private final class HandTime: Sendable {
     func pass(_ seconds: Double) { clock.advance(seconds) }
     func pass(to time: Int64) {
         let now = Int64(clock.now)
-        if time > now { clock.advance(Double(time - now) / 1000) }
+        // The half keeps `advance`, which cuts off, from ending a millisecond early.
+        if time > now { clock.advance((Double(time - now) + 0.5) / 1000) }
     }
+
+    func waits(until end: Int64) -> Bool { ends.withLock { $0.contains(end) } }
 
     /// The engine's wait. Both sleeps are the interval of a poll.
     func wait(_ seconds: TimeInterval) async {
@@ -614,8 +641,10 @@ private final class HandTime: Sendable {
             try? await Task.sleep(for: .milliseconds(5))
             return
         }
-        let end = clock.now + UInt64(seconds * 1000)
-        while clock.now < end, isHeld.withLock({ $0 }), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+        let end = Int64(clock.now) + Int64((seconds * 1000).rounded())
+        ends.withLock { $0.append(end) }
+        defer { ends.withLock { list in _ = list.firstIndex(of: end).map { list.remove(at: $0) } } }
+        while Int64(clock.now) < end, isHeld.withLock({ $0 }), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
     }
 }
 

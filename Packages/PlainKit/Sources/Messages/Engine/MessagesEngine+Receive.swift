@@ -1838,7 +1838,14 @@ extension MessagesEngine {
         var stopped = Set<String>()
         for held in rows where !stopped.contains(held.conversation) {
             guard s.live else { return moved }
-            guard let conversation = ID16(uuidString: held.conversation), var chain = try? await storedChain(of: conversation) else {
+            let named = ID16(uuidString: held.conversation)
+            let stored: MembershipChain?
+            do { stored = if let named { try await storedChain(of: named) } else { nil } } catch {
+                // Not read now, which is not gone: all of it waits for the next resume.
+                stopped.insert(held.conversation)
+                continue
+            }
+            guard let conversation = named, var chain = stored else {
                 guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return moved }
                 // A conversation that is gone or can't be verified applies nothing more.
                 stopped.insert(held.conversation)

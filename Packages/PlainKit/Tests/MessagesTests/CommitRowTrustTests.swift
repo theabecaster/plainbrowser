@@ -414,11 +414,10 @@ extension MessagesEngine {
         await stop(ben, cat)
     }
 
-    /// Two messages of one chat are held: its lists are asked for once a pass.
-    @Test func heldMessagesAskForTheirChatsListsOnce() async throws {
-        let (server, ben, cat, id, dm, _) = try await dmInPart(openedByCat: false)
+    /// Messages Ben's phone holds behind a commit that waits.
+    private func holdMessages(_ count: Int, from cat: TestDevice, to ben: TestDevice, in dm: ID16) async throws {
         let from = try await own(cat), to = try await own(ben), store = try #require(await ben.engine.store)
-        for n in 1...2 {
+        for n in 1...count {
             let body = Data("{}".utf8), client = Identifiers.makeClientID(nowMs: UInt64(n))
             let header = EnvelopeHeader(
                 envelopeClass: .message, notify: .normal, conversationID: dm, membershipVersion: 1, membershipHash: .zero,
@@ -432,13 +431,50 @@ extension MessagesEngine {
                         INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, server_at)
                         VALUES (?, ?, ?, ?, ?, ?, 2, ?, 1, 1)
                         """,
-                    arguments: [Int64(n), Int64(50 + n), id, from.account.uuidString, from.device.uuidString, client.bytes, bytes]
+                    arguments: [Int64(n), Int64(100 + n), dm.uuidString, from.account.uuidString, from.device.uuidString, client.bytes, bytes]
                 )
             }
         }
+    }
+
+    /// Two messages of one chat are held: its lists are asked for once a pass.
+    @Test func heldMessagesAskForTheirChatsListsOnce() async throws {
+        let (server, ben, cat, id, dm, _) = try await dmInPart(openedByCat: false)
+        try await holdMessages(2, from: cat, to: ben, in: dm)
         let before = await server.count("/devices/history")
         await ben.engine.recheckHeld(.conversation(dm))
         #expect(await server.count("/devices/history") - before == 1)
+        await stop(ben, cat)
+    }
+
+    /// What waits in a chat that was deleted, or cannot be verified, while its lists cannot be read:
+    /// only the second is known to apply nothing more.
+    @Test(arguments: [(StoredConversationState.deleted, Int64(1)), (.unverifiable, 0)])
+    func aHeldCommitStaysWhileItsChatCannotBeRead(_ state: StoredConversationState, _ left: Int64) async throws {
+        let (server, ben, cat, id, dm, second) = try await dmInPart(openedByCat: false)
+        let from = try await own(cat), store = try #require(await ben.engine.store)
+        let third = try SignedCommit(
+            signing: Commit(
+                conversationID: dm, kind: .dm, predVersion: 0, predHash: .zero, op: .create, actorAccount: from.account,
+                actorDevice: from.device, issuedAt: second.commit.issuedAt + 1, targets: [], members: second.commit.members
+            ), with: from.key
+        )
+        try await store.write { db in
+            try db.execute(sql: "UPDATE conversation SET state = ? WHERE server_id = ?", arguments: [state.rawValue, id])
+            try db.execute(
+                sql: "INSERT INTO held_commit (queue_number, seq, conversation_server_id, actor_account, change, received_at) VALUES (100, 100, ?, ?, ?, ?)",
+                arguments: [id, from.account.uuidString, SignedBlob.encode(third.c, third.sig), Int64(second.commit.issuedAt)]
+            )
+        }
+        try await holdMessages(1, from: cat, to: ben, in: dm)
+        func count(_ table: String) async throws -> Int64? { try await store.read { db in try db.int("SELECT count(*) FROM \(table)") } }
+        await ben.engine.resumeHeld(from: nil)
+        #expect(try await count("held_commit") == left)
+        #expect(try await count("held_envelope") == left)
+        await server.refuse("/devices/history", times: 0, status: 503, code: "unavailable")
+        await ben.engine.resumeHeld(from: nil)
+        #expect(try await count("held_commit") == 0)
+        if state == .deleted { #expect(await ben.engine.chain(of: dm)?.receive.count == 3) }
         await stop(ben, cat)
     }
 

@@ -3017,7 +3017,7 @@ actor MessagesEngine: MessagesBackend {
             scope?.pathTask = nil
             // Each activation syncs the settings anyway.
             scope?.stopSettingsRetry()
-            scope?.settingsRetries = 0
+            scope?.settingsRetries = (0, 0)
             await withSession(orElse: ()) {
                 await syncOpenChatLoads()
                 // Before the stream goes: "stopped" to whoever sees this account typing.

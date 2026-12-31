@@ -3290,9 +3290,9 @@ extension MessagesEngine {
             rounds: for _ in 0..<3 {
                 switch await settingsRound(pending: left.settings, known: known, keys: keys, token: token, receiptsOff: false, mayEvictPins: false) {
                 case .conflict: continue
-                case .failed(let error) where isSessionEnded(error): return .sessionEnded
-                case .failed(let error) where isUnbound(error): return .unbound
-                case .failed(let error) where later(error): return .retry
+                case .failed(let error, _) where isSessionEnded(error): return .sessionEnded
+                case .failed(let error, _) where isUnbound(error): return .unbound
+                case .failed(let error, _) where later(error): return .retry
                 default:
                     settled = true
                     break rounds

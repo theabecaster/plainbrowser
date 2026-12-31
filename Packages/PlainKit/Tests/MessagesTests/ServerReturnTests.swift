@@ -585,6 +585,120 @@ import Testing
         await again.stop()
     }
 
+    /// A new phone hurries only until its first good read.
+    @Test func aNewPhonesFirstReadGoesAgainSoon() async throws {
+        let phone = try await Phone.make()
+        // The return after an activation would try after 0.9 s.
+        phone.random.withLock { $0 = 0.9 }
+        let new = try await phone.newPhoneWithoutSettings()
+        let first = try #require(await new.engine.settingsRetryAt)
+        #expect(first - phone.now == 500)
+        let asked = await phone.reads
+        try await phone.passSettings(of: new, to: first)
+        try await eventually("the second failed") { let at = await new.engine.settingsRetryAt ?? 0; return at > first }
+        #expect(await new.engine.settingsRetryAt == first + 1000)
+        await phone.find()
+        try await phone.passSettings(of: new, to: first + 1000)
+        try await eventually("read") { await new.engine.settingsAreSettled }
+        #expect(await phone.reads == asked + 2)
+        await phone.server.fail(Self.path, times: 1, of: "ana")
+        #expect(await !new.engine.syncSettings())
+        #expect(await new.engine.settingsRetryAt == phone.now + 30_900)
+        // The next sign-in on the same store has read nothing yet.
+        await new.engine.signInAnewForTest()
+        await phone.server.fail(Self.path, times: 1, of: "ana")
+        #expect(await !new.engine.syncSettings())
+        #expect(await new.engine.settingsRetryAt == phone.now + 500)
+        await phone.stop(new)
+    }
+
+    @Test func theShortWaitsEnd() async throws {
+        let phone = try await Phone.make()
+        phone.random.withLock { $0 = 0.9 }
+        let new = try await phone.newPhoneWithoutSettings()
+        for wait in [1000, 2000, 5000, 15_000, 30_900, 60_900] as [Int64] {
+            let due = try #require(await new.engine.settingsRetryAt)
+            try await phone.passSettings(of: new, to: due)
+            try await eventually("failed again") { let at = await new.engine.settingsRetryAt ?? 0; return at > due }
+            #expect(await new.engine.settingsRetryAt == due + wait)
+        }
+        await phone.stop(new)
+    }
+
+    @Test func aFailedWriteAfterAGoodReadWaitsAsUsual() async throws {
+        let phone = try await Phone.make()
+        await phone.ana.engine.signInAnewForTest()
+        await phone.server.fail("PUT \(Self.path)", times: 1, of: "ana")
+        await phone.ana.engine.setPinned(true, conversationID: phone.conversation)
+        #expect(try await phone.settingsRetry() - phone.now == 30_500)
+        await phone.stop()
+    }
+
+    @Test func aReturnIsNeverASecondTryBesideTheFirstReads() async throws {
+        let phone = try await Phone.make()
+        let new = try await phone.newPhoneWithoutSettings()
+        for wait in [1000, 2000, 5000] as [Int64] {
+            let due = try #require(await new.engine.settingsRetryAt)
+            try await phone.passSettings(of: new, to: due)
+            try await eventually("failed again") { let at = await new.engine.settingsRetryAt ?? 0; return at > due }
+            #expect(await new.engine.settingsRetryAt == due + wait)
+        }
+        let asked = await phone.reads
+        await new.engine.serverMayBeBack()
+        await new.engine.serverMayBeBack()
+        let early = phone.now + 500
+        #expect(await new.engine.settingsRetryAt == early)
+        try await phone.passSettings(of: new, to: early)
+        try await eventually("failed again") { let at = await new.engine.settingsRetryAt ?? 0; return at > early }
+        #expect(await phone.reads == asked + 1)
+        // Inside the gap a return changes nothing.
+        await new.engine.serverMayBeBack()
+        #expect(await new.engine.settingsRetryAt == early + 15_000)
+        await phone.stop(new)
+    }
+
+    /// Version 2: a newer Plain's. Version 1: sealed under no key of this account.
+    @Test(arguments: [UInt8(1), 2]) func aRecordNobodyHereCanReadIsAnAnswer(version: UInt8) async throws {
+        let phone = try await Phone.make()
+        await phone.server.writeSettings("ana", Data([version]) + Data(repeating: 7, count: 1100))
+        let new = try await phone.secondPhone()
+        try await eventually("its connect's work is done") { await new.engine.loopsWorkEnded }
+        #expect(await new.engine.settingsRetryAt == nil)
+        await phone.server.fail(Self.path, times: 1, of: "ana")
+        #expect(await !new.engine.syncSettings())
+        #expect(await new.engine.settingsRetryAt == phone.now + 30_500)
+        await phone.stop(new)
+    }
+
+    struct FirstRefused: Sendable { let status: Int, code: String, retryAfter: Double?, wait: Int64? }
+    @Test(arguments: [
+        FirstRefused(status: 503, code: "unavailable", retryAfter: 40, wait: 40_500),
+        FirstRefused(status: 429, code: "rate_limited", retryAfter: 90, wait: 90_500),
+        FirstRefused(status: 503, code: "unavailable", retryAfter: nil, wait: 30_500),
+        FirstRefused(status: 400, code: "malformed", retryAfter: nil, wait: nil),
+    ]) func theServersAnswerToAFirstReadKeepsItsTime(refused: FirstRefused) async throws {
+        let phone = try await Phone.make()
+        let new = try await phone.newPhoneWithoutSettings()
+        await phone.find()
+        await phone.server.refuse(Self.path, times: 1, status: refused.status, code: refused.code, retryAfter: refused.retryAfter)
+        #expect(await !new.engine.syncSettings())
+        #expect(await new.engine.settingsRetryAt == refused.wait.map { phone.now + $0 })
+        await phone.stop(new)
+    }
+
+    @Test func theFirstReadIsRememberedOverARelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-settings-return-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let phone = try await Phone.make(directory: directory)
+        phone.random.withLock { $0 = 0.9 }
+        await phone.server.fail(Self.path, times: 1_000_000, of: "ana")
+        let again = try await phone.relaunched(directory)
+        await again.ana.engine.setActive(true)
+        // The return after an activation, or the usual wait; the first short wait is 0.5 s.
+        #expect(try await again.settingsRetry() - again.now >= 900)
+        await again.stop()
+    }
+
     /// A change made on one phone reaches another whose read of it failed, its stream up all the while.
     @Test func theOtherPhoneFollowsAfterAFailedRead() async throws {
         let phone = try await Phone.make()
@@ -719,13 +833,31 @@ private struct Phone: Sendable {
         return try #require(await ana.engine.settingsRetryAt)
     }
 
-    /// As `pass(to:)`, for the settings' wait.
-    func passSettings(to time: Int64) async throws {
+    /// As `pass(to:)`, for the settings' wait; Ana's first phone, or `other`.
+    func passSettings(of other: TestDevice? = nil, to time: Int64) async throws {
+        let engine = (other ?? ana).engine
         try await eventually("the settings' wait runs") {
-            guard let at = await ana.engine.settingsRetryAt, at > now else { return true }
+            guard let at = await engine.settingsRetryAt, at > now else { return true }
             return self.time.waits(until: at)
         }
         self.time.pass(to: time)
+    }
+
+    /// A new phone in front whose settings requests all failed so far; the next is owed.
+    func newPhoneWithoutSettings() async throws -> TestDevice {
+        await server.fail("/v1/account/settings", times: 1_000_000, of: "ana")
+        let new = try await secondPhone()
+        try await eventually("its connect's work is done") { await new.engine.loopsWorkEnded }
+        // `find` ends this one too.
+        await server.fail("/v1/account/settings", times: 0, of: "ana")
+        await lose()
+        return new
+    }
+
+    func stop(_ other: TestDevice) async {
+        await other.engine.setActive(false)
+        await other.probe.stop()
+        await stop()
     }
 
     /// Another phone of Ana's, with the account key and nothing else.
@@ -818,6 +950,7 @@ private extension MessagesEngine {
     var hasStream: Bool { streamTask?.isCancelled == false }
     var watchesPath: Bool { scope?.pathTask?.isCancelled == false }
     var settingsRetryAt: Int64? { scope?.settingsRetry.map { Int64($0.at) } }
+    func signInAnewForTest() { current.stored?.tokenID = "another" }
     var settingsAreSettled: Bool { scope?.settingsRetry == nil && !settingsSyncing }
     func leavingEndsTheRetry(signsOut: Bool) async throws -> Bool {
         let left = current

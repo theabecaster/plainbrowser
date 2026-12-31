@@ -93,6 +93,10 @@ extension FixedChoices {
     /// 429. No shorter than the gap above: a sign that the server is back is what makes it quick. The
     /// last wait repeats while Plain is in front, about 8 requests an hour.
     public static let messagesSettingsRetryBackoff: [TimeInterval] = [30, 60, 120, 240, 480]
+    /// The waits before those after a read that got no answer, until a sign-in's first answer, which
+    /// a new phone needs before its first use. One lost request costs a second. Once each: a server
+    /// in trouble meets only the waits above.
+    public static let messagesFirstSettingsRetryBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15]
     /// After a write that had to commit failed (a full disk, an I/O error, a lock), the outbox or
     /// the transfers rest this long before they try again, instead of repeating the network call at
     /// once.

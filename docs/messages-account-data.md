@@ -82,6 +82,10 @@ A pass that got no answer, a 5xx or a 429 goes again by itself while Plain is in
 120, 240, then every 480 s, a 429 not before its `Retry-After`. After no answer it goes within 1 s
 once the server may be back (`docs/messages-storage.md` S6.15), early at most once in 30 s. Any other
 refusal waits for the next connect, event or change. The changes wait in the store meanwhile.
+Until a sign-in's first answer, a read that got no answer goes again after 0.5, 1, 2, 5 and 15 s
+first, once each; a failed write, a 5xx or a 429 keeps the waits above. The first record stored ends
+that, over a relaunch too, and so does an answer with none or with one this phone cannot read
+(`settings.answered`, the sign-in's token id).
 Reading applies the whole record: pins and marks become exactly the record's, `cleared` deletes up
 to its `seq`, `trust` marks contacts whose pinned key matches as verified and accepts a pending key
 change whose candidate key matches.

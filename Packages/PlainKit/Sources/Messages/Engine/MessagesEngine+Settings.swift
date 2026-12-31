@@ -750,6 +750,8 @@ extension MessagesEngine {
             let persisted = await pendingSettings()
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return false }
             let unsentUses = (try? await readStore.read { db in try Self.reactionUses("settings.reaction_unsent", in: db) }) ?? ReactionUses()
+            let signIn = s.signInMark
+            let isFirst = (try? await readStore.read { db in try db.engineValue("settings.answered") != signIn }) ?? false
             // A device that held Read Receipts Off before the account kept the switch: Off becomes
             // the account's (On is the default and needs no write).
             let receiptsOff = (try? await readStore.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0
@@ -758,7 +760,7 @@ extension MessagesEngine {
                 uses: unsentUses
             )
             guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return false }
-            if case .failed = outcome {} else { s.settingsRetries = 0 }
+            if case .failed = outcome {} else { s.settingsRetries = (0, 0) }
             switch outcome {
             case .read(let record, let revision):
                 // Read but not applied (a write that failed, a newer record applied meanwhile): not
@@ -809,14 +811,17 @@ extension MessagesEngine {
                 #endif
                 return await adoptSettings(record, revision: revision)
             case .conflict: continue
-            case .skipped: return false
+            case .skipped:
+                // A record this phone cannot read is the sign-in's first answer too.
+                if isFirst { await writeStore.attempt("messages.settingsAnswered") { db -> Void in try db.setEngineValue("settings.answered", signIn) } }
+                return false
             case .older:
                 // The server shows an older copy than one seen here that never reached the store.
                 guard s.live, let seen = s.seenSettings else { return false }
                 return await adoptSettings(Self.settingsJSON(seen.data), revision: 0)
-            case .failed(let error):
+            case .failed(let error, let isRead):
                 handleSessionError(error, token: token)
-                oweSettings(after: error, in: s)
+                oweSettings(after: error, isFirst: isFirst && !isRead, in: s)
                 return false
             }
         }
@@ -825,7 +830,8 @@ extension MessagesEngine {
 
     /// After no answer, a 5xx or a 429 the pass goes again by itself while Plain is in front: with
     /// the stream up nothing else may ask the server for hours. Any other refusal is final here.
-    private func oweSettings(after error: APIError, in s: AccountSession) {
+    /// `isFirst`: this sign-in has no answer yet, and this pass got none either.
+    private func oweSettings(after error: APIError, isFirst: Bool, in s: AccountSession) {
         var isNetwork = false, isBack = false, asked: TimeInterval = 0
         switch error {
         case .transport:
@@ -835,9 +841,12 @@ extension MessagesEngine {
         default: return
         }
         guard active, !updateRequired, let stored = s.stored, !stored.invalid, !stored.banned else { return }
-        let ladder = FixedChoices.messagesSettingsRetryBackoff
-        let wait = max(ladder[min(s.settingsRetries, ladder.count - 1)], asked) + config.random() * FixedChoices.messagesOutboxReturnSpread
-        armSettingsRetry(at: nowMs + UInt64(wait * 1000), isNetwork: isNetwork, in: s)
+        let first = FixedChoices.messagesFirstSettingsRetryBackoff, usual = FixedChoices.messagesSettingsRetryBackoff
+        let isShort = isFirst && isNetwork && s.settingsRetries.first < first.count
+        let wait = isShort
+            ? first[s.settingsRetries.first]
+            : max(usual[min(s.settingsRetries.usual, usual.count - 1)], asked) + config.random() * FixedChoices.messagesOutboxReturnSpread
+        armSettingsRetry(at: nowMs + UInt64(wait * 1000), isNetwork: isNetwork, isFirst: isShort, in: s)
         // The server came back while this try was still lost on the old connection.
         if isBack { bringSettingsForward(in: s) }
     }
@@ -850,10 +859,10 @@ extension MessagesEngine {
         let at = max(nowMs, soonest) + UInt64(config.random() * FixedChoices.messagesOutboxReturnSpread * 1000)
         guard at < retry.at else { return }
         s.settingsBroughtForward = at
-        armSettingsRetry(at: at, isNetwork: true, in: s)
+        armSettingsRetry(at: at, isNetwork: true, isFirst: retry.isFirst, in: s)
     }
 
-    private func armSettingsRetry(at: UInt64, isNetwork: Bool, in s: AccountSession) {
+    private func armSettingsRetry(at: UInt64, isNetwork: Bool, isFirst: Bool, in s: AccountSession) {
         s.stopSettingsRetry()
         let now = nowMs, delay = Double(at - min(at, now)) / 1000, sleep = config.sleep
         let task = Self.$bound.withValue(s.key) {
@@ -865,14 +874,14 @@ extension MessagesEngine {
                 }
             }
         }
-        s.settingsRetry = (at, isNetwork, task)
+        s.settingsRetry = (at, isNetwork, isFirst, task)
     }
 
     private func retrySettings(dueAt at: UInt64) async {
-        guard let s = scope, active, s.settingsRetry?.at == at else { return }
+        guard let s = scope, active, let retry = s.settingsRetry, retry.at == at else { return }
         // Before the pass, which stops a retry that waits: this one is no longer waiting.
         s.settingsRetry = nil
-        s.settingsRetries += 1
+        if retry.isFirst { s.settingsRetries.first += 1 } else { s.settingsRetries.usual += 1 }
         await syncSettings()
     }
 
@@ -890,7 +899,8 @@ extension MessagesEngine {
         case skipped
         /// The server's copy is older than the one known here, and there is nothing to write.
         case older
-        case failed(APIError)
+        /// `isRead`: the record was read, and the write failed.
+        case failed(APIError, isRead: Bool)
     }
 
     /// One read of the record and, with operations, one write of them on top. `known`: the record
@@ -906,7 +916,7 @@ extension MessagesEngine {
         // The leftovers of a sign-out go with another session's token.
         let current = scope.flatMap { $0.token == token ? $0 : nil }
         current?.settingsTryStart = current?.reach.mark
-        do { read = try await api.call("GET", "/v1/account/settings", token: token) } catch { return .failed(error) }
+        do { read = try await api.call("GET", "/v1/account/settings", token: token) } catch { return .failed(error, isRead: false) }
         var record: [String: Any] = [:]
         var pending = persisted
         var isServers = false
@@ -1023,7 +1033,7 @@ extension MessagesEngine {
             )
             return .wrote(record, revision: written.revision, evictedPins: evicted)
         } catch {
-            return error.code == "revision_conflict" ? .conflict : .failed(error)
+            return error.code == "revision_conflict" ? .conflict : .failed(error, isRead: true)
         }
     }
 
@@ -1100,10 +1110,12 @@ extension MessagesEngine {
         guard await keepOverflow(pending, missingFrom: shown) else { return false }
         let data = Self.settingsData(shown), generation = Self.generation(shown)
         noteSeenSettings(data, generation: generation, in: s)
+        let signIn = s.signInMark
         // Lost, the record is read again at the next settings sync.
         let stored = await store.attempt("messages.settingsRecord") { db -> Void in
             try db.setEngineValue("settings.record", data)
             try db.setEngineValue("settings.restored", Data([1]))
+            try db.setEngineValue("settings.answered", signIn)
         }
         if stored != nil {
             if generation >= Self.generation(s.lastSettings ?? [:]) { s.lastSettings = shown }

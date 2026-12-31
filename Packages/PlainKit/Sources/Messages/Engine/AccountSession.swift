@@ -525,13 +525,17 @@ final class AccountSession {
     /// Passes started, and the calls waiting for a pass that began after them (`syncSettings`).
     var settingsPasses: UInt64 = 0
     var settingsWaiters: [(pass: UInt64, done: CheckedContinuation<Bool, Never>)] = []
+    /// What `settings.answered` holds once this sign-in's settings were answered: a later sign-in on
+    /// the same store has another token.
+    var signInMark: Data { Data((stored?.tokenID ?? "").utf8) }
     /// Right before the last request of the pass under way.
     var settingsTryStart: ServerReach.Mark?
     /// The pass owed after one the link or the server failed (`oweSettings`). `isNetwork`: it heard
-    /// nothing, so a sign that the server is back brings it forward.
-    var settingsRetry: (at: UInt64, isNetwork: Bool, task: Task<Void, Never>)?
-    /// Owed passes begun since the last that got through.
-    var settingsRetries = 0
+    /// nothing, so a sign that the server is back brings it forward. `isFirst`: after a wait of
+    /// `messagesFirstSettingsRetryBackoff`.
+    var settingsRetry: (at: UInt64, isNetwork: Bool, isFirst: Bool, task: Task<Void, Never>)?
+    /// Owed passes begun since the last that got through; `first` after the short waits.
+    var settingsRetries = (first: 0, usual: 0)
     /// The time a pass was last brought forward to.
     var settingsBroughtForward: UInt64?
     func stopSettingsRetry() {

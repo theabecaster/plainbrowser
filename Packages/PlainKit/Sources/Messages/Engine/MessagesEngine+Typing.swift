@@ -27,9 +27,13 @@ enum TypingRules {
     /// - wantsOn: the person is typing.
     /// - sentOn: the last signal sent said "typing".
     /// - sinceSent: seconds since the last signal left; nil when none has.
-    static func next(wantsOn: Bool, sentOn: Bool, sinceSent: TimeInterval?) -> Step {
+    /// - took: how long the last signal's request took.
+    static func next(wantsOn: Bool, sentOn: Bool, sinceSent: TimeInterval?, took: TimeInterval = 0) -> Step {
         guard let since = sinceSent else { return wantsOn ? .send(true) : .nothing }
         if wantsOn {
+            // A slow link is left to the texts: a keystroke after this asks again.
+            let rest = min(took * FixedChoices.messagesTypingSlowRest, FixedChoices.messagesTypingLongestRest)
+            if rest > FixedChoices.messagesTypingRefresh, since < rest { return .nothing }
             // Still shown on the other side: nothing until the refresh is due.
             if sentOn, since < FixedChoices.messagesTypingRefresh { return .nothing }
             if since < FixedChoices.messagesTypingMinGap { return .wait(FixedChoices.messagesTypingMinGap - since) }
@@ -46,6 +50,8 @@ struct TypingOut {
     var wantsOn = false
     var sentOn = false
     var sentAt: UInt64?
+    /// How long the last request took, by a clock that only runs forward.
+    var took: TimeInterval = 0
     /// A signal was not allowed here: until this time a keystroke asks nothing.
     var refusedUntil: UInt64 = 0
     /// A decision waits for the gap's end, or a signal is being sealed and posted.
@@ -101,7 +107,7 @@ extension MessagesEngine {
         while ContinuousClock.now < deadline {
             let now = nowMs
             let since = out.sentAt.map { Double(now - min(now, $0)) / 1000 }
-            switch TypingRules.next(wantsOn: out.wantsOn, sentOn: out.sentOn, sinceSent: since) {
+            switch TypingRules.next(wantsOn: out.wantsOn, sentOn: out.sentOn, sinceSent: since, took: out.took) {
             case .nothing:
                 return
             case .forget:
@@ -118,13 +124,18 @@ extension MessagesEngine {
                 typingOut[conversation]?.busy = true
                 typingOut[conversation]?.sentOn = on
                 typingOut[conversation]?.sentAt = now
-                let sent = await postTyping(on, to: conversation)
+                let streams = scope?.typingStreams
+                var result = await postTyping(on, to: conversation)
+                // The stream connected again meanwhile: the old connection's time says nothing now.
+                if scope?.typingStreams != streams { result.took = nil }
                 typingOut[conversation]?.busy = false
+                if let took = result.took { typingOut[conversation]?.took = took }
                 // Not allowed here: nothing is owed or tried again by itself. The next keystroke
                 // asks again, after the gap.
-                if !sent {
+                if !result.isSent {
                     typingOut[conversation]?.sentOn = false
-                    typingOut[conversation]?.sentAt = before
+                    // One without an answer counts for the next one's wait.
+                    if result.took == nil { typingOut[conversation]?.sentAt = before }
                     typingOut[conversation]?.wantsOn = false
                     typingOut[conversation]?.refusedUntil = now + UInt64(FixedChoices.messagesTypingMinGap * 1000)
                     return
@@ -136,6 +147,12 @@ extension MessagesEngine {
             guard let again = typingOut[conversation] else { return }
             out = again
         }
+    }
+
+    /// A new stream: what the old connection said of the link's speed no longer holds.
+    func forgetSlowTyping() {
+        scope?.typingStreams += 1
+        for conversation in typingOut.keys { typingOut[conversation]?.took = 0 }
     }
 
     /// `account` nil: anyone.
@@ -160,41 +177,47 @@ extension MessagesEngine {
         }) ?? TypingGate()
     }
 
-    /// One envelope per device of the other members. False when nothing went. Never retried: the
-    /// next keystroke, or the other side's wait, covers a loss.
-    private func postTyping(_ on: Bool, to conversation: ID16) async -> Bool {
+    /// `took` nil: nothing went, or the server refused it, or it says nothing of today's link.
+    private struct TypingPost {
+        var isSent = false
+        var took: TimeInterval?
+    }
+
+    /// One envelope per device of the other members. Never retried: the next keystroke, or the
+    /// other side's wait, covers a loss.
+    private func postTyping(_ on: Bool, to conversation: ID16) async -> TypingPost {
         // `connection`, not `active`: the "stopped" of a trip to the background goes while the
         // stream is still up.
-        guard let s = scope, connection == .connected, let token = s.token, let own = s.own, let deviceKey = s.deviceKey else { return false }
+        guard let s = scope, connection == .connected, let token = s.token, let own = s.own, let deviceKey = s.deviceKey else { return TypingPost() }
         let gate = await typingGate(conversation)
-        guard s.live, gate.allowed, let chain = await chain(of: conversation), chain.sendRefusal(for: own.account) == nil else { return false }
+        guard s.live, gate.allowed, let chain = await chain(of: conversation), chain.sendRefusal(for: own.account) == nil else { return TypingPost() }
         let state = chain.sendState
         let members = state.members.map(\.account).filter { $0 != own.account && !gate.blocked.contains($0.uuidString) }
         // A DM with a blocked person, or a group of blocked people only.
-        guard !members.isEmpty else { return false }
+        guard !members.isEmpty else { return TypingPost() }
         let now = nowMs
         for account in members {
-            guard s.live else { return false }
+            guard s.live else { return TypingPost() }
             if s.trust[account] == nil { _ = await pin(of: account) }
-            guard s.live else { return false }
+            guard s.live else { return TypingPost() }
             let fresh = s.offered[account].map { now - min(now, $0.at) < MessagesRules.hourMs } ?? false
             // Prekeys not read for an hour are read once; a failure only leaves that person out of
             // this signal.
             if s.trust[account] == nil || !fresh { _ = try? await refreshDevices(account) }
         }
-        guard s.live else { return false }
+        guard s.live else { return TypingPost() }
         // An account whose key change waits for Accept is left out, as a message would leave it.
         guard case .success(let audience) = AudiencePlanner.plan(
             members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
             offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
-        ), !audience.targets.isEmpty else { return false }
+        ), !audience.targets.isEmpty else { return TypingPost() }
 
         let interval = Signposts.signposter.beginInterval(Signposts.messagesTypingSend)
         defer { Signposts.signposter.endInterval(Signposts.messagesTypingSend, interval) }
         let body = BodyEncoder.typing(on: on)
         let bodyHash = Crypto.sha256(body)
         let clientID = Identifiers.makeClientID(nowMs: now)
-        guard let senderTs = Identifiers.clientIDTimestamp(clientID) else { return false }
+        guard let senderTs = Identifiers.clientIDTimestamp(clientID) else { return TypingPost() }
         var envelopes = [Wire.BundleEnvelope]()
         for target in audience.targets {
             let header = EnvelopeHeader(
@@ -209,24 +232,27 @@ extension MessagesEngine {
                 deviceID: target.device, prekeyID: target.prekey.prekey.prekeyID, envelopeClass: .ephemeral, notify: .none, sealed: sealed
             ))
         }
-        guard !envelopes.isEmpty else { return false }
+        guard !envelopes.isEmpty else { return TypingPost() }
         // The reads above suspend: what was allowed then is asked once more before anything goes.
         let latest = await typingGate(conversation)
         guard s.live, connection == .connected, s.token == token, latest.allowed,
               audience.targets.allSatisfy({ !latest.blocked.contains($0.account.uuidString) })
-        else { return false }
+        else { return TypingPost() }
         let sessionKey = s.key
+        let started = ContinuousClock.now
         do {
             try await api.run(
                 "POST", "/v1/conversations/\(conversation.uuidString)/typing", token: token,
                 body: Wire.TypingRequest(membershipVersion: state.version, envelopes: envelopes)
             )
-            return true
+            // An app put to sleep meanwhile would count for hours.
+            return TypingPost(isSent: true, took: min((ContinuousClock.now - started) / .seconds(1), FixedChoices.messagesRequestTimeout))
         } catch {
             // Nothing to repair for a signal that is stale in seconds. A session that ended is
             // handled as everywhere.
             handleBestEffortSessionError(error, session: sessionKey, token: token)
-            return false
+            if case .transport = error { return TypingPost(took: FixedChoices.messagesRequestTimeout) }
+            return TypingPost()
         }
     }
 

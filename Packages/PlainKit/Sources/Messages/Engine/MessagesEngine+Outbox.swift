@@ -184,7 +184,10 @@ extension MessagesEngine {
     }
 
     /// Sends what is due, oldest first, one item at a time: a conversation's order is its messages'
-    /// order. One drain runs at a time; a call while one runs makes it look again.
+    /// order. A receipt goes after the rest: it names messages its reader has, so its place among
+    /// others means nothing, and on a slow link each one holds a text up for seconds.
+    ///
+    /// One drain runs at a time; a call while one runs makes it look again.
     private func drainOutbox() async {
         // Photos and files go up before their message can.
         kickTransfers()
@@ -205,6 +208,8 @@ extension MessagesEngine {
 
     private func drainDue() async {
         var skipCountdownActions = false
+        // Sent since the last receipt: a long run of texts still lets the receipts through.
+        var sendsInARow = 0
         defer {
             if let s = scope, s.live, s.countdownHoldRetryOwed, !s.drainAgain {
                 armCountdownHoldRetryIfNeeded(in: s)
@@ -215,6 +220,7 @@ extension MessagesEngine {
             let sampledNow = sampledServerNowMs
             let accountTag = currentSignedInCountdownAccountTag(ensureSecret: false)
             let skipCountdown = skipCountdownActions
+            let receiptsLast = sendsInARow < FixedChoices.messagesSendsBeforeReceipt
             let due = try? await store.read { db -> (item: OutboxItem?, next: Int64?, waitingForClockSample: Bool, hasPendingCountdown: Bool) in
                 let allowedCountdownLc: Int64?
                 let waitingForClockSample: Bool
@@ -249,9 +255,9 @@ extension MessagesEngine {
                         WHERE o.state IN (1, 2) AND o.next_attempt_at <= ?
                           AND (o.countdown_action_lc IS NULL OR (? IS NOT NULL AND o.countdown_action_lc = ?))
                           AND \(Self.firstInLine)
-                        ORDER BY o.id LIMIT 1
+                        ORDER BY (o.kind = 4) = ?, o.id LIMIT 1
                         """,
-                    arguments: [Int64(now), allowedCountdownLc, allowedCountdownLc]
+                    arguments: [Int64(now), allowedCountdownLc, allowedCountdownLc, receiptsLast ? 1 : 0]
                 )
                 // A message whose photos are still going up (state 6) holds the messages after it;
                 // a reaction, edit or unsend goes past it. Countdown actions are ordered by `lc`
@@ -329,6 +335,7 @@ extension MessagesEngine {
                 await publishUnsent()
                 return
             }
+            sendsInARow = item.kind == .receipt ? 0 : sendsInARow + 1
             acceptsWhileSending.remove(item.conversation)
             scope?.startTry()
             let outcome = await deliver(item)
@@ -1179,7 +1186,7 @@ extension MessagesEngine {
             if item.countdownActionLc == nil, after == nil, age >= FixedChoices.messagesOutboxGiveUpAfter, tried, item.kind != .receipt,
                item.lastError != OutboxItem.prekeyWait {
                 guard await markFailed(item, error: "no_answer") else { return false }
-            } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter {
+            } else if item.kind == .receipt, age >= FixedChoices.messagesOutboxGiveUpAfter, tried {
                 guard await store.attempt("messages.dropOldReceipt", { db -> Void in
                     try db.execute(sql: "DELETE FROM outbox WHERE \(OutboxItem.row)", arguments: item.rowArguments())
                 }) != nil else { return false }

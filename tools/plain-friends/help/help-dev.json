@@ -16986,6 +16986,18 @@
      "text": "Messages keeps its place in order when you sign in again on the same phone."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "On a slow connection, your messages go before read receipts and typing signals."
+    }
+   ]
   }
  ]
 }

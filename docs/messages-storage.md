@@ -1035,7 +1035,7 @@ Accepted limits:
   | `id_reused` (D7, D13) | as accepted, with the answer's `seq`: a bundle from this device with this id is committed. It cannot happen in an honest flow (protocol §14) and is logged | outbox row deleted |
   | stale membership, stale prekey, changed device list | back to `ready`, bundle cleared, resealed at once | same |
   | definitive refusal (blocked, not a member, too large) | outbox `failed`; message failed ("Not Delivered", Retry) | outbox row deleted. A refused edit or reaction changed nothing durable, so nothing is reverted; the pending drawing goes. An unsend stays erased on this device and the UI says it could not be unsent for everyone (string: D11) |
-  | network error, timeout, 5xx | stays `sealed`; `next_attempt_at` by backoff 0.5, 1, 2, 5, 15, 30 s, then every 30 s; the UI shows "Sending". After 6 tries and 10 minutes it is `failed` ("Not Delivered", Retry) and keeps its bundle; each connect sends it again by itself within 24 h of the tap. A countdown answer never fails this way. After no answer at all (never after a 5xx) the wait is cut short once the server may be back, see below | same; a receipt is dropped after 10 minutes |
+  | network error, timeout, 5xx | stays `sealed`; `next_attempt_at` by backoff 0.5, 1, 2, 5, 15, 30 s, then every 30 s; the UI shows "Sending". After 6 tries and 10 minutes it is `failed` ("Not Delivered", Retry) and keeps its bundle; each connect sends it again by itself within 24 h of the tap. A countdown answer never fails this way. After no answer at all (never after a 5xx) the wait is cut short once the server may be back, see below | same; a receipt is dropped after 6 tries and 10 minutes |
 
   **The server is back.** An answer after a try that got none, the stream's opening, Plain's return
   to the front and a network path that came back or changed bring the sends forward that wait only
@@ -1048,8 +1048,13 @@ Accepted limits:
 - **S6.16 Order.** One outbox item per conversation is in flight at a time, oldest `id` first, so
   the server's `seq` order is the send order. One item is in flight at a time across all
   conversations; one that waits holds back only its own.
-- **S6.17 Receipts and read positions coalesce.** A newer `receipt` item for a conversation
-  deletes older ones that are not yet `sealed`. The read position for the server (D9) is not in
+- **S6.17 Receipts and read positions.** A queue batch makes one `receipt` item per sender and state
+  (up to 100 messages each), and a group's `read` one for each new position. None replaces an older
+  one: each names messages of its own. They are the exception to S6.16's order: they keep it among
+  themselves and go after everything else that is due, since their place among messages means nothing
+  to the reader; after
+  `messagesSendsBeforeReceipt` other sends in a row one receipt goes first, so a long run never holds
+  them back for good. The read position for the server (D9) is not in
   the outbox: `conversation.read_seq_sent` lags `read_seq`, and the engine sends while they
   differ.
 

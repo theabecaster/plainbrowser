@@ -2111,7 +2111,7 @@ actor MessagesEngine: MessagesBackend {
         connection = value
         emit(.connection(value))
         // Without the stream a "stopped" would be missed: no bubble outlives it.
-        if value != .connected { clearTypingIn() }
+        if value != .connected { clearTypingIn() } else { forgetSlowTyping() }
     }
 
     // MARK: Session file and boot

@@ -620,6 +620,8 @@ final class AccountSession {
 
     /// What this device last told each conversation about its own typing.
     var typingOut: [ID16: TypingOut] = [:]
+    /// Streams this session opened (`forgetSlowTyping`).
+    var typingStreams = 0
     /// Who is typing in each conversation, by account.
     var typingIn: [ID16: [ID16: TypingIn]] = [:]
     /// By device and conversation: an older or repeated signal is dropped (typing has no replay

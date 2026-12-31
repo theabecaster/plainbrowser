@@ -122,6 +122,10 @@ extension FixedChoices {
     /// until their own copy comes. Such a pair is rare, so this many is months of bad links, while
     /// the list stays under 60 KB, read with each own message that arrives.
     public static let messagesUnansweredSends = 200
+    /// Receipts go after what else is due, but one goes after this many sends in a row, so they
+    /// always get through. At 5 kbit/s a receipt takes about 2 s: a text waits for that at most once
+    /// in five.
+    public static let messagesSendsBeforeReceipt = 5
     /// DMs still waiting for an accept that each connect asks the server about, in case this phone
     /// missed the accept's row. The window moves on at each connect (newest first), so an older one
     /// is reached in turn.
@@ -343,6 +347,13 @@ extension FixedChoices {
     /// 3 s per device per conversation (api §10), and requests can arrive closer together than they
     /// left. A "stopped" inside the gap waits for its end.
     public static let messagesTypingMinGap: TimeInterval = 3.5
+    /// The next "typing" waits this many times as long as the last signal's request took, so typing
+    /// has a quarter of a slow link at most. Up to 1.25 s a request, `messagesTypingRefresh` is longer
+    /// and nothing changes. One without an answer counts as `messagesRequestTimeout`.
+    public static let messagesTypingSlowRest: Double = 4
+    /// But never longer than this: one lost signal must not keep typing silent for over a minute on a
+    /// link that is good again. One signal in 30 s is little even at 5 kbit/s.
+    public static let messagesTypingLongestRest: TimeInterval = 30
 }
 
 // Batching, caching and cleanup bounds (Messages performance).

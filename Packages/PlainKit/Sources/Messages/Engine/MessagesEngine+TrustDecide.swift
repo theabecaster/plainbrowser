@@ -879,11 +879,13 @@ extension MessagesEngine {
         if before?.state == .changed {
             // The age of commits that waited on this change counts from the Accept, not from their
             // arrival: every held change of a conversation that waited on it, whoever made it (one
-            // waits behind another).
+            // waits behind another). One with a held commit of the account counts even where it is no
+            // member here yet: the commit that adds it may be missing still.
             try db.execute(
                 sql: """
-                    UPDATE held_commit SET received_at = ? WHERE actor_account = ? OR conversation_server_id IN (
-                      SELECT c.server_id FROM conversation c JOIN member m ON m.conversation_id = c.id WHERE m.contact_id = ?)
+                    UPDATE held_commit SET received_at = ? WHERE conversation_server_id IN (
+                      SELECT conversation_server_id FROM held_commit WHERE actor_account = ?
+                      UNION SELECT c.server_id FROM conversation c JOIN member m ON m.conversation_id = c.id WHERE m.contact_id = ?)
                     """,
                 arguments: [Int64(now), t.accountID.uuidString, contact]
             )

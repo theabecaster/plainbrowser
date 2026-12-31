@@ -16870,6 +16870,18 @@
      "text": "A group you left shows again when someone adds you back."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "groups",
+     "text": "A group no longer stops working when you take more than 30 days to accept a friend's changed identity."
+    }
+   ]
   }
  ]
 }

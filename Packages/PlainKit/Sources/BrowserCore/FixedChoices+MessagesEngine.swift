@@ -93,6 +93,10 @@ extension FixedChoices {
     /// 429. No shorter than the gap above: a sign that the server is back is what makes it quick. The
     /// last wait repeats while Plain is in front, about 8 requests an hour.
     public static let messagesSettingsRetryBackoff: [TimeInterval] = [30, 60, 120, 240, 480]
+    /// The waits before those after a read that got no answer, until a sign-in's first answer, which
+    /// a new phone needs before its first use. One lost request costs a second. Once each: a server
+    /// in trouble meets only the waits above.
+    public static let messagesFirstSettingsRetryBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15]
     /// After a write that had to commit failed (a full disk, an I/O error, a lock), the outbox or
     /// the transfers rest this long before they try again, instead of repeating the network call at
     /// once.
@@ -119,6 +123,37 @@ extension FixedChoices {
     /// Maximum encoded size of records sent in one history upload (`POST /v1/history/records`). The
     /// server takes at most 4 MiB (`historyBodyLimit`); 3 leaves room for the JSON around them.
     public static let messagesHistoryUploadBodyBytes = 3 << 20
+    /// History records sent in one upload: the server's most (api §4C). On a slow link single ones go
+    /// instead: the records of 100 short texts are 79 KB, which `messagesRequestTimeout` cuts off at
+    /// 20 kbit/s, and a text waits behind whatever is on the link.
+    public static let messagesHistoryUpload = 100
+    /// After a cut-off, uploads grow a step (`messagesSmallerPages`) only when one arrived within
+    /// this. One short record needs longer at 20 kbit/s, so there they stay single and hold a text up
+    /// for a second at most; on a quick link three steps bring the whole size back.
+    public static let messagesUploadQuick: Duration = .milliseconds(500)
+    /// A POST since the last upload took longer than this: the next starts with single records, as
+    /// after a cut-off. A text takes 1.4 s at 20 kbit/s; a good link never comes near it.
+    public static let messagesSlowPost: Duration = .seconds(1)
+    /// A quick POST says that the link is good only from this size: the smallest bundle of a text is
+    /// just above it, while an acknowledgement has 15 bytes and is quick at 20 kbit/s too.
+    public static let messagesQuickPostBytes = 2_000
+    /// Single history records one phone sends in an hour, then batches of `messagesHistorySmallBatch`.
+    /// The server takes 1,200 writes an hour for the whole account, its other phones and what it
+    /// forgets included.
+    public static let messagesHistorySingles = 300
+    /// Two hold a text up for 1.6 s at most at 10 kbit/s, three for 2.2 s.
+    public static let messagesHistorySmallBatch = 2
+    /// Between two such batches: 300 an hour at most, so with the single records a slow phone takes
+    /// half of what the server allows the account.
+    public static let messagesHistoryBatchPause: TimeInterval = 12
+    /// The longest wait after the server refused an upload as too many: its window is an hour.
+    public static let messagesHistoryLimitWait: TimeInterval = 3_600
+    /// After a cut-off upload none starts for this long: what was handed over goes on leaving the
+    /// phone and holds up every text.
+    public static let messagesHistoryCutPause: TimeInterval = 60
+    /// Texts go before history, but after this long one record goes beside them, so a chat without a
+    /// gap or a text that never gets through cannot hold it back for good.
+    public static let messagesHistoryHoldLimit: TimeInterval = 10
     /// An item the outbox could not deliver for this long shows "Not Delivered" with Retry instead
     /// of "Sending" forever.
     public static let messagesOutboxGiveUpAfter: TimeInterval = 10 * 60

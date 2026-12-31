@@ -89,24 +89,31 @@ extension MessagesEngine {
     // MARK: Uploading
 
     /// After `historyUploadDelay`: the batches that come meanwhile go with it.
-    func scheduleHistoryFlush() {
-        guard let s = scope, !s.historyFlushScheduled else { return }
+    /// One flush is scheduled at a time: an earlier one takes the place of a later one.
+    func scheduleHistoryFlush(after wait: TimeInterval? = nil) {
+        guard let s = scope else { return }
+        let due = ContinuousClock.now + .seconds(wait ?? config.historyUploadDelay)
+        if let armed = s.historyFlushDue {
+            guard due < armed else { return }
+            s.historyFlushTask?.cancel()
+        }
         let key = Self.bound ?? current.key
-        s.historyFlushScheduled = true
-        let delay = config.historyUploadDelay
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard let self else { return }
-            await self.runScheduledHistoryFlush(for: key)
+        s.historyFlushDue = due
+        s.historyFlushTask = Task { [weak self] in
+            try? await Task.sleep(until: due, clock: .continuous)
+            guard !Task.isCancelled, let self else { return }
+            await self.runScheduledHistoryFlush(for: key, due: due)
         }
     }
 
     /// Cleared before `inSession`, so a refused flush (a Sign Out's quarantine) never suppresses
     /// later ones.
-    private func runScheduledHistoryFlush(for key: SessionKey) async {
-        guard current.key == key, current.live else { return }
-        current.historyFlushScheduled = false
-        await inSession(key) { await self.flushHistory() }
+    private func runScheduledHistoryFlush(for key: SessionKey, due: ContinuousClock.Instant) async {
+        guard current.key == key, current.live, current.historyFlushDue == due else { return }
+        current.historyFlushDue = nil
+        // It runs in this task, which nothing may cancel from here on.
+        current.historyFlushTask = nil
+        await inSession(key) { await self.flushHistory(byItself: true) }
     }
 
     /// Sends what waits in `history_out` and `history_forget`. A failure leaves them for the next
@@ -117,9 +124,11 @@ extension MessagesEngine {
     /// Sign Out read what is left while a pass was still sending it. A call from a pass's own work
     /// only asks: waiting would wait for itself. With `evenIfStopped`, Sign Out's last flush runs
     /// even after history stopped. `flushSessionLeftovers` is false during Sign Out and ledger
-    /// recovery, which merge any existing leftovers file instead of uploading it early.
-    func flushHistory(evenIfStopped: Bool = false, flushSessionLeftovers: Bool = true) async {
+    /// recovery, which merge any existing leftovers file instead of uploading it early. `byItself`: a
+    /// scheduled one, which does not ask before its time for what the server refused to forget.
+    func flushHistory(evenIfStopped: Bool = false, flushSessionLeftovers: Bool = true, byItself: Bool = false) async {
         guard let s = scope else { return }
+        if !byItself { s.historyForgetAsked = true }
         if s.historyRetry.stopped, !evenIfStopped { return }
         let key = s.key
         if s.historyFlushing {
@@ -133,19 +142,20 @@ extension MessagesEngine {
         }
         s.historyFlushing = true
         await Self.$bound.withValue(key) {
-            var runSessionLeftovers = flushSessionLeftovers
+            var runSessionLeftovers = flushSessionLeftovers, isLast = evenIfStopped
             repeat {
                 guard let s = scope else { return }
                 s.historyFlushAgain = false
                 s.historyFlushForceAgain = false
                 s.historyFlushSessionLeftoversAgain = false
                 s.historyFlushPasses &+= 1
-                let flushLeftoversThisPass = runSessionLeftovers
+                let flushLeftoversThisPass = runSessionLeftovers, isLastPass = isLast
                 await HistoryPass.$flushing.withValue(true) {
-                    await flushHistoryOnce(flushSessionLeftovers: flushLeftoversThisPass)
+                    await flushHistoryOnce(flushSessionLeftovers: flushLeftoversThisPass, beforeTexts: isLastPass)
                 }
                 guard let s = scope else { return }
                 runSessionLeftovers = s.historyFlushSessionLeftoversAgain
+                isLast = s.historyFlushForceAgain
                 let pass = s.historyFlushPasses
                 let stop = s.historyRetry.stopped && !s.historyFlushForceAgain
                 let ended = stop ? s.historyFlushWaiters : s.historyFlushWaiters.filter { $0.pass <= pass }
@@ -170,7 +180,8 @@ extension MessagesEngine {
     /// Bound to the session it began under: its store, its keys, its token. A pass that outlives a
     /// Sign Out stops at its next step, so it never seals with one account's keys into another's
     /// store or log.
-    private func flushHistoryOnce(flushSessionLeftovers: Bool) async {
+    /// `beforeTexts`: a Sign Out's last flush waits for no text.
+    private func flushHistoryOnce(flushSessionLeftovers: Bool, beforeTexts: Bool) async {
         guard let s = scope, let startStore = s.store, let keys = accountDataKeys() else { return }
         if flushSessionLeftovers {
             await flushCurrentSessionLeftovers()
@@ -180,20 +191,49 @@ extension MessagesEngine {
         let forgetsOK = await flushForgets(startStore)
         guard s.live, let seedStore = s.store, startStore.sameLease(seedStore) else { return }
         await seedHistory(keys, store: seedStore)
-        for _ in 0..<1000 {
+        var isMoreLeft = true
+        // Rows that cannot be parsed or sealed. They stay, so Sign Out aborts rather than silently
+        // dropping unsynced history, and the pass reads on behind them.
+        var unsealable = 0
+        for _ in 0..<config.historyUploadsPerPass {
+            // Asked again meanwhile: the next pass starts with what is to be forgotten, which a long
+            // run of small uploads would hold back.
+            if s.historyFlushAgain, !beforeTexts { return }
             guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return }
+            let skipped = unsealable
             let rows = (try? await readStore.read { db in
-                try Row.fetchAll(db, sql: "SELECT record_id, record FROM history_out ORDER BY created_at, record_id LIMIT 100")
+                try Row.fetchAll(db, sql: "SELECT record_id, record FROM history_out ORDER BY created_at, record_id LIMIT 100 OFFSET ?", arguments: [skipped])
                     .map { (id: $0["record_id"] as Data, plain: $0["record"] as Data) }
             }) ?? []
-            guard s.live, !rows.isEmpty else { break }
+            guard s.live, !rows.isEmpty else {
+                isMoreLeft = false
+                break
+            }
+            var isOnlyOne = false
+            if !beforeTexts {
+                if let until = s.historyPausedUntil, until > .now {
+                    scheduleHistoryFlush(after: (until - .now) / .seconds(1))
+                    return
+                }
+                if await holdsHistory(s, store: readStore) {
+                    guard let since = s.historyHeldSince, ContinuousClock.now - since >= .seconds(config.historyHoldLimit) else { return }
+                    isOnlyOne = true
+                }
+                guard s.live, s.token == token else { return }
+            }
             var upload = [HistoryWire.Record]()
             var uploadedIDs = [Data]()
-            var broken = [Data]()
             var uploadBytes = 0
-            for row in rows {
+            let size = s.historyUpload
+            // Known slow before the first whole one is on the link: as after a cut-off.
+            if linkPace.takeSlow() { size.wasCutOff(asked: size.rows) }
+            var most = isOnlyOne ? 1 : size.rows
+            let areSinglesSpent = most == 1 && !isOnlyOne && s.historySingles.isSpent(at: .now)
+            if areSinglesSpent, !s.historySingles.isOneNext { most = FixedChoices.messagesHistorySmallBatch }
+            // Read whole and sent in part: rows that cannot be sealed never fill a small upload.
+            for row in rows where upload.count < most {
                 guard let record = HistoryRecord.parse(row.plain), let sealed = try? keys.sealRecord(record), sealed.id == row.id else {
-                    broken.append(row.id)
+                    unsealable += 1
                     continue
                 }
                 let cost = Self.historyRecordEncodedBytes(id: sealed.id, blob: sealed.blob)
@@ -203,18 +243,40 @@ extension MessagesEngine {
                 uploadedIDs.append(row.id)
             }
             if !upload.isEmpty {
+                s.historyHeldSince = nil
+                let count = upload.count, started = ContinuousClock.now
+                if most == 1 { s.historySingles.sent(at: started) }
                 do {
-                    let _: HistoryWire.Uploaded = try await api.call("POST", "/v1/history/records", token: token, body: HistoryWire.Upload(records: upload))
+                    // An upload that arrived though its answer was cut off goes again: the server
+                    // skips the ids it has.
+                    let _: HistoryWire.Uploaded = try await api.call(
+                        "POST", "/v1/history/records", token: token, body: HistoryWire.Upload(records: upload),
+                        onCutOff: { size.wasCutOff(asked: count) }
+                    )
+                    size.arrived(rows: count, after: ContinuousClock.now - started)
+                    s.historySingles.isOneNext = false
+                    if areSinglesSpent, size.rows == 1 { s.historyPausedUntil = .now + .seconds(config.historyBatchPause) }
                 } catch {
                     handleSessionError(error, token: token)
+                    var pause: TimeInterval?
+                    // Cut off: a smaller one follows by itself, once what the phone still sends of
+                    // this one is gone. One that cannot get smaller waits for the next batch or
+                    // connect.
+                    if case .transport = error, size.rows < count {
+                        pause = config.historyCutPause
+                        s.historySingles.isOneNext = areSinglesSpent
+                    } else if case .http(429, _, _, let retryAfter) = error {
+                        pause = historyLimitWait(retryAfter)
+                    }
+                    if let pause {
+                        s.historyPausedUntil = .now + .seconds(pause)
+                        scheduleHistoryFlush(after: pause)
+                    }
                     if error.code == "history_full" { Self.log.error("history log full on the server") }
                     return
                 }
             }
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
-            // Rows that cannot be parsed or sealed stay, so Sign Out aborts rather than silently
-            // dropping unsynced history.
-            if !broken.isEmpty { Self.log.error("history: \(broken.count) records could not be sealed") }
             if !uploadedIDs.isEmpty {
                 let sentIDs = uploadedIDs
                 if case .failure(let error) = await writeStore.attemptReporting("messages.historySent", { db -> Void in
@@ -228,8 +290,9 @@ extension MessagesEngine {
                     return
                 }
             }
-            if !broken.isEmpty { break }
         }
+        if unsealable > 0 { Self.log.error("history: \(unsealable) records could not be sealed") }
+        if isMoreLeft { scheduleHistoryFlush() }
         if forgetsOK, historyStoreFileGone(scope?.store) {
             retryHistoryAfterWriteFailure(flush: true, error: HistoryStoreGone())
             return
@@ -432,10 +495,22 @@ extension MessagesEngine {
         }
     }
 
+    /// After the server refused a write to the log as too many.
+    private func historyLimitWait(_ retryAfter: TimeInterval?) -> TimeInterval {
+        min(retryAfter ?? config.historyCutPause, FixedChoices.messagesHistoryLimitWait)
+    }
+
     /// True when every forget waiting went up (or none waited); false when a read or write failed
-    /// (a retry is scheduled) or the server did not take a batch (it waits for the next flush).
+    /// (a retry is scheduled) or the server did not take a batch (it waits for the next flush, which
+    /// a refusal as too many schedules).
     private func flushForgets(_ startStore: SessionStore) async -> Bool {
         guard let s = scope else { return true }
+        if !s.historyForgetAsked, let until = s.historyForgetPausedUntil, until > .now {
+            scheduleHistoryFlush(after: (until - .now) / .seconds(1))
+            return false
+        }
+        s.historyForgetAsked = false
+        s.historyForgetPausedUntil = nil
         for _ in 0..<100 {
             guard s.live, let token = s.token, let readStore = s.store, startStore.sameLease(readStore) else { return true }
             let ids: [Data]
@@ -450,6 +525,11 @@ extension MessagesEngine {
                 try await api.run("POST", "/v1/history/forget", token: token, body: HistoryWire.Forget(ids: ids.map { Wire.B64($0) }))
             } catch {
                 handleSessionError(error, token: token)
+                if case .http(429, _, _, let retryAfter) = error {
+                    let wait = historyLimitWait(retryAfter)
+                    s.historyForgetPausedUntil = .now + .seconds(wait)
+                    scheduleHistoryFlush(after: wait)
+                }
                 // No answer, a 5xx other than 507, a session or rate refusal: the batch waits for
                 // the next flush. A refusal of the batch itself (507 from an older server whose
                 // forgotten-id budget is spent; a malformed batch) would last forever: it is
@@ -1347,7 +1427,7 @@ extension MessagesEngine {
     /// Runs a scheduled retry pass on the bound session.
     private func runHistoryRetry(_ pass: HistoryRetry.Pass) async {
         switch pass {
-        case .flush: await flushHistory()
+        case .flush: await flushHistory(byItself: true)
         case .read: _ = await readHistory()
         }
     }

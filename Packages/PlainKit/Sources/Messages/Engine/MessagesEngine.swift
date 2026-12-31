@@ -46,6 +46,16 @@ struct MessagesEngineConfiguration: Sendable {
     var enrollRetryDelay: TimeInterval? = FixedChoices.messagesEnrollRetryDelay
     /// How long accepted records wait before they go up to the history log.
     var historyUploadDelay: TimeInterval = FixedChoices.messagesHistoryUploadDelay
+    /// How long history leaves a slow link alone after a cut-off upload.
+    var historyCutPause: TimeInterval = FixedChoices.messagesHistoryCutPause
+    /// How long history waits between small batches, once the single records of the hour are spent.
+    var historyBatchPause: TimeInterval = FixedChoices.messagesHistoryBatchPause
+    /// How long texts hold history back before one record goes.
+    var historyHoldLimit: TimeInterval = FixedChoices.messagesHistoryHoldLimit
+    /// A POST that took longer says that a whole history upload would hold up the texts.
+    var slowPost: Duration = FixedChoices.messagesSlowPost
+    /// Uploads one pass makes at most; the rest goes with the next. A backstop against a pass without an end.
+    var historyUploadsPerPass = 1000
     /// Typing's own waits: real time, apart from `sleep`, whose test double jumps the clock.
     var typingWait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// An element each time the network path comes back or changes. Nil: nothing is watched (tests).
@@ -318,6 +328,9 @@ actor MessagesEngine: MessagesBackend {
     }
 
     let config: MessagesEngineConfiguration
+    /// For what a sign-out left: its session, and that one's size, are gone by then.
+    let leftoversUpload = PageSize(whole: FixedChoices.messagesHistoryUpload, quick: FixedChoices.messagesUploadQuick)
+    let linkPace: LinkPace
     let api: MessagesAPI
     /// The live session's, for answers, which come in outside the actor.
     nonisolated let liveReach: Mutex<ServerReach>
@@ -895,6 +908,7 @@ actor MessagesEngine: MessagesBackend {
     var actsBeingStoredCount: Int { scope?.actsBeingStored ?? 0 }
     var uploadCount: Int { scope?.uploadTasks.count ?? 0 }
     var queuePageRows: Int { scope?.queuePage.rows ?? 0 }
+    var historyUploadRows: Int { scope?.historyUpload.rows ?? 0 }
     var cancelledPendingAdmissionCount: Int { scope?.pendingAdmissions.cancelledCount ?? 0 }
     /// An in-memory store's files (tests, previews), removed with this engine.
     nonisolated let scratchFolder = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
@@ -1301,11 +1315,7 @@ actor MessagesEngine: MessagesBackend {
         }
     }
     var historyFlushScheduled: Bool {
-        get { scope?.historyFlushScheduled ?? false }
-        set { scope?.historyFlushScheduled = newValue }
-        _modify {
-            if let s = scope { yield &s.historyFlushScheduled } else { var scratch = false; yield &scratch }
-        }
+        scope?.historyFlushScheduled ?? false
     }
     var historyRefreshed: Set<ID16> {
         get { scope?.historyRefreshed ?? [] }
@@ -1533,6 +1543,8 @@ actor MessagesEngine: MessagesBackend {
     /// Passes run one after another, and an enrollment waits for them (a reinstall's old entry must
     /// read as signed out first).
     var signOutTask: Task<Void, Never>?
+    /// Enrollments that wait for those passes.
+    var signInsWaiting = 0
     var leavingTask: Task<Void, Never>?
     var prekeyUpkeep: Bool {
         get { scope?.prekeyUpkeep ?? false }
@@ -1894,6 +1906,8 @@ actor MessagesEngine: MessagesBackend {
         let engineBox = WeakEngineBox()
         let first = AccountSession(key: SessionKey(engine: id, generation: 0))
         liveReach = Mutex(first.reach)
+        let pace = LinkPace(slow: config.slowPost)
+        linkPace = pace
         api = MessagesAPI(
             baseURL: config.baseURL ?? config.server.apiBaseURL,
             clientHeader: config.clientHeader,
@@ -1913,7 +1927,8 @@ actor MessagesEngine: MessagesBackend {
                         _ = Task { await engine.serverReturned(for: reach) }
                     }
                 }
-            }
+            },
+            onPost: { pace.posted($0, in: $1) }
         )
         countdownEffectsStore = CountdownAccountEffectsStore(storeDirectory: config.directory)
         countdownIntakeJournal = config.countdownJournalDirectory.map { CountdownIntakeJournal(directory: $0) }
@@ -3017,7 +3032,7 @@ actor MessagesEngine: MessagesBackend {
             scope?.pathTask = nil
             // Each activation syncs the settings anyway.
             scope?.stopSettingsRetry()
-            scope?.settingsRetries = 0
+            scope?.settingsRetries = (0, 0)
             await withSession(orElse: ()) {
                 await syncOpenChatLoads()
                 // Before the stream goes: "stopped" to whoever sees this account typing.

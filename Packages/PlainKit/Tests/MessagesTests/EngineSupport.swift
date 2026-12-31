@@ -195,6 +195,10 @@ struct TestDevice: Sendable {
         // Tests count requests, so setup retries by itself only where a test asks for it.
         config.enrollRetryDelay = enrollRetry
         config.historyUploadDelay = 0.02
+        config.historyCutPause = 0.02
+        config.historyBatchPause = 0.02
+        // A busy test Mac is not a slow link.
+        config.slowPost = .seconds(60)
         config.signOutFlushWait = signOutFlushWait
         config.baseURL = baseURL
         config.shared = shared
@@ -336,7 +340,8 @@ struct Pair {
     /// of every engine wait.
     static func make(
         activate: Bool = true, shared: MessagesSharedFiles? = nil, requests: Bool = false,
-        beforeSleep: (@Sendable (TimeInterval) async -> Void)? = nil
+        beforeSleep: (@Sendable (TimeInterval) async -> Void)? = nil,
+        configureAna: (@Sendable (inout MessagesEngineConfiguration) -> Void)? = nil
     ) async throws -> Pair {
         let server = FakeServer()
         if requests { await server.setDMRequestsAtCreate(true) }
@@ -352,7 +357,7 @@ struct Pair {
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))
         }
-        let ana = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now }, shared: shared)
+        let ana = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now }, shared: shared, configure: configureAna)
         let ben = await TestDevice.make(transport: server, baseURL: base, secret: "x", sleep: sleep, now: { clock.now })
         // The test clock stands still while a card waits for its picture's upload. Any engine wait
         // moves the clock by its whole length in 5 ms, so on a loaded Mac the outbox's 60 s wait

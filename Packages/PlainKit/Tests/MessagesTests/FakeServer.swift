@@ -337,6 +337,19 @@ actor FakeServer: MessagesTransport {
     /// before it is whole.
     private var rowsCarried: [String: Int] = [:]
     func carryRows(_ most: Int?, to name: String) { rowsCarried[name] = most }
+    /// A slow link the other way: a history upload with more records than this is cut off before the
+    /// server has it.
+    private var recordsCarried: [String: Int] = [:]
+    func carryUploads(_ most: Int?, from name: String) { recordsCarried[name] = most }
+    /// How many records each history upload of an account had, cut off or not.
+    private var historyUploads: [String: [Int]] = [:]
+    func historyUploadSizes(_ name: String) -> [Int] { historyUploads[name] ?? [] }
+    func historyIDs(_ name: String) -> [Data] { history[name, default: []].map(\.id) }
+    /// What an account may still write to its history in this hour, uploads and forgets together, as
+    /// the server counts it. Nil: no limit.
+    private var historyWritesLeft: [String: Int] = [:]
+    private(set) var historyWritesRefused = 0
+    func limitHistoryWrites(_ most: Int, of name: String) { historyWritesLeft[name] = most }
     /// The `limit` of each page an account asked for, by path.
     private var pageLimits: [String: [Int]] = [:]
     func pageLimits(_ path: String, of name: String) -> [Int] { pageLimits["\(name) \(path)"] ?? [] }
@@ -829,6 +842,10 @@ actor FakeServer: MessagesTransport {
                     historyUploadAttempts.append(id)
                 }
             }
+            if let name = session(request)?.name {
+                historyUploads[name, default: []].append(list.count)
+                if let most = recordsCarried[name], list.count > most { throw URLError(.timedOut) }
+            }
         }
         if let raw = rawAnswers[path] {
             return (raw, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
@@ -897,6 +914,14 @@ actor FakeServer: MessagesTransport {
             var body: [String: Any] = ["error": r.code, "message": r.code]
             if let wait = refusalWaits[key] { body["retry_after_s"] = wait }
             return respond(request, r.status, body)
+        }
+        if method == "POST", path == "/v1/history/records" || path == "/v1/history/forget", let name = session(request)?.name,
+           let left = historyWritesLeft[name] {
+            guard left > 0 else {
+                historyWritesRefused += 1
+                return respond(request, 429, ["error": "rate_limited", "message": "", "retry_after_s": 3_600])
+            }
+            historyWritesLeft[name] = left - 1
         }
         let (status, body) = handle(method, path, request)
         if method == "GET", let name = session(request)?.name, let most = rowsCarried[name], let page = body as? [String: Any],

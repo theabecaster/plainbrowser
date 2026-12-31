@@ -17010,6 +17010,18 @@
      "text": "Your chat settings now reach your other devices reliably."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "On a slow connection, your texts go before your message history is saved."
+    }
+   ]
   }
  ]
 }

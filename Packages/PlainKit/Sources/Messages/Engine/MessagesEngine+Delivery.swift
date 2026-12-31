@@ -15,7 +15,7 @@ extension MessagesEngine {
         // One that could not finish goes again, off the connect's path.
         if blocksSyncOwed, let token { Task { await self.syncBlocks(token: token) } }
         // If the last batch's answer was lost, no new row would repeat it.
-        await ackCommitted()
+        tellServer()
         await requeueUnanswered()
         // A notice owed to Plain Team for a deleted chat, whatever its age.
         await flushTeamForget()
@@ -41,6 +41,42 @@ extension MessagesEngine {
         await retryWaitingCardImages()
         // Off the connect's path.
         Task { await self.commentMentionsUpkeep() }
+    }
+
+    /// Sends what batches owe the server, in rounds: the acknowledgement of the highest committed
+    /// place, the read positions due, then receipts and history. Returns at once: the next batch
+    /// waits for none of it. Asked while a round runs, one more follows, so many batches share an
+    /// acknowledgement. The order holds in a round, not for a batch: a round may carry the read
+    /// position of a batch that the next one acknowledges.
+    func tellServer(afterBatch: Bool = false) {
+        guard let s = scope else { return }
+        s.tellAsked = true
+        if afterBatch { s.tellsBatch = true }
+        guard s.telling == nil else { return }
+        s.telling = Self.$bound.withValue(s.key) {
+            LifecycleGateContext.$heldEngines.withValue([]) {
+                Task { [weak self] in await self?.tellNow() }
+            }
+        }
+    }
+
+    /// Cancelled, whoever did so has let go of the handle already.
+    private func tellNow() async {
+        guard let s = scope else { return }
+        while !Task.isCancelled, s.live, s.tellAsked {
+            s.tellAsked = false
+            await ackCommitted()
+            guard !Task.isCancelled, s.live else { return }
+            await sendReadPositionsNow()
+            guard !Task.isCancelled, s.live else { return }
+            guard s.tellsBatch else { continue }
+            s.tellsBatch = false
+            // What the batches accepted goes to the account's history log.
+            s.historyForgetAsked = true
+            scheduleHistoryFlush()
+            wakeOutbox()
+        }
+        if !Task.isCancelled { s.telling = nil }
     }
 
     /// The account's data, read again, and written where a write failed or an event was missed

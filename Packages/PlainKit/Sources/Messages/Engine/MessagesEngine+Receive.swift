@@ -277,7 +277,10 @@ extension MessagesEngine {
                         guard await process([row], resets: resets) else { return .dropped }
                     case .meta(let meta):
                         await noteRetired(meta.retiredPrekeys)
-                        if await committedQueue() < meta.expiredThrough { await skipExpired(through: meta.expiredThrough) }
+                        if await committedQueue() < meta.expiredThrough {
+                            _ = await process([.expired(through: meta.expiredThrough)], resets: resets)
+                            syncBlocksAfterExpiry()
+                        }
                     case .read(let read):
                         await noteAccountRead(read.conversationID, seq: read.seq)
                     case .settings:
@@ -333,6 +336,10 @@ extension MessagesEngine {
         s.queueResets += 1
         // Before the write below, so a row's transaction either ran ahead of it or is refused.
         queuePositionMoved.withLock { $0 = true }
+        // An acknowledgement on its way names a place in the old numbers. Its answer is not
+        // recorded either: the store takes no write of a cancelled task.
+        s.telling?.cancel()
+        s.telling = nil
         // Lost, the next drain does it before it asks for a page: by then the new numbers may have
         // passed the old place, and nothing would tell.
         s.queueResetOwed = true
@@ -394,6 +401,7 @@ extension MessagesEngine {
             queueDrains += 1
             defer { queueDrains -= 1 }
             var asked: UInt64?
+            var hasWaited = false
             if s.queueResetOwed { await resetQueueCursor() }
             while !Task.isCancelled {
                 let resets = s.queueResets
@@ -436,12 +444,17 @@ extension MessagesEngine {
                 await noteRetired(page.retiredPrekeys)
                 // The session changed while noting retired prekeys.
                 guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
-                if cursor < page.expiredThrough {
-                    await skipExpired(through: page.expiredThrough)
-                    // A page fetched as one account is never written into another's store.
-                    guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+                let hasExpired = cursor < page.expiredThrough
+                let rows = (hasExpired ? [.expired(through: page.expiredThrough)] : []) + page.rows
+                let applied = await process(rows, resets: resets, expecting: (token: token, store: startStore))
+                if hasExpired, s.live, s.token == token { syncBlocksAfterExpiry() }
+                // In the background Plain may stop once this returns: what batches owe is tried
+                // first, also when nothing new came. Once: a failed one stays owed.
+                if !active {
+                    if rows.isEmpty, !hasWaited, s.telling == nil { tellServer() }
+                    await s.telling?.value
+                    hasWaited = true
                 }
-                let applied = await process(page.rows, resets: resets, expecting: (token: token, store: startStore))
                 guard applied else {
                     if !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) {
                         await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: false, in: startStore.base)
@@ -468,15 +481,9 @@ extension MessagesEngine {
         )
     }
 
-    /// Rows up to `expiredThrough` are gone (wire §6 rule 3): the cursor moves past them. Blocks
-    /// made on another phone may have been among them: the list is read again.
-    private func skipExpired(through: UInt64) async {
-        guard let s = scope, let store = s.store else { return }
-        // Lost, the next page or meta says `expiredThrough` again.
-        await store.attempt("messages.skipExpired") { db -> Void in
-            try db.execute(sql: "UPDATE account SET queue_committed = max(queue_committed, ?) WHERE id = 1", arguments: [Int64(through)])
-        }
-        if s.live, let token = s.token { Task { await self.syncBlocks(token: token) } }
+    /// Blocks made on another phone may have been among the expired rows: the list is read again.
+    private func syncBlocksAfterExpiry() {
+        if let s = scope, s.live, let token = s.token { Task { await self.syncBlocks(token: token) } }
     }
 
     private func noteRetired(_ retired: [Wire.RetiredPrekey]) async {
@@ -939,25 +946,16 @@ extension MessagesEngine {
             await typingEnded(by: account, in: conversation)
         }
         guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
-        await ackCommitted(through: cursor, resets: resets)
-        guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
-        await sendDueReadPositions()
-        guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
-        // What this batch accepted goes to the account's history log, with the batches after it.
-        s.historyForgetAsked = true
-        scheduleHistoryFlush()
-        if hasReceipts || !touched.isEmpty { wakeOutbox() }
+        tellServer(afterBatch: true)
         return ok
     }
 
     /// Acknowledges what is committed (rule 1). A failed acknowledgement repeats with the next
-    /// batch, and on the next connect. `through`: the batch's cursor; nil reads the committed
-    /// cursor. `resets`: `queueResets` when the batch's rows were asked for. An acknowledgement, its
-    /// answer and its rows belong to the same queue position.
-    func ackCommitted(through: UInt64? = nil, resets: Int? = nil) async {
-        guard let s = scope, let startStore = s.store, let token = s.token else { return }
-        let resets = resets ?? s.queueResets
-        guard !s.queueResetOwed, s.queueResets == resets else { return }
+    /// batch, and on the next connect. An acknowledgement and its answer belong to the same queue
+    /// position. Only `tellServer` calls it, so there is one at a time.
+    func ackCommitted() async {
+        guard let s = scope, let startStore = s.store, let token = s.token, !s.queueResetOwed else { return }
+        let resets = s.queueResets
         let marks = try? await startStore.read { db in
             try Row.fetchOne(db, sql: "SELECT queue_committed, queue_acked FROM account WHERE id = 1")
                 .map { (committed: UInt64($0["queue_committed"] as Int64), acked: UInt64($0["queue_acked"] as Int64)) }
@@ -966,17 +964,14 @@ extension MessagesEngine {
         guard let marks = marks ?? nil else { return }
         // Never past what is committed: a row whose effect did not commit is still the server's to
         // send again.
-        let target = min(through ?? marks.committed, marks.committed)
+        let target = marks.committed
         guard target > marks.acked else { return }
         guard let answer: Wire.AckResponse = await bestEffortAuthed(token: token, { token in
             try await self.api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: target))
         }) else { return }
-        guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore),
-              !s.queueResetOwed, s.queueResets == resets else { return }
+        guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
         // Lost, the next batch or connect acknowledges again (the server takes a repeat).
         await writeStore.attempt("messages.ackMark") { db -> Void in
-            // The connect's retry and a batch's can cross: the mark only grows, at the queue
-            // position it was asked at.
             try db.execute(
                 sql: "UPDATE account SET queue_acked = max(queue_acked, ?) WHERE id = 1 AND queue_committed >= ?",
                 arguments: [Int64(answer.ackedThrough), Int64(target)]
@@ -2249,4 +2244,10 @@ extension MessagesEngine {
         let targets = listeners.withLock { $0.accepts }
         for c in targets.values { c.yield(accepted) }
     }
+}
+
+private extension Wire.QueueRow {
+    /// Rows up to `place` are gone (wire §6 rule 3): the cursor moves past them in line with the
+    /// batches, at the queue position the server spoke of.
+    static func expired(through place: UInt64) -> Wire.QueueRow { .void(Wire.VoidRow(q: place, at: 0)) }
 }

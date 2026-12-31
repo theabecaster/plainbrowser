@@ -619,8 +619,9 @@ Rules:
    or held record, a failure record (protocol §11), a state change, or an ignored `void` or unknown
    kind. Acknowledge through `q` only when every row ≤ `q` is processed. Extensions never
    acknowledge. An acknowledgement whose answer was lost goes again with the next batch and on
-   the next connect, so the last batch's is not left out. What is committed is shown before the
-   acknowledgement and the read position (§7) are sent (storage S6.8).
+   the next connect, so the last batch's is not left out. Showing what is committed waits for
+   neither the acknowledgement nor the read position (§7), and nor do the next rows. Both go in
+   rounds, one at a time (storage S6.8).
 2. **[app]** No attachment holds the acknowledgement (storage S6.4). The commit that stores a
    message stores a durable record of each of its attachments too; the bytes are fetched after it.
    A fetch that fails for good (410 `gone`, 403, a wrong hash) records the attachment as

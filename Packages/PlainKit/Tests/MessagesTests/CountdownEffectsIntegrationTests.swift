@@ -7448,11 +7448,12 @@ import Testing
             return anaCd?.phase == .running && queued >= 1
         }
 
-        // With the ack held, the drain has committed the countdown but still runs.
+        // A drain in the background ends after its ack: held, it has committed the countdown but
+        // still runs.
         var tapLc: Int64 = -1
         await server.hold("POST /v1/queue/ack", of: "ben")
+        let drain = Task { await ben.engine.drainQueue() }
         do {
-            await ben.engine.setActive(true)
             try await eventually("Ben is mid-drain after countdown flipped account live") {
                 let waitingAck = await server.waitingCount("POST /v1/queue/ack")
                 let activeDrains = await ben.engine.queueDrains
@@ -7486,6 +7487,8 @@ import Testing
         }
 
         await server.release("POST /v1/queue/ack")
+        _ = await drain.value
+        await ben.engine.setActive(true)
 
         let tapLcFinal = tapLc
         try await eventually("Ben's In answer is sent via catch-up read and lands on Ana") {

@@ -116,6 +116,8 @@ final class URLSessionTransport: MessagesTransport {
 
     func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
         let box = TaskBox()
+        var request = request
+        request.timeoutInterval = FixedChoices.messagesUploadTimeout(bytes: try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<HTTPURLResponse, any Error>) in
                 let task = transferSession.uploadTask(with: request, fromFile: file) { _, response, error in

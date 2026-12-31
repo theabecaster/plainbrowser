@@ -339,6 +339,9 @@ actor FakeServer: MessagesTransport {
     private var pageLimits: [String: [Int]] = [:]
     func pageLimits(_ path: String, of name: String) -> [Int] { pageLimits["\(name) \(path)"] ?? [] }
 
+    /// The silence limit of each upload to the bucket.
+    private(set) var uploadTimeouts: [TimeInterval] = []
+
     func fail(_ path: String, times: Int) { failures[path] = times }
     func timeOut(_ path: String, times: Int) { timeouts[path] = times }
     private(set) var accountFailures: [String: [String: Int]] = [:]
@@ -820,6 +823,7 @@ actor FakeServer: MessagesTransport {
         }
         // The signed URL is the permission: no session.
         if path.hasPrefix("/bucket/"), let id = ID16(uuidString: String(path.dropFirst("/bucket/".count))) {
+            if method == "PUT" { uploadTimeouts.append(request.timeoutInterval) }
             for (key, left) in failures where left > 0 && "\(method) \(path)".contains(key) {
                 failures[key] = left - 1
                 throw URLError(.notConnectedToInternet)

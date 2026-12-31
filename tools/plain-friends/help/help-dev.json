@@ -16904,6 +16904,18 @@
      "text": "An album of many detailed photos sends again."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Photos now get through on slow connections that used to cut them off."
+    }
+   ]
   }
  ]
 }

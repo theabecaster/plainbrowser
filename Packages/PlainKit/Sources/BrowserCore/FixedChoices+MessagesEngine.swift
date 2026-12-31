@@ -281,6 +281,13 @@ extension FixedChoices {
     /// One upload or download may run this long: a 100 MB video over a slow cellular link
     /// (about 2 Mbit/s) takes about 7 minutes; past an hour it is stuck, and its retry starts over.
     public static let messagesTransferTimeout: TimeInterval = 3600
+    /// An upload of `bytes` may hear nothing for this long. URLSession takes a whole photo at once
+    /// and hears nothing while it drains, so the limit is the time it needs at 20 kbit/s. No less
+    /// than any request's; no more than 2 minutes, since a dead link holds the chat's later messages
+    /// that long at each try (its address lives 5).
+    public static func messagesUploadTimeout(bytes: Int) -> TimeInterval {
+        min(max(messagesRequestTimeout, TimeInterval(bytes) / 2_500), 120)
+    }
     /// Minimum time between download progress callbacks when progress moved by at least
     /// `messagesDownloadProgressMinDelta`: smooth for a progress ring without an actor hop per TCP
     /// chunk.

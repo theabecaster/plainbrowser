@@ -186,6 +186,11 @@ extension Wire {
     public struct VoidRow: Wire.Model {
         public let q: UInt64
         public let at: UInt64
+
+        public init(q: UInt64, at: UInt64) {
+            self.q = q
+            self.at = at
+        }
     }
 
     /// By `kind` (wire §6). A kind this client does not know decodes as `unknown` as long as it has

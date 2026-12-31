@@ -411,6 +411,11 @@ final class AccountSession {
     /// Read positions stored and not yet told: the batch tells them once it is shown. Lost, the
     /// next connect tells them (`resendReadPositions`).
     var readPositionsDue: Set<ID16> = []
+    /// The requests that follow batches, beside their line (`tellServer`): one round at a time, and
+    /// one more when asked meanwhile.
+    var telling: Task<Void, Never>?
+    var tellAsked = false
+    var tellsBatch = false
     /// The active loop's drain and a background send's never interleave.
     var draining = false
     var drainAgain = false
@@ -747,6 +752,8 @@ final class AccountSession {
         outboxTask = nil
         pathTask?.cancel()
         pathTask = nil
+        telling?.cancel()
+        telling = nil
         stopSettingsRetry()
         countdownHoldRetryRun &+= 1
         countdownHoldRetryTask?.cancel()

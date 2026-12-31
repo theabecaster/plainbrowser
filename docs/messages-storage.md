@@ -942,10 +942,16 @@ Accepted limits:
   between commit and acknowledgement makes the server redeliver; S6.5 turns every redelivered
   entry into a replay. The batch is shown before that: once the batch is stored, its receipts and
   read state too (in a write of their own) and late mention cards are taken back, the lists and the
-  open chat are published, and only then the acknowledgement and the read position are sent. A
-  stalled or failed request changes nothing shown. The next batch waits for both. A batch's
-  rows, their acknowledgement and its answer belong to the same queue position; the transaction that
-  stores a row checks it.
+  open chat are published, and only then it asks for its acknowledgement and read position. A
+  stalled or failed request changes nothing shown. The next batch waits for neither: they go beside
+  the line of batches (`tellServer`) in rounds, one at a time. A round acknowledges the highest
+  committed place, then sends the read positions due. Batches that end meanwhile share the next
+  round. The order holds in a round, not for a batch: a round may name a place whose batch is still
+  being published, and may carry the read position of a batch that the next round acknowledges. A
+  drain in the background says it is done only once the rounds have ended, also when it found
+  nothing new; an acknowledgement still owed then is tried once. A batch's rows, their acknowledgement and its answer belong to the
+  same queue position: the transaction that stores a row checks it, and a queue that begins again
+  cancels an acknowledgement on its way, whose answer is then not recorded.
 - **S6.9 Counters in the same transaction.** Inserting, unsending or deleting a message and
   moving `read_seq` update `conversation.last_seq`, `unread_count`, `unread_badge`,
   `unread_pings`, `last_activity_at` and `preview_message_id` in the same transaction. Invariants,

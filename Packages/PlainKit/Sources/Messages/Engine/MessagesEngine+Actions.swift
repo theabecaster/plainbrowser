@@ -1281,12 +1281,17 @@ extension MessagesEngine {
     /// for `delivered` too.
     func flushReceipts() async {
         guard await storeReceipts() else { return }
-        await sendDueReadPositions()
+        await sendReadPositionsNow()
         wakeOutbox()
     }
 
-    /// Tells the server the positions `storeReceipts` stored, then lets their receipts go.
+    /// `sendReadPositionsNow` beside the line of batches, which waits for no request of it.
     func sendDueReadPositions() async {
+        if scope?.readPositionsDue.isEmpty == false { tellServer() }
+    }
+
+    /// Tells the server the positions `storeReceipts` stored, then lets their receipts go.
+    func sendReadPositionsNow() async {
         guard let s = scope, !s.readPositionsDue.isEmpty else { return }
         let due = s.readPositionsDue
         s.readPositionsDue = []

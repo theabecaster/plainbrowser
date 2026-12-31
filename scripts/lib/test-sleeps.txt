@@ -47,6 +47,7 @@
 22 Packages/PlainKit/Tests/MessagesTests/AcceptProofTests.swift
 11 Packages/PlainKit/Tests/MessagesTests/AccountDataTests.swift
 3 Packages/PlainKit/Tests/MessagesTests/AccountLifecycleTests.swift
+2 Packages/PlainKit/Tests/MessagesTests/AckBesideTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/CardBuilderPlatformTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/CountdownEffectFakes.swift
 3 Packages/PlainKit/Tests/MessagesTests/CountdownEffectsIntegrationTests.swift
@@ -145,6 +146,7 @@
 2 Packages/PlainKit/Tests/WebEngineTests/EdgeCaseTests.swift
 3 Packages/PlainKit/Tests/WebEngineTests/FaviconServiceTests.swift
 8 Packages/PlainKit/Tests/WebEngineTests/HiddenItemsTests.swift
+1 Packages/PlainKit/Tests/WebEngineTests/PermissionQuestionTests.swift
 4 Packages/PlainKit/Tests/WebEngineTests/PoolTests.swift
 1 Packages/PlainKit/Tests/WebEngineTests/PopupTests.swift
 4 Packages/PlainKit/Tests/WebEngineTests/PrivacySeamTests.swift

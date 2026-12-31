@@ -354,22 +354,24 @@ import Testing
         await g.pair.stop()
     }
 
-    /// Its commits are refused, or the server has nothing for its version: it stays, whatever it
-    /// waits for, and the rows behind it come.
+    /// Its commits are refused, or the server has nothing for its version: it ends as its row would
+    /// have, whatever it waited for, and the rows behind it come.
     @Test(arguments: [0, 1, 2], [400, 403, 404, 200])
-    func aHeldEnvelopeStaysWithoutItsCommits(_ reason: Int64, _ status: Int) async throws {
+    func aHeldEnvelopeEndsWithoutItsCommits(_ reason: Int64, _ status: Int) async throws {
         let g = try await group()
         try await hold(try await made(g, version: 2), g, reason: reason)
         let codes = [400: "malformed", 403: "forbidden", 404: "not_found"]
         if let code = codes[status] { await refuseCommits(g, status: status, code: code) }
         let asked = await g.asked()
         for _ in 0..<2 { await g.ben.engine.resumeHeld(from: nil) }
-        #expect(await g.asked() == asked + 2)
-        #expect(await g.held() == 1)
-        #expect(await g.failures().isEmpty)
+        #expect(await g.asked() == asked + 1)
+        #expect(await g.held() == 0)
+        #expect(await g.failures() == [status == 200 ? 5 : 0])
         try await g.send(["after"])
-        try await eventually("after") { await g.ben.texts(in: g.text).suffix(2) == ["before", "after"] }
-        #expect(await g.held() == 1)
+        try await eventually("after") {
+            let texts = await g.ben.texts(in: g.text)
+            return texts.contains("before") && texts.contains("after")
+        }
         await g.pair.stop()
     }
 

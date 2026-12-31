@@ -1400,15 +1400,32 @@ extension MessagesEngine {
 
     /// A chat deleted on another phone leaves the list, unless a message of this phone is still on
     /// its way there (no `seq` yet). The settings record and the `sync` message both come here, so
-    /// either order ends the same.
+    /// either order ends the same. A group this account was put in again after the delete stays.
     nonisolated static func hideCleared(_ id: Int64, in db: Database) throws {
+        guard try !wasAddedPastDelete(id, in: db) else { return }
         try db.execute(
             sql: """
-                UPDATE conversation SET state = 3, unread_count = 0, \(refusedSQL) WHERE id = ? AND state IN (0, 1)
+                UPDATE conversation SET state = 3, unread_count = 0, \(refusedSQL) WHERE id = ? AND state IN (0, 1, 2)
                   AND NOT EXISTS (SELECT 1 FROM message WHERE conversation_id = ? AND seq IS NULL)
                 """,
             arguments: [id, id]
         )
+    }
+
+    /// The group's last commit that put this account in is after its delete.
+    private nonisolated static func wasAddedPastDelete(_ id: Int64, in db: Database) throws -> Bool {
+        guard let own = try String.fetchOne(db, sql: "SELECT account_id FROM account WHERE id = 1", arguments: []).flatMap(ID16.init(uuidString:)) else { return false }
+        return try Data.fetchAll(
+            db,
+            sql: """
+                SELECT g.change FROM membership_change g JOIN conversation c ON c.id = g.conversation_id
+                WHERE c.id = ? AND c.kind = 1 AND g.received = 1 AND g.seq > c.cleared_seq
+                """,
+            arguments: [id]
+        ).contains { change in
+            guard let (c, sig) = SignedBlob.decode(change), let commit = try? SignedCommit(c: c, sig: sig).commit else { return false }
+            return commit.op == .create || (commit.op == .add && commit.targets.contains(own))
+        }
     }
 
     /// A conversation that just arrived gets its pin, mark and deletion. Runs in turn with the

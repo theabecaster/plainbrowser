@@ -1293,10 +1293,10 @@ extension MessagesEngine {
     }
 
     /// A conversation that can't be verified (or is gone) applies nothing more: what waited behind
-    /// its commits goes.
+    /// its commits goes. What waits for one that has not begun goes by its own age.
     nonisolated static func dropHeld(_ conversation: String, in db: Database) throws {
         try db.execute(sql: "DELETE FROM held_commit WHERE conversation_server_id = ?", arguments: [conversation])
-        try db.execute(sql: "DELETE FROM held_envelope WHERE conversation_server_id = ? AND reason = 2", arguments: [conversation])
+        try db.execute(sql: "DELETE FROM held_envelope WHERE conversation_server_id = ?1 AND reason IN (2, 3) AND EXISTS (SELECT 1 FROM conversation WHERE server_id = ?1)", arguments: [conversation])
     }
 
     func hasAnyHeldCommits() async -> Bool {
@@ -2067,13 +2067,16 @@ extension MessagesEngine {
         for held in rows where !stopped.contains(held.conversation) && (only == nil || only?.uuidString == held.conversation) {
             guard s.live else { return moved }
             let named = ID16(uuidString: held.conversation)
-            let stored: MembershipChain?
-            do { stored = if let named { try await storedChain(of: named) } else { nil } } catch {
+            let stored: MembershipChain?, begins: Bool
+            do {
+                stored = if let named { try await storedChain(of: named) } else { nil }
+                begins = if stored == nil, let named { try await isAbsent(named) } else { false }
+            } catch {
                 // Not read now, which is not gone: all of it waits for the next resume.
                 stopped.insert(held.conversation)
                 continue
             }
-            if stored == nil, let conversation = named, (try? await isAbsent(conversation)) == true {
+            if begins, let conversation = named {
                 guard let (c, sig) = SignedBlob.decode(held.change), let commit = try? SignedCommit(c: c, sig: sig) else {
                     if await !dropHeldCommit(held.id, of: held.conversation) { stopped.insert(held.conversation) }
                     continue

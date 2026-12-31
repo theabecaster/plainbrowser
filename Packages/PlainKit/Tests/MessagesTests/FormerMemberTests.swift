@@ -389,7 +389,7 @@ extension MessagesEngine {
         try await eventually("later") { await w.home.said(in: w.group) == ["later"] }
         try await online(w.away)
         try await eventually("later, on the phone that was away") { await w.away.said(in: w.group) == ["later"] }
-        try await reaches(w.away, w.group, [.active, .request])
+        try await reaches(w.away, w.group, [.active, .left, .request])
         try await eventually("Cy asks") { await isRequest(w.away, w.group, from: w.cyID) }
         await stop(w)
     }

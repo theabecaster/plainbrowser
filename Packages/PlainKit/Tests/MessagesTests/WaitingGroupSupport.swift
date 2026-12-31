@@ -31,12 +31,13 @@ actor WaitingServer: MessagesTransport {
     func show(_ group: Group, _ id: ID16) { groups[id] = group }
     func setReadable(_ on: Bool, _ id: ID16) { groups[id]?.isReadable = on }
     func add(_ commit: SignedCommit, seq: UInt64, to id: ID16) { groups[id]?.commits.append((seq, commit)) }
+    /// The queue still answers, so its rows meet what cannot be fetched.
     func setOffline(_ on: Bool) { isOffline = on }
 
     static func json(_ list: SignedDeviceList) -> [String: String] { ["dl": Base64URL.encode(list.dl), "sig": Base64URL.encode(list.sig)] }
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        if isOffline { throw URLError(.notConnectedToInternet) }
+        if isOffline, request.url?.path.contains("/queue") != true { throw URLError(.notConnectedToInternet) }
         if let answer = answer(request) {
             let data = try JSONSerialization.data(withJSONObject: answer)
             return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)

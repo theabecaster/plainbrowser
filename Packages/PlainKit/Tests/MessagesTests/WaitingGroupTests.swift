@@ -129,7 +129,62 @@ import Testing
         }
     }
 
+    /// The delete's place is before the invitation, whichever comes first.
+    @Test(arguments: [false, true]) func aDeletionLeavesAGroupOfALaterInvitation(_ isFirst: Bool) async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, await group.listRow(), group.invitation, try await group.change(.remove))
+            let place = group.seq
+            if isFirst { await hearDeleted(group, through: place) }
+            await take(phone, try await group.change(.add))
+            if !isFirst { await hearDeleted(group, through: place) }
+            #expect(try await group.state() == .active)
+        }
+    }
+
+    @Test(arguments: [false, true]) func aGroupTheAccountIsOutOfGoesWithItsDeletion(_ isHere: Bool) async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, await group.listRow(), group.invitation, try group.said("first"), try await group.change(.remove))
+            #expect(try await group.state() == .left)
+            if isHere { try await phone.engine.deleteConversation(conversationID: group.text) } else { await hearDeleted(group, through: group.seq) }
+            #expect(try await group.state() == .deleted)
+        }
+    }
+
+    /// The edit came from a phone that is known, its message from one that is not.
+    @Test func aDeletionTakesTheEditOfAMessageThatWaits() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone)
+            await take(phone, group.invitation)
+            await take(phone, try group.envelope(BodyEncoder.editText(target: .random(), text: "editword"), .control, .none, from: nil, group.first))
+            let parked = "SELECT count(*) FROM pending_effect"
+            #expect(try await phone.int(parked, []) == 1)
+            let place = group.seq
+            await take(phone, try group.said("later", by: group.first))
+            await hearDeleted(group, through: place)
+            #expect(try await phone.int(parked, []) == 0)
+            #expect(await group.said() == ["later"])
+        }
+    }
+
     // MARK: A group that is not here
+
+    /// The commit it waits behind goes by age; what came later has its own time.
+    @Test func whatCameLaterOutlivesACommitThatWaitedTooLong() async throws {
+        try await with { phone in
+            var group = try await WaitingGroup(phone, isReadable: false)
+            await take(phone, group.invitation)
+            phone.clock.advance(FixedChoices.messagesHeldCommitMaxAge - 60)
+            await take(phone, try group.said("first", by: group.first))
+            phone.clock.advance(120)
+            await phone.engine.resumeHeld(from: nil)
+            #expect(try await group.waiting() == (1, 0))
+            await phone.server.setReadable(true, group.id)
+            await take(phone, try await group.change(.promote, group.ana, by: group.first))
+            #expect(await group.said() == ["first"])
+        }
+    }
 
     @Test func whatIsSaidBeforeItsGroupIsHereWaits() async throws {
         try await with { phone in

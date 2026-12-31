@@ -1576,6 +1576,8 @@ extension MessagesEngine {
             arguments: [id, Int64(through)]
         )
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
+        // An effect comes after its message: that one was deleted too, so it never applies.
+        try db.execute(sql: "DELETE FROM pending_effect WHERE conversation_id = ? AND seq <= ?", arguments: [id, Int64(through)])
         try relist(id, in: db)
         try clearKeyNotices(id, through: Int64(through), in: db)
         if UInt64(row["last_seq"] as Int64) <= through {

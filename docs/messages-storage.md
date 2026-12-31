@@ -908,7 +908,8 @@ Accepted limits:
     noted by the conversation's server id (`chat_delete`), and the envelopes that wait for it with
     `seq` ≤ `c` go. A group begins with `cleared_seq` at the highest place noted. One whose commit
     that added this account is at or below it begins in state 3, as does a readmission at or below
-    `cleared_seq`; a later one makes the group active or a request.
+    `cleared_seq`; a later one makes the group active or a request, and a deletion that arrives
+    after it leaves the group in the list.
 
   In both: `cleared_seq = max(cleared_seq, c)`. Deleting a message row deletes its evidence,
   edit history, reactions, attachment rows (files: S13.1; the FTS triggers remove the words),

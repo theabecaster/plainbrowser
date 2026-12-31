@@ -185,15 +185,9 @@ import Testing
         let failures = try await group.failures()
         if !failures.isEmpty { wrong.insert("a failure line \(failures)") }
         let state = try await group.state()
-        let comesAfter = gone == 0 || !readable.isEmpty
-        if group.hasMe {
-            let open = comesAfter || addedAt > gone
-            if (state == .active) != open { wrong.insert(open ? "the group is not in the list" : "a deleted group is in the list") }
-        } else if comesAfter {
-            if state != .left { wrong.insert("a group the account is out of is not left: \(String(describing: state))") }
-        } else if state == .active || state == .request {
-            wrong.insert("a group the account is out of is open")
-        }
+        let isOpen = gone == 0 || !readable.isEmpty || addedAt > gone
+        let expected: StoredConversationState = isOpen ? (group.hasMe ? .active : .left) : .deleted
+        if state != expected { wrong.insert("the state is \(state.map { "\($0)" } ?? "none"), not \(expected)") }
         return Array(wrong)
     }
 }

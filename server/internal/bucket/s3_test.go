@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -1112,4 +1113,41 @@ func FuzzURIEncode(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Many reads at once, again and again, go over the connections they have.
+func TestS3KeepsItsConnections(t *testing.T) {
+	var opened atomic.Int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(20 * time.Millisecond)
+		_, _ = w.Write(make([]byte, 4096))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+	s, err := NewS3(S3Config{Endpoint: srv.URL, Region: "auto", Bucket: testBucket, AccessKey: testAccess, SecretKey: testSecret, PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.http.CloseIdleConnections()
+	for range 10 {
+		var wg sync.WaitGroup
+		for range idleConns {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := s.Get(context.Background(), "parts/a"); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	if n := opened.Load(); n > 2*idleConns {
+		t.Fatalf("%d connections for %d reads at once", n, idleConns)
+	}
 }

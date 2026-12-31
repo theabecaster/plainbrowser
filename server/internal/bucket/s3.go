@@ -48,6 +48,7 @@ type S3 struct {
 // Limits on what the client reads.
 const (
 	maxGetBody   = 64 << 20 // Get is for small JSON objects
+	idleConns    = 128      // the reads an assembly makes at once (devices.assembleReads)
 	maxListBody  = 16 << 20 // one ListObjectsV2 page
 	maxErrorBody = 64 << 10 // an S3 error document
 	maxCopyBody  = 1 << 20  // a CopyObjectResult or Error document
@@ -92,7 +93,11 @@ func NewS3(cfg S3Config) (*S3, error) {
 	case !validBucket(cfg.Bucket):
 		return nil, errors.New("bucket: s3 bucket name must be 3-63 of a-z 0-9 . -")
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	// The default keeps 2 idle connections to a host: of many reads at once,
+	// nearly each would then open its own.
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns, tr.MaxIdleConnsPerHost = idleConns, idleConns
+	client := &http.Client{Transport: tr, Timeout: 30 * time.Second}
 	if cfg.HTTP != nil {
 		c := *cfg.HTTP
 		client = &c

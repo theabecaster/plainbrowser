@@ -3,11 +3,16 @@ package main
 // plain-friends parts: uploads in parts against the dev server, run by hand
 // (docs/messages-operations.md, "Checking uploads in parts on dev").
 //
-//	plain-friends parts [-server URL] [-state DIR] [-times N] all | a b c d e f g h i | cleanup
+//	plain-friends parts -as NAME,NAME [-state DIR] [-times N] all | a b c d e f g h i | cleanup
+//	plain-friends parts -server http://127.0.0.1:PORT ...
 //
-// Two accounts of its own, made by the dev sign-in once; their keys and
-// sessions stay in the state directory, so a later run signs in no more. It
-// prints attachment ids, times and counts: never a token, a key, a signed
+// On dev it acts as two of the test friends, with the state they saved, and
+// never makes an account: a friend whose session has ended is signed in again
+// once, as the friend itself would, and only when its account is known to
+// exist. It refuses while one of them runs. Without -as it takes only a server
+// on this machine, with two accounts of its own that it makes there.
+//
+// It prints attachment ids, times and counts: never a token, a key, a signed
 // address or an account.
 
 import (
@@ -29,6 +34,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -45,8 +51,32 @@ const (
 	partsPerHour   = 2400 // the server's limit for one account in a UTC clock hour
 	partsSignIns   = 3    // for one account in 24 hours
 	partsAtOnce    = 4
-	partsFinalWait = 3 * time.Minute
+	partsFinalWait = 6 * time.Minute // over the 5 minutes one assembly gets
+	// A friend writes its heartbeat every minute; one this fresh runs, as
+	// launchagent.sh health sees it.
+	partsHeartbeat = 3 * time.Minute
 )
+
+// partsRefusal is a run that never began: nothing was sent or written.
+type partsRefusal string
+
+func (e partsRefusal) Error() string { return string(e) }
+
+var partsFriendName = regexp.MustCompile(`^[a-z0-9]{1,14}$`)
+
+// partsNames reads -as.
+func partsNames(s string) ([]string, error) {
+	names := strings.Split(s, ",")
+	if len(names) != 2 || !partsFriendName.MatchString(names[0]) || !partsFriendName.MatchString(names[1]) {
+		return nil, partsRefusal("-as takes two names of test friends, like one,two")
+	}
+	if names[0] == names[1] {
+		return nil, partsRefusal("-as takes two different friends")
+	}
+	return names, nil
+}
+
+var partsWhich = [2]string{"first", "second"}
 
 // partsServer reads -server: the dev server, or one on this machine. Parsed,
 // not compared by its first letters: "http://127.0.0.1:1@host" names host.
@@ -104,8 +134,9 @@ type partsNote struct {
 type partsUpload struct {
 	ID     proto.ID
 	Step   string
-	Who    int  // the account, by index
-	Direct bool // not in parts: it cannot be given up
+	By     string // the account's name in the state directory
+	Who    int    `json:"-"` // its index in this run, -1 for another's
+	Direct bool   // not in parts: it cannot be given up
 	// Final: the object is kept until Until, or its conversation's end.
 	Final bool
 	Until time.Time
@@ -123,6 +154,8 @@ type partsCheck struct {
 	note  partsNote
 	path  string
 	times int
+	as    bool // two test friends, not accounts of its own
+	beats [2]string
 	list  bool // cleanup: name every final object, not only this run's
 	out   io.Writer
 	total atomic.Int64
@@ -167,12 +200,33 @@ func partsRun(args []string, out io.Writer) int {
 	fs := flag.NewFlagSet("parts", flag.ContinueOnError)
 	server := fs.String("server", "https://"+partsDevHost, "API base URL (dev, or one on this machine)")
 	home, _ := os.UserHomeDir()
-	state := fs.String("state", filepath.Join(home, "Library", "Application Support", "plain-parts-check"), "state directory: keys and sessions, outside the repo")
+	support := filepath.Join(home, "Library", "Application Support")
+	as := fs.String("as", "", "two test friends to act as, NAME,NAME; required on dev")
+	state := fs.String("state", "", "state directory (default: the friends' own with -as, else plain-parts-check)")
 	times := fs.Int("times", 1, "how often step g runs (1 or 2)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	base, err := partsServer(*server)
+	if err != nil {
+		fmt.Fprintln(out, "refused:", err)
+		return 2
+	}
+	var names []string
+	switch {
+	case *as != "":
+		if names, err = partsNames(*as); err == nil && *state == "" && !strings.HasPrefix(base, "https:") {
+			// The friends' own sessions are dev's: they never go to another server.
+			err = partsRefusal("-as with a server on this machine needs -state")
+		}
+		if *state == "" {
+			*state = filepath.Join(support, "plain-friends")
+		}
+	case strings.HasPrefix(base, "https:"):
+		err = partsRefusal("on dev it needs -as and two test friends; it makes no account there")
+	case *state == "":
+		*state = filepath.Join(support, "plain-parts-check")
+	}
 	if err != nil {
 		fmt.Fprintln(out, "refused:", err)
 		return 2
@@ -194,7 +248,7 @@ func partsRun(args []string, out io.Writer) int {
 		}
 	}
 	if (len(steps) == 0 && !cleanup) || *times < 1 || *times > 2 {
-		fmt.Fprintln(out, "usage: plain-friends parts [-server URL] [-state DIR] [-times 1|2] all | a b c d e f g h i | cleanup")
+		fmt.Fprintln(out, "usage: plain-friends parts [-as NAME,NAME] [-server URL] [-state DIR] [-times 1|2] all | a b c d e f g h i | cleanup")
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -202,7 +256,12 @@ func partsRun(args []string, out io.Writer) int {
 	ctx, cancel := context.WithTimeout(ctx, time.Hour)
 	defer cancel()
 	p := &partsCheck{times: *times, list: cleanup, out: out}
-	if err := p.open(base, *state); err != nil {
+	if err := p.open(base, *state, names); err != nil {
+		var no partsRefusal
+		if errors.As(err, &no) {
+			p.say("refused: %s", no)
+			return 2
+		}
 		p.say("FAIL state: %s", clean(err))
 		return 1
 	}
@@ -226,15 +285,57 @@ func partsRun(args []string, out io.Writer) int {
 	return code
 }
 
-// open reads the state. Each server has its own, so a local try never
-// touches the dev accounts.
-func (p *partsCheck) open(base, dir string) error {
+// open reads the state. The accounts of its own have one directory for each
+// server; the friends' directory is taken as it is, and must hold both.
+func (p *partsCheck) open(base, dir string, as []string) error {
 	u, err := url.Parse(base)
 	if err != nil {
 		return err
 	}
-	dir = filepath.Join(dir, strings.ReplaceAll(u.Host, ":", "_"))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	p.as = as != nil
+	names := as
+	if !p.as {
+		names = []string{"one", "two"}
+		dir = filepath.Join(dir, strings.ReplaceAll(u.Host, ":", "_"))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	hc := partsClient(u.Host, &p.total, 0)
+	p.slow = partsClient(u.Host, &p.total, 64)
+	for i, name := range names {
+		f, err := newFriend(&Config{Server: base, Names: names, Host: names[0]}, dir, name, i)
+		if err != nil {
+			return errors.New("the saved state cannot be read")
+		}
+		f.log = log.New(io.Discard, "", 0) // it names accounts
+		f.c.HTTP = hc
+		p.beats[i], f.heartbeatPath = f.heartbeatPath, ""
+		p.who[i] = f
+		if !p.as {
+			f.devSignIn, f.display = "partscheck_"+name, "Parts Check"
+			continue
+		}
+		switch {
+		case f.st.AccountID.IsZero() || f.st.AccountKeySeed == nil || f.st.DeviceKeySeed == nil:
+			return partsRefusal("the " + partsWhich[i] + " friend has no saved state here")
+		case f.st.Halted != "":
+			return partsRefusal("the " + partsWhich[i] + " friend is halted (launchagent.sh new-device)")
+		}
+		st := f.st
+		// Every write of the friend's state first looks for the friend itself.
+		var sink func([]byte) error
+		sink = func([]byte) error {
+			if err := p.beside(); err != nil {
+				return err
+			}
+			st.sink = nil
+			defer func() { st.sink = sink }()
+			return st.save()
+		}
+		st.sink = sink
+	}
+	if err := p.beside(); err != nil {
 		return err
 	}
 	p.path = filepath.Join(dir, "parts-note.json")
@@ -249,88 +350,197 @@ func (p *partsCheck) open(base, dir string) error {
 	if p.note.SignIns == nil {
 		p.note.SignIns = map[string][]time.Time{}
 	}
-	hc := partsClient(u.Host, &p.total, 0)
-	p.slow = partsClient(u.Host, &p.total, 64)
-	for i, name := range []string{"one", "two"} {
-		f, err := newFriend(&Config{Server: base, Names: []string{name}, Host: name}, dir, name, i)
-		if err != nil {
-			return err
-		}
-		f.devSignIn, f.display = "partscheck_"+name, "Parts Check"
-		f.log = log.New(io.Discard, "", 0) // it names accounts
-		f.c.HTTP = hc
-		p.who[i] = f
+	for _, u := range p.note.Uploads {
+		u.Who = slices.IndexFunc(p.who[:], func(f *Friend) bool { return f.st.Name == u.By })
 	}
 	return nil
+}
+
+// beside refuses while one of the friends runs with this state: both would
+// write it, and the later would undo the other's. There is no lock; the
+// heartbeat, written at a friend's start and every minute, is what shows it.
+func (p *partsCheck) beside() error {
+	if !p.as {
+		return nil
+	}
+	for i, path := range p.beats {
+		b, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		var hb heartbeatFile
+		if err != nil || json.Unmarshal(b, &hb) != nil {
+			return partsRefusal("the " + partsWhich[i] + " friend's heartbeat cannot be read")
+		}
+		if !strings.HasPrefix(hb.State, "stopped") && (time.Since(hb.Updated) < partsHeartbeat || alive(hb.PID)) {
+			return partsRefusal("the " + partsWhich[i] + " friend runs, or did within 3 minutes and did not say it stopped")
+		}
+	}
+	return nil
+}
+
+func alive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // setup makes both accounts ready and gives them one accepted chat.
 func (p *partsCheck) setup(ctx context.Context) error {
 	fresh := 0
-	for _, f := range p.who {
-		err := p.ready(ctx, f, &fresh)
-		if api.Code(err) == "session_invalid" {
-			f.st.Session, f.st.Bound = "", false
-			err = p.ready(ctx, f, &fresh)
-		}
-		if serr := f.st.save(); err == nil {
-			err = serr
-		}
-		if err != nil {
+	if p.as {
+		if err := p.friendsReady(ctx, &fresh); err != nil {
 			return err
+		}
+	} else {
+		for _, f := range p.who {
+			err := p.ready(ctx, f, &fresh)
+			if api.Code(err) == "session_invalid" {
+				f.st.Session, f.st.Bound = "", false
+				err = p.ready(ctx, f, &fresh)
+			}
+			if err != nil {
+				return err
+			}
 		}
 	}
 	one, two := p.who[0], p.who[1]
 	p.dm = proto.DMConversationID(one.st.AccountID, two.st.AccountID)
-	state := func() (string, error) {
+	states := func() (map[proto.ID]string, error) {
+		out := map[proto.ID]string{}
 		members, err := one.c.Conversation(ctx, p.dm)
 		for _, m := range members {
-			if m.AccountID == two.st.AccountID {
-				return m.State, nil
-			}
+			out[m.AccountID] = m.State
 		}
-		if e := (*api.Error)(nil); errors.As(err, &e) && e.Status == http.StatusNotFound {
-			return "", nil
+		if status(err) == http.StatusNotFound {
+			err = nil
 		}
-		return "", err
+		return out, err
 	}
-	st, err := state()
+	accepted := func(st map[proto.ID]string) bool {
+		return st[one.st.AccountID] == "accepted" && st[two.st.AccountID] == "accepted"
+	}
+	st, err := states()
 	if err != nil {
 		return err
 	}
-	if st == "" {
+	had := "had"
+	if len(st) == 0 {
+		had = "made"
 		if _, err := one.createDM(ctx, two.st.AccountID); err != nil {
 			return err
 		}
+		if err := one.st.save(); err != nil {
+			return err
+		}
 	}
-	if st != "accepted" {
-		if _, _, err := one.sayText(ctx, p.dm, "Parts check", nil); err != nil {
-			return err
+	if !accepted(st) {
+		if c := one.st.Convs[p.dm]; c != nil && c.Head() != nil {
+			if _, _, err := one.sayText(ctx, p.dm, "Parts check", nil); err != nil {
+				return err
+			}
 		}
-		if err := two.c.Accept(ctx, p.dm); err != nil {
-			return err
+		for _, f := range p.who {
+			if err := f.c.Accept(ctx, p.dm); err != nil {
+				return err
+			}
 		}
-		if st, err = state(); err != nil || st != "accepted" {
+		if st, err = states(); err != nil || !accepted(st) {
 			return errors.Join(errors.New("the chat was not accepted"), err)
 		}
 		if err := one.st.save(); err != nil {
 			return err
 		}
 	}
-	p.say("ready: 2 accounts, 1 chat, %d fresh sign-ins", fresh)
+	p.say("ready: 2 accounts, their chat (%s), %d fresh sign-ins", had, fresh)
 	return nil
+}
+
+// friendsReady signs in only a friend whose session has ended. The dev sign-in
+// makes the account it does not find, so the account must be known first: the
+// server gave a reason for the end, or the other friend can look it up.
+func (p *partsCheck) friendsReady(ctx context.Context, fresh *int) error {
+	var live, known [2]bool
+	for i, f := range p.who {
+		if f.st.Session == "" {
+			continue
+		}
+		f.c.Token = f.st.Session
+		_, err := f.c.Me(ctx)
+		if api.Code(err) == "session_invalid" {
+			var ae *api.Error
+			var why struct {
+				Reason string `json:"reason"`
+			}
+			if errors.As(err, &ae) {
+				json.Unmarshal(ae.Body, &why)
+			}
+			if why.Reason == "account_deleted" {
+				return fmt.Errorf("the %s friend's account was deleted", partsWhich[i])
+			}
+			known[i] = why.Reason != ""
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := f.ready(ctx); err != nil {
+			return err
+		}
+		live[i] = true
+	}
+	for range p.who { // a friend signed in here can vouch for the other
+		for i, f := range p.who {
+			if live[i] {
+				continue
+			}
+			if other := p.who[1-i]; !known[i] && live[1-i] {
+				d, err := other.c.Devices(ctx, f.st.AccountID)
+				if err != nil && status(err) != http.StatusNotFound {
+					return err
+				}
+				if err != nil || d.Deleted {
+					return fmt.Errorf("the %s friend's account is gone; none is made", partsWhich[i])
+				}
+				known[i] = true
+			}
+			if !known[i] {
+				continue
+			}
+			if err := p.maySignIn(f); err != nil {
+				return err
+			}
+			f.st.Session, f.st.Bound = "", false
+			*fresh++
+			p.say("the %s friend's session had ended: signing in once, as a new device of the same account", partsWhich[i])
+			if err := f.ready(ctx); err != nil {
+				return err
+			}
+			live[i] = true
+		}
+	}
+	if !live[0] || !live[1] {
+		return errors.New("both sessions have ended and nothing shows that the accounts still exist: start the friends once, stop them, then run this again")
+	}
+	return nil
+}
+
+// maySignIn counts a sign-in before it is made.
+func (p *partsCheck) maySignIn(f *Friend) error {
+	now := time.Now()
+	recent := slices.DeleteFunc(p.note.SignIns[f.st.Name], func(t time.Time) bool { return now.Sub(t) >= 24*time.Hour })
+	if len(recent) >= partsSignIns {
+		return errors.New("this account signed in 3 times within 24 hours: wait")
+	}
+	p.note.SignIns[f.st.Name] = append(recent, now)
+	return p.save()
 }
 
 func (p *partsCheck) ready(ctx context.Context, f *Friend, fresh *int) error {
 	if f.st.Session == "" {
-		now := time.Now()
-		old := p.note.SignIns[f.st.Name]
-		recent := slices.DeleteFunc(old, func(t time.Time) bool { return now.Sub(t) >= 24*time.Hour })
-		if len(recent) >= partsSignIns {
-			return errors.New("this account signed in 3 times within 24 hours: wait")
-		}
-		p.note.SignIns[f.st.Name] = append(recent, now)
-		if err := p.save(); err != nil {
+		if err := p.maySignIn(f); err != nil {
 			return err
 		}
 		*fresh++
@@ -352,6 +562,9 @@ func (p *partsCheck) ready(ctx context.Context, f *Friend, fresh *int) error {
 }
 
 func (p *partsCheck) step(ctx context.Context, s partsStep) error {
+	if err := p.beside(); err != nil {
+		return err
+	}
 	name, need := p.who[s.who].st.Name, s.need(p.times)
 	if used := p.used(name); used+need > partsPerHour {
 		next := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
@@ -473,7 +686,7 @@ func (p *partsCheck) reserve(ctx context.Context, step string, who int, data, su
 	if r.Parts == nil || r.Parts.Unit < 1 || r.Parts.Max < r.Parts.Unit {
 		return nil, errors.New("reserve: the server does not take parts")
 	}
-	u := &partsUpload{ID: r.AttachmentID, Step: step, Who: who, mine: true, data: data, unit: r.Parts.Unit, max: r.Parts.Max}
+	u := &partsUpload{ID: r.AttachmentID, Step: step, By: p.who[who].st.Name, Who: who, mine: true, data: data, unit: r.Parts.Unit, max: r.Parts.Max}
 	p.track(u)
 	return u, p.save()
 }
@@ -737,7 +950,12 @@ func (p *partsCheck) stepC(ctx context.Context) error {
 	if answered && !kept {
 		return errors.New("an answered part is not kept")
 	}
-	p.say("  cut after the last byte, before the answer: the part is kept: %v", kept)
+	// Both are right: a proxy may drop a request whose caller is gone.
+	if kept {
+		p.say("  cut after the last byte, before the answer: the part arrived and is kept (either is right)")
+	} else {
+		p.say("  cut after the last byte, before the answer: the part did not arrive and is sent again (either is right)")
+	}
 	var gaps [][2]int64
 	at := int64(0)
 	for _, h := range append(held, [2]int64{u.size(), u.size()}) {
@@ -988,7 +1206,7 @@ func (p *partsCheck) stepI(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("reserve: %w", err)
 	}
-	u := &partsUpload{ID: r.AttachmentID, Step: "i", Direct: true, mine: true, data: data}
+	u := &partsUpload{ID: r.AttachmentID, Step: "i", By: one.st.Name, Direct: true, mine: true, data: data}
 	p.track(u)
 	if err := p.save(); err != nil {
 		return err
@@ -1027,7 +1245,6 @@ func (p *partsCheck) end() bool {
 	p.say("uploads:")
 	var keep []*partsUpload
 	for _, u := range p.note.Uploads {
-		f := p.who[u.Who]
 		how := ""
 		switch {
 		case u.Final && u.Until.Before(now):
@@ -1041,7 +1258,13 @@ func (p *partsCheck) end() bool {
 		case u.Direct:
 			how = "direct, not finished: ends by itself within the hour"
 		default:
-			err := p.hit(f).GiveUp(ctx, u.ID)
+			if u.Who < 0 {
+				keep = append(keep, u)
+				ok = ok && !p.list
+				how = "STILL OPEN, of a friend not named here: run cleanup with -as and its name"
+				break
+			}
+			err := p.hit(p.who[u.Who]).GiveUp(ctx, u.ID)
 			switch {
 			case err == nil && u.Ended:
 				how = "ended"
@@ -1063,13 +1286,15 @@ func (p *partsCheck) end() bool {
 	}
 	p.note.Uploads = keep
 	// Old hours no longer count.
-	for name, hours := range p.note.Hour {
+	for _, hours := range p.note.Hour {
 		for h := range hours {
 			if h < hourNow() {
 				delete(hours, h)
 			}
 		}
-		p.say("part requests in this clock hour, account %s: %d of %d", name, hours[hourNow()], partsPerHour)
+	}
+	for i, f := range p.who {
+		p.say("part requests in this clock hour, %s account: %d of %d", partsWhich[i], p.used(f.st.Name), partsPerHour)
 	}
 	p.say("requests in all: %d", p.total.Load())
 	if err := p.save(); err != nil {

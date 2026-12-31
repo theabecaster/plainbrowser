@@ -307,10 +307,10 @@ func TestAssembleBucketFailure(t *testing.T) {
 			object, other := noise(64*kib, 70), noise(32*kib, 71)
 			id, fine := e.sendAll(object, 32*kib), e.sendAll(other, 32*kib)
 			prefix := "parts/" + strings.TrimPrefix(e.text(`SELECT staging_key FROM attachments WHERE id = $1`, id), "staging/")
-			tries := 0
+			tries := map[string]int{} // by key
 			fail := func(o, key string) error {
 				if o == op && (key == "final/"+id || strings.HasPrefix(key, prefix)) {
-					tries++
+					tries[key]++
 					return errors.New("bucket down")
 				}
 				return nil
@@ -324,8 +324,18 @@ func TestAssembleBucketFailure(t *testing.T) {
 				t.Fatalf("%s: passed", op)
 			}
 			e.bucket.Fail, e.bucket.FailAfter = nil, nil
-			if e.state(id) != "finalizing" || e.state(fine) != "final" || tries == 0 || tries > 2 {
-				t.Fatalf("%s: %s %s, %d tries", op, e.state(id), e.state(fine), tries)
+			// A part is read twice at most, the object written and asked for once.
+			most := 1
+			if op == "get" {
+				most = 2
+			}
+			if e.state(id) != "finalizing" || e.state(fine) != "final" || len(tries) == 0 {
+				t.Fatalf("%s: %s %s, %v", op, e.state(id), e.state(fine), tries)
+			}
+			for key, n := range tries {
+				if n > most {
+					t.Fatalf("%s %s: %d times", op, key, n)
+				}
 			}
 			e.run("assemble")
 			if !bytes.Equal(e.opened(id), object) {
@@ -440,7 +450,7 @@ func (p *partsStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // once stays under 8 MiB, both ends of its connections included.
 func TestAssembleMemory(t *testing.T) {
 	const size = 100 << 20
-	for _, n := range []int64{19 * 52 * kib, 52 * kib} {
+	for _, n := range []int64{19 * 52 * kib, 52 * kib, 64 * kib} {
 		t.Run(fmt.Sprintf("parts_of_%d", n), func(t *testing.T) {
 			e := newPartsEnv(t)
 			id := ids.NewV4()

@@ -652,7 +652,7 @@ Every navigation stack keeps both of the system's pops, from the edge and across
 
 ### Content blocking lists
 
-The rules are generated WebKit JSON, bundled with the app. Sources, versions and attribution are in `ContentBlocking/Resources/BlockLists/NOTICE.txt`.
+The rules are generated WebKit JSON, bundled with the app. Sources, versions and attribution are in `ContentBlocking/Resources/BlockLists/NOTICE.txt`, with the GPL's text beside it (`GPL-3.0.txt`).
 
 | List | Licence | Why it may ship |
 |---|---|---|

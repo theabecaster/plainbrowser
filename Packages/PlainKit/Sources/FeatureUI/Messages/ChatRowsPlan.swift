@@ -77,7 +77,7 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
             }
             if ChatTimeline.uploads(bubble.message) { uploads.insert(id) }
             switch bubble.status {
-            case .uploading: rows.insert(id)
+            case .uploading, .receiving: rows.insert(id)
             case .keptRow:
                 rows.insert(id)
                 kept.insert(id)

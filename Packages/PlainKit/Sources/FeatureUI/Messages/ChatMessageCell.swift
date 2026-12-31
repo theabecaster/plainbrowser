@@ -621,6 +621,7 @@ final class ChatMessageCell: UICollectionViewCell {
             lineLabel.font = isNotice ? fonts.footer : fonts.separator
             if case .separator(_, let text) = layout.row { lineLabel.text = text }
             if case .notice(_, let text) = layout.row { lineLabel.text = text }
+            restComing()
             timeLabel.text = nil
             isAccessibilityElement = true
             accessibilityElements = nil
@@ -663,7 +664,7 @@ final class ChatMessageCell: UICollectionViewCell {
             mediaView.frame = placed(frame)
             mediaView.configure(
                 message, layout: mediaLayout, fonts: fonts, pictures: media.pictures, stackTop: media.stackTop(message.id),
-                transfer: media.transfer(message.id)
+                transfer: media.transfer(message.id), items: media.transfers(message.id)
             )
         } else if hasMediaView {
             mediaView.isHidden = true
@@ -894,6 +895,9 @@ final class ChatMessageCell: UICollectionViewCell {
         } else if hasSeenView {
             seenView.clear()
         }
+        comingFont = fonts.footer
+        mediaPictures = media.pictures
+        showComing(media.transfer(message.id), items: media.transfers(message.id))
         showCountdown(message, layout: layout, fonts: fonts, own: own)
         let failed = bubble.status == .failed || bubble.status == .failedAgain || bubble.status == .refused
         // Lightly, so its text keeps its contrast.
@@ -1772,12 +1776,92 @@ final class ChatMessageCell: UICollectionViewCell {
     }
 
     /// Only the bar, or a file's ring, changes: nothing is measured again.
-    func setTransfer(_ fraction: Double?) {
+    func setTransfer(_ fraction: Double?, items: [Int: Double] = [:]) {
         if sendingBarMessage != nil, let message, sendingBarMessage == message.id, let fraction {
             sendingBar?.setProgress(message.isOwn ? fraction : ChatTimeline.received(message, transfer: fraction))
         }
         guard hasMediaView, !mediaView.isHidden else { return }
-        mediaView.setTransfer(fraction)
+        mediaView.setTransfer(fraction, items: items)
+        showComing(fraction, items: items)
+    }
+
+    // MARK: Photos on their way
+
+    /// The words in the bar's place, under what comes here.
+    private var coming: ChatComingLine?
+    private var comingMessage: UUID?
+    private var comingFont: UIFont?
+    private var comingTask: Task<Void, Never>?
+    private weak var mediaPictures: ChatMediaPictures?
+    #if DEBUG
+    var comingForTest: ChatComingLine? { coming }
+    #endif
+
+    private func showComing(_ fraction: Double?, items: [Int: Double]) {
+        comingTask?.cancel()
+        comingTask = nil
+        guard let message, !message.isCovered, !coverPending, let layout, layout.footerIsSendRow, let frame = layout.footer,
+              ChatTimeline.receives(message), let mediaPictures
+        else { return endComing() }
+        let now = CACurrentMediaTime()
+        var state = mediaPictures.comings[message.id] ?? PhotoComing(since: now)
+        state.report(ChatTimeline.received(message, transfer: fraction, items: items), at: now)
+        let shown = state.line(at: now)
+        mediaPictures.comings[message.id] = state
+        sayComing(MessagesWording.share(Int(state.share * 100)))
+        if let next = state.nextChange(after: now) {
+            comingTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(next - now))
+                guard !Task.isCancelled, let self else { return }
+                self.showComing(fraction, items: items)
+            }
+        }
+        let isNew = comingMessage != message.id
+        comingMessage = message.id
+        guard let shown else {
+            coming?.hide(over: 0)
+            return
+        }
+        let line = coming ?? {
+            let line = ChatComingLine()
+            body.addSubview(line)
+            coming = line
+            return line
+        }()
+        // From the picture's own edge as far as the row goes: never cut by a narrow picture, and nothing moves for it.
+        let trailing = footerLabel.textAlignment == .right, own = placed(frame), edge = CGFloat(12)
+        line.frame = trailing ? CGRect(x: edge, y: own.minY, width: own.maxX - edge, height: own.height)
+            : CGRect(x: own.minX, y: own.minY, width: columnWidth - edge - own.minX, height: own.height)
+        line.say(
+            MessagesWording.coming(shown, video: message.media.allSatisfy { $0.kind == .video }), words: shown.words, font: comingFont ?? .preferredFont(forTextStyle: .caption1),
+            trailing: trailing, animated: !isNew && window != nil
+        )
+    }
+
+    /// Its photos are here (the line goes as the last one turns sharp), or the cell shows something else.
+    private func endComing() {
+        sayComing(nil)
+        guard let id = comingMessage else { return }
+        if message?.id == id, message?.media.allSatisfy({ $0.state == .ready }) == true {
+            mediaPictures?.comings[id] = nil
+            coming?.hide(over: window != nil ? Motion.unblur : 0)
+        } else {
+            comingMessage = nil
+            coming?.hide(over: 0)
+        }
+    }
+
+    private func sayComing(_ share: String?) {
+        accessibilityValue = share
+        if !isAccessibilityElement { spokenMessage.accessibilityValue = share }
+    }
+
+    /// Off screen nothing moves and no clock runs.
+    func restComing() {
+        comingTask?.cancel()
+        comingTask = nil
+        coming?.hide(over: 0)
+        comingMessage = nil
     }
 
     /// `top`: the header's lower edge, in the cell.
@@ -2171,6 +2255,7 @@ struct ChatMediaContext {
     var pictures: ChatMediaPictures
     var stackTop: (UUID) -> Int
     var transfer: (UUID) -> Double?
+    var transfers: (UUID) -> [Int: Double] = { _ in [:] }
 
     @MainActor static let empty = ChatMediaContext(pictures: ChatMediaPictures(), stackTop: { _ in 0 }, transfer: { _ in nil })
 }

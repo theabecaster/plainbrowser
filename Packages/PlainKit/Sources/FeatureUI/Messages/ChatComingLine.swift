@@ -1,0 +1,167 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import UIKit
+
+/// The words under a photo on its way (`PhotoComing`), and the light that passes through them while its
+/// bytes come. The cell says it to VoiceOver.
+final class ChatComingLine: UIView {
+    private var sheet: Sheet?
+    private var words: PhotoComing.Words?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        for name in [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification, UIAccessibility.reduceMotionStatusDidChangeNotification] {
+            // Two of them come on any thread.
+            NotificationCenter.default.addObserver(self, selector: #selector(conditionsChanged), name: name, object: nil)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private nonisolated func conditionsChanged() {
+        Task { @MainActor [weak self] in self?.light() }
+    }
+
+    /// The same words with another share change in place; other words come once these have faded.
+    func say(_ text: String, words: PhotoComing.Words, font: UIFont, trailing: Bool, animated: Bool) {
+        layer.removeAnimation(forKey: "opacity")
+        let wasHidden = isHidden || alpha == 0 || sheet == nil
+        isHidden = false
+        alpha = 1
+        if let sheet, self.words == words, !wasHidden {
+            sheet.label.text = text
+            sheet.frame = bounds
+            return light()
+        }
+        self.words = words
+        let old = sheet
+        let new = Sheet(text, font: font, trailing: trailing)
+        new.frame = bounds
+        addSubview(new)
+        sheet = new
+        light()
+        guard animated, window != nil else {
+            old?.removeFromSuperview()
+            return
+        }
+        // One after the other: words fading through words read as neither.
+        new.alpha = 0
+        let leaves = old == nil ? 0 : Motion.crossfadeDuration
+        UIView.animate(withDuration: leaves, delay: 0, options: [.curveLinear, .allowUserInteraction]) { old?.alpha = 0 } completion: { _ in old?.removeFromSuperview() }
+        UIView.animate(withDuration: Motion.crossfadeDuration, delay: leaves, options: [.curveLinear, .allowUserInteraction]) { new.alpha = 1 }
+    }
+
+    func hide(over seconds: TimeInterval) {
+        let sheet = sheet
+        self.sheet = nil
+        words = nil
+        guard seconds > 0 else {
+            for view in subviews { view.removeFromSuperview() }
+            isHidden = true
+            return
+        }
+        guard let sheet else { return }
+        UIView.animate(withDuration: seconds, delay: 0, options: [.curveEaseIn, .allowUserInteraction]) { sheet.alpha = 0 } completion: { _ in
+            sheet.removeFromSuperview()
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        light()
+    }
+
+    private func light() {
+        let process = ProcessInfo.processInfo
+        sheet?.isLit = window != nil && words != .waiting && !Motion.prefersCrossfade && !process.isLowPowerModeEnabled
+            && process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+
+    #if DEBUG
+    var textForTest: String? { isHidden ? nil : sheet?.label.text }
+    var isLitForTest: Bool { sheet?.isLit ?? false }
+    #endif
+
+    /// A strip of ink with a light in it, seen through the words.
+    private final class Sheet: UIView {
+        let label = UILabel()
+        private let ink = CAGradientLayer()
+        private static let pass = "light"
+
+        init(_ text: String, font: UIFont, trailing: Bool) {
+            super.init(frame: .zero)
+            label.text = text
+            // Its share counts up without the words beside it moving.
+            label.font = UIFont(descriptor: font.fontDescriptor.addingAttributes([.featureSettings: [[
+                UIFontDescriptor.FeatureKey.type: kNumberSpacingType, UIFontDescriptor.FeatureKey.selector: kMonospacedNumbersSelector,
+            ]]]), size: 0)
+            label.textAlignment = trailing ? .right : .left
+            label.adjustsFontSizeToFitWidth = true
+            label.minimumScaleFactor = 0.6
+            mask = label
+            let band = Motion.comingLightWidth
+            // As wide as to cover the words wherever its light stands.
+            ink.bounds = CGRect(x: 0, y: 0, width: 2 * (Motion.comingLightTravel + 2 * band) + 400, height: 200)
+            ink.startPoint = CGPoint(x: 0, y: 0.5)
+            ink.endPoint = CGPoint(x: 1, y: 0.5)
+            let half = Double(band / 2 / ink.bounds.width)
+            ink.locations = [0, 0.5 - half, 0.5, 0.5 + half, 1].map { NSNumber(value: $0) }
+            layer.addSublayer(ink)
+            paint()
+            registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (sheet: Sheet, _: UITraitCollection) in sheet.paint() }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            paint()
+        }
+
+        private func paint() {
+            let base = Palette.inkSecondary.resolvedColor(with: traitCollection).cgColor
+            let high = traitCollection.accessibilityContrast == .high
+            let lit = Palette.ink.resolvedColor(with: traitCollection).withAlphaComponent(
+                traitCollection.userInterfaceStyle == .dark ? 1 : high ? FixedChoices.messagesComingLitHighContrast : FixedChoices.messagesComingLit
+            ).cgColor
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ink.colors = [base, base, lit, base, base]
+            CATransaction.commit()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            label.frame = bounds
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ink.position = CGPoint(x: -Motion.comingLightWidth, y: bounds.midY)
+            CATransaction.commit()
+        }
+
+        var isLit = false {
+            didSet {
+                guard isLit != oldValue else { return }
+                guard isLit else { return ink.removeAnimation(forKey: Self.pass) }
+                let start = -Motion.comingLightWidth, end = Motion.comingLightTravel + Motion.comingLightWidth
+                let pass = CAKeyframeAnimation(keyPath: "position.x")
+                pass.values = effectiveUserInterfaceLayoutDirection == .rightToLeft ? [end, start, start] : [start, end, end]
+                pass.keyTimes = [0, NSNumber(value: Motion.comingLightPass), 1]
+                pass.duration = Motion.comingLightPeriod
+                pass.repeatCount = .infinity
+                // Counted from one clock, so all the lines on screen are lit as one.
+                pass.beginTime = (CACurrentMediaTime() / Motion.comingLightPeriod).rounded(.down) * Motion.comingLightPeriod
+                pass.isRemovedOnCompletion = false
+                // Slow enough that nobody sees the rate, and the screen may rest.
+                pass.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+                ink.add(pass, forKey: Self.pass)
+            }
+        }
+    }
+}
+#endif

@@ -1,7 +1,6 @@
 #if os(iOS)
 import AVFoundation
 import BrowserCore
-import CoreImage
 import DesignSystem
 import ImageIO
 import os
@@ -29,7 +28,14 @@ final class ChatMediaPictures {
     private var tickets: [String: DecodeTicket] = [:]
     private var outstandingTickets: [String: [DecodeTicket]] = [:]
     private var thumbWaiting: [String: [(UIImage?) -> Void]] = [:]
-    private let thumbs = NSCache<NSString, UIImage>()
+    /// The soft pictures of a preview, softest first (`PhotoSoftness`).
+    private final class Soft {
+        let steps: [UIImage]
+        init(_ steps: [UIImage]) { self.steps = steps }
+    }
+    private let thumbs = NSCache<NSString, Soft>()
+    /// By item, until its picture is here.
+    private var waits: [String: PhotoWait] = [:]
     private var waiting: [String: [(UIImage?) -> Void]] = [:]
     /// In pixels, the largest side.
     private let maxPixels: Int
@@ -168,7 +174,7 @@ final class ChatMediaPictures {
 
     /// Whatever `mayStart` says: nothing may be stored for a covered item.
     func hasRawCachedForTest(_ item: ChatMedia) -> Bool {
-        (item.file != nil && cache.object(forKey: Self.key(item) as NSString) != nil)
+        (item.shown != nil && cache.object(forKey: Self.key(item) as NSString) != nil)
             || thumbs.object(forKey: item.id as NSString) != nil
     }
     #endif
@@ -184,21 +190,61 @@ final class ChatMediaPictures {
         self.maxPixels = maxPixels
         self.limit = limit
         cache.totalCostLimit = cacheBytes
+        thumbs.totalCostLimit = FixedChoices.messagesSoftCacheBytes
     }
 
     /// By the item, not its file: an upload moves from the picked copy to the prepared one, and both
     /// show the same picture.
-    nonisolated static func key(_ item: ChatMedia) -> String { item.id + "|" }
+    nonisolated static func key(_ item: ChatMedia) -> String { item.id + (item.file == nil && item.smaller != nil ? "|s" : "|") }
 
     /// The item as asked for again while its picture was made: the picked copy may go from under the
     /// decode once the prepared one is there.
     private var asked: [String: ChatMedia] = [:]
 
     /// Until the item's own picture is made.
-    func keepStandIn(_ image: UIImage, for mediaID: String) { thumbs.setObject(image, forKey: mediaID as NSString) }
+    func keepStandIn(_ image: UIImage, for mediaID: String) { thumbs.setObject(Soft([image]), forKey: mediaID as NSString) }
+
+    /// Empty until `thumb` has answered, for an item no longer allowed, and for a picture that is no preview.
+    func softSteps(_ item: ChatMedia) -> [UIImage] {
+        guard mayStart?(item.id) ?? true, let steps = thumbs.object(forKey: item.id as NSString)?.steps, steps.count > 1 else { return [] }
+        return steps
+    }
+
+    /// The wait begins with the first tile that shows it.
+    func wait(for mediaID: String) -> PhotoWait {
+        if let wait = waits[mediaID] { return wait }
+        let wait = PhotoWait(since: CACurrentMediaTime())
+        waits[mediaID] = wait
+        return wait
+    }
+
+    /// Nil: no more than before.
+    func report(_ fraction: Double, for mediaID: String) -> TimeInterval? {
+        var wait = wait(for: mediaID)
+        defer { waits[mediaID] = wait }
+        return wait.report(fraction, at: CACurrentMediaTime())
+    }
+
+    /// By message, until all of it is here.
+    var comings: [UUID: PhotoComing] = [:]
+
+    func endWait(for mediaID: String) { waits[mediaID] = nil }
+
+    /// Made beside the photo's decode, for one that was waited for. Empty: it was covered meanwhile.
+    func clearSteps(of image: UIImage, for mediaID: String, then done: @escaping ([UIImage]) -> Void) {
+        guard let picture = image.cgImage, let ticket = authorize(mediaID) else { return done([]) }
+        Task { [weak self] in
+            let steps = await Task.detached(priority: .userInitiated) {
+                ticket.isValid ? PhotoSoftness.clearing(picture).map { UIImage(cgImage: $0) } : []
+            }.value
+            guard let self else { return }
+            self.releaseTicket(ticket, for: mediaID)
+            done(ticket.isValid && self.mayStart?(mediaID) ?? true ? steps : [])
+        }
+    }
 
     func cached(_ item: ChatMedia) -> UIImage? {
-        guard item.file != nil, mayStart?(item.id) ?? true else { return nil }
+        guard item.shown != nil, mayStart?(item.id) ?? true else { return nil }
         return cache.object(forKey: Self.key(item) as NSString)
     }
 
@@ -258,7 +304,7 @@ final class ChatMediaPictures {
             #endif
             return done(nil)
         }
-        if let cached { return done(cached) }
+        if let cached { return done(cached.steps.last) }
         guard let data = item.thumb else { return done(nil) }
         let ticketKey = "t|" + item.id
         // A second ask waits on the first's ticket.
@@ -305,7 +351,7 @@ final class ChatMediaPictures {
                 for waiter in waiters { waiter(nil) }
                 return
             }
-            let image = await Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
+            let steps = await Task.detached(priority: .userInitiated) { [weak self] () -> [UIImage]? in
                 #if DEBUG
                 await self?.waitIfHeldOffMainForTest(item.id, kind: .thumb)
                 #endif
@@ -313,7 +359,7 @@ final class ChatMediaPictures {
                 #if DEBUG
                 self?.recordThumbDecoderEntryForTest(item.id)
                 #endif
-                let decoded = ChatPictures.decodeSmall(data, maxPixels: 64).flatMap(Self.softened)
+                let decoded = ChatPictures.decodeSmall(data, maxPixels: 64)?.cgImage.map { PhotoSoftness.waiting($0).map { UIImage(cgImage: $0) } }
                 guard ticket.isValid else { return nil }
                 return decoded
             }.value
@@ -333,9 +379,10 @@ final class ChatMediaPictures {
             let waiters = self.thumbWaiting.removeValue(forKey: ticketKey) ?? []
             // Gate (c): before caching or delivering.
             let allowed = ticket.isValid && (self.mayStart?(item.id) ?? true)
-            let shown = allowed ? image : nil
-            if let shown {
-                self.thumbs.setObject(shown, forKey: key)
+            let shown = allowed ? steps?.last : nil
+            if let shown, let steps {
+                let cost = steps.reduce(0) { $0 + ($1.cgImage.map { $0.bytesPerRow * $0.height } ?? 0) }
+                self.thumbs.setObject(Soft(steps), forKey: key, cost: cost)
                 #if DEBUG
                 self.thumbImagesDeliveredForTest[item.id, default: 0] += 1
                 #endif
@@ -349,24 +396,11 @@ final class ChatMediaPictures {
         }
     }
 
-    // CIContext is safe to share across threads (Core Image).
-    private nonisolated(unsafe) static let softening = CIContext(options: [.cacheIntermediates: false])
-
-    /// Shown large it reads as a soft picture, never as enlarged blocks. Off the main thread.
-    nonisolated static func softened(_ image: UIImage) -> UIImage? {
-        guard let cg = image.cgImage else { return image }
-        let input = CIImage(cgImage: cg)
-        let radius = max(1.5, Double(max(cg.width, cg.height)) / 24)
-        let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: radius).cropped(to: input.extent)
-        guard let out = softening.createCGImage(blurred, from: input.extent) else { return image }
-        return UIImage(cgImage: out, scale: image.scale, orientation: image.imageOrientation)
-    }
-
     var mayStart: ((String) -> Bool)?
 
     /// Nil when the item has no file yet or it is no picture.
     func load(_ item: ChatMedia, then done: @escaping (UIImage?) -> Void) {
-        guard let file = item.file else { return done(nil) }
+        guard let file = item.shown else { return done(nil) }
         // Gate (a): before delivering a cached picture or queueing a decode.
         guard mayStart?(item.id) ?? true else {
             #if DEBUG
@@ -497,7 +531,7 @@ final class ChatMediaPictures {
                 }
                 let callbacks = self.waiting.removeValue(forKey: key) ?? []
                 // The file went from under the decode, and the item has another.
-                if allowed, image == nil, let now = self.asked.removeValue(forKey: key), now.file != file {
+                if allowed, image == nil, let now = self.asked.removeValue(forKey: key), now.shown != file {
                     for callback in callbacks { self.load(now, then: callback) }
                     return
                 }
@@ -676,6 +710,9 @@ final class ChatMediaTile: UIView {
     private let captionFont: UIFont
     private(set) var item: ChatMedia?
     private var shownKey: String?
+    /// Over the preview while the photo is on its way.
+    private(set) var soft: ChatSoftView?
+    private weak var pictures: ChatMediaPictures?
     /// A gallery tile: what waits on it is a glyph, not words.
     var isCompact = false
 
@@ -743,6 +780,7 @@ final class ChatMediaTile: UIView {
 
     func show(_ item: ChatMedia, pictures: ChatMediaPictures, radius: CGFloat) {
         self.item = item
+        self.pictures = pictures
         layer.cornerRadius = radius
         let video = item.kind == .video
         // A video still on the server says how to get it instead, and a gallery tile on its way shows its
@@ -772,32 +810,99 @@ final class ChatMediaTile: UIView {
             badge?.isHidden = true
         }
         let key = ChatMediaPictures.key(item)
+        let isSame = shownKey?.hasPrefix(item.id + "|") == true
+        // Never a stale picture of another item, nor its softness.
+        if !isSame || item.state == .unavailable { dropSoft() }
         if let image = pictures.cached(item) {
             shownKey = key
-            imageView.image = image
-            return
+            guard isSame, soft != nil else {
+                imageView.image = image
+                return
+            }
+            return arrive(image, key: key, pictures: pictures)
         }
         if !(pictures.mayStart?(item.id) ?? true) {
             pictures.invalidateTickets(for: item.id)
             imageView.image = nil
+            dropSoft()
         }
         // Also when nothing is drawn yet: the stand-in's decode was cancelled when the tile scrolled away.
         if shownKey != key || imageView.image == nil {
-            // Never a stale picture of another item.
-            if shownKey?.hasPrefix(item.id + "|") != true { imageView.image = nil }
+            if !isSame { imageView.image = nil }
             shownKey = key
             pictures.thumb(item) { [weak self] thumb in
                 guard let self, self.shownKey == key, let thumb, self.imageView.image == nil,
                       pictures.mayStart?(item.id) ?? true else { return }
                 self.imageView.image = thumb
+                self.standSoft()
             }
+        } else {
+            standSoft()
         }
         pictures.load(item) { [weak self] image in
             guard let self, self.shownKey == key, let image, pictures.mayStart?(item.id) ?? true else { return }
-            UIView.transition(with: self.imageView, duration: Motion.suggestionFade, options: [.transitionCrossDissolve, .allowUserInteraction]) {
-                self.imageView.image = image
-            }
+            self.arrive(image, key: key, pictures: pictures)
         }
+    }
+
+    // MARK: On its way
+
+    /// Only where a photo or a video's first frame is still to come. Under Reduce Motion the preview stands still.
+    private func standSoft() {
+        guard soft == nil, !isCompact, window != nil, !Motion.prefersCrossfade, let item, item.shown == nil, item.state != .unavailable,
+              imageView.image != nil, let pictures else { return }
+        let steps = pictures.softSteps(item)
+        guard !steps.isEmpty else { return }
+        let soft = ChatSoftView(steps: steps, reached: pictures.wait(for: item.id).reached)
+        soft.frame = imageView.bounds
+        imageView.addSubview(soft)
+        self.soft = soft
+    }
+
+    private func dropSoft() {
+        soft?.removeFromSuperview()
+        soft = nil
+    }
+
+    /// How much of the item is here, 0 to 1.
+    func follow(_ fraction: Double, animated: Bool) {
+        guard let item, let pictures, item.shown == nil, let seconds = pictures.report(fraction, for: item.id) else { return }
+        soft?.follow(pictures.wait(for: item.id).reached, over: animated ? seconds : 0)
+    }
+
+    /// One that was waited for clears from the blur it stands in; one here at once only fades in.
+    private func arrive(_ image: UIImage, key: String, pictures: ChatMediaPictures) {
+        guard let item, imageView.image !== image else { return }
+        // A better one while the last still clears: under it, where nobody sees the change.
+        if let soft, soft.isClearing { return imageView.image = image }
+        let waited = CACurrentMediaTime() - pictures.wait(for: item.id).since
+        guard let soft, window != nil, waited >= FixedChoices.messagesUnblurAfter else { return fadeIn(image) }
+        pictures.clearSteps(of: image, for: item.id) { [weak self] steps in
+            guard let self, self.shownKey == key, pictures.mayStart?(item.id) ?? true, self.imageView.image !== image else { return }
+            guard self.soft === soft, !soft.isClearing, let preview = self.imageView.image, !steps.isEmpty, self.window != nil else {
+                return self.fadeIn(image)
+            }
+            pictures.endWait(for: item.id)
+            soft.clear(through: [preview] + steps) { [weak self, weak soft] in
+                guard let self, let soft, self.soft === soft else { return }
+                self.dropSoft()
+            }
+            self.imageView.image = image
+        }
+    }
+
+    private func fadeIn(_ image: UIImage) {
+        if let item { pictures?.endWait(for: item.id) }
+        let seconds = Motion.prefersCrossfade ? Motion.crossfadeDuration : Motion.suggestionFade
+        UIView.transition(with: imageView, duration: seconds, options: [.transitionCrossDissolve, .allowUserInteraction]) {
+            self.imageView.image = image
+            self.dropSoft()
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { dropSoft() } else { standSoft() }
     }
 
     /// The tray, whose × is at the trailing corner.
@@ -880,7 +985,6 @@ final class PaddedLabel: UILabel {
 final class ChatMediaView: UIView {
     private var tiles: [ChatMediaTile] = []
     private var cards: [ChatMediaTile] = []
-    private let ring = ChatProgressRing()
     private let collapseButton = UIView()
     private let collapseGlyph = UIImageView(image: UIImage(glyph: .stack))
     private let countBadge = PaddedLabel()
@@ -935,7 +1039,7 @@ final class ChatMediaView: UIView {
         cancelGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(disc)).configuration
         cancelGlyph.frame = cancelDisc.bounds
         cancelDisc.addSubview(cancelGlyph)
-        for view in [fileIcon, fileName, fileDetail, fileRing, ring, collapseButton, countBadge, cancelDisc] { addSubview(view) }
+        for view in [fileIcon, fileName, fileDetail, fileRing, collapseButton, countBadge, cancelDisc] { addSubview(view) }
         isAccessibilityElement = false
     }
 
@@ -943,7 +1047,8 @@ final class ChatMediaView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(
-        _ message: ChatMessage, layout: ChatMediaLayout, fonts: ChatFonts, pictures: ChatMediaPictures, stackTop: Int, transfer: Double?
+        _ message: ChatMessage, layout: ChatMediaLayout, fonts: ChatFonts, pictures: ChatMediaPictures, stackTop: Int, transfer: Double?,
+        items: [Int: Double] = [:]
     ) {
         let sameMessage = self.message?.id == message.id
         if !sameMessage { sightTop = 0 }
@@ -996,7 +1101,7 @@ final class ChatMediaView: UIView {
                 for tile in tiles { tile.isHidden = true }
             }
         }
-        setTransfer(transfer)
+        setTransfer(transfer, items: items, animated: sameMessage)
     }
 
     // MARK: Pictures
@@ -1004,7 +1109,7 @@ final class ChatMediaView: UIView {
     private func tile(_ index: Int, in pool: inout [ChatMediaTile]) -> ChatMediaTile {
         while pool.count <= index {
             let tile = ChatMediaTile()
-            insertSubview(tile, belowSubview: ring)
+            insertSubview(tile, belowSubview: collapseButton)
             pool.append(tile)
         }
         return pool[index]
@@ -1043,13 +1148,12 @@ final class ChatMediaView: UIView {
             view.transform = Self.stackTransform(slot: slot)
         }
         for slot in count..<max(count, cards.count) { cards[slot].isHidden = true }
-        for slot in (0..<count).reversed() { insertSubview(cards[slot], belowSubview: ring) }
+        for slot in (0..<count).reversed() { insertSubview(cards[slot], belowSubview: collapseButton) }
         countBadge.text = MessagesWording.itemOf(stackTop + 1, items.count)
         countBadge.sizeToFit()
         countBadge.frame.origin = CGPoint(x: frame.maxX - countBadge.bounds.width - 8, y: frame.minY + 8)
         countBadge.layer.cornerRadius = countBadge.bounds.height / 2
         bringSubviewToFront(countBadge)
-        bringSubviewToFront(ring)
         bringSubviewToFront(cancelDisc)
     }
 
@@ -1233,27 +1337,32 @@ final class ChatMediaView: UIView {
 
     // MARK: Transfers
 
-    /// Nil hides the ring. What moves under a bar has none (`ChatMessageCell.showSendingBar`).
-    func setTransfer(_ fraction: Double?) {
+    /// A photo or a video on its way here has no mark: its picture clears (`ChatSoftView`). A file has a ring in its
+    /// icon; nil hides it.
+    /// - Parameter items: each item's own, by index, where it is known.
+    func setTransfer(_ fraction: Double?, items: [Int: Double] = [:], animated: Bool = true) {
         guard let message, let layout else { return }
+        followItems(fraction, items: items, animated: animated)
         let uploading = message.isOwn && message.delivery == .sending
-        let loading = message.media.contains { $0.state == .loading } || message.file?.state == .loading
         let isFile = layout.style == .file
-        let shows = loading && !uploading && fraction != nil && (isFile || message.isOwn)
+        let shows = isFile && message.file?.state == .loading && !uploading && fraction != nil
         showCancel(uploading ? isFile ? .null : cancelPlace : nil, file: isFile)
-        ring.isHidden = isFile || !shows
-        fileRing.isHidden = !isFile || !shows
-        fileGlyph.isHidden = isFile && shows
+        fileRing.isHidden = !shows
+        fileGlyph.isHidden = shows
         guard shows else { return }
-        if isFile {
-            fileRing.frame = layout.fileIcon
-            return fileRing.set(fraction)
+        fileRing.frame = layout.fileIcon
+        fileRing.set(fraction)
+    }
+
+    private func followItems(_ fraction: Double?, items: [Int: Double], animated: Bool) {
+        guard let message else { return }
+        let loading = message.media.filter { $0.state == .loading }
+        for tile in tiles + cards where !tile.isHidden {
+            guard let item = tile.item, item.state == .loading else { continue }
+            // The message's one number is an item's only while no other is on its way: a picture never clears ahead of its bytes.
+            guard let own = items[item.index] ?? (loading.count == 1 ? fraction : nil) else { continue }
+            tile.follow(own, animated: animated)
         }
-        let side: CGFloat = 44
-        let anchor = layout.style == .stack ? (layout.tiles.first ?? bounds) : CGRect(origin: .zero, size: layout.size)
-        ring.frame = CGRect(x: anchor.midX - side / 2, y: anchor.midY - side / 2, width: side, height: side)
-        ring.set(fraction)
-        bringSubviewToFront(ring)
     }
 
     /// - Parameter disc: null on a picture too small for it (the menu cancels) and for a file, whose
@@ -1357,6 +1466,7 @@ final class ChatMediaView: UIView {
         let videos = message.media.filter { $0.kind == .video }.count
         var line = MessagesWording.mediaLine(photos: message.media.count - videos, videos: videos)
         if layout?.style == .stack { line += ", " + MessagesWording.itemOf(stackTop + 1, message.media.count) }
+        if ChatTimeline.receives(message) { line += ", " + MessagesWording.loading }
         return line
     }
 }

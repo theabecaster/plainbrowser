@@ -234,6 +234,25 @@ nonisolated enum MessagesWording {
     static let noLongerAvailable = String(localized: "No longer available")
     static let tapToLoad = String(localized: "Tap to load")
     static let loading = String(localized: "Loading")
+    // Under a photo or a video on its way, by how much of it is here (`PhotoComing`).
+    static let developing = String(localized: "Developing…")
+    static let takingShape = String(localized: "Taking shape…")
+    static let gettingClearerPhoto = String(localized: "messages.gettingClearer.photo", defaultValue: "Getting clearer…", comment: "Under a photo that is still loading")
+    static let gettingClearerVideo = String(localized: "messages.gettingClearer.video", defaultValue: "Getting clearer…", comment: "Under a video that is still loading")
+    static let almostThere = String(localized: "Almost there…")
+    static func waitingForSignal(_ share: String) -> String { String(localized: "Waiting for signal · \(share)") }
+    static func share(_ percent: Int) -> String { (Double(percent) / 100).formatted(.percent.precision(.fractionLength(0))) }
+
+    static func coming(_ line: PhotoComing.Line, video: Bool) -> String {
+        guard case .stage(let stage) = line.words else { return waitingForSignal(share(line.percent ?? 0)) }
+        let words = switch stage {
+        case 0: developing
+        case 1: takingShape
+        case 2: video ? gettingClearerVideo : gettingClearerPhoto
+        default: almostThere
+        }
+        return line.percent.map { "\(words) \(share($0))" } ?? words
+    }
     static let save = String(localized: "Save")
     static let saved = String(localized: "Saved to Photos")
     static let couldNotSave = String(localized: "Couldn't save.")

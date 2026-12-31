@@ -2566,7 +2566,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var mediaContext: ChatMediaContext {
         ChatMediaContext(
             pictures: mediaPictures, stackTop: { [weak self] id in self?.stackTops[id] ?? 0 },
-            transfer: { [weak self] id in self?.model.transfer(of: id) }
+            transfer: { [weak self] id in self?.model.transfer(of: id) }, transfers: { [weak self] id in self?.model.transfers(of: id) ?? [:] }
         )
     }
 
@@ -2601,6 +2601,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if let frame = layout.frame(at: indexPath.item) {
             UIView.performWithoutAnimation { cell.keepCancelInSight(below: collectionView.contentOffset.y - frame.minY) }
         }
+        // One made ready before it was in sight, or back without a new configure.
+        cell.setTransfer(model.transfer(of: id), items: model.transfers(of: id))
         guard !transferWatch.ids.contains(id) else { return }
         transferWatch.ids.insert(id)
     }
@@ -2619,7 +2621,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         if !leavingRows.isEmpty, rows.indices.contains(indexPath.item) { leavingRows[rows[indexPath.item].id]?.view.isHidden = false }
-        guard let id = (cell as? ChatMessageCell)?.message?.id, transferWatch.ids.contains(id) else { return }
+        guard let cell = cell as? ChatMessageCell, let id = cell.message?.id, transferWatch.ids.contains(id) else { return }
+        cell.restComing()
         transferWatch.ids.remove(id)
     }
 
@@ -2633,13 +2636,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         defer { lastTransfers = ContinuousClock.now - started }
         #endif
         var fractions: [UUID: Double?] = [:]
+        var items: [UUID: [Int: Double]] = [:]
         for id in transferWatch.ids {
             fractions[id] = model.transfer(of: id)
+            items[id] = model.transfers(of: id)
         }
         guard isViewLoaded, !fractions.isEmpty else { return }
         for case let cell as ChatMessageCell in collectionView.visibleCells {
             guard let id = cell.message?.id, let fraction = fractions[id] else { continue }
-            cell.setTransfer(fraction)
+            cell.setTransfer(fraction, items: items[id] ?? [:])
         }
     }
 

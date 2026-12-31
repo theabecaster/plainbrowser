@@ -547,7 +547,7 @@ END;
 | `contact.state` | 0 known (seen in a request or group), 1 accepted, 2 blocked, 3 deleted account (messages kept, protocol §10) |
 | `contact.key_state` | 0 `tofu`, 1 `verified`, 2 `changed` (protocol §5, §6) |
 | `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted, 3 pending: signed and stored, not yet taken by the server (engine migration `m4.pending_prekeys` adds `signed_pk` and `signed_sig`, the bytes it is sent with; protocol §7 rule 1) |
-| `held_envelope.reason` | 0 `unverified` (pending), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`) |
+| `held_envelope.reason` | 0 `unverified` (pending), 1 `held` (contact `changed`), 2 behind a `held_commit` of its conversation (`m4.trust`), 3 its conversation is not here |
 | `receive_failure.result` | 0 `undecryptable`, 1 `malformed`, 2 `forged`, 3 `stale`, 4 `not_member`, 5 `membership_fork` |
 | `conversation.kind` | 0 direct, 1 group |
 | `conversation.state` | 0 active, 1 request, 2 left, 3 deleted (a tombstone: `cleared_seq` and replay keys keep old messages from returning, R4), 4 unverifiable ("Can't verify this group.", protocol §10: nothing more is accepted or sent) |
@@ -638,9 +638,12 @@ END;
     their queue row (the send state, `conversation.send_version`). `change` is the commit `C` and
     its `sig`; `seq` is the commit's. A DM may hold several create commits (protocol §10 rule 9),
     hence `seq` in the key.
-  - `held_envelope`: decrypted envelopes that wait for a device list (`unverified`) or for the
-    user's Accept (`held`), with their queue number and `seq` for the re-check. The re-check runs
-    at that place: the queue number for the sender's device, the `seq` for the membership version.
+  - `held_envelope`: decrypted envelopes that wait for a device list (`unverified`), for the
+    user's Accept (`held`), behind a commit that waits, or for their conversation to begin, with
+    their queue number and `seq` for the re-check. The re-check runs at that place: the queue
+    number for the sender's device, the `seq` for the membership version. For conversations that
+    are not here they are at most 1,000 for each conversation, 1,000 for each sender and 5,000 in
+    all, and wait 30 days; past that the row is a `not_member` failure (`FixedChoices`).
   - `receive_failure`: protocol §11's failure records, and the resend-request counters for
     `undecryptable`.
   - `sent_record`, `sent_audience`: `target_client_id` is the target of an edit, reaction or
@@ -847,8 +850,11 @@ Accepted limits:
     whoever sent it (R1);
   - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
     and `seq`; no replay record yet. It is re-checked from step 5, at its own queue number and
-    `seq`, when the list arrives or the user accepts, and then ends as one of the other outcomes;
-    a row is deleted only when that check fails;
+    `seq`, when the list arrives, the user accepts or its conversation begins, and then ends as
+    one of the other outcomes, with the same failure row. A re-check that failed only for the moment
+    (no network, a full disk) leaves it waiting; one whose values the store refuses for good ends as
+    `undecryptable`, and goes even when that failure row is refused too. A row at or below the
+    conversation's deletion (S6.6a) is not stored;
   - **applied**: the replay record, then the message, edit, reaction, unsend, receipt, `sync` or
     other effect (S6.6). A message kind whose `seq` is at or below `cleared_seq` writes the
     replay record only (R4's gate);
@@ -896,7 +902,13 @@ Accepted limits:
   - **A `sync` from another device:** `c` = its `through_seq`. Message rows with `seq` ≤ `c`
     go, with the held envelopes and parked effects of the conversation whose `seq` ≤ `c`.
     Messages with a higher `seq` or none, their outbox items, and the draft stay. The state
-    becomes 3 only if no message remains. A received `sync` never queues one.
+    becomes 3 only if no message remains. A received `sync` never queues one. It counts whatever
+    this device knows of the conversation's members.
+  - **A conversation that is not here:** the deletion, from a `sync` or the account's record, is
+    noted by the conversation's server id (`chat_delete`), and the envelopes that wait for it with
+    `seq` ≤ `c` go. A group begins with `cleared_seq` at the highest place noted. One whose commit
+    that added this account is at or below it begins in state 3, as does a readmission at or below
+    `cleared_seq`; a later one makes the group active or a request.
 
   In both: `cleared_seq = max(cleared_seq, c)`. Deleting a message row deletes its evidence,
   edit history, reactions, attachment rows (files: S13.1; the FTS triggers remove the words),
@@ -908,7 +920,9 @@ Accepted limits:
   its `receive_failure` row stays, without a message, so the same ciphertext makes no second
   placeholder and a `resend` for it is dropped (S6.5; L2 for the message itself). S10.4's checkpoint follows. Nothing of it can be resent afterwards
   (protocol §11 rule 2). A message stored later, above `cleared_seq`, makes the conversation
-  active again.
+  active again, or left when this account is out of the group by then. Commits that wait
+  (`held_commit`) stay: the group is made of them. Nothing at or below `cleared_seq` goes to the
+  history log.
 - **S6.7 Cursor.** The same transaction sets `account.queue_committed = max(queue_committed,
   last queue number of the batch)`; within one queue it never decreases. Invariant: every queue number at or below
   `queue_committed` is complete (its attachments as durable `remote` rows, S6.4). A crash before `COMMIT` loses the
@@ -1306,9 +1320,9 @@ attachments. Attachments dominate.
   messages were indexed. Inside one conversation, the same query adds `AND m.conversation_id = ?`.
 - **S10.4 Deleted means gone from the file.** FTS5 `secure-delete` (S7.6) plus
   `secure_delete = ON` (S4.3) remove an unsent or deleted message's text from the database file.
-  After a write that removed message text, the engine runs `checkpoint(.truncate)` within 5 s at
-  idle, and at the next background; a `SQLITE_BUSY` answer (a reader holds an old snapshot) is
-  retried at the next idle. Checked on a Mac with this schema: with both settings, an unsent
+  After a conversation was deleted, here or on another device, the engine runs
+  `checkpoint(.truncate)` within 5 s, beside the deletion; a `SQLITE_BUSY` answer (a reader holds
+  an old snapshot) is tried again (`FixedChoices.messagesLogWipeWaits`). Checked on a Mac with this schema: with both settings, an unsent
   message's unique word was found 0 times in the file after the checkpoint; with both off it was
   still there twice. Test: the same, in `swift test`, for unsend, conversation delete and edit
   (the old text of an edit stays only in `message_edit`, by design: "history on tap").
@@ -1547,7 +1561,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15); an `accepted` edit or reaction whose own envelope never came (its queue row expired) is deleted then, with its pending drawing (limit L4) |
 | S13.7 Holds | none expire on time alone; a hold ends when its attachment is stored, terminal, or past `expires_at` (S6.4, S12.1) |
 | S13.8 Own prekeys | The private key is deleted from the Keychain, and the row set to state 2, once every queue number up to its `watermark` is at or below `queue_committed`, and at `delete_by` at the latest (protocol §7 rule 6). Rows in state 2 are removed after `delete_by` |
-| S13.11 Held and sent | `held_envelope` rows are not cleaned up by age (S6.1); `sent_record` rows (and their audience) older than 7 days deleted |
+| S13.11 Held and sent | `held_envelope` rows are cleaned up by age only while their conversation is not here (S6.1); `sent_record` rows (and their audience) older than 7 days deleted |
 | S13.9 Handoff | as S6.22 |
 | S13.10 SQLite | Through `writeWithoutTransaction`: `PRAGMA optimize`; `checkpoint(.truncate)` (S10.4); `VACUUM` only when free pages exceed 25 % and 8 MB, in a `BGProcessingTask` with the phone charging (it needs twice the space and holds the writer). FTS5 `optimize` once a week, in a `write` |
 
@@ -1575,7 +1589,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Disk full | Rolled back, paused (S11.5) | nothing |
 | Restored onto another iPhone | Rebound (S11.1); unaccepted sends marked failed | nothing shown as sent |
 | Memory warning | `releaseMemory()` (S4.7) | nothing |
-| Reader holds an old snapshot during a TRUNCATE checkpoint | `SQLITE_BUSY`; retried at the next idle (S10.4) | nothing |
+| Reader holds an old snapshot during a TRUNCATE checkpoint | `SQLITE_BUSY`; tried again within 5 s (S10.4) | nothing |
 
 ## 15. Limits
 

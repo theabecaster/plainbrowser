@@ -1220,7 +1220,15 @@ extension MessagesEngine {
     // MARK: Commit rows (protocol §10 "Recipient rules")
 
     private func fetchCommits(_ conversation: ID16, after: UInt64, through: UInt64?) async throws(APIError) -> [MembershipChain.Fetched] {
+        try await fetchReadableCommits(conversation, after: after, through: through).commits
+    }
+
+    /// `isWhole`: false when the server's answer had one that does not read.
+    private func fetchReadableCommits(
+        _ conversation: ID16, after: UInt64, through: UInt64?
+    ) async throws(APIError) -> (commits: [MembershipChain.Fetched], isWhole: Bool) {
         var out = [MembershipChain.Fetched]()
+        var isWhole = true
         var cursor = after
         // Every page: with one left out, the row that asked would be filed and never applied.
         while true {
@@ -1228,10 +1236,11 @@ extension MessagesEngine {
             let page: Wire.CommitsResponse = try await authed { token throws(APIError) in try await self.api.call("GET", path, token: token) }
             let parsed = page.commits.compactMap { c in (try? c.parsed()).map { MembershipChain.Fetched(seq: c.seq, commit: $0) } }
             out += parsed
+            if parsed.count < page.commits.count { isWhole = false }
             guard page.commits.count == 100, let last = parsed.last?.commit.commit.newVersion, last > cursor, last < through ?? .max else { break }
             cursor = last
         }
-        return out
+        return (out, isWhole)
     }
 
     /// One commit row at its place in the queue (rule 2). The actor device's key is only ever the
@@ -1302,7 +1311,7 @@ extension MessagesEngine {
         } != nil
     }
 
-    /// A commit row that waits for its actor's key: kept at its place in the queue and
+    /// A commit row that waits for its actor's key, or for its group's commits to read: kept at its place in the queue and
     /// acknowledged, so the rest of the queue goes on. Later rows of the same conversation wait
     /// behind it. It is applied when the actor's list arrives or its key is accepted.
     private func holdCommit(_ row: Wire.CommitRow, _ commit: SignedCommit, after lastRowSeq: UInt64) async throws {
@@ -1318,6 +1327,12 @@ extension MessagesEngine {
             guard row.seq > lastRowSeq,
                   try db.int("SELECT 1 FROM held_commit WHERE conversation_server_id = ? AND change = ?", [conversation, blob]) == nil
             else {
+                try self.commitQueue(row.q, in: db)
+                return
+            }
+            if try db.conversationRowID(row.conversationID) == nil, try db.int(
+                "SELECT count(*) FROM held_commit h WHERE NOT EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = h.conversation_server_id)"
+            ) ?? 0 >= Int64(FixedChoices.messagesHeldCommitsOfAbsentGroups) {
                 try self.commitQueue(row.q, in: db)
                 return
             }
@@ -1344,7 +1359,7 @@ extension MessagesEngine {
         }
         // Read again from the store: its `seq` is taken, or it can't be verified now.
         chains[row.conversationID] = nil
-        Self.log.info("commit row \(row.q) waits for its actor's key")
+        Self.log.info("commit row \(row.q) waits")
     }
 
     private func handleCommit(_ row: Wire.CommitRow) async throws -> ID16? {
@@ -1424,11 +1439,42 @@ extension MessagesEngine {
             try await writeStore.write { db in try self.commitQueue(row.q, in: db) }
             return nil
         }
+        // Behind the commit the group could not begin with: in order, and that one is tried again.
+        if try await hasHeldCommits(conversation) {
+            try await holdCommit(row, commit, after: 0)
+            for moved in await resumeHeldCommits(of: conversation) { await recheckHeld(.conversation(moved)) }
+            return nil
+        }
+        switch try await begin(commit, seq: row.seq, settle: { db in try self.commitQueue(row.q, in: db) }) {
+        case .began(let isAwaited):
+            if isAwaited { await recheckHeld(.conversation(conversation)) }
+            return conversation
+        case .waits: try await holdCommit(row, commit, after: 0)
+        case .refused:
+            guard s.live, let dropStore = s.store, startStore.sameLease(dropStore) else { return nil }
+            try await dropStore.write { db in try self.commitQueue(row.q, in: db) }
+        case nil: break
+        }
+        return nil
+    }
 
-        // The first row of a conversation this device does not hold: bootstrap (rule 1). A fetch
-        // that failed for want of the network makes the row wait and come again, never drops the
-        // new chat or request.
-        let fetched = try await fetchCommits(conversation, after: 0, through: commit.commit.newVersion)
+    private enum Beginning {
+        /// `isAwaited`: envelopes wait for it.
+        case began(isAwaited: Bool)
+        /// The server's answer has a commit that does not read.
+        case waits
+        case refused
+    }
+
+    /// Makes a conversation this device does not hold from a commit row, or one that waited (rule
+    /// 1). `settle` ends the row in the same write. A fetch that failed for want of the network
+    /// throws, so the row waits and comes again, never drops the new chat or request. Nil: the
+    /// session ended.
+    private func begin(_ commit: SignedCommit, seq: UInt64, settle: @escaping @Sendable (Database) throws -> Void) async throws -> Beginning? {
+        guard let s = scope, let startStore = s.store, let own = s.own else { return nil }
+        let now = nowMs, conversation = commit.commit.conversationID
+        let (fetched, isWhole) = try await fetchReadableCommits(conversation, after: 0, through: commit.commit.newVersion)
+        guard isWhole || commit.commit.kind == .dm else { return .waits }
         let actors = fetched.map(\.commit.commit.actorAccount) + [commit.commit.actorAccount]
         try await requirePins(actors)
         guard s.live else { return nil }
@@ -1462,9 +1508,8 @@ extension MessagesEngine {
         // A DM holds only its create commits; the row is the one that counts.
         if commit.commit.kind == .dm { chainToBuild = fetched.filter { $0.commit.commitHash == commit.commitHash } }
         guard let chain = MembershipChain(
-            bootstrap: chainToBuild, row: commit, rowSeq: row.seq, actorKey: { [trust] a, d in trust[a]?.bootstrapDeviceKey(d) }
+            bootstrap: chainToBuild, row: commit, rowSeq: seq, actorKey: { [trust] a, d in trust[a]?.bootstrapDeviceKey(d) }
         ) else {
-            guard s.live, let dropStore = s.store, startStore.sameLease(dropStore) else { return nil }
             // Everything it needed answered: the chain itself does not verify. Or an actor's
             // earlier lists were refused for good or do not link to the pin: told apart in the log,
             // dropped the same way.
@@ -1473,8 +1518,7 @@ extension MessagesEngine {
             } else {
                 Self.log.error("conversation chain did not verify; row dropped")
             }
-            try await dropStore.write { db in try self.commitQueue(row.q, in: db) }
-            return nil
+            return .refused
         }
         // This account's own state there: accepted, or a request (wire §8).
         let info: Wire.ConversationResponse = try await authed { token throws(APIError) in
@@ -1521,14 +1565,26 @@ extension MessagesEngine {
         let adder = chain.receive.last { e in
             (e.commit.commit.op == .create || e.commit.commit.targets.contains(account)) && e.commit.commit.actorAccount != account
         }?.commit.commit.actorAccount
+        let addedAt = chain.receive.last { e in
+            e.commit.commit.op == .create || (e.commit.commit.op == .add && e.commit.commit.targets.contains(account))
+        }?.seq ?? seq
         let sessionKey = s.key
-        try await insertStore.write { db in
+        let awaited = try await insertStore.write { db -> Int64? in
+            // The places of what waits for it are taken, as when it waits for a list.
+            let awaited = try db.int("SELECT max(seq) FROM held_envelope WHERE conversation_server_id = ?", [conversation.uuidString])
+            let place = max(Int64(seq), awaited ?? 0, try db.int("SELECT max(seq) FROM held_commit WHERE conversation_server_id = ?", [conversation.uuidString]) ?? 0)
             try self.insertConversation(
                 chain, state: chain.receiveState.role(of: account) == nil ? .left : listed, mutedUntil: info.mutedUntil,
                 generation: info.generation, in: db, nowMs: now, own: account, sessionKey: sessionKey
             )
             if let id = try db.conversationRowID(conversation) {
-                try db.execute(sql: "UPDATE conversation SET ingest_seq = max(ingest_seq, ?) WHERE id = ?", arguments: [Int64(row.seq), id])
+                try db.execute(sql: "UPDATE conversation SET ingest_seq = max(ingest_seq, ?) WHERE id = ?", arguments: [place, id])
+                // A group the account deleted begins behind that place. Put in at or before it, it
+                // stays hidden until something later.
+                if chain.kind == .group {
+                    try Self.startPastDeletes(conversation, in: db)
+                    try db.execute(sql: "UPDATE conversation SET state = 3 WHERE id = ? AND cleared_seq >= ?", arguments: [id, Int64(addedAt)])
+                }
                 if let adder {
                     try db.execute(
                         sql: "UPDATE conversation SET added_by_contact_id = ? WHERE id = ?", arguments: [try db.contactID(adder, nowMs: now), id]
@@ -1537,9 +1593,11 @@ extension MessagesEngine {
                 if asked { try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [id]) }
                 if acceptProven { try db.execute(sql: "UPDATE conversation SET accept_proven = 1 WHERE id = ?", arguments: [id]) }
             }
-            try self.commitQueue(row.q, in: db)
+            try settle(db)
+            return place > Int64(seq) || awaited != nil ? place : nil
         }
         guard s.live else { return nil }
+        if let awaited, var c = s.chains[conversation], c.admit(rowSeq: UInt64(awaited)) { s.chains[conversation] = c }
         // A DM someone made with this account, shown with no request: this device signs for it only
         // on its own group record (`autoAccept`, protocol §10A). Off this row.
         if commit.commit.kind == .dm, !ownMade { Task { await self.autoAccept(conversation) } }
@@ -1554,7 +1612,7 @@ extension MessagesEngine {
             await self.reapplySettings()
             await self.readHistory()
         }
-        return conversation
+        return .began(isAwaited: awaited != nil)
     }
 
     /// A DM listed as accepted only because the server reports a member as accepted until the first
@@ -1581,6 +1639,8 @@ extension MessagesEngine {
         let nowMs: UInt64
         /// Of a held envelope; nil for a row taken now.
         var heldAt: QueuePlace?
+        /// From another phone of this account: it counts whatever this phone knows of the chat.
+        var isOwnDelete = false
 
         func senderDevice(account: ID16, device: ID16, queue: UInt64?) -> SenderDeviceLookup {
             pin?.senderDevice(device, queue: heldAt ?? queue.map(QueuePlace.arriving), nowMs: nowMs) ?? .unknown
@@ -1589,10 +1649,19 @@ extension MessagesEngine {
         func hasReplay(_ key: ReplayKey) -> Bool { replayed }
 
         func membership(conversation: ID16, version: UInt64, hash: Bytes32, sender: ID16, seq: UInt64?) -> MembershipVerdict {
-            chain?.check(version: version, hash: hash, sender: sender, seq: seq) ?? .notMember
+            if isOwnDelete { return .member(isAdmin: false) }
+            return chain?.check(version: version, hash: hash, sender: sender, seq: seq) ?? .notMember
         }
 
         func isGroup(conversation: ID16) -> Bool { chain?.kind == .group }
+    }
+
+    /// Another phone of this account deleted a chat.
+    nonisolated static func isOwnDelete(_ header: EnvelopeHeader, _ body: Data, own: OwnIdentity) -> Bool {
+        guard header.envelopeClass == .selfCopy, header.senderAccount == own.account, header.senderDevice != own.device,
+              case .sync(.deleteConversation)? = try? Body.parse(body)
+        else { return false }
+        return true
     }
 
     private func handleEnvelope(_ row: Wire.EnvelopeRow) async throws -> ID16? {
@@ -1628,7 +1697,8 @@ extension MessagesEngine {
             return conversation
         }
 
-        if try await hasHeldCommits(conversation) {
+        let isOwnDelete = Self.isOwnDelete(plaintext.header, plaintext.body, own: own)
+        if !isOwnDelete, try await hasHeldCommits(conversation) {
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return nil }
             // A commit of this conversation waits for its actor's key: whatever came after it waits
             // behind it at its own place, whatever version it names, and is checked once the commit
@@ -1658,7 +1728,7 @@ extension MessagesEngine {
         func check() -> OpenOutcome {
             Opening.check(
                 plaintext, row: row.fields, own: own.named(ownShownName), prekeyID: prekeyID, nowMs: now,
-                context: OpeningState(pin: s.trust[sender], replayed: replayed, chain: chain, nowMs: now)
+                context: OpeningState(pin: s.trust[sender], replayed: replayed, chain: chain, nowMs: now, isOwnDelete: isOwnDelete)
             )
         }
         var outcome = check()
@@ -1728,32 +1798,64 @@ extension MessagesEngine {
             }
             return nil
         case .failed(let failure):
-            let result: Int64 = switch failure {
-            case .malformed: 1
-            case .forged: 2
-            case .stale: 3
-            case .notMember: 4
-            case .membershipFork: 5
-            case .duplicate: 1
+            // Nothing of its conversation is here: whoever says it, it is judged once that begins.
+            if failure == .notMember, chain == nil, try await isAbsent(conversation) {
+                try await holdEnvelope(row, plaintext, reason: 3)
+                return nil
             }
-            try await recordFailure(row, result: result, placeholder: false)
+            try await recordFailure(row, result: Self.failureResult(failure), placeholder: false)
             return nil
         }
     }
 
+    private func isAbsent(_ conversation: ID16) async throws -> Bool {
+        guard let store else { return false }
+        return try await store.read { db in try db.conversationRowID(conversation) } == nil
+    }
+
+    /// `receive_failure.result`.
+    private nonisolated static func failureResult(_ failure: OpenFailure) -> Int64 {
+        switch failure {
+        case .malformed: 1
+        case .forged: 2
+        case .stale: 3
+        case .notMember: 4
+        case .membershipFork: 5
+        case .duplicate: 1
+        }
+    }
+
+    /// Room for one more envelope of a conversation that is not here.
+    private nonisolated static func hasRoom(for row: Wire.EnvelopeRow, in db: Database) throws -> Bool {
+        let absent = "FROM held_envelope h WHERE NOT EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = h.conversation_server_id)"
+        return try db.int("SELECT count(*) \(absent) AND h.conversation_server_id = ?", [row.conversationID.uuidString]) ?? 0
+            < Int64(FixedChoices.messagesHeldEnvelopesPerConversation)
+            && db.int("SELECT count(*) \(absent) AND h.sender_account = ?", [row.senderAccount.uuidString]) ?? 0
+            < Int64(FixedChoices.messagesHeldEnvelopesPerSender)
+            && db.int("SELECT count(*) \(absent)") ?? 0 < Int64(FixedChoices.messagesHeldEnvelopesOfAbsentGroups)
+    }
+
     /// Stores a decrypted envelope to check again later, at its own place in the queue. `reason`: 0
     /// its sender's device is not known yet, 1 its sender's identity change waits for Accept, 2 a
-    /// commit of its conversation waits for its actor's key.
+    /// commit of its conversation waits, 3 its conversation is not here. With no room for one of a
+    /// conversation that is not here, it ends as one this account is not in.
     private func holdEnvelope(_ row: Wire.EnvelopeRow, _ plaintext: EnvelopePlaintext, reason: Int64) async throws {
         guard let store else { return }
         let now = nowMs
         let bytes = SignedBlob.encode(plaintext.headerBytes, SignedBlob.encode(plaintext.body, plaintext.sig))
-        try await store.write { db in
+        let isTaken = try await store.write { db -> Bool in
+            // Said up to the account's delete of the chat: nothing of it is kept.
+            if try row.seq <= Self.deletedThrough(row.conversationID, in: db) {
+                try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
+                try self.commitQueue(row.q, in: db)
+                return true
+            }
             // The same envelope again (a repeat at another place) waits once.
             let repeated = try db.int(
                 "SELECT 1 FROM held_envelope WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
                 [row.senderAccount.uuidString, row.senderDevice.uuidString, row.clientID.bytes]
             ) != nil
+            if !repeated, try db.conversationRowID(row.conversationID) == nil, try !Self.hasRoom(for: row, in: db) { return false }
             if !repeated { try db.execute(
                 sql: """
                     INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, server_at)
@@ -1766,7 +1868,9 @@ extension MessagesEngine {
             ) }
             try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
             try self.commitQueue(row.q, in: db)
+            return true
         }
+        if !isTaken { try await recordFailure(row, result: Self.failureResult(.notMember), placeholder: false) }
     }
 
     nonisolated static func noteIngest(_ conversation: ID16, seq: UInt64, in db: Database) throws {
@@ -1775,9 +1879,27 @@ extension MessagesEngine {
         )
     }
 
-    /// Protocol §11; a message that could not be opened also leaves a placeholder bubble at its
-    /// place.
     private func recordFailure(_ row: Wire.EnvelopeRow, result: Int64, placeholder: Bool) async throws {
+        try await recordFailure(Wire.EnvelopeFields(row), result: result, placeholder: placeholder, heldID: nil)
+    }
+
+    /// Ends an envelope that waited as its row would have ended. One whose failure line the store
+    /// refuses too goes all the same; after a failure of the moment it waits on.
+    private func fileHeld(_ id: Int64, _ fields: Wire.EnvelopeFields, result: Int64, placeholder: Bool) async {
+        do { try await recordFailure(fields, result: result, placeholder: placeholder, heldID: id) } catch {
+            WriteFailures.note("messages.fileHeldEnvelope", error)
+            if Self.isFinalForRow(error) { await dropHeldEnvelope(id) }
+        }
+    }
+
+    /// Lost, the next re-check ends it again and tries once more.
+    private func dropHeldEnvelope(_ id: Int64) async {
+        await store?.attempt("messages.dropHeldEnvelope") { db -> Void in try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [id]) }
+    }
+
+    /// Protocol §11; a message that could not be opened also leaves a placeholder bubble at its
+    /// place. `heldID`: nil for a queue row, or the held envelope that goes with it.
+    private func recordFailure(_ row: Wire.EnvelopeFields, result: Int64, placeholder: Bool, heldID: Int64?) async throws {
         guard let store else { return }
         let now = nowMs
         try await store.write { db in
@@ -1819,6 +1941,10 @@ extension MessagesEngine {
                     messageID, Int64(now),
                 ]
             )
+            if let heldID {
+                try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [heldID])
+                return
+            }
             try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
             try self.commitQueue(row.q, in: db)
         }
@@ -1877,8 +2003,8 @@ extension MessagesEngine {
     }
 
     /// In queue order, each conversation up to the first commit whose actor's key is still unknown
-    /// at its place. Returns the conversations whose chain moved.
-    private func resumeHeldCommits() async -> Set<ID16> {
+    /// at its place. Returns the conversations whose chain moved. `only`: nil for all.
+    private func resumeHeldCommits(of only: ID16? = nil) async -> Set<ID16> {
         guard let s = scope, let startStore = s.store, let own = s.own else { return [] }
         struct Held: Sendable {
             let id: Int64
@@ -1891,7 +2017,7 @@ extension MessagesEngine {
         // verified (and says so) rather than waiting without end. One whose conversation waits on a
         // person's identity change waits for that choice, however long it takes; the Accept starts
         // its clock again.
-        let oldest = nowMs - min(nowMs, UInt64(FixedChoices.messagesHeldCommitMaxAge * 1000))
+        let now = nowMs, oldest = now - min(now, UInt64(FixedChoices.messagesHeldCommitMaxAge * 1000))
         // Lost, the same commits are found stale again on the next resume.
         let stale = (await startStore.attempt("messages.dropStaleHeld") { db -> [String] in
             let stale = try String.fetchAll(
@@ -1912,6 +2038,17 @@ extension MessagesEngine {
                     sql: "UPDATE conversation SET state = ? WHERE server_id = ?", arguments: [StoredConversationState.unverifiable.rawValue, conversation]
                 )
             }
+            // What waited as long for a conversation that never began ends as one this account is not
+            // in.
+            let late = "received_at < ? AND NOT EXISTS (SELECT 1 FROM conversation c WHERE c.server_id = held_envelope.conversation_server_id)"
+            try db.execute(
+                sql: """
+                    INSERT OR IGNORE INTO receive_failure (conversation_server_id, sender_account, sender_device, client_id, result, at)
+                    SELECT conversation_server_id, sender_account, sender_device, client_id, ?, ? FROM held_envelope WHERE \(late)
+                    """,
+                arguments: [Self.failureResult(.notMember), Int64(now), Int64(oldest)]
+            )
+            try db.execute(sql: "DELETE FROM held_envelope WHERE \(late)", arguments: [Int64(oldest)])
             return stale
         }) ?? []
         guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return [] }
@@ -1927,13 +2064,34 @@ extension MessagesEngine {
         }) ?? []
         var moved = Set<ID16>()
         var stopped = Set<String>()
-        for held in rows where !stopped.contains(held.conversation) {
+        for held in rows where !stopped.contains(held.conversation) && (only == nil || only?.uuidString == held.conversation) {
             guard s.live else { return moved }
             let named = ID16(uuidString: held.conversation)
             let stored: MembershipChain?
             do { stored = if let named { try await storedChain(of: named) } else { nil } } catch {
                 // Not read now, which is not gone: all of it waits for the next resume.
                 stopped.insert(held.conversation)
+                continue
+            }
+            if stored == nil, let conversation = named, (try? await isAbsent(conversation)) == true {
+                guard let (c, sig) = SignedBlob.decode(held.change), let commit = try? SignedCommit(c: c, sig: sig) else {
+                    if await !dropHeldCommit(held.id, of: held.conversation) { stopped.insert(held.conversation) }
+                    continue
+                }
+                do {
+                    switch try await begin(commit, seq: held.seq, settle: { db in
+                        try db.execute(sql: "DELETE FROM held_commit WHERE id = ?", arguments: [held.id])
+                    }) {
+                    case .began: moved.insert(conversation)
+                    case .refused: if await !dropHeldCommit(held.id, of: held.conversation) { stopped.insert(held.conversation) }
+                    case .waits, nil: stopped.insert(held.conversation)
+                    }
+                } catch where Self.isFinalForRow(error) {
+                    if await !dropHeldCommit(held.id, of: held.conversation) { stopped.insert(held.conversation) }
+                } catch {
+                    s.chains[conversation] = nil
+                    stopped.insert(held.conversation)
+                }
                 continue
             }
             guard let conversation = named, var chain = stored else {
@@ -1960,6 +2118,9 @@ extension MessagesEngine {
             do {
                 outcome = try await applyCommit(commit, seq: held.seq, at: held.place, to: &chain, admitted: true)
                 readmitted = outcome == nil ? nil : try await readmission(after: version, in: chain)
+            } catch where Self.isFinalForRow(error) {
+                if await !dropHeldCommit(held.id, of: held.conversation) { stopped.insert(held.conversation) }
+                continue
             } catch {
                 // No network: it waits for the next list or Accept, or the next start.
                 stopped.insert(held.conversation)
@@ -1972,12 +2133,12 @@ extension MessagesEngine {
             guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return moved }
             let applied = chain
             let unverifiable = chain.unverifiable
-            let account = own.account, now = nowMs
+            let account = own.account
             let leavingKeys = accountDataKeys()
             let sessionKey = s.key
             // The chain moves in memory only once its move is stored with the held row's removal: a
             // failed write leaves both as they were, and the commit is applied on the next resume.
-            let saved: Void? = await writeStore.attempt("messages.applyHeldCommit") { db -> Void in
+            let saved = await writeStore.attemptReporting("messages.applyHeldCommit") { db -> Void in
                 try db.execute(sql: "DELETE FROM held_commit WHERE id = ?", arguments: [held.id])
                 guard let id = try db.conversationRowID(conversation) else { return }
                 if unverifiable {
@@ -1989,9 +2150,10 @@ extension MessagesEngine {
                 }
             }
             guard s.live else { return moved }
-            guard saved != nil else {
+            if case .failure(let error) = saved {
                 s.chains[conversation] = nil
-                stopped.insert(held.conversation)
+                let goes = if Self.isFinalForRow(error) { await dropHeldCommit(held.id, of: held.conversation) } else { false }
+                if !goes { stopped.insert(held.conversation) }
                 continue
             }
             s.chains[conversation] = unverifiable ? nil : applied
@@ -2008,6 +2170,15 @@ extension MessagesEngine {
         return moved
     }
 
+    /// One refused for good goes, and the next is tried. False: it could not go now.
+    private func dropHeldCommit(_ id: Int64, of conversation: String) async -> Bool {
+        guard let store else { return false }
+        if let conversation = ID16(uuidString: conversation) { chains[conversation] = nil }
+        return await store.attempt("messages.dropRefusedHeld") { db -> Void in
+            try db.execute(sql: "DELETE FROM held_commit WHERE id = ?", arguments: [id])
+        } != nil
+    }
+
     private nonisolated static func heldPlace(_ row: Row) -> QueuePlace {
         QueuePlace(count: UInt64(row["queue_count"] as Int64), number: UInt64(row["queue_number"] as Int64))
     }
@@ -2021,8 +2192,8 @@ extension MessagesEngine {
 
     /// Checked again from step 5, each at its own place in the queue (its queue number for the
     /// sender's device, its `seq` for the membership version), never against whatever is current
-    /// when the check runs (protocol §10 rule 3). A held envelope is deleted only when a check at
-    /// its own place fails; one whose conversation cannot be read now, or that still waits, stays.
+    /// when the check runs (protocol §10 rule 3). It ends as its row would have ended, with the same
+    /// failure line; one whose conversation cannot be read now, or that still waits, stays.
     func recheckHeld(_ scope: HeldScope) async {
         guard let s = self.scope, let startStore = s.store, let own = s.own else { return }
         let now = nowMs
@@ -2063,9 +2234,12 @@ extension MessagesEngine {
                 unread.insert(conversation)
                 continue
             }
-            guard let chain = stored else { continue }
-            // Still behind a commit that waits, or that cannot be read now: it stays.
-            guard (try? await hasHeldCommits(conversation)) == false else { continue }
+            let isOwnDelete = Self.isOwnDelete(h, body, own: own)
+            if !isOwnDelete {
+                guard stored != nil else { continue }
+                // Still behind a commit that waits, or that cannot be read now: it stays.
+                guard (try? await hasHeldCommits(conversation)) == false else { continue }
+            }
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
             let p = EnvelopePlaintext(header: h, headerBytes: header, body: body, sig: sig, bucket: MessagesRules.paddingBuckets[0])
             let device = held.device, client = held.client
@@ -2076,15 +2250,25 @@ extension MessagesEngine {
             guard s.live else { return }
             // Bindings were checked when the row came; the re-check starts at step 5, with the pin
             // of this moment: an identity change can arrive while its commits are fetched.
-            func check(_ chain: MembershipChain) -> OpenOutcome {
+            func check(_ chain: MembershipChain?) -> OpenOutcome {
                 Opening.check(
                     p, row: nil, heldAt: Opening.Place(q: held.place.number, seq: held.seq), own: own.named(ownShownName), prekeyID: h.prekeyID, nowMs: now,
-                    context: OpeningState(pin: s.trust[account], replayed: replayed, chain: chain, nowMs: now, heldAt: held.place)
+                    context: OpeningState(pin: s.trust[account], replayed: replayed, chain: chain, nowMs: now, heldAt: held.place, isOwnDelete: isOwnDelete)
                 )
             }
-            var outcome = check(chain)
-            if outcome == .needCommits, var c = Optional(chain),
-               let missing = try? await fetchCommits(conversation, after: c.receiveState.version, through: h.membershipVersion) {
+            // The server's time when it took it (a countdown counts from it); older held rows have
+            // only the sender's.
+            let fields = Wire.EnvelopeFields(q: held.place.number, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
+            let leavesPlace = h.envelopeClass == .message && account != own.account
+            var outcome = check(stored)
+            if outcome == .needCommits, var c = stored {
+                let missing: [MembershipChain.Fetched]
+                do { missing = try await fetchCommits(conversation, after: c.receiveState.version, through: h.membershipVersion) } catch {
+                    guard error.isFinalRefusal, s.live else { continue }
+                    await fileHeld(held.id, fields, result: 0, placeholder: leavesPlace)
+                    touched.insert(conversation)
+                    continue
+                }
                 // Its commits expired from the queue (rule 4): fetched and checked, their actors by
                 // the current lists only, then it is. Behind a pending identity change, or a list
                 // that cannot be read now, it stays.
@@ -2100,37 +2284,40 @@ extension MessagesEngine {
                     guard s.live, startStore.sameLease(s.store) else { return }
                     // Stored before it counts: a failed write leaves the chain and the envelope as
                     // they were, for the next re-check.
-                    guard await writeStore.attempt("messages.saveFilledChain", { db -> Void in
+                    let saved = await writeStore.attemptReporting("messages.saveFilledChain") { db -> Void in
                         try self.saveChain(moved, in: db, nowMs: now, own: account, keys: leavingKeys, readmitted: readmitted, sessionKey: sessionKey)
-                    }) != nil
-                    else {
-                        if s.live { s.chains[conversation] = nil }
-                        continue
                     }
                     guard s.live else { return }
+                    if case .failure(let error) = saved {
+                        s.chains[conversation] = nil
+                        if Self.isFinalForRow(error) {
+                            await fileHeld(held.id, fields, result: 0, placeholder: leavesPlace)
+                            touched.insert(conversation)
+                        }
+                        continue
+                    }
                     s.chains[conversation] = c
                     if readmitted != nil { await publishAll() }
                     guard s.live else { return }
                     outcome = check(c)
                 }
             }
-            guard case .accepted(let opened) = outcome else {
-                if case .failed = outcome, s.live, let writeStore = s.store, startStore.sameLease(writeStore) {
-                    // Lost, the next re-check fails it again and tries once more.
-                    await writeStore.attempt("messages.dropHeldEnvelope") { db -> Void in try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [held.id]) }
+            guard s.live, startStore.sameLease(s.store) else { return }
+            switch outcome {
+            case .accepted(let opened):
+                // Its removal commits with its effect: a failed write keeps it held for the next
+                // re-check.
+                do { try await applyBody(opened, fields: fields, heldID: held.id) } catch {
+                    WriteFailures.note("messages.applyHeldEnvelope", error)
+                    guard Self.isFinalForRow(error), s.live else { continue }
+                    await fileHeld(held.id, fields, result: 0, placeholder: leavesPlace)
                 }
-                continue
+                touched.insert(conversation)
+            case .unverified, .held: break
+            case .needCommits: await fileHeld(held.id, fields, result: Self.failureResult(.membershipFork), placeholder: false)
+            case .failed(.duplicate): await dropHeldEnvelope(held.id)
+            case .failed(let failure): await fileHeld(held.id, fields, result: Self.failureResult(failure), placeholder: false)
             }
-            // The server's time when it took it (a countdown counts from it); older held rows have
-            // only the sender's.
-            let fields = Wire.EnvelopeFields(q: held.place.number, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
-            // Its removal commits with its effect: a failed write keeps it held for the next
-            // re-check.
-            do { try await applyBody(opened, fields: fields, heldID: held.id) } catch {
-                WriteFailures.note("messages.applyHeldEnvelope", error)
-                continue
-            }
-            touched.insert(conversation)
         }
         if !touched.isEmpty, s.live {
             await publishAll()

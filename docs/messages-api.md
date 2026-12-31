@@ -976,7 +976,9 @@ same 202.
 **[app]** "Typing" on the first keystroke, again at most every 5 s while typing continues,
 "stopped" when the field is cleared, the conversation leaves the screen or the app leaves the
 foreground; never two requests of a conversation within 3.5 s (the limit below is 3 s), and no
-retry after any refusal. A message needs no "stopped". The rules for who is addressed are
+retry after any refusal. After a request that took longer than 1.25 s, the next "typing" waits four
+times that long, at most 30 s (one without an answer counts as 20 s), until the stream connects again: a slow link
+is left to the messages. A message needs no "stopped". The rules for who is addressed are
 protocol §9 `typing`.
 
 ## 11. Invites

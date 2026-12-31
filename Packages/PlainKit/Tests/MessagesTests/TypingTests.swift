@@ -79,6 +79,101 @@ import Testing
         #expect(timeout * 1000 < Double(MessagesRules.typingMaxAgeMs))
     }
 
+    @Test func aSlowRequestSpacesTheNextTyping() {
+        let refresh = FixedChoices.messagesTypingRefresh, gap = FixedChoices.messagesTypingMinGap
+        // As quick as a good link, up to 1.25 s: as without it, at every moment.
+        for took in [0, 0.05, 0.3, 1.25] {
+            for since in stride(from: 0, through: 12, by: 0.25) {
+                for (wantsOn, sentOn) in [(true, true), (true, false), (false, true), (false, false)] {
+                    #expect(
+                        TypingRules.next(wantsOn: wantsOn, sentOn: sentOn, sinceSent: since, took: took)
+                            == TypingRules.next(wantsOn: wantsOn, sentOn: sentOn, sinceSent: since)
+                    )
+                }
+            }
+        }
+        // 3 s: the next one 12 s after it, whether a bubble shows or not.
+        for sentOn in [true, false] {
+            #expect(TypingRules.next(wantsOn: true, sentOn: sentOn, sinceSent: refresh, took: 3) == .nothing)
+            #expect(TypingRules.next(wantsOn: true, sentOn: sentOn, sinceSent: 11.9, took: 3) == .nothing)
+            #expect(TypingRules.next(wantsOn: true, sentOn: sentOn, sinceSent: 12, took: 3) == .send(true))
+        }
+        // Never longer than 30 s.
+        #expect(TypingRules.next(wantsOn: true, sentOn: false, sinceSent: 29.9, took: 20) == .nothing)
+        #expect(TypingRules.next(wantsOn: true, sentOn: false, sinceSent: 30, took: 20) == .send(true))
+        // The end is as ever.
+        #expect(TypingRules.next(wantsOn: false, sentOn: true, sinceSent: gap, took: 3) == .send(false))
+        #expect(TypingRules.next(wantsOn: false, sentOn: true, sinceSent: 1, took: 3) == .wait(gap - 1))
+    }
+
+    @Test func aSignalWithoutAnAnswerCountsAsLong() async throws {
+        let pair = try await makePair()
+        let c = pair.conversation, id = try #require(ID16(uuidString: c))
+        await pair.server.timeOut(Self.path, times: 1)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 1)
+        pair.clock.advance(FixedChoices.messagesTypingRefresh + 0.2)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 1)
+        pair.clock.advance(FixedChoices.messagesTypingLongestRest - FixedChoices.messagesTypingRefresh)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 2)
+        try await eventually("Ben sees Ana typing") { await pair.ben.probe.typing[c] == ["ana"] }
+        let took = try #require(await pair.ana.engine.typingOut[id]?.took)
+        #expect(took > 0 && took < FixedChoices.messagesRequestTimeout, "the answered one is measured")
+        await pair.stop()
+    }
+
+    @Test func aNewStreamForgetsTheSlowSignal() async throws {
+        let pair = try await makePair()
+        let c = pair.conversation
+        await pair.server.timeOut(Self.path, times: 1)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 1)
+        await pair.ana.engine.setActive(false)
+        try await eventually("the stream ended") { await pair.ana.engine.connection != .connected }
+        await pair.ana.engine.setActive(true)
+        try await eventually("Ana is back") { await pair.ana.engine.connection == .connected }
+        pair.clock.advance(FixedChoices.messagesTypingMinGap)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        try await eventually("Ben sees Ana typing") { await pair.ben.probe.typing[c] == ["ana"] }
+        #expect(await posts(pair) == 2)
+        await pair.stop()
+    }
+
+    /// It began on the old connection and ends without an answer on the new one.
+    @Test func aSignalOlderThanTheStreamDoesNotSlowTyping() async throws {
+        let pair = try await makePair()
+        let c = pair.conversation, key = "\(c)/typing"
+        await pair.server.timeOut(Self.path, times: 1)
+        await pair.server.hold(key)
+        let old = Task { await pair.ana.engine.setTyping(true, conversationID: c) }
+        try await eventually("on its way") { await pair.server.waitingCount(key) == 1 }
+        let before = await pair.ana.engine.typingStreamsForTest
+        await pair.server.dropStreams()
+        try await eventually("a new stream") { await pair.ana.engine.typingStreamsForTest != before }
+        await pair.server.release(key)
+        await old.value
+        pair.clock.advance(FixedChoices.messagesTypingMinGap)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 2)
+        await pair.stop()
+    }
+
+    /// The server's own refusal says nothing of the link: the gap alone, as ever.
+    @Test func aRefusedSignalIsNotSlow() async throws {
+        let pair = try await makePair()
+        let c = pair.conversation
+        await pair.server.refuse(Self.path, times: 1, status: 429, code: "rate_limited")
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 1)
+        pair.clock.advance(FixedChoices.messagesTypingMinGap)
+        await pair.ana.engine.setTyping(true, conversationID: c)
+        #expect(await posts(pair) == 2)
+        try await eventually("Ben sees Ana typing") { await pair.ben.probe.typing[c] == ["ana"] }
+        await pair.stop()
+    }
+
     @Test func startRefreshAndStopReachTheOtherSide() async throws {
         let pair = try await makePair()
         let c = pair.conversation
@@ -315,4 +410,8 @@ import Testing
         try await eventually("a message after the signals") { await pair.ben.texts(in: c) == ["still here"] }
         await pair.stop()
     }
+}
+
+private extension MessagesEngine {
+    var typingStreamsForTest: Int? { scope?.typingStreams }
 }

@@ -347,6 +347,13 @@ extension FixedChoices {
     /// 3 s per device per conversation (api §10), and requests can arrive closer together than they
     /// left. A "stopped" inside the gap waits for its end.
     public static let messagesTypingMinGap: TimeInterval = 3.5
+    /// The next "typing" waits this many times as long as the last signal's request took, so typing
+    /// has a quarter of a slow link at most. Up to 1.25 s a request, `messagesTypingRefresh` is longer
+    /// and nothing changes. One without an answer counts as `messagesRequestTimeout`.
+    public static let messagesTypingSlowRest: Double = 4
+    /// But never longer than this: one lost signal must not keep typing silent for over a minute on a
+    /// link that is good again. One signal in 30 s is little even at 5 kbit/s.
+    public static let messagesTypingLongestRest: TimeInterval = 30
 }
 
 // Batching, caching and cleanup bounds (Messages performance).

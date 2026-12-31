@@ -86,7 +86,8 @@ The server checks, on every request, after the session (auth spec):
 | `GET …/commits` | A current member, or a former member for commits up to its removal or leave |
 | `POST …/commits` | A bound session whose account is the commit's `actor_account` and whose device is its `actor_device` |
 | Bundles, typing | A bound session whose account and device match every envelope's sender (the server fills `sender_*` from the session; protocol bindings check them) |
-| Read, visible, mute, accept, request delete, conversation get | A current member |
+| `GET /v1/conversations/{id}` | A current member, or a former member as of its removal or leave (§5) |
+| Read, visible, mute, accept, request delete | A current member |
 | Attachment reserve | A current member, not in a request (§8) |
 | Attachment finalize | The reserving account and device |
 | Attachment download | An account that was a member at any time from the attachment's finalize until now (a removed member keeps what was shared before its removal) |
@@ -380,7 +381,7 @@ reads `/joins/live`.
 | Method and path | Body | Answer |
 |---|---|---|
 | `GET /v1/conversations` | — | `{"conversations": [{"id", "kind", "membership_version", "state", "muted_until"}]}`: every conversation the account is in |
-| `GET /v1/conversations/{id}` | — | `{"id", "kind", "membership_version", "last_seq", "members": [{"account_id", "role", "state"}], "muted_until"}` |
+| `GET /v1/conversations/{id}` | — | `{"id", "kind", "membership_version", "last_seq", "members": [{"account_id", "role", "state"}], "muted_until"}`. A former member gets the conversation as of the commit that took it out ("Former members", below) |
 | `GET /v1/conversations/{id}/commits?after=v&through=w&limit=n` | — | `{"membership_version", "commits": [{"seq", "commit", "sig"}]}`, versions in (`v`, `w`], ascending, `limit` ≤ 100 (default 100); `through` optional (default: head). Kept for the conversation's life |
 | `POST /v1/conversations/{id}/commits` | `commit`, `sig`, optional `bundle` (class `control`, at the commit's `new_version`, normally a `group_meta`) | 200 `{"seq", "membership_version", "bundle_seq", "duplicate"}`; `bundle_seq` is null without a bundle |
 | `POST /v1/bundles` | a bundle object, optional `countdown` or `countdown_change` ("Countdowns" below) | 200 `{"seq", "accepted_at", "duplicate"}`, plus `"countdown": "accepted"` or `"skipped"` when the bundle carried a countdown member (a duplicate answers what the first accept did) |
@@ -407,6 +408,15 @@ that fails protocol §10's checks (bytes, signature, an actor or change the rule
 create or add that names an account that blocked the actor, or that the actor blocked, or one
 over its group-request limit (§8), is 403 `not_allowed` ("Couldn't add @ana."). Create and add run
 the same checks.
+
+**Former members.** An account that a commit took out of a group, by a removal or its own leave,
+gets the same answer shape for `GET /v1/conversations/{id}`, drawn only from commits it may read
+itself: `membership_version` and `last_seq` are those of the commit that took it out, `members`
+holds only its own entry, with its last `role`, and `muted_until` and `generation` are null. Its
+`state` is always `request`: the server keeps none for it, and `request` promises nobody anything.
+Nothing that happens later changes the answer, until the account is added again. A phone that was
+away builds the chat from the row that added the account, and the row that took it out closes it.
+`GET /v1/conversations` does not list the group, and an account that was never a member gets 404.
 
 ### The bundle object
 

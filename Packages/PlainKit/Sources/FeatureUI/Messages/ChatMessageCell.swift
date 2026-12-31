@@ -304,6 +304,11 @@ final class ChatMessageCell: UICollectionViewCell {
     /// footer and the seen faces stay in the row. It fills `body`, so its parts keep the row's
     /// coordinates.
     let liftView = LiftView()
+    /// The menu shows `liftView` through a portal that keeps it by its centre: a pill that makes the row
+    /// taller under the menu would shift the lifted words out of their outline and show them twice.
+    var holdsLiftSize = false {
+        didSet { if !holdsLiftSize, oldValue { setNeedsLayout() } }
+    }
     private let lineLabel = UILabel()
     private let nameLabel = UILabel()
     private let avatar = ChatAvatarView()
@@ -503,6 +508,7 @@ final class ChatMessageCell: UICollectionViewCell {
         reactions.transform = .identity
         leavingReactions?.layer.removeAllAnimations()
         leavingReactions?.isHidden = true
+        holdsLiftSize = false
         countdown = nil
         countdownSaidNow = false
         countdownTime.layer.removeAllAnimations()
@@ -596,7 +602,10 @@ final class ChatMessageCell: UICollectionViewCell {
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         func placed(_ rect: CGRect) -> CGRect { self.placed(rect) }
         body.frame = CGRect(x: 0, y: 0, width: width, height: layout.height)
-        if liftView.superview === body { liftView.frame = body.bounds }
+        if liftView.superview === body {
+            let size = holdsLiftSize && liftView.bounds.width == body.bounds.width ? liftView.bounds.size : body.bounds.size
+            liftView.frame = CGRect(origin: .zero, size: size)
+        }
 
         guard case .bubble(_, let bubble) = layout.row else {
             coverHeld = false
@@ -1369,6 +1378,7 @@ final class ChatMessageCell: UICollectionViewCell {
         // A part this configure set again (a failed send's dimming) keeps the new value.
         heldAlphas = parts.map { part in (part, part.alpha > 0 ? part.alpha : heldAlphas.first { $0.view === part }?.alpha ?? 1) }
         for part in parts { part.alpha = 0 }
+        if only == nil { leavingReactions?.isHidden = true }
     }
 
     private func releaseContent() {
@@ -2038,13 +2048,10 @@ final class ChatMessageCell: UICollectionViewCell {
         return true
     }
 
-    typealias LiftShape = (path: UIBezierPath, hasPlate: Bool, corner: CGPoint)
-
     /// The outline a hold lifts, in `liftView`: the bubble (or the card, the photos, the cover) with a
     /// photo's caption, a link's card over its words and the reactions' pill; what is left outside goes
-    /// blank for the length of the menu. `hasPlate`: false for text with no bubble behind it. `corner`: the
-    /// bubble's.
-    func liftPath() -> LiftShape? {
+    /// blank for the length of the menu. `hasPlate`: false for text with no bubble behind it.
+    func liftPath() -> (path: UIBezierPath, hasPlate: Bool)? {
         guard let view = focusView else { return nil }
         let frame = view.convert(view.bounds, to: liftView)
         let radius = max(view.layer.cornerRadius, view is ChatMediaView ? MessagesDesign.bubbleRadius : 0)
@@ -2063,7 +2070,7 @@ final class ChatMessageCell: UICollectionViewCell {
         // The parts' union: appended shapes that overlap can wind against each other and leave a hole
         // where they meet.
         let union = parts.dropFirst().reduce(parts[0].cgPath) { $0.union($1.cgPath) }
-        return (UIBezierPath(cgPath: union), view !== textLabel, frame.origin)
+        return (UIBezierPath(cgPath: union), view !== textLabel)
     }
 
     /// The row's furniture a hold leaves in place, where the row shows it (tests read it).

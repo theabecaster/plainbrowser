@@ -368,8 +368,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var menuHoldsRows: Bool { menuPhase != .none }
     private enum MenuPhase { case none, pressing, shown, closing }
     private var menuPhase = MenuPhase.none
-    /// The outline the menu lifted, from its bubble's corner.
-    private var liftedOutline: (message: UUID, path: UIBezierPath)?
+    /// The cell the menu lifts, its `liftView` held at its size until the message has landed.
+    private weak var liftedCell: ChatMessageCell?
     /// The newest rows measured while a menu, or a cover's move, held them back. Hide covers them too
     /// (`revoke`).
     var rowsAfterMenu: [ChatRowLayout]?
@@ -2022,8 +2022,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // every message is no better.
             let lineGlides = plan?.lineArrives == true && !Motion.prefersCrossfade
             // A reaction on screen makes or gives back its room in one move with its pill. One further up
-            // changes unseen.
-            let reactionMoves = reacted.contains { collectionView.cellForItem(at: IndexPath(item: $0, section: 0)) != nil }
+            // changes unseen. Under a menu the rows are blurred and take their places at once: the closing menu
+            // reads the history's final offset, and with the drawn one still on its way it would jump by the
+            // difference.
+            let reactionMoves = !menuHoldsRows && reacted.contains { collectionView.cellForItem(at: IndexPath(item: $0, section: 0)) != nil }
             // The message in the menu takes its pill before the menu asks where to land: asked first, the
             // message lands on its old place, cut to its old outline, and jumps once it is down.
             if case .row(let index, let row) = change, menuHoldsRows, !Motion.prefersCrossfade,
@@ -4441,7 +4443,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // What the rows now show: a refusal before the model's next turn must still read as a change.
         measuredPatches = HiddenPatch.setting(model.reactionsAhead(in: conversationID), in: measuredPatches)
         apply(.row(index, row))
-        if rowsWait { measure(shownMessages(), width: columnWidth) }
+        if rowsWait { measure(measuredMessages, patches: measuredPatches, width: measuredWidth) }
     }
 
     private func copy(_ message: ChatMessage) {
@@ -4906,6 +4908,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func releaseRows(heldBy hold: Int) {
         guard menuHoldsRows, hold == menuHold else { return }
         menuPhase = .none
+        liftedCell?.holdsLiftSize = false
+        liftedCell = nil
         defer {
             if countdownMeasureWaits {
                 countdownMeasureWaits = false
@@ -4987,7 +4991,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
         highlightPreviewForItemAt indexPath: IndexPath
     ) -> UITargetedPreview? {
-        liftedOutline = nil
+        liftedCell?.holdsLiftSize = false
+        liftedCell = nil
         return preview(for: configuration, at: indexPath)
     }
 
@@ -5015,14 +5020,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let parameters = UIPreviewParameters()
         parameters.backgroundColor = .clear
         parameters.visiblePath = shape.path
-        if let id = cell.message?.id {
-            if let lifted = liftedOutline, lifted.message == id {
-                landing(shape, from: lifted.path, parameters)
-            } else {
-                let path = UIBezierPath(cgPath: shape.path.cgPath)
-                path.apply(CGAffineTransform(translationX: -shape.corner.x, y: -shape.corner.y))
-                liftedOutline = (id, path)
-            }
+        if liftedCell == nil {
+            liftedCell = cell
+            cell.holdsLiftSize = true
         }
         // Text with no bubble (emoji alone) casts no box of shadow around itself.
         if !shape.hasPlate { parameters.shadowPath = UIBezierPath() }
@@ -5030,23 +5030,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         holdProbeCell = cell
         #endif
         return UITargetedPreview(view: cell.liftView, parameters: parameters)
-    }
-
-    /// The system crossfades the lifted message into the landing one centre on centre. Reactions that came or
-    /// went under the menu move the outline's centre, and the words would show twice: two specks in the clear
-    /// keep the centre, and the lifted outline casts the shadow, so none shows where the pill is still to come.
-    private func landing(_ shape: ChatMessageCell.LiftShape, from lifted: UIBezierPath, _ parameters: UIPreviewParameters) {
-        let was = UIBezierPath(cgPath: lifted.cgPath)
-        was.apply(CGAffineTransform(translationX: shape.corner.x, y: shape.corner.y))
-        let now = shape.path.bounds, centre = CGPoint(x: was.bounds.midX, y: was.bounds.midY)
-        guard abs(now.midX - centre.x) > 0.5 || abs(now.midY - centre.y) > 0.5 else { return }
-        let wide = max(centre.x - now.minX, now.maxX - centre.x), high = max(centre.y - now.minY, now.maxY - centre.y)
-        let speck = CGSize(width: 0.5, height: 0.5)
-        let path = UIBezierPath(cgPath: shape.path.cgPath)
-        path.append(UIBezierPath(rect: CGRect(origin: CGPoint(x: centre.x - wide, y: centre.y - high), size: speck)))
-        path.append(UIBezierPath(rect: CGRect(origin: CGPoint(x: centre.x + wide - speck.width, y: centre.y + high - speck.height), size: speck)))
-        parameters.visiblePath = path
-        parameters.shadowPath = was
     }
 
     // MARK: Taps and swipes

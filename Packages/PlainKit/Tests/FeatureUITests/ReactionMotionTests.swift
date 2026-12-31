@@ -6,8 +6,8 @@ import Testing
 import UIKit
 @testable import FeatureUI
 
-/// A reaction on the real screen in a window, frame by frame (`ReactionProbe`): the pill arrives,
-/// changes and leaves in one move, and the rows beside it move with it.
+/// A reaction on the real screen in a window: the pill arrives, changes and leaves in one move, and the
+/// rows beside it move with it.
 @MainActor
 @Suite(.serialized) struct ReactionMotionTests: ChatGalleryTestSupport {
     private let chat = MessagesFixtureModel.Conversation.runClub
@@ -46,16 +46,6 @@ import UIKit
             await waitDisplayFrames(10)
             try await body(Screen(controller: controller, model: model, messages: messages))
         }
-    }
-
-    private func film(_ name: String, _ screen: Screen, on message: ChatMessage, _ act: () async -> Void) async throws -> ReactionProbe {
-        let probe = ReactionProbe(screen.controller, message: message.id, seconds: 1)
-        screen.controller.reactionProbe = probe
-        await waitDisplayFrames(3)
-        await act()
-        try await untilEachTurn("the film ends") { !probe.isRunning }
-        print("REACTION-FILM \(name) measures \(probe.count("measure")) applies \(probe.count("applied"))\n\(probe.report)\nREACTION-END")
-        return probe
     }
 
     private func shown(_ screen: Screen, _ message: ChatMessage) -> ChatMessage {
@@ -184,8 +174,8 @@ import UIKit
             let message = screen.messages[screen.messages.count - 1], list = screen.controller.collectionView
             let index = try #require(screen.controller.indexByMessage[message.id])
             let menu = UIContextMenuConfiguration(identifier: message.id as NSUUID), path = IndexPath(item: index, section: 0)
-            let lift = try #require(screen.controller.collectionView(list, contextMenuConfiguration: menu, highlightPreviewForItemAt: path))
-            let lifted = try #require(lift.parameters.visiblePath).bounds
+            let held = try cell(screen, message).liftView.bounds
+            _ = try #require(screen.controller.collectionView(list, contextMenuConfiguration: menu, highlightPreviewForItemAt: path))
             screen.controller.holdRowsForTests()
             screen.controller.react("❤️", to: message)
             let landing = try #require(screen.controller.collectionView(
@@ -194,10 +184,13 @@ import UIKit
             let cell = try cell(screen, message), pill = try #require(cell.reactionsView)
             let outline = try #require(landing.parameters.visiblePath)
             #expect(outline.bounds.insetBy(dx: -0.5, dy: -0.5).contains(pill.convert(pill.bounds, to: cell.liftView)), "the pill is cut off")
-            #expect(abs(outline.bounds.midX - lifted.midX) < 0.5 && abs(outline.bounds.midY - lifted.midY) < 0.5, "its words show twice")
+            #expect(cell.liftView.bounds == held, "the lifted words shift and show twice")
             let place = cell.convert(cell.bounds, to: screen.controller.view).minY
             try await settled(screen)
             #expect(abs(cell.convert(cell.bounds, to: screen.controller.view).minY - place) < 0.5, "it lands on its old place")
+            cell.holdsLiftSize = false
+            cell.layoutIfNeeded()
+            #expect(cell.liftView.bounds.height > held.height)
         }
     }
 
@@ -225,28 +218,6 @@ import UIKit
             #expect(pill.layer.animation(forKey: "transform") == nil)
             await waitDisplayFrames(1)
             #expect(rowsLeft(screen) < 0.5)
-        }
-    }
-
-    @Test func filmEveryKind() async throws {
-        for count in [40, 600] {
-            try await withChat(count) { screen in
-                let newest = screen.messages[count - 1], middle = screen.messages[count - 5]
-                _ = try await film("\(count) newest add", screen, on: newest) { screen.controller.react("❤️", to: shown(screen, newest)) }
-                _ = try await film("\(count) newest change", screen, on: newest) { screen.controller.react("👍", to: shown(screen, newest)) }
-                _ = try await film("\(count) newest take back", screen, on: newest) { screen.controller.react("👍", to: shown(screen, newest)) }
-                _ = try await film("\(count) middle add", screen, on: middle) { screen.controller.react("❤️", to: shown(screen, middle)) }
-                _ = try await film("\(count) two quick", screen, on: middle) {
-                    screen.controller.react("😂", to: shown(screen, middle))
-                    await waitDisplayFrames(6)
-                    screen.controller.react("👍", to: shown(screen, middle))
-                }
-                _ = try await film("\(count) theirs comes in", screen, on: newest) {
-                    var window = screen.model.messages(in: chat)
-                    window[window.count - 1].reactions = [ChatReaction(emoji: "🔥", count: 1, isMine: false)]
-                    screen.model.replaceHistory(window, in: chat)
-                }
-            }
         }
     }
 }

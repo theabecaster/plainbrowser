@@ -5,6 +5,24 @@ import MessagesCore
 import PlainSQLite
 import Testing
 
+extension MessagesEngine {
+    /// The commits stored for a chat cannot be built into a chain again.
+    fileprivate func loseChainForTest(_ conversation: ID16) async throws {
+        try await store?.write { db in
+            try db.execute(sql: "DELETE FROM membership_change WHERE conversation_id = (SELECT id FROM conversation WHERE server_id = ?)", arguments: [conversation.uuidString])
+        }
+        chains[conversation] = nil
+    }
+
+    fileprivate func insertAgainForTest(_ chain: MembershipChain, state: StoredConversationState) async throws {
+        guard let s = scope, let store = s.store, let own = s.own else { throw StoreRetired() }
+        let account = own.account, sessionKey = s.key, now = nowMs
+        try await store.write { db in
+            try self.insertConversation(chain, state: state, mutedUntil: nil, generation: nil, in: db, nowMs: now, own: account, sessionKey: sessionKey)
+        }
+    }
+}
+
 /// A group this account was taken out of, or put back in: the chat ends in the same state on a
 /// phone that was away as on one that was online, and the rows behind it come through.
 @Suite(.serialized, .timeLimit(.minutes(3))) struct FormerMemberTests {
@@ -275,6 +293,62 @@ import Testing
         try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
         try await reaches(w.away, w.group, [first, .left, first])
         try await reaches(w.home, w.group, [first, .deleted, first])
+        await stop(w)
+    }
+
+    private func adder(_ d: TestDevice, _ group: String) async throws -> String? {
+        let store = try #require(await d.engine.store)
+        return try await store.read { db in
+            try String.fetchOne(db, sql: "SELECT k.account_id FROM conversation c JOIN contact k ON k.id = c.added_by_contact_id WHERE c.server_id = ?", arguments: [group])
+        }
+    }
+
+    /// The add then goes the way of a new conversation, onto the row of the closed chat. `friend`:
+    /// Ana, whom Ben accepted, puts him back; else Cy, whom he did not.
+    @Test(arguments: [true, false], [true, false])
+    func beingPutBackOpensAChatWhoseCommitsAreLost(friend: Bool, outAgain: Bool) async throws {
+        let w = try await world(friend: true)
+        let group = try #require(ID16(uuidString: w.group))
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .promote([w.cyID]))
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        for d in [w.away, w.home] { try await reaches(d, w.group, [.active]) }
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .remove([w.benID]))
+        for d in [w.away, w.home] { try await reaches(d, w.group, [.active, .left]) }
+        try await w.away.engine.closeForTest()
+        try await w.away.engine.loseChainForTest(group)
+        #expect(try await w.away.engine.storedChain(of: group) == nil)
+
+        let by = friend ? w.ana : w.cy, byID = await by.accountID
+        try await by.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        let back: StoredConversationState = friend ? .active : .request
+        try await reaches(w.home, w.group, [.active, .left, back])
+        if outAgain {
+            try await w.ana.engine.changeGroup(conversationID: w.group, change: .remove([w.benID]))
+            try await reaches(w.home, w.group, [.active, .left, back, .left])
+        }
+        try await online(w.away)
+        // Out again before the row is read, the server calls every former member's chat a request.
+        try await reaches(w.away, w.group, outAgain ? [.active, .left, .request, .left] : [.active, .left, back])
+        for d in [w.away, w.home] { #expect(try await adder(d, w.group)?.lowercased() == byID.lowercased()) }
+        if !outAgain {
+            _ = await w.ana.send("again", in: w.group)
+            try await eventually("again") { await w.away.said(in: w.group) == ["again"] }
+            #expect(await states(w.away, w.group) == [.active, .left, back])
+        }
+        await stop(w)
+    }
+
+    /// Whatever state it is inserted with, a chain without this account ends closed.
+    @Test func aChainWithoutThisAccountStaysClosed() async throws {
+        let w = try await world(friend: true)
+        let group = try #require(ID16(uuidString: w.group))
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .add([w.benID]))
+        try await reaches(w.home, w.group, [.active])
+        try await w.ana.engine.changeGroup(conversationID: w.group, change: .remove([w.benID]))
+        try await reaches(w.home, w.group, [.active, .left])
+        let chain = try #require(try await w.home.engine.storedChain(of: group))
+        try await w.home.engine.insertAgainForTest(chain, state: .active)
+        #expect(await states(w.home, w.group).last == .left)
         await stop(w)
     }
 

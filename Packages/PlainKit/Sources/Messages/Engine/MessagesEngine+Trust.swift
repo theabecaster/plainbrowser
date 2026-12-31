@@ -697,7 +697,7 @@ extension MessagesEngine {
             sql: """
                 INSERT INTO conversation (server_id, kind, state, muted_until, request_generation, last_activity_at, created_at, peer_contact_id)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(server_id) DO UPDATE SET state = CASE WHEN conversation.state = 3 THEN excluded.state ELSE conversation.state END,
+                ON CONFLICT(server_id) DO UPDATE SET state = CASE WHEN conversation.state IN (2, 3) THEN excluded.state ELSE conversation.state END,
                   peer_contact_id = excluded.peer_contact_id
                 """,
             arguments: [

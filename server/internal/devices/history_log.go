@@ -50,6 +50,9 @@ const (
 	settingsBodyLimit   = 128 << 10
 	settingsBlobVersion = 1
 	historyBlobVersion  = 1
+
+	// historySettleTimeout bounds giving back what a read did not use: the answer waits for it.
+	historySettleTimeout = 5 * time.Second
 )
 
 var (
@@ -125,11 +128,14 @@ func (s *Service) chargeHistoryRead(ctx context.Context, account ids.ID, now tim
 	})
 }
 
-// refundHistoryRead gives back kib a charged read did not use.
+// refundHistoryRead gives back kib a charged read did not use. The count follows the page, not
+// the client: it is settled also when the request has ended.
 func (s *Service) refundHistoryRead(ctx context.Context, account ids.ID, now time.Time, kib int) error {
 	if kib <= 0 {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), historySettleTimeout)
+	defer cancel()
 	_, err := s.Pool.Exec(ctx, `UPDATE rate_counters SET n = greatest(n - $4, 0)
 		WHERE account_id IN ($1, $5) AND kind = $2 AND scope = '' AND window_start = $3`,
 		account, historyReadKind, historyDay(now), kib, ids.ID{})
@@ -425,7 +431,7 @@ func (s *Service) HandleHistoryGet(w http.ResponseWriter, r *http.Request) error
 		return err
 	})
 	if err != nil {
-		if rerr := s.refundHistoryRead(context.WithoutCancel(ctx), sess.Account, now, reserved); rerr != nil {
+		if rerr := s.refundHistoryRead(ctx, sess.Account, now, reserved); rerr != nil {
 			s.Log.Error("history read refund failed", "error", rerr.Error())
 		}
 		return err

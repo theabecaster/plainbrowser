@@ -334,7 +334,8 @@ account's devices accepted, kept once per record id, numbered per account by `po
   cost on the wire: 256 MiB per account (`PLAIN_HISTORY_READ_ACCOUNT_BYTES`, four full restores of
   the 64 MiB cap) and 4 GiB for the whole service (`PLAIN_HISTORY_READ_TOTAL_BYTES`, egress inside
   the cost cap). A read charges its page's largest size before it runs and gets the unused part
-  back after, so concurrent reads pass a budget by at most one page. Past either, reads answer 429 `quota` until the UTC day ends; uploads, forgets and
+  back after, so concurrent reads pass a budget by at most one page. A page that was read counts with
+  what it holds, whether or not the client stayed for it. Past either, reads answer 429 `quota` until the UTC day ends; uploads, forgets and
   everything else go on. The app keeps its cursor and reads on at a later catch-up or `history`
   event, signed in, with no error shown: history arrives late, never lost. `/readyz` shows
   `history_reads` from 80 % of the service's budget (operations 9.2).

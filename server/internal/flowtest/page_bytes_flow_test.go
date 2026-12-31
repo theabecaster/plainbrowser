@@ -240,7 +240,10 @@ func TestHistoryPageBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan int, 1)
-	go func() { done <- e.call("GET", path+"?after=0&limit=500&bytes=1024", d.token, nil).Status }()
+	go func() {
+		defer close(done) // also when the call fails the test and ends this goroutine
+		done <- e.call("GET", path+"?after=0&limit=500&bytes=1024", d.token, nil).Status
+	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for charged() == before && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)

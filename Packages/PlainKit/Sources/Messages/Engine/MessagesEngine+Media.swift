@@ -1185,10 +1185,10 @@ extension MessagesEngine {
     /// The answers to a finalize that say its object is no more (api §9).
     nonisolated static let objectEnded: Set<String> = ["gone", "not_found", "checksum_mismatch"]
 
-    func finalizeUpload(_ object: ID16, token: String) async throws -> Wire.AttachmentFinalizeResponse {
+    func finalizeUpload(_ object: ID16, token: String, with api: MessagesAPI? = nil) async throws -> Wire.AttachmentFinalizeResponse {
         if let time = await reserveWait(bytes: 0) { throw UploadError.waits(time) }
         try Task.checkCancellation()
-        return try await api.call("POST", "/v1/attachments/\(object.uuidString)/finalize", token: token)
+        return try await (api ?? self.api).call("POST", "/v1/attachments/\(object.uuidString)/finalize", token: token)
     }
 
     /// Protocol §9 "Attachment ref".

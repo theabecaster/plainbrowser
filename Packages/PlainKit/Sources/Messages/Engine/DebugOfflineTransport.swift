@@ -28,6 +28,11 @@ final class DebugOfflineTransport: MessagesTransport {
         return try await base.data(for: request, limit: limit)
     }
 
+    func partData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try check()
+        return try await base.partData(for: request)
+    }
+
     func upload(_ request: URLRequest, fromFile file: URL, silence: TimeInterval?, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse {
         try check()
         return try await base.upload(request, fromFile: file, silence: silence, progress: progress)

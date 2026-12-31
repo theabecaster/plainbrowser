@@ -15,6 +15,8 @@ protocol MessagesTransport: Sendable {
     /// A longer answer throws as soon as it shows (its length header, or the byte past the limit),
     /// never read whole first.
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse)
+    /// For a request of an upload in parts: never on a connection a text could wait on.
+    func partData(for request: URLRequest) async throws -> (Data, HTTPURLResponse)
     /// `progress` gets the fraction sent. `silence`: how long it may hear nothing; nil is
     /// `messagesUploadTimeout` for the file's size, whatever limit the request has.
     func upload(_ request: URLRequest, fromFile file: URL, silence: TimeInterval?, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse
@@ -146,6 +148,8 @@ extension MessagesTransport {
         guard data.count <= limit else { throw URLError(.dataLengthExceedsMaximum) }
         return (data, response)
     }
+
+    func partData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await data(for: request) }
 }
 
 extension MessagesTransport {
@@ -185,6 +189,8 @@ extension MessagesTransport {
 /// sets (docs/messages-auth.md §7.1).
 final class URLSessionTransport: MessagesTransport {
     let requests: RequestSessions
+    /// A part takes a slow link for up to a minute, and a text on the same connection waits behind it.
+    let partRequests: RequestSessions
     private let streamSession: URLSession
     private let streamRouter: SessionRouter
     /// One request may run for many minutes on a slow link (a 100 MB video).
@@ -194,10 +200,12 @@ final class URLSessionTransport: MessagesTransport {
     private let longestAnswer: Int
 
     /// All for tests: `protocolClasses`, a stub in place of the network; `eachRequestSession`, called
-    /// with the configuration of each new request session, a large row's too; `now`, the clock of their renewal.
+    /// with the configuration of each new request session, a large row's too, and `eachPartSession`, with
+    /// that of each new one for parts; `now`, the clock of their renewal.
     /// `longestAnswer`: a longer one fails as soon as it shows, for a process with little memory.
     init(
         protocolClasses: [AnyClass]? = nil, eachRequestSession: (@Sendable (URLSessionConfiguration) -> Void)? = nil,
+        eachPartSession: (@Sendable (URLSessionConfiguration) -> Void)? = nil,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }, longestAnswer: Int = .max
     ) {
         self.longestAnswer = longestAnswer
@@ -225,6 +233,11 @@ final class URLSessionTransport: MessagesTransport {
             eachRequestSession?(largeRow)
             return URLSession(configuration: largeRow, delegate: router, delegateQueue: nil)
         }
+        let part = configuration(resourceTimeout: FixedChoices.messagesRequestTimeout * 3)
+        partRequests = RequestSessions(now: now) { router in
+            eachPartSession?(part)
+            return URLSession(configuration: part, delegate: router, delegateQueue: nil)
+        }
         let streaming = configuration(resourceTimeout: FixedChoices.messagesStreamMaxAge)
         // No byte for this long ends the stream.
         streaming.timeoutIntervalForRequest = FixedChoices.messagesStreamSilence
@@ -238,6 +251,7 @@ final class URLSessionTransport: MessagesTransport {
 
     deinit {
         requests.cancelAll()
+        partRequests.cancelAll()
         streamSession.invalidateAndCancel()
         transferSession.invalidateAndCancel()
     }
@@ -247,17 +261,21 @@ final class URLSessionTransport: MessagesTransport {
     }
 
     func data(for request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
-        try await answer(to: request, BoundedDataHandler(limit: limit))
+        try await answer(to: request, BoundedDataHandler(limit: limit), in: requests)
+    }
+
+    func partData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await answer(to: request, BoundedDataHandler(limit: longestAnswer), in: partRequests)
     }
 
     func timedData(for request: URLRequest, forLargeRow: Bool) async throws -> (Data, HTTPURLResponse, AnswerTime) {
         let handler = BoundedDataHandler(limit: longestAnswer, isLong: forLargeRow), started = ContinuousClock.now
-        let (data, response) = try await answer(to: request, handler, forLargeRow: forLargeRow)
+        let (data, response) = try await answer(to: request, handler, in: requests, forLargeRow: forLargeRow)
         return (data, response, handler.time ?? AnswerTime(wait: ContinuousClock.now - started, transfer: .zero))
     }
 
     private func answer(
-        to request: URLRequest, _ handler: BoundedDataHandler, forLargeRow: Bool = false
+        to request: URLRequest, _ handler: BoundedDataHandler, in requests: RequestSessions, forLargeRow: Bool = false
     ) async throws -> (Data, HTTPURLResponse) {
         var request = request
         if forLargeRow { request.timeoutInterval = FixedChoices.messagesLargeRowSilence }

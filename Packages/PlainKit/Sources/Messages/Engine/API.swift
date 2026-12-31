@@ -80,6 +80,7 @@ struct MessagesAPI: Sendable {
     /// send).
     var timeout: TimeInterval? = nil
     private(set) var waitsForItsBody = false
+    private(set) var isOfParts = false
     /// The one fence for authenticated requests: true fails them locally with
     /// `APIError.noLocalToken`, without touching the network.
     var refusesToken: (@Sendable () async -> Bool)? = nil
@@ -102,6 +103,13 @@ struct MessagesAPI: Sendable {
     var waitingForTheBody: MessagesAPI {
         var api = self
         api.waitsForItsBody = true
+        return api
+    }
+
+    /// For the requests of an upload in parts (`MessagesTransport.partData`).
+    var ofParts: MessagesAPI {
+        var api = self
+        api.isOfParts = true
         return api
     }
 
@@ -154,7 +162,14 @@ struct MessagesAPI: Sendable {
         let data: Data, response: HTTPURLResponse, time: AnswerTime
         let onPost = request.httpMethod == "POST" && request.url?.path() != "/v1/history/records" ? onPost : nil
         let started = ContinuousClock.now
-        do { (data, response, time) = try await transport.timedData(for: request, forLargeRow: forLargeRow) } catch {
+        do {
+            if isOfParts {
+                (data, response) = try await transport.partData(for: request)
+                time = AnswerTime(wait: ContinuousClock.now - started, transfer: .zero)
+            } else {
+                (data, response, time) = try await transport.timedData(for: request, forLargeRow: forLargeRow)
+            }
+        } catch {
             if PageSize.isCutOff(error) {
                 onCutOff(error)
                 onPost?(request.httpBody?.count ?? 0, nil)

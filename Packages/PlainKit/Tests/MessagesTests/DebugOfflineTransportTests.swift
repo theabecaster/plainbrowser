@@ -27,12 +27,14 @@ import Testing
         DebugNetwork.offline.store(false, ordering: .relaxed)
         let (data, _) = try await DebugOfflineTransport(base: Base()).data(for: request)
         #expect(data == Data("ok".utf8))
+        #expect(try await DebugOfflineTransport(base: Base()).partData(for: request).0 == data)
     }
 
     @Test func callsFailWhileOffline() async {
         DebugNetwork.offline.store(true, ordering: .relaxed)
         defer { DebugNetwork.offline.store(false, ordering: .relaxed) }
         await #expect(throws: URLError.self) { try await DebugOfflineTransport(base: Base()).data(for: request) }
+        await #expect(throws: URLError.self) { try await DebugOfflineTransport(base: Base()).partData(for: request) }
     }
 
     @Test func anOpenStreamEndsWhenTheSwitchGoesOn() async throws {

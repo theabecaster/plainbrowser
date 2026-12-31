@@ -127,7 +127,7 @@ extension MessagesEngine {
         if let first = scope?.unknownUploads[object.serverID], nowMs < first + Self.unknownWaitMs { throw UploadError.waits(first + Self.unknownWaitMs) }
         if let time = await reserveWait(bytes: 0, key: Self.partWaitsKey) { throw UploadError.waits(time) }
         try Task.checkCancellation()
-        let answer: Wire.AttachmentPartsResponse = try await api.call("GET", "/v1/attachments/\(object.serverID)/parts", token: token)
+        let answer: Wire.AttachmentPartsResponse = try await api.ofParts.call("GET", "/v1/attachments/\(object.serverID)/parts", token: token)
         scope?.unknownUploads[object.serverID] = nil
         return answer
     }
@@ -150,7 +150,7 @@ extension MessagesEngine {
         request.setValue("bytes \(range.lowerBound)-\(range.upperBound - 1)/\(object.size)", forHTTPHeaderField: "Content-Range")
         let started = ContinuousClock.now
         do {
-            let (data, _) = try await api.send(request)
+            let (data, _) = try await api.ofParts.send(request)
             guard let answer = try? Wire.decode(Wire.AttachmentPartResponse.self, from: data) else { throw APIError.transport }
             partPace.stored(body.count, in: ContinuousClock.now - started)
             return answer
@@ -182,7 +182,7 @@ extension MessagesEngine {
             try Task.checkCancellation()
             guard scope?.live == true else { throw CancellationError() }
             do {
-                return try await finalizeUpload(id, token: token)
+                return try await finalizeUpload(id, token: token, with: api.ofParts)
             } catch let error as APIError where error.code == "idempotency_in_progress" {
                 continue
             } catch let error as APIError where error.code == "not_uploaded" {

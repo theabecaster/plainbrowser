@@ -1135,6 +1135,8 @@ once each of its objects is `final`.
   by bytes left), and every `messagesUploadFairTurn`th to the one that waited longest. When none is free,
   the upload of a message that is "Not Delivered" or waits for an accept is given up; never one that
   still has tries. Whole PUTs take no place.
+- Parts, their question and their finalize have connections of their own, so a text never waits behind
+  a part on its connection.
 - Before each part, a text, reaction, edit or unsend that would go now goes first, for at most
   `messagesHistoryHoldLimit`. Texts behind the photo in its own chat still wait for it.
 - "Not Delivered" keeps the upload, so Retry goes on from the stored parts, until its end has

@@ -925,6 +925,33 @@ extension MessagesEngine {
         await s.pair.stop()
     }
 
+    /// The parts, their questions and their finalize have a session of their own, and nothing else is in it.
+    @Test(.timeLimit(.minutes(2))) func aTextInAnotherChatPassesARunningPart() async throws {
+        let s = try await send {
+            await $0.loseAnswer(Self.part, times: 1)
+            await $0.hold(Self.ask)
+        }
+        let cora = await TestDevice.make(transport: s.server, baseURL: Pair.base, secret: "x", sleep: s.pair.sleep, now: { [clock = s.pair.clock] in clock.now })
+        try await cora.signUp(name: "cora", handle: "cora")
+        await cora.engine.setActive(true)
+        let other = try await s.ana.openConversation(withAccount: s.ana.lookUp(handle: "cora").id)
+        try await eventually("the question") { await s.server.waitingCount(Self.ask) == 1 }
+        await s.server.hold(Self.part)
+        await s.server.release(Self.ask)
+        try await eventually("a part is on its way") { await s.server.waitingCount(Self.part) == 1 }
+        _ = await s.pair.ana.send("passes", in: other)
+        try await eventually("the text is there") { await cora.texts(in: other) == ["passes"] }
+        #expect(await s.server.waitingCount(Self.part) == 1)
+        await s.server.release(Self.part)
+        try await arrives(s)
+        let upload = try #require(await s.uploads().first).uuidString
+        let own = await s.server.requests.filter { $0.contains(upload) && ($0.hasSuffix("/parts") || $0.hasSuffix("/finalize")) }
+        #expect(own.contains { $0.hasPrefix("GET") } && own.contains { $0.hasPrefix("PUT") } && own.contains { $0.hasPrefix("POST") })
+        #expect(await s.server.partSession == own)
+        await cora.engine.setActive(false)
+        await s.pair.stop()
+    }
+
     // MARK: The end
 
     /// Counted from the last part by the server's rule, and as the server names it when it is asked,

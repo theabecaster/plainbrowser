@@ -1061,6 +1061,13 @@ actor FakeServer: MessagesTransport {
         for request in pending { _ = try? await answer(request) }
     }
 
+    /// What came in the parts' own session.
+    private(set) var partSession: [String] = []
+    func partData(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        partSession.append("\(request.httpMethod ?? "GET") \(request.url?.path ?? "")")
+        return try await data(for: request)
+    }
+
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if let path = request.url?.path, deferredPaths.contains(where: { path.contains($0) }) {
             deferred.append(request)

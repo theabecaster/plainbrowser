@@ -87,8 +87,14 @@ enum MediaPreparer {
         )
     }
 
-    /// At most 2,048 bytes.
-    static func thumb(of image: CGImage) -> Data? {
+    /// A preview made again to share one body with many (`BodyEncoder.fittingPreviews`).
+    static func smallerThumb(_ jpeg: Data, maxBytes: Int) -> Data? {
+        guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        return thumb(of: image, maxBytes: maxBytes)
+    }
+
+    /// At most 2,048 bytes (protocol §9).
+    static func thumb(of image: CGImage, maxBytes: Int = 2048) -> Data? {
         for side in [FixedChoices.messagesCardThumbPixels, 24, 16] {
             let scale = Double(side) / Double(max(image.width, image.height))
             let w = max(1, Int((Double(image.width) * scale).rounded())), h = max(1, Int((Double(image.height) * scale).rounded()))
@@ -102,7 +108,7 @@ enum MediaPreparer {
             let out = NSMutableData()
             guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
             CGImageDestinationAddImage(destination, small, [kCGImageDestinationLossyCompressionQuality: 0.5] as CFDictionary)
-            if CGImageDestinationFinalize(destination), out.length <= 2048 { return out as Data }
+            if CGImageDestinationFinalize(destination), out.length <= maxBytes { return out as Data }
         }
         return nil
     }
@@ -154,7 +160,7 @@ enum MediaPreparer {
         isMade = true
         return Prepared(
             file: out, mimeType: "video/mp4", width: max(1, w), height: max(1, h),
-            durationMs: UInt64(max(0, seconds.isFinite ? seconds : 0) * 1000), thumb: thumbImage.flatMap(thumb(of:)), byteSize: size(of: out)
+            durationMs: UInt64(max(0, seconds.isFinite ? seconds : 0) * 1000), thumb: thumbImage.flatMap { thumb(of: $0) }, byteSize: size(of: out)
         )
     }
 

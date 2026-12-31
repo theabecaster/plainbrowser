@@ -124,11 +124,15 @@ struct MessagesAPI: Sendable {
         return min(max(seconds, range.lowerBound), range.upperBound)
     }
 
-    /// Sends and returns the 2xx body, or throws `APIError`.
+    /// Sends and returns the 2xx body, or throws `APIError`. `onCutOff` runs first when the link cut
+    /// the answer off (`PageSize.isCutOff`).
     @discardableResult
-    func send(_ request: URLRequest) async throws(APIError) -> (Data, Int) {
+    func send(_ request: URLRequest, onCutOff: () -> Void = {}) async throws(APIError) -> (Data, Int) {
         let data: Data, response: HTTPURLResponse
-        do { (data, response) = try await transport.data(for: request) } catch { throw .transport }
+        do { (data, response) = try await transport.data(for: request) } catch {
+            if PageSize.isCutOff(error) { onCutOff() }
+            throw .transport
+        }
         if serverTime !== ServerTime.shared {
             serverTime.observe(response)
         }
@@ -155,6 +159,22 @@ struct MessagesAPI: Sendable {
         do { return try Wire.decode(Response.self, from: data) } catch {
             throw .http(status: 0, code: "decode", body: data, retryAfter: nil)
         }
+    }
+
+    /// The next page of a list read in order, with as many rows as `size` says; `size` learns from
+    /// how it went. `path` ends in `limit=`.
+    func page<Response: PagedAnswer>(_ path: String, size: PageSize, token: String?) async throws(APIError) -> Response {
+        let rows = size.rows
+        let built = try await request("GET", path + String(rows), token: token)
+        let started = ContinuousClock.now
+        let (data, _) = try await send(built) { size.wasCutOff(asked: rows) }
+        let took = ContinuousClock.now - started
+        let page: Response
+        do { page = try Wire.decode(Response.self, from: data) } catch {
+            throw .http(status: 0, code: "decode", body: data, retryAfter: nil)
+        }
+        size.arrived(rows: page.rowCount, after: took)
+        return page
     }
 
     /// For an endpoint whose answer may have no body (a 204, or an old server): nil then.

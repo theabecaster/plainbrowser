@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
@@ -441,6 +442,8 @@ final class AccountSession {
     var transferShown: [String: Double] = [:]
     /// Sends staging or committing their rows, by message client id.
     let pendingAdmissions = PendingAdmissions()
+    /// Edits, unsends and reactions on their way into the outbox (`sendsGoing`).
+    var actsBeingStored = 0
     /// Made when first needed, removed on retire.
     var stagingFolder: URL?
     var transfersRecovered = false
@@ -600,6 +603,8 @@ final class AccountSession {
     /// asked for before is not taken after, and whether the store still has to take it.
     var queueResets = 0
     var queueResetOwed = false
+    let queuePage = PageSize(whole: FixedChoices.messagesQueuePage)
+    let historyPage = PageSize(whole: FixedChoices.messagesHistoryPage)
 
     /// What this device last told each conversation about its own typing.
     var typingOut: [ID16: TypingOut] = [:]

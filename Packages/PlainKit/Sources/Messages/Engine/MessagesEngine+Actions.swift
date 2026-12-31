@@ -839,6 +839,8 @@ extension MessagesEngine {
 
     private func performEdit(messageID: String, conversationID: String, text: String, mentions: [OutgoingMention]) async throws {
         guard let s = scope, let startStore = s.store, let own = s.own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        s.actsBeingStored += 1
+        defer { s.actsBeingStored -= 1 }
         let now = nowMs
         // The new text's mentions, cleaned and trimmed as a new message's.
         let chain = await chain(of: conversation)
@@ -928,6 +930,8 @@ extension MessagesEngine {
 
     private func performUnsend(messageID: String, conversationID: String, retracting: Bool) async throws -> Bool {
         guard let s = scope, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        s.actsBeingStored += 1
+        defer { s.actsBeingStored -= 1 }
         // Wins in memory only if cancellation beat `claimCommit()`; after that the committed
         // message's durable path decides. Before `s.store`, so an Undo while a send awaits boot
         // works.
@@ -1012,7 +1016,9 @@ extension MessagesEngine {
     }
 
     private func performReact(emoji: String?, messageID: String, conversationID: String) async throws {
-        guard let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        guard let s = scope, let store, let own, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        s.actsBeingStored += 1
+        defer { s.actsBeingStored -= 1 }
         let now = nowMs
         let sampledNow = sampledServerNowMs
         let tappedAtMs = sampledNow ?? now

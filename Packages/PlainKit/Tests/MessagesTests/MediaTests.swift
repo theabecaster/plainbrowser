@@ -323,14 +323,14 @@ import UniformTypeIdentifiers
         let pair = try await Pair.make()
         let picks = Picks()
         try await introduce(pair)
-        await pair.ana.engine.mediaSendsEnd()
+        await pair.ana.engine.sendsEnd()
         await pair.server.hold("/bucket/")
         let id = await send([OutgoingAttachment(kind: .photo, file: picks.photo())], from: pair.ana, in: pair.conversation)
         try await eventually("uploading") { await pair.server.waitingCount("/bucket/") == 1 }
         await pair.ana.engine.setActive(false)
         // Judged the moment the wait ends, begun while the upload stands still.
         async let atTheEnd: MessageItem.Delivery? = {
-            await pair.ana.engine.mediaSendsEnd()
+            await pair.ana.engine.sendsEnd()
             return await self.item(id, on: pair.ana, in: pair.conversation)?.delivery
         }()
         await pair.server.release("/bucket/")

@@ -183,10 +183,10 @@ extension AppServices {
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 service.setActive(false)
-                // What is being sent goes on for the short time iOS gives; the rest starts again
-                // when Plain is back.
-                let sends = Task { await service.mediaSendsEnd() }
-                let time = BackgroundWork.begin("Plain.sendMedia", onExpire: Self.expiration(cancelling: sends))
+                // What the person sent goes on for the short time iOS gives; the rest goes when
+                // Plain is back.
+                let sends = Task { await service.sendsEnd() }
+                let time = BackgroundWork.begin("Plain.send", onExpire: Self.expiration(cancelling: sends))
                 Task {
                     await sends.value
                     time?.end()

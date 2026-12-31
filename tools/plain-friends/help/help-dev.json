@@ -16882,6 +16882,28 @@
      "text": "A group no longer stops working when you take more than 30 days to accept a friend's changed identity."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A message you send just before you leave Plain now has time to go out."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Waiting messages now arrive on a very slow connection, a few at a time."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "An album of many detailed photos sends again."
+    }
+   ]
   }
  ]
 }

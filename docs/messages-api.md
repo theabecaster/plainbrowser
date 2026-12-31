@@ -642,6 +642,9 @@ because something failed for a moment:
   every row after it unacknowledged, and is tried again with the backoff of client rule 6.
 - A page whose rows move the cursor nowhere and do not reach `head` ends the paging. The next try
   waits as after a failure.
+- A page the link cut off (a timeout, a lost connection) is asked for again with a smaller `limit`,
+  down to 1, after the usual wait; the size grows back as the pages' own speed allows. The pages of
+  `GET /v1/history/records` do the same.
 - A `head` below the cursor means the same as `ack_ahead`: the device's queue started again (a
   restore). The client goes back to cursor 0 and acknowledges nothing before it has read from there;
   what it holds already it skips.

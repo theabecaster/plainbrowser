@@ -368,8 +368,8 @@ public final class MessagesService {
         Task { await (backend as? MessagesEngine)?.setNetworkIsFree(free) }
     }
 
-    /// Returns when no photo, video or file is on its way up any more.
-    public func mediaSendsEnd() async { await (backend as? MessagesEngine)?.mediaSendsEnd() }
+    /// Returns when nothing the person sent is due or on its way any more.
+    public func sendsEnd() async { await (backend as? MessagesEngine)?.sendsEnd() }
 
     /// The APNs device token, from `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`.
     public func registerPushToken(_ token: Data, sandbox: Bool) {

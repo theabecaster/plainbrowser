@@ -125,6 +125,15 @@ extension FixedChoices {
     /// Queue rows asked for per page (api §6: at most 500; 200 is the server's default and keeps
     /// one page's decrypt-and-store transaction short).
     public static let messagesQueuePage = 200
+    /// History records asked for per page (api §4C: at most 500; 200 is the server's default).
+    public static let messagesHistoryPage = 200
+    /// The sizes after a page the link cut off. A request may last 60 s: 200 short texts (227 KB)
+    /// do not come at 20 kbit/s, 25 do, and 7 come at 5 kbit/s. Big steps, because each try that
+    /// fails can cost the whole 60 s; down to one, because one large row is about 22 KB.
+    public static let messagesSmallerPages = [25, 7, 1]
+    /// A page grows only to a size that would arrive within this at the speed just seen: half the
+    /// 60 s, since rows differ in size.
+    public static let messagesPageRoom: Duration = .seconds(30)
     /// The "visible" signal's period while a conversation is on screen (api §7: a 15 s signal,
     /// repeated every 10 s).
     public static let messagesVisibleInterval: TimeInterval = 10
@@ -251,6 +260,12 @@ extension FixedChoices {
     /// How often the app looks whether what was being sent when it left the screen has gone, to
     /// give iOS its background time back.
     public static let messagesSendsEndLook: Duration = .milliseconds(500)
+    /// After Plain left the screen, a failed send whose next try comes within this long still holds
+    /// iOS's background time: the ladder's first steps. The later ones outlast what iOS gives.
+    public static let messagesSendsEndNextTry: TimeInterval = 5
+    /// The longest a send without a photo or file holds that time: about what iOS gives, so the
+    /// wait ends by itself where iOS does not end it.
+    public static let messagesSendsEndLimit: TimeInterval = 30
     /// The larger videos that load by themselves while their chat is open on a free network (no
     /// cellular, no hotspot, no Low Data Mode): the newest ones only, so a chat with years of
     /// videos never fills the phone because it was opened once. Older ones load on a tap.

@@ -2282,7 +2282,8 @@ iOS hands a launch from a notification only to a delegate that is set before the
 - Read positions only move up. "Not in the unread summary" never means "read".
 - A muted chat raises no badge, except for a mention of the person or a reply to them.
 - Group notices come from the verified membership changes. They are never unread and never the list's preview.
-- A reply from a notification sends under a background task, because the send loop runs only while Plain is active.
+- A reply from a notification sends under a background task, because the send loop starts only while Plain is active.
+- After Plain is left, its send loop goes on for the short time iOS gives, held while anything the person sent is due or on its way (`sendsEnd`). A message held for an accept, or whose next try is far off, gives that time back at once.
 
 ### Messages: nothing lost without notice
 

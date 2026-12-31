@@ -52,6 +52,10 @@ struct MessagesEngineConfiguration: Sendable {
     var historyBatchPause: TimeInterval = FixedChoices.messagesHistoryBatchPause
     /// How long texts hold history back before one record goes.
     var historyHoldLimit: TimeInterval = FixedChoices.messagesHistoryHoldLimit
+    /// From one history page to the next on a slow link.
+    var historyPageGap: TimeInterval = FixedChoices.messagesHistoryPageGap
+    /// Pages one history pass reads at most; the next goes on from there.
+    var historyPagesPerPass = 10_000
     /// A POST that took longer says that a whole history upload would hold up the texts.
     var slowPost: Duration = FixedChoices.messagesSlowPost
     var pictureUploadShare: Duration = FixedChoices.messagesPictureUploadShare
@@ -372,6 +376,7 @@ actor MessagesEngine: MessagesBackend {
     /// For what a sign-out left: its session, and that one's size, are gone by then.
     let leftoversUpload = PageSize(whole: FixedChoices.messagesHistoryUpload, quick: FixedChoices.messagesUploadQuick)
     let linkPace: LinkPace
+    nonisolated let pagePace = PagePace()
     let api: MessagesAPI
     /// The live session's, for answers, which come in outside the actor.
     nonisolated let liveReach: Mutex<ServerReach>
@@ -3108,6 +3113,7 @@ actor MessagesEngine: MessagesBackend {
             // Before anything suspends: a quick return to the front starts its own.
             scope?.pathTask?.cancel()
             scope?.pathTask = nil
+            pagePace.forget()
             // Each activation syncs the settings anyway.
             scope?.stopSettingsRetry()
             scope?.settingsRetries = (0, 0)

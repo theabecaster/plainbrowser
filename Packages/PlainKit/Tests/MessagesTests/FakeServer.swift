@@ -415,6 +415,35 @@ actor FakeServer: MessagesTransport {
         return answer
     }
 
+    /// The `bytes` beside each of them, nil where the page may have any size.
+    private var pageBytes: [String: [Int?]] = [:]
+    func pageBytes(_ path: String, of name: String) -> [Int?] { pageBytes["\(name) \(path)"] ?? [] }
+    /// As a server from before `bytes`.
+    private var ignoresPageBytes = false
+    func ignorePageBytes() { ignoresPageBytes = true }
+    /// What the link does to an account's answers, told and not waited for. `perSecond` bytes.
+    private var links: [String: (roundTrip: Duration, perSecond: Double)] = [:]
+    func setLink(_ name: String, roundTrip: Duration = .milliseconds(50), perSecond: Double?) {
+        links[name] = perSecond.map { (roundTrip, $0) }
+    }
+
+    func timedData(for request: URLRequest, forLargeRow: Bool) async throws -> (Data, HTTPURLResponse, AnswerTime) {
+        let (data, response) = try await data(for: request)
+        let link = session(request).flatMap { links[$0.name] }
+        return (data, response, AnswerTime(wait: link?.roundTrip ?? .zero, transfer: .seconds(link.map { Double(data.count) / $0.perSecond } ?? 0)))
+    }
+
+    /// As many whole rows as `bytes` holds, and one at least.
+    private func fitting(_ rows: [[String: Any]], _ query: [URLQueryItem]) -> [[String: Any]] {
+        guard !ignoresPageBytes, let most = query.first(where: { $0.name == "bytes" })?.value.flatMap(Int.init) else { return rows }
+        var size = 100
+        let count = rows.prefix {
+            size += ((try? JSONSerialization.data(withJSONObject: $0))?.count ?? 0) + 1
+            return size <= most
+        }.count
+        return Array(rows.prefix(max(count, 1)))
+    }
+
     /// When each reserve of an attachment came, on the server's clock (`useClock`).
     private(set) var reserveTimes: [UInt64] = []
     /// The silence limit of each upload to the bucket.
@@ -980,6 +1009,8 @@ actor FakeServer: MessagesTransport {
         if method == "GET", let name = session(request)?.name,
            let limit = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "limit" })?.value.flatMap(Int.init) {
             pageLimits["\(name) \(path)", default: []].append(limit)
+            let bytes = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "bytes" }?.value.flatMap(Int.init)
+            pageBytes["\(name) \(path)", default: []].append(bytes)
         }
         for (key, left) in failures where left > 0 && path.contains(key) {
             failures[key] = left - 1
@@ -1431,7 +1462,7 @@ actor FakeServer: MessagesTransport {
             let page = (history[session.name] ?? []).filter { $0.pos > after }.prefix(limit).map {
                 ["pos": $0.pos, "id": Base64URL.encode($0.id), "blob": Base64URL.encode($0.blob)] as [String: Any]
             }
-            return (200, ["records": Array(page), "head": historyHeads[session.name] ?? 0, "floor": historyFloors[session.name] ?? 0])
+            return (200, ["records": fitting(page, query), "head": historyHeads[session.name] ?? 0, "floor": historyFloors[session.name] ?? 0])
         case ("POST", "history") where path == "/v1/history/forget":
             guard session.device != nil else { return error(403, "device_required") }
             guard let ids = (body["ids"] as? [String])?.compactMap(Base64URL.decode), !ids.isEmpty else {
@@ -1552,7 +1583,7 @@ actor FakeServer: MessagesTransport {
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let after = UInt64(query.first { $0.name == "after" }?.value ?? "0") ?? 0
             let limit = Int(query.first { $0.name == "limit" }?.value ?? "200") ?? 200
-            var rows = Array((queues[device] ?? []).filter { ($0["q"] as? UInt64 ?? 0) > after }.prefix(limit))
+            var rows = fitting(Array((queues[device] ?? []).filter { ($0["q"] as? UInt64 ?? 0) > after }.prefix(limit)), query)
             if let ends = queueEnds[device]?.uuidString,
                let last = rows.firstIndex(where: { $0["kind"] as? String == "commit" && $0["conversation_id"] as? String == ends }) {
                 rows = Array(rows[...last])

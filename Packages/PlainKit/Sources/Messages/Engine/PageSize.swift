@@ -13,6 +13,8 @@ final class PageSize: Sendable {
     /// For uploads, which share the way up with the texts: a cut-off goes straight to the smallest,
     /// and only one that arrived within this makes the next larger.
     private let quick: Duration?
+    /// `cutAt`: the rows asked for by the last page cut off since one arrived.
+    private let large = Mutex<(cutAt: Int?, isNext: Bool)>((nil, false))
 
     init(whole: Int, quick: Duration? = nil) {
         self.quick = quick
@@ -21,9 +23,20 @@ final class PageSize: Sendable {
     }
 
     var rows: Int { current.withLock { $0 } }
+    /// What was cut off can only be one large row: the next try gets the time such a row needs
+    /// (`FixedChoices.messagesLargeRowSilence`), or it would be cut off for ever. Told by the second
+    /// cut-off in a row: one alone is far more often a link that went silent for a moment, and the
+    /// long wait would hold the texts after its return.
+    var needsTime: Bool { large.withLock { $0.isNext } }
 
-    /// `asked`, not the size of now: two reads cut off together count once.
-    func wasCutOff(asked: Int) {
+    /// `asked`, not the size of now: two reads cut off together count once. `bytes`: what the page
+    /// was to have at most.
+    func wasCutOff(asked: Int, bytes: Int? = nil) {
+        large.withLock { large in
+            let isSecond = large.cutAt.map { asked < $0 || asked == 1 } ?? false
+            if isSecond, asked == 1 || (bytes ?? .max) <= FixedChoices.messagesFirstPageBytes { large.isNext = true }
+            large.cutAt = min(large.cutAt ?? asked, asked)
+        }
         let smaller = quick == nil ? steps.first { $0 < asked } ?? 1 : 1
         current.withLock { $0 = min($0, smaller) }
     }
@@ -31,6 +44,7 @@ final class PageSize: Sendable {
     /// One step up when that page would come in time at the speed `rows` rows just had. One, since
     /// a few short rows say little of 200 others; on a good link the steps cost three quick pages.
     func arrived(rows: Int, after time: Duration) {
+        large.withLock { $0 = (nil, false) }
         guard rows > 0 else { return }
         current.withLock { size in
             guard let larger = steps.last(where: { $0 > size }),
@@ -40,11 +54,116 @@ final class PageSize: Sendable {
         }
     }
 
+    /// In a cut-off's `userInfo`: the connection never came up, so nothing was asked and it says
+    /// nothing of the page's size.
+    static let neverConnected = "PlainNeverConnected"
+
+    static func isOfThePage(_ error: any Error) -> Bool {
+        isCutOff(error) && (error as? URLError)?.userInfo[neverConnected] == nil
+    }
+
     /// Whether `error` ended an answer for want of speed or of a steady link. No network at all, or
     /// a cancelled request, says nothing of the page's size.
     static func isCutOff(_ error: any Error) -> Bool {
         [.timedOut, .networkConnectionLost].contains((error as? URLError)?.code)
     }
+}
+
+/// How many bytes a page of the queue or of the history log may have, by the speed the last one came
+/// with: texts then show after seconds on a weak link, not after a page of 200. With nothing known
+/// the first page is small, so a good link pays one request more. For the network, whichever account
+/// is signed in.
+final class PagePace: Sendable {
+    /// The size one page asks for, and the network it was asked on.
+    struct Ask: Sendable {
+        /// Nil: a whole page.
+        let bytes: Int?
+        fileprivate let network: Int
+    }
+
+    private enum Seen {
+        case nothing
+        /// A whole page comes in time.
+        case whole
+        /// It may, but the page was too short to tell the round trip from the speed. This one surely
+        /// comes in time.
+        case unsure(bytes: Int)
+        case slow(bytes: Int)
+    }
+
+    private struct State {
+        var seen = Seen.nothing
+        var at: ContinuousClock.Instant?
+        /// Raised with each network: an answer to an older one says nothing of this one.
+        var network = 0
+    }
+
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private let state = Mutex(State())
+
+    init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) { self.now = now }
+
+    private func seen(_ state: State) -> Seen {
+        guard let at = state.at, now() - at < FixedChoices.messagesPageSpeedKept else { return .nothing }
+        return state.seen
+    }
+
+    var queuePage: Ask {
+        state.withLock { state in
+            let bytes: Int? = switch seen(state) {
+            case .nothing: FixedChoices.messagesFirstPageBytes
+            case .whole: nil
+            case .unsure(let bytes), .slow(let bytes): bytes
+            }
+            return Ask(bytes: bytes, network: state.network)
+        }
+    }
+
+    /// Half of the queue's on a slow link, so a text waits half as long behind it. Else whole: the
+    /// queue is read first, and a first page here that crawls or is cut off tells.
+    var historyPage: Ask {
+        state.withLock { state in
+            var bytes: Int?
+            if case .slow(let most) = seen(state) { bytes = max(most / 2, FixedChoices.messagesPageBytesLeast) }
+            return Ask(bytes: bytes, network: state.network)
+        }
+    }
+
+    /// A page of `count` bytes came.
+    func arrived(_ count: Int, to ask: Ask, in time: AnswerTime) {
+        // A page asked for smaller than that tells with half of what was asked.
+        guard count >= min(FixedChoices.messagesPageSpeedBytes, (ask.bytes ?? .max) / 2) else { return }
+        let whole = Double(FixedChoices.messagesWholePageBytes), room = FixedChoices.messagesSmallPageTime / .seconds(1)
+        let wait = time.wait / .seconds(1), transfer = max(time.transfer / .seconds(1), 0.001)
+        // The least the link can do. A TLS record shows its first byte with its last, so the wait may
+        // hide all of a short page.
+        let least = Double(count) / (wait + transfer)
+        // The most: the wait was the round trip, as far as one is usual.
+        let most = Double(count) / (transfer + max(0, wait - FixedChoices.messagesUsualRoundTrip / .seconds(1)))
+        let bytes = max(Int(min(least * room, whole)), FixedChoices.messagesPageBytesLeast)
+        state.withLock { state in
+            guard ask.network == state.network else { return }
+            var next = bytes, isSlow = most * room < whole
+            // A link that was slow is believed step by step.
+            if case .slow(let last) = seen(state) {
+                next = min(bytes, (ask.bytes ?? last) * 4)
+                isSlow = true
+            }
+            state.seen = next >= FixedChoices.messagesWholePageBytes ? .whole : isSlow ? .slow(bytes: next) : .unsure(bytes: next)
+            state.at = now()
+        }
+    }
+
+    func wasCutOff(_ ask: Ask) {
+        state.withLock { state in
+            guard ask.network == state.network else { return }
+            state.seen = .slow(bytes: ask.bytes.map { max($0 / 2, FixedChoices.messagesPageBytesLeast) } ?? FixedChoices.messagesFirstPageBytes)
+            state.at = now()
+        }
+    }
+
+    /// Another network, or nobody watches whether it is.
+    func forget() { state.withLock { $0 = State(network: $0.network + 1) } }
 }
 
 /// Whether history has to start small: a POST was slow, or none large enough to tell has been timed on

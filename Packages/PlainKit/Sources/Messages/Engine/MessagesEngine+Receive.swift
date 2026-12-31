@@ -37,12 +37,14 @@ extension MessagesEngine {
         if s.pathTask == nil, let returns = config.networkReturns {
             // The watch does not tell what changed while Plain was away.
             linkPace.forget()
+            pagePace.forget()
             s.pathTask = Self.$bound.withValue(key) {
                 LifecycleGateContext.$heldEngines.withValue([]) {
                     Task { [weak self] in
                         for await _ in returns() {
                             guard let self else { return }
                             self.linkPace.forget()
+                            self.pagePace.forget()
                             await self.serverMayBeBack()
                         }
                     }
@@ -405,6 +407,8 @@ extension MessagesEngine {
                 drainReadLc = nil
             }
             guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+            // Nobody watches the network in the background.
+            if !active { pagePace.forget() }
             queueDrains += 1
             defer { queueDrains -= 1 }
             var asked: UInt64?
@@ -424,7 +428,7 @@ extension MessagesEngine {
                 asked = cursor
                 let page: Wire.QueuePage
                 do {
-                    page = try await api.page("/v1/queue?after=\(cursor)&limit=", size: s.queuePage, token: token)
+                    page = try await api.page("/v1/queue?after=\(cursor)&limit=", size: s.queuePage, ask: pagePace.queuePage, pace: pagePace, token: token)
                 } catch {
                     if let error = error as? APIError {
                         if await resolveBareSessionInvalid(error, token: token) != nil { return false }

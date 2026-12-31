@@ -614,6 +614,19 @@ A server that does not know `bytes` ignores it. A client that sends it must ther
 `limit` allows, however much larger than it asked for, and lower `limit` when such a page does not
 get through.
 
+**What the app asks for [app]** (`PagePace`, values in `FixedChoices`). With nothing known of the
+link, the queue's first page asks for 4,096 bytes, in the background too. Its speed decides the
+next: a link that brings 200 short texts within 12 s gets pages without `bytes`, at once; a slower
+one gets what comes in 12 s, at most four times the last page. The speed is the least the link can
+have: a TLS record shows its first byte with its last, so a short page cannot tell the round trip
+from the speed, and the next one is then only as large as surely comes in 12 s. The speed holds for
+2 minutes while Plain is in front, and ends with a change of network; in the background each read
+starts anew. A page that is cut off lowers both `bytes` and `limit`. The second cut-off in a row, of
+a page asked for with 4,096 bytes or fewer or with one row, means one large row: the next try has a
+connection of its own and may take as long as that row needs at 5 kbit/s. A try whose connection
+never came up counts for nothing. The size never changes what is processed or acknowledged. The
+history log uses the same speed (account data §4.4).
+
 Rules:
 
 1. **[app]** A row is processed when it is committed to `messages.sqlite` as a message, a pending

@@ -346,7 +346,8 @@ struct Pair {
     static func make(
         activate: Bool = true, shared: MessagesSharedFiles? = nil, requests: Bool = false,
         beforeSleep: (@Sendable (TimeInterval) async -> Void)? = nil,
-        folder: URL? = nil, configureAna: (@Sendable (inout MessagesEngineConfiguration) -> Void)? = nil
+        folder: URL? = nil, configureAna: (@Sendable (inout MessagesEngineConfiguration) -> Void)? = nil,
+        configureBen: (@Sendable (inout MessagesEngineConfiguration) -> Void)? = nil
     ) async throws -> Pair {
         let server = FakeServer()
         if requests { await server.setDMRequestsAtCreate(true) }
@@ -367,7 +368,7 @@ struct Pair {
             try? await Task.sleep(for: .milliseconds(5))
         }
         let ana = await TestDevice.make(transport: server, baseURL: base, secret: "x", directory: folder?.appending(path: "ana"), sleep: sleep, now: { clock.now }, shared: shared, configure: configureAna)
-        let ben = await TestDevice.make(transport: server, baseURL: base, secret: "x", directory: folder?.appending(path: "ben"), sleep: sleep, now: { clock.now })
+        let ben = await TestDevice.make(transport: server, baseURL: base, secret: "x", directory: folder?.appending(path: "ben"), sleep: sleep, now: { clock.now }, configure: configureBen)
         // The test clock stands still while a card waits for its picture's upload. Any engine wait
         // moves the clock by its whole length in 5 ms, so on a loaded Mac the outbox's 60 s wait
         // would end before the upload, and the card would go without its picture. The engines are

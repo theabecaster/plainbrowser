@@ -48,6 +48,12 @@ actor WaitingServer: MessagesTransport {
         return try await base.data(for: request)
     }
 
+    func timedData(for request: URLRequest, forLargeRow: Bool) async throws -> (Data, HTTPURLResponse, AnswerTime) {
+        if request.url?.path == "/v1/queue" { return try await base.timedData(for: request, forLargeRow: forLargeRow) }
+        let (data, response) = try await data(for: request)
+        return (data, response, AnswerTime(wait: .zero, transfer: .zero))
+    }
+
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
         if isOffline { throw URLError(.notConnectedToInternet) }
         return try await base.stream(for: request)

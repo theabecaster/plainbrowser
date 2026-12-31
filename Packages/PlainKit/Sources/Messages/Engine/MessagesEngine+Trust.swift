@@ -476,7 +476,9 @@ extension MessagesEngine {
         guard let first = commits.first else { return nil }
         let actors = commits.map { (account: $0.commit.commit.actorAccount, device: $0.commit.commit.actorDevice) }
         if isForRow { try await requirePins(actors.map(\.account)) } else { await loadPins(actors.map(\.account)) }
-        let isAnswered = await learnEarlierDevices(actors)
+        // Only where a chain can be built without them: with none, a send fails for good.
+        let canRest = !isForRow && first.commit.commit.kind == .dm && historicalKey(actors[0].account, actors[0].device) != nil
+        let isAnswered = await learnEarlierDevices(actors, restsAfterFailure: canRest)
         if isForRow, !isAnswered { throw APIError.transport }
         var chain: MembershipChain?
         if first.commit.commit.kind == .dm {
@@ -506,14 +508,21 @@ extension MessagesEngine {
 
     /// A commit signed by a device no list here holds (a phone since replaced): the account's
     /// earlier lists are fetched once a run and stored, so the chain can be built again after a
-    /// relaunch too. A fetch that did not answer is tried again at the next need. False: one did not.
+    /// relaunch too. A fetch that did not answer is tried again at the next need, or with
+    /// `restsAfterFailure` after a short rest. False: one did not answer.
     @discardableResult
-    func learnEarlierDevices(_ actors: [(account: ID16, device: ID16)]) async -> Bool {
+    func learnEarlierDevices(_ actors: [(account: ID16, device: ID16)], restsAfterFailure: Bool = false) async -> Bool {
         await withSession(orElse: false) {
             var isAnswered = true
             let missing = Set(actors.filter { historicalKey($0.account, $0.device) == nil }.map(\.account))
             for account in missing where trust[account] != nil && !listHistoryDone.contains(account) {
                 guard let s = scope else { return false }
+                let now = nowMs, rest = UInt64(FixedChoices.messagesListHistoryRetryDelay * 1000)
+                // A clock set back ends the rest.
+                if restsAfterFailure, let failed = s.listHistoryFailed[account], now >= failed, now - failed < rest {
+                    isAnswered = false
+                    continue
+                }
                 let key = s.key
                 let fetch = s.listHistoryFetches[account] ?? Self.$bound.withValue(key) {
                     Task { await self.keepEarlierLists(of: account) }
@@ -522,6 +531,7 @@ extension MessagesEngine {
                 let done = await fetch.value
                 guard let s = scope else { return false }
                 if s.listHistoryFetches[account] == fetch { s.listHistoryFetches[account] = nil }
+                s.listHistoryFailed[account] = done ? nil : nowMs
                 if done { s.listHistoryDone.insert(account) } else { isAnswered = false }
             }
             return isAnswered

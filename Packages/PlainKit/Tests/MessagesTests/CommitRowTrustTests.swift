@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Messages
 import MessagesCore
@@ -237,9 +238,9 @@ extension MessagesEngine {
     // MARK: Lists this phone does not have
 
     /// Cat, whom Ben has a pin of and shares no chat with.
-    private func known(cloud: InMemorySecretStore? = nil) async throws -> (server: FakeServer, ben: TestDevice, cat: TestDevice, account: ID16) {
+    private func known(cloud: InMemorySecretStore? = nil, clock: TestClock = TestClock()) async throws -> (server: FakeServer, ben: TestDevice, cat: TestDevice, account: ID16) {
         let server = FakeServer()
-        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
+        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", now: { clock.now })
         let cat = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", cloud: cloud)
         try await ben.signUp(name: "ben", handle: "ben")
         try await cat.signUp(name: "cat", handle: "cat")
@@ -359,8 +360,8 @@ extension MessagesEngine {
 
     /// A DM whose second create commit is signed by a phone Cat has since removed, and Ben's phone
     /// has neither its chain nor the list with that phone, nor can it read one now.
-    private func dmInPart(openedByCat: Bool) async throws -> (server: FakeServer, ben: TestDevice, cat: TestDevice, id: String, dm: ID16, second: SignedCommit) {
-        let (server, ben, cat, account) = try await known()
+    private func dmInPart(openedByCat: Bool, clock: TestClock = TestClock()) async throws -> (server: FakeServer, ben: TestDevice, cat: TestDevice, id: String, dm: ID16, second: SignedCommit) {
+        let (server, ben, cat, account) = try await known(clock: clock)
         let id = openedByCat
             ? try await cat.engine.openConversation(withAccount: await ben.accountID)
             : try await ben.engine.openConversation(withAccount: account.uuidString)
@@ -475,6 +476,25 @@ extension MessagesEngine {
         await ben.engine.resumeHeld(from: nil)
         #expect(try await count("held_commit") == 0)
         if state == .deleted { #expect(await ben.engine.chain(of: dm)?.receive.count == 3) }
+        await stop(ben, cat)
+    }
+
+    /// Sending and showing use what is known, and do not repeat a request that just failed. A queue
+    /// row always asks.
+    @Test func aFailedListHistoryIsNotAskedForAtEachSend() async throws {
+        let clock = TestClock()
+        let (server, ben, cat, _, dm, _) = try await dmInPart(openedByCat: false, clock: clock)
+        let before = await server.count("/devices/history")
+        func asked() async -> Int { await server.count("/devices/history") - before }
+        for _ in 0..<3 { #expect(await ben.engine.chain(of: dm)?.receive.count == 1) }
+        #expect(await asked() == 1)
+        await #expect(throws: (any Error).self) { try await ben.engine.storedChain(of: dm) }
+        #expect(await asked() == 2)
+        clock.advance(FixedChoices.messagesListHistoryRetryDelay)
+        for _ in 0..<2 { _ = await ben.engine.chain(of: dm) }
+        #expect(await asked() == 3)
+        await server.refuse("/devices/history", times: 0, status: 503, code: "unavailable")
+        #expect(try await ben.engine.storedChain(of: dm)?.receive.count == 2)
         await stop(ben, cat)
     }
 

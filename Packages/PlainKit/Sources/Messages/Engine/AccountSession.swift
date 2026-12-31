@@ -593,6 +593,8 @@ final class AccountSession {
     /// and the fetches a second caller waits for.
     var listHistoryDone: Set<ID16> = []
     var listHistoryFetches: [ID16: Task<Bool, Never>] = [:]
+    /// When a fetch last did not answer (`nowMs`).
+    var listHistoryFailed: [ID16: UInt64] = [:]
 
     /// What this device last told each conversation about its own typing.
     var typingOut: [ID16: TypingOut] = [:]

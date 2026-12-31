@@ -98,6 +98,11 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// mention of Mira, who left, reads as plain words. Opening Run club plays a mention arriving
         /// (`playMention`).
         case mentions
+        #if DEBUG
+        /// The media world, where opening Ivy's conversation plays photos coming in over a slow link
+        /// (`playSlowPhotos`).
+        case slowPhotos = "slow-photos"
+        #endif
         /// A chat's gallery: the media world, and Trail Crew, whose gallery holds 3,000 items over 18
         /// months.
         case gallery
@@ -210,6 +215,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
     @ObservationIgnored private var teamChat: TeamChat?
     @ObservationIgnored private var emptyTeamChat: (@MainActor () -> TeamChat)?
     var transfers: [UUID: Double] = [:]
+    var itemTransfers: [UUID: [Int: Double]] = [:]
+    #if DEBUG
+    @ObservationIgnored var slowPhotosPlay: Task<Void, Never>?
+    #endif
     var membership: [UUID: [ChatMember]] = [:]
     private var drafts: [UUID: String] = [:]
     private var draftMentionList: [UUID: [ChatComposerMention]] = [:]
@@ -246,6 +255,12 @@ public final class MessagesFixtureModel: MessagesUIModel {
             restoreKeptPinOrderForTest()
             #endif
         }
+        #if DEBUG
+        if scenario == .slowPhotos {
+            buildSlowPhotos()
+            return
+        }
+        #endif
         guard scenario != .empty, scenario != .setupWaiting, scenario != .setupFresh, scenario != .setupJoin else { return }
         if scenario == .media || scenario == .hidden || scenario == .gallery {
             buildMedia()
@@ -357,6 +372,9 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
     public func setVisible(_ visible: Bool, conversation: UUID, screen: UUID) {
         if visible { markRead(conversation) }
+        #if DEBUG
+        if visible, scenario == .slowPhotos, slowPhotosPlay == nil { playSlowPhotos() }
+        #endif
         if visible, typingPlays, typingPlay[conversation] == nil { playTyping(in: conversation) }
         if visible, seenPlays, conversation == Conversation.runClub, seenPlay == nil { playSeen() }
         if visible, countdownSeenPlays, conversation == Conversation.games, countdownSeenPlay == nil { playCountdownSeen() }
@@ -1102,6 +1120,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
     }
 
     public func transfer(of message: UUID) -> Double? { transfers[message] }
+    public func transfers(of message: UUID) -> [Int: Double] { itemTransfers[message] ?? [:] }
 
     @ObservationIgnored private(set) var loadsForTests: [UUID] = []
 
@@ -1622,7 +1641,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
 
     /// Appends one message and updates `hiddenHint` without walking the history (unless a hidden
     /// message slid out of the window).
-    private func appendMessage(_ message: ChatMessage, to conversation: UUID, growsWindow: Bool = false) {
+    func appendMessage(_ message: ChatMessage, to conversation: UUID, growsWindow: Bool = false) {
         let beforeCount = history[conversation]?.count ?? 0
         let dropped: ChatMessage?
         if growsWindow, let limit = windows[conversation] {

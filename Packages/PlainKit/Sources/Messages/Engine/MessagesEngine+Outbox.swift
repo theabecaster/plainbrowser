@@ -721,7 +721,7 @@ extension MessagesEngine {
             guard await mayPost(item) else { return .waitForAccept }
             guard s.live, s.token == token else { return .stop }
             do {
-                let answer: Wire.BundleResponse = try await api.call("POST", "/v1/bundles", token: token, body: request)
+                let answer: Wire.BundleResponse = try await api.waitingForTheBody.call("POST", "/v1/bundles", token: token, body: request)
                 return .sent(seq: answer.seq, at: answer.acceptedAt, excluded: request.excluded)
             } catch {
                 guard s.live, s.token == token else { return .stop }

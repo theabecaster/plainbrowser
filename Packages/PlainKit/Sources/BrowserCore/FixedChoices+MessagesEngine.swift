@@ -57,8 +57,8 @@ extension FixedChoices {
     /// days and 5 are kept ahead, so a daily wake keeps a phone reachable through months unopened.
     public static let messagesBackgroundRefresh: TimeInterval = 24 * 60 * 60
 
-    /// One request's time limit. Long enough for a slow cellular link to finish a 4 MiB bundle,
-    /// short enough that the outbox's own retry takes over instead of a hung request.
+    /// How long a request may hear nothing, and a third of what it may take in all: short enough
+    /// that the outbox's own retry takes over instead of a hung request.
     public static let messagesRequestTimeout: TimeInterval = 20
     /// The stream is dead after this long without a byte (docs/messages-api.md §6, client rule
     /// 6: the server writes a heartbeat every 25 s).
@@ -287,6 +287,15 @@ extension FixedChoices {
     /// that long at each try (its address lives 5).
     public static func messagesUploadTimeout(bytes: Int) -> TimeInterval {
         min(max(messagesRequestTimeout, TimeInterval(bytes) / 2_500), 120)
+    }
+    /// A bundle, profile or report of `bytes` may hear nothing for this long, for the same reason:
+    /// the time it needs at 5 kbit/s (600 bytes a second beside the packet headers), and 8 s for the
+    /// round trip and the answer. Up to 7,200 bytes, as every usual text, it is any request's limit,
+    /// so a dead link shows as early. No more than the 60 s the whole request has, after which the
+    /// server gives up too: on a dead link a larger bundle holds the later messages of every chat
+    /// that long, not 20 s.
+    public static func messagesRequestTimeout(bytes: Int) -> TimeInterval {
+        min(max(messagesRequestTimeout, 8 + TimeInterval(bytes) / 600), messagesRequestTimeout * 3)
     }
     /// Minimum time between download progress callbacks when progress moved by at least
     /// `messagesDownloadProgressMinDelta`: smooth for a progress ring without an actor hop per TCP

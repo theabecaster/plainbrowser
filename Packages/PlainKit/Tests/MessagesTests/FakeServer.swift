@@ -341,6 +341,8 @@ actor FakeServer: MessagesTransport {
 
     /// The silence limit of each upload to the bucket.
     private(set) var uploadTimeouts: [TimeInterval] = []
+    /// The size and silence limit of each request with a body, by method and path.
+    private(set) var bodyLimits: [String: [(bytes: Int, seconds: TimeInterval)]] = [:]
 
     func fail(_ path: String, times: Int) { failures[path] = times }
     func timeOut(_ path: String, times: Int) { timeouts[path] = times }
@@ -788,6 +790,7 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if let body = request.httpBody { bodyLimits["\(method) \(path)", default: []].append((body.count, request.timeoutInterval)) }
         if method == "POST", path == "/v1/bundles", let body = request.httpBody,
            let bundle = try? Wire.decode(Wire.BundleRequest.self, from: body) {
             postedBundleClientIDs.append(bundle.clientID)

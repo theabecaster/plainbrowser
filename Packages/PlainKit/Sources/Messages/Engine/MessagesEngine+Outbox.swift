@@ -1635,21 +1635,31 @@ extension MessagesEngine {
         // server's time, when measured, get a say, with a small allowance ahead
         // (`MessagesRules.prekeyClockAllowanceMs`, protocol §7 rule 4): a recipient's first window
         // starts at its own clock, which can be ahead. The server's time and the allowance only
-        // ever add a window, never take one away.
+        // ever add a window, never take one away: what the own clock reached and the server's does not
+        // keeps its place in the plan.
         let serverNow = sampledServerNowMs
         func planAudience() -> Result<Audience, AudienceFailure> {
             let byOwnClock = AudiencePlanner.plan(
                 members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
                 offered: { [offered] account, device in offered[account]?.devices[device] }, nowMs: now
             )
-            guard case .success(let first) = byOwnClock, !first.waiting.isEmpty else { return byOwnClock }
+            guard case .success(let first) = byOwnClock else { return byOwnClock }
+            func isIn(_ targets: [SealTarget], _ account: ID16, _ device: ID16) -> Bool { targets.contains { $0.account == account && $0.device == device } }
+            let hasMissed = members.contains { account in
+                (trust[account]?.sendDevices ?? []).contains {
+                    offered[account]?.devices[$0.deviceID]?.dormant == false && !isIn(first.targets, account, $0.deviceID)
+                }
+            }
+            guard hasMissed else { return byOwnClock }
             let second = AudiencePlanner.plan(
                 members: members, ownAccount: own.account, trust: { [trust] in trust[$0] },
                 offered: { [offered] account, device in offered[account]?.devices[device] },
                 nowMs: serverNow ?? now, aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
             )
-            if case .success(let better) = second, better.waiting.count < first.waiting.count { return second }
-            return byOwnClock
+            guard case .success(let late) = second else { return byOwnClock }
+            let kept = first.targets.filter { !isIn(late.targets, $0.account, $0.device) }
+            guard late.targets.count + kept.count > first.targets.count else { return byOwnClock }
+            return .success(Audience(targets: late.targets + kept, excluded: first.excluded, waiting: first.waiting.filter(late.waiting.contains)))
         }
         var plan = planAudience()
         if case .failure(let failure) = plan {

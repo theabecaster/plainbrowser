@@ -585,7 +585,8 @@ u64   not_after              = not_before + 604_800_000 (7 days)
    (`MessagesRules.prekeyClockAllowanceMs`; the same 10 minutes rule 4 lets a bundle use a window
    early): a phone a few minutes slow, or a recipient whose clock runs ahead of the server's,
    still reaches a device that just enrolled, whose first window starts at its own now. The own
-   clock is asked first, as before; server time and the allowance only add a window. Never an expired window, never one further ahead; the recipient
+   clock is asked first; server time and the allowance only add a window, device by device: a
+   device that either clock reaches gets its copy. Never an expired window, never one further ahead; the recipient
    already holds the private keys of its windows ahead. A sender MUST refuse a prekey
    whose signature does not verify with the device key from the accepted list, whose
    `account_id` or `device_id` disagree, or whose `list_version` exceeds the accepted list version

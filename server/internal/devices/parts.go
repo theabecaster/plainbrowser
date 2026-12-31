@@ -34,10 +34,15 @@ const (
 	// upload's whole size from its reserve, whatever arrived.
 	openUploadsMax     = 50
 	openUploadBytesMax = 512 << 20
-	// An unfinished upload ends partsLife after its reserve, and once no part
-	// came for partsIdle.
-	partsLife = 7 * 24 * time.Hour
-	partsIdle = 24 * time.Hour
+	// An unfinished upload ends partsLife after its reserve, and once no new
+	// part came for partsNew (a direct upload's hour), or for partsIdle when
+	// one byte in partsEarnShare, or partsEarnMost, is stored: a long hold on
+	// the storage budget costs bytes, and a phone back too late loses no more.
+	partsLife      = 7 * 24 * time.Hour
+	partsNew       = time.Hour
+	partsIdle      = 24 * time.Hour
+	partsEarnShare = 8
+	partsEarnMost  = 1 << 20
 	// A claim outlives any request that made it: the write to the bucket and
 	// the note of it end within partWriteTimeout.
 	partClaimAge     = 2 * time.Minute
@@ -146,20 +151,30 @@ type upload struct {
 	State   string
 	Unit    int64
 	Bytes   int64
-	EndsAt  time.Time
+	EndsAt  time.Time  // partsLife after the reserve; end() is the real one
 	Attempt *time.Time // when the assembly that has it began
 	// Reserved, and Last: when a new part last came, nil if none ever did.
 	Reserved time.Time
 	Last     *time.Time
 }
 
-// idle says an upload that is not whole had no new part for too long.
-func (u *upload) idle(now time.Time) bool {
-	since := u.Reserved
+// end is when the upload ends if no new part comes. A stored part never moves
+// it earlier. RunAttachments has the same rule in SQL.
+func (u *upload) end() time.Time {
+	if u.whole() {
+		return u.EndsAt
+	}
+	since, life := u.Reserved, partsNew
 	if u.Last != nil {
 		since = *u.Last
 	}
-	return !u.whole() && now.Sub(since) >= partsIdle
+	if u.Bytes*partsEarnShare >= u.Size || u.Bytes >= partsEarnMost {
+		life = partsIdle
+	}
+	if at := since.Add(life); at.Before(u.EndsAt) {
+		return at
+	}
+	return u.EndsAt
 }
 
 func (u *upload) prefix() string {
@@ -185,7 +200,7 @@ func (u *upload) open(now time.Time) error {
 		return errGone
 	case u.State == "final", u.State == "finalizing" && u.Attempt != nil && now.Sub(*u.Attempt) < finalizeAttemptAge:
 		return nil
-	case !u.EndsAt.After(now), u.idle(now):
+	case !u.end().After(now):
 		return errGone
 	}
 	return nil
@@ -450,7 +465,7 @@ func (s *Service) HandleParts(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"attachment_id": id, "size": u.Size, "received": received, "complete": u.whole(),
-		"final": u.State == "final", "unit": u.Unit, "max": u.maxPart(), "ends_at": u.EndsAt.UnixMilli()})
+		"final": u.State == "final", "unit": u.Unit, "max": u.maxPart(), "ends_at": u.end().UnixMilli()})
 	return nil
 }
 

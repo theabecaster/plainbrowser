@@ -232,14 +232,14 @@ func (s *Service) HandleReserve(w http.ResponseWriter, r *http.Request) error {
 			return nil, err
 		}
 		if req.Resumable {
-			u := upload{Unit: partUnit(req.Size), EndsAt: now.Add(partsLife)}
+			u := upload{Size: req.Size, Unit: partUnit(req.Size), EndsAt: now.Add(partsLife), Reserved: now}
 			if _, err := tx.Exec(ctx, `UPDATE attachments SET parts_unit = $2, ends_at = $3 WHERE id = $1`, id, u.Unit, u.EndsAt); err != nil {
 				return nil, err
 			}
 			// expires_at can stand in the message before the upload ends: the
 			// object's life counts from its finalize, so it is never shorter.
 			return map[string]any{"attachment_id": id, "expires_at": now.Add(attachmentLife).UnixMilli(),
-				"parts": map[string]any{"unit": u.Unit, "max": u.maxPart(), "ends_at": u.EndsAt.UnixMilli()}}, nil
+				"parts": map[string]any{"unit": u.Unit, "max": u.maxPart(), "ends_at": u.end().UnixMilli()}}, nil
 		}
 		url, headers, err := s.Bucket.PresignPut(staging, req.Size, sum, uploadURLLife)
 		if err != nil {

@@ -457,7 +457,7 @@ Each step is its own transaction over at most 500 rows.
 
 1. **Stale reservations.** Rows `reserved`, or `finalizing` with an attempt older than 10
    minutes, whose reservation is older than 1 hour, an upload in parts only once it is 7 days old
-   or, not whole, had no new part for 24 hours: set `failed` and `failed_at = now()`
+   or, not whole, had no new part for 1 hour (24 hours once an eighth of it or 1 MiB is stored): set `failed` and `failed_at = now()`
    (conditionally on the state and attempt id read), and in the same transaction subtract the
    reservation from its upload counter, once; not one that stored a part, or reserving and giving
    up in turn would pass the day quota.
@@ -771,7 +771,7 @@ FROM attachments WHERE parts_unit IS NOT NULL;
 | `seq` floor after restore number `k` | `k × 2^40`; at most 8,000 restores |
 | Scheduler and check evaluation | 60 s |
 | Reconcile and `account_deleted` fan-out | Within 10 minutes |
-| Stale reservation | 1 hour; `finalizing` attempt 10 minutes (wire); an upload in parts 7 days, or 24 hours without a new part |
+| Stale reservation | 1 hour; `finalizing` attempt 10 minutes (wire); an upload in parts 7 days, or without a new part 1 hour, 24 hours once an eighth or 1 MiB is stored |
 | Attachment life | 30 days; age sweep at 31 days; staging sweep at 1 day, parts at 8 days |
 | `failed` attachment rows | Deleted 24 hours after their objects are gone |
 | Old database after a restore | Retired within 3 days |

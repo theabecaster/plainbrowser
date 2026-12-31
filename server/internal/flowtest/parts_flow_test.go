@@ -150,7 +150,7 @@ func TestPartsArriveInAnyOrder(t *testing.T) {
 	id := r.Body["attachment_id"].(string)
 	parts := r.Body["parts"].(map[string]any)
 	if len(r.Body) != 3 || r.Body["expires_at"] != float64(e.clock.Now().Add(30*24*time.Hour).UnixMilli()) ||
-		len(parts) != 3 || parts["unit"] != float64(4*kib) || parts["max"] != float64(1024*kib) || parts["ends_at"].(float64) <= float64(e.clock.Now().UnixMilli()) {
+		len(parts) != 3 || parts["unit"] != float64(4*kib) || parts["max"] != float64(1024*kib) || parts["ends_at"] != float64(e.clock.Now().Add(time.Hour).UnixMilli()) {
 		t.Fatalf("%v", r.Body)
 	}
 	// A lost answer: the same reservation, counted once.
@@ -730,8 +730,9 @@ func TestPartsCleanup(t *testing.T) {
 	}
 }
 
-// An upload lives as long as parts come, for 7 days at most; a day without a
-// new part ends it, a repeated one does not count. A whole one is not idle.
+// An upload with an eighth in lives as long as parts come, for 7 days at
+// most; a day without a new part ends it, a repeated one does not count. A
+// whole one waits for no part.
 func TestPartsLife(t *testing.T) {
 	e := newPartsEnv(t)
 	object := noise(256*kib, 12)
@@ -746,20 +747,22 @@ func TestPartsLife(t *testing.T) {
 	direct, _, _ := e.reserve(e.atok, newBlob(e.conv, "image", 4*kib, 1))
 	e.want(direct, 200, "")
 	e.want(e.part(whole, object, 0, len(object)), 200, "")
-	e.want(e.part(repeats, object, 0, 4*kib), 200, "")
+	for _, id := range []string{idle, busy, repeats} {
+		e.want(e.part(id, object, 0, 32*kib), 200, "")
+	}
 	pass(time.Hour + time.Second)
 	if e.state(direct.Body["attachment_id"].(string)) != "failed" || e.state(idle) != "reserved" {
-		t.Fatal("a direct upload ends after an hour, one in parts does not")
+		t.Fatal("a direct upload ends after an hour, one with parts does not")
 	}
 	pass(22 * time.Hour)
-	e.want(e.part(busy, object, 0, 4*kib), 200, "")
-	e.want(e.part(repeats, object, 0, 4*kib), 200, "")
+	e.want(e.part(busy, object, 32*kib, 36*kib), 200, "")
+	e.want(e.part(repeats, object, 0, 32*kib), 200, "")
 	pass(time.Hour)
 	if e.state(idle) != "failed" || e.state(repeats) != "failed" || e.state(busy) != "reserved" || e.state(whole) != "reserved" {
 		t.Fatalf("%s %s %s %s", e.state(idle), e.state(repeats), e.state(busy), e.state(whole))
 	}
 	for i := 1; i < 7; i++ {
-		e.want(e.part(busy, object, i*4*kib, (i+1)*4*kib), 200, "")
+		e.want(e.part(busy, object, (8+i)*4*kib, (9+i)*4*kib), 200, "")
 		pass(day - time.Hour)
 	}
 	if e.state(busy) != "reserved" || e.state(whole) != "reserved" {
@@ -769,11 +772,171 @@ func TestPartsLife(t *testing.T) {
 	if e.state(busy) != "failed" || e.state(whole) != "failed" {
 		t.Fatalf("after 7 days: %s %s", e.state(busy), e.state(whole))
 	}
-	e.want(e.part(busy, object, 40*kib, 44*kib), 410, "gone")
+	e.want(e.part(busy, object, 100*kib, 104*kib), 410, "gone")
 	e.run("attachment_parts")
 	e.run("attachments")
 	for _, id := range []string{idle, busy, whole, repeats} {
 		e.nothingLeft(id)
+	}
+}
+
+// An upload earns its day: an hour from the reserve, then from each part, a
+// day once an eighth or 1 MiB is in. The client is told the very moment, the
+// routes hold to it at once, and the cleanup never comes before it.
+func TestPartsEarnTheirLife(t *testing.T) {
+	mib := 1024 * kib
+	for _, c := range []struct {
+		name         string
+		size, stored int
+		life         time.Duration
+	}{
+		{"nothing", 256 * kib, 0, time.Hour},
+		{"nothing of five bytes", 5, 0, time.Hour},
+		{"under an eighth", 256 * kib, 28 * kib, time.Hour},
+		{"an eighth", 256 * kib, 32 * kib, 24 * time.Hour},
+		{"under 1 MiB", 16 * mib, mib - 8*kib, time.Hour},
+		{"1 MiB", 16 * mib, mib, 24 * time.Hour},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newPartsEnv(t)
+			object := noise(c.size, 15)
+			id := e.reserveParts(object, "image")
+			used := e.count(`SELECT bytes FROM upload_counters WHERE account_id = $1`, e.ana.account)
+			if c.stored > 0 { // late, so that the end counts from the part
+				e.clock.Advance(59 * time.Minute)
+				e.want(e.part(id, object, 0, c.stored), 200, "")
+			}
+			end := e.clock.Now().Add(c.life)
+			status := func() resp { return e.call("GET", "/v1/attachments/"+id+"/parts", e.atok, nil) }
+			if r := e.want(status(), 200, ""); r.Body["ends_at"] != float64(end.UnixMilli()) {
+				t.Fatalf("told %v, want %d", r.Body["ends_at"], end.UnixMilli())
+			}
+			e.clock.Advance(c.life - time.Second)
+			e.bindAlive(e.atok)
+			e.run("attachments")
+			e.want(status(), 200, "")
+			e.clock.Advance(time.Second)
+			e.want(status(), 410, "gone")
+			e.want(e.part(id, object, 0, min(c.size, 8*kib)), 410, "gone")
+			e.want(e.finalize(id), 410, "gone")
+			if e.state(id) != "reserved" {
+				t.Fatal("the cleanup ran: this proves nothing")
+			}
+			e.clock.Advance(time.Second)
+			e.run("attachments")
+			if e.state(id) != "failed" {
+				t.Fatal(e.state(id))
+			}
+			if c.stored == 0 {
+				used = 0
+			}
+			if left := e.count(`SELECT bytes FROM upload_counters WHERE account_id = $1`, e.ana.account); left != used {
+				t.Fatalf("quota %d, want %d", left, used)
+			}
+			e.run("attachment_parts")
+			e.run("attachments")
+			e.nothingLeft(id)
+		})
+	}
+}
+
+// Reserves nobody feeds give the storage budget and the account's places back
+// after an hour.
+func TestPartsUnfedGiveRoomBack(t *testing.T) {
+	e := newPartsEnv(t)
+	try := func(size int) resp {
+		bl := newBlob(e.conv, "image", 1, 0)
+		bl.req["size"], bl.req["resumable"] = size, true
+		return e.idem("POST", "/v1/attachments", e.atok, ids.NewV7(e.clock.Now()), bl.req)
+	}
+	pass := func() {
+		e.clock.Advance(time.Hour + time.Second)
+		e.bindAlive(e.atok)
+		e.run("attachments")
+		e.run("attachment_parts")
+		e.run("attachments")
+	}
+	e.app.Devs.StorageBudget = 100 * kib
+	e.want(try(64*kib), 200, "")
+	e.want(try(64*kib), 429, "quota")
+	pass()
+	e.want(try(64*kib), 200, "")
+	pass()
+	for range 50 {
+		e.want(try(1), 200, "")
+	}
+	e.want(try(1), 429, "quota")
+	pass()
+	e.want(try(1), 200, "")
+}
+
+// The first part against the first hour's end: stored a second before, it
+// carries the upload on, also when the cleanup runs past the end before that
+// is committed; one whose write or wait for the row passes the end is not kept.
+func TestFirstPartAtTheEnd(t *testing.T) {
+	object := noise(64*kib, 96)
+	for _, how := range []string{"in time", "cleanup beside it", "in the write", "in the wait"} {
+		t.Run(how, func(t *testing.T) {
+			e := newPartsEnv(t)
+			id := e.reserveParts(object, "image")
+			first := func() resp {
+				r, _ := e.tryPut(e.atok, id, rangeOf(0, 4*kib, len(object)), object[:4*kib])
+				return r
+			}
+			e.clock.Advance(time.Hour - time.Second)
+			var r resp
+			switch how {
+			case "in the wait":
+				r = e.lateRow(id, time.Second, first)
+			case "cleanup beside it":
+				ctx, now := context.Background(), e.clock.Now()
+				tx, err := e.app.Pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback(ctx)
+				if _, err := tx.Exec(ctx, `UPDATE attachments SET parts_bytes = 4096, last_part_at = $2 WHERE id = $1`, id, now); err != nil {
+					t.Fatal(err)
+				}
+				e.clock.Advance(2 * time.Second)
+				e.run("attachments")
+				if err := tx.Commit(ctx); err != nil {
+					t.Fatal(err)
+				}
+				e.run("attachments")
+				if e.state(id) != "reserved" {
+					t.Fatal(e.state(id))
+				}
+				return
+			default:
+				e.app.Devs.Bucket = &partHook{Store: e.bucket, onPut: func(context.Context, []byte) error {
+					if how == "in the write" {
+						e.clock.Advance(time.Second)
+					}
+					return nil
+				}}
+				r = first()
+				e.app.Devs.Bucket = e.bucket
+			}
+			if how == "in time" {
+				if r.Status != 200 {
+					t.Fatalf("%d %v", r.Status, r.Body)
+				}
+				e.clock.Advance(time.Hour - time.Second)
+				e.bindAlive(e.atok)
+				e.run("attachments")
+				e.want(e.part(id, object, 4*kib, 8*kib), 200, "")
+				return
+			}
+			if r.Status != 410 || e.count(`SELECT parts_bytes FROM attachments WHERE id = $1`, id) != 0 || len(e.partObjects()) != 0 {
+				t.Fatalf("%d %v, objects %v", r.Status, r.Body, e.partObjects())
+			}
+			e.clock.Advance(time.Second)
+			e.run("attachments")
+			if e.state(id) != "failed" {
+				t.Fatal(e.state(id))
+			}
+		})
 	}
 }
 
@@ -1156,16 +1319,17 @@ func TestPartUnderWayWhenIdleEnds(t *testing.T) {
 func TestPartsEndBeforeTheJob(t *testing.T) {
 	e := newPartsEnv(t)
 	object := noise(64*kib, 93)
-	untouched, begun := e.reserveParts(object, "image"), e.reserveParts(object, "image")
+	begun, wide := e.reserveParts(object, "image"), e.reserveParts(object, "image")
 	e.want(e.part(begun, object, 0, 16*kib), 200, "")
+	e.want(e.part(wide, object, 0, 16*kib), 200, "")
 	e.clock.Advance(24*time.Hour - time.Second)
 	e.bindAlive(e.atok)
-	for _, id := range []string{untouched, begun} {
+	for _, id := range []string{begun, wide} {
 		e.want(e.call("GET", "/v1/attachments/"+id+"/parts", e.atok, nil), 200, "")
 		e.want(e.finalize(id), 409, "not_uploaded")
 	}
 	e.clock.Advance(time.Second)
-	for _, id := range []string{untouched, begun} {
+	for _, id := range []string{begun, wide} {
 		e.want(e.part(id, object, 16*kib, 32*kib), 410, "gone")
 		e.want(e.part(id, object, 0, 16*kib), 410, "gone")
 		e.want(e.call("GET", "/v1/attachments/"+id+"/parts", e.atok, nil), 410, "gone")
@@ -1175,7 +1339,7 @@ func TestPartsEndBeforeTheJob(t *testing.T) {
 		}
 	}
 	e.run("attachments")
-	if e.state(untouched) != "failed" || e.state(begun) != "failed" || len(e.partObjects()) != 1 {
-		t.Fatalf("%s %s %v", e.state(untouched), e.state(begun), e.partObjects())
+	if e.state(begun) != "failed" || e.state(wide) != "failed" || len(e.partObjects()) != 2 {
+		t.Fatalf("%s %s %v", e.state(begun), e.state(wide), e.partObjects())
 	}
 }

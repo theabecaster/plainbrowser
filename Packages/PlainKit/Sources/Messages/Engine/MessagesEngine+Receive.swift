@@ -676,7 +676,8 @@ extension MessagesEngine {
                         if let existing = stagedChains[e.conversationID] {
                             candidateChain = existing
                         } else {
-                            candidateChain = await chain(of: e.conversationID)
+                            // One that cannot be read now leaves the row to `handle`, which waits.
+                            candidateChain = try? await storedChain(of: e.conversationID)
                         }
                         guard s.live, s.token == used, startStore.sameLease(s.store) else {
                             ok = false
@@ -1937,6 +1938,8 @@ extension MessagesEngine {
             }
         }) ?? []
         var touched = Set<ID16>()
+        // Asked for once a pass, not once for each envelope.
+        var unread = Set<ID16>()
         for held in rows {
             guard s.live else { return }
             guard let conversation = ID16(uuidString: held.conversation), let account = ID16(uuidString: held.sender),
@@ -1944,7 +1947,13 @@ extension MessagesEngine {
                   let h = try? EnvelopeHeader(parsing: header)
             else { continue }
             // Its conversation is not readable now (not yet stored, or "Can't verify"): it stays.
-            guard let chain = try? await storedChain(of: conversation) else { continue }
+            guard !unread.contains(conversation) else { continue }
+            let stored: MembershipChain?
+            do { stored = try await storedChain(of: conversation) } catch {
+                unread.insert(conversation)
+                continue
+            }
+            guard let chain = stored else { continue }
             // Still behind a commit that waits, or that cannot be read now: it stays.
             guard (try? await hasHeldCommits(conversation)) == false else { continue }
             guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }

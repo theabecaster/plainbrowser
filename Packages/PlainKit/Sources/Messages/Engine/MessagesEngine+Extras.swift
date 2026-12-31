@@ -795,7 +795,8 @@ extension MessagesEngine {
             token: token, replying: replying
         )
         guard let url = URL(string: reserved.upload.url) else { throw APIError.transport }
-        var put = URLRequest(url: url)
+        // The session's 60 s for a whole request still hold.
+        var put = URLRequest(url: url, timeoutInterval: FixedChoices.messagesUploadTimeout(bytes: sealed.count))
         put.httpMethod = reserved.upload.method
         for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
         put.httpBody = sealed

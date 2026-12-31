@@ -1780,6 +1780,7 @@ extension MessagesEngine {
             emit(.messagesCommitted(conversationIDs: [conversationID], removedMessages: Self.removedMessageUUIDs([conversation: removed])))
         }
         if deleted != nil {
+            wipeLog()
             dropUnsavedDraft(conversationID: conversationID, through: .max)
             notifyCountdownDeleteConversation()
         }

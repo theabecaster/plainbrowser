@@ -919,7 +919,7 @@ extension MessagesEngine {
     }
 
     /// The notice rows of a group's membership changes with `seq` at or above `from`, oldest first.
-    /// Changes before the last one that brought this account in are not shown.
+    /// Changes before the last one that brought this account in, or while it was out, are not shown.
     nonisolated static func membershipNotices(
         conversationRow: Int64, conversationID: String, own: ID16, from: Int64, in db: Database
     ) throws -> [(sortKey: Int64, item: MessageItem)] {
@@ -937,7 +937,10 @@ extension MessagesEngine {
         }
         // This account's arrival: the group's creation with it in, or the last add of it.
         let joined = commits.last { $0.commit.op == .create || ($0.commit.op == .add && $0.commit.targets.contains(own)) }?.seq ?? 0
-        let shown = commits.filter { $0.seq >= max(from, joined) && [.create, .add, .remove, .leave].contains($0.commit.op) }
+        let shown = commits.filter {
+            $0.seq >= max(from, joined) && [.create, .add, .remove, .leave].contains($0.commit.op)
+                && ($0.commit.role(of: own) != nil || $0.commit.targets.contains(own))
+        }
         guard !shown.isEmpty else { return [] }
         var accounts = Set<String>()
         for c in shown {

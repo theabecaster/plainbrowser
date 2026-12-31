@@ -1144,7 +1144,7 @@ extension MessagesEngine {
         // longer go. Lost, the record applies again at the next settings sync.
         let applied = await store.attempt("messages.applySettings") { db -> (
             forgot: Bool, hidden: Set<String>, deleted: Set<String>, removed: [ID16: [ID16]], receipts: Bool, cleared: Bool, trust: Data, teamHelp: Bool,
-            gone: Set<String>
+            gone: Set<String>, wipes: Bool
         ) in
             // The pending operations go on top again in this transaction: the callers read them
             // earlier, and a change noted since would be written over until the next sync. Applying
@@ -1207,14 +1207,12 @@ extension MessagesEngine {
             var removedByConversation: [ID16: [ID16]] = [:]
             var teamHelp = false
             var gone = Set<String>()
+            var wipes = false
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c) else { continue }
                 // The account deleted this chat, whether or not this phone holds it (a new phone).
                 guard let id = try db.conversationRowID(server) else {
-                    try Self.noteChatDelete(server, clearedBy[c], through: through, in: db)
-                    // Before this phone held the chat: a help log it makes later is not this
-                    // delete's to erase.
-                    if let by = clearedBy[c] { _ = try Self.noteTeamHelpEraseSeen(by, in: db) }
+                    if try Self.noteDeleteOfAbsentChat(server, clearedBy[c], through: through, in: db) { wipes = true }
                     continue
                 }
                 if try Self.oweTeamHelpErase(id, through: through, team: team, nowMs: now, deleteID: clearedBy[c], in: db) {
@@ -1239,9 +1237,10 @@ extension MessagesEngine {
             try Self.noteForget(forget, keys: keys, in: db)
             return (
                 !forget.isEmpty, hiddenChanged, deleted, removedByConversation, receipts, !cleared.isEmpty,
-                Self.settingsData(["trust": record["trust"] ?? [String: Any]()]), teamHelp, gone
+                Self.settingsData(["trust": record["trust"] ?? [String: Any]()]), teamHelp, gone, wipes || !deleted.isEmpty
             )
         }
+        if applied?.wipes == true { wipeLog() }
         // Their drafts went with them, one the disk refused too.
         for chat in applied?.gone ?? [] { dropUnsavedDraft(conversationID: chat, through: .max) }
         if let removed = applied?.removed, !removed.isEmpty {

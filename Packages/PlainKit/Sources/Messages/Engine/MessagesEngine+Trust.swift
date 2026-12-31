@@ -564,6 +564,8 @@ extension MessagesEngine {
     struct Readmission: Sendable {
         let state: StoredConversationState
         let adder: ID16
+        /// Its place in the chat: only one after a deletion brings the chat back.
+        let seq: UInt64
     }
 
     /// Nil unless a commit after `version` added this account and it is still in the group. The
@@ -580,7 +582,7 @@ extension MessagesEngine {
             }
             isAccepted = info.members.first { $0.accountID == account }?.state == .accepted
         } catch { guard Self.isFinalForRow(error) else { throw error } }
-        return Readmission(state: isAccepted ? .active : .request, adder: add.commit.commit.actorAccount)
+        return Readmission(state: isAccepted ? .active : .request, adder: add.commit.commit.actorAccount, seq: add.seq)
     }
 
     /// After a commit was applied. `keys`: the account's data keys, for forgetting a group's
@@ -591,6 +593,7 @@ extension MessagesEngine {
         sessionKey: SessionKey
     ) throws {
         guard let row = try db.conversationRowID(chain.conversationID) else { return }
+        let before = UInt64(max(0, try db.int("SELECT membership_version FROM conversation WHERE id = ?", [row]) ?? 0))
         try db.execute(sql: "DELETE FROM membership_change WHERE conversation_id = ?", arguments: [row])
         for (entries, received) in [(chain.receive, true), (chain.ahead, false)] {
             for e in entries {
@@ -613,7 +616,38 @@ extension MessagesEngine {
             sql: "UPDATE conversation SET membership_version = ?, send_version = ? WHERE id = ?",
             arguments: [Int64(state.version), Int64(chain.sendState.version), row]
         )
-        // Members: the current list replaces the open rows.
+        // Commits that come together count one by one: one that took this account out does, though a
+        // later one put it in again. A group that begins has its present members only.
+        let earlier = before == 0 ? [] : chain.receive.filter { $0.state.version > before && $0.state.version < state.version }
+        var leaves = false
+        for e in earlier where try saveMembers(e.state, of: chain, row: row, wordsThrough: e.seq, in: db, nowMs: nowMs, own: own, keys: keys) { leaves = true }
+        if try saveMembers(state, of: chain, row: row, wordsThrough: nil, in: db, nowMs: nowMs, own: own, keys: keys) { leaves = true }
+        if leaves {
+            Task { [weak self] in
+                guard let self else { return }
+                await self.inSession(sessionKey) { await self.sweepAfterLeaving() }
+            }
+        }
+        if state.role(of: own) != nil, let readmitted {
+            // A phone that left the group itself holds it as deleted. One deleted since that add stays
+            // so.
+            try db.execute(
+                sql: """
+                    UPDATE conversation SET added_by_contact_id = ?1,
+                      state = CASE WHEN cleared_seq < ?2 THEN ?3 WHEN state = 2 THEN 3 ELSE state END
+                    WHERE id = ?4 AND state IN (0, 1, 2, 3)
+                    """,
+                arguments: [try db.contactID(readmitted.adder, nowMs: nowMs), Int64(readmitted.seq), readmitted.state.rawValue, row]
+            )
+        }
+    }
+
+    /// The members after one commit replace the open rows. `wordsThrough`: when the commit left this
+    /// account out, the group's words up to there go; nil for all. True when it did.
+    private nonisolated func saveMembers(
+        _ state: MembershipState, of chain: MembershipChain, row: Int64, wordsThrough: UInt64?, in db: Database, nowMs: UInt64, own: ID16,
+        keys: AccountData.Keys?
+    ) throws -> Bool {
         let current = Set(state.members.map(\.account))
         let open = try Row.fetchAll(
             db, sql: "SELECT m.contact_id, c.account_id FROM member m JOIN contact c ON c.id = m.contact_id WHERE m.conversation_id = ? AND m.left_version IS NULL",
@@ -647,34 +681,34 @@ extension MessagesEngine {
                 )
             }
         }
-        if !current.contains(own) {
-            if wasMember,
-               let accountTag = CountdownAccountTag.make(account: own, ensuringIn: config.secrets),
-               !accountTag.isEmpty
-            {
-                try CountdownActionStore.recordChatLeaveSeen(
-                    accountTag: accountTag,
-                    conversationServerID: chain.conversationID.uuidString,
-                    in: db
-                )
-            }
-            try db.execute(
-                sql: "UPDATE conversation SET state = ? WHERE id = ? AND state IN (0, 1)", arguments: [StoredConversationState.left.rawValue, row]
+        guard !current.contains(own) else { return false }
+        if wasMember,
+           let accountTag = CountdownAccountTag.make(account: own, ensuringIn: config.secrets),
+           !accountTag.isEmpty
+        {
+            try CountdownActionStore.recordChatLeaveSeen(
+                accountTag: accountTag,
+                conversationServerID: chain.conversationID.uuidString,
+                in: db
             )
-            // This account is no longer in the group, however that was learned: with the state go
-            // the group's photo (its row holds the key of the server's copy), its name, the lines
-            // that say them, and their records in the account's history log.
-            if chain.kind == .group { try Self.forgetGroupWords(row, server: chain.conversationID, through: nil, keys: keys, in: db) }
-            Task { [weak self] in
-                guard let self else { return }
-                await self.inSession(sessionKey) { await self.sweepAfterLeaving() }
-            }
-        } else if let readmitted {
-            // A phone that left the group itself holds it as deleted.
-            try db.execute(
-                sql: "UPDATE conversation SET state = ?, added_by_contact_id = ? WHERE id = ? AND state IN (0, 1, 2, 3)",
-                arguments: [readmitted.state.rawValue, try db.contactID(readmitted.adder, nowMs: nowMs), row]
-            )
+        }
+        try db.execute(
+            sql: "UPDATE conversation SET state = ? WHERE id = ? AND state IN (0, 1)", arguments: [StoredConversationState.left.rawValue, row]
+        )
+        // This account is no longer in the group, however that was learned: with the state go
+        // the group's photo (its row holds the key of the server's copy), its name, the lines
+        // that say them, and their records in the account's history log.
+        if chain.kind == .group { try Self.forgetGroupWords(row, server: chain.conversationID, through: wordsThrough, keys: keys, in: db) }
+        return true
+    }
+
+    /// A commit after `seq` left this account out of the group.
+    nonisolated static func wasOut(after seq: UInt64, of conversation: Int64, own: ID16, in db: Database) throws -> Bool {
+        try Data.fetchAll(
+            db, sql: "SELECT change FROM membership_change WHERE conversation_id = ? AND received = 1 AND seq > ?", arguments: [conversation, Int64(clamping: seq)]
+        ).contains { change in
+            guard let (c, sig) = SignedBlob.decode(change), let commit = try? SignedCommit(c: c, sig: sig) else { return false }
+            return commit.commit.role(of: own) == nil
         }
     }
 

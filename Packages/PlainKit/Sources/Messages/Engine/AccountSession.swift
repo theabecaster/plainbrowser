@@ -271,7 +271,9 @@ final class AccountSession {
     private(set) var live = true
 
     var stored: StoredSession?
-    var token: String?
+    var token: String? { didSet { reach.token = token } }
+    /// Whether its requests get an answer.
+    let reach = ServerReach()
     /// Status asks are numbered, with the newest whose answer applied: an older answer arriving
     /// after it says nothing, while an answer is never lost to a newer ask that failed.
     var statusAsks = 0
@@ -377,6 +379,13 @@ final class AccountSession {
     var streamRun = 0
     var outboxTask: Task<Void, Never>?
     var outboxWake: AsyncStream<Void>.Continuation?
+    /// Watches for a network path that came back or changed, beside the loops.
+    var pathTask: Task<Void, Never>?
+    /// Right before the last request the outbox made for the send under way.
+    private(set) var tryStart: ServerReach.Mark?
+    func startTry() { tryStart = reach.mark }
+    /// The time each send was last brought forward to, by client id (`serverReturned`).
+    var broughtForward: [ID16: UInt64] = [:]
     /// A reconnect does not start a second `flushReports`.
     var flushingReports = false
     /// The sheet's send and a flush never post the same report.
@@ -695,6 +704,8 @@ final class AccountSession {
         revocation = .none
         outboxTask?.cancel()
         outboxTask = nil
+        pathTask?.cancel()
+        pathTask = nil
         countdownHoldRetryRun &+= 1
         countdownHoldRetryTask?.cancel()
         countdownHoldRetryTask = nil

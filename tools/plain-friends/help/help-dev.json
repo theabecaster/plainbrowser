@@ -16942,8 +16942,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612310428,
+   "order": 2612310428,
    "version": "1.1.0",
    "lines": [
     {
@@ -16955,6 +16955,23 @@
      "kind": "Fixed",
      "article": "messages",
      "text": "Reacting to a message is now smooth, and the reaction shows as soon as you tap."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "Messages that waited for a connection go as soon as it is back."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "New messages keep arriving after you leave Plain and come right back."
     }
    ]
   }

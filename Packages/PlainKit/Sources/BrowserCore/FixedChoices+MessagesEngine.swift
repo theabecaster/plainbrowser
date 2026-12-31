@@ -82,6 +82,13 @@ extension FixedChoices {
     /// Outbox waits after a failure with no answer (a timeout, no network, a 5xx): the same
     /// ladder as the stream, so one recovering server sees one retry rhythm.
     public static let messagesOutboxBackoff: [TimeInterval] = [0.5, 1, 2, 5, 15, 30]
+    /// Once the server can be reached again, a send that waited only for want of an answer goes at a
+    /// random moment within this long: the phones an outage held do not all come back at once, and
+    /// a second is still at once to a person.
+    public static let messagesOutboxReturnSpread: TimeInterval = 1
+    /// One send is brought forward that way at most once in this long, the ladder's longest wait: a
+    /// link that comes and goes must not turn into a fast retry loop.
+    public static let messagesOutboxReturnGap: TimeInterval = 30
     /// After a write that had to commit failed (a full disk, an I/O error, a lock), the outbox or
     /// the transfers rest this long before they try again, instead of repeating the network call at
     /// once.

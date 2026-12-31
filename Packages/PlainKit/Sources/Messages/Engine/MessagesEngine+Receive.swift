@@ -32,6 +32,18 @@ extension MessagesEngine {
             }
             wakeOutbox()
         }
+        if s.pathTask == nil, let returns = config.networkReturns {
+            s.pathTask = Self.$bound.withValue(key) {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    Task { [weak self] in
+                        for await _ in returns() {
+                            guard let self else { return }
+                            await self.serverMayBeBack()
+                        }
+                    }
+                }
+            }
+        }
         if streamTask == nil {
             streamRun += 1
             let run = streamRun
@@ -134,6 +146,8 @@ extension MessagesEngine {
                     Task { await self.readHistory() }
                     setConnection(.connected)
                     wakeOutbox()
+                    s.reach.returned()
+                    Task { await self.serverReturned() }
                     connects += 1
                     let reconnect = connects > 1
                     connectWorks += 1

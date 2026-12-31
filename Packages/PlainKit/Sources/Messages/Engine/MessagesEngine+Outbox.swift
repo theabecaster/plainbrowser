@@ -35,6 +35,10 @@ extension MessagesEngine {
         /// holds it (`storeBundle`).
         var contentData: Data? = nil
         static let prekeyWait = "prekey_wait"
+        /// The `outbox.last_error` of a wait no answer caused: only such a wait is cut short when
+        /// the server is back (`serverReturned`). A mark with another meaning stays, and its wait
+        /// runs in full.
+        static let noNetwork = "no_network"
 
         /// SQLite gives a deleted row's number to the next row inserted. An item removed while it
         /// was being sealed or posted must never touch the row that took its number, so every write
@@ -326,6 +330,7 @@ extension MessagesEngine {
                 return
             }
             acceptsWhileSending.remove(item.conversation)
+            scope?.startTry()
             let outcome = await deliver(item)
             let settled = await settle(item, outcome)
             if case .stop = outcome { return }
@@ -351,6 +356,63 @@ extension MessagesEngine {
                 return
             }
         }
+    }
+
+    /// For an answer to the session of `reach`, while it is live.
+    func serverReturned(for reach: ServerReach) async {
+        guard current.reach === reach else { return }
+        await inSession(current.key) { await self.serverReturned() }
+    }
+
+    /// At a sign other than an answer.
+    func serverMayBeBack() async {
+        scope?.reach.returned()
+        await serverReturned()
+    }
+
+    /// The server may be reached again: sends that wait only for want of an answer go within
+    /// `messagesOutboxReturnSpread`. One under way is not touched; its own end looks (`settle`).
+    /// Countdown answers keep their own rules (`requeueUnanswered`).
+    func serverReturned() async {
+        guard let s = scope, let store = s.store else { return }
+        let asked = Int64(nowMs)
+        let waiting = (try? await store.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, client_id, next_attempt_at FROM outbox
+                    WHERE state IN (1, 2) AND next_attempt_at > ? AND last_error = ? AND countdown_action_lc IS NULL
+                    """,
+                arguments: [asked, OutboxItem.noNetwork]
+            ).compactMap { r in ID16(blob: r["client_id"] as Data).map { (id: r["id"] as Int64, client: $0, next: r["next_attempt_at"] as Int64) } }
+        }) ?? []
+        guard s.live, !waiting.isEmpty else { return }
+        let now = nowMs, spread = config.random()
+        let gap = UInt64(FixedChoices.messagesOutboxReturnGap * 1000)
+        s.broughtForward = s.broughtForward.filter { $0.value + gap > now }
+        let sooner = waiting.compactMap { w in bringForward(w.client, from: UInt64(w.next), now: now, spread: spread).map { (w, Int64($0)) } }
+        guard !sooner.isEmpty else { return }
+        // Lost, the ladder goes on as it was.
+        let done = await store.attempt("messages.bringForward") { db -> Void in
+            for (w, at) in sooner {
+                try db.execute(
+                    sql: "UPDATE outbox SET next_attempt_at = ? WHERE id = ? AND client_id = ? AND next_attempt_at = ?",
+                    arguments: [at, w.id, w.client.bytes, w.next]
+                )
+            }
+        }
+        if done != nil, s.live { wakeOutbox() }
+    }
+
+    /// The earlier time of a send whose next try is at `next`, nil when it stays. The gap counts
+    /// for each send, so a link that comes and goes adds at most one try in each gap.
+    private func bringForward(_ client: ID16, from next: UInt64, now: UInt64, spread: Double) -> UInt64? {
+        guard let s = scope else { return nil }
+        let soonest = s.broughtForward[client].map { $0 + UInt64(FixedChoices.messagesOutboxReturnGap * 1000) } ?? 0
+        let at = max(now, soonest) + UInt64(spread * FixedChoices.messagesOutboxReturnSpread * 1000)
+        guard at < next else { return nil }
+        s.broughtForward[client] = at
+        return at
     }
 
     func armServerTimeObserverForOutbox() {
@@ -618,8 +680,10 @@ extension MessagesEngine {
         /// A DM whose other side waits for an Accept of its identity change: the message waits
         /// whole, under its own id, and goes when the change is accepted.
         case waitForKey([ID16])
-        /// No answer, or the server asked for a wait.
+        /// The server failed (a 5xx) or asked for a wait, or this device could not go on.
         case retry(after: TimeInterval?)
+        /// No answer at all.
+        case noAnswer
         case waitForAccept
         case failed(String)
         /// The session ended or the app must update: the loop stops, the item stays.
@@ -691,7 +755,8 @@ extension MessagesEngine {
             if bundle == nil {
                 do { bundle = try await seal(item, leaving: leftOut) } catch let refusal as SealRefusal {
                     switch refusal {
-                    case .offline: return .retry(after: nil)
+                    case .notNow: return .retry(after: nil)
+                    case .noAnswer: return .noAnswer
                     case .cannotSend(let why): return .failed(why)
                     case .waitForKey(let accounts): return .waitForKey(accounts)
                     // The item keeps its "Sending" and never gives up for it.
@@ -720,12 +785,14 @@ extension MessagesEngine {
             // decided as the last thing before the post, for a stored bundle too.
             guard await mayPost(item) else { return .waitForAccept }
             guard s.live, s.token == token else { return .stop }
+            s.startTry()
             do {
                 let answer: Wire.BundleResponse = try await api.waitingForTheBody.call("POST", "/v1/bundles", token: token, body: request)
                 return .sent(seq: answer.seq, at: answer.acceptedAt, excluded: request.excluded)
             } catch {
                 guard s.live, s.token == token else { return .stop }
                 if case .noLocalToken = error { return .stop }
+                if case .transport = error { return .noAnswer }
                 if error.isUnknownOutcome { return .retry(after: nil) }
                 if Self.untakenCodes.contains(error.code ?? ""), await dropUnsentElseReady(item) { return .unsent }
                 let wire = error.wire
@@ -1094,7 +1161,15 @@ extension MessagesEngine {
                 ))
             }
             // The first message of a new DM is the request the other side sees.
-        case .retry(let after):
+        case .retry, .noAnswer:
+            let after: TimeInterval? = if case .retry(let asked) = outcome { asked } else { nil }
+            var isNetwork = false
+            var isBack = false
+            let reach = scope?.reach, seen = reach?.mark
+            if case .noAnswer = outcome {
+                isNetwork = item.countdownActionLc == nil
+                if let reach, let start = scope?.tryStart { isBack = reach.noAnswer(since: start) }
+            }
             let age = Double(now - min(now, item.createdAt)) / 1000
             // "Not Delivered" only after a run of real tries: an item that waited while Plain was
             // closed gets its tries first. Countdown actions never end in outbox state 3 while
@@ -1117,10 +1192,15 @@ extension MessagesEngine {
                 } else {
                     wait = Self.outboxDelay(attempts: item.attempts + 1)
                 }
-                guard await store.attempt("messages.outboxBackoff", { db -> Void in
+                var next = now + UInt64(wait * 1000)
+                // The server came back while this try was still lost on the old connection.
+                if isNetwork, isBack, item.lastError == nil || item.lastError == OutboxItem.noNetwork {
+                    next = bringForward(item.clientID, from: next, now: now, spread: config.random()) ?? next
+                }
+                guard await store.attempt("messages.outboxBackoff", { [next, isNetwork] db -> Void in
                     try db.execute(
-                        sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE \(OutboxItem.row)",
-                        arguments: item.rowArguments(after: Int64(now + UInt64(wait * 1000)))
+                        sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ?, last_error = iif(?, coalesce(last_error, ?), nullif(last_error, ?)) WHERE \(OutboxItem.row)",
+                        arguments: item.rowArguments(after: Int64(next), isNetwork, OutboxItem.noNetwork, OutboxItem.noNetwork)
                     )
                     if let actionLc = item.countdownActionLc {
                         try CountdownActionStore.resetActionInFlightToQueued(
@@ -1131,6 +1211,8 @@ extension MessagesEngine {
                         )
                     }
                 }) != nil else { return false }
+                // It came back while the wait was being stored, and found nothing to bring forward.
+                if isNetwork, let reach, let seen, reach.hasReturned(since: seen) { await serverReturned() }
                 changed = false
             }
         case .waitForKey(let excluded):
@@ -1158,7 +1240,7 @@ extension MessagesEngine {
                 // message, so the same bytes wait, and the unsend follows their `seq`.
                 if item.state == .sealed, try Self.isUnsent(item, in: db) {
                     try db.execute(
-                        sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE \(OutboxItem.row)",
+                        sql: "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ?, last_error = nullif(last_error, '\(OutboxItem.noNetwork)') WHERE \(OutboxItem.row)",
                         arguments: item.rowArguments(after: Int64(now + UInt64(Self.outboxDelay(attempts: item.attempts + 1) * 1000)))
                     )
                     return
@@ -1377,14 +1459,16 @@ extension MessagesEngine {
 
     /// `waitForPrekey`: a member none of whose devices has a usable prekey yet; tried again with
     /// fresh bundles, never failed for it.
-    enum SealRefusal: Error { case offline, cannotSend(String), waitForKey([ID16]), waitForPrekey, stopped }
+    /// `noAnswer`: the network alone stopped it; `notNow`: the server failed or this device's store
+    /// did.
+    enum SealRefusal: Error { case notNow, noAnswer, cannotSend(String), waitForKey([ID16]), waitForPrekey, stopped }
 
     /// Who may get a group's `read` (`.others`): the members when it was queued, not blocked now. A
     /// store that cannot be read is tried again later.
     private func readAudience(_ content: OutboxContent) async throws -> Set<ID16> {
         let queued = Set((content.toAccounts ?? []).compactMap(ID16.init(uuidString:)))
         guard let blocked = try? await store?.read({ db in Set(try String.fetchAll(db, sql: "SELECT account_id FROM block")) }) else {
-            throw SealRefusal.offline
+            throw SealRefusal.notNow
         }
         return queued.filter { !blocked.contains($0.uuidString) }
     }
@@ -1431,15 +1515,16 @@ extension MessagesEngine {
             }
         }
         if !toRefresh.isEmpty {
-            let fetched = await fetchDevicesBatch(toRefresh)
+            let fetched = await fetchDevicesBatch(toRefresh) { scope?.startTry() }
             guard scope != nil else { throw SealRefusal.stopped }
             let isStored = await applyDevicesResponses(Self.answered(fetched)).isEmpty
             guard scope != nil else { throw SealRefusal.stopped }
+            let serverFailed = !isStored || fetched.contains { if case .failure(.http) = $0.result { true } else { false } }
             for (account, result) in fetched {
                 if case .failure(let error) = isStored ? result : result.flatMap({ _ in .failure(.notStored) }) {
                     if case .noLocalToken = error { throw SealRefusal.stopped }
                     if error.isUnknownOutcome {
-                        throw item.lastError == OutboxItem.prekeyWait ? SealRefusal.waitForPrekey : SealRefusal.offline
+                        throw item.lastError == OutboxItem.prekeyWait ? SealRefusal.waitForPrekey : serverFailed ? SealRefusal.notNow : SealRefusal.noAnswer
                     }
                     if account == own.account { throw SealRefusal.cannotSend(error.code ?? "own_list") }
                 }
@@ -1473,9 +1558,11 @@ extension MessagesEngine {
         var plan = planAudience()
         if case .failure(let failure) = plan {
             let account: ID16 = switch failure { case .needList(let a), .needNewerList(let a): a }
+            scope?.startTry()
             do { try await refreshDevices(account) } catch {
                 if case .noLocalToken = error { throw SealRefusal.stopped }
-                if error.isUnknownOutcome { throw SealRefusal.offline }
+                if case .transport = error { throw SealRefusal.noAnswer }
+                if error.isUnknownOutcome { throw SealRefusal.notNow }
             }
             plan = planAudience()
         }

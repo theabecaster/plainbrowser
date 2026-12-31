@@ -1,5 +1,5 @@
 ---
 version: 1.1.0
 ---
-- Fixed messages: After the connection drops, a message now goes out much sooner.
-- Fixed messages: Reacting to a message is now smooth, and the reaction shows as soon as you tap.
+- Fixed messages: Messages that waited for a connection go as soon as it is back.
+- Fixed messages: New messages keep arriving after you leave Plain and come right back.

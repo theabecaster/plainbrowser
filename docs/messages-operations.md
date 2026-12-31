@@ -163,7 +163,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 |---|---|---|
 | `tick` | 60 s | Nothing. Sets `server_state.tick = now()` (7.3) |
 | `attachments` | 60 s | Section 8.1 |
-| `assemble` | 60 s, and at once after an upload's last part | Nothing. Writes each whole upload in parts as its final object (8.1, "Parts"). Beside the other jobs (`Job.Leased`), 2 uploads at once; a run takes no new one after 1 minute |
+| `assemble` | 60 s, and at once after an upload's last part | Nothing. Writes each whole upload in parts as its final object (8.1, "Parts"). Beside the other jobs (`Job.Leased`), 2 uploads at once; a run takes new ones for 5 minutes and ends within 6 |
 | `attachment_parts` | 60 s | Section 8.1, "Parts". Beside the other jobs (`Job.Leased`): one upload can hold 2,048 objects |
 | `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
 | `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` (until 2026-12-05 the fan-out ran inside the delete transaction and `notified_at` stayed null) |
@@ -476,11 +476,15 @@ Each step is its own transaction over at most 500 rows.
 an upload's parts in order, at most 4 MiB and 64 parts ahead, and streams them into the final object
 in one PUT whose signature names the reserved SHA-256; nothing is written to disk. The process makes
 at most 128 of these reads at once. A read that fails is made once more. An attempt holds a lease of
-100 seconds, `attempt_at`, and renews it every 15 seconds while bytes move, for at most 5 minutes; so
-one that stands still ends within 2 minutes. It stops at once when a renewal finds the upload ended or
+100 seconds from `attempt_at`, and renews it every 15 seconds while bytes move, for at most 5 minutes;
+one that stands still ends 100 seconds after its last byte. It stops at once when a renewal finds the upload ended or
 with another attempt. An attempt counts as dead 2 minutes after `attempt_at`, so none starts while
 another may still write; one the server's stop cuts off is given back at once. An attempt that failed
-is made again every minute, from the start, until the upload ends. Step 4 waits those 2 minutes for an
+is made again every minute, from the start, until the upload ends; the process remembers it and takes
+the uploads without a failed attempt first. While one upload takes long, the other assembler goes on
+looking for new ones. A PUT that got no answer may still be stored later: every PUT of an upload names
+the same length and SHA-256, so the bytes are the same, and the sweep (8.2) removes one that comes
+after the upload's end. Step 4 waits those 2 minutes for an
 upload in parts, so an attempt its end overtook leaves no object. No attempt starts after the
 upload's end; one that runs then may finish. A retry looks for the final object first and, if the
 store reports the reserved size and SHA-256 for it, only makes the row final.

@@ -62,9 +62,12 @@ type Service struct {
 	PartsWhole func()
 	PartsDone  func()
 	Assembly   AssemblyTimes
-	Hub        *Hub
-	Shutdown   context.Context
-	Stream     StreamConfig
+
+	assembleFailed failedAssemblies
+
+	Hub      *Hub
+	Shutdown context.Context
+	Stream   StreamConfig
 	// History caps the history log's size (zero: the defaults, history_log.go).
 	History HistoryCaps
 	// Broadcast manages channels and sends on them. Nil: Push's, when it

@@ -10,6 +10,7 @@ import (
 	"hash"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,11 +31,15 @@ const (
 	assembleLease = 100 * time.Second
 	assembleRenew = 15 * time.Second
 	assembleNote  = 15 * time.Second
-	// The most one attempt gets, however it moves. With assembleRun below the
-	// 8 minutes after which the health check misses the job.
+	// The most one attempt gets, however it moves.
 	assembleLimit = 5 * time.Minute
-	// A run takes no further upload after this; the next run does.
-	assembleRun = time.Minute
+	// A run takes uploads for as long as its first attempt can last, and ends
+	// its attempts a little later. With assembleNote and the 2 minutes until the
+	// next run at most, below the 8 after which the health check misses the job.
+	assembleTake = assembleLimit
+	assembleRun  = assembleTake + 30*time.Second
+	// Uploads remembered as failed.
+	assembleFailedMost = 1000
 	// Read ahead per upload: the bound on its memory, and on its reads at once.
 	assembleAheadBytes = 4 << 20
 	assembleAheadParts = 64
@@ -49,8 +54,9 @@ const (
 var assembleSlots = make(chan struct{}, assembleReads)
 
 // AssemblyTimes are an attempt's lease, how often it is renewed and the most
-// it gets; zero values take the defaults (tests lower them).
-type AssemblyTimes struct{ Lease, Renew, Limit time.Duration }
+// it gets, then how long a run takes uploads and when it ends its attempts;
+// zero values take the defaults (tests lower them).
+type AssemblyTimes struct{ Lease, Renew, Limit, Take, Run time.Duration }
 
 func (t AssemblyTimes) orDefaults() AssemblyTimes {
 	if t.Lease <= 0 {
@@ -62,7 +68,64 @@ func (t AssemblyTimes) orDefaults() AssemblyTimes {
 	if t.Limit <= 0 {
 		t.Limit = assembleLimit
 	}
+	if t.Take <= 0 {
+		t.Take = assembleTake
+	}
+	if t.Run <= 0 {
+		t.Run = assembleRun
+	}
 	return t
+}
+
+// failedAssemblies are the uploads whose last attempt failed in this process,
+// the longest ago first. They go behind the others, so uploads that fail
+// slowly do not hold up new ones.
+type failedAssemblies struct {
+	mu   sync.Mutex
+	list []ids.ID
+}
+
+func (f *failedAssemblies) all() []ids.ID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ids.ID{}, f.list...)
+}
+
+func (f *failedAssemblies) forget(id ids.ID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.list = slices.DeleteFunc(f.list, func(have ids.ID) bool { return have == id })
+}
+
+func (f *failedAssemblies) add(id ids.ID) {
+	f.forget(id)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.list = append(f.list, id); len(f.list) > assembleFailedMost {
+		f.list = slices.Delete(f.list, 0, len(f.list)-assembleFailedMost)
+	}
+}
+
+// forgetEnded drops the failed uploads that ended without an attempt.
+func (s *Service) forgetEnded(ctx context.Context) error {
+	list := s.assembleFailed.all()
+	if len(list) == 0 {
+		return nil
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT id FROM attachments WHERE id = ANY($1) AND state IN ('reserved', 'finalizing')`, list)
+	if err != nil {
+		return err
+	}
+	open, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
+	if err != nil {
+		return err
+	}
+	for _, id := range list {
+		if !slices.Contains(open, id) {
+			s.assembleFailed.forget(id)
+		}
+	}
+	return nil
 }
 
 var (
@@ -192,20 +255,22 @@ func (r *partReader) close() (error, *storedPart) {
 // parts are all in as its final object, a few at once, each at most once a
 // run. An attempt is fenced like a finalize; one that a stop cut off starts
 // again at once, one that died after finalizeAttemptAge. While one upload
-// takes long, the other assembler looks for new ones, for assembleRun.
+// takes long, the other assembler looks for new ones, for assembleTake.
 func (s *Service) Assemble(ctx context.Context) error {
 	var mu sync.Mutex
 	tried := []ids.ID{}
-	var failed error
+	failed := s.forgetEnded(ctx)
 	var wg sync.WaitGroup
-	busy, done, until := 0, make(chan struct{}, 1), time.Now().Add(assembleRun)
+	t, start := s.Assembly.orDefaults(), time.Now()
+	take, end := start.Add(t.Take), start.Add(t.Run)
+	busy, done := 0, make(chan struct{}, 1)
 	for range assemblers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for ctx.Err() == nil && time.Now().Before(until) {
+			for ctx.Err() == nil && time.Now().Before(take) {
 				mu.Lock()
-				u, attempt, err := s.claimAssembly(ctx, tried)
+				u, attempt, began, err := s.claimAssembly(ctx, tried)
 				if u != nil {
 					tried = append(tried, u.ID)
 					busy++
@@ -214,7 +279,13 @@ func (s *Service) Assemble(ctx context.Context) error {
 				others := busy > 0
 				mu.Unlock()
 				if u != nil {
-					err = s.assembleOne(ctx, u, attempt)
+					err = s.assembleOne(ctx, u, attempt, began, end)
+					switch {
+					case err == nil:
+						s.assembleFailed.forget(u.ID)
+					case ctx.Err() == nil && time.Now().Before(end): // else the run cut it off
+						s.assembleFailed.add(u.ID)
+					}
 					mu.Lock()
 					failed = errors.Join(failed, err)
 					busy--
@@ -240,77 +311,86 @@ func (s *Service) Assemble(ctx context.Context) error {
 	return failed
 }
 
-// claimAssembly takes the next whole upload. None starts after its end; one
-// that runs then may finish.
-func (s *Service) claimAssembly(ctx context.Context, tried []ids.ID) (*upload, ids.ID, error) {
-	attempt := ids.NewV4()
+// claimAssembly takes the next whole upload, those whose last attempt failed
+// after the others. None starts after its end; one that runs then may finish.
+// began is the moment of the row's attempt_at: the lease runs from there,
+// however late the claim's answer comes.
+func (s *Service) claimAssembly(ctx context.Context, tried []ids.ID) (_ *upload, attempt ids.ID, began time.Time, _ error) {
+	attempt = ids.NewV4()
 	conn, err := s.Pool.Acquire(ctx)
 	if err != nil {
-		return nil, attempt, err
+		return nil, attempt, began, err
 	}
 	defer conn.Release()
+	began = time.Now()
 	now := s.now() // after the wait for the connection; the statement waits for no row
 	var u upload
 	// state is the one from before the claim: finalizing for a retry.
 	err = conn.QueryRow(ctx, `UPDATE attachments a SET state = 'finalizing', attempt = $1, attempt_at = $2
 		FROM (SELECT id, state FROM attachments WHERE parts_unit IS NOT NULL AND parts_gone_at IS NULL AND parts_bytes = size AND ends_at > $2
 			AND (state = 'reserved' OR state = 'finalizing' AND (attempt_at IS NULL OR attempt_at <= $3)) AND id <> ALL($4)
-			ORDER BY last_part_at LIMIT 1 FOR UPDATE SKIP LOCKED) was
+			ORDER BY coalesce(array_position($5::uuid[], id), 0), last_part_at LIMIT 1 FOR UPDATE SKIP LOCKED) was
 		WHERE a.id = was.id
-		RETURNING a.id, a.size, a.sha256, a.staging_key, was.state`, attempt, now, now.Add(-finalizeAttemptAge), tried).
+		RETURNING a.id, a.size, a.sha256, a.staging_key, was.state`, attempt, now, now.Add(-finalizeAttemptAge), tried, s.assembleFailed.all()).
 		Scan(&u.ID, &u.Size, &u.SHA256, &u.Staging, &u.State)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, attempt, nil
+		return nil, attempt, began, nil
 	}
 	if err != nil {
-		return nil, attempt, err
+		return nil, attempt, began, err
 	}
-	return &u, attempt, nil
+	return &u, attempt, began, nil
 }
 
-// holdAssembly is the lease of one attempt. work ends with it. Every Renew it
-// is renewed if moved was called since, up to Limit; so an attempt that stands
-// still ends at most Lease and Renew after its last byte. A renewal that finds
-// the row ended, or with another attempt, ends work at once. end stops the
-// renewals and says whether the row was lost that way.
-func (s *Service) holdAssembly(ctx context.Context, id, attempt ids.ID) (work context.Context, moved func(), end func() (lost bool)) {
+// holdAssembly is the lease of one attempt. work ends with it, at the latest
+// Lease after the last call of moved, Limit after began, and at last. Every
+// Renew the row is renewed if moved was called since; a renewal that failed is
+// tried again and is no movement. One that finds the row ended, or with another
+// attempt, ends work at once. end stops the renewals and says whether the row
+// was lost that way.
+func (s *Service) holdAssembly(ctx context.Context, id, attempt ids.ID, began, last time.Time) (work context.Context, moved func(), end func() (lost bool)) {
 	t := s.Assembly.orDefaults()
-	work, stop := context.WithTimeout(ctx, t.Limit)
-	expiry := time.AfterFunc(t.Lease, stop)
-	var fed, lost atomic.Bool
+	if limit := began.Add(t.Limit); limit.Before(last) {
+		last = limit
+	}
+	work, stop := context.WithDeadline(ctx, last)
+	expiry := time.AfterFunc(time.Until(began.Add(t.Lease)), stop)
+	var fed atomic.Int64 // the last byte's time after began
+	var lost atomic.Bool
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		tick := time.NewTicker(t.Renew)
 		defer tick.Stop()
+		var renewed int64 // the byte the row was last renewed for
 		for {
 			select {
 			case <-work.Done():
 				return
 			case <-tick.C:
 			}
-			if !fed.Swap(false) {
+			moved := fed.Load()
+			if moved == renewed {
 				continue
 			}
-			// Both from before the statement: the row never says less than the timer.
-			now, until := s.now(), time.Now().Add(t.Lease)
+			now := s.now() // not before that byte: the row never says less than the timer
 			// attempt_at IS NOT NULL: a renewal overtaken by the attempt's end
 			// does not hold up the next one.
 			tag, err := s.Pool.Exec(work, `UPDATE attachments SET attempt_at = $3
 				WHERE id = $1 AND state = 'finalizing' AND attempt = $2 AND attempt_at IS NOT NULL`, id, attempt, now)
 			switch {
-			case err != nil:
-				fed.Store(true) // tried again while the lease lasts
+			case err != nil: // tried again while the lease lasts
 			case tag.RowsAffected() == 0:
 				lost.Store(true)
 				stop()
 				return
 			default:
-				expiry.Reset(time.Until(until))
+				renewed = moved
+				expiry.Reset(time.Until(began.Add(time.Duration(moved) + t.Lease)))
 			}
 		}
 	}()
-	return work, func() { fed.Store(true) }, func() bool {
+	return work, func() { fed.Store(int64(time.Since(began))) }, func() bool {
 		stop()
 		expiry.Stop()
 		<-done
@@ -318,14 +398,20 @@ func (s *Service) holdAssembly(ctx context.Context, id, attempt ids.ID) (work co
 	}
 }
 
-func (s *Service) assembleOne(ctx context.Context, u *upload, attempt ids.ID) (err error) {
+// assembleOne makes one attempt, claimed at began; it ends at last if not before.
+func (s *Service) assembleOne(ctx context.Context, u *upload, attempt ids.ID, began, last time.Time) (err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			err = fmt.Errorf("attachments: assemble panic %T", v)
 		}
 	}()
-	work, moved, end := s.holdAssembly(ctx, u.ID, attempt)
-	lost, err := s.writeWhole(work, u, moved)
+	work, moved, end := s.holdAssembly(ctx, u.ID, attempt, began, last)
+	var lost *storedPart
+	if time.Since(began) >= s.Assembly.orDefaults().Lease {
+		err = errors.New("attachments: the claim's answer came after its lease")
+	} else {
+		lost, err = s.writeWhole(work, u, moved)
+	}
 	taken := end()
 	// Whatever ended this attempt, the row is told, a stop of the server included.
 	note, cancel := context.WithTimeout(context.WithoutCancel(ctx), assembleNote)
@@ -344,6 +430,9 @@ func (s *Service) assembleOne(ctx context.Context, u *upload, attempt ids.ID) (e
 		return nil // the upload ended, or another attempt has it: neither is this one's to tell
 	}
 	if err != nil {
+		// At once, though the store may still keep a PUT that got no answer: each
+		// carries the reserved length and SHA-256, so it stores the same bytes, and
+		// the sweep of final/ removes one that comes after the upload's end.
 		_, _ = s.Pool.Exec(note, `UPDATE attachments SET attempt_at = NULL WHERE id = $1 AND state = 'finalizing' AND attempt = $2`, u.ID, attempt)
 	}
 	return err

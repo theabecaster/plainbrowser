@@ -20,6 +20,7 @@ import (
 	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/jobs"
 )
 
 // stored puts an upload there whose parts of n bytes are all in, without
@@ -202,42 +203,227 @@ func TestAssembleManyInOneRun(t *testing.T) {
 	}
 }
 
-// While bytes move the row says so, and no second attempt starts, however
-// long the first one takes.
+// Others look for work all the time, also just before each renewal: while
+// bytes move they never get the upload, however long the first attempt takes.
 func TestAssembleRenewed(t *testing.T) {
 	e := newPartsEnv(t)
-	object := noise(256*4*kib, 220)
+	object := noise(512*4*kib, 220)
 	id := e.stored(object, 4*kib)
-	store := &slowStore{Store: e.bucket, read: pause(400 * time.Millisecond)}
-	e.app.Devs.Bucket = store
-	e.app.Devs.Assembly.Renew = 20 * time.Millisecond
+	e.app.Devs.Bucket = &slowStore{Store: e.bucket, read: pause(500 * time.Millisecond)}
+	e.app.Devs.Assembly.Renew = 300 * time.Millisecond
 	first := make(chan error, 1)
 	go func() { first <- e.app.Devs.Assemble(context.Background()) }()
-	deadline := time.Now().Add(20 * time.Second)
-	for e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND state = 'finalizing'`, id) == 0 {
+	const attempt = `SELECT coalesce(attempt::text, '') FROM attachments WHERE id = $1`
+	deadline := time.Now().Add(30 * time.Second)
+	for e.text(attempt, id) == "" {
 		if time.Now().After(deadline) {
 			t.Fatal("no attempt")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	e.clock.Advance(3 * time.Minute)
-	for e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND state = 'finalizing' AND attempt_at = $2`, id, e.clock.Now()) == 0 {
-		if time.Now().After(deadline) || e.state(id) == "final" {
-			t.Fatal("not renewed")
+	mine := e.text(attempt, id)
+	for range 4 {
+		e.clock.Advance(2*time.Minute - time.Second)
+		for { // from before the renewal until it is there
+			if err := e.app.Devs.Assemble(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if e.text(attempt, id) != mine {
+				t.Fatal("a second attempt")
+			}
+			if e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND attempt_at = $2`, id, e.clock.Now()) == 1 {
+				break
+			}
+			if time.Now().After(deadline) || e.state(id) != "finalizing" {
+				t.Fatal("not renewed")
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if err := e.app.Devs.Assemble(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if e.state(id) != "finalizing" {
-		t.Fatal("the second run did not leave the upload alone")
 	}
 	if err := <-first; err != nil {
 		t.Fatal(err)
 	}
 	if e.streams() != 1 || !bytes.Equal(e.opened(id), object) {
 		t.Fatalf("%d writes", e.streams())
+	}
+}
+
+// onUpdate runs a PL/pgSQL statement before each update of an attachment.
+func (e *partsEnv) onUpdate(when, do string) {
+	e.t.Helper()
+	e.exec(`CREATE OR REPLACE FUNCTION test_on_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ` + do + ` RETURN NEW; END $$`)
+	e.exec(`CREATE TRIGGER test_on_update BEFORE UPDATE ON attachments FOR EACH ROW WHEN (` + when + `) EXECUTE FUNCTION test_on_update()`)
+}
+
+// still is a store whose reads never answer after the first n.
+func still(store bucket.Store, n int64) *slowStore {
+	var reads atomic.Int64
+	return &slowStore{Store: store, read: func(ctx context.Context, _ string) error {
+		if reads.Add(1) <= n {
+			return nil
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+}
+
+// The claim's answer takes 2 seconds. The lease runs from before it: only
+// what is left of it is used, and with nothing left no work begins.
+func TestAssembleLateClaim(t *testing.T) {
+	for _, c := range []struct {
+		lease time.Duration
+		reads bool
+		most  time.Duration
+	}{{1500 * time.Millisecond, false, 3500 * time.Millisecond}, {4 * time.Second, true, 5500 * time.Millisecond}} {
+		t.Run(c.lease.String(), func(t *testing.T) {
+			e := newPartsEnv(t)
+			id := e.stored(noise(64*kib, 290), 4*kib)
+			store := still(e.bucket, 0)
+			e.app.Devs.Bucket = store
+			e.app.Devs.Assembly.Lease = c.lease
+			e.onUpdate(`NEW.attempt IS DISTINCT FROM OLD.attempt`, `PERFORM pg_sleep(2);`)
+			began := time.Now()
+			if err := e.app.Devs.Assemble(context.Background()); err == nil {
+				t.Fatal("passed")
+			}
+			if took := time.Since(began); took > c.most || (store.most.Load() > 0) != c.reads {
+				t.Fatalf("ended after %v, %d reads", took, store.most.Load())
+			}
+			if e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND state = 'finalizing' AND attempt_at IS NULL`, id) != 1 {
+				t.Fatal("not given back")
+			}
+		})
+	}
+}
+
+// Renewals fail for 2 seconds after the last byte, then one gets through: the
+// attempt still ends one lease after that byte.
+func TestAssembleFailedRenewals(t *testing.T) {
+	e := newPartsEnv(t)
+	e.stored(noise(256*4*kib, 291), 4*kib)
+	e.app.Devs.Bucket = still(e.bucket, 100)
+	e.app.Devs.Assembly = devices.AssemblyTimes{Lease: 3 * time.Second, Renew: 100 * time.Millisecond}
+	e.onUpdate(`NEW.attempt = OLD.attempt AND NEW.attempt_at IS NOT NULL`,
+		`IF clock_timestamp() < timestamptz '`+e.text(`SELECT (clock_timestamp() + interval '2 seconds')::text`)+`' THEN RAISE EXCEPTION 'test'; END IF;`)
+	began := time.Now()
+	if err := e.app.Devs.Assemble(context.Background()); err == nil {
+		t.Fatal("passed")
+	}
+	if took := time.Since(began); took < 2500*time.Millisecond || took > 4300*time.Millisecond {
+		t.Fatalf("ended after %v", took)
+	}
+}
+
+// Two old uploads fail slowly, run after run, and leave no time for a third.
+// The new one is taken before them in the next run.
+func TestAssembleFailedGoBehind(t *testing.T) {
+	e := newPartsEnv(t)
+	old := []string{e.stored(noise(64*kib, 292), 4*kib), e.stored(noise(64*kib, 293), 4*kib)}
+	e.clock.Advance(time.Minute)
+	fresh := e.stored(noise(64*kib, 294), 4*kib)
+	var mu sync.Mutex
+	reads := map[string]int{}
+	e.app.Devs.Bucket = &slowStore{Store: e.bucket, read: func(ctx context.Context, key string) error {
+		mu.Lock()
+		reads[key]++
+		mu.Unlock()
+		if strings.HasPrefix(key, "parts/"+fresh) {
+			return nil
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	e.app.Devs.Assembly = devices.AssemblyTimes{Lease: time.Second, Take: 500 * time.Millisecond}
+	if err := e.app.Devs.Assemble(context.Background()); err == nil || e.state(fresh) != "reserved" {
+		t.Fatalf("%v, %s", err, e.state(fresh))
+	}
+	_ = e.app.Devs.Assemble(context.Background())
+	if e.state(fresh) != "final" || e.streams() != 1 {
+		t.Fatalf("%s after two runs", e.state(fresh))
+	}
+	for key, n := range reads {
+		if strings.HasPrefix(key, "parts/"+fresh) && n != 1 || n > 2 {
+			t.Fatalf("%s read %d times", key, n)
+		}
+	}
+	// They are not forgotten: with a sound store they are made too.
+	e.app.Devs.Bucket = e.bucket
+	e.run("assemble")
+	for _, id := range old {
+		if e.state(id) != "final" {
+			t.Fatal(e.state(id))
+		}
+	}
+}
+
+// A run ends its attempts at its own end, also one that moves.
+func TestAssembleRunEnds(t *testing.T) {
+	e := newPartsEnv(t)
+	id := e.stored(noise(2048*4*kib, 295), 4*kib)
+	e.app.Devs.Bucket = &slowStore{Store: e.bucket, read: pause(500 * time.Millisecond)}
+	e.app.Devs.Assembly = devices.AssemblyTimes{Take: time.Second, Run: 3 * time.Second}
+	began := time.Now()
+	if err := e.app.Devs.Assemble(context.Background()); err == nil {
+		t.Fatal("passed")
+	}
+	if took := time.Since(began); took < 3*time.Second || took > 7*time.Second || e.state(id) != "finalizing" {
+		t.Fatalf("ended after %v, %s", took, e.state(id))
+	}
+}
+
+// lateStore takes the first PUT's body, answers with an error and keeps the
+// bytes for later.
+type lateStore struct {
+	bucket.Store
+	body []byte
+}
+
+func (l *lateStore) PutStream(ctx context.Context, key string, size int64, sum []byte, body io.Reader) error {
+	if l.body != nil {
+		return l.Store.PutStream(ctx, key, size, sum, body)
+	}
+	var err error
+	if l.body, err = io.ReadAll(body); err != nil {
+		return err
+	}
+	return errors.New("bucket: no answer")
+}
+
+// A PUT that got no answer lands after the next attempt's, or after the
+// upload's end: the same bytes, or an object the sweep removes.
+func TestAssembleLatePut(t *testing.T) {
+	ctx := context.Background()
+	for _, ended := range []bool{false, true} {
+		e := newPartsEnv(t)
+		object := noise(64*kib, 296)
+		id := e.stored(object, 4*kib)
+		store := &lateStore{Store: e.bucket}
+		e.app.Devs.Bucket = store
+		if err := e.app.Devs.Assemble(ctx); err == nil {
+			t.Fatal("passed")
+		}
+		if ended {
+			e.want(e.giveUp(id), 204, "")
+			e.run("attachment_parts")
+			e.run("attachments")
+		} else {
+			e.run("assemble")
+		}
+		if err := e.bucket.Put(ctx, "final/"+id, store.body); err != nil {
+			t.Fatal(err)
+		}
+		if !ended {
+			if !bytes.Equal(e.opened(id), object) {
+				t.Fatal("other bytes")
+			}
+			continue
+		}
+		e.want(e.call("GET", "/v1/attachments/"+id, e.btok, nil), 410, "gone")
+		e.clock.Advance(31*24*time.Hour + time.Minute)
+		e.run("sweep")
+		if e.bucket.Has("final/" + id) {
+			t.Fatal("the late object stayed")
+		}
 	}
 }
 
@@ -368,32 +554,42 @@ func TestAssembleReadAgain(t *testing.T) {
 	}
 }
 
-// An upload that becomes whole while a slow one is under way does not wait
-// for that one's end.
+// An upload that becomes whole late in a slow one's attempt does not wait for
+// that one's end. Through the scheduler, whose wake only asks for the next run.
 func TestAssembleBesideASlowOne(t *testing.T) {
 	e := newPartsEnv(t)
-	slow := e.stored(noise(64*kib, 270), 4*kib)
-	release := make(chan struct{})
+	slow := e.stored(noise(1536*4*kib, 270), 4*kib)
+	object := noise(64*kib, 271)
+	late := e.reserveParts(object, "image")
 	e.app.Devs.Bucket = &slowStore{Store: e.bucket, read: func(ctx context.Context, key string) error {
 		if strings.HasPrefix(key, "parts/"+slow) {
-			<-release
+			return pause(300*time.Millisecond)(ctx, key)
 		}
 		return nil
 	}}
-	done := make(chan error, 1)
-	go func() { done <- e.app.Devs.Assemble(context.Background()) }()
-	time.Sleep(500 * time.Millisecond) // the other assembler has found nothing by now
-	late := e.stored(noise(64*kib, 271), 4*kib)
-	deadline := time.Now().Add(10 * time.Second)
+	runner := jobs.New(e.app.Pool, e.clock, e.app.Devs.Log)
+	runner.Add(jobs.Job{Name: "assemble", Interval: time.Minute, Leased: true, Run: e.app.Devs.Assemble})
+	e.app.Devs.PartsWhole = func() { runner.Wake("assemble") }
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() { runner.Run(ctx); close(ended) }()
+	defer func() { stop(); <-ended }()
+	time.Sleep(3 * time.Second) // 7 seconds of work
+	if e.state(slow) != "finalizing" {
+		t.Fatal(e.state(slow))
+	}
+	e.want(e.part(late, object, 0, len(object)), 200, "")
+	deadline := time.Now().Add(20 * time.Second)
 	for e.state(late) != "final" && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	got := e.state(late)
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if e.state(late) != "final" || e.state(slow) != "finalizing" {
+		t.Fatalf("%s beside the slow one, %s", e.state(late), e.state(slow))
 	}
-	if got != "final" || e.state(slow) != "final" {
-		t.Fatalf("%s beside the slow one, %s", got, e.state(slow))
+	for e.state(slow) != "final" {
+		if time.Now().After(deadline) {
+			t.Fatal(e.state(slow))
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

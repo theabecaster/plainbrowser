@@ -37,14 +37,16 @@ func TestLegalPages(t *testing.T) {
 	for path, want := range map[string][]string{
 		"/privacy": {"<title>Plain: Privacy Policy</title>", "<h1>Privacy</h1>", "<strong>Delete Account</strong>",
 			"<code>nytimes.com</code>", `<a href="https://plainbrowser.com/support">https://plainbrowser.com/support</a>.`,
-			"<strong>Who else handles it:</strong>"},
+			"<strong>Who else handles it:</strong>",
+			"run on Railway. Like most hosts, Railway keeps a log of the requests to Plain&#39;s server for up to 30 days"},
 		"/terms": {"<title>Plain: Terms of Use</title>", "<h1>Terms of Use</h1>", "<h2>What is not allowed</h2>",
 			"Plain does not tolerate objectionable content or abusive users.", "<ol>", "<li><strong>Child safety.</strong>",
 			"acts within 24 hours", `<a href="https://plainbrowser.com/support">`},
 		// The Spanish courtesy translation, for an app in Spanish; English governs.
 		"/privacy?lang=es": {`<html lang="es">`, "<title>Plain: Política de privacidad</title>", "<h1>Privacidad</h1>",
 			"rige la versión en inglés: " + `<a href="https://plainbrowser.com/privacy">`, "<strong>Eliminar cuenta</strong>",
-			"<code>nytimes.com</code>", "<strong>Quién más maneja tus datos:</strong>"},
+			"<code>nytimes.com</code>", "<strong>Quién más maneja tus datos:</strong>",
+			"funcionan en Railway. Como la mayoría de los servicios de alojamiento, Railway guarda un registro de las solicitudes"},
 		"/terms?lang=es": {`<html lang="es">`, "<title>Plain: Términos de uso</title>", "<h1>Términos de uso</h1>",
 			"rige la versión en inglés: " + `<a href="https://plainbrowser.com/terms">`, "<h2>Lo que no está permitido</h2>",
 			"<li><strong>Seguridad infantil.</strong>", "actúa en un plazo de 24 horas"},
@@ -90,12 +92,12 @@ func TestLegalPages(t *testing.T) {
 func TestSpanishSiteOwnerText(t *testing.T) {
 	s, _ := site(t, nil)
 	for path, want := range map[string][]string{
-		"/privacy?lang=es": {"Actualizado el 28 de diciembre de 2026.",
+		"/privacy?lang=es": {"Actualizado el 31 de diciembre de 2026.",
 			`Quien es dueño de un sitio puede administrar sus comentarios: demuestra que el sitio es suyo agregando un registro a su dominio, y entonces puede ocultar comentarios, anclar uno, poner la conversación en modo lento o desactivarla. Un comentario oculto por el dueño no se elimina: cualquiera puede abrirlo en "Ocultos por" el sitio. El dueño ve lo mismo que todos, tu nombre de usuario y tu comentario, y nada más: ni quién eres, ni quién reportó un comentario, ni quién leyó la conversación. Si administras un sitio, el servidor de Plain guarda el nombre del sitio con tu cuenta, el valor del registro, cuándo lo encontró Plain por última vez y una lista de lo que ocultaste, anclaste o cambiaste. Plain no muestra a nadie qué cuenta administra un sitio, y el registro no nombra a nadie. Aun así, alguien que siga tanto tus comentarios como la conversación de un sitio podría adivinarlo, por ejemplo si ambos cambian en el mismo momento. Cuando dejas de administrar un sitio, se deshace lo que configuraste. Plain conserva la solicitud y la lista de lo que se hizo hasta 400 días, por si hay disputas, y quita tu cuenta de ellas cuando eliminas tu cuenta. El dueño de un sitio también puede escribir a Plain para desactivar sus comentarios.`,
 			`Para revisar el registro de un sitio, el servidor de Plain lo consulta por el nombre del sitio en tres servicios públicos de DNS (Cloudflare, Google y Quad9). Ellos ven el nombre del sitio y el registro, nunca una cuenta ni nada sobre quien lee.`,
 			`Una notificación sobre un sitio que administras nombra el sitio, y el servicio de notificaciones de Apple la transporta.`,
 		},
-		"/terms?lang=es": {"Actualizado el 28 de diciembre de 2026.", "Si tienes un sitio",
+		"/terms?lang=es": {"Actualizado el 31 de diciembre de 2026.", "Si tienes un sitio",
 			`Puedes administrar los comentarios de tu sitio en Plain agregando un registro a su dominio. Hazlo solo con sitios que controlas. El registro debe seguir ahí; cuando Plain ya no lo encuentra, tu control termina.`,
 			`Puedes ocultar comentarios, anclar uno, poner la conversación en modo lento o desactivarla. Los comentarios no pasan a ser tuyos: siguen siendo comentarios públicos de personas que usan Plain, y Plain decide qué se elimina.`,
 			`No uses estos controles para acosar a nadie. Plain puede terminar tu control de un sitio en cualquier momento.`,

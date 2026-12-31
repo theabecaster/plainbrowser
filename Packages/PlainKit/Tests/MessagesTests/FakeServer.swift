@@ -324,7 +324,11 @@ actor FakeServer: MessagesTransport {
         var sha256: String
         var bytes: Data?
         var expiresAt: UInt64?
+        /// The end of its signed address.
+        var addressEnds: UInt64 = .max
     }
+    /// The first answer under each idempotency key of a reserve, with the body it answered (api §3).
+    private var reserveAnswers: [String: (body: Data?, answer: [String: Any])] = [:]
     private(set) var attachments: [ID16: Attachment] = [:]
     var uploadedBytes: [Data] { attachments.values.compactMap(\.bytes) }
     private(set) var downloads: [ID16: Int] = [:]
@@ -369,10 +373,17 @@ actor FakeServer: MessagesTransport {
     /// The `Range` of each download from the bucket, "" for the whole object.
     private(set) var ranges: [String] = []
     private(set) var bytesServed = 0
+    /// Runs once with the next download's file, before the transport looks at it.
+    private var beforeDownload: (@Sendable (URL) throws -> Void)?
+    func beforeNextDownload(_ run: @escaping @Sendable (URL) throws -> Void) { beforeDownload = run }
 
     func download(
         _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse {
+        if let run = beforeDownload {
+            beforeDownload = nil
+            try run(destination)
+        }
         let start = resuming ? try RestOfObject.length(of: destination) : 0
         let (body, answer) = try await data(for: RestOfObject.asked(request, from: start))
         guard answer.statusCode == 200 || answer.statusCode == 206 else { return answer }
@@ -394,6 +405,8 @@ actor FakeServer: MessagesTransport {
         return answer
     }
 
+    /// When each reserve of an attachment came, on the server's clock (`useClock`).
+    private(set) var reserveTimes: [UInt64] = []
     /// The silence limit of each upload to the bucket.
     private(set) var uploadTimeouts: [TimeInterval] = []
     /// The size and silence limit of each request with a body, by method and path.
@@ -871,6 +884,7 @@ actor FakeServer: MessagesTransport {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
         requests.append("\(method) \(path)")
+        if method == "POST", path == "/v1/attachments" { reserveTimes.append(nowMs()) }
         if let body = request.httpBody { bodyLimits["\(method) \(path)", default: []].append((body.count, request.timeoutInterval)) }
         if method == "POST", path == "/v1/bundles", let body = request.httpBody,
            let bundle = try? Wire.decode(Wire.BundleRequest.self, from: body) {
@@ -927,11 +941,16 @@ actor FakeServer: MessagesTransport {
                 return respond(request, r.status, body)
             }
             if method == "PUT" {
+                if let a = attachments[id], a.addressEnds <= nowMs() { return respond(request, 403, nil) }
                 guard var a = attachments[id], let body = request.httpBody, body.count == a.size,
                       Crypto.sha256(body).raw.base64EncodedString() == a.sha256
                 else { return respond(request, 400, nil) }
                 a.bytes = body
                 attachments[id] = a
+                for (key, left) in lostAnswers where left > 0 && "\(method) \(path)".contains(key) {
+                    lostAnswers[key] = left - 1
+                    throw URLError(.timedOut)
+                }
                 return respond(request, 200, nil)
             }
             guard let a = attachments[id], let bytes = a.bytes else { return respond(request, 404, nil) }
@@ -1266,6 +1285,10 @@ actor FakeServer: MessagesTransport {
             // nothing.
             if session.device == device { return (200, ["version": Self.listVersion(me.list)]) }
             if signedByRetiredKey(body["list"]) { return error(400, "bad_signature") }
+            // A bound session enrolls only with a list that removes its own device.
+            if path == "/v1/devices", let own = session.device,
+               Self.listDevices(body["list"] as? [String: Any]).contains(own) || !Self.listDevices(me.list).contains(own)
+            { return error(403, "forbidden") }
             if path.hasSuffix("replace"), let lie = liesOnReplace.removeValue(forKey: session.name) {
                 lie()
                 truth[me.id] = me.list
@@ -1525,6 +1548,10 @@ actor FakeServer: MessagesTransport {
             }
             return (200, ["rows": rows, "head": heads[device] ?? 0, "expired_through": expired[device] ?? 0, "retired_prekeys": []])
         case ("POST", "attachments") where parts.count == 2:
+            let idempotencyKey = session.name + (request.value(forHTTPHeaderField: "Idempotency-Key") ?? UUID().uuidString)
+            if let first = reserveAnswers[idempotencyKey] {
+                return first.body == request.httpBody ? (200, first.answer) : error(409, "idempotency_conflict")
+            }
             guard let conversation = (body["conversation_id"] as? String).flatMap(ID16.init(uuidString:)),
                   let size = (body["size"] as? NSNumber)?.intValue, let sha = body["sha256"] as? String
             else { return error(400, "malformed") }
@@ -1543,11 +1570,14 @@ actor FakeServer: MessagesTransport {
             }
             let id = ID16.random()
             reservedKinds.append(kind)
-            attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha)
-            return (200, [
+            let addressEnds = nowMs() + 300_000
+            attachments[id] = Attachment(conversation: conversation, owner: session.name, size: size, sha256: sha, addressEnds: addressEnds)
+            let answer: [String: Any] = [
                 "attachment_id": id.uuidString,
-                "upload": ["url": "https://fake.invalid/bucket/\(id.uuidString)", "method": "PUT", "headers": ["Content-Length": "\(size)"], "expires_at": nowMs() + 300_000],
-            ])
+                "upload": ["url": "https://fake.invalid/bucket/\(id.uuidString)", "method": "PUT", "headers": ["Content-Length": "\(size)"], "expires_at": addressEnds],
+            ]
+            reserveAnswers[idempotencyKey] = (request.httpBody, answer)
+            return (200, answer)
         case ("POST", "attachments") where parts.count == 4 && parts[3] == "finalize":
             guard let id = ID16(uuidString: parts[2]), var a = attachments[id], a.owner == session.name else { return error(404, "not_found") }
             guard a.bytes != nil else { return error(409, "not_uploaded") }
@@ -1848,6 +1878,7 @@ extension FakeServer {
     }
 
     func devicesOf(_ name: String) -> Set<ID16> { Self.listDevices(accounts[name]?.list) }
+    func accountID(of name: String) -> ID16? { accounts[name]?.id }
 
     /// No reason is given.
     func expireSessions(of name: String) {

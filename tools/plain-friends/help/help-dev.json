@@ -17053,14 +17053,50 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612311342,
+   "order": 2612311342,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Changed",
      "article": "messages",
      "text": "Photos, videos and files you receive continue where they stopped when the connection drops."
+    }
+   ]
+  },
+  {
+   "build": 2612311423,
+   "order": 2612311423,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "On a weak connection, photos and files are tried again more reliably instead of showing Not Delivered."
+    }
+   ]
+  },
+  {
+   "build": 2612311624,
+   "order": 2612311624,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A chat you delete on one device no longer stays behind on another."
+    }
+   ]
+  },
+  {
+   "build": 2612311727,
+   "order": 2612311727,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "Messages repairs itself if one of its files on your iPhone gets damaged."
     }
    ]
   }

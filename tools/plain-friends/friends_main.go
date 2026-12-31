@@ -23,6 +23,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "smoke" {
 		os.Exit(smokeMain(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "parts" {
+		os.Exit(partsRun(os.Args[2:], os.Stdout))
+	}
 	server := flag.String("server", "https://api.dev.plainbrowser.com", "API base URL")
 	home, _ := os.UserHomeDir()
 	stateDir := flag.String("state", filepath.Join(home, "Library", "Application Support", "plain-friends"), "state directory")

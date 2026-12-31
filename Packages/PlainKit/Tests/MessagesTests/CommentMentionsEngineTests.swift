@@ -1972,11 +1972,9 @@ import Testing
         await stop([second])
         await second.engine.store?.close()
 
-        for name in ["messages.sqlite-wal", "messages.sqlite-shm"] { try? FileManager.default.removeItem(at: directory.appending(path: name)) }
-        try Data(repeating: 0x5A, count: 4096).write(to: directory.appending(path: "messages.sqlite"))
         let third = await TestDevice.make(
             transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory,
-            sleep: MentionsEngineTests.fastSleep, now: { clock.now }
+            sleep: MentionsEngineTests.fastSleep, now: { clock.now }, prepare: { await $0.setStoreOpenFailuresRemaining(100) }
         )
         #expect(await third.engine.clearCommentMentions() == false)
         #expect(await third.engine.store == nil)

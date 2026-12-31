@@ -911,6 +911,9 @@ Accepted limits:
     that added this account is at or below it begins in state 3, as does a readmission at or below
     `cleared_seq`; a later one makes the group active or a request, and a deletion that arrives
     after it leaves the group in the list.
+  - **An id that comes below `cleared_seq`** in a conversation that is not in state 3 is noted with
+    `through` = `-1`: not applied yet, no cutoff (messages-account-data.md, "A new delete at the
+    same point"). State 3 raises it to `cleared_seq`.
 
   In both: `cleared_seq = max(cleared_seq, c)`. Deleting a message row deletes its evidence,
   edit history, reactions, attachment rows (files: S13.1; the FTS triggers remove the words),
@@ -1389,20 +1392,16 @@ and the session token are this-device-only Keychain items.
     had in fact gone before the restore, the user's Retry delivers it a second time; the app
     cannot know.
 
-    **The rebind is journaled**, so a crash between the server's enrollment and the local commit
-    cannot orphan the new device or enroll twice: (1) one transaction writes `pending_rebind`
-    (the new device id and key hash, the `Idempotency-Key`, the exact signed enrollment request),
-    after the new device key is in the Keychain under the name `device-key.pending`; (2) the
-    request is sent, and repeated unchanged until it is answered (the server replays the stored
-    answer, and answers `200` to a session already bound to that device id however much later,
-    wire §3); on a refusal that proves nothing was enrolled (`version_conflict`, `too_many_devices`,
-    `clock_ahead` for a list signed too long ago) the request is signed again for the same
-    pending device; on `session_invalid` the local rebind completes as in step 3 with no
-    session (if the enrollment had committed, that device's session has ended since; if not, the
-    server never saw the id), and the next sign-in is an ordinary return that drops that id; (3) on `200`, the pending key becomes `device-key`, and
-    the rebind transaction above also deletes the `pending_rebind` row. At every open, a
-    `pending_rebind` row is resumed at step 2 before the binding check runs, and the check treats
-    the pending key as this device's.
+    **A stop between the server's enrollment and the local commit** neither orphans the new device
+    nor enrolls twice. `session.json` holds the new device id, the `Idempotency-Key` and the public
+    prekeys before the request leaves; nothing is sent that could not be saved. When the server's
+    list already holds that id with this phone's key, the earlier request landed, and only the local
+    rebind is left. After a final refusal the next try is a new device. The ids the phone had
+    before stay in the file (`retiringDevices`, at most `FixedChoices.messagesRetiringDevices`), the
+    first of them written before its device key is written over, and every new list leaves them out:
+    the server refuses an enrollment in which the session's own device stays. They go once the new
+    device is in the store. One goes earlier when the account's list reached the version it was sent
+    for without it, so a late request cannot bring it in any more.
 - **S11.2** The restored phone shows its full history and is a new device to friends (Backup restore).
 - **S11.3 Accepted limits.** A restore onto the same iPhone (keys restored with it) loses messages
   that arrived between the backup and the restore: the server deleted them on acknowledgement.
@@ -1411,25 +1410,44 @@ and the session token are this-device-only Keychain items.
 
 ### Corruption
 
-- **S11.4** On `SQLITE_CORRUPT` or `SQLITE_NOTADB` from any operation, the engine stops receiving and sending, then:
-  1. Runs `PRAGMA quick_check` (the debug menu can also run it). If it passes and the error came
-     from `message_search`, it rebuilds the index (`INSERT INTO message_search(message_search)
-     VALUES('rebuild')`) and resumes. History is kept.
-  2. Otherwise it **resets**, journaled by a marker outside the database,
-     `Library/Application Support/Messages.resetting`, written first:
-     1. write the account id and this device's id into the marker; delete the device keys and
-        own prekeys from the Keychain, so no envelope sealed to them can be opened again;
-     2. close the pool and delete `Messages/` (database and attachments; corrupt files hold
-        plaintext and are not kept);
-     3. create an empty database, then enroll a new device with the session it still holds, in
-        a list that removes the marker's device id (wire §3 moves the session to the new
-        device), journaled as in S11.1. If the session is gone, the user signs in first;
-     4. delete the marker.
+- **S11.4** Only `SQLITE_CORRUPT` and `SQLITE_NOTADB` say that the database is damaged. After any
+  other failure (the file or the Keychain cannot be read, the disk is full, the phone is locked)
+  nothing is deleted and Plain tries again. `StoreRecovery.step` is the one place that decides, from
+  evidence alone.
+  1. **It does not open** with one of the two codes: a repair (`REINDEX`, then
+     `INSERT INTO message_search(message_search) VALUES('rebuild')`), then a second look. Opens: it is
+     used, and nothing is lost. The same two codes again: the reset, in the same launch, unless
+     another failure (a full disk, a busy file) cut the repair short: then Plain waits. A database
+     without an account row under a session that enrolled one (an empty or a missing file) is reset
+     at once.
+  2. **It opens, and a page inside is damaged.** Only three steps count, because the account stands
+     still without them: storing what the queue brought, with the look at what it already holds; the
+     outbox's writes, with the look for what is due; and the write that gives the store to a new
+     device (S11.1). A history that cannot be read counts for nothing. The step is noted in
+     `store-check`, for the device it was met under. The next launch repairs and checks with
+     `integrity_check`: `quick_check` passes over an index with a wrong entry, and fails on a search
+     index that a rebuild cures. A repair cures wrong entries; it cannot cure an index page that is
+     overwritten whole. Well: the note goes. Not well: the note says so, and the
+     store is used as before. If the same kind of step fails on it again, in that launch or a later
+     one, the next launch repairs and checks once more, and resets if the fault is still there. So a
+     first repair and the reset are always a launch apart. A step that goes through whole, its look
+     and its write, removes its note.
+  3. **The reset** runs inside the lifecycle gate, at most once a launch. Each step can run again:
+     1. write the marker `store-reset`. While it is there, or cannot be read,
+        `MessagesStore.open(directory:)` refuses every caller;
+     2. set the device id aside in `session.json` (S11.1), no longer enrolled;
+     3. delete the prekeys and then the device key from the Keychain, so that no envelope sealed to
+        them can be opened again: the lost replay table cannot let an old one in;
+     4. delete the database, `Attachments` (unfinished downloads too), `scratch`, `Transfers` and the
+        extensions' trust snapshot. A damaged file holds plaintext and is not kept;
+     5. delete `store-check`, then the marker.
 
-     At launch, a present marker resumes at the first step not done (each is safe to repeat), and
-     nothing is received until it is gone. Retiring the keys first means the lost replay table
-     cannot let an old envelope in. The UI says history on this iPhone could not be read (string:
-     D11).
+     A marker that is still there at a launch, or at a return to Plain, is finished first. Then the
+     ordinary enrollment makes a new device in a list without the old one, and the account's log and
+     records bring back what they hold. The sign-in, the account key, the own name and photo and the
+     help chat's log stay. A full erase removes the note and the marker before it counts as done.
+
+  Messages show as setting up during a repair or a reset, and Plain says nothing afterwards.
 
 ### Disk full
 
@@ -1489,6 +1507,25 @@ and the session token are this-device-only Keychain items.
   child process killed after each step (section 16) leaves no message file and no importable
   record once the next launch finishes, and the server call is made once it is online.
 
+### A damaged session file or remembered Sign Out
+
+- **S11.7** `session.json` and `pending-signout-intent` are damaged when they were read whole and name
+  no account (the second: or no token). A file that names one and still does not decode is from a
+  newer Plain and is left alone; so is everything while a file or the Keychain cannot be read. At
+  the third launch in a row that finds the damage (`FixedChoices.damagedLedgerRecoveryAttempts`; one
+  that cannot read the file does not count, and does not end the row) `SessionRecovery` decides,
+  from evidence alone:
+  - **`session.json`, and the store is this device's:** its `account` row is whole, names the account
+    of its `self_contact_id`, and carries the hash of the device key in the Keychain. The file is
+    written again from the row as an ended session, whose token id names no token. The token goes to
+    the vault first, under no account, and leaves the session's Keychain item. The history shows,
+    nothing is sent, and the person signs in again; unsent messages go then.
+  - **`session.json` in any other sure case,** also when a Sign Out or an erase was under way: the
+    keys a scan brought are deleted, `pending-folder-erase` is written, the file goes, and the
+    ordinary erase of a folder without a session does the rest.
+  - **The remembered Sign Out:** finished for the session that is surely here, removed when there
+    surely is none.
+
 ## 12. Attachments
 
 ### States
@@ -1506,7 +1543,9 @@ and the session token are this-device-only Keychain items.
 | any incoming | message unsent or deleted | deleted (5); file removed by S12.5 |
 | (outgoing row) | picked | local (10) |
 | local | reserve and PUT start | uploading (11) |
+| uploading | transient error | local (10); this row's `attempts + 1`, retried with backoff, and not before the server's `Retry-After` (`engine_value` `uploads.reserve-waits`) |
 | uploading | `finalize` succeeds | finalized (12) |
+| finalized | `expires_at` within `messagesUploadedObjectMargin` before the message's body is written | local (10), and uploaded again |
 | finalized | message accepted | stored (2) when its file is installed in `Attachments/`, else remote (0) (S12.4) |
 | local, uploading | user cancels or message deleted | cancelled (14); file removed by S12.5 |
 
@@ -1599,8 +1638,10 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Required attachment download fails | Held and retried until stored, gone, or expired (S6.4) | nothing the server still has |
 | Migration fails | Rolled back; Messages unavailable this launch (S7.5) | nothing |
 | Newer schema than the build (TestFlight rollback) | Not opened (S7.3) | nothing |
-| Corrupt search index | Rebuilt (S11.4 step 1) | nothing |
-| Corrupt database | Keys retired, wiped and rebound (S11.4) | history on this iPhone |
+| Corrupt search index | Rebuilt while its pages can be read (S11.4); else as the next row | nothing |
+| Corrupt database | Repaired; else keys retired, deleted and enrolled again (S11.4) | after a reset: what the account does not hold (unsent messages, drafts, photos and files past the server's 30 days, messages waiting for the old device) |
+| Damaged `session.json` | Written again as an ended session, or the folder is erased (S11.7) | nothing for the person whose store it surely is; else as after a Sign Out |
+| Damaged remembered Sign Out | Finished for the session that is here (S11.7) | as the Sign Out asked |
 | Forged envelope reusing a real client id | Refused before any replay record (S6.5) | nothing |
 | Share extension still running during import | The app cannot take the record's lock and leaves it for the next foreground (S6.20, S6.21) | nothing |
 | Crash between unsend's commit and the file deletion | S12.5 deletes it at the next launch | nothing kept |

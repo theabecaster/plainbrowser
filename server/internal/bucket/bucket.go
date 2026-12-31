@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"sort"
 	"strconv"
@@ -41,10 +42,17 @@ type Info struct {
 // it returns nil (a 2xx answer); every call is idempotent.
 type Store interface {
 	Put(ctx context.Context, key string, body []byte) error
+	// PutStream stores the size bytes of body, which have this SHA-256,
+	// without holding them. A body that errors, ends early or has another
+	// hash stores nothing. Only ctx bounds its time.
+	PutStream(ctx context.Context, key string, size int64, sha256 []byte, body io.Reader) error
 	Get(ctx context.Context, key string) ([]byte, error)
 	Delete(ctx context.Context, key string) error
 	// List returns every object under prefix, with LastModified.
 	List(ctx context.Context, prefix string) ([]Object, error)
+	// ListPages hands the objects under prefix to page a bounded number at a
+	// time, in key order, and stops at its first error. page may delete them.
+	ListPages(ctx context.Context, prefix string, page func([]Object) error) error
 	// Head returns the object's Info, or ErrNotFound.
 	Head(ctx context.Context, key string) (Info, error)
 	// Copy copies src to dst inside the bucket, overwriting dst.
@@ -140,6 +148,32 @@ func (m *Memory) Put(ctx context.Context, key string, body []byte) error {
 	return m.end("put", key)
 }
 
+// PutStream reads body to its end, then stores it. The hooks see the op
+// "put_stream" once the body is read.
+func (m *Memory) PutStream(ctx context.Context, key string, size int64, sum []byte, body io.Reader) error {
+	if err := checkPutStream(key, size, sum); err != nil {
+		return err
+	}
+	data, err := io.ReadAll(io.LimitReader(body, size+1))
+	if err != nil {
+		return err
+	}
+	got := sha256.Sum256(data)
+	if int64(len(data)) != size || !bytes.Equal(got[:], sum) {
+		return errors.New("bucket: put stream: the body is not the announced one")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.begin("put_stream", key); err != nil {
+		return err
+	}
+	m.objects[key] = memObject{body: data, at: m.now()}
+	return m.end("put_stream", key)
+}
+
 // Get returns the object's body.
 func (m *Memory) Get(ctx context.Context, key string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
@@ -189,6 +223,46 @@ func (m *Memory) List(ctx context.Context, prefix string) ([]Object, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil
+}
+
+// memPage is how many objects a page of Memory's ListPages has at most, as S3's.
+const memPage = 1000
+
+// ListPages lists page by page. The hooks see the op "list_page" for each.
+func (m *Memory) ListPages(ctx context.Context, prefix string, page func([]Object) error) error {
+	after := ""
+	for {
+		out, err := m.listPage(ctx, prefix, after)
+		if err != nil || len(out) == 0 {
+			return err
+		}
+		if err := page(out); err != nil {
+			return err
+		}
+		if len(out) < memPage {
+			return nil
+		}
+		after = out[len(out)-1].Key
+	}
+}
+
+func (m *Memory) listPage(ctx context.Context, prefix, after string) ([]Object, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.begin("list_page", prefix); err != nil {
+		return nil, err
+	}
+	var out []Object
+	for k, o := range m.objects {
+		if strings.HasPrefix(k, prefix) && k > after {
+			out = append(out, Object{Key: k, Size: int64(len(o.body)), LastModified: o.at})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out[:min(len(out), memPage)], m.end("list_page", prefix)
 }
 
 // Has reports whether key exists (tests).
@@ -366,6 +440,19 @@ func putHeaders(size int64, sum []byte) map[string]string {
 		"Content-Length":        strconv.FormatInt(size, 10),
 		"x-amz-checksum-sha256": base64.StdEncoding.EncodeToString(sum),
 	}
+}
+
+func checkPutStream(key string, size int64, sum []byte) error {
+	if err := validateKey(key); err != nil {
+		return err
+	}
+	if size < 1 {
+		return errors.New("bucket: put stream: empty body")
+	}
+	if len(sum) != sha256.Size {
+		return errors.New("bucket: put stream: SHA-256 must be 32 bytes")
+	}
+	return nil
 }
 
 func checkPresignPut(key string, size int64, sum []byte, expires time.Duration) error {

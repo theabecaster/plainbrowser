@@ -173,8 +173,10 @@ extension MessagesEngine {
                     // The kept address has run out.
                     s.downloadAddresses[object.serverID] = nil
                     continue
-                case 416 where here > 0:
-                    try FileManager.default.removeItem(at: file)
+                case 416 where here > 0 || MediaPreparer.size(of: file) > 0:
+                    // Asked past the end of what is there, which never means gone. A file that became
+                    // whole since it was measured is checked above; any other starts from zero.
+                    if here == object.size || MediaPreparer.size(of: file) != object.size { try FileManager.default.removeItem(at: file) }
                     continue
                 default:
                     let wait = answer.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init).flatMap(MessagesAPI.retryAfter)

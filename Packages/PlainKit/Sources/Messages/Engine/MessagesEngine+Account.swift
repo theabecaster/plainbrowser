@@ -972,6 +972,21 @@ extension MessagesEngine {
         if deviceKeyUnreadable || storeOpenUnreadable || hasPendingFolderErase() {
             throw MessagesError.server(code: "keychain")
         }
+        // Before the server is asked: it would take this device, and the store that is to hold it
+        // would not open.
+        if s.store == nil, storeFilesExist() || storeResetMarker() != .absent {
+            switch await openStoreOrRecover({ try openStore(expectedAccount: account) }) {
+            case .opened(let store, _):
+                s.provisionalStores.removeAll { $0 === store }
+                store.close()
+            case .reset: break
+            case .failed(let error):
+                Self.logFailure("messages.storeOpen", error)
+                throw error
+            case .retired: throw MessagesError.notSignedIn
+            }
+            try s.checkLive()
+        }
         // Once asked, the ask stays on screen while the phone looks again: no spinner takes the
         // choice away.
         let asked = session.keyAsked == true && !replaceKey && s.setupStep == .keyMissing
@@ -980,39 +995,35 @@ extension MessagesEngine {
         emit(.account(accountState))
         let current: Wire.DevicesResponse = try await api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
         try s.checkLive()
+        // The session as it is now, not the snapshot taken before the request.
+        guard let stored = s.stored, stored.accountID == session.accountID, s.token == token else { throw MessagesError.notSignedIn }
+        session = stored
 
-        // Kept from an attempt whose answer never came, else new.
-        let previousDevice = session.enrolled ? nil : session.deviceID.flatMap(ID16.init(uuidString:))
         let serverHead = try current.list.map { try $0.parsed() }
         // Nothing below builds on a list this phone cannot check: signed by the key it names, for
         // this account. Anything else is refused before any key signs a successor to it.
         if let serverHead, !serverHead.isSignedByOwnKey || serverHead.list.accountID != account {
             throw MessagesError.server(code: "list_unverified")
         }
-        var deviceID = ID16.random()
-        var key = DeviceKey()
-        var idempotency = Identifiers.makeClientID(nowMs: nowMs).uuidString
-        var reused = false
-        if let pending = session.enrollmentKey, let id = previousDevice, let stored = try config.secrets.deviceKey(),
-           serverHead?.list.device(id) == nil || serverHead?.list.device(id)?.deviceKey == stored.publicKey
+        // Kept from an attempt whose answer never came, else new.
+        let deviceID: ID16, key: DeviceKey, idempotency: String, sentBefore: Bool
+        if !session.enrolled, let pending = session.enrollmentKey, let id = session.deviceID.flatMap(ID16.init(uuidString:)),
+           let kept = try config.secrets.deviceKey(),
+           serverHead?.list.device(id) == nil || serverHead?.list.device(id)?.deviceKey == kept.publicKey
         {
-            deviceID = id
-            key = stored
-            idempotency = pending
-            reused = true
+            (deviceID, key, idempotency, sentBefore) = (id, kept, pending, true)
+        } else {
+            (deviceID, key, idempotency) = try makeEnrollingDevice()
+            sentBefore = false
+            guard let made = s.stored else { throw MessagesError.notSignedIn }
+            session = made
         }
-        try config.secrets.store(key)
-        session.deviceID = deviceID.uuidString
-        session.enrollmentKey = idempotency
-        if !reused { session.enrollmentPrekeys = nil }
-        // Onto the current session, not the snapshot taken before the request.
-        try s.checkLive()
-        guard var stored = s.stored, stored.accountID == session.accountID, s.token == token else { throw MessagesError.notSignedIn }
-        stored.deviceID = session.deviceID
-        stored.enrollmentKey = session.enrollmentKey
-        stored.enrollmentPrekeys = session.enrollmentPrekeys
-        s.stored = stored
-        saveSession()
+        if let serverHead {
+            // On disk with the next save, which comes before anything is sent.
+            session.dropRetired(listVersion: serverHead.list.version) { ID16(uuidString: $0).flatMap(serverHead.list.device) != nil }
+            s.stored?.retiringDevices = session.retiringDevices
+        }
+        let retiring = (session.retiringDevices ?? []).compactMap { ID16(uuidString: $0.id) }
 
         // The key that signs the server's list (iCloud Keychain may hold others: keys retired
         // since, or a newer one); with no list yet, the one it holds.
@@ -1095,12 +1106,12 @@ extension MessagesEngine {
                 setSetupStep(.publishing)
                 let list = try enrollmentList(
                     serverHead: serverHead, devices: current.devices ?? [], newDevice: (deviceID, key.publicKey),
-                    previousDevice: previousDevice, nowMs: now
+                    retiring: retiring, nowMs: now
                 )
                 signed = try SignedDeviceList(signing: list, with: accountKey)
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
-                try saveEnrollmentPrekeys(prekeys)
-                try await sendEnrollment(token: token) { () async throws(APIError) in
+                try saveEnrollmentPrekeys(prekeys, listVersion: signed.list.version)
+                try await sendEnrollment(token: token, sentBefore: sentBefore) { () async throws(APIError) in
                     try await self.api.run(
                         "POST", "/v1/devices", token: token,
                         body: Wire.EnrollRequest(deviceID: deviceID, list: Wire.SignedList(signed), prekeys: prekeys.map(Wire.SignedPK.init)),
@@ -1156,12 +1167,12 @@ extension MessagesEngine {
                 )
                 signed = try SignedDeviceList(signing: list, with: newKey)
                 prekeys = try makePrekeys(account: account, device: deviceID, listVersion: list.version, key: key, existing: [])
-                try saveEnrollmentPrekeys(prekeys)
+                try saveEnrollmentPrekeys(prekeys, listVersion: signed.list.version)
                 // From here the server may take it, whatever this phone hears back: the key stays
                 // on this phone, pending or kept apart, until it signs a list read here
                 // (`setAsideIfUnsynced`).
                 do {
-                    try await sendEnrollment(token: token) { () async throws(APIError) in
+                    try await sendEnrollment(token: token, sentBefore: sentBefore) { () async throws(APIError) in
                         try await self.api.run(
                             "POST", "/v1/account/identity/replace", token: token,
                             body: Wire.IdentityRequest(
@@ -1242,8 +1253,8 @@ extension MessagesEngine {
             let list = try DeviceListBuilder.first(account: account, accountKey: first.publicKey, device: (deviceID, key.publicKey), nowMs: now)
             signed = try SignedDeviceList(signing: list, with: first)
             prekeys = try makePrekeys(account: account, device: deviceID, listVersion: 1, key: key, existing: [])
-            try saveEnrollmentPrekeys(prekeys)
-            try await sendEnrollment(token: token) { () async throws(APIError) in
+            try saveEnrollmentPrekeys(prekeys, listVersion: signed.list.version)
+            try await sendEnrollment(token: token, sentBefore: sentBefore) { () async throws(APIError) in
                 try await self.api.run(
                     "POST", "/v1/account/identity", token: token,
                     body: Wire.IdentityRequest(
@@ -1343,6 +1354,8 @@ extension MessagesEngine {
                 }
             }
         } catch {
+            // The server has this device now, and every launch would come back to this write.
+            noteStoreFailure(.enrollment, error)
             if let rawOpened, let idx = s.provisionalStores.firstIndex(where: { $0 === rawOpened }) {
                 s.provisionalStores.remove(at: idx)
                 rawOpened.close()
@@ -1367,6 +1380,7 @@ extension MessagesEngine {
             s.provisionalStores.removeAll { $0 === rawOpened }
         }
         s.store = store
+        noteStoreSuccess(.enrollment, in: store)
         s.deviceKey = key
         s.own = OwnIdentity(account: account, device: device, handle: session.handle)
         s.trust = s.trust.owed()
@@ -1396,6 +1410,8 @@ extension MessagesEngine {
         try s.checkLive()
         guard var latest = s.stored, latest.accountID == session.accountID else { throw MessagesError.notSignedIn }
         latest.enrolled = true
+        latest.retiringDevices = nil
+        latest.enrollmentListVersion = nil
         latest.enrollmentKey = nil
         latest.enrollmentPrekeys = nil
         latest.keyAsked = nil
@@ -1438,14 +1454,13 @@ extension MessagesEngine {
     }
 
     /// The enrollment list (protocol §5 "Returning", "Dormant entries"): the new device in; out go
-    /// the phone's own previous id and every entry the server says is signed out for good. At the
+    /// the phone's own previous ids and every entry the server says is signed out for good. At the
     /// cap, the oldest dormant entry makes room; a device in use is never pushed out.
     private func enrollmentList(
-        serverHead: SignedDeviceList, devices: [Wire.DeviceEntry], newDevice: DeviceListBuilder.NewDevice, previousDevice: ID16?,
+        serverHead: SignedDeviceList, devices: [Wire.DeviceEntry], newDevice: DeviceListBuilder.NewDevice, retiring: [ID16],
         nowMs: UInt64
     ) throws -> DeviceList {
-        var removing = Set(devices.filter { $0.signedOut == true }.map(\.deviceID)).filter { serverHead.list.device($0) != nil }
-        if let previousDevice, serverHead.list.device(previousDevice) != nil { removing.insert(previousDevice) }
+        var removing = Set(devices.filter { $0.signedOut == true }.map(\.deviceID) + retiring).filter { serverHead.list.device($0) != nil }
         do {
             return try DeviceListBuilder.next(after: serverHead, adding: [newDevice], removing: removing, nowMs: nowMs)
         } catch DeviceListBuildError.tooManyDevices {
@@ -1556,23 +1571,56 @@ extension MessagesEngine {
         }
     }
 
+    /// A new device key, id and idempotency key, kept with the session. The id they follow is on
+    /// disk as one to retire before its key is written over: a stop in between would else lose the
+    /// id, and leave a session file and a store that name a device whose key is another's.
+    func makeEnrollingDevice() throws -> (id: ID16, key: DeviceKey, idempotency: String) {
+        guard let s = scope, var stored = s.stored else { throw MessagesError.notSignedIn }
+        try s.checkLive()
+        stored.enrolled = false
+        if stored.deviceID != nil {
+            stored.retireDevice()
+            try keepForEnrollment(stored)
+        }
+        let id = ID16.random(), key = DeviceKey(), idempotency = Identifiers.makeClientID(nowMs: nowMs).uuidString
+        try config.secrets.store(key)
+        stored.deviceID = id.uuidString
+        stored.enrollmentKey = idempotency
+        stored.enrollmentPrekeys = nil
+        try keepForEnrollment(stored)
+        return (id, key, idempotency)
+    }
+
+    /// On disk, or not at all: the server is never asked for what a restart would not know.
+    private func keepForEnrollment(_ next: StoredSession) throws {
+        guard let s = scope else { throw MessagesError.notSignedIn }
+        let before = s.stored
+        s.stored = next
+        guard saveSession() else {
+            s.stored = before
+            throw StoreWriteFailed()
+        }
+    }
+
     /// Kept with the session before they are sent: a lost answer then still knows what the server
     /// holds.
-    private func saveEnrollmentPrekeys(_ prekeys: [SignedPrekey]) throws {
+    private func saveEnrollmentPrekeys(_ prekeys: [SignedPrekey], listVersion: UInt64) throws {
         guard let s = scope else { throw MessagesError.notSignedIn }
         try s.checkLive()
-        s.stored?.enrollmentPrekeys = prekeys.map { SavedPrekey(pk: $0.pk, sig: $0.sig) }
-        saveSession()
+        guard var stored = s.stored else { throw MessagesError.notSignedIn }
+        stored.enrollmentPrekeys = prekeys.map { SavedPrekey(pk: $0.pk, sig: $0.sig) }
+        stored.enrollmentListVersion = max(listVersion, stored.enrollmentListVersion ?? 0)
+        try keepForEnrollment(stored)
     }
 
     /// A final refusal drops the attempt's idempotency key and device id, so the next try is a new
-    /// request rather than one the server would refuse as reused.
-    private func sendEnrollment(token: String, _ send: () async throws(APIError) -> Void) async throws {
+    /// request rather than one the server would refuse as reused. The refusal says nothing about an
+    /// earlier send of the attempt, which may have landed: such an id is retired, not forgotten.
+    private func sendEnrollment(token: String, sentBefore: Bool, _ send: () async throws(APIError) -> Void) async throws {
         do { try await send() } catch {
             if let status = error.status, [400, 404, 409, 410, 422].contains(status), error.code != "idempotency_in_progress" {
-                session?.enrollmentKey = nil
-                session?.enrollmentPrekeys = nil
-                session?.deviceID = nil
+                if !sentBefore { session?.deviceID = nil }
+                session?.retireDevice()
                 saveSession()
             }
             if error.code == "reauth_required" { throw MessagesError.reauthRequired }
@@ -4466,6 +4514,8 @@ extension MessagesEngine {
                 }
                 if changed { try savePendingDeletes(deletes) }
             }
+            // Before the erase is done: the next account never inherits them.
+            try removeStoreRecoveryFiles()
             if cachedPendingFolderErase || ((try? readPendingFolderErase()) ?? true) {
                 try savePendingFolderErase(false)
             }
@@ -4946,7 +4996,7 @@ extension MessagesEngine {
 
     var pendingDeletesURL: URL? { config.directory?.appending(path: "pending-deletes.json") }
     private var pendingFolderEraseURL: URL? { config.directory?.appending(path: "pending-folder-erase") }
-    private var pendingSignOutIntentURL: URL? { config.directory?.appending(path: "pending-signout-intent") }
+    var pendingSignOutIntentURL: URL? { config.directory?.appending(path: "pending-signout-intent") }
 
     /// Whose `pending-signout-intent` it would be; unreadable is kept apart from absent.
     enum SignOutIntentOwnerRead: Equatable, Sendable {
@@ -5082,7 +5132,7 @@ extension MessagesEngine {
         try readPendingSignOutIntentThreeWay().valueOrAbsent()
     }
 
-    private func savePendingSignOutIntent(_ intent: PendingSignOutIntent?) throws {
+    func savePendingSignOutIntent(_ intent: PendingSignOutIntent?) throws {
         guard let url = pendingSignOutIntentURL, let directory = config.directory else {
             memoryPendingSignOutIntent = intent
             cachedPendingSignOutIntent = intent

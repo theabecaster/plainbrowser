@@ -178,6 +178,7 @@ struct TestDevice: Sendable {
         now: (@Sendable () -> UInt64)? = nil,
         shared: MessagesSharedFiles? = nil, cloud: InMemorySecretStore? = nil, keyWait: TimeInterval = 0.4,
         enrollRetry: TimeInterval? = nil, bootHold: (@Sendable () async -> Void)? = nil,
+        prepare: (@Sendable (MessagesEngine) async -> Void)? = nil,
         serverTime: ServerTime = ServerTime(),
         signOutFlushWait: TimeInterval = FixedChoices.messagesSignOutFlushWait,
         countdownLabelShortener: (any CountdownLabelShortening)? = nil,
@@ -212,6 +213,8 @@ struct TestDevice: Sendable {
         let engine = MessagesEngine(config)
         // Before anything boots the engine: an enrolled phone's store opens only once this returns.
         if let bootHold { await engine.setBootHold(bootHold) }
+        // The probe boots it: a fault set after `make` may come too late.
+        if let prepare { await prepare(engine) }
         let probe = Probe()
         await probe.attach(engine)
         return TestDevice(engine: engine, probe: probe, secrets: secrets)
@@ -350,9 +353,13 @@ struct Pair {
         let pictureWait = ClockHold()
         // Waits are recorded and pass on the test clock, so a retry ladder runs in milliseconds.
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
-            if let beforeSleep { await beforeSleep(seconds) }
+            if let beforeSleep {
+                await beforeSleep(seconds)
+                // A wait cancelled while held moves no time, or it would end the others still held.
+                if Task.isCancelled { return }
+            }
             sleeps.record(seconds)
-            // A wait cancelled while held moves no time, or it would end a card's wait still held.
+            // The same for a card's wait.
             if await pictureWait.wait(), Task.isCancelled { return }
             clock.advance(seconds)
             try? await Task.sleep(for: .milliseconds(5))

@@ -558,6 +558,10 @@ func (a *App) buildAuth() error {
 	a.Jobs.Add(jobs.Job{Name: "retire_prekeys", Interval: time.Minute, Run: a.Devs.RetirePrekeys})
 	a.Jobs.Add(jobs.Job{Name: "tick", Interval: time.Minute, Run: a.tick})
 	a.Jobs.Add(jobs.Job{Name: "attachments", Interval: time.Minute, Run: a.Devs.RunAttachments})
+	a.Jobs.Add(jobs.Job{Name: "assemble", Interval: time.Minute, Leased: true, Run: a.Devs.Assemble})
+	a.Devs.PartsWhole = func() { a.Jobs.Wake("assemble") }
+	a.Devs.PartsDone = func() { a.Jobs.Wake("attachment_parts") }
+	a.Jobs.Add(jobs.Job{Name: "attachment_parts", Interval: time.Minute, Leased: true, Run: a.Devs.ClearParts})
 	a.Jobs.Add(jobs.Job{Name: "sweep", Interval: 24 * time.Hour, Run: a.Devs.Sweep})
 	a.Jobs.Add(jobs.Job{Name: "expire_history", Interval: 24 * time.Hour, Run: a.Devs.ExpireHistory})
 	a.Jobs.Add(jobs.Job{Name: "expire_queue", Interval: 10 * time.Minute, Run: a.Devs.ExpireQueue})

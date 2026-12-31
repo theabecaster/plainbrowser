@@ -2064,10 +2064,10 @@ final class ChatMessageCell: UICollectionViewCell {
             let card = cardView.convert(cardView.bounds, to: liftView)
             parts.append(UIBezierPath(roundedRect: card, cornerRadius: min(max(cardView.layer.cornerRadius, MessagesDesign.bubbleRadius), card.height / 2)))
         }
-        if pill, let pill = reactionsView ?? leavingReactions, !pill.isHidden {
+        for pill in pill ? [reactionsView, leavingReactions].compactMap(\.self) : [] where !pill.isHidden {
             let size = pill.bounds.size
             let pillFrame = CGRect(x: pill.center.x - size.width / 2, y: pill.center.y - size.height / 2, width: size.width, height: size.height)
-            parts.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pillFrame.height / 2))
+            parts.append(UIBezierPath(roundedRect: pillFrame, cornerRadius: pill.layer.cornerRadius))
         }
         // The parts' union: appended shapes that overlap can wind against each other and leave a hole
         // where they meet.

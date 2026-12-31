@@ -5061,7 +5061,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// has, or one more of any of them. Every emoji is as wide.
     private func pillReaches(at index: Int, in cell: ChatMessageCell) -> [ClosedRange<CGFloat>] {
         guard team == nil, rows.indices.contains(index), rows[index].cover == nil, case .bubble(let id, var bubble) = rows[index].row,
-              bubble.message.kind == .message, bubble.message.countdown == nil, bubble.message.delivery != .failed else { return [] }
+              bubble.message.kind == .message, bubble.message.delivery != .failed else { return [] }
         let now = bubble.message.reactions
         let fresh = model.quickReactions.row.first { emoji in !now.contains { $0.emoji == emoji } }
         return ([fresh].compactMap(\.self) + now.filter { !$0.isMine }.map(\.emoji)).compactMap { emoji in

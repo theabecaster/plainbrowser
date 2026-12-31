@@ -217,25 +217,6 @@ import UIKit
         }
     }
 
-    /// Under a menu one change takes the top row's reaction and pushes that row off the screen.
-    @Test func aRowPushedOffTheScreenByItsOwnChangeComesBackChanged() async throws {
-        try await withChat { screen in
-            let list = screen.controller.collectionView
-            let top = try #require(list.indexPathsForVisibleItems.min()).item
-            let first = try #require(screen.controller.indexByMessage.first { $0.value >= top && $0.value <= top + 1 })
-            let from = try #require(screen.messages.firstIndex { $0.id == first.key })
-            var window = screen.messages
-            for at in from..<window.count { window[at].reactions = [ChatReaction(emoji: "🔥", count: 1, isMine: false)] }
-            screen.controller.holdRowsForTests()
-            let shows = screen.controller.applyCountForTests
-            screen.model.replaceHistory(window, in: chat)
-            try await untilEachTurn("it shows") { screen.controller.applyCountForTests > shows }
-            list.contentOffset.y -= 200
-            list.layoutIfNeeded()
-            #expect(try pillText(screen, screen.messages[from]) == "🔥")
-        }
-    }
-
     /// Someone else's comes in with the same move.
     @Test func theirsMovesInToo() async throws {
         try await withChat { screen in

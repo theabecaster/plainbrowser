@@ -1501,6 +1501,24 @@ and the session token are this-device-only Keychain items.
   child process killed after each step (section 16) leaves no message file and no importable
   record once the next launch finishes, and the server call is made once it is online.
 
+### A damaged session file or remembered Sign Out
+
+- **S11.7** `session.json` and `pending-signout-intent` are damaged when they were read whole and name
+  no account (the second: or no token). A file that names one and still does not decode is from a
+  newer Plain and is left alone; so is everything while a file or the Keychain cannot be read. At
+  the third launch in a row that finds the damage (`FixedChoices.damagedLedgerRecoveryAttempts`)
+  `SessionRecovery` decides, from evidence alone:
+  - **`session.json`, and the store is this device's:** its `account` row is whole, names the account
+    of its `self_contact_id`, and carries the hash of the device key in the Keychain. The file is
+    written again from the row as an ended session, whose token id names no token. The token goes to
+    the vault first, under no account, and leaves the session's Keychain item. The history shows,
+    nothing is sent, and the person signs in again; unsent messages go then.
+  - **`session.json` in any other sure case,** also when a Sign Out or an erase was under way: the
+    keys a scan brought are deleted, `pending-folder-erase` is written, the file goes, and the
+    ordinary erase of a folder without a session does the rest.
+  - **The remembered Sign Out:** finished for the session that is surely here, removed when there
+    surely is none.
+
 ## 12. Attachments
 
 ### States
@@ -1613,6 +1631,8 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Newer schema than the build (TestFlight rollback) | Not opened (S7.3) | nothing |
 | Corrupt search index | Rebuilt while its pages can be read (S11.4); else as the next row | nothing |
 | Corrupt database | Repaired; else keys retired, deleted and enrolled again (S11.4) | after a reset: what the account does not hold (unsent messages, drafts, photos and files past the server's 30 days, messages waiting for the old device) |
+| Damaged `session.json` | Written again as an ended session, or the folder is erased (S11.7) | nothing for the person whose store it surely is; else as after a Sign Out |
+| Damaged remembered Sign Out | Finished for the session that is here (S11.7) | as the Sign Out asked |
 | Forged envelope reusing a real client id | Refused before any replay record (S6.5) | nothing |
 | Share extension still running during import | The app cannot take the record's lock and leaves it for the next foreground (S6.20, S6.21) | nothing |
 | Crash between unsend's commit and the file deletion | S12.5 deletes it at the next launch | nothing kept |

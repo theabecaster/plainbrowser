@@ -13,15 +13,19 @@ enum LedgerParseError: Error, Equatable, Sendable {
 
 /// Recovered by themselves after `FixedChoices.damagedLedgerRecoveryAttempts` consecutive boots
 /// with `LedgerParseError.damaged`. `forget-local-key` is left out on purpose: kept and skipped,
-/// never recovered.
+/// never recovered. The last two are only counted with them (`SessionRecovery`).
 enum RecoverableLedgerFile: String, Sendable {
     case pendingDeletes = "pending-deletes.json"
     case forgetJoinedKey = "forget-joined-key"
+    case session = "session.json"
+    case signOutIntent = "pending-signout-intent"
 
     var logName: StaticString {
         switch self {
         case .pendingDeletes: "pending-deletes.json"
         case .forgetJoinedKey: "forget-joined-key"
+        case .session: "session.json"
+        case .signOutIntent: "pending-signout-intent"
         }
     }
 

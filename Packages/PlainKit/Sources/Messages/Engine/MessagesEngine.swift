@@ -2187,7 +2187,7 @@ actor MessagesEngine: MessagesBackend {
 
     // MARK: Session file and boot
 
-    private var sessionURL: URL? { config.directory?.appending(path: "session.json") }
+    var sessionURL: URL? { config.directory?.appending(path: "session.json") }
     /// When there is no folder (tests).
     private var memorySession: Data?
 
@@ -2466,6 +2466,8 @@ actor MessagesEngine: MessagesBackend {
             current.stored = nil
             sessionFileUnreadable = true
         }
+        if sessionFileUnreadable { await recoverDamagedSession() } else { resetLedgerDamageCount(.session) }
+        if pendingSignOutIntentUnreadable { recoverDamagedSignOutIntent() } else { resetLedgerDamageCount(.signOutIntent) }
         if needsPendingDeletesRecovery {
             await recoverDamagedPendingDeletes()
         }

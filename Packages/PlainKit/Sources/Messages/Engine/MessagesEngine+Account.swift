@@ -4993,7 +4993,7 @@ extension MessagesEngine {
 
     var pendingDeletesURL: URL? { config.directory?.appending(path: "pending-deletes.json") }
     private var pendingFolderEraseURL: URL? { config.directory?.appending(path: "pending-folder-erase") }
-    private var pendingSignOutIntentURL: URL? { config.directory?.appending(path: "pending-signout-intent") }
+    var pendingSignOutIntentURL: URL? { config.directory?.appending(path: "pending-signout-intent") }
 
     /// Whose `pending-signout-intent` it would be; unreadable is kept apart from absent.
     enum SignOutIntentOwnerRead: Equatable, Sendable {
@@ -5129,7 +5129,7 @@ extension MessagesEngine {
         try readPendingSignOutIntentThreeWay().valueOrAbsent()
     }
 
-    private func savePendingSignOutIntent(_ intent: PendingSignOutIntent?) throws {
+    func savePendingSignOutIntent(_ intent: PendingSignOutIntent?) throws {
         guard let url = pendingSignOutIntentURL, let directory = config.directory else {
             memoryPendingSignOutIntent = intent
             cachedPendingSignOutIntent = intent

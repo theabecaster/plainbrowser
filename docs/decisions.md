@@ -295,6 +295,7 @@ A new decision goes under its area, in a few sentences. When it replaces an olde
   - [An erase never runs before unsent history is saved; a missing key never blocks forever](#an-erase-never-runs-before-unsent-history-is-saved-a-missing-key-never-blocks-forever)
   - [Damaged account ledgers: strict readers and 3-boot recovery](#damaged-account-ledgers-strict-readers-and-3-boot-recovery)
   - [A damaged database is repaired, and made again only on sure evidence](#a-damaged-database-is-repaired-and-made-again-only-on-sure-evidence)
+  - [A damaged session file is written again from the store, or the folder is erased](#a-damaged-session-file-is-written-again-from-the-store-or-the-folder-is-erased)
   - [Damaged-ledger recovery erases a store it cannot attribute](#damaged-ledger-recovery-erases-a-store-it-cannot-attribute)
   - [A confirmation hangs on its control, outside its `.disabled`](#a-confirmation-hangs-on-its-control-outside-its-disabled)
   - [The keyboard sheet holds still while it is dragged](#the-keyboard-sheet-holds-still-while-it-is-dragged)
@@ -2244,6 +2245,10 @@ Sign Out, an account switch and a recovery first write the sealed leftovers to d
 ### A damaged database is repaired, and made again only on sure evidence
 
 What does not open with SQLite's two codes for damage, twice, is deleted in the same launch: nothing is received or sent meanwhile, and what waits for the phone on the server expires. A database that opens is never deleted because a check finds a fault: Plain still works then, and a reset takes what the account cannot give back. Only a queue or an outbox that stays blocked after a repair leads there, in the launch after it: a chat is read with its outbox rows, so until then the chats may look empty. The damaged file is not kept aside: it holds words that Unsend, Delete and Sign Out promise to remove, and nothing could read it.
+
+### A damaged session file is written again from the store, or the folder is erased
+
+Which account the files belong to is read from the store, and believed only when its row is bound to the device key in the Keychain, which a Sign Out and an account switch both delete. The person signs in again: the token in the Keychain names no account by itself, so it goes to the vault of ended tokens and is never used. Where that proof is missing, or a Sign Out was asked for, the folder is erased: nobody may see chats whose owner is not known. It takes three launches in a row, like the ledgers, because one of the two ends erases. A damaged remembered Sign Out is finished for the session that is surely here: the file exists only because someone tapped Sign Out.
 
 ### Damaged-ledger recovery erases a store it cannot attribute
 

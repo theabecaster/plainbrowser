@@ -162,8 +162,8 @@ are in `docs/testing.md`, "Phone smoke". It changes nothing on the phone but ter
 
 Device tests come last. Lanes use simulators (the perf A/B, `scripts/perf-ab.sh perf-baseline`,
 `docs/development.md`, "Perf A/B") and never wait for a device. At the end of a body of work the lead
-runs these once, in this order, on the spare test iPhone (an iPhone 14 Pro) wired to the owner's
-Mac, through the queue's `device` host; nothing else needs a device. The owner's own Duo is used
+runs these once, in this order, on the spare test iPhone (an iPhone 14 Pro),
+through the queue's `device` host (`docs/development.md`, "Device setup"); nothing else needs a device. The owner's own Duo is used
 only when he says it is free, and then with Plain Dev only, launched silently, no settings changed,
 nothing deleted: it adds the Duo's hardware (step 5) to the pass.
 

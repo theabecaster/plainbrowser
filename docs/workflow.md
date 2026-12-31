@@ -47,8 +47,8 @@ Run both from the feature's worktree, with output to files under `build/reviews/
 - **Simulators first, the device last.** Perf and the A/B run on simulators. The device gate,
   `scripts/perf-gate.sh --device`, and the other device-only checks run once, at the end of a body
   of work (`docs/device-matrix.md`, "Device pass"). Never block a lane on the device.
-- **Which device.** The spare test iPhone (an iPhone 14 Pro) wired to the owner's Mac, through the
-  queue's `device` host. The owner's own Duo is never used unless he says it is free; then Plain Dev
+- **Which device.** The spare test iPhone (an iPhone 14 Pro), through the queue's `device`
+  host (`docs/development.md`, "Device setup"). The owner's own Duo is never used unless he says it is free; then Plain Dev
   only, launched silently, no settings changed, nothing deleted.
 - **Every job goes through the queue.** Builds, tests and perf run on the test Macs through
   `~/.claude/scripts/plain-remote.zsh` (`docs/development.md`, "Test Macs").

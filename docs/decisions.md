@@ -636,7 +636,7 @@ A push to `dev` that changes the app becomes a TestFlight build (`.github/workfl
 - **The newest waiting push wins.** A build for every push would take 23 minutes each, and testers want the newest.
 - **The build number is the time,** or one above the highest Apple has. A counter in the repository could be wrong.
 - **A build waits when both the server and an app part that talks to it changed** since production's commit. A commit trailer clears it.
-- **The phone check comes after the upload,** as a status on the commit, because the test iPhone hangs on one Mac. A runner of our own on a public repository could run a stranger's code.
+- **The phone check comes after the upload,** as a status on the commit, because the test iPhone answers our own Macs only. A runner of our own on a public repository could run a stranger's code.
 
 `scripts/testflight.sh` still builds from a Mac by hand, and `--cloud` uses Xcode Cloud within its free hours. That workflow has no triggers, so it never spends hours by itself.
 

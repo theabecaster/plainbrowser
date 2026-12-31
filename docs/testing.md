@@ -210,8 +210,8 @@ commit; `scripts/tf.sh status` lists what is still open. It never blocks, and ne
 A failure means a hotfix, and the lead expires the build in App Store Connect.
 
 Before a TestFlight cut on a Mac, `scripts/testflight.sh` runs `scripts/phone-check.sh` on the test
-iPhone (never the owner's Duo) beside the archive, through the queue's device host, and waits for
-it before the upload (at most 10 minutes). It checks what a simulator cannot (a build once passed every
+iPhone (never the owner's Duo) beside the archive, through the queue's `device` host (on the test Mac
+`PLAIN_PHONE_HOST` names, else on this one; `docs/development.md`, "Device setup"), and waits for it before the upload (at most 10 minutes). It checks what a simulator cannot (a build once passed every
 simulator test and crashed on every phone at the Passport's first motion sample), and each check
 proves the hardware answered, from Debug's `-PlainHardwareProbe` counts:
 
@@ -222,7 +222,7 @@ proves the hardware answered, from Debug's `-PlainHardwareProbe` counts:
 - the Passport's scanner: camera frames counted.
 
 A crash or a failed check stops the upload, with the reason; the phone's crash reports, the
-evidence and the result bundle stay in `build/testflight-phone`. The phone away, locked or not
+evidence and the result bundle come to `build/testflight-phone` on this Mac, the verdict first. The phone away, locked or not
 paired, or no verdict in 10 minutes: the log says so loudly and the cut goes on, so a cut never hangs
 on the cable. A phone with under 1 GB free is not run either: the log says how much is free.
 No build writes coverage files (every test plan has `codeCoverage` off): each launch left 5 MB in
@@ -477,8 +477,13 @@ spare test iPhone, which a simulator cannot show (no APNs, no Live Activity push
 a build that does not touch Messages, and it does not replace the tiers.
 
 ```sh
-~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in]'
+PLAIN_PHONE_HOST= ~/.claude/scripts/plain-remote.zsh device <lane> 'scripts/phone-smoke.sh [--tap-in]'
 ```
+
+- **On this Mac only.** The sender's keys are here and stay here, so the smoke never runs on the test Mac
+  that has the phone (`PLAIN_PHONE_HOST`): there it stops and says so. `PLAIN_PHONE_HOST=` keeps it
+  here; the phone must answer this Mac, by cable or Wi-Fi, and no other phone job may run meanwhile
+  (this Mac's phone lock is not the test Mac's).
 
 - **Setup.** Plain Dev (Release, `scripts/install-duo.sh` through the `device` host) on the test
   iPhone, signed in to the dev-server account named by `PLAIN_SMOKE_TO` in `scripts/local.env`,

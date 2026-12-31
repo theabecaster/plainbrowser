@@ -106,9 +106,16 @@ record only when it clears more.
 ids of the deletes it knows of, per chat by its server id, with their cutoff (`chat_delete`),
 whether or not it holds the chat. A delete whose id is new here also runs the step when its
 `through_seq` equals `cleared_seq`: a chat deleted here, started again, then deleted on another
-phone at the same point (no message since) goes here too. An id seen before
-changes nothing again, so the record read again never deletes a chat started again after that
-delete. A new id counts so only once the device knew of an earlier delete of the chat: a device
+phone at the same point (no message since) goes here too. An id applied before
+changes nothing again at that point or below it, so the record read again never deletes a chat started again after that
+delete. The two ways can carry different cutoffs: the `sync` has the deleting phone's, the record
+the larger of it and an earlier delete's. An id that comes with a `through_seq` below
+`cleared_seq`, while the chat is here and not deleted, deletes nothing and is marked as not applied
+(cutoff `-1`); when it comes again with a `through_seq` that reaches `cleared_seq` it is new. Above
+`cleared_seq` the step runs whatever the id. The mark ends when any delete takes the
+chat, here or from another device: a chat started again after that is newer than both. An id noted
+with any other cutoff counts as applied, also one an older Plain noted without applying it: where
+that is unclear, nothing is deleted. An older Plain takes a marked id as seen. A new id counts so only once the device knew of an earlier delete of the chat: a device
 from before these ids takes the record's last delete as applied, never as new. A device that never held the chat (a new phone) still knows the account deleted it: the
 chat shows as deleted before (`wasCleared`: the help chat started again waits for no welcome),
 and a DM it makes again starts past the cutoff, so the record read later keeps it.

@@ -911,6 +911,9 @@ Accepted limits:
     that added this account is at or below it begins in state 3, as does a readmission at or below
     `cleared_seq`; a later one makes the group active or a request, and a deletion that arrives
     after it leaves the group in the list.
+  - **An id that comes below `cleared_seq`** in a conversation that is not in state 3 is noted with
+    `through` = `-1`: not applied yet, no cutoff (messages-account-data.md, "A new delete at the
+    same point"). State 3 raises it to `cleared_seq`.
 
   In both: `cleared_seq = max(cleared_seq, c)`. Deleting a message row deletes its evidence,
   edit history, reactions, attachment rows (files: S13.1; the FTS triggers remove the words),

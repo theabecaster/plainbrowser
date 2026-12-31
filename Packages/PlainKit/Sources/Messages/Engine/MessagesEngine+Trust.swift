@@ -639,6 +639,9 @@ extension MessagesEngine {
                     """,
                 arguments: [try db.contactID(readmitted.adder, nowMs: nowMs), Int64(readmitted.seq), readmitted.state.rawValue, row]
             )
+            if try db.int("SELECT state FROM conversation WHERE id = ?", [row]) == StoredConversationState.deleted.rawValue {
+                try Self.settleDeletes(row, in: db)
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -445,7 +446,8 @@ func (s *Service) HandleConversations(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
-// HandleConversation is GET /v1/conversations/{id}. A non-member gets 404.
+// HandleConversation is GET /v1/conversations/{id}. A former member gets
+// what formerConversation says; anyone else who is no member gets 404.
 func (s *Service) HandleConversation(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -465,7 +467,8 @@ func (s *Service) HandleConversation(w http.ResponseWriter, r *http.Request) err
 			FROM conversations c JOIN conversation_members m ON m.conversation_id = c.id AND m.account_id = $2
 			WHERE c.id = $1`, conv, sess.Account).Scan(&kind, &version, &lastSeq, &muted, &generation)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return httpx.ErrNotFound
+			out, err = formerConversation(ctx, tx, conv, sess.Account)
+			return err
 		}
 		if err != nil {
 			return err
@@ -498,6 +501,42 @@ func (s *Service) HandleConversation(w http.ResponseWriter, r *http.Request) err
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil
+}
+
+// formerConversation is what an account that a commit took out may read: the
+// conversation as of that commit, with its own entry only, so a phone that was
+// away can build the chat the commit then closes. 404 if it was never a member.
+//
+// The state is always `request`: the real one went with the membership, and a
+// request must never read as accepted.
+func formerConversation(ctx context.Context, tx pgx.Tx, conv, account ids.ID) (map[string]any, error) {
+	var kind string
+	var through, lastSeq int64
+	var before []byte
+	err := tx.QueryRow(ctx, `SELECT c.kind, f.through_version, k.seq, p.commit FROM former_members f
+		JOIN conversations c ON c.id = f.conversation_id
+		JOIN commits k ON k.conversation_id = f.conversation_id AND k.version = f.through_version
+		JOIN commits p ON p.conversation_id = f.conversation_id AND p.version = f.through_version - 1
+		WHERE f.conversation_id = $1 AND f.account_id = $2`, conv, account).Scan(&kind, &through, &lastSeq, &before)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, httpx.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	last, err := protocol.ParseCommit(before)
+	if err != nil {
+		return nil, err
+	}
+	role := roleNames[protocol.RoleMember]
+	for _, m := range last.Members {
+		if m.Account == account {
+			role = roleNames[m.Role]
+		}
+	}
+	return map[string]any{"id": conv, "kind": kind, "membership_version": through, "last_seq": lastSeq,
+		"members":     []map[string]any{{"account_id": account, "role": role, "state": "request"}},
+		"muted_until": nil, "generation": nil}, nil
 }
 
 // queryThrough reads the optional `through`: a version number past the limit,

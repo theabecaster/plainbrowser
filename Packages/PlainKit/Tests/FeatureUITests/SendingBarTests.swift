@@ -51,7 +51,7 @@ import UIKit
 
     /// Someone's video: the row stands from the first frame and stays when the video is here, so
     /// nothing under it moves. The chat opened again has no such row.
-    @Test func someonesVideoHasTheBarAndItsRowStays() throws {
+    @Test func someonesVideoSaysHowFarItIsAndItsRowStays() throws {
         let ana = ChatPerson(id: MessagesFixtureModel.id(1), name: "Ana", handle: "ana"), fonts = ChatFonts(category: .large)
         func theirs(_ state: ChatMedia.State, edited: Bool = false) -> ChatMessage {
             var message = ChatMessage(id: MessagesFixtureModel.id(950), sender: ana, isOwn: false, text: "", date: date)
@@ -64,7 +64,7 @@ import UIKit
             return try #require(ChatMeasurer.measure(timeline.rows, width: 390, isGroup: false, fonts: fonts).last)
         }
         let waits = try row(.remote), loads = try row(.loading), here = try row(.ready, kept: true), opened = try row(.ready)
-        #expect(waits.footerBar == nil && here.footerBar == nil && loads.footerBar?.width == loads.media?.width && loads.footerBar?.minX == loads.media?.minX)
+        #expect(waits.footerBar == nil && here.footerBar == nil && loads.footerBar == nil && loads.footerIsSendRow)
         #expect(waits.height == loads.height && here.height == loads.height && opened.height < loads.height)
         // One that waits for a tap keeps "Edited", the way to its earlier texts, in that row.
         let edited = ChatTimeline(messages: [theirs(.remote, edited: true)], isGroup: false, now: date)
@@ -73,18 +73,34 @@ import UIKit
         #expect(ChatRowsPlan.make(old: [], new: [loads], basis: 0).sending.received == [theirs(.ready).id])
         #expect(ChatRowsPlan.make(old: [loads], new: [here], basis: 0).sending.received == [theirs(.ready).id])
 
-        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: loads.height))
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: loads.height)), pictures = ChatMediaPictures()
         func show(_ layout: ChatRowLayout, _ fraction: Double?) {
-            let media = ChatMediaContext(pictures: ChatMediaPictures(), stackTop: { _ in 0 }, transfer: { _ in fraction })
+            let media = ChatMediaContext(pictures: pictures, stackTop: { _ in 0 }, transfer: { _ in fraction })
             cell.configure(layout, fonts: fonts, pictures: ChatPictures(), media: media)
         }
         show(loads, nil)
-        let bar = try #require(cell.sendingBarForTest)
-        #expect(bar.alpha == 1 && bar.progress == 0)
+        #expect(cell.sendingBarForTest == nil && cell.comingForTest?.textForTest == nil, "nothing is said of a quick one")
+        pictures.comings[theirs(.loading).id] = PhotoComing(since: CACurrentMediaTime() - 2)
         cell.setTransfer(0.5)
-        #expect(bar.progress == 0.5)
+        #expect(cell.comingForTest?.textForTest == MessagesWording.takingShape && cell.accessibilityValue == MessagesWording.share(50))
+        #expect(cell.comingForTest?.isLitForTest == false, "off screen no light runs")
         show(waits, nil)
-        #expect(bar.alpha == 0 && bar.progress == 0)
+        #expect(cell.comingForTest?.textForTest == nil && cell.accessibilityValue == nil)
+    }
+
+    /// Once the photo in front is here, the words are about the ones that are not.
+    @Test func anAlbumSaysHowManyMoreCome() throws {
+        let ana = ChatPerson(id: MessagesFixtureModel.id(1), name: "Ana", handle: "ana"), fonts = ChatFonts(category: .large)
+        var message = ChatMessage(id: MessagesFixtureModel.id(951), sender: ana, isOwn: false, text: "", date: date)
+        message.media = (0..<4).map { ChatMedia(id: "951/\($0)", index: $0, kind: .photo, aspect: 1, state: $0 == 0 ? .ready : .loading) }
+        let layout = try #require(ChatMeasurer.measure(ChatTimeline(messages: [message], isGroup: false, now: date).rows, width: 390, isGroup: false, fonts: fonts).last)
+        #expect(layout.media != nil)
+        for (front, words) in [(0, MessagesWording.moreOnTheWay(3)), (1, MessagesWording.developing)] {
+            let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: layout.height)), pictures = ChatMediaPictures()
+            pictures.comings[message.id] = PhotoComing(since: CACurrentMediaTime() - 2)
+            cell.configure(layout, fonts: fonts, pictures: ChatPictures(), media: ChatMediaContext(pictures: pictures, stackTop: { _ in front }, transfer: { _ in 0 }))
+            #expect(cell.comingForTest?.textForTest == words)
+        }
     }
 
     @Test func severalLoadAsOne() {

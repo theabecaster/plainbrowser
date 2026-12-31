@@ -1227,6 +1227,7 @@ extension MessagesEngine {
     /// files again, unlinks what is still unnamed and clears its `file_removal` records, so
     /// thousands of files never hold the writer.
     func sweepAttachmentFiles() async {
+        await sweepIncoming()
         guard let s = scope, let startStore = s.store, let directory = attachmentsFolder() else { return }
         guard let initial = try? await startStore.read({ db -> (marked: [String], named: Set<String>) in
             let marked = try String.fetchAll(db, sql: "SELECT name FROM file_removal")

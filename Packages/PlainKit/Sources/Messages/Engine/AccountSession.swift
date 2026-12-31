@@ -438,6 +438,14 @@ final class AccountSession {
     /// Uploads by message row; downloads by attachment row.
     var uploadTasks: [Int64: Task<Void, Never>] = [:]
     var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] = [:]
+    // Of an object on its way down (`MessagesEngine+Incoming`), by the attachment's server id.
+    var downloadAddresses: [String: DownloadAddress] = [:]
+    /// The furthest its file ever got.
+    var downloadReach: [String: (row: Int64, bytes: Int)] = [:]
+    /// Fetched from zero again, after one made of parts was not the object.
+    var incomingAgain: Set<String> = []
+    /// Its file where no part may be kept.
+    var unkeptDownloads: [String: URL] = [:]
     /// Messages whose card picture is being fetched now, so a resume never fetches one twice.
     var cardImageLoads: Set<Int64> = []
     /// Card pictures waiting for another try after a passing failure, by message row. The one owner

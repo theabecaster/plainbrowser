@@ -29,10 +29,10 @@ final class DebugOfflineTransport: MessagesTransport {
     }
 
     func download(
-        _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
+        _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse {
         try check()
-        return try await base.download(request, limit: limit, to: destination, progress: progress)
+        return try await base.download(request, limit: limit, to: destination, resuming: resuming, progress: progress)
     }
 
     func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {

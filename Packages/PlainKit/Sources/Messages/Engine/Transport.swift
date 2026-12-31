@@ -15,9 +15,51 @@ protocol MessagesTransport: Sendable {
     func upload(_ request: URLRequest, fromFile file: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPURLResponse
     /// Refuses an answer longer than `limit` bytes as soon as it shows. `progress` gets the
     /// fraction received.
+    ///
+    /// `resuming`: `destination` is there already and is the start of an object of `limit` bytes. Only
+    /// the rest is asked for, a failure keeps what came, and a whole answer (200) starts it over.
+    /// Throws `UnfitRange` for a part (206) that does not go on from there. One that ends before the
+    /// object does is fine: the file is then still short.
+    func download(
+        _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> HTTPURLResponse
+}
+
+struct UnfitRange: Error {}
+
+/// The rest of an object that is here in part.
+enum RestOfObject {
+    static func length(of file: URL) throws -> Int {
+        try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int ?? 0
+    }
+
+    static func asked(_ request: URLRequest, from start: Int) -> URLRequest {
+        guard start > 0 else { return request }
+        var request = request
+        request.setValue("bytes=\(start)-", forHTTPHeaderField: "Range")
+        return request
+    }
+
+    /// Where the part ends: `Content-Range: bytes <start>-<end>/<total>` with exactly this start and
+    /// total, else nil.
+    static func end(_ answer: HTTPURLResponse, from start: Int, total: Int) -> Int? {
+        guard start > 0, let value = answer.value(forHTTPHeaderField: "Content-Range"), value.lowercased().hasPrefix("bytes ") else { return nil }
+        let parts = value.dropFirst(6).split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, Int(parts[1]) == total else { return nil }
+        let ends = parts[0].split(separator: "-", omittingEmptySubsequences: false)
+        guard ends.count == 2, Int(ends[0]) == start, let end = Int(ends[1]), end >= start, end < total,
+              answer.expectedContentLength < 0 || answer.expectedContentLength == Int64(end - start + 1)
+        else { return nil }
+        return end + 1
+    }
+}
+
+extension MessagesTransport {
     func download(
         _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
-    ) async throws -> HTTPURLResponse
+    ) async throws -> HTTPURLResponse {
+        try await download(request, limit: limit, to: destination, resuming: false, progress: progress)
+    }
 }
 
 extension MessagesTransport {
@@ -40,10 +82,23 @@ extension MessagesTransport {
     }
 
     func download(
-        _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
+        _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse {
-        let (data, response) = try await data(for: request, limit: limit)
-        if response.statusCode == 200 { try data.write(to: destination, options: .atomic) }
+        let start = resuming ? try RestOfObject.length(of: destination) : 0
+        let (data, response) = try await data(for: RestOfObject.asked(request, from: start), limit: limit)
+        switch response.statusCode {
+        case 200: try data.write(to: destination, options: .atomic)
+        case 206:
+            guard let end = RestOfObject.end(response, from: start, total: limit), start + data.count <= end else { throw UnfitRange() }
+            let file = try FileHandle(forWritingTo: destination)
+            defer { try? file.close() }
+            try file.seekToEnd()
+            try file.write(contentsOf: data)
+            guard start + data.count == end else { throw URLError(.networkConnectionLost) }
+            progress(Double(end) / Double(limit))
+            return response
+        default: return response
+        }
         progress(1)
         return response
     }
@@ -134,11 +189,12 @@ final class URLSessionTransport: MessagesTransport {
     }
 
     func download(
-        _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
+        _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
     ) async throws -> HTTPURLResponse {
         // A byte past `limit` is never written, and an answer whose length header says more is
         // refused before its body.
-        let writer = try BoundedWriter(destination: destination, limit: limit, progress: progress)
+        let writer = try BoundedWriter(destination: destination, limit: limit, resuming: resuming, progress: progress)
+        let request = RestOfObject.asked(request, from: writer.start)
         let session = self.transferSession
         let router = self.transferRouter
         return try await withTaskCancellationHandler {
@@ -683,19 +739,24 @@ private final class TaskBox: @unchecked Sendable {
     deinit { timer?.cancel() }
 }
 
-/// Writes each chunk only while the total stays within the limit, and cancels a non-200 body at
-/// once while keeping its status. `synchronize()` and `close()` run off the shared delegate queue,
+/// Writes each chunk only while the total stays within the limit, and cancels the body of a refusal
+/// at once while keeping its status. `synchronize()` and `close()` run off the shared delegate queue,
 /// so concurrent transfers never stall.
 private final class BoundedWriter: TaskHandler, @unchecked Sendable {
     private let lock = NSLock()
     private let handle: FileHandle
     private let destination: URL
     private let limit: Int
+    private let resuming: Bool
+    /// The bytes that are here already.
+    let start: Int
     private let progress: @Sendable (Double) -> Void
     private var expectedBytes: Int
     private var written = 0
+    /// Where a 206 said it ends.
+    private var partEnd: Int?
     private var failure: (any Error)?
-    private var non200Response: HTTPURLResponse?
+    private var refusal: HTTPURLResponse?
     private var task: URLSessionTask?
     private var cancelled = false
     private var resumed = false
@@ -703,13 +764,21 @@ private final class BoundedWriter: TaskHandler, @unchecked Sendable {
     private var lastProgressAt: ContinuousClock.Instant?
     private var lastProgressValue: Double = -1
 
-    init(destination: URL, limit: Int, progress: @escaping @Sendable (Double) -> Void) throws {
-        FileManager.default.createFile(atPath: destination.path, contents: nil)
+    init(destination: URL, limit: Int, resuming: Bool, progress: @escaping @Sendable (Double) -> Void) throws {
+        // A file to go on with that is gone meanwhile was given up: it is not made again.
+        if !resuming { FileManager.default.createFile(atPath: destination.path, contents: nil) }
         handle = try FileHandle(forWritingTo: destination)
+        self.resuming = resuming
+        start = resuming ? Int(try handle.seekToEnd()) : 0
         self.destination = destination
         self.limit = limit
         self.expectedBytes = max(1, limit)
         self.progress = progress
+    }
+
+    private func close() {
+        try? handle.close()
+        if !resuming { try? FileManager.default.removeItem(at: destination) }
     }
 
     func start(_ task: URLSessionDataTask, router: SessionRouter, _ continuation: CheckedContinuation<HTTPURLResponse, any Error>) {
@@ -720,8 +789,7 @@ private final class BoundedWriter: TaskHandler, @unchecked Sendable {
             return true
         }
         guard shouldStart else {
-            try? handle.close()
-            try? FileManager.default.removeItem(at: destination)
+            close()
             continuation.resume(throwing: CancellationError())
             return
         }
@@ -750,9 +818,18 @@ private final class BoundedWriter: TaskHandler, @unchecked Sendable {
                 failure = URLError(.badServerResponse)
                 return .cancel
             }
-            // Only a 200's body is the object; the status of any other is kept for the caller.
+            // Only a 200's body is the object, and a 206's its rest; the status of any other is kept
+            // for the caller.
+            if http.statusCode == 206 {
+                guard let end = RestOfObject.end(http, from: start, total: limit) else {
+                    failure = UnfitRange()
+                    return .cancel
+                }
+                (written, partEnd) = (start, end)
+                return .allow
+            }
             guard http.statusCode == 200 else {
-                non200Response = http
+                refusal = http
                 return .cancel
             }
             if http.expectedContentLength > Int64(limit) {
@@ -762,6 +839,12 @@ private final class BoundedWriter: TaskHandler, @unchecked Sendable {
             if http.expectedContentLength > 0 {
                 expectedBytes = min(limit, Int(http.expectedContentLength))
             }
+            if start > 0 {
+                do { try handle.truncate(atOffset: 0) } catch {
+                    failure = error
+                    return .cancel
+                }
+            }
             return .allow
         }
         return disposition == .allow ? .allow : .cancel
@@ -770,9 +853,9 @@ private final class BoundedWriter: TaskHandler, @unchecked Sendable {
     func didReceive(data: Data, task: URLSessionDataTask) {
         let now = ContinuousClock.now
         let (over, emitFraction) = lock.withLock { () -> (Bool, Double?) in
-            guard failure == nil, non200Response == nil, !cancelled else { return (true, nil) }
-            if written + data.count > limit {
-                failure = URLError(.dataLengthExceedsMaximum)
+            guard failure == nil, refusal == nil, !cancelled else { return (true, nil) }
+            if written + data.count > partEnd ?? limit {
+                failure = partEnd == nil ? URLError(.dataLengthExceedsMaximum) : UnfitRange()
                 return (true, nil)
             }
             do {
@@ -809,60 +892,52 @@ private final class BoundedWriter: TaskHandler, @unchecked Sendable {
 
     func didComplete(task: URLSessionTask, error: (any Error)?) {
         let http = task.response as? HTTPURLResponse
-        let (continuation, failure, non200, finalEmit) = lock.withLock {
+        let (continuation, failure, refusal, finalEmit) = lock.withLock {
             () -> (CheckedContinuation<HTTPURLResponse, any Error>?, (any Error)?, HTTPURLResponse?, Double?) in
             defer {
                 self.continuation = nil
                 self.task = nil
             }
             let emit: Double?
-            if self.non200Response == nil, self.failure == nil, error == nil, http?.statusCode == 200 {
-                emit = lastProgressValue < 1 ? 1 : nil
-                if emit != nil { lastProgressValue = 1 }
+            if self.refusal == nil, self.failure == nil, error == nil, let partEnd, written < partEnd {
+                // It ended before the end it named: a cut, however cleanly it ended.
+                self.failure = URLError(.networkConnectionLost)
+            }
+            if self.refusal == nil, self.failure == nil, error == nil, http != nil {
+                let here = partEnd.map { Double($0) / Double(limit) } ?? 1
+                emit = lastProgressValue < here ? here : nil
+                if emit != nil { lastProgressValue = here }
             } else {
                 emit = nil
             }
-            return (self.continuation, self.failure, self.non200Response, emit)
+            return (self.continuation, self.failure, self.refusal, emit)
         }
         guard let continuation else { return }
         DispatchQueue.global(qos: .utility).async {
-            self.finish(continuation: continuation, non200: non200, problem: failure ?? error, http: http, finalEmit: finalEmit)
+            self.finish(continuation: continuation, refusal: refusal, problem: failure ?? error, http: http, finalEmit: finalEmit)
         }
     }
 
     private func finish(
         continuation: CheckedContinuation<HTTPURLResponse, any Error>,
-        non200: HTTPURLResponse?,
+        refusal: HTTPURLResponse?,
         problem: (any Error)?,
         http: HTTPURLResponse?,
         finalEmit: Double?
     ) {
-        if let non200 {
-            try? handle.close()
-            try? FileManager.default.removeItem(at: destination)
-            continuation.resume(returning: non200)
+        if let refusal {
+            close()
+            continuation.resume(returning: refusal)
             return
         }
-        if let problem {
-            try? handle.close()
-            try? FileManager.default.removeItem(at: destination)
-            continuation.resume(throwing: problem)
+        guard problem == nil, let http else {
+            close()
+            continuation.resume(throwing: problem ?? URLError(.badServerResponse))
             return
         }
-        guard let http else {
-            try? handle.close()
-            try? FileManager.default.removeItem(at: destination)
-            continuation.resume(throwing: URLError(.badServerResponse))
-            return
-        }
-        if http.statusCode != 200 {
-            try? handle.close()
-            try? FileManager.default.removeItem(at: destination)
-        } else {
-            try? handle.synchronize()
-            try? handle.close()
-            if let finalEmit { progress(finalEmit) }
-        }
+        try? handle.synchronize()
+        try? handle.close()
+        if let finalEmit { progress(finalEmit) }
         continuation.resume(returning: http)
     }
 }

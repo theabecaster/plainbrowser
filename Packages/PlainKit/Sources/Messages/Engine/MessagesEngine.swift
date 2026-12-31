@@ -1153,6 +1153,18 @@ actor MessagesEngine: MessagesBackend {
     /// Tests: called in `MediaPreparer.preparePhoto` right after its destination is finished.
     var prepareAfterCreateHook: (@Sendable () -> Void)? // test seam
     func setPrepareAfterCreateHook(_ hook: (@Sendable () -> Void)?) { prepareAfterCreateHook = hook } // test seam
+    /// Tests: called with the folder of parts between the two steps that start an object over.
+    var incomingStartsOverForTest: (@Sendable (URL) -> Void)? // test seam
+    func setIncomingStartsOverForTest(_ hook: (@Sendable (URL) -> Void)?) { incomingStartsOverForTest = hook } // test seam
+    /// Tests: the folder of parts can't be kept out of the backup.
+    var incomingIsBackedUpForTest = false // test seam
+    func setIncomingIsBackedUpForTest(_ value: Bool) { incomingIsBackedUpForTest = value } // test seam
+    /// Tests: a download's look at its row fails.
+    var incomingRowFailsForTest = false // test seam
+    func setIncomingRowFailsForTest(_ value: Bool) { incomingRowFailsForTest = value } // test seam
+    /// Tests: called when a file is here whole, before it is opened.
+    var incomingBeforeOpenForTest: (@Sendable () async -> Void)? // test seam
+    func setIncomingBeforeOpenForTest(_ hook: (@Sendable () async -> Void)?) { incomingBeforeOpenForTest = hook } // test seam
     /// Tests: called when an upload that reached media preparation finishes.
     var prepareAfterFinishForTest: (@Sendable () -> Void)? // test seam
     func setPrepareAfterFinishForTest(_ hook: (@Sendable () -> Void)?) { prepareAfterFinishForTest = hook } // test seam

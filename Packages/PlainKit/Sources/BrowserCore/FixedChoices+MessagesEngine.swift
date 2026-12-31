@@ -356,6 +356,21 @@ extension FixedChoices {
     /// An upload or download that fails for the network tries again on this ladder (seconds)
     /// and on each reconnect; an upload past its last step marks the message Not Delivered.
     public static let messagesTransferRetries: [TimeInterval] = [2, 10, 30, 120, 600]
+    /// A download that got this much further than ever before starts that ladder over, so on a link
+    /// that keeps breaking it goes on as long as it gets anywhere: 4 KB is 7 s at 5 kbit/s.
+    public static let messagesDownloadStep = 4096
+    /// A download may hear nothing for this long. Its bytes come in sealed records of up to 16 KB, of
+    /// which nothing shows before the last byte: 27 s at 5 kbit/s, and 14 s for a new connection.
+    public static let messagesDownloadSilence: TimeInterval = 45
+    /// A download that was cut uses its address again for this long, which saves a round trip and at
+    /// 5 kbit/s about 10 s. The server signs it for 5 minutes; the rest is for the connection.
+    public static let messagesDownloadAddressKeep: Duration = .seconds(240)
+    /// Parts of downloads that nobody went on with are kept this long, and this much and this many of
+    /// them in all, the newest first: three videos of the largest size, as many as load at once. The
+    /// number keeps the folder quick to read.
+    public static let messagesIncomingKeep: TimeInterval = 7 * 86_400
+    public static let messagesIncomingMaxBytes = 300 << 20
+    public static let messagesIncomingMaxFiles = 100
 }
 
 extension FixedChoices {

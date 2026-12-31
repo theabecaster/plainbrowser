@@ -60,9 +60,9 @@ import Testing
             return try await base.data(for: request).1
         }
         func download(
-            _ request: URLRequest, limit: Int, to destination: URL, progress: @escaping @Sendable (Double) -> Void
+            _ request: URLRequest, limit: Int, to destination: URL, resuming: Bool, progress: @escaping @Sendable (Double) -> Void
         ) async throws -> HTTPURLResponse {
-            try await base.download(request, limit: limit, to: destination, progress: progress)
+            try await base.download(request, limit: limit, to: destination, resuming: resuming, progress: progress)
         }
     }
 

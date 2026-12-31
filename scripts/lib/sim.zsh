@@ -1033,10 +1033,11 @@ _sim_set_take_clean() {
   [[ -f $mark && ! -L $mark ]] || { _sim_set_unmark "$udid"; return 1; }
   said=$(<"$mark") || said=""
   _sim_set_unmark "$udid" || return 1
-  used=$(_sim_device_used "$udid") || return 1
-  [[ $used == Shutdown\|?* ]] || return 1
   _sim_set_clean_ok "$udid" "$runtime" || return 1
-  stamp=$(<"$SIM_SET_DEVICES/$udid/plain-clean-ready") && [[ $said == "$stamp|${used#*|}" ]]
+  stamp=$(<"$SIM_SET_DEVICES/$udid/plain-clean-ready") || return 1
+  # Asked last: what else takes time is done, so nothing boots the device unseen meanwhile.
+  used=$(_sim_device_used "$udid") || return 1
+  [[ $used == Shutdown\|?* && $said == "$stamp|${used#*|}" ]]
 }
 
 # Puts <udid> back to its clean copy at the end of a job and marks it. A device without a good clean
@@ -1048,9 +1049,13 @@ _sim_set_put_back() {
   _sim_set_clean_ok "$udid" "$runtime" 2>/dev/null || return 0
   name=$(_sim_device_name "$udid" 2>/dev/null) || name=""
   name=${name:-$udid}
-  used=$(_sim_device_used "$udid") || used=""
-  [[ -z $used || $used == Shutdown\|?* ]] || return 1
   _sim_set_clean_stages "$devdir" || return 1
+  if used=$(_sim_device_used "$udid"); then
+    [[ $used == Shutdown\|?* ]] || return 1
+  else
+    used=""
+    [[ $(_sim_device_state "$udid") == Shutdown ]] || return 1
+  fi
   _sim_set_restore "$udid" "$name" || return 1
   if [[ -n $used ]]; then
     mark=$(_sim_set_clean_mark "$udid")

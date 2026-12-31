@@ -668,15 +668,19 @@ sweep() {
 # TMPDIR and, for Foundation, which asks the system, the suffix the system puts behind the user temp
 # and cache folders (Apple documents it nowhere; without it tests write where they did before). A
 # phone job has none: its command is not under this shell. docs/development.md, "Test Macs".
-# drop_tmp removes $1 only when its name and place are ours. Tests leave folders they made read-only.
+# A file beside the folder, pjob<pid>.job, says it is ours and holds the process group of the command:
+# without one nothing is ever removed. Its folders go before it does.
+# $1 the number. Tests leave folders they made read-only.
 drop_tmp() {
-  case $1 in "$tb"/pjob[0-9]*|"$cb"/pjob[0-9]*) ;; *) return 0 ;; esac
-  case ${1##*/pjob} in ""|*[!0-9]*) return 0 ;; esac
-  [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || return 0
-  rm -rf "$1" 2>/dev/null
-  [ -e "$1" ] || return 0
-  chmod -R u+rwx "$1" 2>/dev/null; sleep 1; rm -rf "$1" 2>/dev/null
-  [ ! -e "$1" ]
+  case $1 in ""|*[!0-9]*) return 1 ;; esac
+  [ -f "$tb/pjob$1.job" ] && [ -O "$tb/pjob$1.job" ] || return 1
+  for f in "$cb/pjob$1" "$tb/pjob$1"; do
+    [ -d "$f" ] && [ ! -L "$f" ] && [ -O "$f" ] || continue
+    rm -rf "$f" 2>/dev/null
+    [ -e "$f" ] && { chmod -R u+rwx "$f" 2>/dev/null; sleep 1; rm -rf "$f" 2>/dev/null; }
+    [ ! -e "$f" ] || return 1
+  done
+  rm -f "$tb/pjob$1.job"
 }
 mytmp="" tb="" cb="" pg=""
 make_tmp() {
@@ -686,23 +690,28 @@ make_tmp() {
   else tb=$(getconf DARWIN_USER_TEMP_DIR) cb=$(getconf DARWIN_USER_CACHE_DIR); tb=${tb%/} cb=${cb%/}; fi
   case $tb in /*/T) ;; *) return 0 ;; esac
   case $cb in /*/C) ;; *) return 0 ;; esac
-  # Those of jobs killed with everything around them: their shell is gone and nothing was made there
-  # for 10 minutes (the watchdog ends what is left of such a job long before).
-  for f in "$tb"/pjob[0-9]* "$cb"/pjob[0-9]*; do
-    [ -d "$f" ] || continue
-    kill -0 "${f##*/pjob}" 2>/dev/null && [ "${f##*/pjob}" != $$ ] && continue
-    [ "${f##*/pjob}" = $$ ] || [ -n "$(find "$f" -maxdepth 0 -mmin +10 2>/dev/null)" ] || continue
-    drop_tmp "$f"
+  # Those of jobs killed with everything around them: their shell and their command are gone (one
+  # with no command noted yet: 10 minutes old).
+  for m in "$tb"/pjob*.job; do
+    [ -f "$m" ] || continue
+    n=${m##*/pjob}; n=${n%.job}; g=""
+    [ "$n" != $$ ] && kill -0 "$n" 2>/dev/null && continue
+    { read -r g <"$m"; } 2>/dev/null
+    if [ -n "$g" ]; then kill -0 -"$g" 2>/dev/null && continue
+    elif [ "$n" != $$ ] && [ -z "$(find "$m" -mmin +10 2>/dev/null)" ]; then continue; fi
+    drop_tmp "$n"
   done
-  mkdir -m 700 "$tb/pjob$$" 2>/dev/null || { echo "plain-remote: no temp folder of its own for this job" >&2; return 0; }
-  mytmp=pjob$$
-  export TMPDIR="$tb/$mytmp/" DIRHELPER_USER_DIR_SUFFIX=$mytmp
+  # A folder or file of that name still there is not ours to use.
+  if [ ! -e "$tb/pjob$$.job" ] && [ ! -e "$tb/pjob$$" ] && [ ! -e "$cb/pjob$$" ] && : >"$tb/pjob$$.job" && mkdir -m 700 "$tb/pjob$$"; then
+    mytmp=pjob$$
+    export TMPDIR="$tb/$mytmp/" DIRHELPER_USER_DIR_SUFFIX=$mytmp
+  else echo "plain-remote: no temp folder of its own for this job" >&2; fi
 }
 end_tmp() {
   [ -n "$mytmp" ] || return 0
   # A job stopped by a signal here may still be ending: its group first, as long as the watchdog gives it.
   n=0; while [ -n "$pg" ] && kill -0 -"$pg" 2>/dev/null && [ $n -lt "$kill_wait" ]; do sleep 1; n=$((n + 1)); done
-  drop_tmp "$tb/$mytmp" && drop_tmp "$cb/$mytmp" || echo "plain-remote: the temp folder of this job did not go whole; a later job removes it" >&2
+  drop_tmp $$ || echo "plain-remote: the temp folder of this job did not go whole; a later job removes it" >&2
   mytmp=""
 }
 done_job() {
@@ -741,6 +750,7 @@ if [ -n "$watch" ] && [ -n "$dog" ]; then
   [ -n "$desk" ] && set -- /bin/zsh -fc "$desk" desk "$cmd" "$dog" "$agent" "$kill_wait"
   exec 3<&0
   perl -e "setpgrp(0, 0); exec @ARGV or exit 127" "$@" </dev/null 3<&- & jp=$!
+  [ -n "$mytmp" ] && echo "$jp" >"$tb/$mytmp.job"
   plain_kill=$kill_wait perl -e "$dog" "$jp" "$watch" <&3 3<&- & dp=$!
   exec 3<&-
   wait "$jp"; r=$?

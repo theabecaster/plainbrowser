@@ -171,17 +171,21 @@ extension MessagesEngine {
                 try Self.noteIngest(fields.conversationID, seq: fields.seq, in: db)
                 try Self.commitQueue(fields.q, in: db)
             }
+            let conversation = try Row.fetchOne(
+                db, sql: "SELECT id, state, cleared_seq, kind FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]
+            )
+            // Said up to the account's delete of the chat: nothing of it is kept.
+            let isCovered = conversation.map { fields.seq <= UInt64(max(0, $0["cleared_seq"] as Int64)) } ?? false
             // A word about a group's name or photo for a chat this account deleted or is no longer
             // in is ignored whole: not kept for the history log either (a photo's record carries
             // its key).
             var ignored = false
-            if case .groupMeta = body,
-               let c = try Row.fetchOne(db, sql: "SELECT state, cleared_seq FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]) {
-                let state: Int64 = c["state"]
-                // Also one from before a delete that only arrives now (it waited for a key): what
-                // was cleared stays cleared.
-                if state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue
-                    || fields.seq <= UInt64(max(0, c["cleared_seq"] as Int64)) {
+            if case .groupMeta = body, let conversation {
+                let state: Int64 = conversation["state"]
+                // Also one from before a delete, or before this account was taken out, that only
+                // arrives now (it waited for a key): what went stays away.
+                if try state == StoredConversationState.deleted.rawValue || state == StoredConversationState.left.rawValue || isCovered
+                    || Self.wasOut(after: fields.seq, of: conversation["id"], own: own.account, in: db) {
                     ignored = true
                     // Its record leaves the history log too: another phone of the account may have
                     // kept it before it knew.
@@ -192,7 +196,7 @@ extension MessagesEngine {
                     }
                 }
             }
-            if let record, !ignored {
+            if let record, !ignored, !isCovered {
                 try db.execute(
                     sql: "INSERT OR IGNORE INTO history_out (record_id, record, created_at) VALUES (?, ?, ?)", arguments: [record.id, record.plain, Int64(now)]
                 )
@@ -200,9 +204,14 @@ extension MessagesEngine {
                 result.recorded = true
             }
             guard claimed, !ignored else { return result }
-            guard let conversation = try Row.fetchOne(
-                db, sql: "SELECT id, state, cleared_seq, kind FROM conversation WHERE server_id = ?", arguments: [fields.conversationID.uuidString]
-            ) else { return result }
+            guard let conversation else {
+                // Another phone of the account deleted a chat that is not here.
+                if case .sync(.deleteConversation(let target, let through, let deleteID)) = body, fields.senderAccount == own.account,
+                   try db.conversationRowID(target) == nil {
+                    result.wipes = try Self.noteDeleteOfAbsentChat(target, deleteID?.uuidString, through: through, in: db)
+                }
+                return result
+            }
             let conversationID: Int64 = conversation["id"]
             // The copy of an unsent message: the unsend follows it, from a chat deleted on another
             // device too, and its words stay away. A place with its `seq` has had its unsend.
@@ -244,7 +253,7 @@ extension MessagesEngine {
                 return result
             }
             // A deleted conversation keeps old messages from returning (R4).
-            if fields.seq <= UInt64(conversation["cleared_seq"] as Int64) { return result }
+            if isCovered { return result }
             let author = try db.contactID(fields.senderAccount, nowMs: now)
             let fromMe = fields.senderAccount == own.account
             let fromThisDevice = fromMe && fields.senderDevice == own.device
@@ -558,8 +567,9 @@ extension MessagesEngine {
                     try Self.recordCardImage(ref, messageID: messageID, nowMs: now, in: db)
                     result.image = messageID
                 }
-                // A new message brings a deleted conversation back, without what was cleared.
-                try db.execute(sql: "UPDATE conversation SET state = 0 WHERE id = ? AND state = 3", arguments: [conversationID])
+                if (conversation["state"] as Int64) == StoredConversationState.deleted.rawValue {
+                    try Self.reopenDeleted(conversationID, own: own.account, in: db)
+                }
                 // A message on screen is read at the end of the batch: its read position and its
                 // `read` receipt move in one transaction (`flushReceipts`), so a quit in between
                 // leaves it unread, never read without a receipt. One from the log counts by the
@@ -1023,9 +1033,12 @@ extension MessagesEngine {
                         let removed = cleared.filter { $0.seq != nil }.map(\.client)
                         if !removed.isEmpty { result.removed[target, default: []] += removed }
                         result.erased = true
+                        result.wipes = true
                         if try db.int("SELECT state FROM conversation WHERE id = ?", [id]) == StoredConversationState.deleted.rawValue {
                             result.deletedChat = target
                         }
+                    } else {
+                        result.wipes = try Self.noteDeleteOfAbsentChat(target, deleteID?.uuidString, through: throughSeq, in: db)
                     }
                 case .markUnread(let target, let unread):
                     try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [unread, target.uuidString])
@@ -1050,6 +1063,7 @@ extension MessagesEngine {
         let body = prepared.body
         let heldID = prepared.heldID
         let metN = prepared.metN
+        if result.wipes { wipeLog() }
         if let chat = result.deletedChat { dropUnsavedDraft(conversationID: chat.uuidString, through: .max) }
         if emitCommitted {
             // Right after the commit, before attachment cleanup, trust snapshots or later queue
@@ -1323,6 +1337,8 @@ extension MessagesEngine {
         var parked: [ParkedEffect] = []
         var wake = false
         var erased = false
+        /// A deletion took words: they leave the store's log too.
+        var wipes = false
         /// The chat another device deleted, when nothing kept it here: its unsaved draft goes too.
         var deletedChat: ID16?
         /// The DM with Plain Team was deleted on another phone: this phone's help log is owed an
@@ -1536,6 +1552,7 @@ extension MessagesEngine {
         try db.execute(sql: "UPDATE conversation SET cleared_seq = ? WHERE id = ?", arguments: [Int64(through), id])
         try unpinCleared(id, server: server, through: through, in: db)
         try retireDeletions(server, through: through, in: db)
+        try dropWaiting(server, through: through, in: db)
         // The group's name and photo given up to there go, whether or not the chat itself stays;
         // one given after the delete stands. Not again for a late message: a member may have given
         // them anew since, under their old `seq`.
@@ -1549,6 +1566,8 @@ extension MessagesEngine {
             arguments: [id, Int64(through)]
         )
         try db.execute(sql: "DELETE FROM message WHERE conversation_id = ? AND seq IS NOT NULL AND seq <= ?", arguments: [id, Int64(through)])
+        // An effect comes after its message: that one was deleted too, so it never applies.
+        try db.execute(sql: "DELETE FROM pending_effect WHERE conversation_id = ? AND seq <= ?", arguments: [id, Int64(through)])
         try relist(id, in: db)
         try clearKeyNotices(id, through: Int64(through), in: db)
         if UInt64(row["last_seq"] as Int64) <= through {
@@ -1563,9 +1582,8 @@ extension MessagesEngine {
         var words: [ForgetTarget] = []
         if try db.int("SELECT state FROM conversation WHERE id = ?", [id]) == StoredConversationState.deleted.rawValue {
             words = try forgetGroupWords(id, server: server, through: nil, keys: nil, in: db)
-            // No draft and no pending effect stays for a chat started again.
+            // No draft stays for a chat started again.
             try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
-            try db.execute(sql: "DELETE FROM pending_effect WHERE conversation_id = ?", arguments: [id])
         }
         try recountUnread(id, in: db)
         return forget + words
@@ -1610,6 +1628,20 @@ extension MessagesEngine {
         for photo in photos { try db.execute(sql: "DELETE FROM attachment WHERE id = ? AND kind = 3", arguments: [photo]) }
     }
 
+    /// A new message brings a deleted conversation back, without what was cleared; a group this
+    /// account is out of by now comes back as left.
+    nonisolated static func reopenDeleted(_ id: Int64, own: ID16, in db: Database) throws {
+        try db.execute(
+            sql: """
+                UPDATE conversation SET state = CASE WHEN kind = 0 OR EXISTS (
+                  SELECT 1 FROM member m JOIN contact p ON p.id = m.contact_id
+                  WHERE m.conversation_id = conversation.id AND m.left_version IS NULL AND p.account_id = ?) THEN 0 ELSE 2 END
+                WHERE id = ? AND state = 3
+                """,
+            arguments: [own.uuidString, id]
+        )
+    }
+
     /// Every message goes; replay keys and `cleared_seq` keep them gone.
     nonisolated static func clearConversation(_ id: Int64, in db: Database) throws {
         // Up to the newest row held: a name or photo change read from the history log sits above
@@ -1636,6 +1668,7 @@ extension MessagesEngine {
         if let row = try Row.fetchOne(db, sql: "SELECT server_id, cleared_seq FROM conversation WHERE id = ?", arguments: [id]),
            let server = ID16(uuidString: row["server_id"] as String) {
             try retireDeletions(server, through: UInt64(row["cleared_seq"] as Int64), in: db)
+            try dropWaiting(server, through: UInt64(row["cleared_seq"] as Int64), in: db)
         }
     }
 }

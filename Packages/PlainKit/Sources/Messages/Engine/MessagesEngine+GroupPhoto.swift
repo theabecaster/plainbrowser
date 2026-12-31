@@ -177,10 +177,11 @@ extension MessagesEngine {
     ///
     /// Not touched: envelopes and history records that wait, opened, for a key or a commit
     /// (`held_envelope`, `history_inbox`, `history_wait`). They hold ordinary messages too, which
-    /// removing a group's rows there would lose. A `group_meta` among them can hold a name or a
-    /// photo's key until it drains or expires; when it is opened, `applyBody` ignores it for a chat
-    /// that is deleted or left, or at or below `cleared_seq`, and keeps nothing. Returns the lines
-    /// it removed, for a caller that does the forgetting itself.
+    /// removing a group's rows there would lose; a delete takes the envelopes it covers itself
+    /// (`dropWaiting`). A `group_meta` among them can hold a name or a photo's key until it drains or
+    /// expires; when it is opened, `applyBody` ignores it for a chat that is deleted or left, or at
+    /// or below `cleared_seq`, and keeps nothing. Returns the lines it removed, for a caller that
+    /// does the forgetting itself.
     @discardableResult
     nonisolated static func forgetGroupWords(_ row: Int64, server: ID16, through: UInt64?, keys: AccountData.Keys?, in db: Database) throws -> [ForgetTarget] {
         guard let c = try Row.fetchOne(db, sql: "SELECT kind, photo_seq, title_seq FROM conversation WHERE id = ?", arguments: [row]), (c["kind"] as Int64) == 1

@@ -1144,7 +1144,7 @@ extension MessagesEngine {
         // longer go. Lost, the record applies again at the next settings sync.
         let applied = await store.attempt("messages.applySettings") { db -> (
             forgot: Bool, hidden: Set<String>, deleted: Set<String>, removed: [ID16: [ID16]], receipts: Bool, cleared: Bool, trust: Data, teamHelp: Bool,
-            gone: Set<String>
+            gone: Set<String>, wipes: Bool
         ) in
             // The pending operations go on top again in this transaction: the callers read them
             // earlier, and a change noted since would be written over until the next sync. Applying
@@ -1207,14 +1207,12 @@ extension MessagesEngine {
             var removedByConversation: [ID16: [ID16]] = [:]
             var teamHelp = false
             var gone = Set<String>()
+            var wipes = false
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c) else { continue }
                 // The account deleted this chat, whether or not this phone holds it (a new phone).
                 guard let id = try db.conversationRowID(server) else {
-                    try Self.noteChatDelete(server, clearedBy[c], through: through, in: db)
-                    // Before this phone held the chat: a help log it makes later is not this
-                    // delete's to erase.
-                    if let by = clearedBy[c] { _ = try Self.noteTeamHelpEraseSeen(by, in: db) }
+                    if try Self.noteDeleteOfAbsentChat(server, clearedBy[c], through: through, in: db) { wipes = true }
                     continue
                 }
                 if try Self.oweTeamHelpErase(id, through: through, team: team, nowMs: now, deleteID: clearedBy[c], in: db) {
@@ -1239,9 +1237,10 @@ extension MessagesEngine {
             try Self.noteForget(forget, keys: keys, in: db)
             return (
                 !forget.isEmpty, hiddenChanged, deleted, removedByConversation, receipts, !cleared.isEmpty,
-                Self.settingsData(["trust": record["trust"] ?? [String: Any]()]), teamHelp, gone
+                Self.settingsData(["trust": record["trust"] ?? [String: Any]()]), teamHelp, gone, wipes || !deleted.isEmpty
             )
         }
+        if applied?.wipes == true { wipeLog() }
         // Their drafts went with them, one the disk refused too.
         for chat in applied?.gone ?? [] { dropUnsavedDraft(conversationID: chat, through: .max) }
         if let removed = applied?.removed, !removed.isEmpty {
@@ -1401,15 +1400,32 @@ extension MessagesEngine {
 
     /// A chat deleted on another phone leaves the list, unless a message of this phone is still on
     /// its way there (no `seq` yet). The settings record and the `sync` message both come here, so
-    /// either order ends the same.
+    /// either order ends the same. A group this account was put in again after the delete stays.
     nonisolated static func hideCleared(_ id: Int64, in db: Database) throws {
+        guard try !wasAddedPastDelete(id, in: db) else { return }
         try db.execute(
             sql: """
-                UPDATE conversation SET state = 3, unread_count = 0, \(refusedSQL) WHERE id = ? AND state IN (0, 1)
+                UPDATE conversation SET state = 3, unread_count = 0, \(refusedSQL) WHERE id = ? AND state IN (0, 1, 2)
                   AND NOT EXISTS (SELECT 1 FROM message WHERE conversation_id = ? AND seq IS NULL)
                 """,
             arguments: [id, id]
         )
+    }
+
+    /// The group's last commit that put this account in is after its delete.
+    private nonisolated static func wasAddedPastDelete(_ id: Int64, in db: Database) throws -> Bool {
+        guard let own = try String.fetchOne(db, sql: "SELECT account_id FROM account WHERE id = 1", arguments: []).flatMap(ID16.init(uuidString:)) else { return false }
+        return try Data.fetchAll(
+            db,
+            sql: """
+                SELECT g.change FROM membership_change g JOIN conversation c ON c.id = g.conversation_id
+                WHERE c.id = ? AND c.kind = 1 AND g.received = 1 AND g.seq > c.cleared_seq
+                """,
+            arguments: [id]
+        ).contains { change in
+            guard let (c, sig) = SignedBlob.decode(change), let commit = try? SignedCommit(c: c, sig: sig).commit else { return false }
+            return commit.op == .create || (commit.op == .add && commit.targets.contains(own))
+        }
     }
 
     /// A conversation that just arrived gets its pin, mark and deletion. Runs in turn with the

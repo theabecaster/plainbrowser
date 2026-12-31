@@ -1765,7 +1765,7 @@ extension MessagesEngine {
             let marks = try String.fetchAll(db, sql: "SELECT message FROM hidden_mark WHERE lower(conversation) = lower(?)", arguments: [conversationID])
             try db.execute(sql: "DELETE FROM hidden_mark WHERE lower(conversation) = lower(?)", arguments: [conversationID])
             try Self.clearConversation(id, in: db)
-            try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ? AND state IN (0, 1)", arguments: [id])
+            try db.execute(sql: "UPDATE conversation SET state = 3, \(Self.refusedSQL) WHERE id = ? AND state IN (0, 1, 2)", arguments: [id])
             // The account's other devices delete the same messages (protocol §9 `sync`).
             let content = OutboxContent(
                 body: BodyEncoder.syncDeleteConversation(conversation, throughSeq: through, deleteID: deleteID),
@@ -1785,6 +1785,7 @@ extension MessagesEngine {
             emit(.messagesCommitted(conversationIDs: [conversationID], removedMessages: Self.removedMessageUUIDs([conversation: removed])))
         }
         if deleted != nil {
+            wipeLog()
             dropUnsavedDraft(conversationID: conversationID, through: .max)
             notifyCountdownDeleteConversation()
         }

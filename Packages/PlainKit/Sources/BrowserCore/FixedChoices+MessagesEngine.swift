@@ -240,6 +240,25 @@ extension FixedChoices {
 }
 
 extension FixedChoices {
+    /// Envelopes of one sender that may wait for conversations this phone does not hold: as many as
+    /// one conversation may hold, so one account never takes the others' room.
+    public static let messagesHeldEnvelopesPerSender = 1000
+    /// Envelopes that may wait for all conversations this phone does not hold: five full ones, about
+    /// 5 MB of text. Past it the server is filling the device, and a row is refused as one of a
+    /// conversation the account is not in.
+    public static let messagesHeldEnvelopesOfAbsentGroups = 5000
+    /// Commit rows that may wait for all conversations this phone does not hold: more than an
+    /// account's groups begin at once.
+    public static let messagesHeldCommitsOfAbsentGroups = 1000
+}
+
+extension FixedChoices {
+    /// When the store's log is wiped after a chat was deleted: at once, then again while a read
+    /// still needs it, within the 5 s of storage S10.4.
+    public static let messagesLogWipeWaits: [TimeInterval] = [0, 0.05, 0.25, 1, 3]
+}
+
+extension FixedChoices {
     /// How long an accepted batch waits before it goes up to the history log, so a burst of stream
     /// rows is one upload. What waits is in the store and goes at the next start if the app is
     /// closed first.

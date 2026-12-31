@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 import PlainSQLite
@@ -70,7 +71,47 @@ extension MessagesEngine {
         return fresh
     }
 
-    /// In the write that makes a DM this phone did not hold: a chat the account deleted starts past
+    /// A chat this phone does not hold was deleted: the delete counts once the chat begins
+    /// (`startPastDeletes`), and what waits for it goes now. True when something went.
+    nonisolated static func noteDeleteOfAbsentChat(_ conversation: ID16, _ deleteID: String?, through: UInt64, in db: Database) throws -> Bool {
+        try noteChatDelete(conversation, deleteID, through: through, in: db)
+        // A help log this phone makes later is not this delete's to erase.
+        if let deleteID { _ = try noteTeamHelpEraseSeen(deleteID, in: db) }
+        return try dropWaiting(conversation, through: through, in: db)
+    }
+
+    /// The envelopes that wait go with the delete that covers them. Commits stay: the group is made
+    /// of them.
+    @discardableResult
+    nonisolated static func dropWaiting(_ conversation: ID16, through: UInt64, in db: Database) throws -> Bool {
+        try db.execute(
+            sql: "DELETE FROM held_envelope WHERE conversation_server_id = ? AND seq <= ?", arguments: [conversation.uuidString, Int64(clamping: through)]
+        )
+        return db.changesCount > 0
+    }
+
+    /// The place up to which the account deleted the chat, whether or not it is here.
+    nonisolated static func deletedThrough(_ conversation: ID16, in db: Database) throws -> UInt64 {
+        let place = try db.int(
+            "SELECT coalesce((SELECT cleared_seq FROM conversation WHERE server_id = ?1), (SELECT max(through) FROM chat_delete WHERE conversation = ?1), 0)",
+            [conversation.uuidString]
+        )
+        return UInt64(max(0, place ?? 0))
+    }
+
+    /// Deleted words leave the store's log file too (storage S10.4). Not awaited: the delete is done
+    /// without it, and a long read makes it wait.
+    func wipeLog() {
+        guard let store else { return }
+        Task {
+            for wait in FixedChoices.messagesLogWipeWaits {
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                if await store.wipeLog() { return }
+            }
+        }
+    }
+
+    /// In the write that makes a chat this phone did not hold: one the account deleted starts past
     /// the delete, so the record read again later does not delete the chat just started.
     nonisolated static func startPastDeletes(_ conversation: ID16, in db: Database) throws {
         try db.execute(

@@ -829,6 +829,11 @@ final class MessagesStore: Sendable {
         do { return .success(try await writer.write(body)) } catch { WriteFailures.note(site, error); return .failure(error) }
     }
 
+    /// False while a reader still needs the log.
+    func wipeLog() async -> Bool {
+        (try? await writer.writeWithoutTransaction { db in try db.checkpoint(.truncate) }) != nil
+    }
+
     func close() { try? writer.close() }
 
     /// Read synchronously: only while the store opens.

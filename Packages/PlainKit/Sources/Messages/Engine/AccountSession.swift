@@ -77,6 +77,9 @@ struct SessionStore: Sendable {
         }
     }
 
+    /// False while a reader still needs the log file.
+    func wipeLog() async -> Bool { lease.isOpen ? await base.wipeLog() : true }
+
     /// Waits for every write already queued on the underlying writer to finish or throw.
     func barrier() async {
         _ = try? await base.write { _ in }

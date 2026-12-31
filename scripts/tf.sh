@@ -46,8 +46,9 @@ case ${1:-} in
     [[ ! -e $tree ]] || die "$tree is there already: another check of this build runs, or one was killed"
     post() { api "statuses/$sha" -X POST -f state=$1 -f context=phone-check/$build -f "description=${2[1,130]}" >/dev/null || { print -u2 "tf.sh: could not post the result on GitHub"; post_failed=1; }; }
     source "$ROOT/scripts/lib/phone-gate.zsh"
-    # A build that is still ending can write into the folder while git removes it: once more, then.
-    done_with() { phone_gate_stop || true; git -C $main worktree remove --force $tree || { sleep 3; rm -rf -- $main/.claude/worktrees/tf-phone-$build; git -C $main worktree prune; }; }
+    # A build that is still ending can write into the folder while git removes it, or make it again
+    # just after: once more, then.
+    done_with() { phone_gate_stop || true; git -C $main worktree remove --force $tree || true; sleep 3; rm -rf -- $main/.claude/worktrees/tf-phone-$build; git -C $main worktree prune; }
     git worktree add -q --detach $tree $sha
     trap done_with EXIT; trap 'exit 130' INT TERM HUP
     for f in scripts/local.env Config/Signing.local.xcconfig; do [[ ! -f $main/$f ]] || cp $main/$f $tree/$f; done
